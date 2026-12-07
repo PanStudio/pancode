@@ -275,8 +275,8 @@ test("FX-19b ASCII mode: the framed Fleet Runs board keeps its rail, counts, fac
 	const ascii = draw({ NO_COLOR: "1", PANCODE_ASCII: "1" });
 	// Each chrome source is drawn, so the check covers it: the key rail, a position row, the overflowing status row
 	// closing on its cut mark, and the read model's lower bound in the table and the detail.
-	ok(ascii.some((line) => line.includes("[^v] select | [Enter] detail | [m] steer | [x] cancel | [Esc] close")));
-	ok(ascii.some((line) => /\| 1-9 of 17 runs +\|/u.test(line)));
+	ok(ascii.some((line) => line.includes("[^v] select | [Enter] detail | [Space] steer | [x] cancel | [Esc] close")));
+	ok(ascii.some((line) => /\| 1-7 of 17 runs +\|/u.test(line)));
 	ok(ascii.some((line) => line.includes("1 of 17 runs | 16 hidden while the detail is open")));
 	ok(ascii.some((line) => /status +@ running \| slots 1\/4 copilot \| first output after 3\.83s \.\.\./u.test(line)));
 	ok(ascii.some((line) => /\d-\d+ of \d+ detail rows/u.test(line)));
@@ -288,8 +288,8 @@ test("FX-19b ASCII mode: the framed Fleet Runs board keeps its rail, counts, fac
 	);
 	// The Unicode board keeps every spelling it had.
 	const unicode = draw({});
-	ok(unicode.some((line) => line.includes("[↑↓] select · [Enter] detail · [m] steer · [x] cancel · [Esc] close")));
-	ok(unicode.some((line) => line.includes("1–9 of 17 runs")));
+	ok(unicode.some((line) => line.includes("[↑↓] select · [Enter] detail · [Space] steer · [x] cancel · [Esc] close")));
+	ok(unicode.some((line) => line.includes("1–7 of 17 runs")));
 	ok(unicode.some((line) => line.includes("1 of 17 runs · 16 hidden while the detail is open")));
 	ok(
 		unicode.some((line) =>

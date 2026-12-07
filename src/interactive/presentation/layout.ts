@@ -7,6 +7,7 @@
  */
 
 import type { Component } from "../../engine/tui.js";
+import { rowNeedsInput } from "../dispatch-board-items.js";
 import { dockTop } from "../dock.js";
 import { createPanelBar } from "../panel-bar.js";
 import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
@@ -34,7 +35,11 @@ export function createPresentationLayout(
 	const { harnessFacts } = scope.factsStage;
 	const { editor } = scope.editorStage;
 	const dispatchBoard = factories.createDispatchBoardView(
-		() => dispatchBoardStore.rows(),
+		() => {
+			const peerRows = deps.getPeerRows?.() ?? [];
+			const runRows = dispatchBoardStore.rows();
+			return peerRows.length === 0 ? runRows : [...runRows, ...peerRows];
+		},
 		() => scope.telemetrySnapshot,
 	);
 	let lastPacingMode: string | undefined;
@@ -86,11 +91,15 @@ export function createPresentationLayout(
 		: followUpQueuePanel;
 	const readPanelBadges = (): { agentsRunning: number; agentsNeedsInput: number; tasksOpen: number } => {
 		const liveRows = harnessFacts.liveDispatchRows();
+		const peerRows = deps.getPeerRows?.() ?? [];
 		let agentsRunning = 0;
-		let agentsNeedsInput = 0;
+		let agentsNeedsInput = deps.getPeerNeedsInputCount?.() ?? 0;
 		for (const row of liveRows) {
-			if (row.progress?.phase === "waiting") agentsNeedsInput += 1;
+			if (rowNeedsInput(row)) agentsNeedsInput += 1;
 			else agentsRunning += 1;
+		}
+		for (const peer of peerRows) {
+			if (!rowNeedsInput(peer)) agentsRunning += 1;
 		}
 		const board = harnessFacts.taskBoard();
 		let tasksOpen = 0;

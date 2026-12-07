@@ -109,6 +109,14 @@ interface DispatchBoardOverlayKeyDeps {
 	/** Whether the selected run's detail is open, so Esc folds it before it closes the board. */
 	isSelectedDispatchDetailOpen?: () => boolean;
 	scrollSelectedDispatchDetail?: (direction: -1 | 1) => void;
+	/** Inline steer/reply input bar inside the Agents hub (`Space`). */
+	isInlineSteerOpen?: () => boolean;
+	openInlineSteer?: () => void;
+	handleInlineSteerInput?: (data: string) => void;
+	/** `f` focuses the selected coding-peer pane when a peer row is selected. */
+	focusSelectedPeer?: () => boolean;
+	/** `n` closes Agents hub and opens a fresh `/run ` draft in the composer. */
+	startNewDispatch?: () => void;
 	/**
 	 * Open or retarget the watch pane for the selected run. True when the pane
 	 * layer took the key; false hands Enter back to the inline detail toggle,
@@ -282,8 +290,13 @@ function routePermissionOverlayKey(
 	return false;
 }
 
-/** Pure overlay key router for the dispatch board. */
+/** Pure overlay key router for the Agents hub (`dispatch-board`). */
 function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKeyDeps): boolean {
+	if (deps.isInlineSteerOpen?.() === true) {
+		if (isKeyRelease(data)) return false;
+		deps.handleInlineSteerInput?.(data);
+		return true;
+	}
 	if (!isKeyRelease(data) && !matchesKey(data, "x")) deps.disarmCancelSelectedDispatch?.();
 	if (isEscapeKey(data)) {
 		if (deps.isSelectedDispatchDetailOpen?.() === true) deps.toggleSelectedDispatchDetail();
@@ -303,6 +316,10 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 		deps.selectNextDispatch();
 		return true;
 	}
+	if ((data === " " || matchesKey(data, "space")) && deps.openInlineSteer !== undefined) {
+		deps.openInlineSteer();
+		return true;
+	}
 	if (matchesKey(data, "m")) {
 		deps.steerSelectedDispatch();
 		return true;
@@ -310,6 +327,11 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	if (matchesKey(data, "x")) {
 		if (deps.confirmCancelSelectedDispatch?.() === false) return true;
 		deps.cancelSelectedDispatch();
+		return true;
+	}
+	if (matchesKey(data, "f") && deps.focusSelectedPeer?.() === true) return true;
+	if (matchesKey(data, "n") && deps.startNewDispatch !== undefined) {
+		deps.startNewDispatch();
 		return true;
 	}
 	// Enter opens the detail in place everywhere. The watch pane is a separate,

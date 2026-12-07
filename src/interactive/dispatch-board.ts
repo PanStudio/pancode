@@ -7,14 +7,17 @@ import { USAGE_NOT_MEASURED, usageLineFigure } from "../core/views/usage-words.j
 import { foregroundStreamUsage } from "../domains/providers/index.js";
 import type { TelemetrySnapshot } from "../domains/telemetry/index.js";
 import type { Component } from "../engine/tui.js";
-import { truncateToWidth, visibleWidth } from "../engine/tui.js";
+import { Input, matchesKey, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { councilGroupBody } from "./council-grid.js";
 import {
+	type AgentHubGroup,
+	agentGroupRule,
 	type DispatchBoardItem,
 	dispatchBoardItems,
 	earlierSessionsRule,
 	formatRowRoute,
+	itemAgentGroup,
 	itemFromEarlierSession,
 	selectableBoardRows,
 } from "./dispatch-board-items.js";
@@ -284,7 +287,7 @@ function detailSection(
 	return lines;
 }
 
-/** The header, the rows in `tableBudget` around the cursor, the earlier-sessions rule and the position row. */
+/** The header, the rows in `tableBudget` around the cursor, group headers, earlier-sessions rule and position row. */
 function tableWindowLines(
 	theme: PancodeTheme,
 	table: RunTable,
@@ -296,13 +299,28 @@ function tableWindowLines(
 ): string[] {
 	const [start] = centeredWindow(table.rows.length, selectedIndex, tableBudget);
 	const { window, position } = windowRows(table.rows, start, tableBudget);
-	const lines = [...window];
-	// What an earlier PanCode recorded sits under its own rule, so a row from before this process never passes for one
-	// of its own at a glance, at any width or without colour. The rule sits above the first earlier row in view, or
-	// tops the window when every row in view is earlier.
+	const counts: Record<AgentHubGroup, number> = { "needs-input": 0, running: 0, completed: 0 };
+	for (const item of items) counts[itemAgentGroup(item)] += 1;
 	const firstEarlier = items.findIndex(itemFromEarlierSession);
-	if (firstEarlier >= 0 && firstEarlier < start + window.length) {
-		lines.splice(Math.max(0, firstEarlier - start), 0, earlierSessionsRule(theme, items.length - firstEarlier, width));
+	const lines: string[] = [];
+	let currentGroup: AgentHubGroup | null = null;
+	let insertedEarlier = false;
+	for (let offset = 0; offset < window.length; offset += 1) {
+		const idx = start + offset;
+		const item = items[idx];
+		if (item !== undefined) {
+			const group = itemAgentGroup(item);
+			if (group !== currentGroup) {
+				currentGroup = group;
+				lines.push(agentGroupRule(theme, currentGroup, counts[currentGroup], width));
+			}
+		}
+		if (!insertedEarlier && firstEarlier >= 0 && idx >= firstEarlier) {
+			insertedEarlier = true;
+			lines.push(earlierSessionsRule(theme, items.length - firstEarlier, width));
+		}
+		const rowLine = window[offset];
+		if (rowLine !== undefined) lines.push(rowLine);
 	}
 	if (table.header !== null) lines.unshift(table.header);
 	if (position) {
@@ -314,9 +332,37 @@ function tableWindowLines(
 	return lines;
 }
 
-const NO_FLEET_RUNS = "No runs in this session.";
-const WORKER_LIST_NOTE = "PanCode lists the workers it starts here.";
+const NO_FLEET_RUNS = "No active agents or runs in this session.";
+const WORKER_LIST_NOTE =
+	"Workers, collectives, and coding peers appear here grouped by Needs input, Running, and Completed.";
 const START_RUN_COMMAND = "/run <agent> <task>";
+
+function peerDetailLines(theme: PancodeTheme, row: DispatchBoardRow, width: number): string[] {
+	const peer = row.peer;
+	if (peer === undefined) return [];
+	const stateText =
+		peer.state === "blocked"
+			? theme.fg("attention", "needs input in peer pane")
+			: peer.state === "idle"
+				? theme.fg("annotation", "idle")
+				: theme.fg("action", "running");
+	const actions =
+		peer.state === "blocked" ? `[f] focus pane${SEP}[x] close` : `[Space] prompt${SEP}[f] focus pane${SEP}[x] close`;
+	return [
+		cardUnitsLine(
+			theme,
+			"peer",
+			[
+				theme.fg("body", sanitizeCallTargetText(peer.label)),
+				...(peer.agent ? [theme.fg("footerIdentity", sanitizeCallTargetText(peer.agent))] : []),
+			],
+			width,
+		),
+		cardUnitsLine(theme, "state", [stateText], width),
+		cardUnitsLine(theme, "pane", [theme.fg("annotation", sanitizeCallTargetText(peer.paneId))], width),
+		cardUnitsLine(theme, "actions", [theme.fg("keyboardHint", actions)], width),
+	];
+}
 
 function emptyFleetPage(theme: PancodeTheme, width: number, rows: number): string[] {
 	const ink = onRaisedTheme(theme);
@@ -403,7 +449,8 @@ function formatDispatchBoardBody(
 	const head = table.header === null ? 0 : 1;
 	// On a short stacked board the note would cost the selected run's status row, which says more than which columns left.
 	const notes = table.note === null || (!split && budget < 10) ? [] : [table.note];
-	const dividerRows = items.some(itemFromEarlierSession) ? 1 : 0;
+	const groupCount = new Set(items.map((entry) => itemAgentGroup(entry))).size;
+	const dividerRows = groupCount + (items.some(itemFromEarlierSession) ? 1 : 0);
 	const item = items[selectedIndex];
 	const detail = ((): BoardDetail | null => {
 		if (item === undefined) return null;
@@ -419,6 +466,16 @@ function formatDispatchBoardBody(
 			};
 		}
 		const row = item.row;
+		if (row.peer !== undefined) {
+			return {
+				title: runRuleTitle(row),
+				meta: `${stripPaint(runStatusCell(theme, row, undefined, factsWidth))} ${GLYPH.sep} ${formatElapsed(row.elapsedMs)}`,
+				runId: row.runId,
+				body: peerDetailLines(theme, row, factsWidth),
+				hidden: 0,
+				plan: true,
+			};
+		}
 		const evidence = deriveRunEvidenceState(telemetry, row.runId);
 		const load =
 			row.endpoint === undefined
@@ -523,6 +580,11 @@ function formatDispatchBoardBody(
  * selected run id, kept stable across lifecycle-driven reorders, and whether
  * its detail is expanded.
  */
+export type InlineSteerInputOutcome =
+	| { kind: "typing" }
+	| { kind: "cancel" }
+	| { kind: "submit"; text: string; row: DispatchBoardRow };
+
 export interface DispatchBoardView extends Component, RowBudgetedBody, GrowableBody {
 	selectedRow(): DispatchBoardRow | null;
 	selectPrevious(): void;
@@ -532,6 +594,14 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, GrowableB
 	toggleDetail(): void;
 	scrollDetail(direction: -1 | 1): void;
 	detailExpanded(): boolean;
+	/** Whether the inline steer/reply input bar inside the Agents hub is open. */
+	isInlineSteerOpen(): boolean;
+	/** Open inline steer/reply on the selected row; returns the targeted row or null if unavailable. */
+	openInlineSteer(): DispatchBoardRow | null;
+	/** Dismiss the inline steer/reply bar without closing the Agents hub. */
+	closeInlineSteer(): void;
+	/** Deliver a keystroke while the inline steer/reply bar holds focus. */
+	handleInlineSteerInput(data: string): InlineSteerInputOutcome;
 	/** Whether a first `x` asked about the selected run; a second `x` on it cancels. */
 	cancelArmed(): boolean;
 	/** Arm the selected run for cancel, or disarm. */
@@ -544,46 +614,60 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, GrowableB
 	offersCollectives(): boolean;
 	/** Say when `c` opens something: this host wired the Collectives view and the session has a collective in it. */
 	setCollectivesKey(available: () => boolean): void;
+	/** Whether `n` opens a new dispatch/peer draft in the composer. */
+	offersNewDispatch(): boolean;
+	setNewDispatchKey(available: () => boolean): void;
 }
 
 /** Collectives sit beside Fleet Runs; the key leads the list, so a narrow rail drops it to the body before a run key. */
 const COLLECTIVES_KEY: HintEntry = { key: "c", verb: "collectives" };
+const NEW_DISPATCH_KEY: HintEntry = { key: "n", verb: "new" };
 
 /**
- * The keys Fleet Runs offers for the selected row, without the way out the frame adds. The rail and the board's own
+ * The keys Agents hub offers for the selected row, without the way out the frame adds. The rail and the board's own
  * key row read this one list, so a key the rail has no room for is named in the body rather than lost (cards r1).
  */
 export function dispatchBoardHintEntries(
 	board: Pick<DispatchBoardView, "selectedRow" | "detailExpanded" | "canWatch"> &
-		Partial<Pick<DispatchBoardView, "cancelArmed" | "offersCollectives">>,
+		Partial<Pick<DispatchBoardView, "cancelArmed" | "offersCollectives" | "offersNewDispatch" | "isInlineSteerOpen">>,
 ): HintEntry[] {
+	if (board.isInlineSteerOpen?.() === true) return [{ key: "Enter", verb: "send", critical: true }];
 	const row = board.selectedRow();
 	const collectives = board.offersCollectives?.() === true ? [COLLECTIVES_KEY] : [];
-	if (row === null) return collectives;
+	const newKey = board.offersNewDispatch?.() === true ? [NEW_DISPATCH_KEY] : [];
+	if (row === null) return [...collectives, ...newKey];
 	if (board.cancelArmed?.() === true && isDispatchBoardRowCancellable(row))
-		return confirmOnceRail("x", "cancel", row.agentId);
-	const entries: HintEntry[] = [...collectives, { key: GLYPH.upDown, verb: "select" }];
+		return confirmOnceRail("x", row.peer !== undefined ? "close" : "cancel", row.peer?.label ?? row.agentId);
+	const entries: HintEntry[] = [...collectives, ...newKey, { key: GLYPH.upDown, verb: "select" }];
 	const steerable = isDispatchBoardRowSteerable(row);
+	if (row.peer !== undefined) {
+		entries.push({ key: "f", verb: "focus pane", short: "focus", critical: row.peer.state === "blocked" });
+		if (steerable) entries.push({ key: "Space", verb: "prompt", critical: true });
+		entries.push({ key: "x", verb: "close", critical: true });
+		return entries;
+	}
 	if (board.detailExpanded()) entries.push({ key: "PgUp/PgDn", verb: "detail", critical: true });
 	if (row.plan === undefined) {
 		// A run that can take a message leads with steer and cancel; otherwise detail is what is left to read. A
 		// council's detail is its members' answers, which want the rows the table holds.
-		// The watch pane splits the terminal, so it says so before the key is pressed. It is listed ahead of Enter
-		// because a narrow rail keeps its later keys first, and the run's detail matters more than a split pane.
 		if (row.council === undefined && board.canWatch())
 			entries.push({ key: "w", verb: "watch in a pane", short: "watch" });
 		entries.push({ key: "Enter", verb: board.detailExpanded() ? "hide detail" : "detail", critical: !steerable });
 	} else entries.push({ key: "Enter", verb: board.detailExpanded() ? "hide detail" : "detail", critical: true });
-	if (steerable) entries.push({ key: "m", verb: "steer", critical: true });
+	if (steerable) entries.push({ key: "Space", verb: "steer", critical: true });
 	if (isDispatchBoardRowCancellable(row)) entries.push({ key: "x", verb: "cancel", critical: true });
 	return entries;
 }
 
 /**
- * Esc by the shared rule: an open run detail is a layer, so Esc folds it and
- * the board stays; from the table Esc closes the board.
+ * Esc by the shared rule: an open inline reply or run detail is a layer, so Esc folds it and
+ * the board stays; from the table Esc returns to Chat.
  */
-export function dispatchBoardEscapeEntry(board: { detailExpanded(): boolean }): HintEntry {
+export function dispatchBoardEscapeEntry(board: {
+	detailExpanded(): boolean;
+	isInlineSteerOpen?: () => boolean;
+}): HintEntry {
+	if (board.isInlineSteerOpen?.() === true) return { key: "Esc", verb: "cancel reply", short: "cancel" };
 	// Enter already says `hide detail`; Esc names where it lands, so the two keys never read as one verb.
 	return board.detailExpanded() ? { key: "Esc", verb: "back to runs", short: "back" } : { key: "Esc", verb: "close" };
 }
@@ -636,8 +720,25 @@ export function createDispatchBoardView(
 	const detailExpanded = (): boolean => expanded && rows().length > 0;
 	let watchable: (row: DispatchBoardRow) => boolean = () => false;
 	let collectivesKey: () => boolean = () => false;
+	let newDispatchKey: () => boolean = () => false;
+	let inlineSteerTarget: { row: DispatchBoardRow; label: string; kind: "worker" | "peer" } | null = null;
+	const inlineInput = new Input();
 	let bodyRows = 0;
 	let memo: { key: string; lines: string[] } | null = null;
+
+	const renderInlineSteerBar = (width: number): string[] => {
+		if (inlineSteerTarget === null) return [];
+		const theme = pancodeTheme();
+		const verb = inlineSteerTarget.kind === "peer" ? "Prompt" : "Steer";
+		const lead = `${verb} ${sanitizeCallTargetText(inlineSteerTarget.label)} ${GLYPH.crumb} `;
+		const paintedLead = theme.fg("selectedOption", lead);
+		const inputWidth = Math.max(8, width - visibleWidth(lead));
+		const inputLine = inlineInput.render(inputWidth)[0] ?? "";
+		return [
+			theme.fg("divider", GLYPH.innerDivider.repeat(Math.max(1, width))),
+			truncateToWidth(`${paintedLead}${inputLine}`, width, GLYPH.ellipsis, false),
+		];
+	};
 
 	const normalizeSelection = (
 		currentRows: ReadonlyArray<DispatchBoardRow>,
@@ -698,13 +799,15 @@ export function createDispatchBoardView(
 			const entries = dispatchBoardHintEntries(view);
 			const esc = dispatchBoardEscapeEntry(view);
 			let keyRows = droppedKeyRows(entries, safeWidth, esc);
-			const key = `${safeWidth}|${budget}|${selectedRunId}|${detailExpanded()}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
+			const inlineRows = renderInlineSteerBar(safeWidth);
+			const inlineKey = inlineSteerTarget ? `${inlineSteerTarget.row.runId}:${inlineInput.getValue()}` : "";
+			const key = `${safeWidth}|${budget}|${selectedRunId}|${detailExpanded()}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
 			if (memo?.key === key) return memo.lines;
 			const bodyAt = (rows: number): string[] =>
 				formatDispatchBoardBody(
 					currentRows,
 					safeWidth,
-					Math.max(1, budget - rows),
+					Math.max(1, budget - rows - inlineRows.length),
 					snapshot,
 					selectedRunId,
 					detailExpanded(),
@@ -727,7 +830,7 @@ export function createDispatchBoardView(
 					body = roomier;
 				}
 			}
-			const lines = currentRows.length === 0 ? body : [...body, ...keyRows];
+			const lines = currentRows.length === 0 ? body : [...body, ...inlineRows, ...keyRows];
 			memo = { key, lines };
 			return lines;
 		},
@@ -747,6 +850,8 @@ export function createDispatchBoardView(
 			selectedRunId = null;
 			chosen = false;
 			expanded = false;
+			inlineSteerTarget = null;
+			inlineInput.setValue("");
 			detailWindow.offset = 0;
 			normalizeSelection(rows());
 		},
@@ -760,6 +865,52 @@ export function createDispatchBoardView(
 			if (detailExpanded()) detailWindow.offset = Math.max(0, detailWindow.offset + direction * detailWindow.pageRows);
 		},
 		detailExpanded,
+		isInlineSteerOpen(): boolean {
+			return inlineSteerTarget !== null;
+		},
+		openInlineSteer(): DispatchBoardRow | null {
+			const row = normalizeSelection(rows());
+			if (row === null || !isDispatchBoardRowSteerable(row)) return null;
+			inlineSteerTarget = {
+				row,
+				label: row.peer?.label ?? row.agentId,
+				kind: row.peer !== undefined ? "peer" : "worker",
+			};
+			inlineInput.setValue("");
+			inlineInput.focused = true;
+			memo = null;
+			return row;
+		},
+		closeInlineSteer(): void {
+			if (inlineSteerTarget === null) return;
+			inlineSteerTarget = null;
+			inlineInput.setValue("");
+			inlineInput.focused = false;
+			memo = null;
+		},
+		handleInlineSteerInput(data: string): InlineSteerInputOutcome {
+			if (inlineSteerTarget === null) return { kind: "cancel" };
+			if (matchesKey(data, "escape")) {
+				inlineSteerTarget = null;
+				inlineInput.setValue("");
+				inlineInput.focused = false;
+				memo = null;
+				return { kind: "cancel" };
+			}
+			if (matchesKey(data, "enter")) {
+				const text = inlineInput.getValue().trim();
+				const row = inlineSteerTarget.row;
+				inlineSteerTarget = null;
+				inlineInput.setValue("");
+				inlineInput.focused = false;
+				memo = null;
+				if (text.length === 0) return { kind: "cancel" };
+				return { kind: "submit", text, row };
+			}
+			inlineInput.handleInput(data);
+			memo = null;
+			return { kind: "typing" };
+		},
 		cancelArmed(): boolean {
 			const row = normalizeSelection(rows());
 			return row !== null && armedCancelRunId === row.runId;
@@ -784,6 +935,11 @@ export function createDispatchBoardView(
 		offersCollectives: () => collectivesKey(),
 		setCollectivesKey(available: () => boolean): void {
 			collectivesKey = available;
+			memo = null;
+		},
+		offersNewDispatch: () => newDispatchKey(),
+		setNewDispatchKey(available: () => boolean): void {
+			newDispatchKey = available;
 			memo = null;
 		},
 		invalidate(): void {

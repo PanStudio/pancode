@@ -164,6 +164,10 @@ export interface InteractivePresentationDeps {
 	onSelectPanel?: (panel: PanelId) => void;
 	/** True while clicking a top-bar tab is allowed (never over blocking modals). */
 	canSelectPanel?: () => boolean;
+	/** Interactive coding-peer pane rows projected into the Agents hub; empty when panes are off. */
+	getPeerRows?: () => ReadonlyArray<import("./dispatch-row-model.js").DispatchBoardRow>;
+	/** Count of live coding-peer panes currently blocked on operator input. */
+	getPeerNeedsInputCount?: () => number;
 	/** True while the Herdr Watch pane is visible; collapses the transient Fleet band to one summary rule. */
 	isWatchPaneVisible?: () => boolean;
 	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */

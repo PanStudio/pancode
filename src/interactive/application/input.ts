@@ -61,6 +61,10 @@ export function createAppInput(scope: ApplicationScope) {
 	const {
 		cancelSelectedDispatch,
 		steerSelectedDispatch,
+		openInlineSteer,
+		handleInlineSteerInput,
+		focusSelectedPeer,
+		startNewDispatch,
 		cancelActiveRun,
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
@@ -72,7 +76,6 @@ export function createAppInput(scope: ApplicationScope) {
 		detachedBatchWake,
 		watchPane,
 		detachWatchPane,
-		pressWorkersKey,
 		cycleOutputStyle,
 		detachWorkersDockKey,
 		boardDock,
@@ -227,7 +230,10 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 			backgroundActiveDispatch,
 			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
-			toggleWorkersDock: () => pressWorkersKey("composer"),
+			toggleWorkersDock: () => {
+				if (panelRouter.activePanel() === "agents") panelRouter.select("chat");
+				else panelRouter.select("agents");
+			},
 			toggleBoard: () => {
 				if (panelRouter.activePanel() === "board") panelRouter.select("chat");
 				else panelRouter.select("board");
@@ -272,10 +278,15 @@ export function createAppInput(scope: ApplicationScope) {
 			detailExpanded: () => dispatchBoard.detailExpanded(),
 			cancelArmed: () => dispatchBoard.cancelArmed(),
 			armCancel: (on) => dispatchBoard.armCancel(on),
+			isInlineSteerOpen: () => dispatchBoard.isInlineSteerOpen(),
 		},
 		watchSelectedDispatch,
 		steerSelectedDispatch,
 		cancelSelectedDispatch,
+		openInlineSteer,
+		handleInlineSteerInput,
+		focusSelectedPeer,
+		startNewDispatch,
 		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
 		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
 		isStreaming: () =>

@@ -148,11 +148,16 @@ export interface InteractiveInputRuntimeDeps {
 		scrollDetail?(direction: -1 | 1): void;
 		cancelArmed?(): boolean;
 		armCancel?(on: boolean): void;
+		isInlineSteerOpen?(): boolean;
 	};
 	/** Enter in the workers view; false falls through to the detail toggle. */
 	watchSelectedDispatch: () => boolean;
 	steerSelectedDispatch: () => void;
 	cancelSelectedDispatch: () => void;
+	openInlineSteer?: () => void;
+	handleInlineSteerInput?: (data: string) => void;
+	focusSelectedPeer?: () => boolean;
+	startNewDispatch?: () => void;
 	cancelActiveEditorBash: () => boolean;
 	isStreaming: () => boolean;
 	cancelActiveRun: () => void;
@@ -330,6 +335,13 @@ function buildOverlayKeyDeps(
 		startSlashCommand: typeIntoEditor,
 		steerSelectedDispatch: deps.steerSelectedDispatch,
 		cancelSelectedDispatch: deps.cancelSelectedDispatch,
+		...(deps.dispatchBoard.isInlineSteerOpen
+			? { isInlineSteerOpen: () => deps.dispatchBoard.isInlineSteerOpen?.() === true }
+			: {}),
+		...(deps.openInlineSteer ? { openInlineSteer: deps.openInlineSteer } : {}),
+		...(deps.handleInlineSteerInput ? { handleInlineSteerInput: deps.handleInlineSteerInput } : {}),
+		...(deps.focusSelectedPeer ? { focusSelectedPeer: deps.focusSelectedPeer } : {}),
+		...(deps.startNewDispatch ? { startNewDispatch: deps.startNewDispatch } : {}),
 		confirmCancelSelectedDispatch: () => {
 			const board = deps.dispatchBoard;
 			if (board.armCancel === undefined || board.cancelArmed === undefined) return true;

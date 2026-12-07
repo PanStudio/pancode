@@ -224,13 +224,53 @@ export function withCouncilSiblings(
 	];
 }
 
-/** A board entry: either one ordinary run, or one whole council in the position of its first row. */
-export type DispatchBoardItem = { kind: "run"; row: DispatchBoardRow } | { kind: "council"; group: CouncilGroupView };
+/** Agents hub section buckets in priority order: Needs input -> Running -> Completed. */
+export type AgentHubGroup = "needs-input" | "running" | "completed";
+
+const AGENT_GROUP_ORDER: Readonly<Record<AgentHubGroup, number>> = {
+	"needs-input": 0,
+	running: 1,
+	completed: 2,
+};
+
+const AGENT_GROUP_LABEL: Readonly<Record<AgentHubGroup, string>> = {
+	"needs-input": "Needs input",
+	running: "Running",
+	completed: "Completed",
+};
+
+/** True when a worker run awaits operator approval/input or a peer pane is blocked on its operator. */
+export function rowNeedsInput(row: Pick<DispatchBoardRow, "status" | "progress" | "peer">): boolean {
+	if (row.peer !== undefined) return row.peer.state === "blocked";
+	if (row.status !== "running") return false;
+	if (row.progress?.phase === "waiting") return true;
+	if (row.progress?.awaitingApproval !== true) return false;
+	const window = row.progress.approvalWindow;
+	return window === undefined || (window.decider === "operator" && window.owner === undefined);
+}
+
+function rowAgentGroup(row: DispatchBoardRow): AgentHubGroup {
+	if (rowNeedsInput(row)) return "needs-input";
+	if (row.peer !== undefined) return "running";
+	if (!isTerminalStatus(row.status)) return "running";
+	return "completed";
+}
+
+/** A board entry: either one ordinary run/peer, or one whole council, tagged with its Agents hub group. */
+export type DispatchBoardItem =
+	| { kind: "run"; row: DispatchBoardRow; agentGroup?: AgentHubGroup }
+	| { kind: "council"; group: CouncilGroupView; agentGroup?: AgentHubGroup };
+
+/** Resolve the Agents hub group of an item whether tagged by `dispatchBoardItems` or built directly. */
+export function itemAgentGroup(item: DispatchBoardItem): AgentHubGroup {
+	if (item.agentGroup !== undefined) return item.agentGroup;
+	if (item.kind === "run") return rowAgentGroup(item.row);
+	return item.group.members.some((member) => member.settled !== true) ? "running" : "completed";
+}
 
 /**
- * Board order with councils folded in place. A council occupies the position of
- * its first row and its remaining rows are consumed, so the board never shows a
- * member both inside its group and beside it.
+ * Board order with councils folded in place and grouped by Needs input -> Running -> Completed.
+ * Within each group, rows preserve their existing relative order.
  */
 export function dispatchBoardItems(
 	rows: ReadonlyArray<DispatchBoardRow>,
@@ -249,18 +289,38 @@ export function dispatchBoardItems(
 	for (const row of rows) {
 		const group = row.council?.group;
 		if (group === undefined) {
-			items.push({ kind: "run", row });
+			items.push({ kind: "run", row, agentGroup: rowAgentGroup(row) });
 			continue;
 		}
 		if (emitted.has(group)) continue;
 		emitted.add(group);
-		items.push({ kind: "council", group: foldCouncilGroup(group, byGroup.get(group) ?? [row], selectedRunId) });
+		const memberRows = byGroup.get(group) ?? [row];
+		const agentGroup: AgentHubGroup = memberRows.some(rowNeedsInput)
+			? "needs-input"
+			: memberRows.some((entry) => !isTerminalStatus(entry.status))
+				? "running"
+				: "completed";
+		items.push({ kind: "council", group: foldCouncilGroup(group, memberRows, selectedRunId), agentGroup });
 	}
-	return items;
+	return items
+		.map((item, index) => ({ item, index }))
+		.sort(
+			(a, b) => AGENT_GROUP_ORDER[itemAgentGroup(a.item)] - AGENT_GROUP_ORDER[itemAgentGroup(b.item)] || a.index - b.index,
+		)
+		.map(({ item }) => item);
 }
 
 export function itemFromEarlierSession(item: DispatchBoardItem): boolean {
 	return item.kind === "run" ? item.row.earlier === true : item.group.earlier === true;
+}
+
+/** Section header rule for Needs input / Running / Completed inside the Agents hub table. */
+export function agentGroupRule(theme: PancodeTheme, group: AgentHubGroup, count: number, width: number): string {
+	const rule = GLYPH.innerDivider;
+	const label = AGENT_GROUP_LABEL[group];
+	const text = truncateToWidth(`${rule}${rule} ${label}${SEP}${count} `, width, GLYPH.ellipsis, false);
+	const token = group === "needs-input" ? "attention" : group === "running" ? "action" : "annotation";
+	return theme.fg(token, `${text}${rule.repeat(Math.max(0, width - visibleWidth(text)))}`);
 }
 
 /** The rule over the runs an earlier PanCode recorded: dim, named and counted, so it reads without colour too. */

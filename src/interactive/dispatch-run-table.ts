@@ -130,6 +130,11 @@ export function runStatusCell(
 					: COMPACT_CAVEAT_WORD[failure.kind];
 		return theme.fg(mark.token, `${mark.glyph} ${words}`);
 	}
+	if (row.peer !== undefined) {
+		if (row.peer.state === "blocked") return theme.fg("attention", `${GLYPH.phaseBlocked} needs input`);
+		if (row.peer.state === "idle") return theme.fg("annotation", `${GLYPH.queued} peer idle`);
+		return theme.fg("action", `${GLYPH.running} peer`);
+	}
 	if (waitsOnOperator(row)) return theme.fg("attention", `${GLYPH.phaseBlocked} needs approval`);
 	const full = dispatchStatusPresentation(row.status, {
 		...(row.status === "running" && tick !== undefined ? { tick } : {}),
@@ -562,6 +567,7 @@ export function runTableRows(
 export function runRuleTitle(row: DispatchBoardRow): string {
 	// A plan is known by its name; its root id is for the shell command its detail gives.
 	if (row.plan !== undefined) return agentDisplayLabel(row);
+	if (row.peer !== undefined) return `${row.peer.label}${SEP}${row.peer.paneId}`;
 	return `${agentDisplayLabel(row)}${SEP}${row.runId}`;
 }
 
@@ -572,7 +578,9 @@ export function rowSignature(row: DispatchBoardRow): string {
 		row.telemetry?.activity.elapsed.display ?? row.elapsedMs,
 		row.usage.kind === "ready" ? `${row.usage.total.display}/${row.usage.usd.display}` : row.usage.kind,
 		row.ttft,
-		row.progress ? `${row.progress.phase}:${row.progress.tailText.length}:${row.progress.recentActions.length}` : "",
+		row.progress
+			? `${row.progress.phase}:${row.progress.awaitingApproval ? 1 : 0}:${row.progress.tailText.length}:${row.progress.recentActions.length}`
+			: "",
 		row.currentTool ?? "",
 		row.recentTools?.length ?? 0,
 		row.retry ? `${row.retry.attempt}@${row.retry.dueAtMs}` : "",
@@ -584,6 +592,7 @@ export function rowSignature(row: DispatchBoardRow): string {
 		row.host ?? "",
 		row.taskSummary?.length ?? 0,
 		row.plan ? row.plan.steps.map((step) => step.state).join(",") : "",
+		row.peer ? `${row.peer.paneId}:${row.peer.state}:${row.peer.agent ?? ""}` : "",
 	].join("|");
 }
 

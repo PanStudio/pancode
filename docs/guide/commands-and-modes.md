@@ -805,7 +805,7 @@ Three rules cover every key:
 | `Alt+O` | `o` | Cycle output detail: compact, standard, detailed | |
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
-| `Alt+W` | `w` | Workers dock when terminal panes are active (first tap shows it and leaves the keyboard in PanCode, a tap on a visible dock parks it, a second tap within 400 ms closes it); the Fleet Runs board without a pane host | `/fleet` |
+| `Alt+W` | `w` | Toggle the in-process Agents hub | `/fleet` |
 | `Alt+E` | `e` | Show or hide the files pane (first tap), close it (second tap within 400 ms); bound inside Yazi too | `/files` |
 | `Alt+K` | `k` | Toggle the in-process Board panel | `/board` |
 | `Alt+S` | `s` | Send now: interrupt the run with the draft, or flush the queue when the draft is empty; ordinary send while idle | |

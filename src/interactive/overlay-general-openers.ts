@@ -314,7 +314,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.transitions.handle = showOverlayFrameFactory(deps.tui, deps.dispatchBoard, {
 			markerId: "dispatch-board",
 			canvas: true,
-			title: "Fleet Runs",
+			title: "Agents",
 			footerHint: dispatchBoardHint,
 			anchor: "center",
 			width: Math.max(1, deps.terminal.columns - 4),

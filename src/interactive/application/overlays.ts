@@ -133,17 +133,104 @@ export function createAppOverlays(scope: ApplicationScope) {
 			scope.sessionFile.observeAskUserOpened(roundId, questions, origin),
 		onAskUserRoundClosed: (roundId) => scope.sessionFile.observeAskUserClosed(roundId),
 	});
-	const { closeOverlay, openResumeOverlayState, toggleDispatchBoardOverlay } = scope.overlayLifecycle;
+	const { closeOverlay, openResumeOverlayState } = scope.overlayLifecycle;
+	const toggleDispatchBoardOverlay = (): void => {
+		scope.appPresentation.agentsPeers.refresh();
+		scope.overlayLifecycle.toggleDispatchBoardOverlay();
+	};
+	dispatchBoard.setNewDispatchKey(() => true);
 
 	const { cancelSelectedDispatch, steerSelectedDispatch } = createDispatchSteering({
 		getSelectedRow: () => dispatchBoard.selectedRow(),
 		notify,
 		abortDispatch: (runId) => deps.dispatch.abort(runId),
 		cancelPlan: (rootId) => dispatchBoardStore.plans.cancel(rootId),
+		closePeer: (target, label) => {
+			const panes = deps.panes;
+			if (!panes) return;
+			void panes.close(target).then((res) => {
+				if (res.status === "closed") notify("info", `closed peer ${label}`, `dispatch-board:peer:${target}`);
+				else if (res.status === "not-found")
+					notify("info", `peer ${label} is already closed`, `dispatch-board:peer:${target}`);
+				else notify("warning", res.reason, `dispatch-board:peer:${target}`);
+				tui.requestRender();
+			});
+		},
 		editor,
 		closeOverlay,
 		requestRender: () => tui.requestRender(),
 	});
+
+	const openInlineSteer = (): void => {
+		const target = dispatchBoard.openInlineSteer();
+		if (target !== null) {
+			tui.requestRender();
+			return;
+		}
+		const row = dispatchBoard.selectedRow();
+		if (row?.peer !== undefined && row.peer.state === "blocked") {
+			notify(
+				"info",
+				`${row.peer.label} is blocked on input in its pane; press f to focus it`,
+				`dispatch-board:peer:${row.runId}`,
+			);
+			tui.requestRender();
+			return;
+		}
+		steerSelectedDispatch();
+	};
+
+	const handleInlineSteerInput = (data: string): void => {
+		const outcome = dispatchBoard.handleInlineSteerInput(data);
+		if (outcome.kind === "submit") {
+			const { row, text } = outcome;
+			if (row.peer !== undefined) {
+				const peer = row.peer;
+				const panes = deps.panes;
+				if (!panes) {
+					notify("info", `pane peer ${peer.label} is unavailable`, `dispatch-board:peer:${peer.paneId}`);
+				} else {
+					void panes.send({ target: peer.target, text }).then((res) => {
+						if (res.status === "sent") {
+							notify(
+								"info",
+								res.queued ? `queued prompt for ${peer.label}` : `sent prompt to ${peer.label}`,
+								`dispatch-board:peer:${peer.paneId}`,
+							);
+						} else if (res.status === "unconfirmed") {
+							notify("info", `prompt handed to ${peer.label} (unconfirmed)`, `dispatch-board:peer:${peer.paneId}`);
+						} else if (res.status === "not-found") {
+							notify("warning", `peer ${peer.label} is no longer open`, `dispatch-board:peer:${peer.paneId}`);
+						} else notify("warning", res.reason, `dispatch-board:peer:${peer.paneId}`);
+						tui.requestRender();
+					});
+				}
+			} else {
+				try {
+					deps.dispatch.steer(row.runId, text);
+					notify("info", `steered ${row.agentId}`, `dispatch-board:steer:${row.runId}`);
+				} catch (err) {
+					const msg = err instanceof Error ? err.message : String(err);
+					notify("error", `could not steer ${row.agentId}: ${msg}`, `dispatch-board:steer:${row.runId}`);
+				}
+			}
+		}
+		tui.requestRender();
+	};
+
+	const focusSelectedPeer = (): boolean => {
+		const peer = dispatchBoard.selectedRow()?.peer;
+		if (peer === undefined || !deps.mux?.available()) return false;
+		void deps.mux.focusPane(peer.paneId);
+		return true;
+	};
+
+	const startNewDispatch = (): void => {
+		closeOverlay();
+		if (editor.getText().trim().length === 0) editor.setText("/run ");
+		editor.focused = true;
+		tui.requestRender();
+	};
 
 	const cancelActiveRun = (): void => {
 		operatorExtensions?.cancel();
@@ -241,6 +328,10 @@ export function createAppOverlays(scope: ApplicationScope) {
 		toggleDispatchBoardOverlay,
 		cancelSelectedDispatch,
 		steerSelectedDispatch,
+		openInlineSteer,
+		handleInlineSteerInput,
+		focusSelectedPeer,
+		startNewDispatch,
 		cancelActiveRun,
 		startNewSession,
 		pendingNewSession: () => newSessionInFlight,

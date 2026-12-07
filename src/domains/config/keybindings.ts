@@ -131,8 +131,8 @@ export const PANCODE_APP_KEYBINDINGS = {
 	},
 	"pancode.dispatchBoard.toggle": {
 		defaultKeys: "alt+w",
-		label: "Workers",
-		description: "Workers dock: show or hide (twice quickly closes); the Fleet Runs board without panes",
+		label: "Agents",
+		description: "Toggle the in-process Agents hub (/fleet)",
 		command: "/fleet",
 		scope: "composer",
 		kind: "toggle",
