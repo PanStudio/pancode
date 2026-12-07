@@ -253,7 +253,8 @@ export function createJobController(options: JobControllerOptions): JobControlle
 			}
 		});
 		execution.started = true;
-		execution.timeoutAt = spanNow() + jobExecutionTimeoutMs(job.spec, execution.kind);
+		execution.startedMono = spanNow();
+		execution.timeoutAt = execution.startedMono + jobExecutionTimeoutMs(job.spec, execution.kind);
 		schedule();
 		return true;
 	}

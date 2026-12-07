@@ -122,6 +122,7 @@ function validateRecord(value: unknown, owner: JobOwner): asserts value is JobRe
 		validTime(v.scheduledAt) &&
 		nullableTime(v.startedAt) &&
 		nullableTime(v.endedAt) &&
+		(v.durationMs === undefined || validTime(v.durationMs)) &&
 		["pending", "running", "terminal"].includes(String(v.state)) &&
 		evidence(v.evidence);
 	if (
@@ -141,6 +142,7 @@ function validateRecord(value: unknown, owner: JobOwner): asserts value is JobRe
 			!validTime(d.createdAt) ||
 			!nullableTime(d.startedAt) ||
 			!nullableTime(d.endedAt) ||
+			!(d.durationMs === undefined || validTime(d.durationMs)) ||
 			!evidence(d.evidence) ||
 			!(d.reason === null || typeof d.reason === "string") ||
 			!(d.continuation === undefined || typeof d.continuation === "string"))

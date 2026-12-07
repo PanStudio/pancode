@@ -743,16 +743,17 @@ export function renderDeckDrawer(
 		const pushLastTurnRow = (): void => {
 			if (rows.length >= preTraceLimit) return;
 			const lastTurn = state.agent.lastTurn;
-			const lastElapsed =
-				lastTurn !== null ? formatElapsed(Math.max(0, lastTurn.elapsedMs - (lastTurn.humanWaitMs ?? 0))) : "";
+			const waited = lastTurn?.humanWaitMs ?? 0;
+			const lastElapsed = lastTurn !== null ? formatElapsed(Math.max(0, lastTurn.elapsedMs - waited)) : "";
+			const lastClock = lastElapsed && waited >= 1000 ? `${lastElapsed} (${formatElapsed(waited)} waiting)` : lastElapsed;
 			const turn = telemetry.kind === "ready" ? telemetry.turn : null;
 			const turnMetrics = [
 				...(turn?.prompt ? [`${theme.fg("fieldName", "in")} ${theme.fg("counter", turn.prompt)}`] : []),
 				...(turn?.output ? [`${theme.fg("fieldName", "out")} ${theme.fg("counter", turn.output)}`] : []),
 				...(turn?.cacheRead ? [`${theme.fg("fieldName", "cached")} ${theme.fg("wordmark", turn.cacheRead)}`] : []),
 			].join(sep);
-			const lastNote = lastElapsed ? theme.fg("annotation", lastElapsed) : "";
-			const turnBody = turnMetrics || (lastElapsed ? theme.fg("annotation", `completed in ${lastElapsed}`) : "");
+			const lastNote = lastClock ? theme.fg("annotation", lastClock) : "";
+			const turnBody = turnMetrics || (lastClock ? theme.fg("annotation", `completed in ${lastClock}`) : "");
 			if (turnBody) {
 				const turnTag = innerW < 68 ? "TURN" : "LAST TURN";
 				rows.push(taggedRow(theme, turnTag, "sectionHeading", turnBody, turnMetrics ? lastNote : "", innerW));

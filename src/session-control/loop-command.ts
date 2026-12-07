@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { formatElapsed } from "../core/format-time.js";
 import type { JobControlAction, JobOwner, JobPredicate, JobRecord } from "../core/job-types.js";
 import { jobPollFailure } from "../core/job-types.js";
 import { plainOutcomeLabel } from "../domains/dispatch/failure-headline.js";
@@ -486,7 +487,9 @@ function dueText(job: JobRecord, now: number): string {
 
 function lastOutcomeText(job: JobRecord): string | null {
 	const last = job.history[job.history.length - 1] ?? null;
-	return last?.evidence ? plainOutcomeLabel(last.evidence.outcome) : null;
+	if (!last?.evidence) return null;
+	const outcome = plainOutcomeLabel(last.evidence.outcome);
+	return last.durationMs !== undefined ? `${outcome} (${formatElapsed(last.durationMs)})` : outcome;
 }
 
 /**
@@ -636,15 +639,17 @@ export function loopJobDetail(
 	if (job.pendingReason !== null) lines.push(`waiting: ${preview(job.pendingReason, SUMMARY_CHARS)}`);
 	const last = job.history[job.history.length - 1] ?? null;
 	if (last?.evidence) {
+		const duration = last.durationMs !== undefined ? ` in ${formatElapsed(last.durationMs)}` : "";
 		lines.push(
-			`last run ${plainOutcomeLabel(last.evidence.outcome)}${last.evidence.summary ? `: ${preview(last.evidence.summary, SUMMARY_CHARS)}` : ""}${last.evidence.truncated ? " (output truncated)" : ""}`,
+			`last run ${plainOutcomeLabel(last.evidence.outcome)}${duration}${last.evidence.summary ? `: ${preview(last.evidence.summary, SUMMARY_CHARS)}` : ""}${last.evidence.truncated ? " (output truncated)" : ""}`,
 		);
 	}
 	if (job.consecutiveFailures > 0)
 		lines.push(`${job.consecutiveFailures} consecutive failure${job.consecutiveFailures === 1 ? "" : "s"}`);
 	if (job.delivery !== null) {
+		const duration = job.delivery.durationMs !== undefined ? ` in ${formatElapsed(job.delivery.durationMs)}` : "";
 		lines.push(
-			`${job.delivery.kind === "main_turn" ? "follow-up turn" : "notice"} ${job.delivery.state}${job.delivery.reason ? `: ${preview(job.delivery.reason, SUMMARY_CHARS)}` : ""}`,
+			`${job.delivery.kind === "main_turn" ? "follow-up turn" : "notice"} ${job.delivery.state}${duration}${job.delivery.reason ? `: ${preview(job.delivery.reason, SUMMARY_CHARS)}` : ""}`,
 		);
 	}
 	if (spend !== null) lines.push(`cost ${spend}`);

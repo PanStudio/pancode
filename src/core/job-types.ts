@@ -128,6 +128,8 @@ interface JobOccurrence {
 	scheduledAt: number;
 	startedAt: number | null;
 	endedAt: number | null;
+	/** Monotonic execution duration in milliseconds, from start acknowledgement to settlement. */
+	durationMs?: number;
 	state: "pending" | "running" | "terminal";
 	evidence: JobEvidence | null;
 }
@@ -139,6 +141,8 @@ interface JobDelivery {
 	createdAt: number;
 	startedAt: number | null;
 	endedAt: number | null;
+	/** Monotonic delivery duration in milliseconds, from start acknowledgement to settlement. */
+	durationMs?: number;
 	reason: string | null;
 	evidence: JobEvidence | null;
 	/** Set when this delivery continues a stopped turn at yolo rather than following up on a match (#445). */

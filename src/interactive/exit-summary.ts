@@ -579,6 +579,9 @@ export function renderExitSummary(
 			lines: [
 				clean([
 					formatElapsed(snapshot.wallMs),
+					...(snapshot.humanWaitMs !== undefined && snapshot.humanWaitMs >= 1000
+						? [`${formatElapsed(snapshot.humanWaitMs)} waiting on you`]
+						: []),
 					...(spend.kind !== "ready"
 						? [`model time ${SPEND_NOT_AVAILABLE}`]
 						: spend.callTime === USAGE_NOT_MEASURED
