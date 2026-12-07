@@ -43,6 +43,7 @@ export function serverOptions(args: string[]) {
 			"no-open": { type: "boolean", default: false },
 			"idle-exit": { type: "string" },
 			"token-stdin": { type: "boolean", default: false },
+			"attach-running": { type: "boolean", default: false },
 			"log-file": { type: "string" },
 			persistent: { type: "string" },
 			path: { type: "string" },
@@ -56,6 +57,22 @@ export function serverOptions(args: string[]) {
 			throw new Error(`--${name} must be an integer from ${min} to ${max}.`);
 		return number;
 	};
+	// Private SSH command mode: borrowing may replace only the usual scoped private launch.
+	if (
+		values["attach-running"] &&
+		(!values["token-stdin"] ||
+			!values.foreground ||
+			!values["no-open"] ||
+			values.port !== "0" ||
+			values.listen !== undefined ||
+			values.persistent !== undefined ||
+			values.fixture ||
+			values["idle-exit"] === undefined ||
+			values.open ||
+			values["log-file"] !== undefined ||
+			values.path !== undefined)
+	)
+		throw new Error("An attachment requires a private token-stdin command channel.");
 	if (values["log-file"] === "") throw new Error("--log-file must name a file.");
 	const path = values.path ?? "/";
 	let decoded: string;
@@ -121,6 +138,7 @@ export function serverOptions(args: string[]) {
 		open: values["no-open"] || values.persistent !== undefined ? "never" : values.open ? "always" : ("auto" as OpenMode),
 		/** The token arrives as the first line of stdin, and stdin's end tells the server its parent is gone. */
 		tokenStdin: values["token-stdin"],
+		attachRunning: values["attach-running"],
 		logFile: values["log-file"],
 		persistent: values.persistent,
 		path,

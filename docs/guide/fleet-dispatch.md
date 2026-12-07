@@ -275,9 +275,9 @@ the settings side. Any connection, model or host pin makes the call's routing po
 
 ## Host setup
 
-A fleet host is a machine where a worker process runs. It is separate from an
-inference connection: a local worker using a remote model still records `host: local`.
-The implicit `local` host always exists and is never declared in `fleet.hosts`.
+Sending a worker does not move your session. From a laptop session, Panos can run a job on a server and bring the result back to that conversation. Register the server **on the laptop**, then check the project there. A session on the server uses the server's own host list, not the laptop's.
+
+Worker placement is separate from model choice: a local worker using a remote model still records `host: local`. The implicit `local` host always exists and is never declared in `fleet.hosts`.
 
 Start from the project root with noninteractive SSH access. One command adds
 the host, installs this exact client build when the host lacks it, creates the
@@ -362,18 +362,7 @@ saved in the global settings only. Removal affects saved configuration and leave
 remote files in place. `pancode fleet hosts remove host-a` does the same;
 a standing `fleet.defaultHost` preference that names the host must be cleared first.
 
-The desktop app ([gui.md](gui.md#switching-machines)) lists the same SSH hosts on its **Hosts** page
-and in a sidebar machine switcher. Opening a host starts that host's own desktop app over
-SSH (`pancode gui --foreground --port 0 --no-open --idle-exit <ms> --token-stdin`,
-with a fresh token on stdin), forwards a loopback port to it, and serves it under
-`/m/<id>/` in the same window, so the app on this machine stays the one the browser
-talks to. The host must run the same PanCode version as the app, and the same build when
-both sides report one; a mismatch names `pancode fleet hosts install <id> --yes`. The host's app exits
-after 10 idle minutes. A broken channel reconnects with backoff up to five times, and when the sixth
-consecutive connection fails the attachment stays failed until the host is opened
-again. Stopping the app stops every channel
-([host-attach.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/services/host-attach.ts),
-[ssh-model.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/ssh-model.ts)).
+The [machine switcher](gui.md#switching-machines) uses the SSH host list of the machine where the browser connected. Opening a host shows that host's projects and sessions; it does not dispatch a worker or require that host to have your current project. A host can open normally while a worker check reports a missing or behind checkout. If all you need is a browser link to the server, [no SSH registration is needed](gui.md#from-another-machine).
 
 ### Exact client installation
 

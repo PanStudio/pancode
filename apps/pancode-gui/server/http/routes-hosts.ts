@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import type { Hono } from "hono";
 import type { HostAttachment, HostAttachmentState } from "../../contracts/hosts.js";
 import { routes } from "../../contracts/routes.js";
-import { clientCredential, dropClientCredential, proxyRequest } from "../local-server.js";
+import { clientCredential, dropClientCredential, type LaunchIdentity, proxyRequest } from "../local-server.js";
 import type { EventHub } from "../services/event-hub.js";
 import type { HostsService } from "../services/hosts.js";
 import { AppProblem, decodeRequestPath } from "../services/problem.js";
@@ -13,7 +13,7 @@ import { idempotencyKey, register } from "./validate.js";
 
 /** Where a host's GUI answers, once it does: the forward's local port, and the port the host listens on. */
 export type HostRoute =
-	| { kind: "ready"; port: number; remotePort: number; token: string }
+	| { kind: "ready"; port: number; remotePort: number; token: LaunchIdentity }
 	| { kind: "pending"; state: Exclude<HostAttachmentState, "ready"> };
 
 /** What the attach routes and the proxy need from the per-machine supervisor. */
@@ -87,6 +87,11 @@ export function hostsRoutes(app: Hono, hub: EventHub, machines?: HostsService, a
 		const path = url.pathname.slice(`/m/${id}`.length);
 		// Compare the path the host routes, decoded and without a trailing slash, so an encoded name cannot pass.
 		const routed = decodeRequestPath(path).replace(/\/+$/u, "");
+		if (routed === routes.workspacePick.path && context.req.method === routes.workspacePick.method)
+			return context.json({
+				status: "unavailable",
+				reason: "A folder dialog would open on the server's screen. Type the path instead.",
+			});
 		// A browser's credentials and tickets belong to this app; the host issues its own.
 		if (
 			routed === routes.authClients.path ||
@@ -112,7 +117,16 @@ export function hostsRoutes(app: Hono, hub: EventHub, machines?: HostsService, a
 		} catch {
 			credential = null;
 		}
-		if (credential === null) throw refused();
+		// An exchange can outlast the attachment that started it. Never send that credential or body on a new route.
+		const current = attached().route(id);
+		if (
+			credential === null ||
+			current?.kind !== "ready" ||
+			current.token !== route.token ||
+			current.port !== route.port ||
+			current.remotePort !== route.remotePort
+		)
+			throw refused();
 		// The browser's ticket was spent here. This hop can carry a header, so even a stream travels on
 		// this app's bearer at the host.
 		url.searchParams.delete("token");

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { machinePrefix } from "../../contracts/pages.js";
 import {
 	acknowledgeFirstRequest,
 	decodeHomeDraft,
@@ -9,7 +10,8 @@ import {
 } from "./home-draft-model.js";
 
 // The explicit Forget Browser action already clears this namespace before reloading.
-const KEY = "pancode-draft:home-first-task";
+const draftKey = () =>
+	`pancode-draft:home-first-task${machinePrefix(globalThis.location?.pathname ?? "")?.prefix ?? ""}`;
 let state: HomeDraft | undefined;
 const listeners = new Set<() => void>();
 let busy = false;
@@ -17,7 +19,7 @@ let busy = false;
 export function homeDraft(): HomeDraft {
 	if (!state) {
 		try {
-			state = decodeHomeDraft(sessionStorage.getItem(KEY));
+			state = decodeHomeDraft(sessionStorage.getItem(draftKey()));
 		} catch {
 			// Route continuity still works in memory when per-tab storage is disabled.
 			state = decodeHomeDraft(null);
@@ -44,7 +46,7 @@ export function updateHomeDraft(patch: Partial<HomeDraft>): void {
 		(patch.workspaceId !== undefined && patch.workspaceId !== previous.workspaceId);
 	state = { ...previous, ...patch, revision: Math.min(previous.revision + (edited ? 1 : 0), Number.MAX_SAFE_INTEGER) };
 	try {
-		sessionStorage.setItem(KEY, JSON.stringify(state));
+		sessionStorage.setItem(draftKey(), JSON.stringify(state));
 	} catch {
 		// Keep the in-memory draft when browser storage is unavailable or full.
 	}

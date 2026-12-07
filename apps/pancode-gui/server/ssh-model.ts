@@ -96,12 +96,16 @@ export function sshForwardArgs(endpoint: SshEndpoint, localPort: number, remoteP
  * names the installed CLI with a trailing `worker`; a host registered by hand runs the `pancode`
  * on its PATH, which is what the worker transport assumes too.
  */
-export function remoteGuiCommand(entry: string | null | undefined, idleMs = REMOTE_GUI_IDLE_MS): string {
+export function remoteGuiCommand(
+	entry: string | null | undefined,
+	idleMs = REMOTE_GUI_IDLE_MS,
+	attachRunning = false,
+): string {
 	if (!Number.isInteger(idleMs) || idleMs < 1)
 		throw new RangeError("The remote idle exit must be a positive number of milliseconds.");
 	const trimmed = entry?.trim() ?? "";
 	const cli = trimmed === "" ? "pancode" : trimmed.replace(/\s+worker$/u, "");
-	return `${cli} gui --foreground --port 0 --no-open --idle-exit ${idleMs} --token-stdin`;
+	return `${cli} gui --foreground --port 0 --no-open --idle-exit ${idleMs} --token-stdin${attachRunning ? " --attach-running" : ""}`;
 }
 
 /** The port in a private server's ready line, which is its launch link, with or without a token fragment. */

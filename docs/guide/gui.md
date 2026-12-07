@@ -29,7 +29,7 @@ pancode gui launcher install|status|uninstall
 
 ### Choosing a server
 
-A bare `pancode gui` picks between two kinds of server:
+A bare `pancode gui` first looks for this home's running foreground `--listen` app. If it finds one, it prints fresh links without restarting it. Otherwise it uses:
 
 - **The background app**, when this installation has one installed (Linux, macOS or Windows). `gui` starts the service if it is stopped, waits for it to answer (up to 15 seconds), prints the launch link, opens the app when a browser opens (under WSL an app window that is already open is focused and, when `--path` names a page, shown that page, see [One app window](#one-app-window)) and returns the terminal. If the running app reports a different PanCode version and is idle, `gui` restarts it first. If the app is busy, `gui` prints a line naming both versions and the command that restarts it.
 - **A private server** for this terminal. It listens on `127.0.0.1` on a free port, prints its launch link on stdout and runs until Ctrl+C. SIGINT, SIGTERM and SIGHUP (the terminal closing) close the server, stop every owned ACP child and exit.
@@ -108,9 +108,11 @@ Under WSL with Windows interop, `install` also creates `PanCode.lnk` in the Wind
 
 ## From another machine
 
-PanCode can run on one machine, such as a server, a cluster login node or a homelab box, while a person works in it from another. There are two ways, and both end at the same app with the same sessions.
+The machine you open is where your next action happens. Open a server from a phone, and its folder picker, projects and sessions belong to the server, not the phone. Switch back to your laptop and its conversations are where you left them. Nothing moves between machines.
 
-**With PanCode on both machines, use the machine switcher.** Register the server once with `pancode fleet hosts add <id> --host <SSH alias or address>`, or `Add host` on the Hosts page, put the same build on it with `pancode fleet hosts install <id> --yes`, then pick it in the switcher ([Switching machines](#switching-machines)). The local app starts the server's GUI over SSH and proxies to it. The server opens no network port, and the browser stays on `127.0.0.1`.
+To keep a laptop conversation and run just one job on the server, [send a worker](fleet-dispatch.md#host-setup) instead. Only the worker needs the laptop project on the server.
+
+**With PanCode on both machines, use the machine switcher.** On the laptop, register the server with `pancode fleet hosts add <id> --host <SSH alias or address>` or `Add host` on the Hosts page. Choose it in the [switcher](#switching-machines). SSH carries the connection; the server need not expose a network listener. The browser stays at the address it first opened, even when that was a network link rather than loopback.
 
 **With only a browser on the other machine, let the server listen on the network.** `--listen <ip>` adds one address of the server next to loopback:
 
@@ -122,7 +124,7 @@ server$ pancode gui --listen 100.101.102.103 --port 4343
 [pancode:gui] From another machine: http://100.101.102.103:4343/#ticket=<ticket>
 ```
 
-Open the second link in a browser on any machine that reaches that address. Like every launch link it works once, within 60 seconds. The first link still works on the server itself. A private server prints its links once, at start, so a missed minute or a second browser means starting it again.
+Open the second link in a browser on any machine that reaches that address. Like every launch link it works once, within 60 seconds. The first link still works on the server itself. For another browser or an expired link, leave that server running. In another terminal on the server, run `pancode gui --no-open` with the same installation and PanCode home. Open the fresh network link in a new tab.
 
 For a server that keeps running after the terminal closes, install the background app with the address: `pancode gui background install --listen 100.101.102.103`. After that, `pancode gui` on the server, for example `ssh server pancode gui`, prints a fresh pair of links each time, so a second browser or a signed-out one gets its own link that way. On a Linux server nobody logs in to at a desktop, `loginctl enable-linger` lets the user service start at boot.
 
@@ -322,11 +324,11 @@ A `Back to work` link at the top returns to the last page outside Settings mode,
 
 ### Switching machines
 
-Below the rail's header, the machine switcher names the machine whose desktop app this window shows: `This machine`, or a registered fleet host's id followed by the host's own reported host name when it differs from the id. Its menu lists this machine first, then every host in the fleet registry (`pancode fleet hosts add`, or `Add host` on the Hosts page) by id, each with its SSH address and a state: `Here`, `Not connected`, `Connecting…`, `Connected`, `Failed` or `Version mismatch` ([host-switcher-model.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/client/shell/host-switcher-model.ts)). The Hosts page's Open action does the same as choosing a host in the menu. Both always talk to the desktop app on this machine, so a window that shows a host can always switch back or move on.
+The machine switcher names the machine whose projects and sessions the window shows. Its menu starts with the machine serving the browser address, then lists that machine's registered SSH hosts. Switch back there at any time. The Hosts page separates opening a host's PanCode from checking whether it can run workers for the selected project.
 
-Opening a host that is not connected starts its own GUI over SSH and waits for it to become ready ([host-attach.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/services/host-attach.ts), [ssh-model.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/ssh-model.ts)):
+Opening a host uses two SSH channels:
 
-- **Command channel.** `ssh -T` with `BatchMode=yes` runs `pancode gui --foreground --port 0 --no-open --idle-exit 600000 --token-stdin` on the host, using the CLI in front of the registry's worker entry for that host, or `pancode` on the host's `PATH` when none is recorded. A fresh token goes in as stdin's first line, and the host's launch line names its port. The host's GUI stops itself after 10 minutes without a request or open stream, and the host then shows `Not connected` until the next Open.
+- **Command channel.** The host's CLI looks for one verified running app for its home and installation. Direct and switched windows then share one server, including session control. Closing the connection leaves that app running. If none is available, the switcher starts a private GUI that exits on disconnect or after 10 idle minutes. If several matching apps are running, stop the extras and retry.
 - **Forward.** A second `ssh -N` forwards a free loopback port on this machine to the host's GUI port, with `ExitOnForwardFailure=yes` and without sharing a multiplexed master connection. Its `LocalCommand` prints one line once ssh has set up the forward, and the local server contacts the forwarded port only after that line. A forward that prints nothing within 30 seconds, or that exits before the host's GUI has answered through it, fails the attach.
 - **Version gate.** The host must run the same PanCode version and, when both sides report one, the same build, because the browser client comes from this machine. Otherwise the host shows `Version mismatch` and names `pancode fleet hosts install <id> --yes`.
 - **Reconnects.** A failed or broken connection is retried up to five times, after 1, 2, 4, 8 and 16 seconds. When the last retry fails too, the host stays `Failed` until it is opened again.
@@ -578,7 +580,7 @@ The dialog works through `GET /api/workspaces/:id/reports`, `POST /api/workspace
 | Skills (`/skills`) | The skills available in the current project, with a search box and a link to the hub for installing or removing packs. The rail has no link to it; the Explore drawer and the command palette list it as `Skills`. The Hub page has its own Skills tab. |
 | Programs (`/programs`) | Pinned external tools, how each resolves (PATH or the vendored copy), and install and remove operations with progress. |
 | System | Installation findings, PanCode folders, and detected coding agents under `External coding agents` (`/system/interop`) with accept and decline decisions. |
-| Hosts (`/hosts`) | The fleet's registered SSH machines, how to add one and each one's readiness, with an Open action that switches this window to the machine's own GUI (see [Switching machines](#switching-machines)). |
+| Hosts (`/hosts`) | The active machine's registered SSH hosts and worker readiness for the selected project. At the machine where the browser connected, Open switches to the host's own GUI (see [Switching machines](#switching-machines)). |
 | Usage | The 30-day `usage report` for the workspace, read from the telemetry read model: spend, token composition, origins, models, skills and suggestions, the report's step pipeline, tool decision and permission decision counts, and an Economics section: extra charge, API equivalent, seat credits, local energy and cash per currency, one row per funding pool, each declared fee once per pool and period, and the reference price rows with their as-of dates. Estimates are labelled, and the headline cost figure is the route price. |
 | Traces, Fleet, Evidence | Run history, newest write first (`/api/traces/runs`), with each run's numbers, timeline and cost from the telemetry read model (`/api/telemetry/runs/:runId`, `/timeline`, `/cost`); saved fleet executions, collectives, dispatched workers and the `Run journals` list, which pages through `/api/telemetry/runs`; and each run's evidence with its findings and provenance, read from its sealed run scope. A compromised run's verdict line is the sentence the TUI worker card prints, naming the check that decided it, plus `The record seal is intact.` when the seal verified. A run's checks list one row per sealed fact (verification, typed checks, host checks, contract conformance and quality, response schema, and `Claimed checks`), only under a seal that verifies. `Claimed checks` reads `<n> of <m> claims grounded`; it fails when the run executed no command that could have produced a claimed pass, and warns `These checks passed before a later edit to <paths> and need a rerun.` when a claimed check passed before a later edit (`apps/pancode-gui/client/pages/traces/run-record-checks-model.ts`). |
 

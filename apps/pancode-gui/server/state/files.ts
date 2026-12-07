@@ -15,6 +15,8 @@ import {
 } from "../pancode/http-shims.js";
 import { AppProblem } from "../services/problem.js";
 
+/** Non-credential GUI state files under `<state>/gui/`. */
+export type StateName = "workspaces" | "children";
 /** A bakery claim. */
 type Owner = {
 	id: string;
@@ -130,7 +132,7 @@ export class AppFiles {
 		return realpath(this.state);
 	}
 	/** Canonical absolute path to a GUI state JSON file under `<state>/gui/`. */
-	async filePath(name: "workspaces" | "children"): Promise<string> {
+	async filePath(name: StateName): Promise<string> {
 		return join(await this.directory(), `${name}.json`);
 	}
 	private async directory() {
@@ -144,7 +146,7 @@ export class AppFiles {
 			throw new AppProblem("validation", `Application state directory ${path} escapes its configured root ${state}.`);
 		return root;
 	}
-	async read(name: "workspaces" | "children"): Promise<unknown> {
+	async read(name: StateName): Promise<unknown> {
 		const root = await this.directory();
 		const target = join(root, `${name}.json`);
 		try {
@@ -164,7 +166,7 @@ export class AppFiles {
 		}
 	}
 	async update<T>(
-		name: "workspaces" | "children",
+		name: StateName,
 		change: (current: unknown, file: string) => { value: unknown; result: T },
 	): Promise<T> {
 		const root = await this.directory(),

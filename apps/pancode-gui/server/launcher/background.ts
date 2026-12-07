@@ -683,7 +683,7 @@ export async function ticketUrl(
 ) {
 	const state = await owned(directory, true, platform);
 	const next = new URL(url);
-	const ticket = state.status === "installed" ? await mint(Number(next.port), state.config.token) : null;
+	const ticket = state.status === "installed" ? await mint(Number(next.port || 80), state.config.token) : null;
 	if (ticket) next.hash = `ticket=${ticket}`;
 	return next.href;
 }
@@ -695,7 +695,11 @@ export async function networkTicketUrl(directory: string, url: string, platform:
 	const state = await owned(directory, true, platform);
 	if (state.status !== "installed" || !state.config.listen) return null;
 	const local = new URL(url);
-	return ticketUrl(directory, `${networkOrigin(state.config.listen, local.port)}${local.pathname}`, undefined, platform);
+	const port = Number(local.port || 80);
+	const network = new URL(local.pathname, networkOrigin(state.config.listen, port));
+	// Ask over loopback with the network Host: the app admits it only after the network listener binds.
+	const ticket = await launchTicket(port, state.config.token, network.host);
+	return ticket ? `${network.href}#ticket=${ticket}` : null;
 }
 /** Ask the background app whether a window is live and, with `path`, to show that page in it. */
 export async function showBackgroundPage(
@@ -764,6 +768,10 @@ export async function preferBackground(
 		};
 	}
 	if (state.status === "absent") return { kind: "absent" };
+	const roots = resolvePancodeDirs();
+	const configured = state.config.roots;
+	if (Object.entries(roots).some(([role, root]) => configured[role as keyof typeof roots] !== root))
+		return { kind: "unavailable", reason: "The background app is configured for different PanCode data roots." };
 	if (!(await sameInstallation(state.config.packageRoot, packageRoot)))
 		return {
 			kind: "unavailable",
@@ -1186,7 +1194,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 	}
 	// Print a manual fallback, and fail so the Windows host can display the captured error.
 	// The launcher that owns its window focuses it only while the app says a window can hear it.
-	const live = await showBackgroundPage(directory, Number(new URL(url).port), undefined, hostPlatform).catch(
+	const live = await showBackgroundPage(directory, Number(new URL(url).port || 80), undefined, hostPlatform).catch(
 		() => "unknown",
 	);
 	await openApp(url, process.env, directory, live === "shown").catch((error: unknown) => {

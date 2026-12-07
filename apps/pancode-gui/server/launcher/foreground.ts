@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
+import { lstat, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { type Static, Type } from "typebox";
+import { Value } from "typebox/value";
+import { launchTicket, remoteServerMeta } from "../local-server.js";
+import { listenAddress, networkOrigin } from "../options.js";
+import {
+	getVersionInfo,
+	makeDirectory,
+	ownerIdentity,
+	ownerState,
+	resolvePackageRoot,
+	resolvePancodeDirs,
+	runningBuildId,
+	withStateFileLock,
+} from "../pancode/http-shims.js";
+import { sameInstallation } from "./background.js";
+import { missing, readBoundedFile } from "./fs-util.js";
+
+const path = Type.String({ minLength: 1, maxLength: 4096 });
+const text = Type.String({ minLength: 1, maxLength: 256 });
+const nullable = Type.Union([text, Type.Null()]);
+const roles = ["config", "data", "state", "cache"] as const;
+const AppRecord = Type.Object(
+	{
+		host: text,
+		pid: Type.Integer({ minimum: 1, maximum: 0x7fffffff }),
+		birthToken: nullable,
+		pidNs: nullable,
+		bootId: nullable,
+		port: Type.Integer({ minimum: 1, maximum: 65535 }),
+		listen: nullable,
+		token: Type.String({ pattern: "^[A-Za-z0-9_-]{32,256}$" }),
+		pancode: text,
+		build: nullable,
+		packageRoot: path,
+		roots: Type.Object({ config: path, data: path, state: path, cache: path }, { additionalProperties: false }),
+	},
+	{ additionalProperties: false },
+);
+type AppRecord = Static<typeof AppRecord>;
+const Registry = Type.Object({ apps: Type.Array(AppRecord, { maxItems: 32 }) }, { additionalProperties: false });
+const invalid = () => new Error("The GUI discovery record is not private or is invalid; refusing to select an app.");
+const owned = (stat: Stats, mask: number) =>
+	(!process.getuid || stat.uid === process.getuid()) && (process.platform === "win32" || (stat.mode & mask) === 0);
+
+async function registryFile() {
+	const state = resolvePancodeDirs().state;
+	await makeDirectory(state, 0o700);
+	const root = await realpath(state);
+	if (!owned(await lstat(root), 0o022)) throw invalid();
+	const gui = join(root, "gui");
+	await makeDirectory(gui, 0o700);
+	const info = await lstat(gui);
+	if (!info.isDirectory() || !owned(info, 0o022) || (await realpath(gui)) !== gui) throw invalid();
+	return join(gui, "foreground.json");
+}
+
+async function records(file: string): Promise<AppRecord[]> {
+	let info: Stats;
+	try {
+		info = await lstat(file);
+	} catch (error) {
+		if (missing(error)) return [];
+		throw error;
+	}
+	const accept = (s: Stats) => s.isFile() && s.nlink === 1 && owned(s, 0o077);
+	if (!accept(info) || (await realpath(file)) !== file) throw invalid();
+	const bytes = await readBoundedFile(file, 128 * 1024, accept, invalid);
+	let data: unknown;
+	try {
+		data = JSON.parse(bytes.toString("utf8"));
+	} catch {
+		throw invalid();
+	}
+	if (!Value.Check(Registry, data)) throw invalid();
+	for (const app of data.apps) {
+		if (!isAbsolute(app.packageRoot) || !roles.every((role) => isAbsolute(app.roots[role]))) throw invalid();
+		if (app.listen !== null && listenAddress(app.listen) !== app.listen) throw invalid();
+	}
+	return data.apps.filter((app) => ownerState(app) !== "gone");
+}
+
+/** Each live listener keeps a slot, including the managed background app at its actual fallback port. */
+async function changeRecords(change: (apps: AppRecord[]) => AppRecord[]) {
+	const file = await registryFile();
+	await withStateFileLock(
+		file,
+		async () => {
+			const data = { apps: change(await records(file)) };
+			const bytes = JSON.stringify(data);
+			if (!Value.Check(Registry, data) || Buffer.byteLength(bytes) > 128 * 1024) throw invalid();
+			const tmp = `${file}.${randomUUID()}.tmp`;
+			try {
+				await writeFile(tmp, bytes, { mode: 0o600, flag: "wx" });
+				await rename(tmp, file);
+			} finally {
+				await unlink(tmp).catch(() => undefined);
+			}
+		},
+		{ timeoutMs: 5000 },
+	);
+}
+
+export function recordForeground(port: number, listen: string | null, token: string) {
+	return changeRecords((apps) => [
+		...apps.filter((app) => app.token !== token),
+		{
+			...ownerIdentity(),
+			port,
+			listen,
+			token,
+			roots: resolvePancodeDirs(),
+			packageRoot: resolvePackageRoot(),
+			pancode: getVersionInfo().pancode,
+			build: runningBuildId,
+		},
+	]);
+}
+export function forgetForeground(token: string) {
+	return changeRecords((apps) => apps.filter((app) => app.token !== token));
+}
+
+export class AmbiguousGuiError extends Error {}
+
+/** Discovery never starts a service or selects the last writer. Ambiguity and failed proof are not absence. */
+export async function discoverApp(forUse: "network-link" | "ssh") {
+	const roots = resolvePancodeDirs();
+	const apps = (await records(await registryFile())).filter(
+		(app) =>
+			(forUse === "ssh" || app.listen !== null) &&
+			roles.every((role) => roots[role] === app.roots[role]) &&
+			ownerState(app) === "alive",
+	);
+	if (apps.length > 1)
+		throw new AmbiguousGuiError("Multiple live GUI servers share this state root. Stop the extra apps and retry.");
+	const app = apps[0];
+	if (
+		!app ||
+		app.pancode !== getVersionInfo().pancode ||
+		app.build !== runningBuildId ||
+		!(await sameInstallation(app.packageRoot, resolvePackageRoot()))
+	)
+		return null;
+	const meta = await remoteServerMeta(app.port, app.port, app.token);
+	if (!meta || meta.pancode !== app.pancode || meta.build !== app.build)
+		throw new Error("The recorded GUI did not prove its identity and build on its recorded port.");
+	return app;
+}
+
+export function appLinks(app: AppRecord, path: string) {
+	const link = async (origin: string) => {
+		const ticket = await launchTicket(app.port, app.token);
+		if (!ticket) throw new Error("The running GUI issued no launch ticket.");
+		return `${origin}${path}#ticket=${ticket}`;
+	};
+	return {
+		local: () => link(`http://127.0.0.1:${app.port}`),
+		network: async () => (app.listen === null ? null : link(networkOrigin(app.listen, app.port))),
+	};
+}

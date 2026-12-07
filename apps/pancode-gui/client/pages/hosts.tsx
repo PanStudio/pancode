@@ -16,7 +16,7 @@ import { attachInstallCommand, attachmentStatus, openAction } from "../shell/hos
 import { useMinuteClock } from "../shell/sessions.js";
 import { useHostAttach } from "../shell/use-host-attach.js";
 import { liveSearchWith, searchWith, useSearchDraft } from "../shell/use-search-draft.js";
-import type { HostDraft, HostRequest } from "./hosts-model.js";
+import type { HostDraft, HostRequest, HostView } from "./hosts-model.js";
 import {
 	acceptHostRequest,
 	emptyHostDraft,
@@ -190,8 +190,7 @@ function AddHost({
 
 function HostDetail({
 	machine,
-	now,
-	projectRoot,
+	view,
 	busy,
 	onAction,
 	attachment,
@@ -199,9 +198,8 @@ function HostDetail({
 	onOpen,
 }: {
 	machine: Host;
-	now: number;
-	/** Null with no workspace open: there is no project to check readiness for. */
-	projectRoot: string | null;
+	/** The clock and project the saved readiness is read against; no project means nothing to check. */
+	view: HostView;
 	busy: boolean;
 	onAction: (mutation: HostMutation) => void;
 	/** This app's attachment to the host's own GUI; undefined while the list has not answered. */
@@ -211,7 +209,10 @@ function HostDetail({
 	onOpen: ((id: string) => void) | undefined;
 }) {
 	const [confirm, setConfirm] = useState<"check" | "remove" | null>(null);
-	const status = hostStatus(machine, now);
+	const { projectRoot } = view;
+	const status = hostStatus(machine, view);
+	// The status line already carries the service's reason for a blocked host.
+	const detailReason = machine.reason && !status.next?.includes(machine.reason) ? machine.reason : null;
 	const attachState = attachment?.state ?? "detached";
 	const open = openAction(attachState, opening);
 	const attachStatus = attachmentStatus(opening ? "connecting" : attachState);
@@ -230,7 +231,6 @@ function HostDetail({
 				{machine.host}
 				{machine.port !== null ? ` · port ${machine.port}` : ""}
 			</p>
-			<StatusMark tone={status.tone} label={status.label} />
 			<dl className="machines-facts">
 				<div>
 					<dt>Registration</dt>
@@ -247,21 +247,24 @@ function HostDetail({
 				<div>
 					<dt>Last check</dt>
 					<dd>
-						{hostAge(machine, now)}
+						{hostAge(machine, view)}
 						{machine.checkedAt && <time dateTime={machine.checkedAt}>{machine.checkedAt}</time>}
 					</dd>
 				</div>
 			</dl>
 			{projectRoot === null ? (
 				<div className="machines-evidence">
-					<span className="machines-kicker">Recorded project evidence</span>
+					<span className="machines-kicker">Workers for a project</span>
+					<StatusMark tone={status.tone} label={status.label} />
 					<p className="machines-caption">
-						Readiness is recorded for one project. Open a workspace to see or check this host's readiness for it.
+						Whether a host can run workers is answered for one project at a time. {status.next}
 					</p>
 				</div>
 			) : (
 				<div className="machines-evidence">
-					<span className="machines-kicker">Recorded project evidence</span>
+					<span className="machines-kicker">Workers for this project</span>
+					<StatusMark tone={status.tone} label={status.label} />
+					{status.next ? <p className="machines-reason">{status.next}</p> : null}
 					<p className="machines-path">{projectRoot}</p>
 					<div className="machines-checks">
 						{hostCheckLabels.map(([key, label]) => (
@@ -275,13 +278,13 @@ function HostDetail({
 						))}
 					</div>
 					<p className="machines-caption">
-						These are saved observations, not a live connection. Checks expire after one day; changes to the connection or
-						PanCode build can invalidate them sooner.
+						This is what the last test found, not a live connection. A result counts for one day; a change to the host or to
+						PanCode can make it out of date sooner.
 					</p>
-					{machine.reason || machine.note ? (
+					{machine.note || detailReason ? (
 						<details className="machines-diagnostics">
 							<summary>Readiness details</summary>
-							{machine.reason ? <p className="machines-reason">{machine.reason}</p> : null}
+							{detailReason ? <p className="machines-reason">{detailReason}</p> : null}
 							{machine.note ? <p className="machines-caption">{machine.note}</p> : null}
 						</details>
 					) : null}
@@ -307,11 +310,12 @@ function HostDetail({
 			)}
 			{onOpen ? (
 				<div className="machines-evidence">
-					<span className="machines-kicker">PanCode on the desktop</span>
+					<span className="machines-kicker">Open its PanCode</span>
 					<StatusMark tone={attachStatus.tone} label={attachStatus.label} live={attachStatus.tone === "running"} />
 					<p className="machines-caption">
-						Open starts PanCode on the host over SSH when it is not running, and this window moves to it: its projects, tasks,
-						settings and traces. The host must run this exact build.
+						Open switches this window to the PanCode installed on {machine.id}, with its own projects, tasks and settings. It
+						works only once this host is reachable and runs this same PanCode build; the project readiness above does not show
+						whether it will.
 					</p>
 					{attachment?.detail ? <p className="machines-reason">{attachment.detail}</p> : null}
 					{install ? (
@@ -392,7 +396,8 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 	const attach = useHostAttach(local, client.machine === null);
 	const selection = useWorkspaceSelection(client);
 	const { id } = selection;
-	const now = useMinuteClock();
+	// Only re-renders so ages advance; the server-offset value it returns never enters an age.
+	useMinuteClock();
 	const [search, setSearch] = useSearchParams();
 	const selectedId = search.get("host") ?? "";
 	const query = search.get("q") ?? "";
@@ -525,9 +530,12 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 	}, [operation.data, request, epochChanged, queries, store]);
 	const busy = saved.sending || (request !== null && !request.settled);
 	const machines = inventory.data?.hosts ?? [];
-	const shown = filterHosts(machines, query, filter, now);
+	// The server's ageMs plus the time held, both ends on this browser's clock, as dataUpdatedAt is.
+	const heldMs = inventory.dataUpdatedAt > 0 ? Date.now() - inventory.dataUpdatedAt : 0;
+	const view: HostView = { heldMs, projectRoot: inventory.data?.projectRoot ?? null };
+	const shown = filterHosts(machines, query, filter, view);
 	const selected = shown.find((machine) => machine.id === selectedId) ?? shown[0];
-	const summary = hostSummary(machines, now);
+	const summary = hostSummary(machines, view);
 	const send = (sent: HostRequest) => {
 		if (store.read().sending || sent.operationId !== null) return;
 		store.update((current) => ({ ...current, request: sent, sending: true, error: null }));
@@ -551,7 +559,11 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 				<div>
 					<span className="machines-kicker">Research infrastructure / SSH fleet</span>
 					<h1>Hosts</h1>
-					<p>A host is a machine PanCode can run workers on.</p>
+					<p>
+						{client.machine === null
+							? "Machines registered with this PanCode for SSH: to run a project's workers there, or to open the PanCode installed there."
+							: `These are the hosts registered in the PanCode on ${client.machine}, for its own projects. The host menu lists the hosts registered where this address is served.`}
+					</p>
 				</div>
 				<button
 					type="button"
@@ -567,8 +579,8 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 				<WorkspacePicker selection={selection} />
 				<p>
 					{id
-						? "Registration is shared across projects. Readiness belongs to the selected workspace."
-						: "Registration is shared across projects. Readiness is checked for one project, so it needs a workspace."}
+						? "A registered host is available to every project. Whether it can run workers is answered for the selected workspace."
+						: "A registered host is available to every project. Whether it can run workers is answered per project, so open a workspace first."}
 				</p>
 			</div>
 			{inventory.error && (
@@ -732,11 +744,11 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 									</div>
 									<div data-tone="attention">
 										<strong>{summary.attention}</strong>
-										<span>Needs attention</span>
+										<span>Blocked for this project</span>
 									</div>
 									<div>
 										<strong>{summary.unchecked}</strong>
-										<span>Not checked</span>
+										<span>Never checked</span>
 									</div>
 								</>
 							)}
@@ -747,7 +759,7 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 							</p>
 						</section>
 						<div className="machines-section-heading machines-registry-heading">
-							<h2>SSH registry</h2>
+							<h2>Registered hosts</h2>
 							<button type="button" disabled={inventory.isFetching} onClick={() => void inventory.refetch()}>
 								{inventory.isFetching ? "Refreshing…" : "Refresh records"}
 							</button>
@@ -773,8 +785,8 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 									>
 										<option value="all">All hosts</option>
 										<option value="ready">Project ready</option>
-										<option value="attention">Needs attention</option>
-										<option value="unchecked">Not checked</option>
+										<option value="attention">Blocked for this project</option>
+										<option value="unchecked">{id ? "Never checked" : "No project open"}</option>
 									</select>
 								</label>
 							</div>
@@ -817,7 +829,7 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 							<div className="machines-workbench">
 								<nav className="machines-list" aria-label="Registered hosts">
 									{shown.map((machine) => {
-										const status = hostStatus(machine, now);
+										const status = hostStatus(machine, view);
 										return (
 											<button
 												type="button"
@@ -835,7 +847,7 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 												</span>
 												<span className="machines-row-host">{machine.host}</span>
 												<StatusMark tone={status.tone} label={status.label} />
-												<span className="machines-row-age">{hostAge(machine, now)}</span>
+												<span className="machines-row-age">{hostAge(machine, view)}</span>
 											</button>
 										);
 									})}
@@ -844,8 +856,7 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 									<HostDetail
 										key={`${id}:${selected.id}`}
 										machine={selected}
-										now={now}
-										projectRoot={inventory.data.projectRoot}
+										view={view}
 										busy={busy}
 										onAction={act}
 										attachment={attach.attachments.find((row) => row.id === selected.id)}

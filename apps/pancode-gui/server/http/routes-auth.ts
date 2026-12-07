@@ -28,7 +28,7 @@ export function authRoutes(
 		let answer: string | null = null;
 		if (!bearer && body.ticket === undefined && challenge !== undefined && proof !== undefined)
 			clients.redeemChallenge(challenge, () => {
-				answer = answerLaunchProof(launch.token, challenge, proof, Number(new URL(launch.origin()).port));
+				answer = answerLaunchProof(launch.token, challenge, proof, Number(new URL(launch.origin()).port || 80));
 				return answer !== null;
 			});
 		const admitted = bearer

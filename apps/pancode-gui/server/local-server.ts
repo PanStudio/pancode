@@ -33,8 +33,20 @@ export async function findLocalServer(port: number, token: string) {
 	return null;
 }
 
-function identity(port: number, token: string) {
-	if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^[\w-]{32,256}$/.test(token))
+export interface PipeIdentity {
+	readonly id: string;
+	readonly port: number;
+	proof(challenge: string): Promise<{ launcher: string; server: string } | null>;
+}
+export type LaunchIdentity = string | PipeIdentity;
+
+function identity(port: number, token: LaunchIdentity) {
+	if (
+		!Number.isInteger(port) ||
+		port < 1 ||
+		port > 65535 ||
+		(typeof token === "string" && !/^[\w-]{32,256}$/.test(token))
+	)
 		throw new Error("Invalid local server identity.");
 }
 
@@ -57,6 +69,7 @@ function exchange(
 	path: string,
 	bearer: string | null,
 	body?: unknown,
+	authority = listenerPort === 80 ? "127.0.0.1" : `127.0.0.1:${listenerPort}`,
 ): Promise<JsonAnswer | null> {
 	const payload = body === undefined ? undefined : JSON.stringify(body);
 	return new Promise((resolve) => {
@@ -71,7 +84,7 @@ function exchange(
 				timeout: 1000,
 				headers: {
 					...(bearer === null ? {} : { Authorization: `Bearer ${bearer}` }),
-					Host: `127.0.0.1:${listenerPort}`,
+					Host: authority,
 					...(payload === undefined
 						? {}
 						: {
@@ -104,6 +117,9 @@ function exchange(
 				});
 			},
 		);
+		// A peer trickling bytes must not stretch a proof exchange indefinitely.
+		const deadline = globalThis.setTimeout(() => req.destroy(), 1500);
+		req.once("close", () => globalThis.clearTimeout(deadline));
 		req.on("error", () => resolve(null));
 		req.on("timeout", () => {
 			req.destroy();
@@ -132,26 +148,31 @@ const HELD_MAX = 512;
 export async function clientCredential(
 	port: number,
 	listenerPort: number,
-	token: string,
+	token: LaunchIdentity,
 	label: string,
 	caller = "",
 ): Promise<string | null> {
 	return (await openCredential(port, listenerPort, token, label, caller))?.credential ?? null;
 }
+function credentialKey(port: number, listenerPort: number, token: LaunchIdentity, caller: string) {
+	return `${port}:${listenerPort}:${typeof token === "string" ? token : `pipe:${token.id}`}:${caller}`;
+}
 async function openCredential(
 	port: number,
 	listenerPort: number,
-	token: string,
+	token: LaunchIdentity,
 	label: string,
 	caller: string,
 ): Promise<Held | null> {
 	identity(port, token);
 	identity(listenerPort, token);
-	const key = `${port}:${listenerPort}:${token}:${caller}`;
+	if (typeof token !== "string" && token.port !== listenerPort) return null;
+	const key = credentialKey(port, listenerPort, token, caller);
 	const current = held.get(key);
 	if (current && performance.now() < current.refreshAt) return current;
 	const pending = opening.get(key);
 	if (pending) return pending;
+	if (opening.size >= HELD_MAX) return null;
 	const work = acquireCredential(key, current, port, listenerPort, token, label).finally(() => {
 		if (opening.get(key) === work) opening.delete(key);
 	});
@@ -163,7 +184,7 @@ async function acquireCredential(
 	current: Held | undefined,
 	port: number,
 	listenerPort: number,
-	token: string,
+	token: LaunchIdentity,
 	label: string,
 ): Promise<Held | null> {
 	if (current) {
@@ -179,17 +200,20 @@ async function acquireCredential(
 		held.delete(key);
 		return null;
 	}
+	const proofs =
+		typeof token === "string"
+			? { launcher: launcherProof(token, challenge, listenerPort), server: serverProof(token, challenge, listenerPort) }
+			: await token.proof(challenge);
+	if (!proofs) return null;
 	const opened = await exchange(port, listenerPort, "POST", "/api/auth/clients", null, {
 		label,
 		...(current ? { resume: current.clientId } : {}),
 		challenge,
-		proof: launcherProof(token, challenge, listenerPort),
+		proof: proofs.launcher,
 	});
 	held.delete(key);
 	const answer = opened?.status === 200 ? opened.value?.serverProof : undefined;
-	return typeof answer === "string" && sameSecret(serverProof(token, challenge, listenerPort), answer)
-		? adopt(key, opened?.value ?? null)
-		: null;
+	return typeof answer === "string" && sameSecret(proofs.server, answer) ? adopt(key, opened?.value ?? null) : null;
 }
 function adopt(key: string, value: Record<string, unknown> | null): Held | null {
 	const { clientId, credential, rotateIn } = value ?? {};
@@ -201,8 +225,8 @@ function adopt(key: string, value: Record<string, unknown> | null): Held | null 
 	return next;
 }
 /** Forget a credential the app refused, so the next call exchanges the launch token again. */
-export function dropClientCredential(port: number, listenerPort: number, token: string, caller = "") {
-	const key = `${port}:${listenerPort}:${token}:${caller}`;
+export function dropClientCredential(port: number, listenerPort: number, token: LaunchIdentity, caller = "") {
+	const key = credentialKey(port, listenerPort, token, caller);
 	held.delete(key);
 	opening.delete(key);
 }
@@ -211,7 +235,7 @@ export function dropClientCredential(port: number, listenerPort: number, token: 
  * token. A listener authenticates on its own Host, so a probe through a forward names the listener's
  * port rather than the forward's.
  */
-function readMeta(port: number, token: string, listenerPort = port, label = "Launcher") {
+function readMeta(port: number, token: LaunchIdentity, listenerPort = port, label = "Launcher") {
 	return appAnswer(port, listenerPort, token, label, "GET", "/api/meta");
 }
 /**
@@ -223,16 +247,17 @@ function readMeta(port: number, token: string, listenerPort = port, label = "Lau
 async function appAnswer(
 	port: number,
 	listenerPort: number,
-	token: string,
+	token: LaunchIdentity,
 	label: string,
 	method: "GET" | "POST",
 	path: string,
 	body?: unknown,
+	authority?: string,
 ) {
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		const held = await openCredential(port, listenerPort, token, label, "");
 		if (held === null) return null;
-		const answer = await exchange(port, listenerPort, method, path, held.credential, body);
+		const answer = await exchange(port, listenerPort, method, path, held.credential, body, authority);
 		if (answer?.status === 200 && answer.client === held.clientId) return answer.value;
 		if (answer?.status !== 401 && answer?.status !== 200) return null;
 		dropClientCredential(port, listenerPort, token);
@@ -262,7 +287,7 @@ export interface RemoteServerMeta {
 export async function remoteServerMeta(
 	port: number,
 	listenerPort: number,
-	token: string,
+	token: LaunchIdentity,
 ): Promise<RemoteServerMeta | null> {
 	const value = await readMeta(port, token, listenerPort, "Fleet attach");
 	if (value?.apiVersion !== 1 || typeof value.pancode !== "string") return null;
@@ -303,6 +328,7 @@ export function proxyRequest(
 	identity(port, credential);
 	identity(listenerPort, credential);
 	if (init.signal?.aborted) return Promise.reject(init.signal.reason ?? new Error("Request aborted."));
+	const origin = new URL(`http://127.0.0.1:${listenerPort}`);
 	return new Promise((resolve, reject) => {
 		const req = request(
 			{
@@ -312,8 +338,8 @@ export function proxyRequest(
 				method: init.method,
 				headers: {
 					...init.headers,
-					host: `127.0.0.1:${listenerPort}`,
-					origin: `http://127.0.0.1:${listenerPort}`,
+					host: origin.host,
+					origin: origin.origin,
 					authorization: `Bearer ${credential}`,
 				},
 			},
@@ -367,9 +393,10 @@ export async function showPage(port: number, token: string, path?: string): Prom
  * A single-use, short-lived ticket for the URL a launcher opens, so the launch token never sits in an
  * opener's argv or the page's storage. Null when the app did not issue one.
  */
-export async function launchTicket(port: number, token: string) {
+export async function launchTicket(port: number, token: string, authority?: string) {
 	identity(port, token);
-	const ticket = (await appAnswer(port, port, token, "Launcher", "POST", "/api/auth/launch-ticket", {}))?.ticket;
+	const ticket = (await appAnswer(port, port, token, "Launcher", "POST", "/api/auth/launch-ticket", {}, authority))
+		?.ticket;
 	return typeof ticket === "string" && /^[\w-]{43}$/.test(ticket) ? ticket : null;
 }
 /** With `current`, each attempt proves the token the app published last, since a starting app rotates it. */

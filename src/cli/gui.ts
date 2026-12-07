@@ -24,10 +24,10 @@ Usage:
   pancode gui background status|start|open|restart [--if-idle]|stop|uninstall [--directory <dir>]
   pancode gui launcher install|status|uninstall [--prefix <dir>]
 
-pancode gui opens PanCode in your browser. When this installation's
-background app is installed, it reopens that app at its stable address and
-returns your terminal. Otherwise it starts a private server for this terminal,
-prints its launch link and opens it; press Ctrl+C to stop it.
+Open this machine's PanCode in a browser. Its projects and sessions stay on
+this machine, even when the browser is on a phone or another computer.
+Use the machine switcher for a registered SSH host; use --listen when the
+other device only needs a browser.
 
 A browser or desktop app window opens by itself only from a local interactive
 terminal on a desktop; over SSH PanCode never opens a browser and prints the
@@ -36,13 +36,13 @@ always starts a private server, and so does any of --port, --listen,
 --idle-exit <duration> or --log-file. --path opens a particular page.
 --reuse-background fails instead of starting a private server when the
 background app cannot be used.
---token-stdin takes the launch token from the first line of stdin; the app on
-another machine starts this one that way to drive it over SSH.
+--token-stdin reads the launch token from stdin for a private server.
 
 --listen <ip> also serves the app on that address of this machine, such as its
 tailnet address, so a browser on another machine of your tailnet, homelab or
-cluster can open it. PanCode then prints a second launch link for that address.
-The link is plain HTTP: use it only on a network you trust end to end.
+cluster can open it. Leave it running. For a fresh network link, run pancode gui
+--no-open in another terminal on the same machine and PanCode home. The link is
+plain HTTP: use it only on a network you trust end to end.
 
 On Linux with a systemd user session, on macOS through a launchd agent and on
 native Windows through a logon task, background install keeps the app at a

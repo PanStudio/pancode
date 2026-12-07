@@ -18,10 +18,17 @@ export interface HostChoice {
 	readonly current: boolean;
 }
 
-/** The app on this machine first, then every registered host by id. */
-export function hostChoices(attachments: readonly HostAttachment[], current: string | null): HostChoice[] {
+/**
+ * The PanCode that serves this browser's address first, named by its machine, then every host its
+ * registry lists, by id. The list is that entry's registry, not the open project's worker readiness.
+ */
+export function hostChoices(
+	attachments: readonly HostAttachment[],
+	current: string | null,
+	entryHost: string | undefined,
+): HostChoice[] {
 	return [
-		{ id: "local", label: "This machine", host: "", state: "local", detail: null, current: current === null },
+		{ id: "local", label: entryLabel(entryHost), host: "", state: "local", detail: null, current: current === null },
 		...[...attachments]
 			.sort((a, b) => a.id.localeCompare(b.id))
 			.map(
@@ -40,7 +47,7 @@ export function hostChoices(attachments: readonly HostAttachment[], current: str
 export function attachmentStatus(state: HostAttachmentState | "local"): { label: string; tone: AttachTone } {
 	switch (state) {
 		case "local":
-			return { label: "Here", tone: "neutral" };
+			return { label: "Serves this address", tone: "neutral" };
 		case "connecting":
 			return { label: "Connecting…", tone: "running" };
 		case "ready":
@@ -50,7 +57,7 @@ export function attachmentStatus(state: HostAttachmentState | "local"): { label:
 		case "version-mismatch":
 			return { label: "Version mismatch", tone: "warn" };
 		default:
-			return { label: "Not connected", tone: "neutral" };
+			return { label: "Not opened yet", tone: "neutral" };
 	}
 }
 
@@ -59,10 +66,18 @@ export function hostDestination(id: string | null): string {
 	return id === null || id === "local" ? "/" : `/m/${encodeURIComponent(id)}/`;
 }
 
-/** What the switcher shows: a remote view always carries the host's own label from its meta. */
-export function switcherLabel(current: string | null, remoteHost: string | undefined): string {
-	if (current === null) return "This machine";
-	return remoteHost && remoteHost !== current ? `${current} · ${remoteHost}` : current;
+/** The PanCode that serves this browser's address, by the machine name its server reports. */
+export function entryLabel(entryHost: string | undefined): string {
+	return entryHost?.trim() || "PanCode at this address";
+}
+
+/**
+ * Which PanCode owns this view, named by its machine whether the browser runs on it or reaches it
+ * from another device. A view of a registered host also carries that host's own machine name.
+ */
+export function switcherLabel(current: string | null, viewHost: string | undefined): string {
+	if (current === null) return entryLabel(viewHost);
+	return viewHost && viewHost !== current ? `${current} · ${viewHost}` : current;
 }
 
 /** The command that puts this build on a host that refused for its version; null in every other state. */

@@ -15,7 +15,8 @@ import { fleetHostSandboxSummary } from "../domains/dispatch/fleet-preflight.js"
 
 const HELP = `pancode fleet hosts <command>
 
-A host is a machine PanCode can run workers on.
+Register an SSH machine here to open its GUI or send a worker there.
+Opening it shows its projects and sessions. Sending a worker keeps your session here.
 
   setup <id> [--host <SSH alias or address> and add flags] [--yes]
   setup --all [--yes]                   add the host when --host is given, install this exact build
@@ -35,8 +36,9 @@ A host is a machine PanCode can run workers on.
   remove <id>                           remove a host without deleting remote files
   test <id> [--record] [--json]         probe without remote writes; --record updates local eligibility
 
-A registered host needs a passing recorded check before dispatch.
-Exact PanCode builds and project paths must match: the same version and the same build. Independent checkouts must share clean Git history and commit; independent-checkout mutations require worktree: true and return commits through SSH into guarded application. Labels are operator declarations.
+Only workers need a passing check for this project: the same build and path,
+with shared files or a matching clean checkout. Setup previews what is missing.
+Opening the GUI needs a compatible build, not a copy of your project.
 `;
 
 function parse(
