@@ -27,6 +27,7 @@ import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
+import { createSidebarNavController } from "./sidebar-nav.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
 
@@ -258,6 +259,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get watchPane() {
 			return watchPane;
 		},
+		get sidebarNav() {
+			return sidebarNav;
+		},
 		get appExtensions() {
 			return appExtensions;
 		},
@@ -316,6 +320,19 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const { editorSubmit } = appEditor;
 	const appOverlays = createAppOverlays(scope);
 	const { startNewSession } = appOverlays;
+	const sidebarNav = createSidebarNavController({
+		getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
+		getRows: () => appPresentation.dispatchBoardStore.rows(),
+		getSelectedRunId: () => appPresentation.dispatchBoard.selectedRow()?.runId ?? null,
+		getOverlayState: () => scope.overlayLifecycle.getState(),
+		closeOverlay: () => scope.overlayLifecycle.closeOverlay(),
+		openFleetRuns: () => scope.overlayLifecycle.toggleDispatchBoardOverlay(),
+		openSettings: (area) => scope.overlayLifecycle.openSettingsOverlayState(area),
+		canOpenSettings: () => deps.getSettings !== undefined && deps.writeSettings !== undefined,
+		...(deps.panes ? { panes: deps.panes } : {}),
+		...(deps.mux ? { mux: deps.mux } : {}),
+		requestRender: () => tui.requestRender(),
+	});
 	sessionFileCleanups.push(
 		scope.overlayLifecycle.permissionCards().onCardShown((view) => sessionFile.observeApprovalCardShown(view)),
 	);
