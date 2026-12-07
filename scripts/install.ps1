@@ -942,8 +942,8 @@ for (const entry of fs.readdirSync(parent)) {
 				$guiErrText = [string]$guiResult.StdErr
 				if ($guiExit -eq 0) {
 					$guiReady = $true
-					Ok "background service ready; open PanCode from the Start Menu (PanCode), or run: pancode gui"
-					Say "the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
+					Ok "background service ready; PanCode is in the Start Menu (PanCode); desktop app in your browser: pancode gui"
+					Say "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 				} elseif ($guiErrText -match "belongs to another installation") {
 					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
 				} elseif ($guiErrText -match "A shortcut at .* already exists and cannot be verified as PanCode's") {
@@ -951,13 +951,13 @@ for (const entry of fs.readdirSync(parent)) {
 						[Console]::Error.Write($guiErrText)
 						if (-not $guiErrText.EndsWith("`n")) { [Console]::Error.WriteLine() }
 					}
-					Warn "the graphical background service was not set up because that shortcut could not be verified as PanCode's; move it aside, then run in PowerShell: $run gui background install"
+					Warn "the background service was not set up because that shortcut could not be verified as PanCode's; move it aside, then run in PowerShell: $run gui background install"
 				} else {
 					if ($guiErrText) {
 						[Console]::Error.Write($guiErrText)
 						if (-not $guiErrText.EndsWith("`n")) { [Console]::Error.WriteLine() }
 					}
-					Warn "the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
+					Warn "the background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
 				}
 			}
 		}
@@ -1000,11 +1000,13 @@ for (const entry of fs.readdirSync(parent)) {
 		}
 	}
 	if ($launchMode -eq "prompt") {
-		Write-Host "`nHow would you like to start PanCode?`n  1) Graphical app (default)`n  2) Terminal`n  3) Later"
+		Write-Host "`nHow would you like to start PanCode?`n  1) PanCode (default)`n  2) Desktop app in your browser`n  3) Later"
 		$choice = Read-Host "Choice [1]"
 		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
-		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[Gg]") {
-			Say "open PanCode any time from the Start Menu (PanCode)."
+		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[PpTt]") {
+			Say "next time, open PanCode from the Start Menu (PanCode)."
+			& $launcher
+		} elseif ($choice -eq "2" -or $choice -match "^[GgDd]") {
 			$opened = try { Invoke-NativeCapture $node @($entry, "gui", "background", "open") } catch { $null }
 			if ($opened -and $opened.StdOut) { [Console]::Out.Write($opened.StdOut) }
 			if ($opened -and $opened.StdErr) {
@@ -1012,10 +1014,8 @@ for (const entry of fs.readdirSync(parent)) {
 				if (-not $opened.StdErr.EndsWith("`n")) { [Console]::Error.WriteLine() }
 			}
 			if (-not $opened -or $opened.ExitCode -ne 0) {
-				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode) or run: pancode gui"
+				Warn "could not open the desktop app right now; run: pancode gui"
 			}
-		} elseif ($choice -eq "2" -or $choice -match "^[Tt]") {
-			& $launcher
 		} else {
 			Write-Host "Run: $run"
 		}
