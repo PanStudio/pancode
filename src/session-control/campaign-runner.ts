@@ -19,6 +19,7 @@ import {
 	lstatSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	statSync,
 	writeFileSync,
 	writeSync,
@@ -413,6 +414,16 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 		}
 		const id = newCampaignId();
 		const out = request.out !== null ? resolve(workspace, request.out) : join(campaignDataDir(workspace), id);
+		const outLstat = lstatSync(out, { throwIfNoEntry: false });
+		if (outLstat !== undefined) {
+			const outStat = statSync(out, { throwIfNoEntry: false });
+			if (outStat?.isDirectory() !== true) {
+				throw new Error(`--out ${out} exists and is not a directory`);
+			}
+			if (readdirSync(out).length > 0) {
+				throw new Error(`--out ${out} already holds files; name an absent or empty directory`);
+			}
+		}
 		return { fixture, out, id };
 	};
 
