@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { programVersionDir, statOrNull, vendoredBinaryCandidates } from "./paths.js";
+import { programRoots, programVersionDir, statOrNull, vendoredBinaryCandidates } from "./paths.js";
 import { currentProgramPlatform, findPinnedProgram, findPinnedProgramByBinary, PINNED_PROGRAMS } from "./registry.js";
 import { installedProgramVersions } from "./remove.js";
 import type { PinnedProgram, ProgramPathCandidate, ProgramResolution, ProgramStatus } from "./types.js";
@@ -114,22 +114,94 @@ export function resolvePython3Command(host?: PathLookupHost): { file: string; pr
 }
 
 /**
+ * Programs provisioned directly by PanCode's release installers under `<data>/tools/<id>/<version>/`
+ * without a `PINNED_PROGRAMS` registry row (their integrity is anchored by the release's `SHA256SUMS`
+ * rather than a per-platform URL table in source).
+ */
+const RELEASE_VENDORED_PROGRAMS = new Set(["panterm"]);
+
+function parseVendoredVersion(version: string): { nums: [number, number, number]; rev: number } | null {
+	const match = /^(\d+)\.(\d+)\.(\d+)(?:-(\d+))?$/u.exec(version);
+	if (!match) return null;
+	return {
+		nums: [Number(match[1]), Number(match[2]), Number(match[3])],
+		rev: match[4] === undefined ? 0 : Number(match[4]),
+	};
+}
+
+/** Descending order so a newer installed release wins if an older version directory survived beside it. */
+function compareVendoredVersionDesc(a: string, b: string): number {
+	const left = parseVendoredVersion(a);
+	const right = parseVendoredVersion(b);
+	if (left !== null && right !== null) {
+		for (let i = 0; i < 3; i += 1) {
+			const diff = (right.nums[i] ?? 0) - (left.nums[i] ?? 0);
+			if (diff !== 0) return diff;
+		}
+		if (right.rev !== left.rev) return right.rev - left.rev;
+	} else if (left !== null) {
+		return -1;
+	} else if (right !== null) {
+		return 1;
+	}
+	return b.localeCompare(a);
+}
+
+/** First runnable installer-vendored binary for an allow-listed release program, own data root before operator's. */
+function findReleaseVendoredBinary(name: string): { binaryPath: string; version: string } | null {
+	const bare = (process.platform === "win32" ? name.toLowerCase() : name).replace(/\.exe$/u, "");
+	if (!RELEASE_VENDORED_PROGRAMS.has(bare)) return null;
+	const file = process.platform === "win32" ? `${bare}.exe` : bare;
+	for (const root of programRoots()) {
+		const versions = installedProgramVersions(bare, { root }).sort(compareVendoredVersionDesc);
+		for (const version of versions) {
+			const candidate = join(root, bare, version, file);
+			const stat = statOrNull(candidate);
+			if (stat?.isFile() && (process.platform === "win32" ? stat.size > 0 : (stat.mode & 0o111) !== 0)) {
+				return { binaryPath: candidate, version };
+			}
+		}
+	}
+	return null;
+}
+
+/**
  * Resolve one executable name through the ladder.
  *
- * A name that is not in the registry gets a plain PATH lookup: there is no pin
- * to compare against and nothing vendored to fall back to, so the answer is
- * whatever PATH says.
+ * A name that is not in the registry gets a PATH lookup first; release-vendored
+ * programs such as `panterm` then fall back to `<data>/tools/<id>/<version>/`.
  */
 export function resolveProgramBinary(name: string): ProgramResolution {
 	const entry = findPinnedProgramByBinary(name) ?? findPinnedProgram(name);
 	if (entry === null) {
 		const found = findExecutableOnPath(name);
+		const vendored = findReleaseVendoredBinary(name);
+		if (found !== null) {
+			return {
+				source: "path",
+				binaryPath: found,
+				version: null,
+				entry: null,
+				pathCandidate: { path: found, version: null, satisfiesMinimum: true },
+				vendoredPath: vendored?.binaryPath ?? null,
+			};
+		}
+		if (vendored !== null) {
+			return {
+				source: "vendored",
+				binaryPath: vendored.binaryPath,
+				version: vendored.version,
+				entry: null,
+				pathCandidate: null,
+				vendoredPath: vendored.binaryPath,
+			};
+		}
 		return {
-			source: found === null ? "none" : "path",
-			binaryPath: found,
+			source: "none",
+			binaryPath: null,
 			version: null,
 			entry: null,
-			pathCandidate: found === null ? null : { path: found, version: null, satisfiesMinimum: true },
+			pathCandidate: null,
 			vendoredPath: null,
 		};
 	}
