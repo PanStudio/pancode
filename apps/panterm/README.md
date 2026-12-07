@@ -1,45 +1,61 @@
 # PanTerm (`apps/panterm/`)
 
-PanTerm is PanCode's single-purpose desktop window, maintained as a small ordered patch queue over a pinned upstream [Rio](https://github.com/raphamorim/rio) release. Rust never enters PanCode's own TypeScript build; PanTerm binaries are built from this directory and shipped as release assets.
+PanTerm is PanCode's single-purpose desktop window, maintained as an ordered patch queue (`0001-identity.patch` through `0008-window-geometry.patch`) over a pinned upstream [Rio](https://github.com/raphamorim/rio) release (`v0.5.32`, commit `54f7f9257ba84af84cccfc087fe4be50da6f1ded`). Rust never enters PanCode's own TypeScript build. In PanCode 0.9.9 PanTerm is built locally via `apps/panterm/build.sh`; automated multi-platform CI release assets follow in 0.9.10.
 
 ## Layout
 
-- `upstream.lock` — Single tracked source of truth for PanTerm's identity and version (`[panterm]`), the pinned upstream Rio tag and full commit SHA (`[upstream]`), pinned build tools (`cargo-xwin`, LLVM, xwin CRT/SDK, Khronos `glslang`, `cargo-zigbuild`, Zig), declared Linux glibc floor (`[linux].glibc_floor`), ConPTY package and member hashes, and embedded fallback fonts. The Rust toolchain channel is read directly from upstream's `rust-toolchain.toml` and never duplicated here.
-- `patches/` — Ordered patch queue (`0001-identity.patch` through `0004-backend.patch`), applied with `git apply`. New logic lives in new files to minimize upstream merge conflicts when bumping the pin.
-- `brand/` — Generated PanCode app icons (`panterm.ico`, `panterm-512.png`), macOS bundle template (`Info.plist`), embedded font licences (`brand/fonts/`), and `config.toml` (the one configuration template).
-- `scripts/generate-icons.py` — Generates and verifies `brand/panterm.ico` (8 32-bit DIB frames, 16–256 px) and `brand/panterm-512.png` from `assets/pancode-app-icon-512.png`.
-- `scripts/check-glyphs.py` — Derives PanCode's visible non-ASCII glyph repertoire from the TypeScript AST (`src/interactive`, `src/engine`, `src/core/glyphs.ts`, `src/core/brand*`, `src/core/theme*`) and fails the build if any code point lacks an embedded glyph.
-- `build.sh` — Reproducible, isolated builder. Clones the pin, verifies the full commit SHA, applies the patches, checks icon and glyph gates, builds the requested target, verifies Windows PE resources and static CRT imports, and assembles the artifact.
+- `upstream.lock` — Single tracked source of truth for PanTerm's identity and version (`[panterm]`), the pinned upstream Rio tag and full commit SHA (`[upstream]`), the pinned Rust release manifest (`[tools.rust]`), pinned build tools (`cargo-xwin`, LLVM, xwin VS channel/manifest/payload/splat digests, Khronos `glslang`, `cargo-zigbuild`, Zig), declared Linux glibc floor (`[linux].glibc_floor`), ConPTY NuGet package and member hashes, and embedded primary and fallback fonts (`[fonts.jetbrains_mono]`, `[fonts.dejavu]`). The Rust toolchain channel is read directly from upstream's `rust-toolchain.toml` and never duplicated here.
+- `patches/` — Ordered patch queue (`0001-identity.patch` through `0008-window-geometry.patch`), applied in lexical order with `git apply`. New logic lives in new files to minimize upstream merge conflicts when bumping the pin.
+- `brand/` — Generated transparent-ground PanCode app icons (`panterm.ico`, `panterm-512.png`), macOS bundle template (`Info.plist`), embedded font licences (`brand/fonts/`), and `config.toml` (the single configuration template).
+- `scripts/generate-icons.py` — Pure-stdlib Python generator and verifier for `brand/panterm.ico` (8 32-bit BGRA DIB frames, 16–256 px, transparent ground) and `brand/panterm-512.png` (512×512 RGBA8) from `site/assets/brand/pancode-mark.png`.
+- `scripts/check-glyphs.py` — Derives PanCode's visible non-ASCII glyph repertoire from the TypeScript AST (`src/interactive`, `src/engine`, `src/core/glyphs.ts`, `src/core/brand*`, `src/core/theme*`) and fails the build if any code point lacks an embedded glyph across `JetBrainsMonoNerdFontMono-Regular.ttf`, `DejaVuSansMono.ttf`, and `DejaVuSans.ttf`.
+- `build.sh` — Reproducible, isolated builder. Verifies committed brand icons, clones the pin, verifies the full commit SHA, applies `0001`..`0008`, stages `panterm.lock`, `panterm.ico`, and pinned fonts, checks glyph coverage, installs the pinned Rust toolchain from its verified release manifest, builds the requested target, runs post-build binary verification (Windows PE resources and static CRT, or Linux ELF glibc floor and static C++ runtime), and assembles the artifact.
 
 ## What each patch gives PanCode
 
 1. **`0001-identity.patch`** — Complete PanCode/PanTerm identity with no user-visible Rio strings:
    - Renames the binary to `panterm`, derives `PANTERM_VERSION` and identity fields from `upstream.lock` (`panterm.lock`), and updates XTVERSION (`PanTerm <version>`), `TERM_PROGRAM=PanTerm`, window title (`PanCode`), desktop app ID (`dev.pancode.PanCode` with case preserved so desktop shells match PanCode's `.desktop` entry), notifications, and panic dialogs.
    - Replaces Rio's Windows-only `winres` build step with host-independent resource compilation (`frontends/rioterm/panterm_build.rs` using `llvm-rc` / `rc.exe`), embedding all 8 icon frames, 1 `GROUP_ICON`, and 1 `VERSIONINFO` resource on any build host and failing the build if the resource cannot be produced.
-2. **`0002-lock.patch`** — Single-purpose window lock enforced by the compiler:
-   - Classifies every variant of `Action` in an exhaustive `match` with no wildcard arm (`frontends/rioterm/src/panterm_policy.rs`), so an upstream bump adding or renaming an action fails to compile until classified.
-   - Strips refused actions (tabs, splits, new windows/processes, config editor, quake window, command palette, Rio's search/vi/hint modes) when building default, platform, mouse, and config binding tables so those chords pass through to PanCode, and drops refused actions again at dispatch and event-loop boundaries (including macOS menus and dock actions).
-   - Makes `--config-dir <path>` the sole configuration directory (never reads `RIO_CONFIG_HOME`, `~/.config/rio`, `%LOCALAPPDATA%\rio`, or `$XDG_CONFIG_HOME/rio`), removes `--write-config`, and removes shell fallback so PanTerm exits non-zero with a clear startup error unless `[shell].program` (or `-e` for measurement harnesses) is provided.
-3. **`0003-fonts.patch`** — Eliminates the ~540 ms Windows first-paint fallback stall and guarantees zero missing PanCode glyphs:
-   - Replaces the `font-kit` system-font walk in `sugarloaf/src/font/windows.rs` with a single cached DirectWrite `IDWriteFontFallback::MapCharacters` lookup via `dwrote` (already in `Cargo.lock`), fixing fallback stalls for arbitrary Unicode output (CJK, emoji, math, symbols) rather than special-casing one glyph.
-   - Embeds `DejaVuSansMono.ttf`, `DejaVuSans.ttf`, and `SymbolsNerdFontMono-Regular.ttf` via `sugarloaf/src/font/panterm_embedded.rs` so every glyph in PanCode's repertoire paints on the first frame without consulting system fonts.
+2. **`0002-lock.patch`** — Single-purpose PanCode window with PanTerm's own tabs enabled, enforced by the compiler:
+   - Classifies every variant of `Action` in an exhaustive `match` with no wildcard arm (`frontends/rioterm/src/panterm_policy.rs`), so an upstream bump adding or renaming an action fails to compile until explicitly classified.
+   - Keeps PanTerm's own tab actions enabled (create, close, select, move with `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`, preserved Windows `working_dir` on new tabs, macOS Tab / Dock `New Tab` and `Close Tab`, and `{{ TITLE }}` defaulting to placeholder `PanCode` rather than leaking a launcher wrapper such as `wsl.exe`) so each tab runs the configured `[shell]` (PanCode).
+   - Strips refused actions (splits, extra windows/processes, config editor, quake window, command palette, Rio's search/vi/hint modes) from default, platform, mouse, and config binding tables so those chords pass through to PanCode, and drops refused actions again at dispatch, event-loop, and macOS menu boundaries.
+   - Makes `--config-dir <path>` the sole configuration and state directory (never reads or writes `RIO_CONFIG_HOME`, `~/.config/rio`, `%LOCALAPPDATA%\rio`, `$XDG_CONFIG_HOME/rio`, or `$XDG_CACHE_HOME/rio` Vulkan pipeline cache), removes `--write-config`, and removes shell fallback so PanTerm exits non-zero with a clear startup error unless `[shell].program` (or `-e` for measurement harnesses) is provided.
+3. **`0003-fonts.patch`** — Embedded JetBrainsMono Nerd Font Mono primary, DejaVu fallbacks, and fast Windows fallback:
+   - Replaces upstream's 2-file variable `CascadiaCodeNF` default with four static `ttfautohint` `JetBrainsMono Nerd Font Mono` v3.4.0 faces (`Regular`, `Bold`, `Italic`, `BoldItalic`) in `sugarloaf/src/font/panterm_embedded.rs` and sets `DEFAULT_FONT_FAMILY = "jetbrainsmononerdfontmono"`, without linking Cascadia Code bytes into release binaries.
+   - Embeds `DejaVuSansMono.ttf` and `DejaVuSans.ttf` as fallbacks so every code point in PanCode's repertoire paints on the first frame without consulting system fonts.
+   - Replaces the `font-kit` system-font walk in `sugarloaf/src/font/windows.rs` with a single cached DirectWrite `IDWriteFontFallback::MapCharacters` lookup via `dwrote` (already in `Cargo.lock`), eliminating the ~540 ms Windows first-paint fallback stall for arbitrary Unicode output (CJK, emoji, math, symbols).
 4. **`0004-backend.patch`** — Faster Windows GPU startup without requiring environment variables:
    - On Windows, tries `wgpu::Backends::DX12` alone first in `sugarloaf/src/context/panterm_backend.rs` and falls back to `wgpu::Backends::all()` if DX12 fails to produce a surface, adapter, or device. `WGPU_BACKEND` still takes precedence when explicitly set, and translucent windows keep Rio's alpha-capable adapter path.
+5. **`0005-notifications.patch`** — Hardened OSC 9 / OSC 777 native OS notifications with PanCode identity:
+   - Strips invalid XML 1.0 control characters and XML-escapes payloads before `XmlDocument::LoadXml` in `rio-notifier/src/panterm.rs` so arbitrary terminal or shell text is never silently dropped on Windows; binds the in-process AUMID `dev.pancode.PanCode` via `SetCurrentProcessExplicitAppUserModelID` in `frontends/rioterm/src/main.rs` (no disk or registry writes).
+   - Sends freedesktop `desktop-entry` (`dev.pancode.PanCode`) alongside `app_name = "PanCode"` and `app_icon = "dev.pancode.PanCode"` on Linux D-Bus notifications, uses monotonic `UNNotificationRequest` identifiers on macOS, and accepts both 4-param `OSC 777;notify;<title>;<body>` and 3-param `OSC 777;notify;<title>` alongside OSC 9 (preserving `9;4` progress and `9;9` cwd).
+6. **`0006-refresh-report.patch`** — Monitor refresh-rate reporting over DEC private mode 7701:
+   - Implements `CSI ? 7701 h` / `l` and `DECRQM` (`CSI ? 7701 $ p`) with `frontends/rioterm/src/panterm_refresh.rs`.
+   - Replies immediately with `CSI ? 7701 ; <millihertz> n` (0 when the platform does not report a positive refresh rate) and broadcasts updated reports to every subscribed tab whenever the window's monitor refresh rate changes (move, resize, scale factor change, focus, un-occlusion, or Wayland output enter/leave), updating `vblank_interval` alongside it.
+7. **`0007-hold-on-failed-start.patch`** — Hold pane open on abnormal child exit:
+   - Fixes Linux PTY master `EIO` exit collection in `rio-vt` and `teletypewriter` (`waitpid(WNOHANG)`) so fast child exits deliver their real exit status instead of failing with `EIO`.
+   - Tracks decoded Unix exit codes/signals, Windows exit codes, and PTY reader errors in `frontends/rioterm/src/panterm_exit.rs` and holds the pane open with a clear exit notice whenever the launched command exits abnormally (such as a startup config error) until the user presses a key or closes the window. Clean exits (code 0) still close normally unless `--hold` / `hold = true` is set.
+8. **`0008-window-geometry.patch`** — Maximized first launch and persisted window geometry:
+   - Opens maximized in the monitor work area on first launch (when no saved state exists in `--config-dir`) unless `window.mode = "Fullscreen"` or explicit `window.columns`/`rows` are configured.
+   - Tracks unmaximized logical size, physical outer position, and maximized state in `frontends/rioterm/src/panterm_geometry.rs`, atomically saves them to `<config-dir>/window-state.toml` on close (filtered out of `watcher.rs` so saving never triggers a config reload), and restores/clamps geometry on subsequent launches while dropping stale off-screen coordinates if monitors change.
 
-Configuration stays in `brand/config.toml` rather than patches (`navigation.mode = "Plain"`, `shell-integration = false`, PanCode dark palette, `strategy = "Events"`, `target-fps` left unset).
+Configuration stays in `brand/config.toml` rather than patches (`navigation.mode = "Tab"`, `hide-if-single = true`, `[title]` `content = "{{ TITLE }}"` / `placeholder = "PanCode"`, `shell-integration = false`, `[fonts]` `JetBrainsMono Nerd Font Mono` size 15 with `calt`/`liga` and `use-drawable-chars = true`, PanCode dark palette, `strategy = "Events"`, `target-fps` left unset, and first-launch maximized geometry with `<config-dir>/window-state.toml` persistence).
 
 ## Embedded fonts and licences
 
-Upstream Rio bundles `CascadiaCodeNF.ttf` / `CascadiaCodeNFItalic.ttf` (Microsoft Corporation, SIL OFL 1.1; copyright and full SIL OFL 1.1 text copied from upstream into every artifact as `LICENSE-CascadiaCode.txt`). Against PanCode's source-derived glyph repertoire, `CascadiaCodeNF.ttf` has 18 missing visible code points (including `∀` U+2200, `⟳` U+27F3, and `nf-fa-brain` U+EE9C). PanTerm fetches and embeds three redistributable fallback faces at build time (verified by SHA-256 in `upstream.lock`; binaries are not committed to git):
+PanTerm fetches and embeds six TTF files at build time (all archives and extracted members verified by SHA-256 in `upstream.lock`; font binaries are not committed to Git, and upstream `CascadiaCodeNF` is neither embedded nor shipped):
 
-- **DejaVu Fonts 2.37** (`DejaVuSansMono.ttf`, `DejaVuSans.ttf`) — Bitstream Vera / Arev / DejaVu public-domain licence. Full text in `brand/fonts/LICENSE-DejaVu.txt`, shipped alongside every artifact. Covers all 17 standard Unicode gaps in PanCode's repertoire.
-- **Nerd Fonts Symbols Only 3.4.0** (`SymbolsNerdFontMono-Regular.ttf`) — MIT licence (`brand/fonts/LICENSE-NerdFonts.txt`) plus third-party glyph-set component notices (`brand/fonts/NOTICE-NerdFonts-Components.txt`, covering Font Awesome, Codicons, Material Design Icons, Octicons, Devicons, Pomicons, Powerline, Weather Icons, Seti-UI, IEC Power Symbols, Font Awesome Extension, and Font Logos), both shipped alongside every artifact. Covers PanCode's opt-in Nerd Font symbols (including U+EE9C).
+- **JetBrainsMono Nerd Font Mono** (JetBrains Mono 2.304 patched with Nerd Fonts 3.4.0: `Regular`, `Bold`, `Italic`, `BoldItalic`, 4 static `ttfautohint` faces) — Primary embedded monospace family with contextual programming ligatures (`calt`, `liga`), all 10,410 Nerd Fonts 3.4.0 Mono icons (including `nf-fa-brain` U+EE9C), and native `∀` (U+2200). Licensed under SIL OFL 1.1 (`brand/fonts/LICENSE-JetBrainsMono.txt`, hash-verified against the downloaded archive's `OFL.txt`) plus the MIT Nerd Fonts patch licence (`brand/fonts/LICENSE-NerdFonts.txt`) and third-party glyph-set component notices (`brand/fonts/NOTICE-NerdFonts-Components.txt`), all shipped alongside every artifact.
+- **DejaVu Fonts 2.37** (`DejaVuSansMono.ttf`, `DejaVuSans.ttf`) — Bitstream Vera / Arev / DejaVu public-domain licence (`brand/fonts/LICENSE-DejaVu.txt`, shipped alongside every artifact). Covers the remaining PanCode Unicode symbols absent from JetBrains Mono (17 arrows/geometric/star symbols plus `⟳` U+27F3 and Braille fallback when `use-drawable-chars` is off).
+
+See `brand/fonts/README.md` for the per-file breakdown. `scripts/check-glyphs.py` enforces zero missing code points across PanCode's source-derived repertoire on every build (122/122 code points).
 
 ## Building
 
-`build.sh` requires a Linux x86_64 host with `git`, `curl`, `tar`, `bzip2`, `xz`, `unzip`, `python3` (3.11+), `sha256sum`, `rustup`, and (for Linux builds) `pkg-config`, `fontconfig`, `freetype2`, `xkbcommon`, `libx11`, and `libwayland` development headers. The GLSL-to-SPIR-V shader compiler (`glslangValidator`) is fetched and SHA-256 verified from `upstream.lock`, so no system `glslc`/`glslang-tools` package is needed.
+`build.sh` requires a Linux x86_64 host with `git`, `curl`, `tar`, `bzip2`, `xz`, `unzip`, `python3` (3.11+), `sha256sum`, `rustup`, and (for Linux builds) `objdump`, `readelf`, `pkg-config`, `fontconfig`, `freetype2`, `xkbcommon`, `libx11`, and `libwayland` development headers. The GLSL-to-SPIR-V shader compiler (`glslangValidator`), `cargo-zigbuild`, `zig`, `cargo-xwin`, LLVM tools, and the Rust toolchain components (from the pinned release manifest) are all fetched and SHA-256 verified from `upstream.lock`, so no system `glslc`/`glslang-tools` package or global `~/.rustup` writes are needed.
 
-Both `--work-dir` and `--out-dir` must point outside the repository checkout. All downloads, caches (`CARGO_HOME`, `RUSTUP_HOME`, `XWIN_CACHE_DIR`, `XDG_CACHE_HOME`, `TMPDIR`), cloned sources, and build targets stay inside `--work-dir`.
+Both `--work-dir` and `--out-dir` must point outside the repository checkout (and must not enclose the checkout). All downloads, caches (`CARGO_HOME`, `RUSTUP_HOME`, `XWIN_CACHE_DIR`, `ZIG_*_CACHE_DIR`, `XDG_CACHE_HOME`, `TMPDIR`), cloned sources, and build targets stay inside `--work-dir`.
 
 ### Windows x64 (cross-built from Linux/WSL)
 
@@ -51,9 +67,9 @@ apps/panterm/build.sh \
   --accept-ms-crt-sdk-license
 ```
 
-- `--accept-ms-crt-sdk-license` is mandatory for Windows builds: `cargo-xwin` accepts the Microsoft Visual Studio CRT and Windows SDK EULA on the caller's behalf to fetch build-time headers and import libraries (which are never redistributed).
-- The binary links the MSVC CRT statically (`+crt-static`) while preserving upstream's `--cfg windows_slim_errors`. `build.sh` fails if `llvm-readobj --coff-imports` finds any `MSVCP*`, `VCRUNTIME*`, or `CONCRT*` import, or if `llvm-readobj --coff-resources` does not confirm 8 `ICON`, 1 `GROUP_ICON`, and 1 `VERSIONINFO` resource with PanTerm's identity strings.
-- Output lands in `<out-dir>/panterm-x86_64-pc-windows-msvc/` containing `panterm.exe`, pinned `conpty.dll`, `x64/OpenConsole.exe`, and licence/notice files (`LICENSE`, `LICENSE-ConPTY.txt`, `LICENSE-CascadiaCode.txt`, `LICENSE-DejaVu.txt`, `LICENSE-NerdFonts.txt`, `NOTICE-NerdFonts-Components.txt`). `.pdb` debug symbols remain in `--work-dir/target` and are never copied into the artifact.
+- `--accept-ms-crt-sdk-license` is mandatory for Windows builds: `cargo-xwin` accepts the Microsoft Visual Studio CRT and Windows 11 SDK EULA on the caller's behalf to fetch build-time headers and import libraries (which are never redistributed). `build.sh` verifies the Visual Studio channel manifest, `VisualStudio.vsman`, the CRT/SDK payload table, and the splatted `xwin/` sysroot tree against the SHA-256 pins in `upstream.lock`.
+- The binary links the MSVC CRT statically (`+crt-static`) while preserving upstream's `--cfg windows_slim_errors`. `build.sh` fails if `llvm-readobj --coff-imports` finds any `MSVCP*`, `VCRUNTIME*`, or `CONCRT*` import, or if `llvm-readobj --coff-resources` does not confirm 8 `ICON`, 1 `GROUP_ICON`, and 1 `VERSIONINFO` resource with PanTerm's identity strings and zero `rio` hits.
+- Output lands in `<out-dir>/panterm-x86_64-pc-windows-msvc/` containing `panterm.exe`, pinned `conpty.dll`, `x64/OpenConsole.exe`, and licence/notice files (`LICENSE`, `LICENSE-ConPTY.txt`, `LICENSE-JetBrainsMono.txt`, `LICENSE-DejaVu.txt`, `LICENSE-NerdFonts.txt`, `NOTICE-NerdFonts-Components.txt`). `.pdb` debug symbols remain in `--work-dir/target` and are never copied into the artifact.
 
 ### Linux x64 (glibc 2.28 floor via `cargo-zigbuild` + Zig)
 
@@ -66,32 +82,54 @@ apps/panterm/build.sh \
 
 - `build.sh` reads `[linux].glibc_floor` (`2.28`, covering RHEL 8, Ubuntu 20.04, Debian 11, and newer) from `upstream.lock` and builds `--target x86_64-unknown-linux-gnu.2.28` with pinned `cargo-zigbuild` and `zig` (no container daemon or host glibc downgrade required).
 - Compiling C++ dependencies (`glslang-sys`, `spirv-cross-sys`, `simdutf`) through `zig c++` links Zig's bundled `libc++`/`libc++abi`/`libunwind` statically, avoiding any `libstdc++.so.6` (`GLIBCXX_*`) host dependency.
-- `build.sh` verifies post-build with `objdump -T` and `readelf -V` that no `GLIBC_*` version exceeds `2.28` and that no `GLIBCXX_*`/`CXXABI_*`/`libstdc++` dependency is present.
+- `build.sh` verifies post-build with `objdump -T`, `readelf -V`, and `readelf -d` that no `GLIBC_*` version exceeds `2.28` and that no `GLIBCXX_*`/`CXXABI_*`/`libstdc++` dependency is present.
 - Runtime libraries linked dynamically are `libfreetype.so.6` and `libfontconfig.so.1` (only unversioned core FreeType <= 2.6 / Fontconfig <= 2.10 symbols), plus `libvulkan.so.1`, `libwayland-client.so.0` / `libX11.so.6`, and `libxkbcommon.so.0` loaded via `dlopen` at runtime. Installers must check for `glibc >= 2.28` before installing PanTerm on Linux x64.
-- Output lands in `<out-dir>/panterm-x86_64-unknown-linux-gnu/` containing `panterm` and the licence files.
+- Output lands in `<out-dir>/panterm-x86_64-unknown-linux-gnu/` containing `panterm` and the licence/notice files (`LICENSE`, `LICENSE-JetBrainsMono.txt`, `LICENSE-DejaVu.txt`, `LICENSE-NerdFonts.txt`, `NOTICE-NerdFonts-Components.txt`).
 
-Other targets (`aarch64-pc-windows-msvc`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`) are intentionally refused until their inputs are pinned and built in CI.
+### Unsupported / deferred targets
+
+Other targets are intentionally refused by `build.sh`:
+
+- `x86_64-unknown-linux-musl` and older glibc floors such as glibc 2.17 are not supported (Linux x64 targets glibc 2.28).
+- `aarch64-pc-windows-msvc`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, and `x86_64-apple-darwin` (no macOS cross-build from Linux) stay refused until their inputs are pinned and built in CI (0.9.10).
+
+## Verified `0.5.32-1` local builds (`0001`..`0008`)
+
+Built with `apps/panterm/build.sh` over `0001-identity.patch`..`0008-window-geometry.patch`, embedded JetBrainsMono Nerd Font Mono + DejaVu fonts, and transparent-ground brand icons:
+
+| Target / asset | Artifact | Size | SHA-256 | Verified checks |
+| --- | --- | --- | --- | --- |
+| `x86_64-unknown-linux-gnu` | `panterm` | 36,213,408 B | `5960f45e9d97146abf8503f942790d6a9cb196174f4c821ee0b5881efa524aa4` | `GLIBC <= 2.28`, zero `GLIBCXX`/`CXXABI`/`libstdc++`, 122/122 glyphs, `panterm --version` = `panterm 0.5.32-1`, live WSLg smoke (icon decode, XTVERSION `PanTerm 0.5.32-1`, `CSI ?7701` `0n -> 60000n`) |
+| `x86_64-pc-windows-msvc` | `panterm.exe` | 32,211,968 B | `0cdb79da7b82d78eee1272c1bba667b48a49f271017a5955228b249403dcd0a7` | `ICON=8` (transparent DIBs) / `GROUP_ICON=1` / `VERSIONINFO=1`, static CRT (17 OS DLLs, zero `MSVCP`/`VCRUNTIME`/`CONCRT`), 122/122 glyphs, `--version` = `panterm 0.5.32-1` |
+| `x86_64-pc-windows-msvc` | `conpty.dll` | 119,608 B | `e971856f89748dc3b458125e9afdd79b5e9574a7c937676116d3cbbd3b71f492` | Pinned ConPTY `1.25.261109001` member hash |
+| `x86_64-pc-windows-msvc` | `x64/OpenConsole.exe` | 1,089,336 B | `b17e48b07ef153b420f0a6e178bacd31fb4c3390e21ae746586213fc0719a775` | Pinned ConPTY `1.25.261109001` member hash |
+| Brand icon | `brand/panterm.ico` | 410,598 B | `dffc8baa7e2d449bd324e4d47c417ddf102d407ee546ae6a47a89f86948a9cca` | `generate-icons.py --check`, 8 transparent 32-bit BGRA DIB frames (16–256 px) |
+| Brand icon | `brand/panterm-512.png` | 50,489 B | `d36fcc8fd0a4b0af3f362a114a92b6a37a1c0f1797a1691e6c6cb717927ba597` | `generate-icons.py --check`, 512×512 RGBA8 (`pixels_sha256=5a16662163c20438fa1144e2fcf705048e1bbb040e4514c33a073f40294d55dc`) |
+
+Windows interactive window checks (taskbar icon appearance, Toast display, hold-on-failed-start, and geometry restore on a Windows desktop) are exercised on a Windows host rather than from headless Linux cross-builds.
 
 ## Regenerating icons
 
-Whenever `assets/pancode-app-icon-512.png` changes:
+PanTerm's desktop icons (`brand/panterm.ico` and `brand/panterm-512.png`) are generated from the transparent-ground PanCode mark (`site/assets/brand/pancode-mark.png`) rather than an opaque black square. Whenever `site/assets/brand/pancode-mark.png` changes:
 
 ```bash
-python3 apps/panterm/scripts/generate-icons.py
+python3 -S apps/panterm/scripts/generate-icons.py
 ```
 
-`build.sh` runs `generate-icons.py --check` on every build and fails if `brand/panterm.ico` or `brand/panterm-512.png` drifts from the source asset.
+`build.sh` runs `python3 -S apps/panterm/scripts/generate-icons.py --check` on every build and fails if `brand/panterm.ico` or `brand/panterm-512.png` drifts from `site/assets/brand/pancode-mark.png`.
 
 ## Bumping the upstream Rio pin
 
-1. Update `[upstream].tag`, `[upstream].sha` (full 40-character commit hash), and `[panterm].version` (`<rio-version>-<n>`) in `apps/panterm/upstream.lock`. If upstream updated `misc/windows/conhost/fetch.ps1`, update `[packages.conpty]` and member hashes to match.
+1. Update `[upstream].tag`, `[upstream].sha` (full 40-character commit hash), and `[panterm].version` (`<rio-version>-<n>`) in `apps/panterm/upstream.lock`. If upstream updated `rust-toolchain.toml`, update `[tools.rust].dist_manifest_sha256` to match the new channel's release manifest. If upstream updated `misc/windows/conhost/fetch.ps1`, update `[packages.conpty]` and member hashes to match.
 2. Clone upstream into a temporary directory outside the repository at the new commit and apply each patch in `apps/panterm/patches/` with `git am` (or `git apply --3way`), resolving any conflicts:
-   - Check `frontends/rioterm/src/panterm_policy.rs`: if upstream added or renamed an `Action` variant, `cargo check` will fail on the exhaustive match until you classify the new variant.
+   - Check `frontends/rioterm/src/panterm_policy.rs` (`0002-lock.patch`): if upstream added or renamed an `Action` variant, `cargo check` will fail on the exhaustive match until you classify the new variant.
    - Check `0001-identity.patch` for any new user-visible `"Rio"` strings or config paths added upstream.
    - Re-verify `Cargo.lock` hunks in `0003-fonts.patch` if upstream bumped `dwrote` or `sugarloaf` dependencies.
-3. Export the rebased commits back to `apps/panterm/patches/0001-identity.patch` … `0004-backend.patch` (`git format-patch --no-signature`, keeping each patch scoped to one concern and staging binary assets via `build.sh`, never inside patches).
+   - Re-verify `0005-notifications.patch` (`rio-notifier/src/panterm.rs`), `0006-refresh-report.patch` (`panterm_refresh.rs` + DEC mode 7701), `0007-hold-on-failed-start.patch` (`panterm_exit.rs` + Linux PTY `EIO` exit collection), and `0008-window-geometry.patch` (`panterm_geometry.rs` + `watcher.rs` filter).
+3. Export the rebased commits back to `apps/panterm/patches/0001-identity.patch` … `0008-window-geometry.patch` (`git format-patch --no-signature`, keeping each patch scoped to one concern and staging binary assets via `build.sh`, never inside patches).
 4. Run `apps/panterm/build.sh` from an empty `--work-dir` for every pinned target and verify:
    - `generate-icons.py --check` and `check-glyphs.py` pass,
    - PE icon/version resources and static CRT checks pass on Windows,
+   - Linux ELF `GLIBC <= 2.28` and zero `GLIBCXX`/`CXXABI`/`libstdc++` checks pass on Linux,
    - `panterm --version` reports the new PanTerm version, and
    - no `Rio`/`rio` string appears in artifact filenames, PE resources, XTVERSION, `TERM_PROGRAM`, or created paths.
