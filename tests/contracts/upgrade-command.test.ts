@@ -606,3 +606,107 @@ test("an upgrade without keyboard-facing changes points at its CHANGELOG section
 	const notice = describeUpgradeNotice({ from: "0.9.0", to: "0.9.1" });
 	assert.equal(notice, "pancode: upgraded 0.9.0 → 0.9.1. What changed is in CHANGELOG.md, section 0.9.1.");
 });
+
+test("npm post-install refreshes panes when a prior panes install exists and skips under --bundle", async (t) => {
+	const f = installedFixture();
+	t.after(f.home.cleanup);
+	const emptyMirror = join(f.home.dir, "no-network");
+	mkdirSync(emptyMirror, { recursive: true });
+	const oldHerdr = join(f.home.dir, "data", "tools", "herdr", "0.9.0");
+	mkdirSync(oldHerdr, { recursive: true });
+	writeFileSync(join(oldHerdr, "herdr"), "old");
+
+	const programsDir = join(f.home.dir, "data", "tools");
+	const online = await f.call(
+		["--post-install", "--json"],
+		{},
+		{ PANCODE_PROGRAMS_DIR: programsDir, PANCODE_PROGRAMS_MIRROR: emptyMirror },
+	);
+	assert.equal(online.status, 0, online.stderr);
+	const onlineDoc = JSON.parse(online.stdout) as { warnings: string[]; advice?: Array<{ command: string }> };
+	assert.ok(
+		onlineDoc.warnings.some((w) => /Files pane could not be updated/u.test(w)),
+		JSON.stringify(onlineDoc),
+	);
+	assert.ok(
+		onlineDoc.warnings.every((w) => !/herdr|yazi|panterm|\brio\b/iu.test(w)),
+		JSON.stringify(onlineDoc),
+	);
+	assert.ok(onlineDoc.advice?.some((a) => a.command === "pancode panes install"));
+
+	const offline = await f.call(
+		["--post-install", "--json"],
+		{},
+		{
+			PANCODE_PROGRAMS_DIR: programsDir,
+			PANCODE_PROGRAMS_MIRROR: emptyMirror,
+			PANCODE_BUNDLE: join(f.home.dir, "fake.tar.gz"),
+		},
+	);
+	assert.equal(offline.status, 0, offline.stderr);
+	const offlineDoc = JSON.parse(offline.stdout) as { warnings: string[] };
+	assert.equal(
+		offlineDoc.warnings.some((w) => /Files pane could not be updated/u.test(w)),
+		false,
+		JSON.stringify(offlineDoc),
+	);
+
+	// A malformed file: mirror never aborts npm post-install; it warns and exits 0.
+	const malformed = await f.call(
+		["--post-install", "--json"],
+		{},
+		{ PANCODE_PROGRAMS_DIR: programsDir, PANCODE_PROGRAMS_MIRROR: "file://invalid-host-name/bad" },
+	);
+	assert.equal(malformed.status, 0, malformed.stderr);
+	const malformedDoc = JSON.parse(malformed.stdout) as { warnings: string[] };
+	assert.ok(
+		malformedDoc.warnings.some((w) => /Files pane could not be updated/u.test(w)),
+		JSON.stringify(malformedDoc),
+	);
+
+	// Receipt/checksum verification catches a tampered yazi pin even when both binary files exist on disk.
+	const { findPinnedProgram } = await import("../../src/lib/programs/index.js");
+	const yaziPin = findPinnedProgram("yazi");
+	assert.ok(yaziPin);
+	const tamperedYazi = join(f.home.dir, "data", "tools", "yazi", yaziPin.version);
+	mkdirSync(tamperedYazi, { recursive: true });
+	writeFileSync(join(tamperedYazi, "yazi"), "tampered");
+	writeFileSync(join(tamperedYazi, "ya"), "tampered");
+	writeFileSync(
+		join(tamperedYazi, "pancode-install.json"),
+		JSON.stringify({ id: "yazi", version: yaziPin.version, platform: "linux-x64", sha256: "0".repeat(64) }),
+	);
+	const tampered = await f.call(
+		["--post-install", "--json"],
+		{},
+		{ PANCODE_PROGRAMS_DIR: programsDir, PANCODE_PROGRAMS_MIRROR: emptyMirror },
+	);
+	assert.equal(tampered.status, 0, tampered.stderr);
+	const tamperedDoc = JSON.parse(tampered.stdout) as { warnings: string[] };
+	assert.ok(
+		tamperedDoc.warnings.some((w) => /Files pane could not be updated/u.test(w)),
+		JSON.stringify(tamperedDoc),
+	);
+
+	// Source and WinGet upgrades never run refreshPanesAfterUpgrade.
+	const isolated = await isolatePancodeEnv("pancode-upgrade-scope-");
+	t.after(isolated.restore);
+	for (const kind of ["source", "winget"] as const) {
+		let refreshed = 0;
+		const code = await runUpgradeCommand(["--post-install", "--json"], {
+			inspectInstallation: () => ({
+				kind,
+				root: f.root,
+				entry: join(f.root, "dist/cli/index.js"),
+				prefix: null,
+			}),
+			runDoctorFixAfterInstall: async () => undefined,
+			restoreRuntimeComponents: async () => ({ restored: [], missing: [] }),
+			refreshPanesAfterUpgrade: async () => {
+				refreshed += 1;
+			},
+		});
+		assert.equal(code, 0);
+		assert.equal(refreshed, 0, `${kind} must not run refreshPanesAfterUpgrade`);
+	}
+});

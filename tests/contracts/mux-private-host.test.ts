@@ -15,6 +15,7 @@ import {
 	rmSync,
 	statSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -66,11 +67,14 @@ import { inspectCurrentYaziProfile } from "../../src/domains/panes/yazi/profile.
 import { resolveYaziBinaries } from "../../src/domains/panes/yazi/session.js";
 import { createPanesRuntime } from "../../src/interactive/panes-runtime.js";
 import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/install.js";
-import { findPinnedProgram } from "../../src/lib/programs/registry.js";
+import { currentProgramPlatform, findPinnedProgram } from "../../src/lib/programs/registry.js";
+import { removeProgram, removeVersions } from "../../src/lib/programs/remove.js";
 import { describeResolution, programStatus, resolveProgramBinary } from "../../src/lib/programs/resolve.js";
+import type { PinnedProgram } from "../../src/lib/programs/types.js";
 import { panesInactiveWords } from "../../src/session-control/slash-commands.js";
 import { createPanesTool } from "../../src/tools/panes.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { runSourceCli } from "../harness/headless-run.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 import { makeShortSocketDir } from "../harness/short-socket-dir.js";
 
 let isolatedEnv: IsolatedPancodeEnv | null = null;
@@ -1405,6 +1409,9 @@ describe("doctor's panes binary row", () => {
 			equal(res.source, "none", `${lookup} must not resolve from PATH`);
 			equal(res.pathCandidate, null, `${lookup} must not probe PATH`);
 		}
+		// Non-pinnedOnly rows keep case-sensitive lookups on POSIX hosts (no accidental registry match).
+		equal(resolveProgramBinary("ASCIINEMA").entry, null);
+		equal(resolveProgramBinary("HERDR").entry, null);
 		const missingStatus = programStatus(pin);
 		equal(missingStatus.installed, false);
 		equal(missingStatus.resolution.source, "none");
@@ -1428,7 +1435,8 @@ describe("doctor's panes binary row", () => {
 			`the files pane is not available on this platform (${process.platform}-${process.arch})`,
 		);
 
-		// Partial vendored pin (yazi present, ya missing) must read unhealthy across status, doctor and pane.
+		// Partial vendored pin (yazi present, ya missing) must read unhealthy across status and doctor,
+		// while still letting the user-profile chooser resolve pinned yazi (ya is checked by managed mode).
 		const vendoredDir = join(scratch, "data", "tools", "yazi", pin.version);
 		mkdirSync(vendoredDir, { recursive: true });
 		const vendoredYazi = join(vendoredDir, "yazi");
@@ -1438,7 +1446,8 @@ describe("doctor's panes binary row", () => {
 		equal(partialStatus.resolution.source, "none");
 		deepStrictEqual(partialStatus.missingBinaries, ["ya"]);
 		match(describeResolution(partialStatus), /files pane \S+ is incomplete \(missing ya\); run `pancode .+ --force`/u);
-		equal(resolveYaziBinaries().yaziPath, null);
+		equal(resolveYaziBinaries().yaziPath, vendoredYazi);
+		equal(resolveYaziBinaries().yaPath, null);
 		const doctorPartial = programFindings({ filesEnabled: true }).find((f) => f.name === "files pane");
 		equal(doctorPartial?.level, "warn");
 		match(doctorPartial?.detail ?? "", /incomplete \(missing ya\)/u);
@@ -1517,8 +1526,8 @@ describe("toolchain mirror", () => {
 		};
 		const alpha = fixture("alpha", "1.0.0");
 		const beta = fixture("beta", "2.0.0");
-		const install = (entry: typeof alpha.entry, mirror: string, root: string) =>
-			installPinnedProgram(entry, { root, platform: "linux-x64", mirror });
+		const install = (entry: PinnedProgram, mirror: string, root: string, force = false) =>
+			installPinnedProgram(entry, { root, platform: "linux-x64", mirror, force });
 
 		const namespaced = join(scratch, "namespaced");
 		for (const tool of [alpha, beta]) {
@@ -1543,6 +1552,339 @@ describe("toolchain mirror", () => {
 		equal(refused.ok, false);
 		match(refused.message, /download failed/);
 		equal(existsSync(refused.dir), false);
+
+		// A pinnedOnly row prunes only real version directories holding its own regular receipt for that version.
+		const trySymlink = (target: string, linkPath: string): boolean => {
+			try {
+				symlinkSync(target, linkPath);
+				return true;
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException | null)?.code;
+				if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) return false;
+				throw error;
+			}
+		};
+		const ownedRoot = join(scratch, "tools-owned");
+		const toolDir = join(ownedRoot, "alpha");
+		const seed = (dir: string, receipt?: string) => {
+			mkdirSync(dir, { recursive: true });
+			if (receipt !== undefined) writeFileSync(join(dir, "pancode-install.json"), receipt);
+		};
+		seed(join(toolDir, "0.8.0"), JSON.stringify({ id: "alpha", version: "0.8.0" }));
+		seed(join(toolDir, "0.7.0"));
+		seed(join(toolDir, "0.6.0"), "{not json");
+		seed(join(toolDir, "0.5.0"), JSON.stringify({ id: "beta", version: "0.5.0" }));
+		seed(join(toolDir, "0.4.0"), JSON.stringify({ id: "alpha", version: "0.3.0" }));
+		mkdirSync(join(toolDir, "0.3.0", "pancode-install.json"), { recursive: true });
+		const staleUnowned = join(toolDir, ".0.7.0.incomplete-1-old");
+		const staleOwned = join(toolDir, ".0.8.0.replaced-1-old");
+		seed(staleUnowned);
+		seed(staleOwned, JSON.stringify({ id: "alpha", version: "0.8.0" }));
+		const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
+		utimesSync(staleUnowned, twoHoursAgo, twoHoursAgo);
+		utimesSync(staleOwned, twoHoursAgo, twoHoursAgo);
+		const linked = join(scratch, "linked-alpha");
+		seed(linked, JSON.stringify({ id: "alpha", version: "0.2.0" }));
+		const linkedDirCreated = trySymlink(linked, join(toolDir, "0.2.0"));
+		const externalReceipt = join(scratch, "external-receipt.json");
+		writeFileSync(externalReceipt, JSON.stringify({ id: "alpha", version: "0.1.0" }));
+		mkdirSync(join(toolDir, "0.1.0"), { recursive: true });
+		const linkedReceiptCreated = trySymlink(externalReceipt, join(toolDir, "0.1.0", "pancode-install.json"));
+		const pinnedAlpha: PinnedProgram = { ...alpha.entry, pinnedOnly: true };
+		const owned = await install(pinnedAlpha, namespaced, ownedRoot);
+		equal(owned.ok, true, owned.message);
+		deepStrictEqual(owned.pruned, ["0.8.0"]);
+		deepStrictEqual(owned.pruneFailed, []);
+		const expectedPreserved = [
+			...(linkedReceiptCreated ? ["0.1.0"] : ["0.1.0"]),
+			...(linkedDirCreated ? ["0.2.0"] : []),
+			"0.3.0",
+			"0.4.0",
+			"0.5.0",
+			"0.6.0",
+			"0.7.0",
+		];
+		match(
+			owned.message,
+			new RegExp(
+				`kept ${expectedPreserved.map((v) => v.replaceAll(".", "\\.")).join(", ")} \\(no PanCode install receipt\\)`,
+			),
+		);
+		equal(existsSync(join(toolDir, "0.8.0")), false);
+		equal(existsSync(staleOwned), false, "owned stale staging directory swept");
+		equal(existsSync(staleUnowned), true, "unowned stale staging directory preserved");
+		for (const version of expectedPreserved) {
+			equal(existsSync(join(toolDir, version)), true, `${version} preserved`);
+		}
+		equal(existsSync(join(linked, "pancode-install.json")), true);
+
+		// A verified pin records binarySha256 and skips re-download on repeat install.
+		const receiptDoc = JSON.parse(readFileSync(join(toolDir, "1.0.0", "pancode-install.json"), "utf8")) as {
+			binarySha256?: Record<string, string>;
+		};
+		equal(receiptDoc.binarySha256?.alpha, sha256Hex(Buffer.from(alpha.program)));
+		const repeated = await install(pinnedAlpha, flat, ownedRoot);
+		equal(repeated.ok, true, repeated.message);
+		equal(repeated.skipped, true);
+
+		// Tampering with an installed binary invalidates verification: install repairs instead of skipping.
+		writeFileSync(join(toolDir, "1.0.0", "alpha"), "tampered bytes");
+		const repairedTampered = await install(pinnedAlpha, namespaced, ownedRoot);
+		equal(repairedTampered.ok, true, repairedTampered.message);
+		equal(repairedTampered.skipped, false);
+		equal(readFileSync(join(toolDir, "1.0.0", "alpha"), "utf8"), alpha.program);
+
+		// A pin dir whose binaries are gone while its PanCode receipt remains repairs without --force (A-r2 #1).
+		rmSync(join(toolDir, "1.0.0", "alpha"));
+		const repairedReceiptOnly = await install(pinnedAlpha, namespaced, ownedRoot);
+		equal(repairedReceiptOnly.ok, true, repairedReceiptOnly.message);
+		equal(repairedReceiptOnly.skipped, false);
+		equal(readFileSync(join(toolDir, "1.0.0", "alpha"), "utf8"), alpha.program);
+
+		// A symlink at the programs root or at <data>/tools is refused without touching its target.
+		const outsideTarget = join(scratch, "outside-tools");
+		seed(join(outsideTarget, "alpha", "0.8.0"), JSON.stringify({ id: "alpha", version: "0.8.0" }));
+		const symlinkRoot = join(scratch, "symlink-tools");
+		if (trySymlink(outsideTarget, symlinkRoot)) {
+			const refusedRoot = await install(pinnedAlpha, namespaced, symlinkRoot);
+			equal(refusedRoot.ok, false);
+			equal(refusedRoot.failureKind, "disk");
+			match(refusedRoot.message, /untrusted root/);
+			equal(existsSync(join(outsideTarget, "alpha", "0.8.0")), true, "outside target untouched");
+			// Same refusal when <data>/tools itself is a symlink and install uses the default programsRoot().
+			const fakeData = join(scratch, "data-symlink-tools");
+			mkdirSync(fakeData, { recursive: true });
+			symlinkSync(outsideTarget, join(fakeData, "tools"));
+			const prevData = process.env.PANCODE_DATA_DIR;
+			process.env.PANCODE_DATA_DIR = fakeData;
+			resetXdgCache();
+			try {
+				const refusedDefault = await installPinnedProgram(pinnedAlpha, {
+					mirror: namespaced,
+					platform: "linux-x64",
+				});
+				equal(refusedDefault.ok, false);
+				equal(refusedDefault.failureKind, "disk");
+				match(refusedDefault.message, /untrusted root/);
+				equal(existsSync(join(outsideTarget, "alpha", "0.8.0")), true, "default root outside target untouched");
+			} finally {
+				if (prevData === undefined) delete process.env.PANCODE_DATA_DIR;
+				else process.env.PANCODE_DATA_DIR = prevData;
+				resetXdgCache();
+			}
+		}
+
+		// Non-pinnedOnly rows (herdr, asciinema, extension binaries) keep offline receiptless skip behaviour.
+		const legacyRoot = join(scratch, "tools-legacy");
+		mkdirSync(join(legacyRoot, "alpha", "1.0.0"), { recursive: true });
+		writeFileSync(join(legacyRoot, "alpha", "1.0.0", "alpha"), "offline receiptless binary");
+		const legacySkipped = await install(alpha.entry, flat, legacyRoot);
+		equal(legacySkipped.ok, true, legacySkipped.message);
+		equal(legacySkipped.skipped, true);
+
+		// Explicit `programs remove` still removes receiptless entries under PanCode's real tool root.
+		const explicitRoot = join(scratch, "tools-explicit-remove");
+		seed(join(explicitRoot, "yazi", "custom"));
+		const explicitRemoved = removeProgram("yazi", { root: explicitRoot });
+		equal(explicitRemoved.ok, true, explicitRemoved.message);
+		deepStrictEqual(explicitRemoved.removed, ["custom"]);
+		equal(existsSync(join(explicitRoot, "yazi")), false);
+
+		// Binary presence alone without a valid pin receipt never short-circuits and never prunes older versions.
+		const unverifiedRoot = join(scratch, "tools-unverified");
+		const unverifiedDir = join(unverifiedRoot, "alpha");
+		seed(join(unverifiedDir, "0.9.0"), JSON.stringify({ id: "alpha", version: "0.9.0" }));
+		mkdirSync(join(unverifiedDir, "1.0.0"), { recursive: true });
+		writeFileSync(join(unverifiedDir, "1.0.0", "alpha"), "stale binary without receipt");
+		const blocked = await install(pinnedAlpha, namespaced, unverifiedRoot);
+		equal(blocked.ok, false);
+		equal(blocked.failureKind, "disk");
+		match(blocked.message, /without a valid PanCode install receipt/);
+		equal(existsSync(join(unverifiedDir, "0.9.0")), true, "older version kept while pin is unverified");
+
+		// A PanCode-owned pin dir with a stale sha256 does not short-circuit: it repairs and then prunes.
+		writeFileSync(
+			join(unverifiedDir, "1.0.0", "pancode-install.json"),
+			JSON.stringify({ id: "alpha", version: "1.0.0", platform: "linux-x64", sha256: "0".repeat(64) }),
+		);
+		const repaired = await install(pinnedAlpha, namespaced, unverifiedRoot);
+		equal(repaired.ok, true, repaired.message);
+		equal(repaired.skipped, false);
+		deepStrictEqual(repaired.pruned, ["0.9.0"]);
+		equal(existsSync(join(unverifiedDir, "0.9.0")), false);
+		equal(readFileSync(join(unverifiedDir, "1.0.0", "alpha"), "utf8"), alpha.program);
+
+		// Cleanup failures are reported in structured pruneFailed and message without failing the install.
+		if (process.platform !== "win32" && process.getuid?.() !== 0) {
+			const failRoot = join(scratch, "tools-prune-fail");
+			const lockedOld = join(failRoot, "alpha", "0.8.0");
+			seed(lockedOld, JSON.stringify({ id: "alpha", version: "0.8.0" }));
+			chmodSync(lockedOld, 0o555);
+			t.after(() => {
+				try {
+					chmodSync(lockedOld, 0o755);
+				} catch {
+					// Already removed or cleaned up.
+				}
+			});
+			const withPruneErr = await install(pinnedAlpha, namespaced, failRoot);
+			chmodSync(lockedOld, 0o755);
+			equal(withPruneErr.ok, true, withPruneErr.message);
+			deepStrictEqual(withPruneErr.pruned, []);
+			equal(withPruneErr.pruneFailed.length, 1);
+			equal(withPruneErr.pruneFailed[0]?.version, "0.8.0");
+			ok((withPruneErr.pruneFailed[0]?.error.length ?? 0) > 0);
+			match(withPruneErr.message, /could not prune 0\.8\.0/);
+
+			// An unreadable tool directory listing fails visibly instead of looking empty.
+			const unreadableRoot = join(scratch, "tools-unreadable");
+			const unreadableTool = join(unreadableRoot, "alpha");
+			seed(join(unreadableTool, "0.8.0"), JSON.stringify({ id: "alpha", version: "0.8.0" }));
+			chmodSync(unreadableTool, 0o000);
+			t.after(() => {
+				try {
+					chmodSync(unreadableTool, 0o755);
+				} catch {
+					// Already restored or cleaned up.
+				}
+			});
+			const unreadableOutcome = removeVersions("alpha", "1.0.0", { root: unreadableRoot, ownedOnly: true });
+			chmodSync(unreadableTool, 0o755);
+			equal(unreadableOutcome.ok, false);
+			equal(unreadableOutcome.failed.length, 1);
+			match(unreadableOutcome.failed[0]?.error ?? "", /could not read directory/);
+		}
+	});
+
+	it("panes install provisions the files pane separately even when the pane host is already installed", {
+		skip: process.platform === "win32",
+	}, async (t) => {
+		const platform = currentProgramPlatform();
+		const herdrPin = findPinnedProgram("herdr");
+		const yaziPin = findPinnedProgram("yazi");
+		ok(platform);
+		ok(herdrPin);
+		ok(yaziPin);
+		const herdrDownload = herdrPin.downloads[platform];
+		const yaziDownload = yaziPin.downloads[platform];
+		ok(herdrDownload);
+		ok(yaziDownload);
+
+		const scratch = scratchDir(t, "pancode-panes-install-");
+		const dataDir = join(scratch, "data");
+		const emptyMirror = join(scratch, "no-network");
+		mkdirSync(emptyMirror, { recursive: true });
+		const cliEnv: NodeJS.ProcessEnv = {
+			...process.env,
+			...scratchPancodeEnvVars(scratch),
+			PANCODE_PROGRAMS_DIR: join(dataDir, "tools"),
+			PANCODE_PROGRAMS_MIRROR: emptyMirror,
+		};
+
+		const runJson = async (envOverride: NodeJS.ProcessEnv = {}) => {
+			const res = await runSourceCli(["panes", "install", "--json"], {
+				env: { ...cliEnv, ...envOverride },
+				cwd: scratch,
+			});
+			return { code: res.code, doc: JSON.parse(res.stdout) as Record<string, unknown> };
+		};
+
+		// When neither host nor files pane is installed, exit code reflects host failure (1) and both fields emit.
+		const bothMissing = await runJson();
+		equal(bothMissing.code, 1);
+		equal(bothMissing.doc.ok, false);
+		equal((bothMissing.doc.filesPane as Record<string, unknown>).ok, false);
+
+		// A malformed file: mirror never crashes the command or drops either receipt.
+		const malformedMirror = await runJson({ PANCODE_PROGRAMS_MIRROR: "file://invalid-host-name/bad" });
+		equal(malformedMirror.code, 1);
+		equal(malformedMirror.doc.ok, false);
+		equal((malformedMirror.doc.filesPane as Record<string, unknown>).ok, false);
+
+		// Pre-seed a pane host install; files pane is missing and mirror is empty.
+		// Exit code preserves the host-only contract (0 when host is ok) while filesPane reports failure separately.
+		const herdrDir = join(dataDir, "tools", "herdr", herdrPin.version);
+		mkdirSync(herdrDir, { recursive: true });
+		writeFileSync(join(herdrDir, "herdr"), "herdr");
+		writeFileSync(
+			join(herdrDir, "pancode-install.json"),
+			JSON.stringify({
+				id: "herdr",
+				version: herdrPin.version,
+				platform,
+				sha256: herdrDownload.sha256,
+				binarySha256: { herdr: sha256Hex(Buffer.from("herdr")) },
+			}),
+		);
+
+		const hostReadyFilesMissing = await runJson();
+		equal(hostReadyFilesMissing.code, 0);
+		equal(hostReadyFilesMissing.doc.ok, true);
+		equal(hostReadyFilesMissing.doc.skipped, true);
+		deepStrictEqual(hostReadyFilesMissing.doc.pruneFailed, []);
+		const filesMissing = hostReadyFilesMissing.doc.filesPane as Record<string, unknown>;
+		equal(filesMissing.ok, false);
+		equal(filesMissing.failureKind, "offline");
+		match(String(filesMissing.message), /files pane could not be installed/);
+		equal(/herdr|yazi|panterm|\brio\b/iu.test(String(hostReadyFilesMissing.doc.message)), false);
+		equal(/herdr|yazi|panterm|\brio\b/iu.test(String(filesMissing.message)), false);
+
+		// Seed verified files pane + one owned superseded version + one unowned dir; confirm prune + preserve.
+		const yaziDir = join(dataDir, "tools", "yazi", yaziPin.version);
+		mkdirSync(yaziDir, { recursive: true });
+		writeFileSync(join(yaziDir, "yazi"), "yazi");
+		writeFileSync(join(yaziDir, "ya"), "ya");
+		writeFileSync(
+			join(yaziDir, "pancode-install.json"),
+			JSON.stringify({
+				id: "yazi",
+				version: yaziPin.version,
+				platform,
+				sha256: yaziDownload.sha256,
+				binarySha256: {
+					yazi: sha256Hex(Buffer.from("yazi")),
+					ya: sha256Hex(Buffer.from("ya")),
+				},
+			}),
+		);
+		const oldOwned = join(dataDir, "tools", "yazi", "26.8.15");
+		mkdirSync(oldOwned, { recursive: true });
+		writeFileSync(join(oldOwned, "pancode-install.json"), JSON.stringify({ id: "yazi", version: "26.8.15" }));
+		const unowned = join(dataDir, "tools", "yazi", "custom");
+		mkdirSync(unowned, { recursive: true });
+
+		const bothReady = await runJson();
+		equal(bothReady.code, 0);
+		equal(bothReady.doc.ok, true);
+		const filesReady = bothReady.doc.filesPane as Record<string, unknown>;
+		equal(filesReady.ok, true);
+		equal(filesReady.skipped, true);
+		deepStrictEqual(filesReady.pruned, ["26.8.15"]);
+		deepStrictEqual(filesReady.pruneFailed, []);
+		equal(existsSync(oldOwned), false);
+		equal(existsSync(unowned), true);
+
+		// Cleanup failure surfaces in filesPane.pruneFailed and message while filesPane.ok stays true.
+		if (process.getuid?.() !== 0) {
+			const lockedOld = join(dataDir, "tools", "yazi", "26.8.14");
+			mkdirSync(lockedOld, { recursive: true });
+			writeFileSync(join(lockedOld, "pancode-install.json"), JSON.stringify({ id: "yazi", version: "26.8.14" }));
+			chmodSync(lockedOld, 0o555);
+			t.after(() => {
+				try {
+					chmodSync(lockedOld, 0o755);
+				} catch {
+					// Already cleaned up.
+				}
+			});
+			const withPruneErr = await runJson();
+			chmodSync(lockedOld, 0o755);
+			equal(withPruneErr.code, 0);
+			const filesErr = withPruneErr.doc.filesPane as Record<string, unknown>;
+			equal(filesErr.ok, true);
+			deepStrictEqual(filesErr.pruneFailed, ["26.8.14"]);
+			match(String(filesErr.message), /could not remove older files pane version 26\.8\.14/);
+		}
 	});
 });
 

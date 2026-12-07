@@ -24,8 +24,7 @@ Inside its pane host, PanCode can open panes beside the session pane. On
   `Alt+E` shows it and moves the keyboard into it. The same key from PanCode focus, or `Alt+E` inside the pane, hides it again with Yazi still
   running in its directory, and two taps within 400 ms close it for real. Picking a file sends it back to the composer as an `@file`
   mention and returns the keyboard to the prompt. The engine behind it is
-  yazi, a vendored file manager installed on request with
-  `pancode programs install yazi`.
+  yazi, a vendored file manager that `pancode panes install` provides.
 - **The logs pane.** `/panes open logs` follows the display feed
   (`<stateDir>/runs/<runId>/feed.jsonl`) of the dispatched run whose feed was
   written most recently, with `tail -n 200 -F`.
@@ -55,13 +54,18 @@ The logs and shell panes need a pane host and say so. A session that started wit
 
 ## Install, from a clean machine
 
-PanCode bundles neither the pane host nor the files-pane engine. The npm
-package ships the engine's configuration (the profile under
-`src/domains/panes/yazi/assets/`), and the programs are downloaded only
-when an operator asks, from a registry that pins each release's URL and
-sha256 per platform. PanCode runs only its own pinned yazi and `ya`; a copy on
-`PATH` is never used. For other programs, a copy already on `PATH` wins over a
-vendored one when it clears the registry's minimum version.
+PanCode bundles neither the pane host nor the files-pane engine in the npm
+package. The package ships the engine's configuration (the profile under
+`src/domains/panes/yazi/assets/`), and the binaries come from a registry that
+pins each release's URL and sha256 per platform. Both installers (`install.sh`
+and `install.ps1`) run `pancode panes install` on install and upgrade to
+provision the pinned pane host and the pinned files-pane engine together
+(reporting each outcome separately), and `pancode upgrade` refreshes both after
+an npm, pnpm, or Bun upgrade when panes were already installed. Bare launch
+never downloads the files-pane engine (and only updates an already-installed
+pane host when its pin moved). PanCode runs only its own pinned yazi and `ya`; a
+copy on `PATH` is never used. For other programs, a copy already on `PATH` wins
+over a vendored one when it clears the registry's minimum version.
 
 | Program | Role | Pinned | Minimum on `PATH` |
 | --- | --- | --- | --- |
@@ -71,14 +75,14 @@ vendored one when it clears the registry's minimum version.
 The registry is `src/lib/programs/registry.ts`. herdr has pinned assets for Linux and macOS on x64 and arm64 and for Windows on x64. The Windows asset is a zip holding `herdr.exe` and the ConPTY runtime it loads from `conpty/`. On Windows the pane client talks to herdr over its named pipe, and PanCode's private host runs as a herdr `--session` named `pancode-<12 hex>`, so its socket and logs live under herdr's own config directory (`%APPDATA%\herdr\sessions\`, or `$XDG_CONFIG_HOME\herdr\sessions\` when that is set) while its managed config stays in the state directory. PanCode opened from PowerShell or Windows Terminal gets the same host, docks and keys as on Linux and macOS. New panes start herdr's PowerShell, and a shell, logs or files pane receives its command through the `PANCODE_PANE_RUN` variable, so the line PowerShell records in its history is the same inert runner each time. In the files pane, Yazi runs its keymap commands through `cmd.exe`, and the managed profile writes the Ctrl+Y and Alt+E bindings in that form. Windows on ARM has no herdr asset, so PanCode runs in the plain terminal there.
 
 The first `/files` invocation reports any missing dependency and names its
-install command. `doctor` reports the same dependencies. Downloads occur only
-through the explicit install commands:
+install command (`pancode panes install`), and `doctor` reports the same
+dependencies. After an npm, pnpm, or Bun install—or when an installer run was
+offline—run `pancode panes install` to provision both components:
 
 ```bash
 npm install -g @panstudio/pancode
 pancode configure
 pancode panes install              # the installers do this for you
-pancode programs install yazi
 ```
 
 Install verifies the registry's checksum before publishing the executable.
@@ -181,7 +185,7 @@ a superseded vendored files engine, the diagnostics include:
 
 ```text
 OK   terminal panes         pane host 0.9.5 (PanCode's pinned copy) at /home/you/.local/share/pancode/tools/herdr/0.9.5/herdr
-WARN files pane             files pane 26.8.15 is superseded by 26.9.1; run `pancode programs install yazi`
+WARN files pane             files pane 26.8.15 is superseded by 26.9.1; run `pancode panes install`
 INFO files pane profile     /home/you/.cache/pancode/yazi/profile (missing); user config /home/you/.config/yazi is separate and untouched
 OK   panes mode             PanCode's private pane host opens with bare `pancode`; this command is not running inside one
 OK   panes layout           off
@@ -393,10 +397,10 @@ still works as a one-shot pick in this state.
 **`the files pane is disabled by interface.panes.files.enabled`** (from `Alt+E` or the `panes` tool), or **`The files pane is off. …`** from `/files`: set that
 key to `true`, or flip Files pane under `/settings workspace`.
 
-**`the files pane engine is not available: not found …`**: the message
-ends with the install command, `pancode programs install yazi`; run it. If a
-copy is on `PATH`, the message says which version it found and which floor it
-missed.
+**``files pane <version> is not installed; run `pancode panes install` ``** (or
+`is incomplete` / `is superseded`): PanCode uses only its own pinned files-pane
+engine and ignores any copy on `PATH`. Run the command in the message (with
+`--force` when the install is incomplete).
 
 **`no dispatched run has written a display feed under … yet`** on
 `/panes open logs`: the logs pane follows a run's display feed and no run has

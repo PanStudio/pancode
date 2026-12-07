@@ -358,7 +358,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				const detail = /^the files pane|^files pane/iu.test(result.detail)
 					? result.detail
 					: `the files pane is not available: ${result.detail}`;
-				const hasHint = /`[^`]+`/u.test(detail) || /not available on this platform/iu.test(detail);
+				const hasHint = detail.includes(preset.installHint) || /not available on this platform/iu.test(detail);
 				return {
 					status: "missing-binary",
 					binary: result.binary,

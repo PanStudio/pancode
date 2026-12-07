@@ -429,10 +429,7 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				} else if (result.status === "closed") {
 					ctx.notice("info", "Files pane closed.");
 				} else if (result.status === "missing-binary") {
-					const hasHint =
-						/`[^`]+`/u.test(result.detail) || /not available on this platform/iu.test(result.detail) || !result.installHint;
-					const line = hasHint ? result.detail : `${result.detail}; run \`${result.installHint}\``;
-					ctx.io.stdout(`${line}\n`);
+					ctx.io.stdout(`${result.detail}\n`);
 					ctx.render?.();
 				} else if (result.status === "refused" && /interface\.panes\.files\.enabled/u.test(result.reason)) {
 					// The gate's reason names the key; the operator also needs where to flip it.

@@ -75,9 +75,10 @@ Conditional rows:
 
 ## External tools, PDFs, and panes
 
-`external tool <id>` covers `asciinema`, `herdr`, `yazi` (never `error`) ([doctor-programs.ts](../../src/cli/doctor-programs.ts), [resolve.ts](../../src/lib/programs/resolve.ts)):
-- `herdr` uses PanCode's pinned copy only: ``pane host <pin> (PanCode's pinned copy) at <path>`` (`OK`), `` pane host <pin> is not installed; run `pancode panes install` `` (`WARN`), or `no pinned pane host for this platform; PanCode runs without panes` (`INFO`).
-- Other tools prefer `PATH` when version `>= minimumVersion`, else vendored copy (`WARN` on missing `yazi` while files pane enabled; `INFO` on missing `asciinema`):
+Tool rows cover `terminal panes` (`herdr`), `files pane` (`yazi`), and `external tool <id>` (`asciinema`), never `error` ([doctor-programs.ts](../../src/cli/doctor-programs.ts), [resolve.ts](../../src/lib/programs/resolve.ts)):
+- `terminal panes` (`herdr`) uses PanCode's pinned copy only: ``pane host <pin> (PanCode's pinned copy) at <path>`` (`OK`), ``pane host <pin> is not installed; run `pancode panes install` `` (`WARN`), or `no pinned pane host for this platform; PanCode runs without panes` (`INFO`).
+- `files pane` (`yazi` + `ya`) uses PanCode's pinned copy only and ignores any copy on `PATH`: ``files pane <pin> (PanCode's pinned copy) at <path>`` (`OK`), `disabled by settings` (`OK` when `interface.panes.files.enabled` is `false`), ``files pane <pin> is not installed; run `pancode panes install` `` / ``files pane <pin> is incomplete (missing ya); run `pancode panes install --force` `` / ``files pane <old> is superseded by <pin>; run `pancode panes install` `` (`WARN`), or `the files pane is not available on this platform (<platform>)` (`INFO`).
+- `external tool <id>` (other tools such as `asciinema`) prefers `PATH` when version `>= minimumVersion`, else vendored copy (`INFO` when missing):
 
 | Detail | Meaning |
 | --- | --- |
@@ -87,7 +88,6 @@ Conditional rows:
 | `PATH copy <path> is <version>, below the <floor> floor, and nothing is vendored (install with ...)` | `PATH` binary is too old and no vendored binary exists. |
 | ``not found (install with `pancode programs install <id>`)`` | Neither `PATH` nor vendored copy resolves. |
 | `not installed and no pinned asset for this platform (<platform>)` | No upstream pinned asset for host platform. |
-| `experimental integration disabled by settings` | `yazi` when files pane is disabled (`OK`). |
 
 - `files pane profile`: managed Yazi profile (`OK`/`INFO`/`WARN`; `--fix` regenerates when `yazi` + `ya` resolve and Yazi validates it; cache write errors return a profile error without crashing launchers).
 - `panes ...` ([doctor-panes.ts](../../src/cli/doctor-panes.ts)): Outside PanCode's own pane host, emits only `panes mode` and `panes layout`. Inside PanCode's own pane host, emits 5 non-error rows (`panes mode`, `panes socket`, `panes binary`, `panes layout`, `panes journal dir`).

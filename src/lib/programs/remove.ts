@@ -1,7 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readdirSync, rmdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import {
+	closeSync,
+	constants,
+	fstatSync,
+	lstatSync,
+	mkdtempSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmdirSync,
+	rmSync,
+	type Stats,
+} from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { relativePathEscapes } from "../../core/path-containment.js";
+import { resolvePancodeDirs } from "../../core/xdg.js";
 import { programsRoot, statOrNull } from "./paths.js";
 import { findPinnedProgram } from "./registry.js";
 
@@ -28,6 +44,19 @@ import { findPinnedProgram } from "./registry.js";
 interface ProgramRemoveOptions {
 	/** Vendor root override. Defaults to the data root's `tools` directory. */
 	root?: string;
+	/**
+	 * Delete only version and staging directories PanCode provably owns: a real directory (not a symlink
+	 * or junction) under PanCode's real tool root holding a regular `pancode-install.json` whose `id` and
+	 * `version` match, quarantined and re-verified before deletion. Anything else is preserved. Used for
+	 * automatic pruning of `pinnedOnly` rows; explicit `removeProgram` stays full-root under realpath
+	 * containment.
+	 */
+	ownedOnly?: boolean;
+	/**
+	 * Re-verified immediately before moving or deleting each candidate in `ownedOnly` mode so an automatic
+	 * prune never deletes older versions if the kept pin disappeared or stopped verifying mid-sweep.
+	 */
+	verifyKeep?: () => boolean;
 }
 
 /**
@@ -56,11 +85,219 @@ interface ProgramRemoveResult {
 	dir: string;
 	/** Version directories this sweep deleted, oldest name first. */
 	removed: string[];
-	/** Version directories that survived a delete attempt, with the reason. */
+	/** Entries that survived a delete attempt or blocked safe inspection, with the reason. */
 	failed: ReadonlyArray<{ version: string; error: string }>;
+	/** Version directories kept because they hold no valid PanCode receipt (`ownedOnly` sweeps only). */
+	preserved: string[];
 	/** Abandoned staging directories this sweep collected, by name. */
 	staleStaging: string[];
+	/** True when `verifyKeep` returned false before or during an `ownedOnly` sweep. */
+	keepUnverified?: boolean;
 	message: string;
+}
+
+export type TrustedToolDirResult =
+	| { kind: "ok"; realRoot: string; realToolDir: string }
+	| { kind: "missing" }
+	| { kind: "untrusted"; error: string };
+
+function errCode(error: unknown): string | undefined {
+	return (error as NodeJS.ErrnoException | null)?.code;
+}
+
+function errMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function lstatOrNull(target: string): Stats | null {
+	try {
+		return lstatSync(target);
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Resolve `<root>/<id>` once by realpath and verify that no component at `<data>`, `<data>/tools`, or
+ * `<id>` is a symlink or junction redirecting outside PanCode's real data directory (or an explicit test
+ * root). Returns `"missing"` only on ENOENT; any symlink, junction, containment escape, or non-ENOENT
+ * inspection failure returns `"untrusted"`.
+ */
+export function resolveTrustedToolDir(id: string, options: { root?: string } = {}): TrustedToolDirResult {
+	const segments = id.split(/[\\/]/u);
+	if (segments.length === 0 || segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+		return { kind: "untrusted", error: `invalid tool id: ${id}` };
+	}
+	const defaultRoot = programsRoot();
+	const usingDefaultRoot = options.root === undefined || resolve(options.root) === resolve(defaultRoot);
+	const root = options.root ?? defaultRoot;
+
+	let realRoot: string;
+	if (usingDefaultRoot) {
+		const dataDir = resolvePancodeDirs().data;
+		let dataStat: Stats;
+		try {
+			dataStat = lstatSync(dataDir);
+		} catch (error) {
+			if (errCode(error) === "ENOENT") return { kind: "missing" };
+			return { kind: "untrusted", error: `cannot inspect PanCode data directory: ${errMessage(error)}` };
+		}
+		if (!dataStat.isDirectory()) {
+			return { kind: "untrusted", error: "PanCode data directory is not a real directory" };
+		}
+		let realData: string;
+		try {
+			realData = realpathSync(dataDir);
+		} catch (error) {
+			if (errCode(error) === "ENOENT") return { kind: "missing" };
+			return { kind: "untrusted", error: `cannot resolve PanCode data directory: ${errMessage(error)}` };
+		}
+		let rootStat: Stats;
+		try {
+			rootStat = lstatSync(root);
+		} catch (error) {
+			if (errCode(error) === "ENOENT") return { kind: "missing" };
+			return { kind: "untrusted", error: `cannot inspect programs root: ${errMessage(error)}` };
+		}
+		if (!rootStat.isDirectory()) {
+			return { kind: "untrusted", error: "programs root is not a real directory" };
+		}
+		try {
+			realRoot = realpathSync(root);
+		} catch (error) {
+			if (errCode(error) === "ENOENT") return { kind: "missing" };
+			return { kind: "untrusted", error: `cannot resolve programs root: ${errMessage(error)}` };
+		}
+		const expectedRealRoot = join(realData, "tools");
+		if (realRoot !== expectedRealRoot || relativePathEscapes(relative(realData, realRoot))) {
+			return { kind: "untrusted", error: "programs root escapes PanCode's data directory" };
+		}
+	} else {
+		let rootStat: Stats;
+		try {
+			rootStat = lstatSync(root);
+		} catch (error) {
+			if (errCode(error) === "ENOENT") return { kind: "missing" };
+			return { kind: "untrusted", error: `cannot inspect programs root: ${errMessage(error)}` };
+		}
+		if (!rootStat.isDirectory()) {
+			return { kind: "untrusted", error: "programs root is not a real directory" };
+		}
+		try {
+			realRoot = realpathSync(root);
+		} catch (error) {
+			if (errCode(error) === "ENOENT") return { kind: "missing" };
+			return { kind: "untrusted", error: `cannot resolve programs root: ${errMessage(error)}` };
+		}
+	}
+
+	let current = realRoot;
+	for (const segment of segments) {
+		const next = join(current, segment);
+		let stat: Stats;
+		try {
+			stat = lstatSync(next);
+		} catch (error) {
+			if (errCode(error) === "ENOENT") return { kind: "missing" };
+			return { kind: "untrusted", error: `cannot inspect ${id} directory: ${errMessage(error)}` };
+		}
+		if (!stat.isDirectory()) {
+			return { kind: "untrusted", error: `${id} directory is not a real directory` };
+		}
+		let realNext: string;
+		try {
+			realNext = realpathSync(next);
+		} catch (error) {
+			if (errCode(error) === "ENOENT") return { kind: "missing" };
+			return { kind: "untrusted", error: `cannot resolve ${id} directory: ${errMessage(error)}` };
+		}
+		if (realNext !== next || relativePathEscapes(relative(realRoot, realNext))) {
+			return { kind: "untrusted", error: `${id} directory escapes programs root` };
+		}
+		current = realNext;
+	}
+	return { kind: "ok", realRoot, realToolDir: current };
+}
+
+/**
+ * Resolve one direct child directory under an already-trusted `realToolDir`, rejecting symlinks,
+ * junctions, and path traversal.
+ */
+export function resolveTrustedChildDir(realToolDir: string, name: string): string | null {
+	if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\")) return null;
+	const candidate = join(realToolDir, name);
+	try {
+		if (!lstatSync(candidate).isDirectory()) return null;
+		const realCandidate = realpathSync(candidate);
+		return realCandidate === candidate ? realCandidate : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Create an exclusive PanCode-owned quarantine directory directly under an already-trusted
+ * `realToolDir`, so owned candidates can be atomically detached and re-verified before recursive delete.
+ */
+export function createPruneQuarantineDir(realToolDir: string): string {
+	const dir = mkdtempSync(join(realToolDir, `.pancode-quarantine-${process.pid}-`));
+	if (!lstatSync(dir).isDirectory() || realpathSync(dir) !== dir) {
+		throw new Error("quarantine directory failed containment check");
+	}
+	return dir;
+}
+
+/**
+ * Read `<realDir>/pancode-install.json` without following symlinks and require a JSON object whose `id`
+ * matches `id` and whose `version` matches `version` (or is a non-empty string when `version` is null,
+ * for verifying an owned staging/retired directory).
+ */
+export function readOwnedReceiptInDir(
+	realDir: string,
+	id: string,
+	version: string | null,
+): Record<string, unknown> | null {
+	let fd: number | null = null;
+	try {
+		if (!lstatSync(realDir).isDirectory() || realpathSync(realDir) !== realDir) return null;
+		const receiptPath = join(realDir, "pancode-install.json");
+		if (!lstatSync(receiptPath).isFile() || realpathSync(receiptPath) !== receiptPath) return null;
+		fd = openSync(receiptPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+		if (!fstatSync(fd).isFile()) return null;
+		const parsed: unknown = JSON.parse(readFileSync(fd, "utf8"));
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+		const record = parsed as Record<string, unknown>;
+		if (record.id !== id) return null;
+		if (version !== null) return record.version === version ? record : null;
+		return typeof record.version === "string" && record.version.length > 0 ? record : null;
+	} catch {
+		return null;
+	} finally {
+		if (fd !== null) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Best-effort close on an already-read descriptor.
+			}
+		}
+	}
+}
+
+/**
+ * Read `<root>/<id>/<version>/pancode-install.json` only when PanCode's data root, programs root, tool
+ * directory, and version directory are real directories without symlink/junction redirection and the
+ * receipt itself is a regular file holding matching `id` and `version`.
+ */
+export function readOwnedProgramReceipt(
+	id: string,
+	version: string,
+	options: { root?: string } = {},
+): Record<string, unknown> | null {
+	const trusted = resolveTrustedToolDir(id, options);
+	if (trusted.kind !== "ok") return null;
+	const realChild = resolveTrustedChildDir(trusted.realToolDir, version);
+	if (realChild === null) return null;
+	return readOwnedReceiptInDir(realChild, id, version);
 }
 
 /** Version directories currently installed for a tool, sorted. */
@@ -79,19 +316,44 @@ export function installedProgramVersions(id: string, options: ProgramRemoveOptio
 		.sort((a, b) => a.localeCompare(b));
 }
 
+function listToolDirEntries(
+	dir: string,
+): { kind: "ok"; names: string[] } | { kind: "missing" } | { kind: "error"; error: string } {
+	try {
+		return { kind: "ok", names: readdirSync(dir).sort((a, b) => a.localeCompare(b)) };
+	} catch (error) {
+		if (errCode(error) === "ENOENT") return { kind: "missing" };
+		return { kind: "error", error: errMessage(error) };
+	}
+}
+
 /**
  * Delete every vendored version of a tool, then the tool's own directory.
  *
  * A tool with nothing installed is a no-op that reports success: the operator
  * asked for a state ("this tool is not vendored") that already holds, and
  * failing them for it would make the verb unusable in a script.
+ *
+ * Explicit `programs remove` deletes PanCode's tool root as before (still under
+ * realpath containment so symlinks/junctions cannot redirect it); receipt
+ * ownership filtering (`ownedOnly`) applies to automatic pruning on install/upgrade.
  */
 export function removeProgram(id: string, options: ProgramRemoveOptions = {}): ProgramRemoveResult {
-	if (findPinnedProgram(id) === null) {
+	const entry = findPinnedProgram(id);
+	if (entry === null) {
 		const dir = join(options.root ?? programsRoot(), id);
-		return { ok: false, id, dir, removed: [], failed: [], staleStaging: [], message: `unknown tool: ${id}` };
+		return {
+			ok: false,
+			id,
+			dir,
+			removed: [],
+			failed: [],
+			preserved: [],
+			staleStaging: [],
+			message: `unknown tool: ${id}`,
+		};
 	}
-	return removeVersions(id, null, options);
+	return removeVersions(id, null, { ...options, ownedOnly: options.ownedOnly ?? false });
 }
 
 /**
@@ -105,26 +367,93 @@ export function removeProgram(id: string, options: ProgramRemoveOptions = {}): P
 export function removeVersions(id: string, keep: string | null, options: ProgramRemoveOptions): ProgramRemoveResult {
 	const root = options.root ?? programsRoot();
 	const dir = join(root, id);
-	const versions = installedProgramVersions(id, { root }).filter((version) => version !== keep);
+	const trusted = resolveTrustedToolDir(id, options.root !== undefined ? { root: options.root } : {});
+	if (trusted.kind === "missing") {
+		return {
+			ok: true,
+			id,
+			dir,
+			removed: [],
+			failed: [],
+			preserved: [],
+			staleStaging: [],
+			message: describeRemoval(id, dir, keep, [], [], [], []),
+		};
+	}
+	if (trusted.kind === "untrusted") {
+		const failed = [{ version: "*", error: trusted.error }];
+		return {
+			ok: false,
+			id,
+			dir,
+			removed: [],
+			failed,
+			preserved: [],
+			staleStaging: [],
+			message: describeRemoval(id, dir, keep, [], failed, [], []),
+		};
+	}
+
+	const listed = listToolDirEntries(trusted.realToolDir);
+	if (listed.kind === "missing") {
+		return {
+			ok: true,
+			id,
+			dir,
+			removed: [],
+			failed: [],
+			preserved: [],
+			staleStaging: [],
+			message: describeRemoval(id, dir, keep, [], [], [], []),
+		};
+	}
+	if (listed.kind === "error") {
+		const failed = [{ version: "*", error: `could not read directory: ${listed.error}` }];
+		return {
+			ok: false,
+			id,
+			dir,
+			removed: [],
+			failed,
+			preserved: [],
+			staleStaging: [],
+			message: describeRemoval(id, dir, keep, [], failed, [], []),
+		};
+	}
+
+	const realToolDir = trusted.realToolDir;
+	const candidates = listed.names.filter((name) => {
+		if (name.startsWith(".") || name === keep) return false;
+		const full = join(realToolDir, name);
+		const ls = lstatOrNull(full);
+		return ls !== null && (ls.isDirectory() || (ls.isSymbolicLink() && isDirectory(full)));
+	});
+
+	if (options.ownedOnly) {
+		return removeOwnedVersions(id, dir, realToolDir, keep, listed.names, candidates, options.verifyKeep);
+	}
+
 	const removed: string[] = [];
 	const failed: { version: string; error: string }[] = [];
-	for (const version of versions) {
+	for (const version of candidates) {
+		const target = join(realToolDir, version);
 		try {
-			rmSync(join(dir, version), { recursive: true, force: true });
+			// For a symlink entry, rmSync unlinks the link itself without following into its target.
+			rmSync(target, { recursive: true, force: true });
 			removed.push(version);
 		} catch (error) {
-			failed.push({ version, error: error instanceof Error ? error.message : String(error) });
+			failed.push({ version, error: errMessage(error) });
 		}
 	}
 	// Before the rmdir below, so an install killed weeks ago cannot keep the tool
 	// directory alive after every version of it is gone.
-	const staleStaging = sweepStaleStaging(dir, STALE_STAGING_MS);
+	const staleStaging = sweepStaleStaging(realToolDir, STALE_STAGING_MS);
 	if (keep === null && failed.length === 0) {
 		// The tool is gone, so its directory is litter. `rmdir` takes it only when
 		// it is empty, so a staging directory young enough to belong to a running
 		// installer makes this fail instead of destroying that install.
 		try {
-			rmdirSync(dir);
+			rmdirSync(realToolDir);
 		} catch {
 			// Either it was never there or something still lives in it. Neither
 			// changes what this call promised: no version of the tool remains.
@@ -136,23 +465,181 @@ export function removeVersions(id: string, keep: string | null, options: Program
 		dir,
 		removed,
 		failed,
+		preserved: [],
 		staleStaging,
-		message: describeRemoval(id, dir, keep, removed, failed, staleStaging),
+		message: describeRemoval(id, dir, keep, removed, failed, staleStaging, []),
+	};
+}
+
+function removeOwnedVersions(
+	id: string,
+	displayDir: string,
+	realToolDir: string,
+	keep: string | null,
+	allNames: ReadonlyArray<string>,
+	candidates: ReadonlyArray<string>,
+	verifyKeep?: () => boolean,
+): ProgramRemoveResult {
+	const preserved: string[] = [];
+	const ownedVersions: string[] = [];
+	for (const version of candidates) {
+		const realChild = resolveTrustedChildDir(realToolDir, version);
+		if (realChild !== null && readOwnedReceiptInDir(realChild, id, version) !== null) {
+			ownedVersions.push(version);
+		} else {
+			preserved.push(version);
+		}
+	}
+
+	const cutoff = Date.now() - STALE_STAGING_MS;
+	const ownedStaleStaging: string[] = [];
+	for (const name of allNames) {
+		if (!STAGING_NAME.test(name)) continue;
+		const realChild = resolveTrustedChildDir(realToolDir, name);
+		if (realChild === null) continue;
+		const stat = lstatOrNull(realChild);
+		if (stat === null || !stat.isDirectory() || stat.mtimeMs > cutoff) continue;
+		if (readOwnedReceiptInDir(realChild, id, null) !== null) {
+			ownedStaleStaging.push(name);
+		}
+	}
+
+	const removed: string[] = [];
+	const failed: { version: string; error: string }[] = [];
+	const staleStaging: string[] = [];
+	let keepUnverified = false;
+
+	if (ownedVersions.length > 0 || ownedStaleStaging.length > 0) {
+		if (verifyKeep && !verifyKeep()) {
+			keepUnverified = true;
+		} else {
+			let quarantineDir: string | null = null;
+			try {
+				quarantineDir = createPruneQuarantineDir(realToolDir);
+			} catch (error) {
+				failed.push({ version: "*", error: `could not create prune quarantine: ${errMessage(error)}` });
+			}
+			if (quarantineDir !== null) {
+				try {
+					for (const version of ownedVersions) {
+						if (verifyKeep && !verifyKeep()) {
+							keepUnverified = true;
+							break;
+						}
+						const src = resolveTrustedChildDir(realToolDir, version);
+						if (src === null) {
+							if (lstatOrNull(join(realToolDir, version)) !== null) preserved.push(version);
+							continue;
+						}
+						const quarantined = join(quarantineDir, version);
+						try {
+							renameSync(src, quarantined);
+							if (
+								!lstatSync(quarantined).isDirectory() ||
+								realpathSync(quarantined) !== quarantined ||
+								readOwnedReceiptInDir(quarantined, id, version) === null
+							) {
+								try {
+									renameSync(quarantined, src);
+								} catch {
+									// Best-effort restore of a raced candidate; never rm without receipt proof.
+								}
+								preserved.push(version);
+								continue;
+							}
+							rmSync(quarantined, { recursive: true, force: true });
+							removed.push(version);
+						} catch (error) {
+							failed.push({ version, error: errMessage(error) });
+							if (lstatOrNull(quarantined) !== null && lstatOrNull(src) === null) {
+								try {
+									renameSync(quarantined, src);
+								} catch {
+									// Best-effort restore so a locked entry is not stranded in quarantine.
+								}
+							}
+						}
+					}
+
+					if (!keepUnverified) {
+						for (const stagingName of ownedStaleStaging) {
+							if (verifyKeep && !verifyKeep()) {
+								keepUnverified = true;
+								break;
+							}
+							const src = resolveTrustedChildDir(realToolDir, stagingName);
+							if (src === null) continue;
+							const quarantined = join(quarantineDir, stagingName);
+							try {
+								renameSync(src, quarantined);
+								if (
+									!lstatSync(quarantined).isDirectory() ||
+									realpathSync(quarantined) !== quarantined ||
+									readOwnedReceiptInDir(quarantined, id, null) === null
+								) {
+									try {
+										renameSync(quarantined, src);
+									} catch {
+										// Best-effort restore of a raced staging entry.
+									}
+									continue;
+								}
+								rmSync(quarantined, { recursive: true, force: true });
+								staleStaging.push(stagingName);
+							} catch (error) {
+								failed.push({ version: stagingName, error: errMessage(error) });
+								if (lstatOrNull(quarantined) !== null && lstatOrNull(src) === null) {
+									try {
+										renameSync(quarantined, src);
+									} catch {
+										// Best-effort restore so a locked entry is not stranded in quarantine.
+									}
+								}
+							}
+						}
+					}
+				} finally {
+					try {
+						rmdirSync(quarantineDir);
+					} catch {
+						// Quarantine is only removed when empty.
+					}
+				}
+			}
+		}
+	}
+
+	preserved.sort((a, b) => a.localeCompare(b));
+	if (keep === null && failed.length === 0 && preserved.length === 0) {
+		try {
+			rmdirSync(realToolDir);
+		} catch {
+			// Either already gone or something still lives in it.
+		}
+	}
+	return {
+		ok: failed.length === 0,
+		id,
+		dir: displayDir,
+		removed,
+		failed,
+		preserved,
+		staleStaging,
+		...(keepUnverified ? { keepUnverified: true } : {}),
+		message: describeRemoval(id, displayDir, keep, removed, failed, staleStaging, preserved),
 	};
 }
 
 /**
- * Delete the abandoned staging directories under one tool.
+ * Delete the abandoned staging directories under one non-`pinnedOnly` tool.
  *
- * Only names the installer produces are considered, so an operator who parked
- * something of their own under `<data>/tools/<id>` with a leading dot keeps it.
- * A directory whose age cannot be read is left alone: an unreadable stat is not
- * evidence of death.
+ * Only names the installer produces are considered, and symlinks are never followed,
+ * so an operator who parked something of their own under `<data>/tools/<id>` keeps it.
  */
-function sweepStaleStaging(dir: string, staleMs: number): string[] {
+function sweepStaleStaging(realToolDir: string, staleMs: number): string[] {
 	let names: string[];
 	try {
-		names = readdirSync(dir);
+		names = readdirSync(realToolDir);
 	} catch {
 		return [];
 	}
@@ -160,10 +647,12 @@ function sweepStaleStaging(dir: string, staleMs: number): string[] {
 	const swept: string[] = [];
 	for (const name of names.sort((a, b) => a.localeCompare(b))) {
 		if (!STAGING_NAME.test(name)) continue;
-		const stat = statOrNull(join(dir, name));
+		const full = resolveTrustedChildDir(realToolDir, name);
+		if (full === null) continue;
+		const stat = lstatOrNull(full);
 		if (stat === null || !stat.isDirectory() || stat.mtimeMs > cutoff) continue;
 		try {
-			rmSync(join(dir, name), { recursive: true, force: true });
+			rmSync(full, { recursive: true, force: true });
 			swept.push(name);
 		} catch {
 			// A staging directory that resists deletion is litter, not a failure:
@@ -184,13 +673,16 @@ function describeRemoval(
 	removed: ReadonlyArray<string>,
 	failed: ReadonlyArray<{ version: string; error: string }>,
 	staleStaging: ReadonlyArray<string>,
+	preserved: ReadonlyArray<string>,
 ): string {
 	// Reported as a suffix rather than as the headline: an abandoned staging
 	// directory is housekeeping, and the operator asked about versions.
-	const swept =
+	const sweptNote =
 		staleStaging.length === 0
 			? ""
 			: `; swept ${staleStaging.length} abandoned install ${staleStaging.length === 1 ? "directory" : "directories"}`;
+	const swept =
+		preserved.length === 0 ? sweptNote : `${sweptNote}; kept ${preserved.join(", ")} (no PanCode install receipt)`;
 	const trouble = failed.map((entry) => `${entry.version} (${entry.error})`).join(", ");
 	if (failed.length > 0) {
 		const done = removed.length > 0 ? `removed ${removed.join(", ")}; ` : "";
@@ -201,9 +693,7 @@ function describeRemoval(
 			? `${id} is not installed under ${dir}; nothing to remove${swept}`
 			: `${id} has no superseded versions under ${dir}${swept}`;
 	}
-	const what = `${id} ${removed.join(", ")}`;
-	const headline = keep === null ? `removed ${what} from ${dir}` : `pruned ${what} from ${dir}, keeping ${keep}`;
-	return `${headline}${swept}`;
+	return `removed ${id} ${removed.join(", ")} under ${dir}${swept}`;
 }
 
 function isDirectory(path: string): boolean {

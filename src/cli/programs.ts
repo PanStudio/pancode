@@ -32,7 +32,7 @@ import {
 	programStatuses,
 	removeProgram,
 } from "../lib/programs/index.js";
-import { formatColumns, printError, printOk } from "./argv.js";
+import { formatColumns, printError, printNote, printOk } from "./argv.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
@@ -55,7 +55,8 @@ Commands:
   pancode programs install <id> [--force|-f] [--json]  download, verify, and vendor a program
   pancode programs remove <id>|--all [--json]  delete every vendored version of a program
 
-Downloads happen only here. Nothing on a startup path fetches anything.
+The installers and \`pancode panes install\` provision the pane host and files
+pane; other tools download only through \`pancode programs install\`.
 
 An install keeps one version directory per program: once the pinned version is in
 place, versions it superseded are pruned, along with any staging directory left
@@ -345,7 +346,7 @@ function statusTool(id: string | undefined, json: boolean): number {
 	const rejection = describeFloorRejection(status);
 	const installedVersions = installedProgramVersions(entry.id);
 	const remedy =
-		status.resolution.source === "none" && status.supported
+		entry.pinnedOnly === true && status.resolution.source === "none" && status.supported
 			? status.missingBinaries?.length
 				? `${installRemedy(entry.id)} --force`
 				: installRemedy(entry.id)
@@ -359,7 +360,7 @@ function statusTool(id: string | undefined, json: boolean): number {
 			? ["  PATH        not used (PanCode's pinned copy only)"]
 			: [`  PATH floor  ${entry.minimumVersion}`]),
 		`  platform    ${status.platform ?? `${process.platform}-${process.arch}`}${status.supported ? "" : " (no pinned asset)"}`,
-		`  vendor dir  ${status.installDir}${status.installed ? "" : " (not installed)"}`,
+		`  vendor dir  ${status.installDir}${status.installed ? "" : status.missingBinaries?.length ? " (incomplete)" : " (not installed)"}`,
 		`  vendored    ${installedVersions.length === 0 ? "nothing" : installedVersions.join(", ")}`,
 		`  resolves to ${describeResolution(status)}`,
 		// Spelled out on its own line as well as inside the resolution sentence,
@@ -374,7 +375,11 @@ function statusTool(id: string | undefined, json: boolean): number {
 }
 
 function finishProgramMutation(
-	result: { ok: boolean; message: string },
+	result: {
+		ok: boolean;
+		message: string;
+		pruneFailed?: ReadonlyArray<{ version: string; error: string }>;
+	},
 	json: boolean,
 	onSuccess?: () => void,
 ): number {
@@ -387,6 +392,10 @@ function finishProgramMutation(
 		return 1;
 	}
 	printOk(result.message);
+	if (result.pruneFailed && result.pruneFailed.length > 0) {
+		const trouble = result.pruneFailed.map((item) => `${item.version} (${item.error})`).join(", ");
+		printNote(`cleanup warning: could not remove superseded ${trouble}`);
+	}
 	onSuccess?.();
 	return 0;
 }
