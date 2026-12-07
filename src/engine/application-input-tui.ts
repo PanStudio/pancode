@@ -38,6 +38,12 @@ interface ApplicationInputHost {
 	 * removes only the policy it was returned for.
 	 */
 	setApplicationInputPolicy(policy: ApplicationInputPolicy): () => void;
+	/**
+	 * Register a listener for terminal protocol reports ahead of the application
+	 * input policy, so host reports such as PanTerm's CSI ?7701 refresh rate are
+	 * consumed before keyboard, search, overlay or arcade routing sees them.
+	 */
+	addTerminalReportListener(listener: TuiInputListener): () => void;
 }
 
 export type ApplicationInputTui = TUI & ApplicationInputHost;
@@ -88,6 +94,7 @@ function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBa
 
 interface Gate {
 	policy: ApplicationInputPolicy | undefined;
+	reportListeners: Set<TuiInputListener>;
 }
 
 /**
@@ -110,9 +117,19 @@ function gateFor(
 ): Gate {
 	const existing = gates.get(tui);
 	if (existing) return existing;
-	const gate: Gate = { policy: undefined };
+	const gate: Gate = { policy: undefined, reportListeners: new Set() };
 	gates.set(tui, gate);
 	register((data) => {
+		if (gate.reportListeners.size > 0) {
+			let current = data;
+			for (const listener of gate.reportListeners) {
+				const result = listener(current);
+				if (result?.consume) return { consume: true };
+				if (result?.data !== undefined) current = result.data;
+			}
+			if (current.length === 0 && data.length > 0) return { consume: true };
+			data = current;
+		}
 		// Pi's isKeyRelease is already false for bracketed paste, so a paste that
 		// contains release-looking bytes stays literal data. Everything else is the
 		// policy's own TuiInputListenerResult: Pi's listener loop owns consume and
@@ -130,6 +147,13 @@ function replacePolicy(gate: Gate, policy: ApplicationInputPolicy): () => void {
 	gate.policy = policy;
 	return () => {
 		if (gate.policy === policy) gate.policy = undefined;
+	};
+}
+
+function registerReportListener(gate: Gate, listener: TuiInputListener): () => void {
+	gate.reportListeners.add(listener);
+	return () => {
+		gate.reportListeners.delete(listener);
 	};
 }
 
@@ -165,6 +189,17 @@ export class ApplicationInputTuiAltScreen extends withFrameClock(TuiAltScreen) i
 				(data) => this.scrollTranscriptPastOverlay(data),
 			),
 			policy,
+		);
+	}
+
+	addTerminalReportListener(listener: TuiInputListener): () => void {
+		return registerReportListener(
+			gateFor(
+				this,
+				(gateListener) => super.addInputListener(gateListener),
+				(data) => this.scrollTranscriptPastOverlay(data),
+			),
+			listener,
 		);
 	}
 
@@ -241,6 +276,13 @@ export class ApplicationInputTuiMainScreen extends withFrameClock(TuiMainScreen)
 		return replacePolicy(
 			gateFor(this, (gateListener) => super.addInputListener(gateListener)),
 			policy,
+		);
+	}
+
+	addTerminalReportListener(listener: TuiInputListener): () => void {
+		return registerReportListener(
+			gateFor(this, (gateListener) => super.addInputListener(gateListener)),
+			listener,
 		);
 	}
 }
