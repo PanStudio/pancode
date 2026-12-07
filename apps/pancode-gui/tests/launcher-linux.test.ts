@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { desktopArgument, desktopEntry, launcherId } from "../server/launcher/desktop-entry.js";
 import { installLauncher, launcherStatus, uninstallLauncher } from "../server/launcher/install.js";
 import { linuxPantermLauncherScript } from "../server/launcher/panterm.js";
+import { findPanterm, pantermConfigDir, resolvePancodeDirs } from "../server/pancode/http-shims.js";
 
 test("Linux launcher installs absolute checkout paths, verifies ownership, and leaves changed or unrelated files alone", async (t) => {
 	const prefix = await mkdtemp(join(tmpdir(), "pancode web launcher-"));
@@ -58,7 +59,7 @@ test("Linux launcher installs absolute checkout paths, verifies ownership, and l
 	await assert.rejects(launcherStatus("relative"), /absolute/);
 });
 
-test("macOS launcher creates a hash-verified PanCode.app bundle and execs the installer's stable launcher", async (t) => {
+test("macOS launcher creates a hash-verified PanCode.app bundle and falls back to Terminal.app with the stable launcher when PanTerm.app is absent", async (t) => {
 	const root = await mkdtemp(join(tmpdir(), "pancode-macos-launcher-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
 	const appsDir = join(root, "Applications");
@@ -101,8 +102,11 @@ test("macOS launcher creates a hash-verified PanCode.app bundle and execs the in
 	assert.equal(icns.subarray(0, 4).toString("ascii"), "icns");
 	assert.equal(icns.readUInt32BE(4), icns.length);
 	const executable = await readFile(join(installed.entry, "Contents/MacOS/PanCode"), "utf8");
-	assert.ok(executable.includes(`exec '${stableBin}' 'gui' 'background' 'open' '--directory' '${stateDir}'`));
-	assert.ok(!executable.includes(versionDir), "installer-managed app execs stable launcher, never a versioned path");
+	assert.ok(executable.includes("bundle.noindex/PanTerm.app/Contents/MacOS/panterm"));
+	assert.ok(!executable.includes("/Applications/PanTerm.app"));
+	assert.ok(executable.includes(`exec '${stableBin}'`));
+	assert.ok(executable.includes('-a Terminal "$cmd_file"'));
+	assert.ok(!executable.includes(versionDir), "installer-managed app runs stable launcher, never a versioned path");
 	// Tampering is detected and stops both reinstall and uninstall without deleting anything.
 	await writeFile(join(installed.entry, "Contents/MacOS/PanCode"), `${executable}# user edit\n`);
 	assert.equal((await launcherStatus(appsDir, "darwin", stateDir)).status, "conflict");
@@ -117,6 +121,188 @@ test("macOS launcher creates a hash-verified PanCode.app bundle and execs the in
 	assert.equal((await uninstallLauncher(appsDir, "darwin", stateDir)).status, "absent");
 	await mkdir(installed.entry, { recursive: true });
 	await assert.rejects(uninstallLauncher(appsDir, "darwin", stateDir), /ownership/);
+});
+
+test("macOS launcher selects highest complete bundle.noindex version numerically, exports home env, falls back to Terminal.app, and warns cleanly on config error", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-macos-panterm-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const appsDir = join(root, "Applications");
+	const stateDir = join(root, "background");
+	const fakeHome = join(root, "home");
+	const fakeBin = join(root, "fake-bin");
+	const installRoot = join(root, "install");
+	const versionDir = join(installRoot, "versions/0.9.9");
+	const serverEntry = join(versionDir, "lib/node_modules/pancode/dist/gui/server.js");
+	const versionNode = join(versionDir, "bin/node");
+	const stableBin = join(root, "bin/pancode");
+	const dataDir = resolvePancodeDirs().data;
+	const homeOverride = process.env.PANCODE_HOME ?? "";
+	const toolsPanterm = join(dataDir, "tools/panterm");
+	const pantermLog = join(root, "panterm.log");
+	const terminalLog = join(root, "terminal.log");
+	const openLog = join(root, "open.log");
+	t.after(() => rm(toolsPanterm, { recursive: true, force: true }));
+
+	const makeHiddenBundle = async (base: string, ver: string, tag: string, withReceipt = true, useNoindex = true) => {
+		const dir = join(base, ver);
+		const bin = join(dir, ...(useNoindex ? ["bundle.noindex"] : []), "PanTerm.app/Contents/MacOS/panterm");
+		await mkdir(join(bin, ".."), { recursive: true });
+		await writeFile(
+			bin,
+			`#!/bin/sh\nprintf 'TAG=%s CWD=%s HOME_ENV=%s DATA=%s ARGS=%s\\n' '${tag}' "$PWD" "\${PANCODE_HOME:-}" "\${PANCODE_DATA_DIR:-}" "$*" > '${pantermLog}'\n`,
+			{ mode: 0o755 },
+		);
+		if (withReceipt) {
+			await writeFile(join(dir, "pancode-install.json"), JSON.stringify({ schema: 1, owner: "pancode", version: ver }));
+		}
+		return bin;
+	};
+
+	await mkdir(join(versionDir, "lib/node_modules/pancode/dist/gui"), { recursive: true });
+	await mkdir(join(versionDir, "bin"), { recursive: true });
+	await mkdir(join(root, "bin"), { recursive: true });
+	await mkdir(fakeHome, { recursive: true });
+	await mkdir(fakeBin, { recursive: true });
+	await mkdir(stateDir, { recursive: true, mode: 0o700 });
+	await writeFile(serverEntry, "export {};\n");
+	await writeFile(versionNode, "#!/bin/sh\n");
+	await writeFile(
+		stableBin,
+		`#!/bin/sh\nprintf 'CWD=%s HOME_ENV=%s DATA=%s ARGS=%s\\n' "$PWD" "\${PANCODE_HOME:-}" "\${PANCODE_DATA_DIR:-}" "$*" > '${terminalLog}'\n`,
+		{ mode: 0o755 },
+	);
+	await writeFile(
+		join(fakeBin, "open"),
+		`#!/bin/sh\nprintf '%s\\n' "$*" > '${openLog}'\n# Simulate Terminal.app executing the .command file in a clean env\nenv -i HOME="$HOME" PATH="/usr/bin:/bin" "$3"\n`,
+		{ mode: 0o755 },
+	);
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({
+			schema: 3,
+			kind: "pancode-installer",
+			current: versionDir,
+			node: versionNode,
+			launcher: stableBin,
+		}),
+	);
+
+	// A visible copy in ~/Applications and a copy on PATH are both ignored on darwin.
+	const visibleCopy = join(appsDir, "PanTerm.app/Contents/MacOS/panterm");
+	await mkdir(join(appsDir, "PanTerm.app/Contents/MacOS"), { recursive: true });
+	await writeFile(visibleCopy, "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+	await writeFile(join(fakeBin, "panterm"), "#!/bin/sh\nexit 98\n", { mode: 0o755 });
+	const darwinEnv = { HOME: fakeHome, PANCODE_DATA_DIR: dataDir, PATH: `${fakeBin}:/usr/bin:/bin` };
+	assert.equal(findPanterm({ platform: "darwin", env: darwinEnv }), null);
+
+	// Installing PanCode.app while the hidden bundle is absent still writes config + themes.
+	// Export both PANCODE_HOME (from tmp-root) and an explicit PANCODE_DATA_DIR into the script.
+	const defaultConfigDir = pantermConfigDir();
+	const paths = { node: versionNode, entry: serverEntry, background: stateDir };
+	const prevDataDirEnv = process.env.PANCODE_DATA_DIR;
+	process.env.PANCODE_DATA_DIR = dataDir;
+	let installed: Awaited<ReturnType<typeof installLauncher>>;
+	try {
+		installed = await installLauncher(appsDir, paths, "darwin", stateDir);
+	} finally {
+		if (prevDataDirEnv === undefined) delete process.env.PANCODE_DATA_DIR;
+		else process.env.PANCODE_DATA_DIR = prevDataDirEnv;
+	}
+	assert.equal(installed.status, "installed");
+	const configToml = await readFile(join(defaultConfigDir, "config.toml"), "utf8");
+	assert.ok(configToml.includes(stableBin), configToml);
+	assert.ok(await readFile(join(defaultConfigDir, "themes/pancode-dark.toml"), "utf8"));
+	assert.ok(await readFile(join(defaultConfigDir, "themes/pancode-light.toml"), "utf8"));
+
+	const appExec = join(installed.entry, "Contents/MacOS/PanCode");
+	// Finder launches without PANCODE_DATA_DIR in env; the script exports the install-time home env.
+	const finderEnv = { HOME: fakeHome, TMPDIR: `${root}/`, PATH: `${fakeBin}:/usr/bin:/bin` };
+
+	// Populate multiple versions, a half-installed higher version (no receipt), a plain non-.noindex bundle,
+	// and a malformed directory name: both findPanterm and the launcher script must pick 0.5.32-10.
+	await makeHiddenBundle(toolsPanterm, "0.5.9-1", "0.5.9-1", true, true);
+	await makeHiddenBundle(toolsPanterm, "0.5.32-1", "0.5.32-1", true, true);
+	await makeHiddenBundle(toolsPanterm, "0.5.32-2", "0.5.32-2", true, true);
+	const expectedBin = await makeHiddenBundle(toolsPanterm, "0.5.32-10", "0.5.32-10", true, true);
+	await makeHiddenBundle(toolsPanterm, "0.9.0-1", "half-installed", false, true);
+	await makeHiddenBundle(toolsPanterm, "0.8.0-1", "plain-layout", true, false);
+	await makeHiddenBundle(toolsPanterm, "0.99.0.extra", "bad-name", true, true);
+
+	assert.equal(findPanterm({ platform: "darwin", env: darwinEnv }), expectedBin);
+
+	const runMulti = spawnSync(appExec, ["-psn_0_12345"], { cwd: "/", env: finderEnv, encoding: "utf8" });
+	assert.equal(runMulti.status, 0, runMulti.stderr);
+	assert.equal(
+		await readFile(pantermLog, "utf8"),
+		`TAG=0.5.32-10 CWD=${fakeHome} HOME_ENV=${homeOverride} DATA=${dataDir} ARGS=--config-dir ${defaultConfigDir}\n`,
+	);
+
+	// Relative PANCODE_PROGRAMS_DIR is ignored; absolute PANCODE_PROGRAMS_DIR wins.
+	const overrideRoot = join(root, "override tools");
+	const overrideBin = await makeHiddenBundle(join(overrideRoot, "panterm"), "0.5.32-1", "override", true, true);
+	assert.equal(
+		findPanterm({ platform: "darwin", env: { ...darwinEnv, PANCODE_PROGRAMS_DIR: "rel/tools" } }),
+		expectedBin,
+	);
+	assert.equal(
+		findPanterm({ platform: "darwin", env: { ...darwinEnv, PANCODE_PROGRAMS_DIR: overrideRoot } }),
+		overrideBin,
+	);
+
+	const runRelOverride = spawnSync(appExec, [], {
+		cwd: "/",
+		env: { ...finderEnv, PANCODE_PROGRAMS_DIR: "rel/tools" },
+		encoding: "utf8",
+	});
+	assert.equal(runRelOverride.status, 0, runRelOverride.stderr);
+	assert.match(await readFile(pantermLog, "utf8"), /^TAG=0\.5\.32-10 /);
+
+	const runAbsOverride = spawnSync(appExec, [], {
+		cwd: "/",
+		env: { ...finderEnv, PANCODE_PROGRAMS_DIR: overrideRoot },
+		encoding: "utf8",
+	});
+	assert.equal(runAbsOverride.status, 0, runAbsOverride.stderr);
+	assert.match(await readFile(pantermLog, "utf8"), /^TAG=override /);
+
+	// Remove hidden bundles without rerunning install: PanCode.app falls back to Terminal.app running pancode
+	// and exports the install-time home env inside PanCode.command.
+	await rm(toolsPanterm, { recursive: true, force: true });
+	assert.equal(findPanterm({ platform: "darwin", env: darwinEnv }), null);
+	const runFallback = spawnSync(appExec, ["-psn_0_12345"], { cwd: "/", env: finderEnv, encoding: "utf8" });
+	assert.equal(runFallback.status, 0, runFallback.stderr);
+	const openArgs = await readFile(openLog, "utf8");
+	assert.match(openArgs, /^-a Terminal .+PanCode\.command\n$/);
+	assert.equal(await readFile(terminalLog, "utf8"), `CWD=${fakeHome} HOME_ENV=${homeOverride} DATA=${dataDir} ARGS=\n`);
+
+	// Config write failure warns saying 'terminal settings' without leaking the path or internal names,
+	// and still installs PanCode.app.
+	const badConfigFile = join(root, "not-a-dir");
+	await writeFile(badConfigFile, "blocker");
+	const warnApps = join(root, "WarnApplications");
+	const warnState = join(root, "warn-bg");
+	await mkdir(warnState, { recursive: true, mode: 0o700 });
+	const badConfigPath = join(badConfigFile, "panterm");
+	const loggedErrors: string[] = [];
+	const origError = console.error;
+	console.error = (...args: unknown[]) => {
+		loggedErrors.push(args.map(String).join(" "));
+	};
+	try {
+		const warnInstalled = await installLauncher(
+			warnApps,
+			{ ...paths, background: warnState, pantermConfig: badConfigPath },
+			"darwin",
+			warnState,
+		);
+		assert.equal(warnInstalled.status, "installed");
+	} finally {
+		console.error = origError;
+	}
+	const stderrText = loggedErrors.join("\n");
+	assert.match(stderrText, /Could not write terminal settings/);
+	assert.doesNotMatch(stderrText, /panterm|herdr|\brio\b/i);
+	assert.ok(!stderrText.includes(badConfigPath), `warning leaked config path: ${stderrText}`);
 });
 
 test("a symlink at the desktop entry is named with its next step and neither followed nor removed", async (t) => {

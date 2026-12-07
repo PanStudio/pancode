@@ -4,14 +4,14 @@
 """Render and validate PanTerm.app/Contents/Info.plist from apps/panterm/brand/Info.plist.
 
 Substitutes {{PANTERM_VERSION}} from apps/panterm/upstream.lock, assigns
-PanTerm.app its distinct bundle identity (dev.pancode.PanTerm / PanTerm) so it
-never collides in LaunchServices or Spotlight with ~/Applications/PanCode.app
-(dev.pancode.PanCode / PanCode), keeps CFBundleName as PanCode for the running
-macOS menu bar, writes Apple-compliant CFBundleShortVersionString (e.g. 0.5.32)
-and CFBundleVersion (e.g. 0.5.32.1), drops LSRequiresNativeExecution so the x64
-bundle remains runnable under Rosetta, sets LSMinimumSystemVersion for the
-target architecture, and parses the result with plistlib to guarantee
-well-formed Apple PropertyList XML.
+PanTerm.app its internal bundle identifier (dev.pancode.PanTerm) while keeping
+user-visible CFBundleDisplayName and CFBundleName as PanCode (the bundle lives
+hidden under <data>/tools/panterm/<version>/bundle.noindex/PanTerm.app so only
+~/Applications/PanCode.app appears in Spotlight, Launchpad and Finder), writes
+Apple-compliant CFBundleShortVersionString (e.g. 0.5.32) and CFBundleVersion
+(e.g. 0.5.32.1), drops LSRequiresNativeExecution so the x64 bundle remains
+runnable under Rosetta, sets LSMinimumSystemVersion for the target architecture,
+and parses the result with plistlib to guarantee well-formed Apple PropertyList XML.
 
 Usage:
   render-plist.py --template PATH --lock PATH --min-os VERSION --output PATH
@@ -27,7 +27,7 @@ import tomllib
 from pathlib import Path
 
 PANTERM_BUNDLE_ID = "dev.pancode.PanTerm"
-PANTERM_DISPLAY_NAME = "PanTerm"
+PANTERM_DISPLAY_NAME = "PanCode"
 
 
 def split_bundle_versions(panterm_version: str) -> tuple[str, str]:
@@ -71,11 +71,13 @@ def render_plist(template_path: Path, lock_path: Path, min_os: str) -> bytes:
     plist["CFBundleIdentifier"] = PANTERM_BUNDLE_ID
     plist["CFBundleDisplayName"] = PANTERM_DISPLAY_NAME
     plist["CFBundleName"] = window_title
+    plist["CFBundleGetInfoString"] = window_title
     plist["CFBundleExecutable"] = "panterm"
-    plist["CFBundleIconFile"] = "panterm"
+    plist["CFBundleIconFile"] = "PanCode.icns"
     plist["CFBundleShortVersionString"] = short_version
     plist["CFBundleVersion"] = bundle_version
     plist["LSMinimumSystemVersion"] = min_os
+    plist["NSHumanReadableCopyright"] = f"{window_title}."
     # Drop LSRequiresNativeExecution so the darwin-x64 bundle can run under Rosetta 2 on Apple Silicon.
     plist.pop("LSRequiresNativeExecution", None)
 
@@ -93,17 +95,29 @@ def render_plist(template_path: Path, lock_path: Path, min_os: str) -> bytes:
         "CFBundleIdentifier",
         "CFBundleDisplayName",
         "CFBundleName",
+        "CFBundleGetInfoString",
         "CFBundleExecutable",
         "CFBundleIconFile",
         "CFBundleShortVersionString",
         "CFBundleVersion",
         "LSMinimumSystemVersion",
+        "NSHumanReadableCopyright",
     ):
         val = parsed.get(key)
         if not isinstance(val, str) or not val:
             raise ValueError(f"rendered Info.plist missing string key {key}")
         if "rio" in val.lower():
             raise ValueError(f"rendered Info.plist key {key} contains forbidden 'rio': {val!r}")
+    for visible_key in (
+        "CFBundleDisplayName",
+        "CFBundleName",
+        "CFBundleGetInfoString",
+        "CFBundleIconFile",
+        "NSHumanReadableCopyright",
+    ):
+        val = str(parsed.get(visible_key, "")).lower()
+        if "panterm" in val or "herdr" in val:
+            raise ValueError(f"user-visible Info.plist key {visible_key} leaks internal name: {parsed[visible_key]!r}")
 
     return out_bytes
 

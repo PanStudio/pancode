@@ -690,7 +690,7 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 		appsDir = join(root, "Applications"),
 		appPath = join(appsDir, "PanCode.app");
 	const files = backgroundPaths(directory, "darwin");
-	const config = await newBackgroundConfig(4317, { node: process.execPath, entry: launch.entry }, appsDir, {
+	const config = await newBackgroundConfig(4317, launch, appsDir, {
 		PATH: "/usr/bin",
 	});
 	const svc = fakeService(files.unitFile);
@@ -706,7 +706,11 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 		(await readFile(join(appPath, "Contents/Resources/PanCode.icns"))).subarray(0, 4).toString("ascii"),
 		"icns",
 	);
-	assert.ok((await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8")).includes("background"));
+	const macExec = await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8");
+	assert.ok(macExec.includes("bundle.noindex/PanTerm.app/Contents/MacOS/panterm"), macExec);
+	assert.ok(macExec.includes("--config-dir"), macExec);
+	assert.ok(macExec.includes('-a Terminal "$cmd_file"'), macExec);
+	assert.ok(!macExec.includes("/Applications/PanTerm.app"), "PanCode.app must not look in Applications for PanTerm.app");
 	assert.ok(await readFile(join(directory, "macos-app.json"), "utf8"));
 	const status = await backgroundStatus(directory, svc.control, ready, "darwin");
 	assert.equal(status.status, "installed");
@@ -724,6 +728,8 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 	assert.notEqual(url1, url2);
 	assert.match(url1, /^http:\/\/127\.0\.0\.1:4317\/#ticket=ticket_/);
 	assert.ok(!url1.includes(config.token));
+	const upgradedNode = join(root, "upgraded-node");
+	await writeFile(upgradedNode, "#!/bin/sh\n", { mode: 0o755 });
 	const upgradedEntry = join(root, "upgraded-server.js");
 	await writeFile(upgradedEntry, "export {};\n");
 	assert.equal(
@@ -733,14 +739,19 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 				svc.control,
 				ready,
 				ready,
-				{ node: process.execPath, entry: upgradedEntry },
+				{ node: upgradedNode, loader: launch.loader, entry: upgradedEntry },
 				"darwin",
 			)
 		).status,
 		"restarted",
 	);
 	assert.ok((await readFile(files.unitFile, "utf8")).includes(upgradedEntry));
-	assert.ok((await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8")).includes(upgradedEntry));
+	const upgradedManifest = JSON.parse(await readFile(join(directory, "macos-app.json"), "utf8")) as { entry: string };
+	assert.equal(upgradedManifest.entry, upgradedEntry);
+	const upgradedExec = await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8");
+	assert.ok(upgradedExec.includes(`exec '${upgradedNode}'`), upgradedExec);
+	assert.ok(upgradedExec.includes("bundle.noindex/PanTerm.app/Contents/MacOS/panterm"), upgradedExec);
+	assert.ok(upgradedExec.includes('-a Terminal "$cmd_file"'), upgradedExec);
 	assert.equal((await uninstallBackground(directory, svc.control, "darwin")).status, "absent");
 	assert.ok(svc.calls.includes("disable"));
 	await assert.rejects(stat(appPath), { code: "ENOENT" });
