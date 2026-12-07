@@ -14,6 +14,7 @@
 
 import { join, relative, resolve } from "node:path";
 import { assistantModelLabel } from "../../core/assistant-model.js";
+import { clockLocal, dateLocal } from "../../core/format-time.js";
 import { pageColorVars } from "../../core/page-palette.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { ensureProjectIgnore } from "../../core/project-root.js";
@@ -235,15 +236,14 @@ interface PromptListSession {
 	leafTurnId: string | null;
 }
 
-/** The operator's calendar date, `YYYY-MM-DD`. */
+/** The operator's calendar date, `YYYY-MM-DD`, honoring `process.env.TZ`. */
 function localDate(at: Date): string {
-	return [at.getFullYear(), String(at.getMonth() + 1).padStart(2, "0"), String(at.getDate()).padStart(2, "0")].join("-");
+	return dateLocal(at);
 }
 
 function localMinute(iso: string): string {
-	const at = new Date(iso);
-	if (Number.isNaN(at.getTime())) return iso;
-	return `${localDate(at)} ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+	if (!Number.isFinite(Date.parse(iso))) return iso;
+	return `${dateLocal(iso)} ${clockLocal(iso).slice(0, 5)}`;
 }
 
 /**

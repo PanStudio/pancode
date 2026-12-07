@@ -3,6 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { semanticUsable } from "../../core/config.js";
+import { formatElapsed } from "../../core/format-time.js";
 import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import { providerFallbackDigests } from "../../core/provider-checkpoint-handle.js";
 import { hostFramedTexts, neutralizeFraming } from "../../core/reminder-framing.js";
@@ -488,7 +489,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 						if (!idle && !recompile) return;
 						if (idle) idleReuseNoticeStamp = idleStamp;
 						if (recompile) recompileReuseNoticeStamp = recompileStamp;
-						const elapsed = elapsedMs < 60_000 ? `${Math.floor(elapsedMs / 1000)}s` : `${Math.floor(elapsedMs / 60_000)}m`;
+						const elapsed = formatElapsed(elapsedMs);
 						const reason = [idle ? `${elapsed} idle` : "", recompile ? "a prompt change" : ""].filter(Boolean).join(" and ");
 						const text = `next reply may be slower: about ${inclusiveInputTokens.toLocaleString("en-US")} prompt tokens may be read again after ${reason}`;
 						if (deps.emitCacheReuseNotice) deps.emitCacheReuseNotice(text);

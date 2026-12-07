@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { dateLocal } from "../core/format-time.js";
 import { visibleWidth } from "../engine/tui.js";
 import type { PancodeToken } from "./theme/index.js";
 import { GLYPH, padAnsi, pancodeTheme } from "./theme/index.js";
@@ -20,12 +21,15 @@ const LEVEL_TOKENS: ReadonlyArray<PancodeToken> = ["meterFree", "activityLow", "
 const LEVEL_CELLS: ReadonlyArray<string> = [GLYPH.dot, GLYPH.barEmpty, GLYPH.contextReserve, GLYPH.barFull];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** `YYYY-MM-DD` in local time. */
-function dayKey(time: number): string {
-	const date = new Date(time);
-	const month = String(date.getMonth() + 1).padStart(2, "0");
-	const day = String(date.getDate()).padStart(2, "0");
-	return `${date.getFullYear()}-${month}-${day}`;
+/** Local calendar day of `now` as UTC midnight ms, for DST-free calendar-day arithmetic honoring `process.env.TZ`. */
+function localCalendarDayMs(now: number): number {
+	const [year, month, day] = dateLocal(now).split("-").map(Number);
+	return Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1);
+}
+
+/** `YYYY-MM-DD` for a UTC midnight calendar-day timestamp produced by `localCalendarDayMs`. */
+function calendarDayKey(utcDayMs: number): string {
+	return new Date(utcDayMs).toISOString().slice(0, 10);
 }
 
 export interface ActivitySource {
@@ -41,7 +45,7 @@ export function bucketActivity(sources: ReadonlyArray<ActivitySource>, now: numb
 		if (!source.at) continue;
 		const time = Date.parse(source.at);
 		if (!Number.isFinite(time) || time < floor || time > now + DAY_MS) continue;
-		const key = dayKey(time);
+		const key = dateLocal(time);
 		days.set(key, (days.get(key) ?? 0) + Math.max(1, source.weight));
 	}
 	return days;
@@ -52,11 +56,11 @@ function level(count: number, max: number): number {
 	return Math.min(3, Math.max(1, Math.ceil((count / max) * 3)));
 }
 
-/** Midnight of the Monday that starts the week holding `now`, in local time. */
-function weekStart(now: number): number {
-	const today = new Date(now);
-	today.setHours(0, 0, 0, 0);
-	return today.getTime() - ((today.getDay() + 6) % 7) * DAY_MS;
+/** The Monday that starts the local week holding `now`, as a UTC calendar-day timestamp. */
+function weekStartCalendarMs(now: number): number {
+	const todayMs = localCalendarDayMs(now);
+	const weekday = (new Date(todayMs).getUTCDay() + 6) % 7;
+	return todayMs - weekday * DAY_MS;
 }
 
 /**
@@ -65,11 +69,10 @@ function weekStart(now: number): number {
  */
 export function weeklyActivity(days: ReadonlyMap<string, number>, now: number, weeks = ACTIVITY_SPARK_WEEKS): number[] {
 	const count = Math.max(1, Math.floor(weeks));
-	const first = weekStart(now) - (count - 1) * 7 * DAY_MS;
+	const first = weekStartCalendarMs(now) - (count - 1) * 7 * DAY_MS;
 	return Array.from({ length: count }, (_, week) => {
 		let sum = 0;
-		// Noon steps across a daylight-saving change and still lands on the intended local day.
-		for (let day = 0; day < 7; day += 1) sum += days.get(dayKey(first + (week * 7 + day) * DAY_MS + DAY_MS / 2)) ?? 0;
+		for (let day = 0; day < 7; day += 1) sum += days.get(calendarDayKey(first + (week * 7 + day) * DAY_MS)) ?? 0;
 		return sum;
 	});
 }
@@ -86,10 +89,9 @@ export function renderActivityHeatmap(
 		theme.fg(LEVEL_TOKENS[index] ?? "border", LEVEL_CELLS[index] ?? GLYPH.dot);
 	const gutter = 4;
 	const weeks = Math.max(4, Math.min(Math.ceil(ACTIVITY_SPAN_DAYS / 7), Math.floor((contentWidth - gutter) / 2)));
-	const today = new Date(now);
-	today.setHours(0, 0, 0, 0);
-	const weekday = (today.getDay() + 6) % 7;
-	const lastMonday = today.getTime() - weekday * DAY_MS;
+	const todayMs = localCalendarDayMs(now);
+	const weekday = (new Date(todayMs).getUTCDay() + 6) % 7;
+	const lastMonday = todayMs - weekday * DAY_MS;
 	const firstMonday = lastMonday - (weeks - 1) * 7 * DAY_MS;
 	const max = Math.max(0, ...days.values());
 
@@ -98,12 +100,12 @@ export function renderActivityHeatmap(
 	let lastMonth = -1;
 	for (let week = 0; week < weeks; week += 1) {
 		const monday = new Date(firstMonday + week * 7 * DAY_MS);
-		const month = monday.getMonth();
+		const month = monday.getUTCMonth();
 		if (month === lastMonth) continue;
 		lastMonth = month;
 		// A label needs three cells; the first week is skipped when its month
 		// began before the graph, so the row never opens on a partial month.
-		if (week === 0 && monday.getDate() > 7) continue;
+		if (week === 0 && monday.getUTCDate() > 7) continue;
 		const label = MONTHS[month] ?? "";
 		// A month the row cannot spell whole goes unlabelled: `No` reads as a word, not as November.
 		if (week * 2 + label.length > months.length) continue;
@@ -114,12 +116,12 @@ export function renderActivityHeatmap(
 	for (let row = 0; row < 7; row += 1) {
 		let cells = "";
 		for (let week = 0; week < weeks; week += 1) {
-			const time = firstMonday + (week * 7 + row) * DAY_MS;
-			if (time > today.getTime()) {
+			const dayMs = firstMonday + (week * 7 + row) * DAY_MS;
+			if (dayMs > todayMs) {
 				cells += "  ";
 				continue;
 			}
-			const count = days.get(dayKey(time)) ?? 0;
+			const count = days.get(calendarDayKey(dayMs)) ?? 0;
 			cells += `${levelCell(level(count, max))} `;
 		}
 		lines.push(`${padAnsi(theme.fg("body", rowLabels[row] ?? ""), gutter)}${cells.trimEnd()}`);

@@ -271,7 +271,7 @@ export function formatCount(n: number): string {
 }
 
 /** The operator's IANA zone: `TZ` when set, else the zone Intl resolves for this process. */
-function operatorTimeZone(): string {
+export function operatorTimeZone(): string {
 	const configured = process.env.TZ;
 	if (configured !== undefined && configured.length > 0) return configured;
 	return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";

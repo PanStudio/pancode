@@ -6,6 +6,7 @@
  * a headless run writes it on stderr, so a fact one surface shows is never
  * silent on another. Returning null from a formatter means "ignore the event".
  */
+import { formatElapsed, formatLimit } from "../core/format-time.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { MiddlewareHookFailedPayload, PermissionRequestedPayload } from "../core/telemetry/live-events.js";
 import { actionClassWords } from "../core/views/approval-words.js";
@@ -102,8 +103,9 @@ function middlewareHookFailedNotice(payload: unknown, noteBudgetWarningSuppressi
 			source: "hooks",
 		};
 	}
-	const elapsed = payload.elapsedMs !== undefined ? `${payload.elapsedMs.toFixed(1)}ms` : "unknown";
-	const budget = payload.budgetMs !== undefined ? `${payload.budgetMs}ms` : "budget";
+	const formatHookMs = (ms: number): string => (ms >= 1000 ? formatElapsed(ms) : `${ms.toFixed(1)}ms`);
+	const elapsed = payload.elapsedMs !== undefined ? formatHookMs(payload.elapsedMs) : "unknown";
+	const budget = payload.budgetMs !== undefined ? formatLimit(payload.budgetMs) : "budget";
 	if (isHookStall(payload))
 		return {
 			level: "warn",
@@ -112,7 +114,7 @@ function middlewareHookFailedNotice(payload: unknown, noteBudgetWarningSuppressi
 	const trend =
 		payload.overCount !== undefined && payload.windowSamples !== undefined && payload.windowSamples > 0
 			? ` slow on ${payload.overCount} of the last ${payload.windowSamples} ${payload.hook} calls${
-					payload.p95Ms !== undefined ? `, p95 ${payload.p95Ms.toFixed(1)}ms` : ""
+					payload.p95Ms !== undefined ? `, p95 ${formatHookMs(payload.p95Ms)}` : ""
 				};`
 			: ";";
 	const suffix = noteBudgetWarningSuppression ? " further budget warnings for this hook suppressed" : "";

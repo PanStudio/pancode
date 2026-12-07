@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { formatElapsed } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
 import { renderPricingSum } from "../core/telemetry/render.js";
 import type { FleetRunPreview } from "../domains/dispatch/fleet-run-preview.js";
@@ -84,7 +85,7 @@ function settledDetail(outcome: FleetRunStepOutcome): string | undefined {
 	const record = outcome.codeStep;
 	if (record !== undefined) {
 		const exit = record.timedOut ? "timed out" : `exit ${record.exitCode}`;
-		return `${exit} ${GLYPH.sep} ${record.durationMs < 1000 ? `${record.durationMs}ms` : `${(record.durationMs / 1000).toFixed(1)}s`}`;
+		return `${exit} ${GLYPH.sep} ${formatElapsed(record.durationMs)}`;
 	}
 	return outcome.failureReason;
 }
