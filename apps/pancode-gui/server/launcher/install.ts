@@ -239,9 +239,7 @@ export async function installLauncher(
 					try {
 						await rm(temp, { force: true });
 					} catch (cleanupError) {
-						const primary = error instanceof Error ? error.message : String(error);
-						const detail = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
-						throw new Error(`${primary} (temporary file cleanup also failed: ${detail})`, {
+						throw new Error("Desktop entry write failed (rollback also failed: could not remove temporary file)", {
 							cause: new AggregateError([error, cleanupError], "Write and temporary file cleanup failed"),
 						});
 					}
@@ -259,10 +257,8 @@ export async function installLauncher(
 					try {
 						await replaceAtomic(state.entry, existingEntry, 0o644);
 					} catch (restoreError) {
-						const primary = error instanceof Error ? error.message : String(error);
-						const detail = restoreError instanceof Error ? restoreError.message : String(restoreError);
-						throw new Error(`${primary}; rollback also failed: ${detail}`, {
-							cause: new AggregateError([error, restoreError], `${primary}; rollback also failed: ${detail}`),
+						throw new Error("Desktop entry update failed (rollback also failed: could not restore desktop entry)", {
+							cause: new AggregateError([error, restoreError], "Update and rollback failed"),
 						});
 					}
 				}

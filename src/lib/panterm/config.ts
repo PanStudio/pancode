@@ -108,18 +108,24 @@ export function pantermConfigFiles(shell: PantermShell): Record<string, string> 
 }
 
 /** Write PanCode's PanTerm configuration into `dir`, replacing what an earlier PanCode wrote there; returns the paths. */
-export function writePantermConfig(dir: string, shell: PantermShell): string[] {
+export function writePantermConfig(
+	dir: string,
+	shell: PantermShell,
+	options: { skipUnchanged?: boolean } = {},
+): string[] {
 	return Object.entries(pantermConfigFiles(shell)).map(([relative, content]) => {
 		const path = join(dir, relative);
 		const next = Buffer.from(content);
 		let unchanged = false;
-		try {
-			const info = lstatSync(path);
-			if (info.isFile() && !info.isSymbolicLink() && info.size === next.byteLength) {
-				unchanged = readFileSync(path).equals(next);
+		if (options.skipUnchanged) {
+			try {
+				const info = lstatSync(path);
+				if (info.isFile() && !info.isSymbolicLink() && info.size === next.byteLength) {
+					unchanged = readFileSync(path).equals(next);
+				}
+			} catch {
+				/* Missing or unreadable file is replaced via safeResourceWrite. */
 			}
-		} catch {
-			/* Missing or unreadable file is replaced via safeResourceWrite. */
 		}
 		if (!unchanged) safeResourceWrite(path, next, { mode: 0o644 });
 		return path;

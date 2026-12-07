@@ -28,7 +28,13 @@ import {
 	wslLaunchArguments,
 } from "../server/launcher/windows.js";
 import { windowsAppScript } from "../server/launcher/windows-app.js";
-import { findPanterm, findWindowsPanterm, withStateFileLock } from "../server/pancode/http-shims.js";
+import {
+	findPanterm,
+	findWindowsPanterm,
+	pantermShell,
+	withStateFileLock,
+	writePantermConfig,
+} from "../server/pancode/http-shims.js";
 import { isWsl, runWindowsPowerShell } from "../server/process-policy.js";
 
 test("Windows launch wrapper retains literal WSL arguments and reports exit failures with a timeout", () => {
@@ -758,9 +764,13 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 				),
 				(err: unknown) => {
 					assert.ok(err instanceof Error);
-					assert.match(err.message, /shortcut write boom.*rollback also failed.*terminal settings/);
-					assert.doesNotMatch(err.message, /panterm/i, "user-facing rollback error must not expose internal terminal name");
+					assert.match(
+						err.message,
+						/^Windows launcher update failed \(rollback also failed: could not restore terminal settings\)$/,
+					);
+					assert.doesNotMatch(err.message, /panterm|config\.toml/i, "user-facing rollback error must use roles only");
 					assert.ok(err.cause instanceof AggregateError);
+					assert.ok(err.cause.errors.some((entry) => entry instanceof Error && /shortcut write boom/.test(entry.message)));
 					const rollbackCause = err.cause.errors.find((entry) => entry instanceof Error && entry.cause instanceof Error) as
 						| Error
 						| undefined;
@@ -1531,7 +1541,7 @@ test("Windows Jump List registers New PanCode window, Open a folder…, and rece
 	);
 	assert.equal(warnResult.status, "installed");
 	assert.ok("warning" in warnResult && typeof warnResult.warning === "string");
-	assert.match(warnResult.warning, /Windows Jump List could not be updated: COM E_ACCESSDENIED/);
+	assert.match(warnResult.warning, /Windows Jump List could not be updated\./);
 	assert.equal(await windowsLauncherStatus(warnDir, "win32"), "installed");
 
 	// 5. Missing identity.cs on uninstall still deletes the Jump List via embedded source and PanCode's own app id;
@@ -1645,4 +1655,199 @@ test("Windows Jump List registers New PanCode window, Open a folder…, and rece
 		curlyScript.includes("Folder no longer exists:"),
 		"vanished recent folder must emit a one-line notice before falling back",
 	);
+});
+
+test("I-14 r2 follow-up: failed pin snapshot skips update with warning, only updater-written pins roll back, writePantermConfig preserves default mode, and apostrophe paths stay out of user rollback text", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-i14-r2-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const userRoot = join(root, "O'Brien");
+	const programs = join(userRoot, "Programs");
+	const local = join(userRoot, "Local");
+	const pinFolder = join(userRoot, "TaskBar");
+	const bgDir = join(userRoot, "bg");
+	const contractPanterm = join(local, "PanCode", "PanTerm", "panterm.exe");
+	const icon1 = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const icon2 = fileURLToPath(new URL("../client/public/favicon.png", import.meta.url));
+	const serverEntry = join(root, "server.js");
+	await mkdir(programs, { recursive: true });
+	await mkdir(pinFolder, { recursive: true });
+	await mkdir(bgDir, { recursive: true });
+	await mkdir(join(contractPanterm, ".."), { recursive: true });
+	await writeFile(contractPanterm, "MZ-panterm");
+	await writeFile(serverEntry, "export {};\n");
+	const launch = { node: process.execPath, entry: serverEntry, icon: icon1 };
+	const env = { SystemRoot: "C:\\Windows", PATH: "" };
+
+	// Initial install succeeds cleanly.
+	const initialPs = async (script: string, values: Record<string, string> = {}) => {
+		if (script.includes("--list --verbose")) return "";
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		return "";
+	};
+	await installWindowsLauncher(bgDir, launch, [programs, "", local, pinFolder], "win32", initialPs, env);
+	const manifest = JSON.parse(await readFile(join(bgDir, "windows.json"), "utf8")) as {
+		appDirectory: string;
+		target: string;
+		menuArgs: string;
+	};
+
+	// 1 (BLOCKER): When pin snapshot fails or returns malformed output while pins exist, pinUpdateScript is skipped and a warning is reported.
+	const pinA = join(pinFolder, "PinA.lnk");
+	const pinB = join(pinFolder, "PinB.lnk");
+	const pinABefore = Buffer.from("pin-a-original");
+	const pinBBefore = Buffer.from("pin-b-original");
+	await writeFile(pinA, pinABefore);
+	await writeFile(pinB, pinBBefore);
+	let pinUpdaterRuns = 0;
+	const badSnapshotPs = async (script: string, values: Record<string, string> = {}) => {
+		if (script.includes("--list --verbose")) return "";
+		if (values.PANCODE_WIN_PIN_INSPECT_FOLDER) throw new Error("pin inspect timed out");
+		if (values.PANCODE_WIN_PIN_FOLDER) {
+			pinUpdaterRuns += 1;
+			return JSON.stringify({ updated: ["PinA.lnk"], error: "" });
+		}
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		return "";
+	};
+	const skippedPinRes = await installWindowsLauncher(
+		bgDir,
+		{ ...launch, icon: icon2 },
+		[programs, "", local, pinFolder],
+		"win32",
+		badSnapshotPs,
+		env,
+	);
+	assert.equal(skippedPinRes.status, "installed");
+	assert.equal(pinUpdaterRuns, 0, "pin updater must not run when snapshot fails");
+	assert.ok("warning" in skippedPinRes && typeof skippedPinRes.warning === "string");
+	assert.match(skippedPinRes.warning, /Taskbar pins were not updated/);
+	assert.deepEqual(await readFile(pinA), pinABefore);
+
+	// Malformed JSON from pin inspection also skips the pin updater and reports a warning.
+	const malformedSnapshotPs = async (script: string, values: Record<string, string> = {}) => {
+		if (script.includes("--list --verbose")) return "";
+		if (values.PANCODE_WIN_PIN_INSPECT_FOLDER) return "not-json";
+		if (values.PANCODE_WIN_PIN_FOLDER) {
+			pinUpdaterRuns += 1;
+			return "";
+		}
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		return "";
+	};
+	const malformedRes = await installWindowsLauncher(
+		bgDir,
+		launch,
+		[programs, "", local, pinFolder],
+		"win32",
+		malformedSnapshotPs,
+		env,
+	);
+	assert.equal(malformedRes.status, "installed");
+	assert.equal(pinUpdaterRuns, 0, "pin updater must not run on malformed snapshot output");
+	assert.ok("warning" in malformedRes && typeof malformedRes.warning === "string");
+	assert.match(malformedRes.warning, /Taskbar pins were not updated/);
+
+	// 2 (MAJOR): PinA and PinB both match at snapshot; Explorer replaces PinB before update; updater writes only PinA
+	// and fails mid-loop returning { updated: ["PinA.lnk"], error: "locked" }. Rollback restores PinA (including mode-only
+	// changes on verified files) and leaves Explorer's replacement PinB untouched.
+	const explorerPinB = Buffer.from("explorer-replaced-pin-b");
+	if (process.platform !== "win32") await chmod(pinA, 0o640);
+	const partialUpdatePs = async (script: string, values: Record<string, string> = {}) => {
+		if (script.includes("--list --verbose")) return "";
+		if (values.PANCODE_WIN_PIN_INSPECT_FOLDER) {
+			return JSON.stringify([
+				{ name: "PinA.lnk", target: manifest.target, args: manifest.menuArgs },
+				{ name: "PinB.lnk", target: manifest.target, args: manifest.menuArgs },
+			]);
+		}
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		if (values.PANCODE_WIN_PIN_FOLDER) {
+			// Explorer replaces PinB between snapshot and update, so updater writes only PinA (mode-only or byte mutation) then errors.
+			await writeFile(pinB, explorerPinB);
+			if (process.platform !== "win32") await chmod(pinA, 0o600);
+			return JSON.stringify({ updated: ["PinA.lnk"], error: "COM locked" });
+		}
+		return "";
+	};
+	await assert.rejects(
+		installWindowsLauncher(
+			bgDir,
+			{ ...launch, icon: icon2 },
+			[programs, "", local, pinFolder],
+			"win32",
+			partialUpdatePs,
+			env,
+		),
+		/Taskbar pin update failed: COM locked/,
+	);
+	assert.deepEqual(await readFile(pinA), pinABefore);
+	if (process.platform !== "win32") {
+		assert.equal((await stat(pinA)).mode & 0o777, 0o640, "mode-only change on updated pin must roll back");
+		await chmod(pinA, 0o644);
+	}
+	assert.deepEqual(
+		await readFile(pinB),
+		explorerPinB,
+		"matched pin not reported written by updater (replaced by Explorer) must not be overwritten by rollback",
+	);
+
+	// 3 (MAJOR): default writePantermConfig rewrites equal-byte files (normalizing widened mode 0o666 back to the
+	// default mode under the process umask) for Linux/macOS callers, while skipUnchanged preserves mtime for Windows.
+	if (process.platform !== "win32") {
+		const cfgDir = join(root, "cfg-mode-test");
+		const shell = pantermShell({ kind: "host", command: [process.execPath] });
+		const [cfgFile] = writePantermConfig(cfgDir, shell);
+		assert.ok(cfgFile);
+		const defaultMode = (await stat(cfgFile)).mode & 0o777;
+		assert.equal(defaultMode & 0o022, 0, "default config mode must not be group/world writable");
+		await chmod(cfgFile, 0o666);
+		assert.equal((await stat(cfgFile)).mode & 0o777, 0o666);
+		writePantermConfig(cfgDir, shell);
+		assert.equal(
+			(await stat(cfgFile)).mode & 0o777,
+			defaultMode,
+			"default writePantermConfig must rewrite equal-byte files and restore default mode",
+		);
+		const oldStamp = new Date(Date.now() - 60_000);
+		await utimes(cfgFile, oldStamp, oldStamp);
+		const beforeMtime = (await stat(cfgFile)).mtimeMs;
+		writePantermConfig(cfgDir, shell, { skipUnchanged: true });
+		assert.equal((await stat(cfgFile)).mtimeMs, beforeMtime, "skipUnchanged must avoid rewriting unchanged files");
+	}
+
+	// 4 (MAJOR): Rollback error under a path containing an ASCII apostrophe (O'Brien) and internal terminal dir never leaks
+	// O'Brien, panterm, or primary.message in user-facing err.message; raw details stay strictly in cause.
+	if (process.platform !== "win32" && process.getuid?.() !== 0) {
+		const pantermDir = join(manifest.appDirectory, "panterm");
+		const apostropheFailPs = async (script: string, values: Record<string, string> = {}) => {
+			if (script.includes("--list --verbose"))
+				return JSON.stringify({ distro: "Ubuntu-24.04", user: "dev", command: "/home/dev/.local/bin/pancode" });
+			if (values.PANCODE_WIN_MENU_PATH) {
+				await chmod(pantermDir, 0o500);
+				throw new Error(`EACCES: open '${join(pantermDir, "config.toml")}'`);
+			}
+			return "";
+		};
+		try {
+			await assert.rejects(
+				installWindowsLauncher(bgDir, launch, [programs, "", local, pinFolder], "win32", apostropheFailPs, env),
+				(err: unknown) => {
+					assert.ok(err instanceof Error);
+					assert.equal(
+						err.message,
+						"Windows launcher update failed (rollback also failed: could not restore terminal settings)",
+					);
+					assert.doesNotMatch(err.message, /O'Brien|panterm|config\.toml/i);
+					assert.ok(err.cause instanceof AggregateError);
+					assert.ok(
+						err.cause.errors.some((entry) => entry instanceof Error && entry.message.includes("O'Brien")),
+						"raw primary error stays in cause",
+					);
+					return true;
+				},
+			);
+		} finally {
+			await chmod(pantermDir, 0o700);
+		}
+	}
 });

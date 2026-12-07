@@ -170,7 +170,17 @@ export function safeResourceWrite(
 			...(backupPath ? { backupPath } : {}),
 		};
 	} catch (err) {
-		if (tempExists) rmSync(tempPath, { force: true });
+		if (tempExists) {
+			try {
+				rmSync(tempPath, { force: true });
+			} catch (cleanupErr) {
+				const primary = err instanceof Error ? err.message : String(err);
+				const detail = cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr);
+				throw new Error(`${primary} (temporary file cleanup failed: ${detail})`, {
+					cause: new AggregateError([err, cleanupErr], "Write and temporary file cleanup failed"),
+				});
+			}
+		}
 		throw err;
 	}
 }
@@ -263,7 +273,17 @@ export async function safeResourceWriteAsync(
 		if (durable) await fsyncDirectoryAsync(dir);
 		return { path: targetPath, tempPath, bytes: buffer.byteLength, ...(backupPath ? { backupPath } : {}) };
 	} catch (error) {
-		if (tempExists) await rm(tempPath, { force: true });
+		if (tempExists) {
+			try {
+				await rm(tempPath, { force: true });
+			} catch (cleanupErr) {
+				const primary = error instanceof Error ? error.message : String(error);
+				const detail = cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr);
+				throw new Error(`${primary} (temporary file cleanup failed: ${detail})`, {
+					cause: new AggregateError([error, cleanupErr], "Write and temporary file cleanup failed"),
+				});
+			}
+		}
 		throw error;
 	}
 }
