@@ -5,6 +5,7 @@ import "./api/random-uuid.js";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import type { RouteObject } from "react-router";
 import { createBrowserRouter, isRouteErrorResponse, RouterProvider, useRouteError } from "react-router";
 import { machinePrefix } from "../contracts/pages.js";
 import { createClient, problemCode } from "./api/client.js";
@@ -96,7 +97,7 @@ function RouteError() {
 		</main>
 	);
 }
-const router = createBrowserRouter([
+const pages: RouteObject[] = [
 	{
 		element: <App client={client} local={local} />,
 		errorElement: <RouteError />,
@@ -329,7 +330,10 @@ const router = createBrowserRouter([
 			},
 		],
 	},
-]);
+];
+// Under /m/<id> the pages are the same ones, so the prefix is the router's base: without it no route matches
+// the address the machine switcher lands on, and every link would leave the host.
+const router = createBrowserRouter(pages, { basename: prefix || "/" });
 // The router matched the URL when it was created and is already loading the route chunk. A deep link to a
 // task also reads its snapshot now, under the decoded id the page's query asks for. A second import site for
 // the route chunk would grow the eager bundle past its budget, so that load is left to the router.
