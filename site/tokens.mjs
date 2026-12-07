@@ -11,6 +11,34 @@ export async function designSystem() {
 export function fontFiles(design) {
 	return [...design.type.faces.map((face) => face.file), ...design.type.licenses];
 }
+const TERMINAL_GROUND_FILE = file("../src/core/theme-token-hex.ts");
+const TERMINAL_GROUND_START =
+	"// Generated from site/design-system.json by site/tokens.mjs. Edit the source, then regenerate.";
+const TERMINAL_GROUND_END = "// End of generated rows.";
+/** src/core/theme-token-hex.ts with its generated rows, each theme's paper and ink, taken from design-system.json. */
+export async function terminalGroundSource() {
+	const { palette, themes } = await designSystem();
+	const color = (theme, role) => {
+		const value = palette[themes[theme][role]];
+		if (!value) throw new Error(`themes.${theme}.${role} names no sanctioned color.`);
+		return value;
+	};
+	const rows = [
+		TERMINAL_GROUND_START,
+		"/** Each theme's page ground and primary text, for a terminal that paints PanCode's ground. */",
+		"export const BRAND_GROUND = {",
+		...["dark", "light"].map(
+			(theme) => `\t${theme}: { paper: "${color(theme, "paper")}", ink: "${color(theme, "ink")}" },`,
+		),
+		"} as const satisfies Record<ThemeBackground, { readonly paper: Hex; readonly ink: Hex }>;",
+		TERMINAL_GROUND_END,
+	].join("\n");
+	const source = await readFile(TERMINAL_GROUND_FILE, "utf8");
+	const start = source.indexOf(TERMINAL_GROUND_START);
+	const end = source.indexOf(TERMINAL_GROUND_END);
+	if (start < 0 || end < start) throw new Error("src/core/theme-token-hex.ts lost its generated-rows markers.");
+	return source.slice(0, start) + rows + source.slice(end + TERMINAL_GROUND_END.length);
+}
 export async function tokenCSS() {
 	const design = await designSystem();
 	const { palette, themes, code, type, space, layout, radius, elevation, glow, motion, defaultTheme } = design;
@@ -127,8 +155,14 @@ ${theme("light")}
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	const css = await tokenCSS();
+	const ground = await terminalGroundSource();
 	if (process.argv.includes("--check")) {
 		if ((await readFile(file("css/brand.css"), "utf8")) !== css)
 			throw new Error("brand.css differs from the sanctioned tokens. Run node site/tokens.mjs.");
-	} else await writeFile(file("css/brand.css"), css);
+		if ((await readFile(TERMINAL_GROUND_FILE, "utf8")) !== ground)
+			throw new Error("src/core/theme-token-hex.ts differs from the sanctioned tokens. Run node site/tokens.mjs.");
+	} else {
+		await writeFile(file("css/brand.css"), css);
+		await writeFile(TERMINAL_GROUND_FILE, ground);
+	}
 }

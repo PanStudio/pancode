@@ -3,7 +3,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { tokenCSS } from "./tokens.mjs";
+import { terminalGroundSource, tokenCSS } from "./tokens.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 export async function checkPolicy() {
@@ -23,6 +23,8 @@ export async function checkPolicy() {
 	const brand = await readFile(join(root, "css/brand.css"), "utf8");
 	if (brand !== (await tokenCSS()))
 		errors.push("css/brand.css differs from design-system.json; regenerate it with node site/tokens.mjs");
+	if ((await readFile(join(root, "../src/core/theme-token-hex.ts"), "utf8")) !== (await terminalGroundSource()))
+		errors.push("src/core/theme-token-hex.ts differs from design-system.json; regenerate it with node site/tokens.mjs");
 	for (const file of await readdir(join(root, "css"))) {
 		if (!file.endsWith(".css") || file === "brand.css") continue;
 		const css = (await readFile(join(root, "css", file), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");

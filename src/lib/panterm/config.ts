@@ -4,14 +4,19 @@
  * The configuration PanCode owns for PanTerm, written into the directory PanTerm is started with (`--config-dir`).
  *
  * PanTerm compiles its own defaults in; the files here carry only what PanCode decides (contract agreed with the
- * PanTerm lane, 2026-12-06): the `[shell]` that runs PanCode, and PanCode's light and dark palettes as two themes that
- * PanTerm switches between with the system appearance (`[adaptive-theme]`, resolved as `themes/<name>.toml`). Window
- * geometry and fonts are PanTerm's.
+ * PanTerm lane, 2026-12-06): the `[shell]` that runs PanCode, and PanCode's light and dark themes (the brand ground and
+ * ink, the palette's ANSI 16) that PanTerm switches between with the system appearance (`[adaptive-theme]`, resolved
+ * as `themes/<name>.toml`). Window geometry and fonts are PanTerm's.
  */
 
 import { join } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { type PaletteColor, paletteProjection, type ThemeBackground } from "../../core/theme-token-hex.js";
+import {
+	BRAND_GROUND,
+	type PaletteColor,
+	paletteProjection,
+	type ThemeBackground,
+} from "../../core/theme-token-hex.js";
 import { stringifyTomlDocument } from "../../core/toml.js";
 
 /** The program PanTerm starts in each window or tab, and its arguments. */
@@ -63,6 +68,8 @@ const ANSI_SLOTS: ReadonlyArray<readonly [hue: string, normal: PaletteColor, bri
 function themeColors(mode: ThemeBackground): Record<string, string> {
 	const hex = (color: PaletteColor): string => paletteProjection(color, mode)[0];
 	const colors: Record<string, string> = {
+		background: BRAND_GROUND[mode].paper,
+		foreground: BRAND_GROUND[mode].ink,
 		cursor: hex("cyanFocal"),
 		"selection-background": hex("selectionSurface"),
 		// Black stays the darkest slot on either ground; bright black is the subdued gray. White is the reading ink and
