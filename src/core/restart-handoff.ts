@@ -67,7 +67,7 @@ export function armRestartHandoff(
 			return await new Promise<number>((resolve, reject) => {
 				const [script, ...args] = process.argv.slice(1);
 				const argv = script === undefined ? [] : [relaunchScript(script), ...args];
-				const started = Date.now();
+				const started = performance.now();
 				const child = spawn(process.execPath, [...process.execArgv, ...argv], {
 					cwd: process.cwd(),
 					env: relaunchPancodeProcessEnv(),
@@ -99,7 +99,7 @@ export function armRestartHandoff(
 					cleanup();
 					const status = code ?? (signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : signal === "SIGHUP" ? 129 : 1);
 					const advice = existsSync(restartIntentPath(stateDir))
-						? restartFallbackAdvice(stateDir, status, Date.now() - started)
+						? restartFallbackAdvice(stateDir, status, Math.max(0, Math.round(performance.now() - started)))
 						: null;
 					if (advice) process.stderr.write(advice);
 					resolve(status);

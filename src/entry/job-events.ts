@@ -316,8 +316,8 @@ export function createJobEventHub(deps: JobEventHubDeps): JobEventHub {
 		// A null cursor means the type does not replay; it is never persisted, and a resubscribe starts from now.
 		sub.cursor = cursor;
 		if (cursor === null || sub.buffer.length > 0 || !live(sub)) return;
-		if (Date.now() - sub.cursorWrittenAt < CURSOR_WRITE_MS) return;
-		sub.cursorWrittenAt = Date.now();
+		if (performance.now() - sub.cursorWrittenAt < CURSOR_WRITE_MS) return;
+		sub.cursorWrittenAt = performance.now();
 		try {
 			deps.recordCursor(sub.id, cursor);
 		} catch (error) {
@@ -557,7 +557,7 @@ export function createJobEventHub(deps: JobEventHubDeps): JobEventHub {
 				generation: job.generation,
 				abort: new AbortController(),
 				cursor: typeof job.eventCursor === "string" ? job.eventCursor : null,
-				cursorWrittenAt: 0,
+				cursorWrittenAt: Number.NEGATIVE_INFINITY,
 				seen,
 				seenSet: new Set(seen),
 				buffer: [],
@@ -597,7 +597,7 @@ export function createJobEventHub(deps: JobEventHubDeps): JobEventHub {
 			sub.rejected = 0;
 			sub.recovered = false;
 			if (sub.failure?.errorClass === "infrastructure") sub.failure = null;
-			sub.cursorWrittenAt = Date.now();
+			sub.cursorWrittenAt = performance.now();
 			return drained;
 		},
 		close() {

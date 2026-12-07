@@ -330,7 +330,7 @@ export class ExtensionRuntimeProcessV2 {
 	private createdProject: string[] = [];
 	private worktrees: string | undefined;
 	private createdWorktrees: string[] = [];
-	private messageWindow = Date.now();
+	private messageWindow = performance.now();
 	private messages = 0;
 	private unhandled = new Set<string>();
 
@@ -791,8 +791,8 @@ export class ExtensionRuntimeProcessV2 {
 	private receive(value: unknown): void {
 		if (this.state === "disposed" || this.state === "failed") return;
 		try {
-			if (Date.now() - this.messageWindow > 1000) {
-				this.messageWindow = Date.now();
+			if (performance.now() - this.messageWindow > 1000) {
+				this.messageWindow = performance.now();
 				this.messages = 0;
 			}
 			if (++this.messages > RUNTIME_V2_LIMITS.messagesPerSecond) throw new Error("runtime IPC rate exceeded");

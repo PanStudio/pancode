@@ -735,8 +735,8 @@ function exitFacts(code: number, seen: SeenFrames, state: RunFailureState, reque
  */
 export async function withRunResultV2(request: RunResultV2Request, run: () => Promise<number>): Promise<number> {
 	const state: RunFailureState = { pending: true };
-	const started = Date.now();
-	const startedAt = new Date(started).toISOString();
+	const started = performance.now();
+	const startedAt = new Date().toISOString();
 	const seen: SeenFrames = { answerEntries: [], live: [], undelivered: [] };
 	v2Started = performance.now();
 	v2StreamJson = request.format === "stream-json";
@@ -783,7 +783,7 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			pancodeVersion: readPancodeVersion(),
 			startedAt,
 			endedAt: new Date().toISOString(),
-			durationMs: Date.now() - started,
+			durationMs: Math.max(0, Math.round(performance.now() - started)),
 			exitCode: resolution.exitCode,
 			outcome: previewed ? "previewed" : resolution.outcome,
 			...(resolution.causes[0] !== undefined ? { outcomeDetail: resolution.causes[0].code } : {}),

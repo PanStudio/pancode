@@ -188,7 +188,7 @@ export function formatDraftOverlayBody(state: DraftOverlayState, width: number, 
 }
 
 class DraftOverlayBody implements Component {
-	private readonly startedAt = Date.now();
+	private readonly startedAt = performance.now();
 	private stateEpoch = 0;
 	private renderMemo: { key: string; lines: string[] } | null = null;
 
@@ -203,7 +203,9 @@ class DraftOverlayBody implements Component {
 
 	render(width: number): string[] {
 		const streaming = !allSettled(this.state);
-		const elapsedMs = streaming ? Date.now() - this.startedAt : (this.state.elapsedMs ?? 0);
+		const elapsedMs = streaming
+			? Math.max(0, Math.round(performance.now() - this.startedAt))
+			: (this.state.elapsedMs ?? 0);
 		this.state.elapsedMs = elapsedMs;
 		const key = `${width}|${skinEpoch()}|${this.stateEpoch}|${streaming ? Math.floor(elapsedMs / 1000) : 0}`;
 		if (this.renderMemo?.key === key) return this.renderMemo.lines;

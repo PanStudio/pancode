@@ -150,10 +150,10 @@ function createContextStateReader(memoryCount: () => number): {
 	let cached: { cwd: string; at: number; state: ContextState } | null = null;
 	return {
 		read(cwd = process.cwd()): ContextState {
-			if (cached && cached.cwd === cwd && Date.now() - cached.at < CONTEXT_STATE_CACHE_TTL_MS) return cached.state;
+			if (cached && cached.cwd === cwd && performance.now() - cached.at < CONTEXT_STATE_CACHE_TTL_MS) return cached.state;
 			const state: ContextState = { pancodeMd: resolvePancodeMdState(cwd), memoryCount: readMemoryCount(memoryCount) };
 			// Stamp after the work: a computation slower than the TTL must still cache.
-			cached = { cwd, at: Date.now(), state };
+			cached = { cwd, at: performance.now(), state };
 			return state;
 		},
 		invalidate(cwd) {

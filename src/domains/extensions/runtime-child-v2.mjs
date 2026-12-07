@@ -201,12 +201,12 @@ function claims(parentRequestId) {
 const progressFlushes = new Map();
 /** One line at a time, at most four a second: the latest line wins, so a busy loop never floods the IPC. */
 function progress(requestId) {
-	let last = 0;
+	let last = Number.NEGATIVE_INFINITY;
 	let pending;
 	let timer;
 	const flush = () => {
 		timer = undefined;
-		last = Date.now();
+		last = performance.now();
 		if (requests.has(requestId)) send({ kind: "progress", id: requestId, text: pending });
 	};
 	progressFlushes.set(requestId, () => {
@@ -217,7 +217,7 @@ function progress(requestId) {
 	return (text) => {
 		pending = String(text).replace(/\s+/gu, " ").slice(0, 200);
 		if (timer !== undefined) return;
-		const wait = 250 - (Date.now() - last);
+		const wait = 250 - (performance.now() - last);
 		if (wait <= 0) flush();
 		else timer = setTimeout(flush, wait);
 	};

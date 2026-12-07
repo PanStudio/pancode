@@ -187,7 +187,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 	let running: AbortController | null = null;
 	let disposed = false;
 	let pendingSince = 0;
-	let lastFinished = 0;
+	let lastFinished = Number.NEGATIVE_INFINITY;
 	let lastPrefix: string | null = null;
 	let lastSkip: string | null = null;
 	// Connections already told that pre-warm needs their `cache.deployment` binding: once per connection per session.
@@ -249,14 +249,14 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		const connection = connectionId ? deps.providers.getConnection(connectionId) : null;
 		if (!connection) return { ran: false, reason: "unresolved" };
 		const connectionSettings = JSON.stringify(connection);
-		const started = Date.now();
+		const started = performance.now();
 		if (connection.cache?.deployment?.backend === "lmstudio" && connection.cache.warm?.startup !== true)
 			return { ran: false, reason: "disabled", detail: "local-warming-not-enabled" };
 		if (connection.cache?.retention === "none") return { ran: false, reason: "disabled" };
 		if (connection.pricing && connection.pricing !== "free" && Object.values(connection.pricing).some((rate) => rate > 0))
 			return { ran: false, reason: "deployment", detail: "paid-warming-disabled" };
 		const cooldown = Math.max(1000, connection.cache?.warm?.cooldownMs ?? 60000);
-		if (Date.now() - lastFinished < cooldown) return { ran: false, reason: "cooldown" };
+		if (performance.now() - lastFinished < cooldown) return { ran: false, reason: "cooldown" };
 		const observe = deps.observeDeployment ?? observeCacheDeployment;
 		const descriptor = deps.providers.getRuntime(connection.runtime);
 		if (!descriptor) return { ran: false, reason: "unresolved" };
@@ -380,7 +380,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		if (finalRefusal) return { ran: false, reason: finalRefusal };
 		if (detached.has(controller) || controller.signal.aborted || !stillSelected())
 			return { ran: false, reason: "superseded" };
-		if (Date.now() - started > 30000) return { ran: false, reason: "expired" };
+		if (performance.now() - started > 30000) return { ran: false, reason: "expired" };
 		// The round below sends the live history; a restricted history that this
 		// connection may not receive skips the pre-warm rather than sending it.
 		const flowRefusal = deps.admitRuntimeFlow?.(runtime) ?? null;
@@ -399,7 +399,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				thinking: runtime.agent.state.thinkingLevel,
 			}),
 		);
-		if (prefix === lastPrefix && Date.now() - lastFinished < Math.max(cooldown, 60000))
+		if (prefix === lastPrefix && performance.now() - lastFinished < Math.max(cooldown, 60000))
 			return { ran: false, reason: "cooldown" };
 
 		// The claim is taken before the request goes out and released in the
@@ -432,7 +432,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 			});
 		} finally {
 			clearTimeout(deadline);
-			lastFinished = Date.now();
+			lastFinished = performance.now();
 			releaseEndpointSlot?.();
 			releaseBackend?.();
 		}
@@ -510,7 +510,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		active = controller;
 		running = controller;
 		inFlight = (
-			Date.now() - pendingSince > 30000
+			performance.now() - pendingSince > 30000
 				? Promise.resolve<PrewarmOutcome>({ ran: false, reason: "expired" })
 				: runOnce(trigger, controller)
 		)
@@ -557,7 +557,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 			// warming history this session has.
 			releaseActiveRound();
 			pendingTrigger = trigger;
-			pendingSince = Date.now();
+			pendingSince = performance.now();
 			if (timer !== null || running !== null) return;
 			// Give startup a quiet second before speculative work. Headless surfaces
 			// never schedule model work; other triggers coalesce on the next tick.
