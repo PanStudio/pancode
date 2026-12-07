@@ -1,13 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
+import { collectDoctorFindings } from "../../src/cli/doctor.js";
 import { installationFindings } from "../../src/cli/doctor-installation.js";
 import { runPancodeRun } from "../../src/cli/run.js";
 import { readSettings } from "../../src/core/config.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
+import { probeTerminalBackground, probeTerminalHost } from "../../src/core/terminal-background.js";
+import {
+	hostInterfaceValues,
+	outerTerminalHandover,
+	reportRefreshRate,
+	reportTerminalVersion,
+	terminalHost,
+	terminalRefreshMilliHertz,
+} from "../../src/core/terminal-host.js";
 import { resetXdgCache, resolvePancodeDirs } from "../../src/core/xdg.js";
 import { runDoctorModelChecks } from "../../src/domains/install/doctor/connections.js";
 import { runDoctorHarnessChecks } from "../../src/domains/install/doctor/harness.js";
@@ -348,4 +359,138 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	ok(siblingRow);
 	match(siblingRow.detail, /owner: native Windows \(other launcher\)/u);
 	ok(!/panterm|herdr|\brio\b/iu.test(siblingRow.detail), siblingRow.detail);
+});
+
+test("terminal host probe discovers PanTerm via XTVERSION with forced theme, probes refresh rate, hands over across panes, and doctor renders user-clean terminal row", async (t) => {
+	const home = await isolatePancodeEnv("pancode-terminal-host-slice2-");
+	const savedEnv = {
+		HERDR_ENV: process.env.HERDR_ENV,
+		TERM_PROGRAM: process.env.TERM_PROGRAM,
+		PANCODE_OUTER_TERMINAL: process.env.PANCODE_OUTER_TERMINAL,
+		PANCODE_OUTER_REFRESH_MHZ: process.env.PANCODE_OUTER_REFRESH_MHZ,
+	};
+	t.after(() => {
+		reportTerminalVersion("");
+		reportRefreshRate(0);
+		for (const [key, value] of Object.entries(savedEnv)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		home.restore();
+	});
+
+	reportTerminalVersion("");
+	reportRefreshRate(0);
+
+	const makeTty = (onWrite: (text: string, stdin: PassThrough) => void) => {
+		const stdin = new PassThrough() as PassThrough & {
+			isTTY: boolean;
+			isRaw: boolean;
+			setRawMode: (flag: boolean) => void;
+		};
+		stdin.isTTY = true;
+		stdin.isRaw = false;
+		const writes: string[] = [];
+		stdin.setRawMode = (flag: boolean) => {
+			stdin.isRaw = flag;
+		};
+		const stdout = {
+			isTTY: true,
+			write(chunk: string | Buffer) {
+				const text = typeof chunk === "string" ? chunk : chunk.toString("latin1");
+				writes.push(text);
+				queueMicrotask(() => onWrite(text, stdin));
+				return true;
+			},
+		} as unknown as NodeJS.WriteStream;
+		return { stdin: stdin as unknown as NodeJS.ReadStream, rawStdin: stdin, stdout, writes };
+	};
+
+	// 1. Even with PANCODE_THEME forced, probeTerminalBackground skips OSC 11, probes XTVERSION+DA1,
+	//    recognizes PanTerm across wsl.exe/SSH without TERM_PROGRAM, probes CSI ? 7701 -> 120000 mHz,
+	//    restores raw mode + disables 7701, and preserves typed bytes on stdin.
+	const tty1 = makeTty((text, stdin) => {
+		if (text === "\u001b[>0q\u001b[c") {
+			stdin.write("\u001bP>|PanTerm 0.5.32-1\u001b\\typed\u001b[?62;4c");
+		} else if (text === "\u001b[?7701h") {
+			stdin.write("\u001b[?7701;120000n");
+		}
+	});
+	await probeTerminalBackground({
+		stdin: tty1.stdin,
+		stdout: tty1.stdout,
+		env: { PANCODE_THEME: "dark" },
+		timeoutMs: 100,
+	});
+	deepStrictEqual(tty1.writes, ["\u001b[>0q\u001b[c", "\u001b[?7701h", "\u001b[?7701l"]);
+	strictEqual(tty1.rawStdin.isRaw, false);
+	strictEqual((tty1.rawStdin.read() as Buffer | null)?.toString("latin1"), "typed");
+	strictEqual(terminalHost({}).panterm, "XTVERSION PanTerm 0.5.32-1");
+	strictEqual(terminalRefreshMilliHertz({}), 120_000);
+
+	// 2. outerTerminalHandover passes both PANCODE_OUTER_TERMINAL and PANCODE_OUTER_REFRESH_MHZ into managed panes.
+	const handover = outerTerminalHandover({});
+	deepStrictEqual(handover, { PANCODE_OUTER_TERMINAL: "PanTerm", PANCODE_OUTER_REFRESH_MHZ: "120000" });
+	const paneEnv = { HERDR_ENV: "1", TERM_PROGRAM: "herdr", ...handover };
+	strictEqual(terminalHost(paneEnv).herdr, "HERDR_ENV");
+	strictEqual(terminalHost(paneEnv).panterm, "PANCODE_OUTER_TERMINAL=PanTerm");
+	strictEqual(terminalRefreshMilliHertz(paneEnv), 120_000);
+	deepStrictEqual(
+		hostInterfaceValues(() => false, paneEnv),
+		{ "interface.mode": "fullscreen", "interface.frameRate": 120 },
+	);
+	deepStrictEqual(
+		hostInterfaceValues((path) => path === "interface.frameRate", paneEnv),
+		{ "interface.mode": "fullscreen" },
+	);
+	strictEqual(terminalRefreshMilliHertz({ ...paneEnv, PANCODE_OUTER_REFRESH_MHZ: "0" }), null);
+	strictEqual(terminalRefreshMilliHertz({ ...paneEnv, PANCODE_OUTER_REFRESH_MHZ: "invalid" }), null);
+
+	// 3. probeTerminalHost is a no-op inside managed panes, and probes refresh directly when TERM_PROGRAM=PanTerm.
+	const ttyPane = makeTty(() => {});
+	await probeTerminalHost({ stdin: ttyPane.stdin, stdout: ttyPane.stdout, env: paneEnv, timeoutMs: 100 });
+	deepStrictEqual(ttyPane.writes, []);
+
+	reportTerminalVersion("");
+	reportRefreshRate(0);
+	const ttyDirect = makeTty((text, stdin) => {
+		if (text === "\u001b[?7701h") stdin.write("\u001b[?7701;144000n");
+	});
+	await probeTerminalHost({
+		stdin: ttyDirect.stdin,
+		stdout: ttyDirect.stdout,
+		env: { TERM_PROGRAM: "PanTerm" },
+		timeoutMs: 100,
+	});
+	deepStrictEqual(ttyDirect.writes, ["\u001b[?7701h", "\u001b[?7701l"]);
+	strictEqual(terminalRefreshMilliHertz({ TERM_PROGRAM: "PanTerm" }), 144_000);
+
+	// 4. Doctor terminal row reports monitor Hz and interface defaults cleanly without PanTerm/herdr/rio wording.
+	process.env.HERDR_ENV = "1";
+	process.env.TERM_PROGRAM = "herdr";
+	process.env.PANCODE_OUTER_TERMINAL = "PanTerm";
+	process.env.PANCODE_OUTER_REFRESH_MHZ = "120000";
+	const paneFindings = await collectDoctorFindings({ workspaceRoot: home.dir });
+	const paneRow = paneFindings.find((row) => row.name === "terminal");
+	ok(paneRow, "doctor reports terminal row inside managed panes");
+	strictEqual(paneRow.level, "info");
+	match(paneRow.detail, /embedded terminal \(managed panes\)/u);
+	match(paneRow.detail, /monitor 120 Hz/u);
+	match(paneRow.detail, /interface\.mode=fullscreen \(terminal\)/u);
+	match(paneRow.detail, /interface\.frameRate=120 fps \(terminal\)/u);
+	ok(!/panterm|herdr|\brio\b/iu.test(paneRow.detail), paneRow.detail);
+
+	delete process.env.HERDR_ENV;
+	delete process.env.PANCODE_OUTER_TERMINAL;
+	delete process.env.PANCODE_OUTER_REFRESH_MHZ;
+	process.env.TERM_PROGRAM = "PanTerm";
+	reportRefreshRate(120_000);
+	const directFindings = await collectDoctorFindings({ workspaceRoot: home.dir });
+	const directRow = directFindings.find((row) => row.name === "terminal");
+	ok(directRow, "doctor reports terminal row directly in embedded terminal");
+	match(directRow.detail, /^embedded terminal /u);
+	match(directRow.detail, /monitor 120 Hz/u);
+	match(directRow.detail, /interface\.mode=fullscreen \(terminal\)/u);
+	match(directRow.detail, /interface\.frameRate=120 fps \(terminal\)/u);
+	ok(!/panterm|herdr|\brio\b/iu.test(directRow.detail), directRow.detail);
 });
