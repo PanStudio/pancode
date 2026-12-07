@@ -459,8 +459,16 @@ export interface PanesOperations {
 		cwd?: string;
 		share?: number;
 	}): Promise<PanesOpenResult>;
-	/** Open a fixed coding CLI in an owned pane. This is an interactive handoff, not a managed run. */
-	handoff(request: { peer: PanePeerId; brief?: string; cwd?: string }): Promise<PanesOpenResult>;
+	/** Open a fixed coding CLI in an owned pane or tab. This is an interactive handoff, not a managed run. */
+	handoff(request: {
+		peer: PanePeerId;
+		brief?: string;
+		cwd?: string;
+		name?: string;
+		where?: MuxPanePlacement;
+		tab?: string;
+		share?: number;
+	}): Promise<PanesOpenResult>;
 	/** Each peer and whether its executable is on this machine, so `/peer` alone can say which ones would open. */
 	peers?(): ReadonlyArray<{ peer: PanePeerId; binary: string; found: boolean }>;
 	focus(target: string): Promise<PanesFocusResult>;

@@ -2,15 +2,23 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, isAbsolute, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { PancodeSettings } from "../../core/config.js";
-import { PANE_PEER_IDS } from "../../core/pane-peers.js";
+import { PANE_PEER_IDS, type PanePeerId } from "../../core/pane-peers.js";
 import { relaunchScript } from "../../core/relaunch-script.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { pancodePaneEnv } from "../../domains/panes/child-env.js";
-import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef } from "../../domains/panes/index.js";
+import { clampPaneShare } from "../../domains/panes/dock-controller.js";
+import {
+	type MuxContract,
+	type MuxOpenedPaneRef,
+	type MuxOpenUtilityPaneRequest,
+	type MuxPaneRecord,
+	PANE_PLACEMENTS,
+} from "../../domains/panes/index.js";
 import {
 	PANE_HANDOFF_LABEL_SUFFIX,
 	PANE_INTERRUPT_KEYS,
@@ -23,7 +31,14 @@ import {
 	panePeerBinary,
 } from "../../domains/panes/operations.js";
 import { deliverPeerPrompt, PEER_INBOX_TOKEN } from "../../domains/panes/peer-inbox.js";
-import { clampInt, lookupExitedCommandGone, paneDisplayName } from "./layout.js";
+import {
+	checkOpenNames,
+	clampInt,
+	findNameCollision,
+	lookupExitedCommandGone,
+	paneDisplayName,
+	validatePaneName,
+} from "./layout.js";
 
 export const DEFAULT_READ_LINES = 120;
 export const MAX_READ_LINES = 400;
@@ -53,6 +68,47 @@ function handoffPanes(owned: ReadonlyArray<MuxPaneRecord>): ReadonlyArray<MuxPan
 	return owned.filter((record) => record.label.endsWith(PANE_HANDOFF_LABEL_SUFFIX));
 }
 
+/** Expand a leading `~` or `~/` to the user's home directory before resolving `cwd`. */
+function expandHomeDir(selected: string): string {
+	const trimmed = selected.trim();
+	if (trimmed === "~") return homedir();
+	if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) return resolve(homedir(), trimmed.slice(2));
+	return trimmed;
+}
+
+/** Pick a unique, non-reserved tab label from `cwd` when `where="tab"` omits `tab`. */
+async function pickDefaultTabName(mux: MuxContract, cwd: string, peer: PanePeerId): Promise<string> {
+	const folder = basename(cwd).trim().slice(0, 48);
+	const direct = validatePaneName(folder);
+	if (direct.ok && (await findNameCollision(mux, direct.name)) === null) return direct.name;
+	const hasControl = [...folder].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f);
+	const stem = folder.length > 0 && !hasControl ? folder.slice(0, 40) : `${peer}-tab`;
+	for (let index = 2; index < 100; index += 1) {
+		const candidate = `${stem}-${index}`;
+		if (validatePaneName(candidate).ok && (await findNameCollision(mux, candidate)) === null) return candidate;
+	}
+	return `${peer}-${Date.now()}`;
+}
+
+/** Pick a unique pane name for a handoff when `name` is omitted, preserving the default label for the first peer. */
+async function pickDefaultHandoffName(
+	mux: MuxContract,
+	label: string,
+	peer: PanePeerId,
+	tabName: string | undefined,
+): Promise<string> {
+	if ((await checkOpenNames(mux, label, tabName)) === null) return label;
+	if (tabName !== undefined) {
+		const scoped = `${peer} (${tabName})`;
+		if (validatePaneName(scoped).ok && (await checkOpenNames(mux, scoped, tabName)) === null) return scoped;
+	}
+	for (let index = 2; index < 100; index += 1) {
+		const candidate = `${label} ${index}`;
+		if (validatePaneName(candidate).ok && (await checkOpenNames(mux, candidate, tabName)) === null) return candidate;
+	}
+	return `${peer}-${Date.now()}`;
+}
+
 export interface PanesPeerOperationsContext {
 	mux: MuxContract;
 	getSettings: () => Readonly<PancodeSettings>;
@@ -61,11 +117,12 @@ export interface PanesPeerOperationsContext {
 	probe: (name: string) => string | null;
 	unavailableReason: () => string;
 	matchOwnedPane: (owned: ReadonlyArray<MuxPaneRecord>, target: string) => MuxPaneRecord | null;
+	serializeNamespace?: <T>(task: () => Promise<T>) => Promise<T>;
 	beginPendingOpen: (label: string) => string;
 	endPendingOpen: (id: string) => void;
 	openUtility: (
 		request: Omit<MuxOpenUtilityPaneRequest, "onRefused">,
-	) => Promise<MuxPaneRef | { refused: string } | null>;
+	) => Promise<MuxOpenedPaneRef | { refused: string } | null>;
 	getExitedCommandSummary?: (name: string) => PanesCommandExitSummary | undefined;
 }
 
@@ -83,86 +140,144 @@ export function createPanesPeerOperations(
 			});
 		},
 
-		async handoff(request): Promise<PanesOpenResult> {
-			const refusal = ctx.agentRefusal?.() ?? null;
-			if (refusal !== null) return { status: "refused", reason: refusal };
-			if (!PANE_PEER_IDS.includes(request.peer))
-				return { status: "refused", reason: `unknown coding peer: ${request.peer}` };
-			if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
-			const brief = request.brief?.trim() ?? "";
-			if (Buffer.byteLength(brief, "utf8") > 8_192) {
-				return { status: "refused", reason: "peer handoff brief exceeds 8192 UTF-8 bytes" };
-			}
-			let cwd: string;
-			try {
-				const selected = request.cwd ?? ctx.getCwd();
-				cwd = realpathSync(isAbsolute(selected) ? selected : resolve(ctx.getCwd(), selected));
-				if (!statSync(cwd).isDirectory()) throw new Error("not a directory");
-			} catch {
-				return {
-					status: "refused",
-					reason: `peer handoff workspace is not an existing directory: ${request.cwd ?? ctx.getCwd()}`,
-				};
-			}
-			const binary = panePeerBinary(request.peer);
-			// A PanCode peer is this install, which a pancode on PATH may not be (FX-14.9).
-			const binaryPath = request.peer === "pancode" ? process.execPath : ctx.probe(binary);
-			if (binaryPath === null) {
-				return {
-					status: "missing-binary",
-					preset: request.peer,
-					binary,
-					installHint: `install ${binary}`,
-					detail: `${binary} was not found`,
-				};
-			}
-			const script = process.argv[1];
-			const argv =
-				request.peer === "pancode" && script !== undefined ? [binaryPath, relaunchScript(script)] : [binaryPath];
-			if (brief) {
-				// A second PanCode takes no prompt on its command line; its task is typed in.
-				if (request.peer === "pancode") {
+		handoff(request): Promise<PanesOpenResult> {
+			const run = async (): Promise<PanesOpenResult> => {
+				const refusal = ctx.agentRefusal?.() ?? null;
+				if (refusal !== null) return { status: "refused", reason: refusal };
+				if (!PANE_PEER_IDS.includes(request.peer))
+					return { status: "refused", reason: `unknown coding peer: ${request.peer}` };
+				if (request.where !== undefined && !(PANE_PLACEMENTS as ReadonlyArray<string>).includes(request.where)) {
+					return { status: "refused", reason: `where must be one of ${PANE_PLACEMENTS.join(", ")}` };
+				}
+				if (
+					request.share !== undefined &&
+					(!Number.isFinite(request.share) || request.share <= 0.05 || request.share >= 0.95)
+				) {
+					return { status: "refused", reason: "share must be a number between 0.05 and 0.95" };
+				}
+				if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
+				const brief = request.brief?.trim() ?? "";
+				if (Buffer.byteLength(brief, "utf8") > 8_192) {
+					return { status: "refused", reason: "peer handoff brief exceeds 8192 UTF-8 bytes" };
+				}
+				let cwd: string;
+				try {
+					const selected = expandHomeDir(request.cwd ?? ctx.getCwd());
+					cwd = realpathSync(isAbsolute(selected) ? selected : resolve(ctx.getCwd(), selected));
+					if (!statSync(cwd).isDirectory()) throw new Error("not a directory");
+				} catch {
 					return {
 						status: "refused",
-						reason:
-							"a second PanCode takes no brief on its command line: open it without one, then type its task into the new pane",
+						reason: `peer handoff workspace is not an existing directory: ${request.cwd ?? ctx.getCwd()}`,
 					};
 				}
-				// The brief is free text: it rides as `textArg`, out of band of the pane's shell.
-				if (request.peer === "antigravity") argv.push("--prompt-interactive");
-				else if (request.peer === "opencode") argv.push("--prompt");
-				else if (request.peer === "pi") argv.push("--");
-			}
-			const label = `${request.peer}${PANE_HANDOFF_LABEL_SUFFIX}`;
-			const pendingId = ctx.beginPendingOpen(label);
-			try {
-				const ref = await ctx.openUtility({
-					argv,
-					...(brief ? { textArg: brief } : {}),
-					cwd,
-					label,
-					title: label,
-					// A second PanCode must run against this PanCode's directories and keys, not the pane host's,
-					// and keep desktop notifications muted so managed peer panes do not spam the session (D2).
-					...(request.peer === "pancode"
-						? { env: pancodePaneEnv(process.env, ctx.getSettings().connections, { managedPane: true }) }
-						: {}),
-				});
-				if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${label}` };
-				if ("refused" in ref) return { status: "refused", reason: ref.refused };
-				return { status: "opened", label, paneId: ref.paneId, cwd };
-			} finally {
-				ctx.endPendingOpen(pendingId);
-			}
+				let resolvedTab: string | undefined;
+				if (request.tab !== undefined) {
+					const checked = validatePaneName(request.tab);
+					if (!checked.ok) return { status: "refused", reason: `invalid tab: ${checked.reason}` };
+					resolvedTab = checked.name;
+				}
+				if (request.where === "background" && resolvedTab !== undefined) {
+					return { status: "refused", reason: "tab cannot be combined with where=background" };
+				}
+				if (request.where === "tab" && resolvedTab === undefined) {
+					resolvedTab = await pickDefaultTabName(ctx.mux, cwd, request.peer);
+				}
+				let validatedName: string | undefined;
+				if (request.name !== undefined) {
+					const checked = validatePaneName(request.name);
+					if (!checked.ok) return { status: "refused", reason: checked.reason };
+					validatedName = checked.name;
+				}
+				const binary = panePeerBinary(request.peer);
+				// A PanCode peer is this install, which a pancode on PATH may not be (FX-14.9).
+				const binaryPath = request.peer === "pancode" ? process.execPath : ctx.probe(binary);
+				if (binaryPath === null) {
+					return {
+						status: "missing-binary",
+						preset: request.peer,
+						binary,
+						installHint: `install ${binary}`,
+						detail: `${binary} was not found`,
+					};
+				}
+				const script = process.argv[1];
+				const argv =
+					request.peer === "pancode" && script !== undefined ? [binaryPath, relaunchScript(script)] : [binaryPath];
+				if (brief) {
+					// A second PanCode takes no prompt on its command line; its task is typed in.
+					if (request.peer === "pancode") {
+						return {
+							status: "refused",
+							reason:
+								"a second PanCode takes no brief on its command line: open it without one, then type its task into the new pane",
+						};
+					}
+					// The brief is free text: it rides as `textArg`, out of band of the pane's shell.
+					if (request.peer === "antigravity") argv.push("--prompt-interactive");
+					else if (request.peer === "opencode") argv.push("--prompt");
+					else if (request.peer === "pi") argv.push("--");
+				}
+				const label = `${request.peer}${PANE_HANDOFF_LABEL_SUFFIX}`;
+				let effectiveName: string;
+				if (validatedName !== undefined) {
+					const collision = await checkOpenNames(ctx.mux, validatedName, resolvedTab);
+					if (collision !== null) return { status: "refused", reason: collision };
+					effectiveName = validatedName;
+				} else {
+					if (resolvedTab !== undefined) {
+						const tabCollision = await findNameCollision(ctx.mux, resolvedTab, { allowExistingTab: true });
+						if (tabCollision !== null) return { status: "refused", reason: `invalid tab '${resolvedTab}': ${tabCollision}` };
+					}
+					effectiveName = await pickDefaultHandoffName(ctx.mux, label, request.peer, resolvedTab);
+				}
+				const appliedShare = request.share !== undefined ? clampPaneShare(request.share) : undefined;
+				const pendingId = ctx.beginPendingOpen(effectiveName);
+				try {
+					const ref = await ctx.openUtility({
+						argv,
+						...(brief ? { textArg: brief } : {}),
+						cwd,
+						label,
+						name: effectiveName,
+						title: effectiveName,
+						kind: "peer",
+						...(request.where !== undefined ? { where: request.where } : {}),
+						...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
+						...(appliedShare !== undefined ? { share: appliedShare } : {}),
+						// A second PanCode must run against this PanCode's directories and keys, not the pane host's,
+						// and keep desktop notifications muted so managed peer panes do not spam the session (D2).
+						...(request.peer === "pancode"
+							? { env: pancodePaneEnv(process.env, ctx.getSettings().connections, { managedPane: true }) }
+							: {}),
+					});
+					if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${effectiveName}` };
+					if ("refused" in ref) return { status: "refused", reason: ref.refused };
+					const { tabId: _tabId, workspaceId: _workspaceId, ...placement } = ref;
+					return {
+						status: "opened",
+						label,
+						name: effectiveName,
+						...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
+						...(request.where !== undefined ? { where: request.where } : {}),
+						...placement,
+						cwd,
+					};
+				} finally {
+					ctx.endPendingOpen(pendingId);
+				}
+			};
+			return ctx.serializeNamespace ? ctx.serializeNamespace(run) : run();
 		},
 
 		async read(target: string, lines?: number): Promise<PanesReadResult> {
 			if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 			const match = ctx.matchOwnedPane(handoffPanes(ctx.mux.list()), target);
 			if (!match) return { status: "not-found", target };
+			const display = paneDisplayName(match);
 			const read = await ctx.mux.readPane(match.ref.paneId, clampInt(lines, DEFAULT_READ_LINES, 1, MAX_READ_LINES));
-			if (read === null) return { status: "unavailable", reason: `the pane host could not read ${match.label}` };
-			return { status: "read", paneId: match.ref.paneId, label: match.label, text: read.text, truncated: read.truncated };
+			if (read === null) return { status: "unavailable", reason: `the pane host could not read ${display}` };
+			return { status: "read", paneId: match.ref.paneId, label: display, text: read.text, truncated: read.truncated };
 		},
 
 		async send(request): Promise<PanesSendResult> {
@@ -189,18 +304,19 @@ export function createPanesPeerOperations(
 			const match = ctx.matchOwnedPane(handoffPanes(ctx.mux.list()), request.target);
 			if (!match) return { status: "not-found", target: request.target };
 			const paneId = match.ref.paneId;
+			const display = paneDisplayName(match);
 			// Both forms need a live recognized peer that is not blocked. For text
 			// the host checks again under its own lock; for an interrupt this
 			// reading is the check, and an interrupt cannot approve anything.
 			const peer = await ctx.mux.paneAgent(paneId);
-			if (peer === null) return { status: "unavailable", reason: `the pane host could not report on ${match.label}` };
-			if (peer.agent === null) return { status: "refused", reason: noAgentReason(match.label) };
-			if (peer.state === "blocked") return { status: "refused", reason: blockedReason(match.label) };
+			if (peer === null) return { status: "unavailable", reason: `the pane host could not report on ${display}` };
+			if (peer.agent === null) return { status: "refused", reason: noAgentReason(display) };
+			if (peer.state === "blocked") return { status: "refused", reason: blockedReason(display) };
 			if (interrupt !== undefined) {
 				if (!(await ctx.mux.interruptPane(paneId, interrupt))) {
-					return { status: "unavailable", reason: `the pane host refused the interrupt for ${match.label}` };
+					return { status: "unavailable", reason: `the pane host refused the interrupt for ${display}` };
 				}
-				return { status: "sent", paneId, label: match.label };
+				return { status: "sent", paneId, label: display };
 			}
 			// A PanCode peer is reached through its own inbox, never its terminal: the
 			// pane host admits prompts only for agent kinds it knows, and text typed
@@ -222,38 +338,38 @@ export function createPanesPeerOperations(
 				if (delivery.status === "unconfirmed") unconfirmedPeerRequests.set(key, delivery.requestId);
 				else unconfirmedPeerRequests.delete(key);
 				if (delivery.status === "accepted") {
-					return { status: "sent", paneId, label: match.label, ...(delivery.via === "queue" ? { queued: true } : {}) };
+					return { status: "sent", paneId, label: display, ...(delivery.via === "queue" ? { queued: true } : {}) };
 				}
 				if (delivery.status === "refused") {
 					return {
 						status: "refused",
 						reason:
 							delivery.reason === "blocked"
-								? blockedReason(match.label)
-								: `${match.label} did not take the prompt (${delivery.reason}): ${delivery.detail}`,
+								? blockedReason(display)
+								: `${display} did not take the prompt (${delivery.reason}): ${delivery.detail}`,
 					};
 				}
 				if (delivery.status === "unconfirmed") {
 					return {
 						status: "unconfirmed",
 						paneId,
-						label: match.label,
+						label: display,
 						reason: `${delivery.reason}. It may already be on its queue: read the pane before deciding, and a repeat of the same text is delivered at most once`,
 					};
 				}
-				return { status: "refused", reason: `nothing was delivered to ${match.label}: ${delivery.reason}` };
+				return { status: "refused", reason: `nothing was delivered to ${display}: ${delivery.reason}` };
 			}
 			const outcome = await ctx.mux.promptPane(paneId, text);
-			if (outcome.status === "sent") return { status: "sent", paneId, label: match.label };
+			if (outcome.status === "sent") return { status: "sent", paneId, label: display };
 			if (outcome.status === "failed") return { status: "unavailable", reason: outcome.reason };
 			return {
 				status: "refused",
 				reason:
 					outcome.why === "blocked"
-						? blockedReason(match.label)
+						? blockedReason(display)
 						: outcome.why === "unsupported"
-							? unsupportedReason(match.label)
-							: noAgentReason(match.label),
+							? unsupportedReason(display)
+							: noAgentReason(display),
 			};
 		},
 
@@ -278,6 +394,7 @@ export function createPanesPeerOperations(
 				return { status: "not-found", target };
 			}
 			const paneId = match.ref.paneId;
+			const display = paneDisplayName(match);
 			const signal = options.signal;
 			const budget = clampInt(options.timeoutMs, DEFAULT_WAIT_MS, 1_000, MAX_WAIT_MS);
 			const started = performance.now();
@@ -285,7 +402,7 @@ export function createPanesPeerOperations(
 			// so an idle reading inside the grace window is not a settled one.
 			let sawWorking = false;
 			let last = "unknown";
-			const cancelled = (): PanesWaitResult => ({ status: "cancelled", paneId, label: match.label });
+			const cancelled = (): PanesWaitResult => ({ status: "cancelled", paneId, label: display });
 			for (;;) {
 				const remaining = budget - (performance.now() - started);
 				if (remaining <= 0) break;
@@ -303,7 +420,7 @@ export function createPanesPeerOperations(
 					// Either the pane closed or the host did not answer. Only the
 					// registry can tell them apart, and only the first is an ending.
 					if (!ctx.mux.list().some((record) => record.ref.paneId === paneId)) {
-						return { status: "gone", target: match.label };
+						return { status: "gone", target: display };
 					}
 					last = "unknown";
 				} else if (peer.agent === null) {
@@ -311,12 +428,12 @@ export function createPanesPeerOperations(
 				} else {
 					last = peer.state;
 					if (peer.state === "working") sawWorking = true;
-					else if (peer.state === "blocked") return { status: "settled", paneId, label: match.label, state: "blocked" };
+					else if (peer.state === "blocked") return { status: "settled", paneId, label: display, state: "blocked" };
 					else if (
 						(peer.state === "idle" || peer.state === "done") &&
 						(sawWorking || performance.now() - started >= WAIT_GRACE_MS)
 					) {
-						return { status: "settled", paneId, label: match.label, state: peer.state };
+						return { status: "settled", paneId, label: display, state: peer.state };
 					}
 				}
 				const left = budget - (performance.now() - started);
@@ -328,7 +445,7 @@ export function createPanesPeerOperations(
 					return cancelled();
 				}
 			}
-			return { status: "timed-out", paneId, label: match.label, state: last };
+			return { status: "timed-out", paneId, label: display, state: last };
 		},
 	};
 }

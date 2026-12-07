@@ -158,7 +158,7 @@ export interface PanesLayoutOperationsContext {
 }
 
 /** Check whether `candidate` collides with any live pane, exited pane, owned tab, parked logical tab, or anchor tab. */
-async function findNameCollision(
+export async function findNameCollision(
 	mux: MuxContract,
 	candidate: string,
 	options: { excludePaneId?: string; excludeTabId?: string; allowExistingTab?: boolean } = {},

@@ -413,9 +413,10 @@ describe("bash-exec-settlement", () => {
 	// hung the TUI up. Each command leads a session of its own with none of them, and a timeout still stops its whole tree.
 	describe("tool commands never reach the TUI's terminal (M-12)", { skip: process.platform === "win32" }, () => {
 		it("runs bash and safe-exec children without a controlling terminal or the host's pane coordinates", async () => {
+			const hostSocket = "/run/user/0/pancode/pancode-000000000000.sock";
 			const host: Record<string, string> = {
 				HERDR_ENV: "1",
-				HERDR_SOCKET_PATH: "/run/user/0/pancode/pancode-000000000000.sock",
+				HERDR_SOCKET_PATH: hostSocket,
 				HERDR_PANE_ID: "w1:p1",
 				TMUX: "/tmp/tmux-0/default,1,0",
 				TMUX_PANE: "%0",
@@ -425,7 +426,9 @@ describe("bash-exec-settlement", () => {
 			Object.assign(process.env, host);
 			const probe = [
 				// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
-				'printf "env=%s|%s|%s|%s|%s|%s\\n" "${HERDR_ENV-}" "${HERDR_SOCKET_PATH-}" "${HERDR_PANE_ID-}" "${TMUX-}" "${TMUX_PANE-}" "${GPG_TTY-}"',
+				'printf "env=%s|%s|%s|%s|%s\\n" "${HERDR_ENV-}" "${HERDR_PANE_ID-}" "${TMUX-}" "${TMUX_PANE-}" "${GPG_TTY-}"',
+				// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
+				'printf "herdr=%s\\n" "${HERDR_SOCKET_PATH-}"',
 				// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
 				'printf "tmux=%s\\n" "${TMUX_TMPDIR-}"',
 				'printf "sid=%s pid=%s\\n" "$(ps -o sid= -p $$ | tr -d " ")" "$$"',
@@ -437,7 +440,9 @@ describe("bash-exec-settlement", () => {
 				const bash = await runBashCommand(probe, { timeoutMs: 30_000 });
 				const vector = await runCommandVector("/bin/sh", ["-c", probe], { baseEnv: { ...process.env }, timeoutMs: 30_000 });
 				for (const out of [bash.stdout, vector.stdout]) {
-					match(out, /^env=\|\|\|\|\|$/mu);
+					match(out, /^env=\|\|\|\|$/mu);
+					match(out, /^herdr=\S*pancode-tool-herdr-[^/\n]+\/herdr\.sock$/mu);
+					ok(!out.includes(hostSocket), `child inherited host socket: ${out}`);
 					match(out, /^tmux=\S*pancode-tool-tmux-/mu);
 					const ids = /^sid=(\d+) pid=(\d+)$/mu.exec(out);
 					ok(ids !== null && ids[1] === ids[2], `the command leads its own session: ${out}`);

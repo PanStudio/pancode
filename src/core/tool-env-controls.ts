@@ -61,6 +61,7 @@ const HOST_TERMINAL_ENV_KEYS = [
 ] as const;
 
 let privateTmuxDir: string | null | undefined;
+let privateHerdrSocket: { root: string; socketPath: string } | null = null;
 
 /** The socket directory a tool command's tmux uses, so a bare `tmux` starts its own server; null when none can be made. */
 function toolTmuxDir(): string | null {
@@ -76,12 +77,33 @@ function toolTmuxDir(): string | null {
 }
 
 /**
- * Drops the host terminal's coordinates from a tool command's environment, in place. Under tmux a bare `tmux` would still
- * find the server this PanCode runs in through its default socket, so the command gets a private socket directory instead.
+ * Private socket path for tool commands' `HERDR_SOCKET_PATH`. Clearing `HERDR_*`
+ * alone makes a bare `herdr` fall back to its default socket, which is the
+ * operator's own outer workspace (I-15).
+ */
+function toolHerdrSocket(): string {
+	const root = tmpdir();
+	if (privateHerdrSocket !== null && privateHerdrSocket.root === root) return privateHerdrSocket.socketPath;
+	const dir = path.join(root, `pancode-tool-herdr-${process.getuid?.() ?? "user"}`);
+	try {
+		makeDirectorySync(dir, 0o700);
+	} catch {
+		// Read-only temp root (e.g. a nested sandbox): pointing at the absent path still blocks the default socket.
+	}
+	const socketPath = path.join(dir, "herdr.sock");
+	privateHerdrSocket = { root, socketPath };
+	return socketPath;
+}
+
+/**
+ * Drops the host terminal's coordinates from a tool command's environment, in place. Bare `tmux` and `herdr` would still
+ * reach the operator's server through their default sockets once their coordinates are cleared, so each gets a private
+ * socket location under `tmpdir()` instead.
  */
 export function dropHostTerminalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	for (const key of Object.keys(env)) if (key.startsWith("HERDR_")) Reflect.deleteProperty(env, key);
 	for (const key of HOST_TERMINAL_ENV_KEYS) Reflect.deleteProperty(env, key);
+	env.HERDR_SOCKET_PATH = toolHerdrSocket();
 	if (process.env.TMUX !== undefined && process.env.TMUX !== "") {
 		const dir = toolTmuxDir();
 		if (dir !== null) env.TMUX_TMPDIR = dir;

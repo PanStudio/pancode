@@ -411,6 +411,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		probe,
 		unavailableReason: () => unavailableReason(deps.mux),
 		matchOwnedPane: matchFuzzyPeerPane,
+		serializeNamespace,
 		beginPendingOpen,
 		endPendingOpen: (id) => {
 			pendingOpens.delete(id);
