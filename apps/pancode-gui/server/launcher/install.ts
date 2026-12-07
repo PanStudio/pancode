@@ -141,6 +141,8 @@ export async function installLauncher(
 	paths: LaunchPaths,
 	platform: NodeJS.Platform = process.platform,
 	manifestDir?: string,
+	/** Writes files the entry names (PanCode's PanTerm configuration) once no other entry is in the way. */
+	publishTargets?: () => void,
 ) {
 	if (platform === "darwin") {
 		const dir = manifestDir ?? paths.background ?? defaultMacosManifestDir();
@@ -154,13 +156,15 @@ export async function installLauncher(
 		entry: await realpath(paths.entry),
 		...(paths.background ? { background: await realpath(paths.background) } : {}),
 		...(paths.panterm && paths.pantermConfig
-			? { panterm: await realpath(paths.panterm), pantermConfig: await realpath(paths.pantermConfig) }
+			? { panterm: await realpath(paths.panterm), pantermConfig: paths.pantermConfig }
 			: {}),
 	};
 	const entry = desktopEntry(launch);
 	const state = await launcherStatus(prefix, platform);
-	if (state.status === "installed" && (await contents(state.entry)) === entry) return state;
-	if (state.status !== "absent") throw new Error(await launcherClash(state, prefix));
+	const current = state.status === "installed" && (await contents(state.entry)) === entry;
+	if (!current && state.status !== "absent") throw new Error(await launcherClash(state, prefix));
+	publishTargets?.();
+	if (current) return state;
 	await makeDirectory(state.directory);
 	await launcherFiles(prefix, platform);
 	try {
@@ -209,17 +213,19 @@ export async function uninstallLauncher(
 }
 
 /**
- * The paths of an entry that opens PanTerm running the terminal app, after writing PanCode's PanTerm configuration;
- * `paths` unchanged, so the entry stays the GUI's, when PanTerm is not installed or this PanCode has no terminal command.
+ * An entry that opens PanTerm running the terminal app, and the step that writes PanCode's PanTerm configuration for it;
+ * null, so the entry stays the GUI's, when PanTerm is not installed or this PanCode has no terminal command.
  */
-async function withPanterm(paths: LaunchPaths): Promise<LaunchPaths> {
+async function pantermEntry(paths: LaunchPaths): Promise<{ paths: LaunchPaths; publish: () => void } | null> {
 	const panterm = findPanterm();
-	if (panterm === null) return paths;
+	if (panterm === null) return null;
 	const command = await terminalCommand(paths);
-	if (command === null) return paths;
+	if (command === null) return null;
 	const config = pantermConfigDir();
-	writePantermConfig(config, pantermShell({ kind: "posix", command }));
-	return { ...paths, panterm, pantermConfig: config };
+	return {
+		paths: { ...paths, panterm, pantermConfig: config },
+		publish: () => writePantermConfig(config, pantermShell({ kind: "posix", command })),
+	};
 }
 
 export async function launcher(args: string[], paths: LaunchPaths, platform: NodeJS.Platform = process.platform) {
@@ -234,9 +240,10 @@ export async function launcher(args: string[], paths: LaunchPaths, platform: Nod
 		(platform === "darwin"
 			? defaultMacosApplicationsDir()
 			: xdgBaseDir(process.env.XDG_DATA_HOME, join(homedir(), ".local/share")));
+	const panterm = command === "install" && platform === "linux" ? await pantermEntry(paths) : null;
 	const result =
 		command === "install"
-			? await installLauncher(prefix, platform === "linux" ? await withPanterm(paths) : paths, platform)
+			? await installLauncher(prefix, panterm?.paths ?? paths, platform, undefined, panterm?.publish)
 			: command === "uninstall"
 				? await uninstallLauncher(prefix, platform)
 				: await launcherStatus(prefix, platform);
