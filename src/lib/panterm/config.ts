@@ -9,7 +9,7 @@
  * as `themes/<name>.toml`). Window geometry and fonts are PanTerm's.
  */
 
-import { readdirSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import {
@@ -125,29 +125,74 @@ function isExecutableCandidate(filePath: string, platform: NodeJS.Platform): boo
 	return platform === "win32" ? info.size > 0 : (info.mode & 0o111) !== 0;
 }
 
+const PANTERM_VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-(\d+))?$/u;
+const DARWIN_BUNDLE_REL = join("bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm");
+
+function comparePantermVersionDesc(left: string, right: string): number {
+	const a = PANTERM_VERSION_RE.exec(left);
+	const b = PANTERM_VERSION_RE.exec(right);
+	if (a && b) {
+		const aParts = [Number(a[1]), Number(a[2]), Number(a[3]), a[4] ? Number(a[4]) : 0];
+		const bParts = [Number(b[1]), Number(b[2]), Number(b[3]), b[4] ? Number(b[4]) : 0];
+		for (let i = 0; i < 4; i++) {
+			const diff = (bParts[i] ?? 0) - (aParts[i] ?? 0);
+			if (diff !== 0) return diff;
+		}
+		return 0;
+	}
+	return right.localeCompare(left, undefined, { numeric: true });
+}
+
+function hasInstallReceipt(versionDir: string): boolean {
+	try {
+		const info = lstatSync(join(versionDir, "pancode-install.json"));
+		return info.isFile() && !info.isSymbolicLink();
+	} catch {
+		/* Missing or unreadable receipt means the directory is incomplete. */
+		return false;
+	}
+}
+
 function findInProgramsDir(rootDir: string | undefined, platform: NodeJS.Platform): string | null {
 	const root = rootDir?.trim();
-	if (!root || (!isAbsolute(root) && !/^[A-Za-z]:[\\/]/u.test(root))) return null;
-	const binary = platform === "win32" ? "panterm.exe" : "panterm";
-	const relCandidates = platform === "darwin" ? [join("PanTerm.app", "Contents", "MacOS", "panterm"), binary] : [binary];
+	if (!root || (!isAbsolute(root) && !(platform === "win32" && /^[A-Za-z]:[\\/]/u.test(root)))) return null;
 	const pantermDir = join(root, "panterm");
+	if (platform === "darwin") {
+		try {
+			const versions = readdirSync(pantermDir)
+				.filter((entry) => PANTERM_VERSION_RE.test(entry))
+				.sort(comparePantermVersionDesc);
+			for (const version of versions) {
+				const versionDir = join(pantermDir, version);
+				try {
+					const dirInfo = lstatSync(versionDir);
+					if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) continue;
+				} catch {
+					continue;
+				}
+				if (!hasInstallReceipt(versionDir)) continue;
+				const candidate = join(versionDir, DARWIN_BUNDLE_REL);
+				if (isExecutableCandidate(candidate, "darwin")) return candidate;
+			}
+		} catch {
+			/* No versioned macOS bundle directory under this root. */
+		}
+		return null;
+	}
+	const binary = platform === "win32" ? "panterm.exe" : "panterm";
 	try {
 		const versions = readdirSync(pantermDir)
 			.filter((entry) => entry.length > 0 && !entry.startsWith("."))
 			.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
 		for (const version of versions) {
-			for (const rel of relCandidates) {
-				const candidate = join(pantermDir, version, rel);
-				if (isExecutableCandidate(candidate, platform)) return candidate;
-			}
+			const candidate = join(pantermDir, version, binary);
+			if (isExecutableCandidate(candidate, platform)) return candidate;
 		}
 	} catch {
 		// No versioned panterm directory under the override root; fall through to direct candidates.
 	}
-	for (const rel of relCandidates) {
-		for (const candidate of [join(pantermDir, rel), join(root, rel)]) {
-			if (isExecutableCandidate(candidate, platform)) return candidate;
-		}
+	for (const candidate of [join(pantermDir, binary), join(root, binary)]) {
+		if (isExecutableCandidate(candidate, platform)) return candidate;
 	}
 	return null;
 }
@@ -175,8 +220,10 @@ function parseWindowsDrivePath(value: string): { drive: string; rest: string } |
  * 3. Install-location contract (`%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe`),
  * 4. PATH fallback.
  *
- * On Linux and macOS, checks an explicit `PANCODE_PROGRAMS_DIR` override first, then the programs ladder
+ * On Linux, checks an explicit `PANCODE_PROGRAMS_DIR` override first, then the programs ladder
  * (`resolveProgramBinary("panterm")`) and `<data>/tools/panterm/<version>/panterm`.
+ * On macOS, checks only `PANCODE_PROGRAMS_DIR/panterm/<version>/bundle.noindex/PanTerm.app/Contents/MacOS/panterm`
+ * and `<data>/tools/panterm/<version>/bundle.noindex/PanTerm.app/Contents/MacOS/panterm` with a receipt, never PATH.
  */
 export function resolvePantermLocation(options?: {
 	platform?: NodeJS.Platform;
@@ -188,6 +235,19 @@ export function resolvePantermLocation(options?: {
 	const fromOverride = findInProgramsDir(env[OPERATOR_PROGRAMS_ENV], platform);
 	if (fromOverride !== null) return { path: fromOverride, source: "programs-dir" };
 	const useProcessLadder = platform === process.platform && (options?.env === undefined || options.env === process.env);
+	if (platform === "darwin") {
+		const darwinToolsDir = env.PANCODE_DATA_DIR?.trim()
+			? join(env.PANCODE_DATA_DIR.trim(), "tools")
+			: env.PANCODE_HOME?.trim()
+				? join(env.PANCODE_HOME.trim(), "data", "tools")
+				: useProcessLadder
+					? programsRoot()
+					: env.HOME?.trim()
+						? join(env.HOME.trim(), "Library", "Application Support", "pancode", "data", "tools")
+						: undefined;
+		const fromDataTools = findInProgramsDir(darwinToolsDir, "darwin");
+		return fromDataTools === null ? null : { path: fromDataTools, source: "vendored" };
+	}
 	const dataToolsDir = env.PANCODE_DATA_DIR?.trim()
 		? join(env.PANCODE_DATA_DIR.trim(), "tools")
 		: useProcessLadder

@@ -71,11 +71,13 @@ def render_plist(template_path: Path, lock_path: Path, min_os: str) -> bytes:
     plist["CFBundleIdentifier"] = PANTERM_BUNDLE_ID
     plist["CFBundleDisplayName"] = PANTERM_DISPLAY_NAME
     plist["CFBundleName"] = window_title
+    plist["CFBundleGetInfoString"] = window_title
     plist["CFBundleExecutable"] = "panterm"
-    plist["CFBundleIconFile"] = "panterm"
+    plist["CFBundleIconFile"] = "PanCode.icns"
     plist["CFBundleShortVersionString"] = short_version
     plist["CFBundleVersion"] = bundle_version
     plist["LSMinimumSystemVersion"] = min_os
+    plist["NSHumanReadableCopyright"] = f"{window_title}."
     # Drop LSRequiresNativeExecution so the darwin-x64 bundle can run under Rosetta 2 on Apple Silicon.
     plist.pop("LSRequiresNativeExecution", None)
 
@@ -93,17 +95,29 @@ def render_plist(template_path: Path, lock_path: Path, min_os: str) -> bytes:
         "CFBundleIdentifier",
         "CFBundleDisplayName",
         "CFBundleName",
+        "CFBundleGetInfoString",
         "CFBundleExecutable",
         "CFBundleIconFile",
         "CFBundleShortVersionString",
         "CFBundleVersion",
         "LSMinimumSystemVersion",
+        "NSHumanReadableCopyright",
     ):
         val = parsed.get(key)
         if not isinstance(val, str) or not val:
             raise ValueError(f"rendered Info.plist missing string key {key}")
         if "rio" in val.lower():
             raise ValueError(f"rendered Info.plist key {key} contains forbidden 'rio': {val!r}")
+    for visible_key in (
+        "CFBundleDisplayName",
+        "CFBundleName",
+        "CFBundleGetInfoString",
+        "CFBundleIconFile",
+        "NSHumanReadableCopyright",
+    ):
+        val = str(parsed.get(visible_key, "")).lower()
+        if "panterm" in val or "herdr" in val:
+            raise ValueError(f"user-visible Info.plist key {visible_key} leaks internal name: {parsed[visible_key]!r}")
 
     return out_bytes
 

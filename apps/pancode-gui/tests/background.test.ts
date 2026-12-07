@@ -728,6 +728,8 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 	assert.notEqual(url1, url2);
 	assert.match(url1, /^http:\/\/127\.0\.0\.1:4317\/#ticket=ticket_/);
 	assert.ok(!url1.includes(config.token));
+	const upgradedNode = join(root, "upgraded-node");
+	await writeFile(upgradedNode, "#!/bin/sh\n", { mode: 0o755 });
 	const upgradedEntry = join(root, "upgraded-server.js");
 	await writeFile(upgradedEntry, "export {};\n");
 	assert.equal(
@@ -737,7 +739,7 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 				svc.control,
 				ready,
 				ready,
-				{ node: process.execPath, loader: launch.loader, entry: upgradedEntry },
+				{ node: upgradedNode, loader: launch.loader, entry: upgradedEntry },
 				"darwin",
 			)
 		).status,
@@ -746,6 +748,10 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 	assert.ok((await readFile(files.unitFile, "utf8")).includes(upgradedEntry));
 	const upgradedManifest = JSON.parse(await readFile(join(directory, "macos-app.json"), "utf8")) as { entry: string };
 	assert.equal(upgradedManifest.entry, upgradedEntry);
+	const upgradedExec = await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8");
+	assert.ok(upgradedExec.includes(`exec '${upgradedNode}'`), upgradedExec);
+	assert.ok(upgradedExec.includes("bundle.noindex/PanTerm.app/Contents/MacOS/panterm"), upgradedExec);
+	assert.ok(upgradedExec.includes('-a Terminal "$cmd_file"'), upgradedExec);
 	assert.equal((await uninstallBackground(directory, svc.control, "darwin")).status, "absent");
 	assert.ok(svc.calls.includes("disable"));
 	await assert.rejects(stat(appPath), { code: "ENOENT" });

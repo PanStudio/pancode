@@ -34,7 +34,7 @@ REQUIRED_MEMBERS = frozenset(
         "PanTerm.app/Contents/Info.plist",
         "PanTerm.app/Contents/PkgInfo",
         "PanTerm.app/Contents/MacOS/panterm",
-        "PanTerm.app/Contents/Resources/panterm.icns",
+        "PanTerm.app/Contents/Resources/PanCode.icns",
         "PanTerm.app/Contents/_CodeSignature/CodeResources",
     }
 )

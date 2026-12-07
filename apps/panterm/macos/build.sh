@@ -509,9 +509,9 @@ export CARGO="$TOOLCHAIN_BIN/cargo"
 export RUSTC="$TOOLCHAIN_BIN/rustc"
 export RUSTUP_TOOLCHAIN="$RUST_CHANNEL"
 
-# Generate PanTerm's multi-size .icns icon once from the verified 512px PNG.
-ICNS_PATH="$WORK_DIR/panterm.icns"
-log "generating PanTerm macOS .icns icon"
+# Generate the multi-size PanCode .icns bundle icon once from the verified 512px PNG.
+ICNS_PATH="$WORK_DIR/PanCode.icns"
+log "generating PanCode macOS .icns icon"
 "$PYTHON" -BS "$SCRIPT_DIR/make-icns.py" \
 	--source "$PANTERM_DIR/brand/panterm-512.png" \
 	--output "$ICNS_PATH"
@@ -643,8 +643,8 @@ for triple in "${BUILD_TARGETS[@]}"; do
 	printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"
 	chmod 0644 "$APP_DIR/Contents/PkgInfo"
 
-	cp "$ICNS_PATH" "$APP_DIR/Contents/Resources/panterm.icns"
-	chmod 0644 "$APP_DIR/Contents/Resources/panterm.icns"
+	cp "$ICNS_PATH" "$APP_DIR/Contents/Resources/PanCode.icns"
+	chmod 0644 "$APP_DIR/Contents/Resources/PanCode.icns"
 
 	cp "$SRC_DIR/LICENSE" "$APP_DIR/Contents/Resources/licenses/LICENSE"
 	cp "$PANTERM_DIR/brand/fonts/LICENSE-JetBrainsMono.txt" "$APP_DIR/Contents/Resources/licenses/LICENSE-JetBrainsMono.txt"

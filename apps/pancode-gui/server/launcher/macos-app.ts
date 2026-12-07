@@ -6,7 +6,6 @@ import {
 	lstat,
 	mkdir,
 	mkdtemp,
-	readdir,
 	readFile,
 	realpath,
 	rename,
@@ -32,9 +31,12 @@ import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 
 export const MACOS_APP_NAME = "PanCode.app";
-const MACOS_HIDDEN_BUNDLE_RELS = [
-	join("bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm"),
-	join("PanTerm.app", "Contents", "MacOS", "panterm"),
+const MACOS_HOME_ENV_KEYS = [
+	"PANCODE_HOME",
+	"PANCODE_CONFIG_DIR",
+	"PANCODE_DATA_DIR",
+	"PANCODE_STATE_DIR",
+	"PANCODE_CACHE_DIR",
 ] as const;
 const MACOS_APP_MANIFEST = "macos-app.json";
 const MACOS_APP_OWNER = "pancode-gui-macos";
@@ -92,62 +94,13 @@ export function defaultMacosApplicationsDir(env: NodeJS.ProcessEnv = process.env
 	return join(env.HOME || homedir(), "Applications");
 }
 
-async function isExecutableFile(filePath: string): Promise<boolean> {
-	try {
-		const info = await stat(filePath);
-		return info.isFile() && (info.mode & 0o111) !== 0;
-	} catch {
-		return false;
+function nonDefaultHomeEnv(env: NodeJS.ProcessEnv = process.env): Array<readonly [string, string]> {
+	const out: Array<readonly [string, string]> = [];
+	for (const key of MACOS_HOME_ENV_KEYS) {
+		const raw = env[key]?.trim();
+		if (raw && isAbsolute(raw)) out.push([key, raw]);
 	}
-}
-
-function compareToolVersionDesc(left: string, right: string): number {
-	const parse = (value: string) => {
-		const m = /^(\d+)\.(\d+)\.(\d+)(?:-(\d+))?$/u.exec(value);
-		return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? Number(m[4]) : 0] : null;
-	};
-	const a = parse(left);
-	const b = parse(right);
-	if (a && b) {
-		for (let i = 0; i < 4; i++) {
-			const diff = (b[i] ?? 0) - (a[i] ?? 0);
-			if (diff !== 0) return diff;
-		}
-		return 0;
-	}
-	if (a) return -1;
-	if (b) return 1;
-	return right.localeCompare(left);
-}
-
-/**
- * Locate the hidden bundled macOS terminal binary under `<data>/tools/panterm/<version>/`
- * (`bundle.noindex/PanTerm.app` or `PanTerm.app`), picking the highest installed version.
- * Never looks in `~/Applications` or `/Applications` so only PanCode.app is user-visible.
- */
-export async function findMacosPanterm(
-	dataDir: string = resolvePancodeDirs().data,
-	env: NodeJS.ProcessEnv = process.env,
-): Promise<string | null> {
-	const roots = [join(dataDir, "tools", "panterm")];
-	const operatorTools = env.PANCODE_PROGRAMS_DIR?.trim();
-	if (operatorTools && isAbsolute(operatorTools)) roots.push(join(operatorTools, "panterm"));
-	for (const toolsRoot of new Set(roots)) {
-		let entries: string[];
-		try {
-			entries = (await readdir(toolsRoot)).filter((name) => !name.startsWith("."));
-		} catch {
-			continue;
-		}
-		entries.sort(compareToolVersionDesc);
-		for (const version of entries) {
-			for (const rel of MACOS_HIDDEN_BUNDLE_RELS) {
-				const candidate = join(toolsRoot, version, rel);
-				if (await isExecutableFile(candidate)) return candidate;
-			}
-		}
-	}
-	return null;
+	return out;
 }
 
 async function resolveMacosTerminalCommand(
@@ -214,6 +167,7 @@ function macosLauncherScript(
 		toolsDir: string;
 		terminalCommand: string[] | null;
 		pantermConfig: string;
+		homeEnv: ReadonlyArray<readonly [string, string]>;
 	},
 ): string {
 	if (!Object.values(launch).every(isAbsolute)) throw new Error("Launcher paths must be absolute.");
@@ -227,23 +181,70 @@ function macosLauncherScript(
 		const configDirQuoted = posixShellQuote(options.pantermConfig);
 		const configFileQuoted = posixShellQuote(join(options.pantermConfig, "config.toml"));
 		const terminalExec = options.terminalCommand.map(posixShellQuote).join(" ");
+		const homeExportLines = options.homeEnv.map(([key, value]) => `export ${key}=${posixShellQuote(value)}`);
 		return [
 			"#!/bin/sh",
 			`cd "\${HOME:-/}" 2>/dev/null || true`,
-			'panterm=""',
-			`for tools_root in ${toolsDirQuoted} \${PANCODE_PROGRAMS_DIR:+"$PANCODE_PROGRAMS_DIR/panterm"}; do`,
-			'\t[ -d "$tools_root" ] || continue',
-			'\tfor ver_dir in "$tools_root"/*; do',
-			'\t\t[ -d "$ver_dir" ] || continue',
-			"\t\tfor rel in 'bundle.noindex/PanTerm.app/Contents/MacOS/panterm' 'PanTerm.app/Contents/MacOS/panterm'; do",
-			'\t\t\tcandidate="$ver_dir/$rel"',
-			'\t\t\tif [ -x "$candidate" ] && [ ! -d "$candidate" ]; then',
-			'\t\t\t\tpanterm="$candidate"',
-			"\t\t\tfi",
-			"\t\tdone",
+			...homeExportLines,
+			"ver_valid() {",
+			'\tv="$1"',
+			'\tr=""',
+			'\tcase "$v" in',
+			`\t\t*-*) r="\${v#*-}"; v="\${v%%-*}" ;;`,
+			"\tesac",
+			'\tcase "$v" in',
+			"\t\t*.*.*) ;;",
+			"\t\t*) return 1 ;;",
+			"\tesac",
+			`\tp1="\${v%%.*}"; rest="\${v#*.}"`,
+			`\tp2="\${rest%%.*}"; p3="\${rest#*.}"`,
+			'\tcase "$p3" in *.*) return 1 ;; esac',
+			'\t[ -n "$p1" ] && [ -n "$p2" ] && [ -n "$p3" ] || return 1',
+			'\tcase "$p1$p2$p3" in *[!0-9]*) return 1 ;; esac',
+			'\tif [ "$1" != "$v" ]; then',
+			'\t\t[ -n "$r" ] || return 1',
+			'\t\tcase "$r" in *[!0-9]*) return 1 ;; esac',
+			"\tfi",
+			"\treturn 0",
+			"}",
+			"ver_gt() {",
+			`\tva="$1"; ar=0; case "$va" in *-*) ar="\${va#*-}"; va="\${va%%-*}" ;; esac`,
+			`\tvb="$2"; br=0; case "$vb" in *-*) br="\${vb#*-}"; vb="\${vb%%-*}" ;; esac`,
+			`\ta1="\${va%%.*}"; ra="\${va#*.}"; a2="\${ra%%.*}"; a3="\${ra#*.}"`,
+			`\tb1="\${vb%%.*}"; rb="\${vb#*.}"; b2="\${rb%%.*}"; b3="\${rb#*.}"`,
+			'\tif [ "$a1" -ne "$b1" ]; then [ "$a1" -gt "$b1" ]; return $?; fi',
+			'\tif [ "$a2" -ne "$b2" ]; then [ "$a2" -gt "$b2" ]; return $?; fi',
+			'\tif [ "$a3" -ne "$b3" ]; then [ "$a3" -gt "$b3" ]; return $?; fi',
+			'\t[ "$ar" -gt "$br" ]',
+			"}",
+			"pick_panterm_in_root() {",
+			'\troot="$1"',
+			'\t[ -n "$root" ] && [ -d "$root" ] || return 1',
+			'\tbest_ver=""',
+			'\tbest_bin=""',
+			'\tfor ver_dir in "$root"/*; do',
+			'\t\t[ -d "$ver_dir" ] && [ ! -L "$ver_dir" ] || continue',
+			`\t\tver="\${ver_dir##*/}"`,
+			'\t\tver_valid "$ver" || continue',
+			'\t\t[ -f "$ver_dir/pancode-install.json" ] && [ ! -L "$ver_dir/pancode-install.json" ] || continue',
+			'\t\tcandidate="$ver_dir/bundle.noindex/PanTerm.app/Contents/MacOS/panterm"',
+			'\t\t[ -f "$candidate" ] && [ -x "$candidate" ] || continue',
+			'\t\tif [ -z "$best_ver" ] || ver_gt "$ver" "$best_ver"; then',
+			'\t\t\tbest_ver="$ver"',
+			'\t\t\tbest_bin="$candidate"',
+			"\t\tfi",
 			"\tdone",
-			'\t[ -n "$panterm" ] && break',
-			"done",
+			'\t[ -n "$best_bin" ] || return 1',
+			'\tpanterm="$best_bin"',
+			"\treturn 0",
+			"}",
+			'panterm=""',
+			`case "\${PANCODE_PROGRAMS_DIR:-}" in`,
+			'\t/*) pick_panterm_in_root "$PANCODE_PROGRAMS_DIR/panterm" || true ;;',
+			"esac",
+			'if [ -z "$panterm" ]; then',
+			`\tpick_panterm_in_root ${toolsDirQuoted} || true`,
+			"fi",
 			`if [ -n "$panterm" ] && [ -f ${configFileQuoted} ]; then`,
 			`\texec "$panterm" '--config-dir' ${configDirQuoted}`,
 			"fi",
@@ -259,6 +260,7 @@ function macosLauncherScript(
 			'rm -f "$0"',
 			'rmdir "$(dirname "$0")" 2>/dev/null || true',
 			`cd "\${HOME:-/}" 2>/dev/null || true`,
+			...homeExportLines,
 			`exec ${terminalExec}`,
 			"PANCODE_TERMINAL_EOF",
 			'chmod 700 "$cmd_file" || { rm -rf "$tmp_dir"; exit 1; }',
@@ -484,11 +486,12 @@ export async function installMacosApp(
 			else if (terminalCommand !== null)
 				writePantermConfig(pantermConfig, pantermShell({ kind: "host", command: terminalCommand }));
 		} catch (error) {
-			console.error(
-				`[pancode:gui] Could not write terminal configuration at ${pantermConfig}; PanCode.app will fall back to Terminal.app: ${error instanceof Error ? error.message : String(error)}`,
-			);
+			const code =
+				error && typeof error === "object" && "code" in error && typeof error.code === "string" ? ` (${error.code})` : "";
+			console.error(`[pancode:gui] Could not write terminal settings${code}; PanCode.app will fall back to Terminal.app.`);
 		}
 	};
+	const homeEnv = nonDefaultHomeEnv();
 	const desired: Record<MacosOwnedPath, { data: Buffer; mode: number }> = {
 		"Contents/Info.plist": { data: MACOS_INFO_PLIST, mode: 0o644 },
 		"Contents/Resources/PanCode.icns": { data: await buildMacosAppIcon(resolved.icon), mode: 0o644 },
@@ -498,6 +501,7 @@ export async function installMacosApp(
 					toolsDir,
 					terminalCommand,
 					pantermConfig,
+					homeEnv,
 				}),
 				"utf8",
 			),
