@@ -167,6 +167,9 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "interface.desktopNotifications":
 			if (value === "true" || value === "false") settings.interface.desktopNotifications = value === "true";
 			return;
+		case "interface.home":
+			if (value === "auto" || value === "off") settings.interface.home = value;
+			return;
 		case "safety.review.enabled":
 			if (value === "true" || value === "false") settings.safety.review.enabled = value === "true";
 			return;

@@ -31,26 +31,32 @@ import {
 	type TextPromptOptions,
 	type TextResult,
 } from "../../src/cli/select.js";
+import { displayWidth } from "../../src/cli/text-layout.js";
 import { expandFolderInput, validateFolderPath, workspaceConcern } from "../../src/cli/workspace-check.js";
 import { cwdHash } from "../../src/core/cwd-hash.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import {
 	APPROVED_WORKSPACE_ENV,
 	consumeApprovedWorkspaceToken,
 	issueApprovedWorkspaceToken,
+	PANCODE_PRIVATE_HOST_ENV,
 } from "../../src/core/pane-host-socket.js";
-import { isLauncherWindow } from "../../src/core/terminal-host.js";
+import { consumeLauncherWindowMarker, isLauncherWindow, LAUNCHER_WINDOW_ENV } from "../../src/core/terminal-host.js";
+import { win32PaneLaunch } from "../../src/domains/panes/workspace/platform-win32.js";
 import type { SessionMeta } from "../../src/domains/session/contract.js";
 import {
 	listRecentSessionWorkspaces,
 	listSessionMetasForCwd,
-	sessionForRealCwd,
+	validateReadableSessionForHome,
 } from "../../src/domains/session/history.js";
 import { CURRENT_SESSION_FORMAT_VERSION } from "../../src/engine/session.js";
+import { createSettingsChangePlan } from "../../src/interactive/overlays/settings-change-plan.js";
+import { buildSettingItems } from "../../src/interactive/overlays/settings-items.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const HOME = "/home/ada";
 const PROJECT = "/home/ada/work/site";
-const LAUNCHER_ENV = { TERM_PROGRAM: "PanTerm" };
+const LAUNCHER_ENV = { [LAUNCHER_WINDOW_ENV]: "1" };
 
 function eligibility(overrides: Partial<HomeScreenEligibilityInput> = {}): HomeScreenEligibilityInput {
 	return {
@@ -67,18 +73,27 @@ function eligibility(overrides: Partial<HomeScreenEligibilityInput> = {}): HomeS
 	};
 }
 
-test("isLauncherWindow: only PanCode's own window, never inside the pane host, editor terminals, or over SSH", () => {
+test("isLauncherWindow: requires one-launch marker, ignores inherited TERM_PROGRAM=PanTerm, and consumes once", () => {
 	strictEqual(isLauncherWindow({}), false);
-	strictEqual(isLauncherWindow({ TERM_PROGRAM: "PanTerm" }), true);
+	strictEqual(isLauncherWindow({ TERM_PROGRAM: "PanTerm" }), false);
+	strictEqual(isLauncherWindow({ [LAUNCHER_WINDOW_ENV]: "1" }), true);
+	strictEqual(isLauncherWindow({ [LAUNCHER_WINDOW_ENV]: "1", TERM_PROGRAM: "PanTerm" }), true);
+	strictEqual(isLauncherWindow({ [LAUNCHER_WINDOW_ENV]: "0" }), false);
 	strictEqual(isLauncherWindow({ TERM_PROGRAM: "WezTerm" }), false);
-	strictEqual(isLauncherWindow({ TERM_PROGRAM: "PanTerm", SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" }), false);
-	strictEqual(isLauncherWindow({ TERM_PROGRAM: "PanTerm", SSH_TTY: "/dev/pts/3" }), false);
-	strictEqual(isLauncherWindow({ TERM_PROGRAM: "PanTerm", SSH_CLIENT: "10.0.0.1 5000 22" }), false);
+	strictEqual(isLauncherWindow({ [LAUNCHER_WINDOW_ENV]: "1", SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" }), false);
+	strictEqual(isLauncherWindow({ [LAUNCHER_WINDOW_ENV]: "1", SSH_TTY: "/dev/pts/3" }), false);
+	strictEqual(isLauncherWindow({ [LAUNCHER_WINDOW_ENV]: "1", SSH_CLIENT: "10.0.0.1 5000 22" }), false);
 	strictEqual(isLauncherWindow({ TERM_PROGRAM: "herdr", PANCODE_OUTER_TERMINAL: "PanTerm" }), false);
-	strictEqual(isLauncherWindow({ TERM_PROGRAM: "PanTerm", HERDR_ENV: "1" }), false);
-	strictEqual(isLauncherWindow({ TERM_PROGRAM: "PanTerm", ZED_TERM: "1" }), false);
-	strictEqual(isLauncherWindow({ TERM_PROGRAM: "PanTerm", TERMINAL_EMULATOR: "JetBrains-JediTerm" }), false);
+	strictEqual(isLauncherWindow({ [LAUNCHER_WINDOW_ENV]: "1", HERDR_ENV: "1" }), false);
+	strictEqual(isLauncherWindow({ [LAUNCHER_WINDOW_ENV]: "1", TMUX: "/tmp/tmux-1000/default,1,0" }), false);
+	strictEqual(isLauncherWindow({ [LAUNCHER_WINDOW_ENV]: "1", ZED_TERM: "1" }), false);
+	strictEqual(isLauncherWindow({ [LAUNCHER_WINDOW_ENV]: "1", TERMINAL_EMULATOR: "JetBrains-JediTerm" }), false);
 	strictEqual(isLauncherWindow({ TERM_PROGRAM: "vscode" }), false);
+
+	const env: NodeJS.ProcessEnv = { [LAUNCHER_WINDOW_ENV]: "1", TERM_PROGRAM: "PanTerm" };
+	strictEqual(consumeLauncherWindowMarker(env), true);
+	strictEqual(env[LAUNCHER_WINDOW_ENV], undefined, "marker must be deleted on first read");
+	strictEqual(consumeLauncherWindowMarker(env), false, "second read must see false");
 });
 
 test("homeScreenEligible: a launcher window opens on it from any folder", () => {
@@ -99,16 +114,35 @@ test("homeScreenEligible: SSH counts as a plain terminal", () => {
 	strictEqual(homeScreenEligible(eligibility({ env, cwd: HOME })), true);
 });
 
-test("homeScreenEligible: never inside PanCode's pane host, on resume, with the setting off, or without a terminal", () => {
+test("homeScreenEligible: never inside PanCode's pane host, on resume or restart handoff, with the setting off, or without a terminal", () => {
 	const paneEnv = { HERDR_ENV: "1", HERDR_SOCKET_PATH: `/run/user/1000/pancode-${"a".repeat(12)}.sock` };
 	strictEqual(homeScreenEligible(eligibility({ env: paneEnv, cwd: HOME })), false);
 	strictEqual(homeScreenEligible(eligibility({ env: LAUNCHER_ENV, resume: true })), false);
+	strictEqual(homeScreenEligible(eligibility({ env: LAUNCHER_ENV, restartHandoff: true })), false);
+	strictEqual(homeScreenEligible(eligibility({ cwd: HOME, restartHandoff: true })), false);
 	strictEqual(homeScreenEligible(eligibility({ env: LAUNCHER_ENV, setting: "off" })), false);
 	strictEqual(homeScreenEligible(eligibility({ cwd: HOME, setting: "off" })), false);
 	strictEqual(homeScreenEligible(eligibility({ env: LAUNCHER_ENV, headless: true })), false);
 	strictEqual(homeScreenEligible(eligibility({ env: LAUNCHER_ENV, acp: true })), false);
 	strictEqual(homeScreenEligible(eligibility({ env: LAUNCHER_ENV, terminalLease: false })), false);
 	strictEqual(homeScreenEligible(eligibility({ env: LAUNCHER_ENV, canSelect: false })), false);
+});
+
+test("/settings interface.home row changes the value and produces a next-session settings change plan", () => {
+	const items = buildSettingItems(DEFAULT_SETTINGS);
+	const row = items.find((item) => item.id === "interface.home");
+	ok(row, "expected interface.home row in /settings");
+	strictEqual(row.currentValue, "auto");
+	deepStrictEqual(row.values, ["auto", "off"]);
+	const plan = createSettingsChangePlan(DEFAULT_SETTINGS, row, "off");
+	ok(plan, "selecting off must produce a settings change plan");
+	strictEqual(plan.proposed.interface.home, "off");
+	deepStrictEqual(
+		plan.leaves.map((leaf) => [leaf.path, leaf.before, leaf.after]),
+		[["interface.home", "auto", "off"]],
+	);
+	strictEqual(plan.propagation[0]?.timing, "next-session");
+	strictEqual(plan.sessionCapable, false);
 });
 
 function section(sections: HomeSection[], id: HomeSection["id"]): HomeEntry[] {
@@ -298,11 +332,14 @@ test("buildHomeEntries: reads recorded workspaces, symlink aliases, and resume m
 		// Direct meta-only lister uses createdAt for unended sessions (no current.jsonl) and skips missing meta.json.
 		strictEqual(listSessionMetasForCwd(linkAlias)[0]?.lastActivityAt, "2026-12-07T00:00:00.000Z");
 		strictEqual(listSessionMetasForCwd(project).length, 1);
-		// Canonical resume helper matches the symlink-recorded session from its canonical path.
-		strictEqual(sessionForRealCwd("44444444-dddd", linkTarget)?.id, "44444444-dddd");
-		strictEqual(sessionForRealCwd("44444444-dddd", project), null);
+		// Home resume validation accepts readable symlink-recorded sessions and rejects corrupt transcripts or wrong folders.
+		strictEqual(validateReadableSessionForHome("44444444-dddd", linkTarget, linkAlias).ok, true);
+		const corruptRes = validateReadableSessionForHome("11111111-aaaa", project);
+		strictEqual(corruptRes.ok, false);
+		if (!corruptRes.ok) strictEqual(corruptRes.unreadable, true);
+		strictEqual(validateReadableSessionForHome("44444444-dddd", project).ok, false);
 
-		// Early bucket cap skips buckets older than the cutoff window without scanning them.
+		// Recent workspace ordering uses meta lastActivityAt, never skipping a bucket whose directory mtime is old.
 		const oldProj = join(home, "old-proj");
 		mkdirSync(oldProj);
 		const oldHash = cwdHash(oldProj);
@@ -322,25 +359,23 @@ test("buildHomeEntries: reads recorded workspaces, symlink aliases, and resume m
 		);
 		const past = new Date("2026-01-01T00:00:00.000Z");
 		utimesSync(oldBucket, past, past);
-		const visited: string[] = [];
 		const capped = listRecentSessionWorkspaces({
 			limit: 2,
 			accept: (cwd) => {
-				visited.push(cwd);
 				const real = existsSync(cwd) ? realpathSync(cwd) : null;
 				return real !== null && workspaceConcern(real, home) === null ? real : null;
 			},
 			sessionsPerWorkspace: 2,
 		});
 		strictEqual(capped.length, 2);
-		ok(!visited.includes(oldProj), "bucket older than the cutoff window must not be scanned once limit is reached");
+		strictEqual(capped[0]?.cwd, oldProj, "bucket with newer session activity must rank first despite old dir mtime");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 		isolated.restore();
 	}
 });
 
-test("workspace-check exports: folder input and validation the home screen reuses", () => {
+test("workspace-check exports: folder input, validation, and Windows system/home classification", () => {
 	const root = mkdtempSync(join(tmpdir(), "pancode-home-validate-"));
 	try {
 		const home = realpathSync(root);
@@ -351,6 +386,24 @@ test("workspace-check exports: folder input and validation the home screen reuse
 		strictEqual(expandFolderInput("site", join(home, "work"), home), project);
 		strictEqual(validateFolderPath("  ", home, home, true), "Enter a folder path.");
 		strictEqual(validateFolderPath("~", home, home, false), "Choose a subfolder inside home rather than home itself.");
+
+		// Windows drive roots, system folders, shared user roots, and user profile folders.
+		const winHome = "C:\\Users\\Ada";
+		strictEqual(workspaceConcern("C:\\", winHome), "system");
+		strictEqual(workspaceConcern("C:\\Windows", winHome), "system");
+		strictEqual(workspaceConcern("C:\\Windows\\System32", winHome), "system");
+		strictEqual(workspaceConcern("c:/program files/App", winHome), "system");
+		strictEqual(workspaceConcern("C:\\Program Files (x86)", winHome), "system");
+		strictEqual(workspaceConcern("C:\\ProgramData\\PanCode", winHome), "system");
+		strictEqual(workspaceConcern("C:\\Users", winHome), "system");
+		strictEqual(workspaceConcern("C:\\Users\\Public", winHome), "system");
+		strictEqual(workspaceConcern("C:\\Users\\Default", winHome), "system");
+		strictEqual(workspaceConcern("\\\\server\\share", winHome), "system");
+		strictEqual(workspaceConcern("C:\\Users\\Ada", winHome), "home");
+		strictEqual(workspaceConcern("c:\\users\\ada", winHome), "home");
+		strictEqual(workspaceConcern("C:\\Users\\OtherUser", winHome), "home");
+		strictEqual(workspaceConcern("C:\\Users\\Ada\\work\\site", winHome), null);
+		strictEqual(workspaceConcern("D:\\code\\repo", winHome), null);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -392,7 +445,7 @@ test("runHomeScreen: supports project pick, resume pick, open-folder, new-projec
 		const resProject = await runHomeScreen({
 			cwd: home,
 			home,
-			env: { TERM_PROGRAM: "PanTerm", NO_COLOR: "1" },
+			env: { [LAUNCHER_WINDOW_ENV]: "1", NO_COLOR: "1" },
 			sources,
 			output: out1.output,
 			now: Date.parse("2026-12-07T14:00:00.000Z"),
@@ -415,14 +468,19 @@ test("runHomeScreen: supports project pick, resume pick, open-folder, new-projec
 		const renderedAll = JSON.stringify({ capturedHeading, capturedChoices, chunks: out1.chunks });
 		ok(!/\b(panterm|herdr|rio)\b/iu.test(renderedAll));
 
-		// 2. Resume pick chdirs and returns full session id
+		// 2. Resume pick validates session readability before leaving Home, chdirs, and returns full session id
 		const out2 = stubOutput();
 		let resumedDir = "";
+		let validatedResumeId = "";
 		const resResume = await runHomeScreen({
 			cwd: home,
 			home,
 			env: { NO_COLOR: "1" },
 			sources,
+			validateResume: (id) => {
+				validatedResumeId = id;
+				return null;
+			},
 			output: out2.output,
 			chdir: (dir) => {
 				resumedDir = dir;
@@ -435,6 +493,70 @@ test("runHomeScreen: supports project pick, resume pick, open-folder, new-projec
 		});
 		deepStrictEqual(resResume, { kind: "resume", dir: existingProj, id: "7f3a2c1-full-id" });
 		strictEqual(resumedDir, existingProj);
+		strictEqual(validatedResumeId, "7f3a2c1-full-id");
+
+		// 2b. Corrupt resume pick stays on Home with an inline error instead of leaving Home
+		let corruptStep = 0;
+		let corruptHeading: unknown;
+		const resCorruptResume = await runHomeScreen({
+			cwd: home,
+			home,
+			env: { NO_COLOR: "1" },
+			sources,
+			validateResume: () => "Session ledger is corrupt.",
+			output: stubOutput().output,
+			chdir: () => {
+				throw new Error("must not chdir on corrupt resume");
+			},
+			select: async <T>(opts: SelectOptions<T>): Promise<SelectResult<T>> => {
+				corruptStep += 1;
+				if (corruptStep === 1) {
+					const found = opts.choices.find((c) => (c.value as unknown as HomeEntry).kind === "resume");
+					ok(found);
+					return { kind: "selected", value: found.value };
+				}
+				corruptHeading = opts.heading;
+				return { kind: "back" };
+			},
+		});
+		deepStrictEqual(resCorruptResume, { kind: "exit" });
+		strictEqual(corruptStep, 2);
+		ok(JSON.stringify(corruptHeading).includes("Session ledger is corrupt."));
+
+		// 2c. Symlink swap while Home is open is caught at selection time and refused
+		const swapDir = join(home, "swap-me");
+		mkdirSync(swapDir);
+		let swapStep = 0;
+		let swapHeading: unknown;
+		const resSwapped = await runHomeScreen({
+			cwd: home,
+			home,
+			env: { NO_COLOR: "1" },
+			sources: {
+				workspaces: () => [{ cwd: swapDir, sessions: 1, lastActivityAt: "2026-12-07T12:00:00.000Z" }],
+				sessionsForCwd: () => [],
+				discover: () => [],
+			},
+			output: stubOutput().output,
+			chdir: () => {
+				throw new Error("must not chdir into symlink swapped to home");
+			},
+			select: async <T>(opts: SelectOptions<T>): Promise<SelectResult<T>> => {
+				swapStep += 1;
+				if (swapStep === 1) {
+					rmSync(swapDir, { recursive: true, force: true });
+					symlinkSync(home, swapDir);
+					const found = opts.choices.find((c) => (c.value as unknown as HomeEntry).kind === "project");
+					ok(found);
+					return { kind: "selected", value: found.value };
+				}
+				swapHeading = opts.heading;
+				return { kind: "back" };
+			},
+		});
+		deepStrictEqual(resSwapped, { kind: "exit" });
+		strictEqual(swapStep, 2);
+		ok(JSON.stringify(swapHeading).includes("resolves to your home folder"));
 
 		// 3. New project creates directory (without .git) and chdirs into it
 		const createdPath = join(home, "brand-new");
@@ -529,7 +651,7 @@ test("runHomeScreen: supports project pick, resume pick, open-folder, new-projec
 		const resProjectHere = await runHomeScreen({
 			cwd: existingProj,
 			home,
-			env: { NO_COLOR: "1", TERM_PROGRAM: "PanTerm" },
+			env: { NO_COLOR: "1", [LAUNCHER_WINDOW_ENV]: "1" },
 			sources,
 			output: stubOutput().output,
 			select: async <T>(opts: SelectOptions<T>): Promise<SelectResult<T>> => {
@@ -600,59 +722,136 @@ test("runHomeScreen: supports project pick, resume pick, open-folder, new-projec
 	}
 });
 
-test("approved workspace token is strictly one-shot, bound to exact canonical cwd, and requires pane host + terminal lease", () => {
+test("approved workspace token is strictly one-shot, socket/launcher/TTL bound, symlink-contained, and cleared on win32", () => {
 	const stateDir = mkdtempSync(join(tmpdir(), "pancode-approved-ws-"));
+	const socketPath = `/run/user/1000/pancode-${"a".repeat(12)}.sock`;
+	const otherSocket = `/run/user/1000/pancode-${"b".repeat(12)}.sock`;
+	const paneEnv = (token: string, sock = socketPath): NodeJS.ProcessEnv => ({
+		HERDR_ENV: "1",
+		HERDR_SOCKET_PATH: sock,
+		[PANCODE_PRIVATE_HOST_ENV]: "1",
+		[APPROVED_WORKSPACE_ENV]: token,
+	});
 	try {
-		const issued = issueApprovedWorkspaceToken("/home/ada", stateDir);
-		const env1: NodeJS.ProcessEnv = { [APPROVED_WORKSPACE_ENV]: issued.token };
+		const now = 1_700_000_000_000;
+		const issued = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now });
+		const env1 = paneEnv(issued.token);
 		strictEqual(
-			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir }, env1),
+			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir, now }, env1),
 			true,
 		);
 		strictEqual(env1[APPROVED_WORKSPACE_ENV], undefined, "must delete env after consumption");
-		// Replay of the same token (e.g. persistent Windows PowerShell env) is rejected.
-		const envReplay: NodeJS.ProcessEnv = { [APPROVED_WORKSPACE_ENV]: issued.token };
+		// Replay of the same token is rejected.
+		const envReplay = paneEnv(issued.token);
 		strictEqual(
-			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir }, envReplay),
+			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir, now }, envReplay),
 			false,
 		);
 		strictEqual(envReplay[APPROVED_WORKSPACE_ENV], undefined);
 
-		// Wrong cwd fails and still consumes/deletes the token.
-		const issuedWrong = issueApprovedWorkspaceToken("/home/ada", stateDir);
-		const envWrong: NodeJS.ProcessEnv = { [APPROVED_WORKSPACE_ENV]: issuedWrong.token };
+		// Wrong socket, missing private host provenance, or expired TTL are rejected.
+		const issuedSock = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now });
 		strictEqual(
-			consumeApprovedWorkspaceToken("/etc", { insidePaneHost: true, terminalLease: true, stateDir }, envWrong),
+			consumeApprovedWorkspaceToken(
+				"/home/ada",
+				{ insidePaneHost: true, terminalLease: true, stateDir, now },
+				paneEnv(issuedSock.token, otherSocket),
+			),
+			false,
+		);
+		const issuedNoProv = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now });
+		const envNoProv: NodeJS.ProcessEnv = {
+			HERDR_ENV: "1",
+			HERDR_SOCKET_PATH: socketPath,
+			[APPROVED_WORKSPACE_ENV]: issuedNoProv.token,
+		};
+		strictEqual(
+			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir, now }, envNoProv),
+			false,
+		);
+		issuedNoProv.cleanup();
+
+		const issuedExpired = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now, ttlMs: 1_000 });
+		strictEqual(
+			consumeApprovedWorkspaceToken(
+				"/home/ada",
+				{ insidePaneHost: true, terminalLease: true, stateDir, now: now + 2_000 },
+				paneEnv(issuedExpired.token),
+			),
+			false,
+		);
+
+		// Wrong cwd fails and still consumes/deletes the token.
+		const issuedWrong = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now });
+		const envWrong = paneEnv(issuedWrong.token);
+		strictEqual(
+			consumeApprovedWorkspaceToken("/etc", { insidePaneHost: true, terminalLease: true, stateDir, now }, envWrong),
 			false,
 		);
 		strictEqual(envWrong[APPROVED_WORKSPACE_ENV], undefined);
 
 		// Forged plain path or outside pane host / non-TTY are rejected and cleared.
-		const envForged: NodeJS.ProcessEnv = { [APPROVED_WORKSPACE_ENV]: "/home/ada" };
+		const envForged = paneEnv("/home/ada");
 		strictEqual(
-			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir }, envForged),
+			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir, now }, envForged),
 			false,
 		);
 		strictEqual(envForged[APPROVED_WORKSPACE_ENV], undefined);
 
-		const issuedOutside = issueApprovedWorkspaceToken("/home/ada", stateDir);
+		const issuedOutside = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now });
 		try {
-			const envOutside: NodeJS.ProcessEnv = { [APPROVED_WORKSPACE_ENV]: issuedOutside.token };
+			const envOutside = paneEnv(issuedOutside.token);
 			strictEqual(
-				consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: false, terminalLease: true, stateDir }, envOutside),
+				consumeApprovedWorkspaceToken(
+					"/home/ada",
+					{ insidePaneHost: false, terminalLease: true, stateDir, now },
+					envOutside,
+				),
 				false,
 			);
 			strictEqual(envOutside[APPROVED_WORKSPACE_ENV], undefined);
 
-			const envNonTty: NodeJS.ProcessEnv = { [APPROVED_WORKSPACE_ENV]: issuedOutside.token };
+			const envNonTty = paneEnv(issuedOutside.token);
 			strictEqual(
-				consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: false, stateDir }, envNonTty),
+				consumeApprovedWorkspaceToken(
+					"/home/ada",
+					{ insidePaneHost: true, terminalLease: false, stateDir, now },
+					envNonTty,
+				),
 				false,
 			);
 			strictEqual(envNonTty[APPROVED_WORKSPACE_ENV], undefined);
 		} finally {
 			issuedOutside.cleanup();
 		}
+
+		// Symlinked state/mux fails containment check.
+		const escapeTarget = mkdtempSync(join(tmpdir(), "pancode-approved-escape-"));
+		const badState = mkdtempSync(join(tmpdir(), "pancode-approved-bad-"));
+		try {
+			symlinkSync(escapeTarget, join(badState, "mux"));
+			let threw = false;
+			try {
+				issueApprovedWorkspaceToken("/home/ada", { stateDir: badState, socketPath, now });
+			} catch {
+				threw = true;
+			}
+			strictEqual(threw, true, "must refuse issuing token through symlinked state/mux");
+		} finally {
+			rmSync(escapeTarget, { recursive: true, force: true });
+			rmSync(badState, { recursive: true, force: true });
+		}
+
+		// Windows persistent shell clears one-shot handover vars in finally block.
+		const winLaunch = win32PaneLaunch(["node", "pancode.js"], undefined, {
+			keepShell: true,
+			clearEnv: [APPROVED_WORKSPACE_ENV, LAUNCHER_WINDOW_ENV],
+		});
+		ok(
+			winLaunch?.env.PANCODE_PANE_RUN?.includes(
+				`finally { Remove-Item Env:${APPROVED_WORKSPACE_ENV},Env:${LAUNCHER_WINDOW_ENV} -ErrorAction Ignore }`,
+			),
+		);
 	} finally {
 		rmSync(stateDir, { recursive: true, force: true });
 	}
@@ -761,4 +960,34 @@ test("promptSelect budgets every line on 40x12 across top, middle, and bottom vi
 	tty3.press("q");
 	const resQ = await promise3;
 	deepStrictEqual(resQ, { kind: "quit" });
+
+	// Wide/CJK Unicode labels and unbreakable long paths stay within display-cell width 40 and 11 physical rows.
+	const wideChoices: SelectChoice<number>[] = Array.from({ length: 8 }, (_, i) => ({
+		value: i,
+		label: `プロジェクト漢字タイトル🚀_${i + 1}_日本語`,
+		hint: `/very/long/unbreakable/workspace/path/segment_${i + 1}/日本語ディレクトリ/nested`,
+		section: i < 4 ? "最近のプロジェクト日本語セクションヘッダー" : "開始",
+	}));
+	const tty4 = makeTty(40, 12);
+	const promise4 = promptSelect({
+		heading: ["PanCode", "/very/long/unbreakable/path/to/日本語プロジェクト/subproject/extra-deep-directory"],
+		choices: wideChoices,
+		backLabel: "close window",
+		clearOnExit: true,
+		input: tty4.input,
+		output: tty4.output,
+	});
+	for (let step = 0; step < 7; step += 1) tty4.press("down");
+	tty4.press("q");
+	await promise4;
+	ok(tty4.frames.length >= 8);
+	for (const frame of tty4.frames) {
+		ok(frame.length <= 11, `40x12 wide-unicode frame overflowed (${frame.length} lines > 11):\n${frame.join("\n")}`);
+		for (const line of frame) {
+			ok(
+				displayWidth(line) <= 40,
+				`40x12 wide-unicode line exceeded 40 display cells (${displayWidth(line)}): ${JSON.stringify(line)}`,
+			);
+		}
+	}
 });

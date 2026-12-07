@@ -45,16 +45,22 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { relaunchPancodeProcessEnv } from "../../../core/agent-environment.js";
 import type { OutputStyle } from "../../../core/defaults.js";
-import { PANCODE_PRIVATE_HOST_ENV } from "../../../core/pane-host-socket.js";
+import {
+	APPROVED_WORKSPACE_ENV,
+	issueApprovedWorkspaceToken,
+	PANCODE_PRIVATE_HOST_ENV,
+} from "../../../core/pane-host-socket.js";
 import { processBirthToken, processIdentityAlive } from "../../../core/process-identity.js";
 import { StateFileLockTimeoutError, withStateFileLock } from "../../../core/state-file-lock.js";
+import { TERMINAL_HANDOVER_VARS } from "../../../core/terminal-background.js";
+import { LAUNCHER_WINDOW_ENV } from "../../../core/terminal-host.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import type { MuxClient } from "../socket-client.js";
 import { createMuxClient } from "../socket-client.js";
@@ -123,9 +129,14 @@ export interface WorkspaceLaunchOptions {
 	env?: NodeJS.ProcessEnv;
 	/**
 	 * Whether to reattach to a live detached PanCode pane in the same folder. Defaults to true; set to false when
-	 * launching an explicit `--resume` or `--continue` target so a different detached session is never shown instead.
+	 * launching an explicit `--resume`, `--continue`, or Home screen action so a different detached session is never shown instead.
 	 */
 	reattach?: boolean;
+	/**
+	 * Canonical broad workspace path explicitly approved in the outer launcher. Issued as a short-lived, socket-bound
+	 * one-shot approval token only if this launch creates a new PanCode pane (never on reattach or early refusal).
+	 */
+	approvedWorkspace?: string;
 	/** One line for the operator's terminal, written before herdr takes it over. */
 	notice?: (line: string) => void;
 }
@@ -160,7 +171,14 @@ type WorkspaceLaunchResult =
 function workspaceHostEnv(env: NodeJS.ProcessEnv, layout: HostLayout): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
 	for (const [key, value] of Object.entries(env)) {
-		if (!key.startsWith("HERDR_") && key !== "PANCODE_MANAGED_PANE" && key !== PANCODE_PRIVATE_HOST_ENV) out[key] = value;
+		if (
+			!key.startsWith("HERDR_") &&
+			key !== "PANCODE_MANAGED_PANE" &&
+			key !== PANCODE_PRIVATE_HOST_ENV &&
+			key !== LAUNCHER_WINDOW_ENV &&
+			key !== APPROVED_WORKSPACE_ENV
+		)
+			out[key] = value;
 	}
 	return { ...out, ...layout.hostEnv, [PANCODE_PRIVATE_HOST_ENV]: "1" };
 }
@@ -497,6 +515,7 @@ type Opened =
 			createdWorkspace: boolean;
 			startedServer: boolean;
 			workspaceNonce: string;
+			cleanupApproval?: () => void;
 	  }
 	/**
 	 * `heldBy` is set when another live terminal shows this host's PanCode; `skipSlot` is set when a detached session
@@ -569,6 +588,7 @@ async function openWorkspace(host: Host): Promise<Opened> {
 	const client = ensured.client;
 	const startedServer = ensured.started;
 	let createdWorkspaceId: string | null = null;
+	let approval: { token: string; cleanup: () => void } | null = null;
 	try {
 		// A server this launch just started, on a session file it just deleted and
 		// under the lock every workspace creator takes, holds no PanCode to find.
@@ -608,8 +628,26 @@ async function openWorkspace(host: Host): Promise<Opened> {
 				workspaceNonce,
 			};
 		}
-		const launch = host.platform.paneLaunch(host.options.pancodeArgv);
-		const paneEnv = { [PANCODE_PRIVATE_HOST_ENV]: "1", ...host.options.pancodeEnv, ...launch.env };
+		// Issue the one-shot broad-workspace approval only once we know a fresh PanCode pane is being created, bound to
+		// this exact private host socket so it is never created on reattach or early refusal.
+		if (host.options.approvedWorkspace !== undefined) {
+			const canonicalHostCwd = realpathSync(host.cwd);
+			if (canonicalHostCwd === host.options.approvedWorkspace) {
+				approval = issueApprovedWorkspaceToken(canonicalHostCwd, { socketPath: host.socketPath });
+			}
+		}
+		const clearEnv = [
+			...TERMINAL_HANDOVER_VARS,
+			LAUNCHER_WINDOW_ENV,
+			...(approval !== null ? [APPROVED_WORKSPACE_ENV] : []),
+		];
+		const launch = host.platform.paneLaunch(host.options.pancodeArgv, { clearEnv });
+		const paneEnv = {
+			[PANCODE_PRIVATE_HOST_ENV]: "1",
+			...host.options.pancodeEnv,
+			...(approval !== null ? { [APPROVED_WORKSPACE_ENV]: approval.token } : {}),
+			...launch.env,
+		};
 		// A pane that starts PanCode itself does so the moment it exists, and a PanCode that ends at once writes its marker
 		// before this launcher hears back. Stale markers therefore go before the pane exists: all of them on a server
 		// this launch started, whose pane ids begin again.
@@ -638,6 +676,7 @@ async function openWorkspace(host: Host): Promise<Opened> {
 		// inherits whatever shell-readiness handling the installed release has.
 		// A null line means the pane's first process starts PanCode from its environment.
 		if (launch.line !== null && !runHerdr(host, ["pane", "run", pancodePane.paneId, launch.line])) {
+			approval?.cleanup();
 			await undoLaunch(host, client, { workspaceId: createdWorkspaceId, startedServer });
 			await client.close();
 			return { refused: "the pane host refused to start PanCode in the new workspace" };
@@ -649,8 +688,10 @@ async function openWorkspace(host: Host): Promise<Opened> {
 			createdWorkspace: true,
 			startedServer,
 			workspaceNonce,
+			...(approval !== null ? { cleanupApproval: approval.cleanup } : {}),
 		};
 	} catch (error) {
+		approval?.cleanup();
 		await undoLaunch(host, client, { workspaceId: createdWorkspaceId, startedServer });
 		await client.close();
 		return { refused: workspaceOpenFailureReason(error) };
@@ -818,7 +859,11 @@ async function launchWorkspaceSlots(
 					: "this folder already has a PanCode in another terminal; this one has its own panes",
 			);
 		}
-		return attachWorkspace(host, opened, lockTarget, takeover);
+		try {
+			return await attachWorkspace(host, opened, lockTarget, takeover);
+		} finally {
+			opened.cleanupApproval?.();
+		}
 	}
 	return { status: "fallback", reason: refusal };
 }

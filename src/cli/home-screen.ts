@@ -7,7 +7,7 @@
  * Uses `promptSelect` and `promptText` from `./select.js` and colors from the core palette (`theme-token-hex.ts`),
  * never importing `src/interactive/**` so Stage 0 boundaries stay intact.
  */
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import chalk from "chalk";
@@ -17,11 +17,13 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import { isLauncherWindow } from "../core/terminal-host.js";
 import { colorDepth } from "../core/terminal-preferences.js";
 import { type PaletteColor, paletteProjection } from "../core/theme-token-hex.js";
+import { validateReadableSessionForHome } from "../domains/session/history.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { buildHomeEntries, type HomeEntriesInput, type HomeEntry, type HomeSection } from "./home-entries.js";
 import { promptSelect, promptText, type SelectChoice } from "./select.js";
-import { terminalColumns, truncate } from "./text-layout.js";
-import { expandFolderInput, validateFolderPath, workspaceConcern } from "./workspace-check.js";
+import { displayWidth, terminalColumns, truncate } from "./text-layout.js";
+import { expandFolderInput, validateFolderPath } from "./workspace-check.js";
+import { workspaceConcern } from "./workspace-concern.js";
 
 const ESC = "\u001B";
 const BEL = "\u0007";
@@ -37,7 +39,11 @@ export interface RunHomeScreenOptions {
 	cwd?: string;
 	home?: string;
 	env?: Readonly<Record<string, string | undefined>>;
+	/** Pre-consumed launcher window verdict (when the caller already consumed and deleted the one-launch marker). */
+	launcherWindow?: boolean;
 	sources?: HomeEntriesInput["sources"];
+	/** Validate a resume pick before leaving Home; returns an error message or null when readable. */
+	validateResume?: (id: string, dir: string, recordedCwd?: string) => string | null;
 	select?: typeof promptSelect;
 	text?: typeof promptText;
 	chdir?: (dir: string) => void;
@@ -139,7 +145,7 @@ function titleRow(
 	const wordmarkWidth = "PanCode".length;
 	const availableLocation = Math.max(8, maxRowWidth - wordmarkWidth - 2);
 	const trimmedLocation = truncate(location, availableLocation);
-	const gap = Math.max(2, maxRowWidth - wordmarkWidth - trimmedLocation.length);
+	const gap = Math.max(2, maxRowWidth - wordmarkWidth - displayWidth(trimmedLocation));
 	return `${wordmark}${" ".repeat(gap)}${palette.dim(trimmedLocation)}`;
 }
 
@@ -157,8 +163,13 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 	const output = options.output ?? process.stdout;
 	const now = options.now ?? Date.now();
 	const palette = createHomePalette(env);
-	const launcher = isLauncherWindow(env);
-	const startConcern = workspaceConcern(canonical, canonicalHome);
+	const launcher = options.launcherWindow ?? isLauncherWindow(env);
+	const validateResume =
+		options.validateResume ??
+		((id: string, dir: string, recordedCwd?: string): string | null => {
+			const checked = validateReadableSessionForHome(id, dir, recordedCwd);
+			return checked.ok ? null : checked.message;
+		});
 
 	if (output.isTTY) output.write(`${ESC}]0;PanCode${BEL}`);
 
@@ -178,15 +189,43 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 		const target = sanitizeCallTargetText(displayPath(dir, canonicalHome));
 		output.write(`${palette.dim(`Opening ${target}${GLYPH.ellipsis}`)}\n`);
 	};
-	const tryEnter = (target: string, create: boolean): string | null => {
+	/**
+	 * Revalidate destination folder at selection time (defending against a symlink swap or deletion while the Home menu
+	 * was open): confirms it is a real directory whose canonical path is neither home nor a system folder.
+	 */
+	const resolveProjectTarget = (target: string, create: boolean): string | null => {
 		try {
 			if (create) makeDirectorySync(target);
+			if (!statSync(target).isDirectory()) {
+				lastError = `Could not open ${sanitizeCallTargetText(target)}: not a folder`;
+				return null;
+			}
 			const real = realpathSync(target);
-			chdir(real);
+			if (!statSync(real).isDirectory()) {
+				lastError = `Could not open ${sanitizeCallTargetText(target)}: not a folder`;
+				return null;
+			}
+			const targetConcern = workspaceConcern(real, canonicalHome);
+			if (targetConcern !== null) {
+				lastError =
+					targetConcern === "home"
+						? `Refused to open ${sanitizeCallTargetText(target)}: resolves to your home folder.`
+						: `Refused to open ${sanitizeCallTargetText(target)}: resolves to a system or shared folder.`;
+				return null;
+			}
 			return real;
 		} catch (err) {
 			lastError = `Could not open ${sanitizeCallTargetText(target)}: ${sanitizeCallTargetText(err instanceof Error ? err.message : String(err))}`;
 			return null;
+		}
+	};
+	const tryChdir = (real: string): boolean => {
+		try {
+			chdir(real);
+			return true;
+		} catch (err) {
+			lastError = `Could not open ${sanitizeCallTargetText(real)}: ${sanitizeCallTargetText(err instanceof Error ? err.message : String(err))}`;
+			return false;
 		}
 	};
 
@@ -207,15 +246,27 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 		if (result.kind !== "selected") return { kind: "exit" };
 		const picked = result.value;
 		if (picked.kind === "start-here") {
-			if (startConcern !== null) {
-				const safePath = sanitizeCallTargetText(canonical);
-				const safeShort = sanitizeCallTargetText(displayPath(canonical, canonicalHome));
+			let liveReal: string;
+			try {
+				if (!statSync(canonical).isDirectory()) {
+					lastError = `Could not open ${sanitizeCallTargetText(canonical)}: not a folder`;
+					continue;
+				}
+				liveReal = realpathSync(canonical);
+			} catch (err) {
+				lastError = `Could not open ${sanitizeCallTargetText(canonical)}: ${sanitizeCallTargetText(err instanceof Error ? err.message : String(err))}`;
+				continue;
+			}
+			const liveConcern = workspaceConcern(liveReal, canonicalHome);
+			if (liveConcern !== null) {
+				const safePath = sanitizeCallTargetText(liveReal);
+				const safeShort = sanitizeCallTargetText(displayPath(liveReal, canonicalHome));
 				const liveColumns = terminalColumns(output, env);
 				const liveRows = typeof output.rows === "number" && output.rows > 0 ? output.rows : 24;
 				const compactConfirm = liveColumns < 60 || liveRows < 16;
 				const confirmHeading = compactConfirm
 					? [
-							`Open ${safeShort}? (${startConcern === "home" ? "home folder" : "system folder"})`,
+							`Open ${safeShort}? (${liveConcern === "home" ? "home folder" : "system folder"})`,
 							"PanCode can read/edit files and run commands here.",
 						]
 					: [
@@ -224,7 +275,7 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 							"",
 							`  ${safePath}`,
 							"",
-							startConcern === "home"
+							liveConcern === "home"
 								? "This is your home folder. It includes personal files and application settings."
 								: "This is a system or shared folder. Changes here can affect more than one project.",
 							"PanCode can read files and, depending on permissions, edit files and run commands.",
@@ -245,20 +296,26 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 				if (confirm.kind === "quit") return confirm.cancelled === true ? { kind: "cancel" } : { kind: "exit" };
 				if (confirm.kind !== "selected" || !confirm.value) continue;
 			}
-			announceOpening(canonical);
-			return { kind: "start-here", dir: canonical };
+			announceOpening(liveReal);
+			return { kind: "start-here", dir: liveReal };
 		}
 		if (picked.kind === "project") {
-			const real = tryEnter(picked.dir, false);
-			if (real !== null) {
+			const real = resolveProjectTarget(picked.dir, false);
+			if (real !== null && tryChdir(real)) {
 				announceOpening(real);
 				return { kind: "open", dir: real };
 			}
 			continue;
 		}
 		if (picked.kind === "resume") {
-			const real = tryEnter(picked.dir, false);
-			if (real !== null) {
+			const real = resolveProjectTarget(picked.dir, false);
+			if (real === null) continue;
+			const resumeIssue = validateResume(picked.id, real, picked.recordedCwd);
+			if (resumeIssue !== null) {
+				lastError = sanitizeCallTargetText(resumeIssue);
+				continue;
+			}
+			if (tryChdir(real)) {
 				announceOpening(real);
 				return { kind: "resume", dir: real, id: picked.id };
 			}
@@ -277,8 +334,14 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 		});
 		if (answer.kind === "quit") return { kind: "cancel" };
 		if (answer.kind === "back") continue;
-		const real = tryEnter(expandFolderInput(answer.value, canonical, canonicalHome), creating);
-		if (real !== null) {
+		// Revalidate right before creating or entering in case the path changed while the field was open.
+		const recheck = validateFolderPath(answer.value, canonical, canonicalHome, !creating);
+		if (recheck !== null) {
+			lastError = sanitizeCallTargetText(recheck);
+			continue;
+		}
+		const real = resolveProjectTarget(expandFolderInput(answer.value, canonical, canonicalHome), creating);
+		if (real !== null && tryChdir(real)) {
 			announceOpening(real);
 			return { kind: "open", dir: real };
 		}

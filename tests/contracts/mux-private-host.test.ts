@@ -39,6 +39,7 @@ import {
 } from "../../src/core/pane-host-socket.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { LAUNCHER_WINDOW_ENV } from "../../src/core/terminal-host.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { pancodePaneEnv } from "../../src/domains/panes/child-env.js";
 import { createMuxRuntime, type MuxContract } from "../../src/domains/panes/contract.js";
@@ -2089,18 +2090,25 @@ describe("toolchain mirror", () => {
 			),
 			["/usr/bin/node", "--resume", "sess-existing", "--"],
 		);
-		// Handover env cleanup: shell shim unsets PANCODE_APPROVED_WORKSPACE and pancodePaneEnv never forwards it.
-		ok(renderPosixShellShim("linux").includes(APPROVED_WORKSPACE_ENV));
+		// Handover env cleanup: shell shim unsets PANCODE_APPROVED_WORKSPACE & PANCODE_LAUNCHER_WINDOW;
+		// pancodePaneEnv strips those one-shot keys while preserving terminal handover vars for peer panes.
+		const shim = renderPosixShellShim("linux");
+		ok(shim.includes(APPROVED_WORKSPACE_ENV));
+		ok(shim.includes(LAUNCHER_WINDOW_ENV));
 		const forwarded = pancodePaneEnv(
 			{
 				[APPROVED_WORKSPACE_ENV]: "11111111-1111-1111-1111-111111111111",
+				[LAUNCHER_WINDOW_ENV]: "1",
 				PANCODE_TERMINAL_SIZE: "100x30",
+				PANCODE_TERMINAL_BACKGROUND: "0e1113",
 				PANCODE_HOME: "/tmp/h",
 			},
 			[],
 		);
 		equal(forwarded[APPROVED_WORKSPACE_ENV], undefined);
-		equal(forwarded.PANCODE_TERMINAL_SIZE, undefined);
+		equal(forwarded[LAUNCHER_WINDOW_ENV], undefined);
+		equal(forwarded.PANCODE_TERMINAL_SIZE, "100x30");
+		equal(forwarded.PANCODE_TERMINAL_BACKGROUND, "0e1113");
 		equal(forwarded.PANCODE_HOME, "/tmp/h");
 	});
 
