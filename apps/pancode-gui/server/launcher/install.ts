@@ -5,10 +5,25 @@ import { access, lstat, realpath, stat, unlink, writeFile } from "node:fs/promis
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
-import { makeDirectory, resolvePancodeDirs, xdgBaseDir } from "../pancode/http-shims.js";
+import {
+	findPanterm,
+	makeDirectory,
+	pantermConfigDir,
+	pantermShell,
+	resolvePackageRoot,
+	resolvePancodeDirs,
+	writePantermConfig,
+	xdgBaseDir,
+} from "../pancode/http-shims.js";
 import { desktopEntry, type LaunchPaths, launcherId, launcherUnsupported } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
-import { defaultMacosApplicationsDir, installMacosApp, macosAppStatus, uninstallMacosApp } from "./macos-app.js";
+import {
+	defaultMacosApplicationsDir,
+	installMacosApp,
+	macosAppStatus,
+	resolveStableLauncher,
+	uninstallMacosApp,
+} from "./macos-app.js";
 
 const names = { entry: `${launcherId}.desktop`, manifest: `${launcherId}.desktop.owner.json` };
 const defaultMacosManifestDir = () => join(resolvePancodeDirs().state, "gui/background");
@@ -82,11 +97,13 @@ export async function launcherStatus(
 			desktopEntry(value.launch) === entry;
 		if (owned) {
 			await access(value.launch.node, constants.X_OK);
+			if (value.launch.panterm) await access(value.launch.panterm, constants.X_OK);
 			for (const path of [
 				value.launch.node,
 				value.launch.entry,
 				...(value.launch.loader ? [value.launch.loader] : []),
 				...(value.launch.icon ? [value.launch.icon] : []),
+				...(value.launch.panterm ? [value.launch.panterm, join(value.launch.pantermConfig, "config.toml")] : []),
 			]) {
 				await access(path, constants.R_OK);
 				if (!(await stat(path)).isFile()) throw new Error("Launcher target is not a file.");
@@ -142,6 +159,9 @@ export async function installLauncher(
 		...(paths.icon ? { icon: await realpath(paths.icon) } : {}),
 		entry: await realpath(paths.entry),
 		...(paths.background ? { background: await realpath(paths.background) } : {}),
+		...(paths.panterm && paths.pantermConfig
+			? { panterm: await realpath(paths.panterm), pantermConfig: await realpath(paths.pantermConfig) }
+			: {}),
 	};
 	const entry = desktopEntry(launch);
 	const state = await launcherStatus(prefix, platform);
@@ -194,6 +214,29 @@ export async function uninstallLauncher(
 	return launcherStatus(prefix, platform);
 }
 
+/**
+ * The paths of an entry that opens PanTerm running the terminal app, after writing PanCode's PanTerm configuration;
+ * `paths` unchanged, so the entry stays the GUI's, when PanTerm is not installed or this PanCode has no terminal command.
+ */
+async function withPanterm(paths: LaunchPaths): Promise<LaunchPaths> {
+	const panterm = findPanterm();
+	if (panterm === null) return paths;
+	// An installer-managed PanCode keeps a launcher on PATH that follows upgrades; a checkout runs its built CLI.
+	const stable = await resolveStableLauncher(await realpath(paths.entry));
+	const cli = join(resolvePackageRoot(), "dist/cli/index.js");
+	const command =
+		stable !== null
+			? [stable]
+			: await stat(cli).then(
+					async (info) => (info.isFile() ? [await realpath(paths.node), cli] : null),
+					() => null,
+				);
+	if (command === null) return paths;
+	const config = pantermConfigDir();
+	writePantermConfig(config, pantermShell({ kind: "posix", command }));
+	return { ...paths, panterm, pantermConfig: config };
+}
+
 export async function launcher(args: string[], paths: LaunchPaths, platform: NodeJS.Platform = process.platform) {
 	const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { prefix: { type: "string" } } });
 	const command = positionals[0];
@@ -208,7 +251,7 @@ export async function launcher(args: string[], paths: LaunchPaths, platform: Nod
 			: xdgBaseDir(process.env.XDG_DATA_HOME, join(homedir(), ".local/share")));
 	const result =
 		command === "install"
-			? await installLauncher(prefix, paths, platform)
+			? await installLauncher(prefix, platform === "linux" ? await withPanterm(paths) : paths, platform)
 			: command === "uninstall"
 				? await uninstallLauncher(prefix, platform)
 				: await launcherStatus(prefix, platform);

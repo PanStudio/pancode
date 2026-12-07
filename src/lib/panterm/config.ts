@@ -18,6 +18,8 @@ import {
 	type ThemeBackground,
 } from "../../core/theme-token-hex.js";
 import { stringifyTomlDocument } from "../../core/toml.js";
+import { resolvePancodeDirs } from "../../core/xdg.js";
+import { resolveProgramBinary } from "../programs/resolve.js";
 
 /** The program PanTerm starts in each window or tab, and its arguments. */
 export interface PantermShell {
@@ -104,4 +106,14 @@ export function writePantermConfig(dir: string, shell: PantermShell): void {
 	for (const [relative, content] of Object.entries(pantermConfigFiles(shell))) {
 		safeResourceWrite(join(dir, relative), content, { mode: 0o644 });
 	}
+}
+
+/** The `--config-dir` of this home's PanTerm: PanCode writes its files there, and PanTerm keeps its window state there. */
+export function pantermConfigDir(): string {
+	return join(resolvePancodeDirs().state, "panterm");
+}
+
+/** The PanTerm executable PanCode's desktop entry starts, through the programs ladder; null when none is installed. */
+export function findPanterm(): string | null {
+	return resolveProgramBinary("panterm").binaryPath;
 }

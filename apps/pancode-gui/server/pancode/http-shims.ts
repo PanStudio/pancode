@@ -46,5 +46,11 @@ export { readInstallerRecord } from "../../../../src/domains/install/install-met
 export { startDailyUpdates } from "../../../../src/domains/install/update-check.js";
 export { getVersionInfo } from "../../../../src/domains/install/version.js";
 export { ESCAPE_SCOPE_OPTION_PREFIX } from "../../../../src/domains/safety/escape-scope.js";
+export {
+	findPanterm,
+	pantermConfigDir,
+	pantermShell,
+	writePantermConfig,
+} from "../../../../src/lib/panterm/config.js";
 export { redactCommandOutputSecrets } from "../../../../src/lib/secrets/redact.js";
 export { WORKSPACE_SECRET_PATHS } from "../../../../src/lib/secrets/secret-paths.js";
