@@ -112,6 +112,54 @@ function nonZero(quantity: Quantity | null | undefined): quantity is Quantity {
 		: fact.unknownCount > 0 || factKnownValue(fact) > 0;
 }
 
+/** A positive known duration from a read-model quantity; null when absent, unknown-only, or zero. */
+function positiveDuration(quantity: Quantity | null | undefined): string | null {
+	if (!quantity || !contributed(quantity)) return null;
+	const knownVal = factKnownValue(quantity.fact);
+	if (!Number.isFinite(knownVal) || knownVal <= 0) return null;
+	const figure = usageLineFigure(quantity);
+	return usageSaysNothing(figure) ? null : figure;
+}
+
+/** Session timing breakdown from already-recorded telemetry quantities: settle, first token, overhead parts, admission wait. */
+function sessionTimingRow(view: TelemetryView, session: ReturnType<TelemetryView["session"]>): FactRow | null {
+	const read = (metric: FactMetric) => view.quantity(factRef({ scope: "session", owner: view.sessionId, metric }));
+	const settle = positiveDuration(read("settle"));
+	const firstToken = positiveDuration(read("firstToken"));
+	const admissionWait = positiveDuration(read("admissionWait"));
+	const model = positiveDuration(session.overhead.model);
+	const tool = positiveDuration(session.overhead.tool);
+	const network = positiveDuration(session.overhead.network);
+	const harness = positiveDuration(session.overhead.harness);
+	const parts = [
+		...(firstToken !== null ? [`first token ${firstToken}`] : []),
+		...(model !== null ? [`model ${model}`] : []),
+		...(tool !== null ? [`tools ${tool}`] : []),
+		...(network !== null ? [`network ${network}`] : []),
+		...(harness !== null ? [`harness ${harness}`] : []),
+		...(admissionWait !== null ? [`admission wait ${admissionWait}`] : []),
+	];
+	const primary = settle ?? model;
+	if (primary === null && parts.length === 0) return null;
+	return figureRow("time", primary ?? GLYPH.none, parts.length > 0 ? parts.join(` ${GLYPH.sep} `) : undefined);
+}
+
+/** Per-model timing breakdown from already-recorded telemetry quantities. */
+function modelTimingRow(view: TelemetryView, modelKey: string): FactRow | null {
+	const settle = positiveDuration(sessionTokenQuantity(view, "settle", modelKey));
+	const firstToken = positiveDuration(sessionTokenQuantity(view, "firstToken", modelKey));
+	const modelTime = positiveDuration(sessionTokenQuantity(view, "modelTime", modelKey));
+	const admissionWait = positiveDuration(sessionTokenQuantity(view, "admissionWait", modelKey));
+	const primary = settle ?? modelTime;
+	const parts = [
+		...(firstToken !== null ? [`first token ${firstToken}`] : []),
+		...(settle !== null && modelTime !== null ? [`streaming ${modelTime}`] : []),
+		...(admissionWait !== null ? [`admission wait ${admissionWait}`] : []),
+	];
+	if (primary === null && parts.length === 0) return null;
+	return figureRow("time", primary ?? GLYPH.none, parts.length > 0 ? parts.join(` ${GLYPH.sep} `) : undefined);
+}
+
 /**
  * This tally sums what providers reported and never estimates, while the chat
  * panel falls back to estimating from the reasoning text a turn displayed. On a
@@ -397,8 +445,10 @@ function summaryRows(
 	const creditFigure = !contributed(usd) || usageUnmeasured(usd) ? credits : null;
 	const noteParts = creditFigure === null ? receipt : receipt.filter((part) => part.text !== creditFigure);
 	const receiptNote = noteParts.length > 0 ? receiptText(noteParts) : undefined;
+	const timingRow = sections !== "totals" ? sessionTimingRow(view, session) : null;
 	return [
 		callRow(view, groups, sections),
+		...(timingRow !== null ? [timingRow] : []),
 		...(sections !== "totals" ? [["harness overhead", usageFigure(session.overhead.share)] as const] : []),
 		...(usageNotes.length > 0 ? [["usage data", "", usageNotes.join(` ${GLYPH.sep} `)] as const] : []),
 		// The calls row carries its never-sent count; a separate row is needed only when it could not.
@@ -618,10 +668,12 @@ function modelLines(
 		const credits =
 			economy !== undefined && (!contributed(group.usd) || usageUnmeasured(group.usd)) ? creditCost(economy) : null;
 		const premium = premiumByModel.get(group.key) ?? null;
+		const modelTiming = sections !== "totals" ? modelTimingRow(view, group.key) : null;
 		lines.push(
 			...kvBlock(
 				[
 					["model calls", group.calls.display],
+					...(modelTiming !== null ? [modelTiming] : []),
 					...(credits !== null
 						? [figureRow("cost", credits)]
 						: contributed(group.usd)

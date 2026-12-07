@@ -8,6 +8,7 @@ import type { Quantity } from "../core/telemetry/dto-quantities.js";
 import { type FactMetric, factRef } from "../core/telemetry/dto-refs.js";
 import type { EconomyQuantities } from "../core/telemetry/economy.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
+import { factKnownValue } from "../core/telemetry/known.js";
 import { freshCachedTokens, renderUpperBound } from "../core/telemetry/render.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
@@ -18,6 +19,7 @@ import {
 	usageGap,
 	usageLineFigure,
 	usageLineNotes,
+	usageSaysNothing,
 } from "../core/views/usage-words.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import {
@@ -38,7 +40,7 @@ import type { TelemetryContract } from "../domains/telemetry/index.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { COUNCIL_SEALED_REPORT_AGENT_ID } from "../session-control/council.js";
 import type { WorkerRunResultFacts } from "../session-control/worker-stream.js";
-import { sessionTokenQuantity } from "./turn-spend.js";
+import { contributed, sessionTokenQuantity } from "./turn-spend.js";
 import {
 	neverSentCallCount,
 	sentCallCount,
@@ -220,6 +222,12 @@ export type ExitSpend =
 			callTime: string | null;
 			/** `4 calls had no timing data`, said once after the time rather than inside it (F4). */
 			callTimeCoverage: string | null;
+			/** Cumulative tool execution time from the session overhead fold; absent when unmeasured or zero. */
+			toolTime?: string;
+			/** Cumulative harness work time before sending from the session overhead fold; absent when unmeasured or zero. */
+			harnessTime?: string;
+			/** Cumulative admission hold time across session calls; absent when unmeasured or zero. */
+			admissionWait?: string;
 			models: ReadonlyArray<{ key: string; calls: string; cost: string; breakdown: string }>;
 			/** The session's verified outcomes and its tokens and cost per outcome, as /usage words them. */
 			verified: VerifiedOutcomeWords;
@@ -272,6 +280,15 @@ function tokenBreakdown(view: TelemetryView, model?: string): string {
 	return [...figures, ...notes].join(` ${GLYPH.sep} `);
 }
 
+/** A positive known duration from a read-model quantity; null when absent, unknown-only, or zero. */
+function positiveDuration(quantity: Quantity | null | undefined): string | null {
+	if (!quantity || !contributed(quantity)) return null;
+	const knownVal = factKnownValue(quantity.fact);
+	if (!Number.isFinite(knownVal) || knownVal <= 0) return null;
+	const figure = usageLineFigure(quantity);
+	return usageSaysNothing(figure) ? null : figure;
+}
+
 export function exitSpend(
 	view: TelemetryView | null | undefined,
 	visitFrom: string,
@@ -286,6 +303,11 @@ export function exitSpend(
 	// calls are in it as they are in `visitCalls`; parallel calls add up, so it is model-call time, not wall time.
 	const callTime = sentCallTime(view, visitFrom);
 	const cacheRead = view.quantity(factRef({ scope: "session", owner: view.sessionId, metric: "cacheRead" }));
+	const toolTime = positiveDuration(session.overhead.tool);
+	const harnessTime = positiveDuration(session.overhead.harness);
+	const admissionWait = positiveDuration(
+		view.quantity(factRef({ scope: "session", owner: view.sessionId, metric: "admissionWait" })),
+	);
 	return {
 		kind: "ready",
 		// The total's own gap counts a call that reported in and out but no cache read as a call with no usage data, so
@@ -301,6 +323,9 @@ export function exitSpend(
 		byRole: session.byRole.map((row) => `${row.role} ${row.calls.display}`).join(` ${GLYPH.sep} `),
 		callTime: callTime === null ? null : usageLineFigure(callTime.time),
 		callTimeCoverage: usageCoverage(usageGap(callTime?.time) + (callTime?.untimed ?? 0), "timing data"),
+		...(toolTime !== null ? { toolTime } : {}),
+		...(harnessTime !== null ? { harnessTime } : {}),
+		...(admissionWait !== null ? { admissionWait } : {}),
 		models: view.cost("model").groups.map((group) => ({
 			key: group.key,
 			calls: group.calls.display,
