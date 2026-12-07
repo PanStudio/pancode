@@ -10,20 +10,14 @@ import {
 	makeDirectory,
 	pantermConfigDir,
 	pantermShell,
-	resolvePackageRoot,
 	resolvePancodeDirs,
 	writePantermConfig,
 	xdgBaseDir,
 } from "../pancode/http-shims.js";
 import { desktopEntry, type LaunchPaths, launcherId, launcherUnsupported } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
-import {
-	defaultMacosApplicationsDir,
-	installMacosApp,
-	macosAppStatus,
-	resolveStableLauncher,
-	uninstallMacosApp,
-} from "./macos-app.js";
+import { defaultMacosApplicationsDir, installMacosApp, macosAppStatus, uninstallMacosApp } from "./macos-app.js";
+import { terminalCommand } from "./panterm.js";
 
 const names = { entry: `${launcherId}.desktop`, manifest: `${launcherId}.desktop.owner.json` };
 const defaultMacosManifestDir = () => join(resolvePancodeDirs().state, "gui/background");
@@ -221,16 +215,7 @@ export async function uninstallLauncher(
 async function withPanterm(paths: LaunchPaths): Promise<LaunchPaths> {
 	const panterm = findPanterm();
 	if (panterm === null) return paths;
-	// An installer-managed PanCode keeps a launcher on PATH that follows upgrades; a checkout runs its built CLI.
-	const stable = await resolveStableLauncher(await realpath(paths.entry));
-	const cli = join(resolvePackageRoot(), "dist/cli/index.js");
-	const command =
-		stable !== null
-			? [stable]
-			: await stat(cli).then(
-					async (info) => (info.isFile() ? [await realpath(paths.node), cli] : null),
-					() => null,
-				);
+	const command = await terminalCommand(paths);
 	if (command === null) return paths;
 	const config = pantermConfigDir();
 	writePantermConfig(config, pantermShell({ kind: "posix", command }));

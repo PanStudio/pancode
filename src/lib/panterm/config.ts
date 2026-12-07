@@ -19,7 +19,7 @@ import {
 } from "../../core/theme-token-hex.js";
 import { stringifyTomlDocument } from "../../core/toml.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
-import { resolveProgramBinary } from "../programs/resolve.js";
+import { findExecutableOnPath, resolveProgramBinary } from "../programs/resolve.js";
 
 /** The program PanTerm starts in each window or tab, and its arguments. */
 export interface PantermShell {
@@ -101,11 +101,13 @@ export function pantermConfigFiles(shell: PantermShell): Record<string, string> 
 	};
 }
 
-/** Write PanCode's PanTerm configuration into `dir`, replacing what an earlier PanCode wrote there. */
-export function writePantermConfig(dir: string, shell: PantermShell): void {
-	for (const [relative, content] of Object.entries(pantermConfigFiles(shell))) {
-		safeResourceWrite(join(dir, relative), content, { mode: 0o644 });
-	}
+/** Write PanCode's PanTerm configuration into `dir`, replacing what an earlier PanCode wrote there; returns the paths. */
+export function writePantermConfig(dir: string, shell: PantermShell): string[] {
+	return Object.entries(pantermConfigFiles(shell)).map(([relative, content]) => {
+		const path = join(dir, relative);
+		safeResourceWrite(path, content, { mode: 0o644 });
+		return path;
+	});
 }
 
 /** The `--config-dir` of this home's PanTerm: PanCode writes its files there, and PanTerm keeps its window state there. */
@@ -116,4 +118,14 @@ export function pantermConfigDir(): string {
 /** The PanTerm executable PanCode's desktop entry starts, through the programs ladder; null when none is installed. */
 export function findPanterm(): string | null {
 	return resolveProgramBinary("panterm").binaryPath;
+}
+
+/**
+ * Under WSL, the Windows PanTerm on the Windows PATH that WSL appends to its own, as a Windows path; null when there is
+ * none or it lies outside a drive WSL mounts under /mnt.
+ */
+export function findWindowsPanterm(env: NodeJS.ProcessEnv = process.env): string | null {
+	const found = findExecutableOnPath("panterm.exe", { platform: "linux", env });
+	const mounted = found === null ? null : /^\/mnt\/([a-z])\/(.+)$/u.exec(found);
+	return mounted?.[1] && mounted[2] ? `${mounted[1].toUpperCase()}:\\${mounted[2].replaceAll("/", "\\")}` : null;
 }
