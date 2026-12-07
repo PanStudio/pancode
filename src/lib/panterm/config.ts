@@ -10,7 +10,7 @@
  * the system appearance (`[adaptive-theme]`, resolved as `themes/<name>.toml`). Window geometry and fonts are PanTerm's.
  */
 
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import {
@@ -111,7 +111,17 @@ export function pantermConfigFiles(shell: PantermShell): Record<string, string> 
 export function writePantermConfig(dir: string, shell: PantermShell): string[] {
 	return Object.entries(pantermConfigFiles(shell)).map(([relative, content]) => {
 		const path = join(dir, relative);
-		safeResourceWrite(path, content, { mode: 0o644 });
+		const next = Buffer.from(content);
+		let unchanged = false;
+		try {
+			const info = lstatSync(path);
+			if (info.isFile() && !info.isSymbolicLink() && info.size === next.byteLength) {
+				unchanged = readFileSync(path).equals(next);
+			}
+		} catch {
+			/* Missing or unreadable file is replaced via safeResourceWrite. */
+		}
+		if (!unchanged) safeResourceWrite(path, next, { mode: 0o644 });
 		return path;
 	});
 }
