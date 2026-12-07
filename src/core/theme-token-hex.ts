@@ -259,3 +259,11 @@ export type PancodeToken = keyof typeof NAMED_TOKEN_COLOR;
 export function tokenHex(token: PancodeToken, background: ThemeBackground | null = null): Hex {
 	return paletteProjection(NAMED_TOKEN_COLOR[token], background)[0];
 }
+
+// Generated from site/design-system.json by site/tokens.mjs. Edit the source, then regenerate.
+/** Each theme's page ground and primary text, for a terminal that paints PanCode's ground. */
+export const BRAND_GROUND = {
+	dark: { paper: "#0e1113", ink: "#ebeff2" },
+	light: { paper: "#f6f1e6", ink: "#151c1f" },
+} as const satisfies Record<ThemeBackground, { readonly paper: Hex; readonly ink: Hex }>;
+// End of generated rows.

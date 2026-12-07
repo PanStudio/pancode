@@ -65,6 +65,8 @@ const httpModules = new Map([
 	["src/lib/secrets/redact.ts", new Set(["redactCommandOutputSecrets"])],
 	// A file preview withholds what the engine treats as secret, content checks included.
 	["src/core/sandbox/secret-files.ts", new Set(["isSecretPath"])],
+	// The desktop entry opens PanTerm running the terminal app when PanTerm is installed, with PanCode's PanTerm config.
+	["src/lib/panterm/config.ts", new Set(["findPanterm", "pantermConfigDir", "pantermShell", "writePantermConfig"])],
 ]);
 // The read-model DTO schemas and types cross into the browser contract through wire-shims (#434). dto.ts and its
 // leaf modules keep a typebox-only value-import closure, which the closure test below holds for the whole contract

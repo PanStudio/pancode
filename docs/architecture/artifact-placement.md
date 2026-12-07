@@ -48,6 +48,7 @@ Markdown.
 | Script runs | `.pancode/runs/<runId>/` | Human transient and provenance |
 | Board fact files | XDG state `board/projects/<key>/facts/<kind>-<id>.json`, keyed by the project root's real path: `pancode.board.fact/v1` records that analysis scripts write for the board's views through `PANCODE_BOARD_FACTS`, which the main session's sandbox keeps writable ([board views](board-views.md#board-fact-files)) | Agent-to-agent |
 | Tool-result and harness scratch | XDG state `scratch/`, with tool offloads grouped by session | Agent-to-agent |
+| PanTerm configuration | XDG state `panterm/`, the `--config-dir` of the PanTerm that PanCode's desktop entry starts: `pancode gui launcher install` rewrites `config.toml`, `themes/pancode-dark.toml` and `themes/pancode-light.toml`, and PanTerm keeps its own window state beside them | Agent-to-agent |
 | Run evidence | XDG state `telemetry/runs/<runId>/`, the run's sealed telemetry scope | Human transient (`pancode evidence`) |
 | Approved memory | XDG data `memory/records.json` | Human transient (`pancode memory`) |
 | Session ledgers | XDG state `sessions/` | Agent-to-agent |
