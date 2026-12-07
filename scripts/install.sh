@@ -729,7 +729,39 @@ panterm_already_installed() {
 		[ "$(panterm_receipt_field "$pt_receipt" distro)" = "${WSL_DISTRO_NAME:-}" ] || return 1
 	fi
 	pt_bin_sha="$(panterm_receipt_field "$pt_receipt" binarySha256)"
-	[ -n "$pt_bin_sha" ] && [ "$(sha256_of "$pt_dir/$pt_bin")" = "$pt_bin_sha" ]
+	[ -n "$pt_bin_sha" ] && [ "$(sha256_of "$pt_dir/$pt_bin")" = "$pt_bin_sha" ] || return 1
+	if [ "$panterm_mode" = darwin ]; then
+		[ ! -L "$pt_receipt" ] || return 1
+		pt_entries="$(awk '
+			/"fileSha256"[[:space:]]*:[[:space:]]*\{/ { in_map = 1; next }
+			in_map && /^[[:space:]]*\}/ { in_map = 0; next }
+			in_map {
+				line = $0
+				sub(/^[[:space:]]*"/, "", line)
+				sep = index(line, "\": \"")
+				if (sep == 0) next
+				rel = substr(line, 1, sep - 1)
+				rest = substr(line, sep + 4)
+				endq = index(rest, "\"")
+				if (endq == 0) next
+				sha = substr(rest, 1, endq - 1)
+				print sha " " rel
+			}
+		' "$pt_receipt")"
+		[ -n "$pt_entries" ] || return 1
+		pt_verified=0
+		while IFS= read -r pt_line; do
+			pt_fsha="${pt_line%% *}"
+			pt_frel="${pt_line#* }"
+			case "$pt_frel" in '' | /* | *..* | *\\*) return 1 ;; esac
+			[ -f "$pt_dir/$pt_frel" ] && [ ! -L "$pt_dir/$pt_frel" ] || return 1
+			[ "$(sha256_of "$pt_dir/$pt_frel")" = "$pt_fsha" ] || return 1
+			pt_verified=1
+		done <<EOF
+$pt_entries
+EOF
+		[ "$pt_verified" = 1 ] || return 1
+	fi
 }
 
 # Decides whether and where PanTerm is provisioned on this host:
@@ -751,17 +783,18 @@ plan_panterm() {
 	panterm_changed=0
 	wsl_localappdata=""
 
-	case "$target" in
-		darwin-arm64 | darwin-x64)
-			panterm_mode=darwin
-			panterm_target="$target"
-			panterm_ext=tar.gz
-			panterm_bin_name="bundle.noindex/PanTerm.app/Contents/MacOS/panterm"
-			return 0
-			;;
-	esac
-
 	case "$os" in
+		darwin)
+			case "$target" in
+				darwin-arm64 | darwin-x64)
+					panterm_mode=darwin
+					panterm_target="$target"
+					panterm_ext=tar.gz
+					panterm_bin_name="bundle.noindex/PanTerm.app/Contents/MacOS/panterm"
+					return 0
+					;;
+			esac
+			;;
 		linux)
 			if is_wsl_host && [ "$arch" = x64 ] && { [ -z "${PANCODE_TARGET:-}" ] || [ "$target" = linux-x64 ]; }; then
 				panterm_mode=wsl
@@ -1103,30 +1136,48 @@ function parseTarNumber(buf, start, len) {
 }
 
 function parsePaxRecords(payload) {
+	const allowed = new Set(["path", "linkpath", "size"]);
 	const out = {};
 	let pos = 0;
 	while (pos < payload.length) {
 		const sp = payload.indexOf(0x20, pos);
-		if (sp < 0) break;
+		if (sp < 0) throw new Error("corrupt PAX header record");
 		const recLen = parseInt(payload.subarray(pos, sp).toString("ascii"), 10);
 		if (!Number.isFinite(recLen) || recLen <= sp - pos + 1 || pos + recLen > payload.length) {
 			throw new Error("corrupt PAX header record");
 		}
 		const body = payload.subarray(sp + 1, pos + recLen).toString("utf8").replace(/\n$/, "");
 		const eq = body.indexOf("=");
-		if (eq > 0) out[body.slice(0, eq)] = body.slice(eq + 1);
+		if (eq <= 0) throw new Error("corrupt PAX header key");
+		const key = body.slice(0, eq);
+		if (!allowed.has(key)) throw new Error("disallowed PAX key in macOS archive: " + key);
+		out[key] = body.slice(eq + 1);
 		pos += recLen;
 	}
 	return out;
 }
 
-function isMachO(buf) {
-	if (!buf || buf.length < 4) return false;
+function isMachOForTarget(buf, targetName) {
+	const expectedCpu = targetName === "darwin-arm64" ? 0x0100000c : (targetName === "darwin-x64" ? 0x01000007 : 0);
+	if (!expectedCpu || !buf || buf.length < 8) return false;
 	const magic = buf.readUInt32BE(0);
-	return [0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca].includes(magic);
+	if (magic === 0xcffaedfe) return buf.readUInt32LE(4) === expectedCpu;
+	if (magic === 0xfeedfacf) return buf.readUInt32BE(4) === expectedCpu;
+	if (magic === 0xcafebabe || magic === 0xcafebabf || magic === 0xbebafeca || magic === 0xbfbafeca) {
+		const be = magic === 0xcafebabe || magic === 0xcafebabf;
+		const entrySize = (magic === 0xcafebabf || magic === 0xbfbafeca) ? 32 : 20;
+		const count = be ? buf.readUInt32BE(4) : buf.readUInt32LE(4);
+		if (count === 0 || count > 64 || 8 + count * entrySize > buf.length) return false;
+		for (let i = 0; i < count; i++) {
+			const cpu = be ? buf.readUInt32BE(8 + i * entrySize) : buf.readUInt32LE(8 + i * entrySize);
+			if (cpu === expectedCpu) return true;
+		}
+		return false;
+	}
+	return false;
 }
 
-function validateDarwinTarGz(file) {
+function validateDarwinTarGz(file, targetName) {
 	const raw = zlib.gunzipSync(fs.readFileSync(file));
 	const dirs = new Set();
 	const regFiles = new Map();
@@ -1151,7 +1202,7 @@ function validateDarwinTarGz(file) {
 		const linkName = header.subarray(157, 257).toString("utf8").replace(/\0.*$/, "");
 		const mode = parseTarNumber(header, 100, 8);
 		const typeflag = String.fromCharCode(header[156]);
-		const isMeta = typeflag === "L" || typeflag === "K" || typeflag === "x" || typeflag === "g";
+		const isMeta = typeflag === "L" || typeflag === "K" || typeflag === "x";
 		if (!isMeta && (mode & 0o6000) !== 0) throw new Error("special mode bit refused in macOS archive");
 		const headerSize = parseTarNumber(header, 124, 12);
 		const size = !isMeta && pendingPax && pendingPax.size !== undefined ? parseInt(pendingPax.size, 10) : headerSize;
@@ -1164,7 +1215,6 @@ function validateDarwinTarGz(file) {
 		if (typeflag === "L") { pendingLongName = payload.toString("utf8").replace(/\0.*$/, ""); continue; }
 		if (typeflag === "K") { pendingLongLink = payload.toString("utf8").replace(/\0.*$/, ""); continue; }
 		if (typeflag === "x") { pendingPax = parsePaxRecords(payload); continue; }
-		if (typeflag === "g") continue;
 		const fullName = (pendingPax && pendingPax.path !== undefined) ? pendingPax.path : (pendingLongName !== null ? pendingLongName : (prefix ? prefix + "/" + rawName : rawName));
 		const fullLink = (pendingPax && pendingPax.linkpath !== undefined) ? pendingPax.linkpath : (pendingLongLink !== null ? pendingLongLink : linkName);
 		pendingLongName = null;
@@ -1207,10 +1257,10 @@ function validateDarwinTarGz(file) {
 			if (symlinks.has(parts.slice(0, i).join("/"))) throw new Error("archive member traverses symlink");
 		}
 	}
-	for (const [linkRel, target] of symlinks.entries()) {
+	for (const [linkRel, linkTarget] of symlinks.entries()) {
 		const parentParts = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
 		const cur = [...parentParts];
-		const pending = target.split("/");
+		const pending = linkTarget.split("/");
 		let hops = 0;
 		while (pending.length > 0) {
 			const seg = pending.shift();
@@ -1234,8 +1284,12 @@ function validateDarwinTarGz(file) {
 	}
 	if (!regFiles.has("Contents/Info.plist")) throw new Error("macOS archive missing Info.plist");
 	const binPayload = regFiles.get("Contents/MacOS/panterm");
-	if (!isMachO(binPayload)) throw new Error("macOS archive missing valid Mach-O executable");
-	return { symlinks };
+	if (!isMachOForTarget(binPayload, targetName)) throw new Error("macOS archive missing valid Mach-O executable for target");
+	const expectedFiles = new Map();
+	for (const [rel, payload] of regFiles.entries()) {
+		expectedFiles.set("bundle.noindex/PanTerm.app/" + rel, sha256(payload));
+	}
+	return { symlinks, expectedFiles };
 }
 
 function swapAndPruneVersionDir(staging, destDir, parent, version, dataRoot) {
@@ -1247,7 +1301,27 @@ function swapAndPruneVersionDir(staging, destDir, parent, version, dataRoot) {
 	const retired = path.join(parent, "." + version + ".replaced-" + stamp);
 	let retiredOld = false;
 	try {
-		if (fs.existsSync(destDir)) {
+		let destExists = false;
+		try {
+			fs.lstatSync(destDir);
+			destExists = true;
+		} catch {}
+		if (destExists) {
+			let owned = false;
+			try {
+				const st = fs.lstatSync(destDir);
+				if (st.isDirectory() && !st.isSymbolicLink()) {
+					const receiptPath = path.join(destDir, "pancode-install.json");
+					const rSt = fs.lstatSync(receiptPath);
+					if (rSt.isFile() && !rSt.isSymbolicLink()) {
+						const parsed = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+						if (parsed && parsed.owner === "pancode") owned = true;
+					}
+				}
+			} catch {}
+			if (!owned && !force) {
+				throw new Error("target directory already exists without a PanCode receipt; move it aside or rerun with --force");
+			}
 			fs.renameSync(destDir, retired);
 			retiredOld = true;
 		}
@@ -1289,7 +1363,7 @@ function swapAndPruneVersionDir(staging, destDir, parent, version, dataRoot) {
 
 if (mode === "darwin") {
 	if (!/^\d+\.\d+\.\d+(?:-\d+)?$/.test(version)) throw new Error("invalid macOS version directory");
-	const { symlinks } = validateDarwinTarGz(archivePath);
+	const { symlinks, expectedFiles } = validateDarwinTarGz(archivePath, target);
 	if (!fs.existsSync(dataRoot)) {
 		fs.mkdirSync(dataRoot, { recursive: true, mode: 0o700 });
 		try { fs.writeFileSync(path.join(dataRoot, ".pancode-root"), "data\n", { flag: "wx" }); } catch {}
@@ -1308,6 +1382,7 @@ if (mode === "darwin") {
 			throw new Error("extracted macOS archive missing PanTerm.app directory");
 		}
 		const fileHashes = new Map();
+		const extractedSymlinks = new Set();
 		const walkApp = (dir, prefix) => {
 			for (const name of fs.readdirSync(dir)) {
 				const full = path.join(dir, name);
@@ -1317,6 +1392,7 @@ if (mode === "darwin") {
 					if (symlinks.get(rel) !== fs.readlinkSync(full)) {
 						throw new Error("unexpected symlink after macOS extract");
 					}
+					extractedSymlinks.add(rel);
 					continue;
 				}
 				if (st.isDirectory()) {
@@ -1329,11 +1405,16 @@ if (mode === "darwin") {
 			}
 		};
 		walkApp(appRoot, "");
+		if (extractedSymlinks.size !== symlinks.size) throw new Error("extracted macOS symlink set differs from archive");
+		if (fileHashes.size !== expectedFiles.size) throw new Error("extracted macOS file count differs from archive");
+		for (const [key, hash] of fileHashes.entries()) {
+			if (expectedFiles.get(key) !== hash) throw new Error("extracted macOS file hash differs from archive: " + key);
+		}
 		const extractedBin = path.join(staging, ...binName.split("/"));
 		const binStat = fs.lstatSync(extractedBin);
 		if (!binStat.isFile() || binStat.isSymbolicLink()) throw new Error("extracted macOS executable missing");
 		const binBuf = fs.readFileSync(extractedBin);
-		if (!isMachO(binBuf)) throw new Error("extracted macOS executable invalid");
+		if (!isMachOForTarget(binBuf, target)) throw new Error("extracted macOS executable invalid for target");
 		if ((binStat.mode & 0o111) === 0) fs.chmodSync(extractedBin, 0o755);
 		const binarySha256 = sha256(binBuf);
 		const sortedRel = [...fileHashes.keys()].sort();

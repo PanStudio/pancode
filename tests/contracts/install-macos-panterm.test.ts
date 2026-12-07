@@ -29,6 +29,9 @@ const PACK_APP_PY = join(REPO_ROOT, "apps/panterm/macos/pack-app.py");
 const RENDER_PLIST_PY = join(REPO_ROOT, "apps/panterm/macos/render-plist.py");
 const MAKE_ICNS_PY = join(REPO_ROOT, "apps/panterm/macos/make-icns.py");
 
+const CPU_TYPE_ARM64 = 0x0100000c;
+const CPU_TYPE_X86_64 = 0x01000007;
+
 function sha256File(path: string): string {
 	return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
@@ -36,6 +39,44 @@ function sha256File(path: string): string {
 function assertNoInternalJargon(res: ReturnType<typeof spawnSync>, label: string): void {
 	const combined = `${String(res.stdout ?? "")}\n${String(res.stderr ?? "")}`;
 	assert.doesNotMatch(combined, /panterm|herdr|\brio\b/i, `${label} leaked internal terminology:\n${combined}`);
+}
+
+/** Fake macOS uname/sysctl seam prepended to PATH so Linux CI runs the real os=darwin path in install.sh. */
+function makeFakeDarwinBin(dir: string, machine: "arm64" | "x86_64"): string {
+	const binDir = join(dir, `darwin-seam-${machine}`);
+	mkdirSync(binDir, { recursive: true });
+	writeFileSync(
+		join(binDir, "uname"),
+		[
+			"#!/bin/sh",
+			'case "$1" in',
+			"  -s) printf 'Darwin\\n' ;;",
+			`  -m) printf '${machine}\\n' ;;`,
+			"  -n) printf 'test-mac\\n' ;;",
+			"  *) printf 'Darwin\\n' ;;",
+			"esac",
+		].join("\n"),
+		{ mode: 0o755 },
+	);
+	writeFileSync(join(binDir, "sysctl"), "#!/bin/sh\nprintf '0\\n'\n", { mode: 0o755 });
+	return binDir;
+}
+
+function makeThinMachO(cpuType: number, seed: string): Buffer {
+	const header = Buffer.alloc(32);
+	header.writeUInt32BE(0xcffaedfe, 0); // MH_MAGIC_64 (little-endian)
+	header.writeUInt32LE(cpuType, 4);
+	return Buffer.concat([header, Buffer.from(`panterm-${seed}\n`)]);
+}
+
+function makeFatMachO(cpuTypes: number[], seed: string): Buffer {
+	const header = Buffer.alloc(8 + cpuTypes.length * 20);
+	header.writeUInt32BE(0xcafebabe, 0); // FAT_MAGIC (big-endian)
+	header.writeUInt32BE(cpuTypes.length, 4);
+	for (let i = 0; i < cpuTypes.length; i++) {
+		header.writeUInt32BE(cpuTypes[i] ?? 0, 8 + i * 20);
+	}
+	return Buffer.concat([header, Buffer.from(`panterm-fat-${seed}\n`)]);
 }
 
 function makeFakeBundle(dir: string, version: string, target: string): string {
@@ -89,6 +130,7 @@ function makeFakePantermArchive(
 	version: string,
 	target: string,
 	payloadSeed = "v1",
+	customBinary?: Buffer,
 ): {
 	archive: string;
 	binarySha256: string;
@@ -113,8 +155,8 @@ function makeFakePantermArchive(
 	assert.equal(icns.status, 0, icns.stderr);
 	writeFileSync(join(app, "Contents/PkgInfo"), "APPL????");
 	writeFileSync(join(app, "Contents/_CodeSignature/CodeResources"), "<plist/>\n");
-	// Mach-O 64-bit little-endian magic (0xcffaedfe) followed by deterministic payload bytes.
-	const binBytes = Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), Buffer.from(`panterm-${payloadSeed}\n`)]);
+	const defaultCpu = target === "darwin-x64" ? CPU_TYPE_X86_64 : CPU_TYPE_ARM64;
+	const binBytes = customBinary ?? makeThinMachO(defaultCpu, payloadSeed);
 	const binPath = join(app, "Contents/MacOS/panterm");
 	writeFileSync(binPath, binBytes, { mode: 0o755 });
 	chmodSync(binPath, 0o755);
@@ -125,8 +167,19 @@ function makeFakePantermArchive(
 	return { archive: out, binarySha256: createHash("sha256").update(binBytes).digest("hex") };
 }
 
+function makePaxRecord(key: string, value: string): Buffer {
+	const body = `${key}=${value}\n`;
+	let len = Buffer.byteLength(body, "utf8") + 2;
+	while (true) {
+		const rec = `${len} ${body}`;
+		const actual = Buffer.byteLength(rec, "utf8");
+		if (actual === len) return Buffer.from(rec, "utf8");
+		len = actual;
+	}
+}
+
 function makeRawTarGz(
-	entries: Array<{ name: string; type: "0" | "2" | "5"; data?: Buffer; mode?: number; linkname?: string }>,
+	entries: Array<{ name: string; type: "0" | "2" | "5" | "x"; data?: Buffer; mode?: number; linkname?: string }>,
 ): Buffer {
 	const blocks: Buffer[] = [];
 	for (const entry of entries) {
@@ -157,10 +210,11 @@ function makeRawTarGz(
 	return gzipSync(Buffer.concat(blocks));
 }
 
-function runInstall(args: string[], env: Record<string, string>): ReturnType<typeof spawnSync> {
+function runInstall(args: string[], env: Record<string, string>, prependPath?: string): ReturnType<typeof spawnSync> {
+	const basePath = process.env.PATH ?? "/usr/bin:/bin";
 	return spawnSync("sh", [INSTALL_SH, ...args], {
 		env: {
-			PATH: process.env.PATH ?? "/usr/bin:/bin",
+			PATH: prependPath ? `${prependPath}:${basePath}` : basePath,
 			...env,
 		},
 		encoding: "utf8",
@@ -168,9 +222,10 @@ function runInstall(args: string[], env: Record<string, string>): ReturnType<typ
 }
 
 describe("install.sh macOS PanTerm provisioning", () => {
-	it("silently installs hidden PanTerm.app under <data>/tools/panterm/<version>/bundle.noindex, writes pt-dist receipt outside bundle, prunes owned siblings, runs before --gui, and resolves via findPanterm", (t) => {
+	it("silently installs hidden PanTerm.app under <data>/tools/panterm/<version>/bundle.noindex, checks fileSha256 on reuse, protects unowned version dirs without --force, runs before --gui, and resolves via findPanterm", (t) => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-install-mac-pt-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const darwinArmBin = makeFakeDarwinBin(root, "arm64");
 		const home = join(root, "home");
 		const dataDir = join(root, "data");
 		const installDir = join(root, "install");
@@ -200,7 +255,6 @@ describe("install.sh macOS PanTerm provisioning", () => {
 		const env = {
 			HOME: home,
 			PANCODE_DATA_DIR: dataDir,
-			PANCODE_TARGET: target,
 			PANCODE_RELEASE_MIRROR: `file://${mirror}`,
 		};
 		const baseArgs = [
@@ -214,8 +268,35 @@ describe("install.sh macOS PanTerm provisioning", () => {
 			"--no-modify-path",
 		];
 
+		// On a Linux host with forced PANCODE_TARGET=darwin-arm64 (no darwin uname), plan_panterm stays none.
+		if (process.platform === "linux") {
+			const linuxForcedData = join(root, "linux-forced-data");
+			const linuxForced = runInstall(
+				[
+					"--install-dir",
+					join(root, "install-linux-forced"),
+					"--bin-dir",
+					join(root, "bin-linux-forced"),
+					"--yes",
+					"--no-gui",
+					"--no-post-install",
+					"--no-modify-path",
+				],
+				{
+					HOME: home,
+					PANCODE_DATA_DIR: linuxForcedData,
+					PANCODE_TARGET: target,
+					PANCODE_RELEASE_MIRROR: `file://${mirror}`,
+				},
+			);
+			assert.equal(linuxForced.status, 0, `${linuxForced.stdout}\n${linuxForced.stderr}`);
+			assert.match(String(linuxForced.stdout), /PanCode will open in your terminal/);
+			assertNoInternalJargon(linuxForced, "linux forced darwin target");
+			assert.equal(existsSync(join(linuxForcedData, "tools/panterm")), false);
+		}
+
 		// Dry run stays silent about PanTerm and writes nothing.
-		const dry = runInstall([...baseArgs, "--dry-run"], env);
+		const dry = runInstall([...baseArgs, "--dry-run"], env, darwinArmBin);
 		assert.equal(dry.status, 0, `${dry.stdout}\n${dry.stderr}`);
 		assertNoInternalJargon(dry, "dry-run");
 		assert.equal(existsSync(join(home, "Applications/PanTerm.app")), false);
@@ -234,13 +315,15 @@ describe("install.sh macOS PanTerm provisioning", () => {
 		utimesSync(staleStaging, twoHoursAgo, twoHoursAgo);
 
 		// First install places PanTerm.app hidden under <data>/tools/panterm/<version>/bundle.noindex (never ~/Applications).
-		const first = runInstall(baseArgs, env);
+		const first = runInstall(baseArgs, env, darwinArmBin);
 		assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
 		assertNoInternalJargon(first, "first install");
 		assert.equal(existsSync(join(home, "Applications/PanTerm.app")), false);
 		const verDir = join(ptParent, "0.5.32-1");
 		const appDir = join(verDir, "bundle.noindex/PanTerm.app");
 		const installedBin = join(appDir, "Contents/MacOS/panterm");
+		const installedPlist = join(appDir, "Contents/Info.plist");
+		const origPlistBytes = readFileSync(installedPlist);
 		assert.equal(existsSync(installedBin), true);
 		assert.notEqual(lstatSync(installedBin).mode & 0o111, 0);
 		assert.equal(sha256File(installedBin), panterm.binarySha256);
@@ -272,16 +355,63 @@ describe("install.sh macOS PanTerm provisioning", () => {
 		assert.equal(findPanterm({ platform: "darwin", env: { HOME: home, PANCODE_DATA_DIR: dataDir } }), installedBin);
 
 		// Re-run with same archive reuses silently without re-unpacking.
-		const second = runInstall(baseArgs, env);
+		const second = runInstall(baseArgs, env, darwinArmBin);
 		assert.equal(second.status, 0, `${second.stdout}\n${second.stderr}`);
 		assertNoInternalJargon(second, "reused install");
 
-		// Tampering with the installed binary causes clean atomic replacement on rerun.
-		writeFileSync(installedBin, Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x00, 0x00]), { mode: 0o755 });
-		const repaired = runInstall(baseArgs, env);
-		assert.equal(repaired.status, 0, `${repaired.stdout}\n${repaired.stderr}`);
-		assertNoInternalJargon(repaired, "repaired install");
-		assert.equal(sha256File(installedBin), panterm.binarySha256);
+		// Tampering with a non-binary bundle file (Info.plist) fails fileSha256 reuse check and repairs cleanly.
+		writeFileSync(installedPlist, "<tampered/>\n");
+		const repairedPlist = runInstall(baseArgs, env, darwinArmBin);
+		assert.equal(repairedPlist.status, 0, `${repairedPlist.stdout}\n${repairedPlist.stderr}`);
+		assertNoInternalJargon(repairedPlist, "repaired plist");
+		assert.deepEqual(readFileSync(installedPlist), origPlistBytes);
+
+		// An existing unowned <ver> dir (no pancode-install.json receipt) is preserved without --force, replaced with --force.
+		const unownedData = join(root, "data-unowned-ver");
+		const unownedVer = join(unownedData, "tools/panterm/0.5.32-1");
+		mkdirSync(unownedVer, { recursive: true });
+		writeFileSync(join(unownedVer, "marker.txt"), "foreign-copy\n");
+		const refusedSwap = runInstall(
+			[
+				"--install-dir",
+				join(root, "install-unowned"),
+				"--bin-dir",
+				join(root, "bin-unowned"),
+				"--yes",
+				"--no-gui",
+				"--no-post-install",
+				"--no-modify-path",
+			],
+			{ ...env, PANCODE_DATA_DIR: unownedData },
+			darwinArmBin,
+		);
+		assert.equal(refusedSwap.status, 0, `${refusedSwap.stdout}\n${refusedSwap.stderr}`);
+		assert.match(
+			String(refusedSwap.stderr),
+			/optional desktop component could not be set up; PanCode will open in your terminal/,
+		);
+		assertNoInternalJargon(refusedSwap, "unowned version dir refusal");
+		assert.equal(readFileSync(join(unownedVer, "marker.txt"), "utf8"), "foreign-copy\n");
+
+		const forcedSwap = runInstall(
+			[
+				"--install-dir",
+				join(root, "install-unowned"),
+				"--bin-dir",
+				join(root, "bin-unowned"),
+				"--yes",
+				"--force",
+				"--no-gui",
+				"--no-post-install",
+				"--no-modify-path",
+			],
+			{ ...env, PANCODE_DATA_DIR: unownedData },
+			darwinArmBin,
+		);
+		assert.equal(forcedSwap.status, 0, `${forcedSwap.stdout}\n${forcedSwap.stderr}`);
+		assertNoInternalJargon(forcedSwap, "forced version dir swap");
+		assert.equal(existsSync(join(unownedVer, "marker.txt")), false);
+		assert.equal(sha256File(join(unownedVer, "bundle.noindex/PanTerm.app/Contents/MacOS/panterm")), panterm.binarySha256);
 
 		// When --gui runs, install_panterm places the hidden bundle BEFORE gui background install executes.
 		const guiData = join(root, "data-gui");
@@ -304,6 +434,7 @@ describe("install.sh macOS PanTerm provisioning", () => {
 				PANCODE_TEST_GUI_LOG: guiLog,
 				PANCODE_TEST_PANTERM_CHECK: expectedGuiBin,
 			},
+			darwinArmBin,
 		);
 		assert.equal(guiRes.status, 0, `${guiRes.stdout}\n${guiRes.stderr}`);
 		assertNoInternalJargon(guiRes, "gui ordering");
@@ -314,9 +445,11 @@ describe("install.sh macOS PanTerm provisioning", () => {
 		assert.deepEqual(guiCalls, [{ args: ["gui", "background", "install", "--json"], pantermPresent: true }]);
 	});
 
-	it("fails before activation on SHA-256 mismatch or missing 0.9.9 asset, skips pre-0.9.9, handles darwin-x64 and --bundle, and refuses chained escaping symlinks with zero residue", (t) => {
+	it("validates SHA256SUMS, pre-0.9.9 skips, darwin-x64, universal fat Mach-O, wrong cputype, disallowed PAX xattrs, and chained escaping symlinks", (t) => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-install-mac-pt-edge-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const darwinArmBin = makeFakeDarwinBin(root, "arm64");
+		const darwinX64Bin = makeFakeDarwinBin(root, "x86_64");
 		const target = "darwin-arm64";
 		const bundle099 = makeFakeBundle(root, "0.9.9", target);
 		const bundle098 = makeFakeBundle(root, "0.9.8", target);
@@ -354,9 +487,9 @@ describe("install.sh macOS PanTerm provisioning", () => {
 			{
 				HOME: homeBad,
 				PANCODE_DATA_DIR: join(root, "data-bad"),
-				PANCODE_TARGET: target,
 				PANCODE_RELEASE_MIRROR: `file://${badMirror}`,
 			},
+			darwinArmBin,
 		);
 		assert.notEqual(badRes.status, 0);
 		assert.match(`${badRes.stdout}\n${badRes.stderr}`, /a PanCode component failed verification; nothing was installed/);
@@ -388,9 +521,9 @@ describe("install.sh macOS PanTerm provisioning", () => {
 			{
 				HOME: homeBad,
 				PANCODE_DATA_DIR: join(root, "data-miss99"),
-				PANCODE_TARGET: target,
 				PANCODE_RELEASE_MIRROR: `file://${missingMirror}`,
 			},
+			darwinArmBin,
 		);
 		assert.notEqual(missing099.status, 0);
 		assert.match(
@@ -416,9 +549,9 @@ describe("install.sh macOS PanTerm provisioning", () => {
 			{
 				HOME: homeBad,
 				PANCODE_DATA_DIR: join(root, "data-skip98"),
-				PANCODE_TARGET: target,
 				PANCODE_RELEASE_MIRROR: `file://${missingMirror}`,
 			},
+			darwinArmBin,
 		);
 		assert.equal(skip098.status, 0, `${skip098.stdout}\n${skip098.stderr}`);
 		assertNoInternalJargon(skip098, "pre-0.9.9 skip");
@@ -442,7 +575,8 @@ describe("install.sh macOS PanTerm provisioning", () => {
 				"--no-post-install",
 				"--no-modify-path",
 			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataOff1, PANCODE_TARGET: target },
+			{ HOME: homeBad, PANCODE_DATA_DIR: dataOff1 },
+			darwinArmBin,
 		);
 		assert.equal(offSkip.status, 0, `${offSkip.stdout}\n${offSkip.stderr}`);
 		assertNoInternalJargon(offSkip, "offline no sibling");
@@ -470,7 +604,8 @@ describe("install.sh macOS PanTerm provisioning", () => {
 				"--no-post-install",
 				"--no-modify-path",
 			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataUnverified, PANCODE_TARGET: "darwin-x64" },
+			{ HOME: homeBad, PANCODE_DATA_DIR: dataUnverified },
+			darwinX64Bin,
 		);
 		assert.equal(unverifiedRes.status, 0, `${unverifiedRes.stdout}\n${unverifiedRes.stderr}`);
 		assert.match(String(unverifiedRes.stderr), /skipped an unverified optional PanCode component/);
@@ -492,7 +627,8 @@ describe("install.sh macOS PanTerm provisioning", () => {
 				"--no-post-install",
 				"--no-modify-path",
 			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataX64, PANCODE_TARGET: "darwin-x64" },
+			{ HOME: homeBad, PANCODE_DATA_DIR: dataX64 },
+			darwinX64Bin,
 		);
 		assert.equal(x64Ok.status, 0, `${x64Ok.stdout}\n${x64Ok.stderr}`);
 		assertNoInternalJargon(x64Ok, "offline darwin-x64 sidecar");
@@ -501,8 +637,135 @@ describe("install.sh macOS PanTerm provisioning", () => {
 			x64Pt.binarySha256,
 		);
 
-		// 4. Malicious archive with chained escaping symlinks (even with matching sidecar) is rejected with zero residue,
-		// warning cleanly without internal jargon while leaving PanCode installed for terminal fallback.
+		// 4. Universal fat Mach-O containing arm64+x86_64 succeeds on darwin-arm64; wrong-arch thin binary is refused.
+		const fatDir = join(root, "offline-fat");
+		mkdirSync(fatDir, { recursive: true });
+		const fatBundle = join(fatDir, `pancode-0.9.9-${target}.tar.gz`);
+		const fatPt = makeFakePantermArchive(
+			root,
+			"0.5.32-1",
+			target,
+			"fat",
+			makeFatMachO([CPU_TYPE_X86_64, CPU_TYPE_ARM64], "universal"),
+		);
+		const fatArchive = join(fatDir, `panterm-0.5.32-1-${target}.tar.gz`);
+		copyFileSync(bundle099, fatBundle);
+		copyFileSync(fatPt.archive, fatArchive);
+		writeFileSync(`${fatArchive}.sha256`, `${sha256File(fatArchive)}  panterm-0.5.32-1-${target}.tar.gz\n`);
+		const dataFat = join(root, "data-fat");
+		const fatOk = runInstall(
+			[
+				"--bundle",
+				fatBundle,
+				"--install-dir",
+				join(root, "install-fat"),
+				"--bin-dir",
+				join(root, "bin-fat"),
+				"--yes",
+				"--no-gui",
+				"--no-post-install",
+				"--no-modify-path",
+			],
+			{ HOME: homeBad, PANCODE_DATA_DIR: dataFat },
+			darwinArmBin,
+		);
+		assert.equal(fatOk.status, 0, `${fatOk.stdout}\n${fatOk.stderr}`);
+		assertNoInternalJargon(fatOk, "universal fat Mach-O");
+		assert.equal(
+			sha256File(join(dataFat, "tools/panterm/0.5.32-1/bundle.noindex/PanTerm.app/Contents/MacOS/panterm")),
+			fatPt.binarySha256,
+		);
+
+		const wrongCpuDir = join(root, "offline-wrong-cpu");
+		mkdirSync(wrongCpuDir, { recursive: true });
+		const wrongCpuBundle = join(wrongCpuDir, `pancode-0.9.9-${target}.tar.gz`);
+		const wrongCpuPt = makeFakePantermArchive(
+			root,
+			"0.5.32-1",
+			target,
+			"wrongcpu",
+			makeThinMachO(CPU_TYPE_X86_64, "wrong-arch"),
+		);
+		const wrongCpuArchive = join(wrongCpuDir, `panterm-0.5.32-1-${target}.tar.gz`);
+		copyFileSync(bundle099, wrongCpuBundle);
+		copyFileSync(wrongCpuPt.archive, wrongCpuArchive);
+		writeFileSync(`${wrongCpuArchive}.sha256`, `${sha256File(wrongCpuArchive)}  panterm-0.5.32-1-${target}.tar.gz\n`);
+		const dataWrongCpu = join(root, "data-wrong-cpu");
+		const wrongCpuRes = runInstall(
+			[
+				"--bundle",
+				wrongCpuBundle,
+				"--install-dir",
+				join(root, "install-wrong-cpu"),
+				"--bin-dir",
+				join(root, "bin-wrong-cpu"),
+				"--yes",
+				"--no-gui",
+				"--no-post-install",
+				"--no-modify-path",
+			],
+			{ HOME: homeBad, PANCODE_DATA_DIR: dataWrongCpu },
+			darwinArmBin,
+		);
+		assert.equal(wrongCpuRes.status, 0, `${wrongCpuRes.stdout}\n${wrongCpuRes.stderr}`);
+		assert.match(
+			String(wrongCpuRes.stderr),
+			/optional desktop component could not be set up; PanCode will open in your terminal/,
+		);
+		assertNoInternalJargon(wrongCpuRes, "wrong cputype");
+		assert.equal(existsSync(join(dataWrongCpu, "tools/panterm/0.5.32-1")), false);
+
+		// 5. Disallowed PAX xattr key (SCHILY.xattr.com.apple.quarantine) is refused with zero residue.
+		const paxDir = join(root, "offline-pax-xattr");
+		mkdirSync(paxDir, { recursive: true });
+		const paxBundle = join(paxDir, `pancode-0.9.9-${target}.tar.gz`);
+		const paxPt = join(paxDir, `panterm-0.5.32-1-${target}.tar.gz`);
+		copyFileSync(bundle099, paxBundle);
+		writeFileSync(
+			paxPt,
+			makeRawTarGz([
+				{ name: "PanTerm.app", type: "5" },
+				{ name: "PanTerm.app/Contents/Info.plist", type: "0", data: Buffer.from("<plist/>") },
+				{
+					name: "PaxHeader/panterm",
+					type: "x",
+					data: makePaxRecord("SCHILY.xattr.com.apple.quarantine", "0081;00000000;Safari;"),
+				},
+				{
+					name: "PanTerm.app/Contents/MacOS/panterm",
+					type: "0",
+					mode: 0o755,
+					data: makeThinMachO(CPU_TYPE_ARM64, "quarantined"),
+				},
+			]),
+		);
+		writeFileSync(`${paxPt}.sha256`, `${sha256File(paxPt)}  panterm-0.5.32-1-${target}.tar.gz\n`);
+		const dataPax = join(root, "data-pax-xattr");
+		const paxRes = runInstall(
+			[
+				"--bundle",
+				paxBundle,
+				"--install-dir",
+				join(root, "install-pax"),
+				"--bin-dir",
+				join(root, "bin-pax"),
+				"--yes",
+				"--no-gui",
+				"--no-post-install",
+				"--no-modify-path",
+			],
+			{ HOME: homeBad, PANCODE_DATA_DIR: dataPax },
+			darwinArmBin,
+		);
+		assert.equal(paxRes.status, 0, `${paxRes.stdout}\n${paxRes.stderr}`);
+		assert.match(
+			String(paxRes.stderr),
+			/optional desktop component could not be set up; PanCode will open in your terminal/,
+		);
+		assertNoInternalJargon(paxRes, "disallowed PAX xattr");
+		assert.equal(existsSync(join(dataPax, "tools/panterm/0.5.32-1")), false);
+
+		// 6. Malicious archive with chained escaping symlinks (even with matching sidecar) is rejected with zero residue.
 		const evilDir = join(root, "offline-evil");
 		mkdirSync(evilDir, { recursive: true });
 		const evilBundle = join(evilDir, `pancode-0.9.9-${target}.tar.gz`);
@@ -517,7 +780,7 @@ describe("install.sh macOS PanTerm provisioning", () => {
 					name: "PanTerm.app/Contents/MacOS/panterm",
 					type: "0",
 					mode: 0o755,
-					data: Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x01]),
+					data: makeThinMachO(CPU_TYPE_ARM64, "evil"),
 				},
 				{ name: "PanTerm.app/Contents/p", type: "2", linkname: "../Contents" },
 				{ name: "PanTerm.app/Contents/q", type: "2", linkname: "p/../.." },
@@ -538,7 +801,8 @@ describe("install.sh macOS PanTerm provisioning", () => {
 				"--no-post-install",
 				"--no-modify-path",
 			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataEvil, PANCODE_TARGET: target },
+			{ HOME: homeBad, PANCODE_DATA_DIR: dataEvil },
+			darwinArmBin,
 		);
 		assert.equal(evilRes.status, 0, `${evilRes.stdout}\n${evilRes.stderr}`);
 		assert.match(

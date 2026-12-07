@@ -155,9 +155,10 @@ function hasInstallReceipt(versionDir: string): boolean {
 
 function findInProgramsDir(rootDir: string | undefined, platform: NodeJS.Platform): string | null {
 	const root = rootDir?.trim();
-	if (!root || (!isAbsolute(root) && !(platform === "win32" && /^[A-Za-z]:[\\/]/u.test(root)))) return null;
+	if (!root || (!isAbsolute(root) && !/^[A-Za-z]:[\\/]/u.test(root))) return null;
 	const pantermDir = join(root, "panterm");
 	if (platform === "darwin") {
+		if (!isAbsolute(root)) return null;
 		try {
 			const versions = readdirSync(pantermDir)
 				.filter((entry) => PANTERM_VERSION_RE.test(entry))
