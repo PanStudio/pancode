@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { lstat, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, join, win32 } from "node:path";
+import { basename, dirname, join, sep, win32 } from "node:path";
 import {
 	findPanterm,
 	findWindowsPanterm,
@@ -266,6 +266,27 @@ export function visibleWslArguments(scriptPath: string) {
 	return args;
 }
 
+/**
+ * Launches a PowerShell launcher script under `conhost.exe --headless` so Start Menu activation allocates no visible
+ * console window or Windows Terminal flash on Windows 10/11 (I-10).
+ */
+export function headlessPowerShellArguments(scriptPath: string, env: NodeJS.ProcessEnv = {}) {
+	const args = [
+		"--headless",
+		nativeWindowsPowerShellTarget(env),
+		"-NoProfile",
+		"-NonInteractive",
+		"-ExecutionPolicy",
+		"Bypass",
+		"-File",
+		scriptPath,
+	]
+		.map(windowsArgument)
+		.join(" ");
+	if (args.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
+	return args;
+}
+
 export type WindowsEmbeddedLaunchSpec = {
 	mode: "win32" | "wsl";
 	pantermDir: string;
@@ -322,7 +343,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		`$fallbackArgs=${literal(fallbackArgs)}`,
 		...resolveLines,
 		"$launched=$false",
-		"if($pt -and (Test-Path -LiteralPath (Join-Path $cfgDir 'config.toml') -PathType Leaf)){ try { $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$pt; $psi.Arguments=$ptArgs; $psi.UseShellExecute=$true; $psi.WindowStyle=[System.Diagnostics.ProcessWindowStyle]::Normal; [void][System.Diagnostics.Process]::Start($psi); $launched=$true } catch { $launched=$false } }",
+		"if($pt -and (Test-Path -LiteralPath (Join-Path $cfgDir 'config.toml') -PathType Leaf)){ try { $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$pt; $psi.Arguments=$ptArgs; $psi.UseShellExecute=$true; $psi.WindowStyle=[System.Diagnostics.ProcessWindowStyle]::Normal; $proc=[System.Diagnostics.Process]::Start($psi); if($null -ne $proc){ if($proc.WaitForExit(1500)){ $launched=($proc.ExitCode -eq 0) } else { $launched=$true } } } catch { $launched=$false } }",
 		"if(-not $launched){ $sysRoot=if($env:SystemRoot){$env:SystemRoot}else{'C:\\Windows'}; $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=Join-Path $sysRoot 'System32\\conhost.exe'; $psi.Arguments=$fallbackArgs; $psi.UseShellExecute=$true; $psi.WindowStyle=[System.Diagnostics.ProcessWindowStyle]::Normal; [void][System.Diagnostics.Process]::Start($psi) }",
 		"} catch { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show(('PanCode could not open.' + [Environment]::NewLine + $_.Exception.Message + [Environment]::NewLine + 'Run: pancode doctor --fix'), 'PanCode launch failed', 'OK', 'Error'); exit 1 }",
 	].join("\n");
@@ -613,7 +634,8 @@ function nativeMenuMatcher(
 ): RepairShortcutMatcher {
 	const host = nativeWindowsHostTarget(env).toLowerCase();
 	const psTarget = nativeWindowsPowerShellTarget(env).toLowerCase();
-	const launchArgs = visibleWslArguments(join(appDirectory, "launch.ps1"));
+	const headlessLaunchArgs = headlessPowerShellArguments(join(appDirectory, "launch.ps1"), env);
+	const legacyPsLaunchArgs = visibleWslArguments(join(appDirectory, "launch.ps1"));
 	const tail = nativeBackgroundOpenTail(directory);
 	const pantermTarget = panterm?.toLowerCase() ?? null;
 	const pantermArgs = nativePantermArguments(pantermDirectory);
@@ -621,22 +643,29 @@ function nativeMenuMatcher(
 		const target = actual.target.toLowerCase();
 		const isPantermExe = (pantermTarget !== null && target === pantermTarget) || win32.basename(target) === "panterm.exe";
 		return (
-			(target === host && actual.args.endsWith(tail)) ||
-			(target === psTarget && actual.args === launchArgs) ||
+			(target === host && (actual.args.endsWith(tail) || actual.args === headlessLaunchArgs)) ||
+			(target === psTarget && actual.args === legacyPsLaunchArgs) ||
 			(isPantermExe && actual.args === pantermArgs)
 		);
 	};
 }
 
-function wslMenuMatcher(windowsDirectory: string, pantermDirectory: string): RepairShortcutMatcher {
-	const psTarget = "c:\\windows\\system32\\windowspowershell\\v1.0\\powershell.exe";
+function wslMenuMatcher(
+	windowsDirectory: string,
+	pantermDirectory: string,
+	env: NodeJS.ProcessEnv = {},
+): RepairShortcutMatcher {
+	const host = nativeWindowsHostTarget(env).toLowerCase();
+	const psTarget = nativeWindowsPowerShellTarget(env).toLowerCase();
 	const openArgs = visibleWslArguments(`${windowsDirectory}\\open.ps1`);
-	const launchArgs = visibleWslArguments(`${windowsDirectory}\\launch.ps1`);
+	const headlessLaunchArgs = headlessPowerShellArguments(`${windowsDirectory}\\launch.ps1`, env);
+	const legacyPsLaunchArgs = visibleWslArguments(`${windowsDirectory}\\launch.ps1`);
 	const pantermArgs = `--config-dir ${windowsArgument(pantermDirectory)}`;
 	return (actual) => {
 		const target = actual.target.toLowerCase();
 		return (
-			(target === psTarget && (actual.args === openArgs || actual.args === launchArgs)) ||
+			(target === host && actual.args === headlessLaunchArgs) ||
+			(target === psTarget && (actual.args === openArgs || actual.args === legacyPsLaunchArgs)) ||
 			(win32.basename(target) === "panterm.exe" && actual.args === pantermArgs)
 		);
 	};
@@ -713,6 +742,7 @@ async function checkSiblingPancodeShortcut(
 		const token = `\\pancode\\gui\\${id}\\`;
 		return (
 			(targetBase === "panterm.exe" && argsLower.includes(`${token}panterm`)) ||
+			(targetBase === "conhost.exe" && argsLower.includes("--headless") && argsLower.includes(`${token}launch.ps1`)) ||
 			(targetBase === "powershell.exe" &&
 				(argsLower.includes(`${token}open.ps1`) || argsLower.includes(`${token}launch.ps1`)))
 		);
@@ -848,9 +878,11 @@ async function installNativeWindowsLauncher(
 		panterm !== null && shell !== null && fallbackCommand !== null ? { panterm, shell, fallbackCommand } : null;
 	const pantermDirectory = join(appDirectory, "panterm");
 	const launchScript = join(appDirectory, "launch.ps1");
-	const menuTarget = viaPanterm === null ? target : nativeWindowsPowerShellTarget(env);
+	const menuTarget = target;
 	const menuArgs =
-		viaPanterm === null ? nativeWindowsLaunchArguments(launch, directory, launcher) : visibleWslArguments(launchScript);
+		viaPanterm === null
+			? nativeWindowsLaunchArguments(launch, directory, launcher)
+			: headlessPowerShellArguments(launchScript, env);
 	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	const matcher = nativeMenuMatcher(directory, appDirectory, pantermDirectory, panterm, env);
 	if (repairing && adoptedSibling === null) await assertRepairableShortcut(menu, menu, matcher, runPs);
@@ -871,7 +903,11 @@ async function installNativeWindowsLauncher(
 	const previousPantermBytes = new Map<string, Buffer>();
 	if (viaPanterm !== null && existing !== null) {
 		for (const owned of existing.files) {
-			if (owned.path === identitySource || owned.path === launchScript || owned.path.startsWith(`${pantermDirectory}`)) {
+			if (
+				owned.path === identitySource ||
+				owned.path === launchScript ||
+				owned.path.startsWith(`${pantermDirectory}${sep}`)
+			) {
 				const prior = await bytes(owned.path);
 				if (prior !== null) previousPantermBytes.set(owned.path, prior);
 			}
@@ -949,8 +985,17 @@ async function installNativeWindowsLauncher(
 		}
 		throw error;
 	}
-	// Rewrite owned taskbar pins only after the staged Start Menu shortcut is atomically in place.
-	if (pinFolder) {
+	// Rewrite owned taskbar pins only after the staged Start Menu shortcut is atomically in place and only when needed.
+	const needsPinUpdate =
+		Boolean(pinFolder) &&
+		(existing === null ||
+			existing.mode !== "win32" ||
+			existing.target !== menuTarget ||
+			existing.menuArgs !== menuArgs ||
+			!ownsIcon ||
+			previousTarget !== null ||
+			altPreviousTarget !== null);
+	if (needsPinUpdate) {
 		await runPs(nativePinUpdateScript, {
 			PANCODE_WIN_TARGET: menuTarget,
 			PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
@@ -1034,11 +1079,11 @@ export async function installWindowsLauncher(
 	const terminal = panterm === null ? null : await terminalCommand(launch);
 	const viaPanterm = panterm !== null && terminal !== null ? { panterm, terminal } : null;
 	const pantermDirectory = `${windowsDirectory}\\panterm`;
-	const menuTarget = target;
+	const menuTarget = viaPanterm === null ? target : nativeWindowsHostTarget(env);
 	const menuArgs =
 			viaPanterm === null
 				? visibleWslArguments(`${windowsDirectory}\\open.ps1`)
-				: visibleWslArguments(`${windowsDirectory}\\launch.ps1`),
+				: headlessPowerShellArguments(`${windowsDirectory}\\launch.ps1`, env),
 		startupArgs = visibleWslArguments(`${windowsDirectory}\\start.ps1`);
 	const launchKey = sha256Hex(`${menuTarget}\n${menuArgs}\n${startupArgs}`);
 	const menu = join(windowsToWsl(programs, mountRoot), menuName),
@@ -1054,7 +1099,7 @@ export async function installWindowsLauncher(
 	}
 	if (!existing && !repairing && (await bytes(boot)) !== null)
 		throw unverifiedShortcutError(`${startup}\\${startupName}`);
-	const wslMatcher = wslMenuMatcher(windowsDirectory, pantermDirectory);
+	const wslMatcher = wslMenuMatcher(windowsDirectory, pantermDirectory, env);
 	if (repairing) {
 		const matchesStartup: RepairShortcutMatcher = (actual) =>
 			actual.target.toLowerCase() === target.toLowerCase() && actual.args === startupArgs;

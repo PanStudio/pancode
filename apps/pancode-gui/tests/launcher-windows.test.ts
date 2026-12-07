@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	detectWslPancodeScript,
+	headlessPowerShellArguments,
 	installWindowsLauncher,
 	nativeWindowsLaunchArguments,
 	uninstallWindowsLauncher,
@@ -440,8 +441,8 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 	};
 	const launchScriptPath = join(manifest1.appDirectory, "launch.ps1");
 	const shortcut1 = JSON.parse(await readFile(menuPath, "utf8")) as Record<string, string>;
-	assert.equal(shortcut1.PANCODE_WIN_TARGET, "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
-	assert.equal(shortcut1.PANCODE_WIN_MENU_ARGS, visibleWslArguments(launchScriptPath));
+	assert.equal(shortcut1.PANCODE_WIN_TARGET, "C:\\Windows\\System32\\conhost.exe");
+	assert.equal(shortcut1.PANCODE_WIN_MENU_ARGS, headlessPowerShellArguments(launchScriptPath, env));
 	assert.equal(shortcut1.PANCODE_WIN_APP_ID, "dev.pancode.PanCode");
 	assert.equal(shortcut1.PANCODE_WIN_PIN_FOLDER, undefined, "shortcut creation does not rewrite pins before rename");
 	assert.equal(pinCalls.length, 1);
@@ -454,8 +455,20 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 		"launch.ps1 is hash-recorded",
 	);
 	const launchPs1 = await readFile(launchScriptPath, "utf8");
-	assert.ok(launchPs1.includes("Find-InRoot $env:PANCODE_PROGRAMS_DIR"), "dynamic programs-dir lookup");
+	const nativeOrder = [
+		launchPs1.indexOf("Find-InRoot $env:PANCODE_PROGRAMS_DIR"),
+		launchPs1.indexOf("Find-InRoot (Join-Path $env:PANCODE_DATA_DIR 'tools')"),
+		launchPs1.indexOf("Find-AtContract $env:LOCALAPPDATA"),
+		launchPs1.indexOf(`Find-AtContract '${local.replaceAll("'", "''")}'`),
+		launchPs1.indexOf("Get-Command 'panterm.exe'"),
+	];
+	for (let i = 0; i < nativeOrder.length; i += 1) {
+		assert.ok((nativeOrder[i] ?? -1) >= 0, `launch.ps1 missing lookup step ${i}`);
+		if (i > 0) assert.ok((nativeOrder[i - 1] ?? -1) < (nativeOrder[i] ?? -1), `launch.ps1 lookup order at ${i}`);
+	}
 	assert.ok(launchPs1.includes("PanCode\\PanTerm\\panterm.exe"), "dynamic contract lookup");
+	assert.ok(launchPs1.includes("$proc.WaitForExit(1500)"), "falls back on early nonzero exit");
+	assert.ok(launchPs1.includes("$launched=($proc.ExitCode -eq 0)"), "nonzero exit triggers fallback");
 	assert.ok(launchPs1.includes("conhost.exe"), "native console fallback when embedded terminal is removed");
 	assert.ok(launchPs1.includes(stableLauncher), "native fallback runs stable native PanCode");
 	assert.doesNotMatch(launchPs1.split("MessageBox")[1] ?? "", /panterm|herdr|\brio\b/iu);
@@ -504,6 +517,7 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 		"Start Menu shortcut target stays stable across PanTerm location/version changes (I-7)",
 	);
 	assert.equal(shortcut2.PANCODE_WIN_MENU_ARGS, shortcut1.PANCODE_WIN_MENU_ARGS);
+	assert.equal(pinCalls.length, 1, "re-install with unchanged shortcut target/args/icon does not rewrite pins");
 	const launchPs2 = await readFile(launchScriptPath, "utf8");
 	assert.ok(launchPs2.includes("wsl.exe"), "WSL fallback uses conhost -> wsl.exe when embedded terminal is removed");
 	assert.ok(launchPs2.includes("-d Ubuntu-24.04 -u dev --cd ~ --exec /home/dev/.local/bin/pancode"));
@@ -532,6 +546,59 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 		overridePanterm,
 	);
 	assert.equal(findPanterm({ platform: "win32", env, localAppData: local }), contractPanterm);
+
+	// A 729aa7e0df manifest whose PanCode.lnk targeted panterm.exe directly migrates to conhost --headless launch.ps1
+	// and hands the prior panterm.exe target/args to pin migration.
+	const legacyPtDir = join(root, "bg-legacy-panterm");
+	const legacyPtPrograms = join(root, "Programs-legacy-pt");
+	const legacyPtPin = join(root, "TaskBar-legacy-pt");
+	for (const d of [legacyPtDir, legacyPtPrograms, legacyPtPin]) await mkdir(d, { recursive: true });
+	const legacyPtId = createHash("sha256").update(legacyPtDir).digest("hex").slice(0, 16);
+	const legacyPtAppDir = join(local, "pancode", "gui", legacyPtId);
+	const legacyPtMenu = join(legacyPtPrograms, "PanCode.lnk");
+	const legacyPtArgs = `--config-dir ${windowsArgument(join(legacyPtAppDir, "panterm"))}`;
+	await mkdir(join(legacyPtAppDir, "panterm"), { recursive: true });
+	const legacyPtMenuBytes = Buffer.from(JSON.stringify({ target: contractPanterm, args: legacyPtArgs }));
+	await writeFile(legacyPtMenu, legacyPtMenuBytes);
+	await writeFile(
+		join(legacyPtDir, "windows.json"),
+		JSON.stringify({
+			v: 1,
+			owner: "pancode-gui-windows",
+			mode: "win32",
+			launch: "0".repeat(64),
+			files: [{ path: legacyPtMenu, sha256: createHash("sha256").update(legacyPtMenuBytes).digest("hex") }],
+			menuPath: legacyPtMenu,
+			pinFolder: legacyPtPin,
+			target: contractPanterm,
+			menuArgs: legacyPtArgs,
+			appDirectory: legacyPtAppDir,
+		}),
+	);
+	const migratePins: Array<Record<string, string>> = [];
+	const runMigratePs = async (script: string, values: Record<string, string> = {}) => {
+		if (script.includes("--list --verbose")) return "";
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		else if (values.PANCODE_WIN_PIN_FOLDER) migratePins.push(values);
+		return "";
+	};
+	await installWindowsLauncher(
+		legacyPtDir,
+		launch,
+		[legacyPtPrograms, "", local, legacyPtPin],
+		"win32",
+		runMigratePs,
+		env,
+	);
+	const migratedShortcut = JSON.parse(await readFile(legacyPtMenu, "utf8")) as Record<string, string>;
+	assert.equal(migratedShortcut.PANCODE_WIN_TARGET, "C:\\Windows\\System32\\conhost.exe");
+	assert.equal(
+		migratedShortcut.PANCODE_WIN_MENU_ARGS,
+		headlessPowerShellArguments(join(legacyPtAppDir, "launch.ps1"), env),
+	);
+	assert.equal(migratePins.length, 1);
+	assert.equal(migratePins[0]?.PANCODE_WIN_PREVIOUS_TARGET, contractPanterm);
+	assert.equal(migratePins[0]?.PANCODE_WIN_PREVIOUS_ARGS, legacyPtArgs);
 });
 
 test("WSL launcher with Windows PanTerm points PanCode.lnk at stable launch.ps1 with native console fallback", async (t) => {
@@ -598,15 +665,27 @@ test("WSL launcher with Windows PanTerm points PanCode.lnk at stable launch.ps1 
 		{ mountRoot, wsl: true },
 	);
 	const shortcut = JSON.parse(await readFile(join(programsLocal, "PanCode.lnk"), "utf8")) as Record<string, string>;
-	assert.equal(shortcut.PANCODE_WIN_TARGET, "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
-	assert.match(shortcut.PANCODE_WIN_MENU_ARGS ?? "", /\\launch\.ps1"$/u);
-	assert.equal(shortcut.PANCODE_WIN_APP_ID, "dev.pancode.PanCode");
 	const manifest = JSON.parse(await readFile(join(bgDir, "windows.json"), "utf8")) as {
+		appDirectory: string;
 		appLocalDirectory: string;
 		files: Array<{ path: string }>;
 	};
+	assert.equal(shortcut.PANCODE_WIN_TARGET, "C:\\Windows\\System32\\conhost.exe");
+	assert.equal(shortcut.PANCODE_WIN_MENU_ARGS, headlessPowerShellArguments(`${manifest.appDirectory}\\launch.ps1`));
+	assert.equal(shortcut.PANCODE_WIN_APP_ID, "dev.pancode.PanCode");
 	const launchPs = await readFile(join(manifest.appLocalDirectory, "launch.ps1"), "utf8");
+	const wslOrder = [
+		launchPs.indexOf("Find-InRoot $env:PANCODE_PROGRAMS_DIR"),
+		launchPs.indexOf("Find-AtContract $env:LOCALAPPDATA"),
+		launchPs.indexOf("Find-AtContract 'C:\\Users\\dev\\Local'"),
+		launchPs.indexOf("Get-Command 'panterm.exe'"),
+	];
+	for (let i = 0; i < wslOrder.length; i += 1) {
+		assert.ok((wslOrder[i] ?? -1) >= 0, `WSL launch.ps1 missing lookup step ${i}`);
+		if (i > 0) assert.ok((wslOrder[i - 1] ?? -1) < (wslOrder[i] ?? -1), `WSL launch.ps1 lookup order at ${i}`);
+	}
 	assert.ok(launchPs.includes("PanCode\\PanTerm\\panterm.exe"));
+	assert.ok(launchPs.includes("$proc.WaitForExit(1500)"));
 	assert.ok(launchPs.includes("conhost.exe"));
 	assert.ok(launchPs.includes(`-d Ubuntu-24.04 -u ${userInfo().username} --cd ~ --exec ${stableLauncher}`));
 	assert.equal(await windowsLauncherStatus(bgDir, "linux"), "installed");

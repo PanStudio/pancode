@@ -232,9 +232,10 @@ function windowsLauncherDoctorFindings(
 	if (mode === null) return [];
 	const target = parsed.target;
 	const menuArgs = typeof parsed.menuArgs === "string" ? parsed.menuArgs : "";
-	const targetIsPantermExe = win32.basename(target).toLowerCase() === "panterm.exe";
+	const targetBase = win32.basename(target).toLowerCase();
+	const targetIsPantermExe = targetBase === "panterm.exe";
 	const targetIsEmbeddedLauncher =
-		win32.basename(target).toLowerCase() === "powershell.exe" && /\blaunch\.ps1(?:"|$|\s)/iu.test(menuArgs);
+		(targetBase === "conhost.exe" || targetBase === "powershell.exe") && /\blaunch\.ps1(?:"|$|\s)/iu.test(menuArgs);
 	const usesEmbeddedTerminal = targetIsPantermExe || targetIsEmbeddedLauncher;
 	const localAppDir =
 		typeof parsed.appLocalDirectory === "string"

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import {
 	findPanterm,
@@ -89,6 +90,10 @@ export async function launcherStatus(
 			value?.owner === launcherId &&
 			value?.sha256 === sha256Hex(entry) &&
 			desktopEntry(value.launch) === entry;
+		if (owned && typeof value.launch?.pantermLauncher === "string" && typeof value.pantermLauncherSha256 === "string") {
+			const launcherText = await read(value.launch.pantermLauncher);
+			if (launcherText !== null && sha256Hex(launcherText) !== value.pantermLauncherSha256) owned = false;
+		}
 		if (owned) {
 			await access(value.launch.node, constants.X_OK);
 			if (value.launch.pantermLauncher) await access(value.launch.pantermLauncher, constants.X_OK);
@@ -167,7 +172,28 @@ export async function installLauncher(
 	const current = state.status === "installed" && (await contents(state.entry)) === entry;
 	if (!current && state.status !== "absent") throw new Error(await launcherClash(state, prefix));
 	await publishTargets?.();
-	if (current) return state;
+	const launcherContent = launch.pantermLauncher ? await contents(launch.pantermLauncher) : null;
+	const pantermLauncherSha256 = launcherContent !== null ? sha256Hex(launcherContent) : undefined;
+	const manifestPayload = `${JSON.stringify({
+		version: 1,
+		owner: launcherId,
+		sha256: sha256Hex(entry),
+		...(pantermLauncherSha256 !== undefined ? { pantermLauncherSha256 } : {}),
+		launch,
+	})}\n`;
+	if (current) {
+		const existingManifest = await contents(state.manifest);
+		if (existingManifest !== manifestPayload) {
+			const temp = join(dirname(state.manifest), `.${basename(state.manifest)}.${randomUUID()}.tmp`);
+			try {
+				await writeFile(temp, manifestPayload, { flag: "wx", mode: 0o600 });
+				await rename(temp, state.manifest);
+			} finally {
+				await rm(temp, { force: true });
+			}
+		}
+		return launcherStatus(prefix, platform);
+	}
 	await makeDirectory(state.directory);
 	await launcherFiles(prefix, platform);
 	try {
@@ -180,14 +206,10 @@ export async function installLauncher(
 		throw error;
 	}
 	try {
-		await writeFile(
-			state.manifest,
-			`${JSON.stringify({ version: 1, owner: launcherId, sha256: sha256Hex(entry), launch })}\n`,
-			{
-				flag: "wx",
-				mode: 0o600,
-			},
-		);
+		await writeFile(state.manifest, manifestPayload, {
+			flag: "wx",
+			mode: 0o600,
+		});
 	} catch (error) {
 		if ((await contents(state.entry)) === entry) await unlink(state.entry);
 		throw error;
@@ -210,20 +232,26 @@ export async function uninstallLauncher(
 	if (state.status === "conflict") throw new Error("Launcher ownership could not be verified; no files were removed.");
 	if (state.status === "installed" || state.status === "unavailable") {
 		let launcherScript: string | null = null;
+		let launcherHash: string | null = null;
 		try {
 			const manifest = JSON.parse((await contents(state.manifest)) ?? "null") as {
+				pantermLauncherSha256?: unknown;
 				launch?: { pantermLauncher?: unknown };
 			};
 			if (typeof manifest?.launch?.pantermLauncher === "string") launcherScript = manifest.launch.pantermLauncher;
+			if (typeof manifest?.pantermLauncherSha256 === "string") launcherHash = manifest.pantermLauncherSha256;
 		} catch {
 			/* Status already verified ownership; proceed with removing the entry and manifest. */
 		}
 		await unlink(state.entry);
 		await unlink(state.manifest);
-		if (launcherScript !== null) {
-			await unlink(launcherScript).catch((error: NodeJS.ErrnoException) => {
-				if (!missing(error)) throw error;
-			});
+		if (launcherScript !== null && launcherHash !== null) {
+			const launcherText = await contents(launcherScript).catch(() => null);
+			if (launcherText !== null && sha256Hex(launcherText) === launcherHash) {
+				await unlink(launcherScript).catch((error: NodeJS.ErrnoException) => {
+					if (!missing(error)) throw error;
+				});
+			}
 		}
 	}
 	return launcherStatus(prefix, platform);

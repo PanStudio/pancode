@@ -412,8 +412,11 @@ test("Linux background install selects stable embedded-terminal launcher (I-6 d)
 			launcher: stableBin,
 		}),
 	);
-	const vendoredPanterm = join(process.env.PANCODE_DATA_DIR ?? "", "tools", "panterm", "0.5.32-1", "panterm");
+	const dataDir = process.env.PANCODE_DATA_DIR;
+	assert.ok(dataDir, "PANCODE_DATA_DIR must be set to an isolated scratch directory");
+	const vendoredPanterm = join(dataDir, "tools", "panterm", "0.5.32-1", "panterm");
 	await mkdir(join(vendoredPanterm, ".."), { recursive: true });
+	t.after(() => rm(join(dataDir, "tools", "panterm"), { recursive: true, force: true }));
 	await writeFile(vendoredPanterm, '#!/bin/sh\nprintf \'panterm|%s\\n\' "$*" > "$LAUNCH_LOG"\n', { mode: 0o755 });
 	await chmod(vendoredPanterm, 0o755);
 	const fakeTerm = join(root, "bin", "xterm");
