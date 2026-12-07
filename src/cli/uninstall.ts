@@ -30,6 +30,7 @@ import { PANCODE_GIT_COMMITS_ENABLED_ENV, setGitCommitAttributionEnabled } from 
 import { PACKAGE_NAME, resolvePackageRoot } from "../core/package-root.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { psSingleQuoted } from "../core/shell-quote.js";
 import {
 	type PancodeDirRole,
 	type PancodeDirs,
@@ -265,15 +266,6 @@ export interface DeferredRemovalScriptOptions {
  * while any process whose executable lives under those directories is still running,
  * then prunes empty ancestors non-recursively.
  */
-/**
- * Quote a PowerShell single-quoted string literal. PowerShell terminates
- * single-quoted strings at ASCII apostrophe (U+0027) AND typographic single
- * quotes (U+2018..U+201B), so every one must be doubled.
- */
-function psSingleQuoted(value: string): string {
-	return `'${value.replace(/['\u2018-\u201b]/gu, "$&$&")}'`;
-}
-
 export function buildDeferredRemovalScript(
 	installPaths: ReadonlyArray<string>,
 	emptyRoot: string | null,
@@ -517,8 +509,11 @@ const DEFERRED_SCRIPT_NAME_RE = /^\.uninstall-deferred-.*\.ps1$/iu;
  * Write the deferred cleanup PowerShell script to a `.ps1` file under `emptyRoot`
  * (or a private scratch directory under `tmpdir()` when `emptyRoot` is null) so
  * execution uses `-File` and never hits cmd.exe's 8191-character command line limit.
- * Removes any stale `.uninstall-deferred-*.ps1` regular files left inside `emptyRoot`
- * by a prior run that never started so they cannot block pruning `emptyRoot`.
+ *
+ * When `emptyRoot` is non-null, unlinks any pre-existing regular (non-symlink)
+ * `.uninstall-deferred-*.ps1` files in `emptyRoot` before writing the new script so
+ * leftovers from a prior aborted or interrupted run cannot keep `emptyRoot` non-empty
+ * during pruning.
  */
 export function writeDeferredRemovalScriptFile(
 	paths: ReadonlyArray<string>,

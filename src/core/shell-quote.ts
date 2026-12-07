@@ -31,3 +31,12 @@ export function shellQuote(value: string): string {
 export function shellJoin(argv: ReadonlyArray<string>): string {
 	return argv.map((word) => (/^[\w./+@%,:=-]+$/u.test(word) ? word : shellQuote(word))).join(" ");
 }
+
+/**
+ * Quote one PowerShell single-quoted string literal. PowerShell terminates
+ * single-quoted strings at ASCII apostrophe (`U+0027`) and typographic single
+ * quotes (`U+2018`–`U+201B`), so every one must be doubled.
+ */
+export function psSingleQuoted(value: string): string {
+	return `'${value.replace(/['\u2018-\u201b]/gu, "$&$&")}'`;
+}

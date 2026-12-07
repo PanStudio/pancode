@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { PACKAGE_NAME, resolvePackageRoot } from "../../core/package-root.js";
 import { isStrictDescendant } from "../../core/path-containment.js";
-import { shellQuote } from "../../core/shell-quote.js";
+import { psSingleQuoted, shellQuote } from "../../core/shell-quote.js";
 import { xdgBaseDir } from "../../core/xdg.js";
 
 const DIST_CLI_SUFFIX = join("dist", "cli", "index.js");
@@ -339,11 +339,10 @@ export function installerUpgradeInvocation(
 
 export function formatUpgradeInvocation(invocation: UpgradeInvocation, windows = process.platform === "win32"): string {
 	if (windows) {
-		const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
 		const overrides = Object.entries(invocation.env).map(([name, value]) =>
-			value === undefined ? `Remove-Item Env:${name};` : `$env:${name}=${quote(value)};`,
+			value === undefined ? `Remove-Item Env:${name};` : `$env:${name}=${psSingleQuoted(value)};`,
 		);
-		return [...overrides, "&", ...[invocation.command, ...invocation.args].map(quote)].join(" ");
+		return [...overrides, "&", ...[invocation.command, ...invocation.args].map(psSingleQuoted)].join(" ");
 	}
 	const quote = (value: string) => (/^[A-Za-z0-9_./:@=+-]+$/u.test(value) ? value : shellQuote(value));
 	const removed = Object.entries(invocation.env).filter(([, value]) => value === undefined);
