@@ -20,6 +20,7 @@ import {
 	type YaziSessionOpenResult,
 	type YaziSessionOptions,
 } from "../domains/panes/yazi/session.js";
+import { installRemedy } from "../lib/programs/index.js";
 
 const YAZI_PICK_MAX_PATHS = 32;
 const YAZI_PICK_MAX_CHARS = 4096;
@@ -143,7 +144,7 @@ async function runYaziTerminalChooser(options: YaziTerminalChooserOptions): Prom
 		return {
 			status: "missing-binary",
 			binary: "ya",
-			detail: "the Yazi helper `ya` is not available; install the complete pinned Yazi tool",
+			detail: `the files pane install is incomplete (missing ya); run \`${installRemedy("yazi")} --force\``,
 		};
 	}
 

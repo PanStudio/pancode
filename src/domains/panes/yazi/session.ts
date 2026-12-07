@@ -10,7 +10,12 @@ import { processBirthToken, processIdentityAlive } from "../../../core/process-i
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { pancodeCacheDir } from "../../../core/xdg.js";
 import { findPinnedProgram } from "../../../lib/programs/registry.js";
-import { describeResolution, programStatus, resolveProgramBinary } from "../../../lib/programs/resolve.js";
+import {
+	describeResolution,
+	installRemedy,
+	programStatus,
+	resolveProgramBinary,
+} from "../../../lib/programs/resolve.js";
 import type { MuxContract } from "../contract.js";
 import type { MuxPaneRef } from "../types.js";
 import { posixHostRuntimeDir } from "../workspace/platform-posix.js";
@@ -172,7 +177,7 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 		return {
 			status: "missing-binary",
 			binary: "ya",
-			detail: "the Yazi helper `ya` is not available; install the complete pinned Yazi tool",
+			detail: `the files pane install is incomplete (missing ya); run \`${installRemedy("yazi")} --force\``,
 		};
 	}
 

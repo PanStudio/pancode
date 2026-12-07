@@ -40,8 +40,9 @@ const HELP = `pancode programs <command>
 
 Manage the external terminal programs PanCode can drive. Every one of them is
 optional: PanCode works without them and only uses one when it is present.
-Each is pinned to an exact upstream version and checksum, and a copy already on
-PATH wins over PanCode's own as long as it clears the pinned minimum.
+Each is pinned to an exact upstream version and checksum. Pinned-only tools
+(the files pane) run only PanCode's own pinned copy; for other tools, a copy
+already on PATH wins over PanCode's own as long as it clears the pinned minimum.
 
 Commands:
   pancode programs list [--json]           the pinned table, the components, and where each resolves
@@ -343,12 +344,20 @@ function statusTool(id: string | undefined, json: boolean): number {
 	}
 	const rejection = describeFloorRejection(status);
 	const installedVersions = installedProgramVersions(entry.id);
+	const remedy =
+		status.resolution.source === "none" && status.supported
+			? status.missingBinaries?.length
+				? `${installRemedy(entry.id)} --force`
+				: installRemedy(entry.id)
+			: null;
 	const lines = [
 		`${entry.id} ${entry.version} (${entry.license})`,
 		`  ${entry.summary}`,
 		`  homepage    ${entry.homepage}`,
 		`  binaries    ${entry.binaries.join(", ")}`,
-		`  PATH floor  ${entry.minimumVersion}`,
+		...(entry.pinnedOnly
+			? ["  PATH        not used (PanCode's pinned copy only)"]
+			: [`  PATH floor  ${entry.minimumVersion}`]),
 		`  platform    ${status.platform ?? `${process.platform}-${process.arch}`}${status.supported ? "" : " (no pinned asset)"}`,
 		`  vendor dir  ${status.installDir}${status.installed ? "" : " (not installed)"}`,
 		`  vendored    ${installedVersions.length === 0 ? "nothing" : installedVersions.join(", ")}`,
@@ -356,12 +365,8 @@ function statusTool(id: string | undefined, json: boolean): number {
 		// Spelled out on its own line as well as inside the resolution sentence,
 		// because a rejected PATH copy is the one thing an operator reads this
 		// command to understand and the sentence above may be about something else.
-		...(rejection === null
-			? []
-			: [
-					`  floor       rejected: ${rejection}`,
-					...(status.resolution.source === "none" && status.supported ? [`  remedy      ${installRemedy(entry.id)}`] : []),
-				]),
+		...(rejection === null ? [] : [`  floor       rejected: ${rejection}`]),
+		...(remedy === null ? [] : [`  remedy      ${remedy}`]),
 		...(profile ? [`  profile     ${describeYaziProfile(profile)}`] : []),
 	];
 	process.stdout.write(`${lines.join("\n")}\n`);
@@ -485,7 +490,12 @@ function jsonShape(status: ProgramStatus): Record<string, unknown> {
 		// it are their own fields. `remedy` is null exactly where installing would
 		// change nothing: already vendored, or no asset for this platform.
 		floorRejection: describeFloorRejection(status),
-		remedy: status.resolution.source === "none" && status.supported ? installRemedy(status.id) : null,
+		remedy:
+			status.resolution.source === "none" && status.supported
+				? status.missingBinaries?.length
+					? `${installRemedy(status.id)} --force`
+					: installRemedy(status.id)
+				: null,
 		installedVersions: installedProgramVersions(status.id),
 		detail: describeResolution(status),
 	};
