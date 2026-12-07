@@ -1114,10 +1114,15 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 			void this.muxPanes.open(this.deps.runner.dataDir, match.id, count).then((result) => {
 				if (this.disposed) return;
 				if (result.ok) {
-					this.statusMessage = {
-						level: "info",
-						text: `Opened ${result.count} blind panes in mux tab "arena" (${result.layout}).`,
-					};
+					this.statusMessage = result.warning
+						? {
+								level: "warn",
+								text: `Opened ${result.count} blind panes in mux tab "arena" (arrange skipped: ${result.warning}).`,
+							}
+						: {
+								level: "info",
+								text: `Opened ${result.count} blind panes in mux tab "arena" (${result.layout}).`,
+							};
 					this.deps.notify("success", `arena: opened ${result.count} blind panes in tab "arena"`, "arena:mux");
 				} else {
 					this.statusMessage = { level: "warn", text: result.reason };
