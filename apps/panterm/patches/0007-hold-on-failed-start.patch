@@ -1,0 +1,610 @@
+From 74f9d48e8f33821f5460b005ff226c4931f1ed2d Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Sun, 6 Dec 2026 21:30:01 -0600
+Subject: [PATCH] panterm: hold pane open when child exits abnormally (issue
+ I-3)
+
+What PanCode gets:
+- Fixes Linux PTY exit collection: in rio-vt performer::Machine::run, handles
+  Linux PTY master EIO (errno 5) on slave close by collecting waitpid status
+  via next_child_event (or deregistering the closed PTY fd while keeping
+  SIGCHLD armed), and polls waitpid(WNOHANG) directly in
+  teletypewriter::unix::Pty::next_child_event so fast child exits deliver
+  their real wait status instead of failing with 'PTY reader failed: EIO'.
+- Records decoded child exit status from RioEvent::ChildExited on each Context
+  (handling Unix waitpid status codes/signals, Windows DWORD/NTSTATUS exit
+  codes, and PTY reader errors).
+- On RioEvent::CloseTerminal, automatically holds the pane open with a clear
+  exit notice whenever the child exited non-zero, died by signal, or lost its
+  PTY reader so startup/crash errors (such as an invalid settings.yaml) stay
+  visible and copyable until the user presses a key or closes the window.
+- Clean exits (code 0) still close immediately unless hold = true / --hold.
+
+Assisted-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
+Co-authored-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
+---
+ frontends/rioterm/src/application.rs  |  29 +++-
+ frontends/rioterm/src/context/mod.rs  |  83 ++++++++++-
+ frontends/rioterm/src/main.rs         |   1 +
+ frontends/rioterm/src/panterm_exit.rs | 198 ++++++++++++++++++++++++++
+ rio-vt/src/performer/mod.rs           |  53 +++++--
+ teletypewriter/src/unix/mod.rs        |  52 ++++---
+ 6 files changed, 385 insertions(+), 31 deletions(-)
+ create mode 100644 frontends/rioterm/src/panterm_exit.rs
+
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index 8190487..6e8f941 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -820,13 +820,32 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     }
+                 }
+             }
++            RioEventType::Rio(RioEvent::ChildExited(route_id, raw_status)) => {
++                if let Some(route) = self.router.routes.get_mut(&window_id) {
++                    route
++                        .window
++                        .screen
++                        .context_manager
++                        .record_child_exit(route_id, raw_status);
++                }
++            }
+             RioEventType::Rio(RioEvent::CloseTerminal(route_id)) => {
+                 if let Some(route) = self.router.routes.get_mut(&window_id) {
+-                    if self.config.hold
+-                        && route.window.screen.context_manager.hold_exited(route_id)
+-                    {
+-                        route.request_redraw();
+-                        return;
++                    let hold_notice = route
++                        .window
++                        .screen
++                        .context_manager
++                        .hold_notice_for_close(route_id, self.config.hold);
++                    if let Some(notice) = hold_notice {
++                        if route
++                            .window
++                            .screen
++                            .context_manager
++                            .hold_exited_with_notice(route_id, &notice)
++                        {
++                            route.request_redraw();
++                            return;
++                        }
+                     }
+ 
+                     route
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index ecea42f..9d632c6 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -70,6 +70,8 @@ pub struct Context<T: EventListener> {
+     pub spawned_program: String,
+     /// The command exited and the pane is held open until a key press.
+     pub exited: bool,
++    /// Decoded exit status recorded when `RioEvent::ChildExited` arrives.
++    pub exit_status: Option<crate::panterm_exit::ChildExitStatus>,
+     _io_thread: Option<JoinHandle<(Machine<teletypewriter::Pty, T>, performer::State)>>,
+ }
+ 
+@@ -199,6 +201,7 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
+         title_dirty: false,
+         spawned_program: String::new(),
+         exited: false,
++        exit_status: None,
+         _io_thread: None,
+     }
+ }
+@@ -399,6 +402,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             title_dirty: false,
+             spawned_program: spawned_program_name(config),
+             exited: false,
++            exit_status: None,
+             _io_thread: io_thread,
+         };
+         context.title = ContextTitle {
+@@ -526,10 +530,44 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         })
+     }
+ 
++    /// Record the child's exit status when `RioEvent::ChildExited` arrives so
++    /// the subsequent `RioEvent::CloseTerminal` can hold failed starts/crashes
++    /// open instead of discarding error output.
++    pub fn record_child_exit(&mut self, route_id: usize, raw_status: Option<i32>) {
++        if let Some(item) = self.get_by_route_id(route_id) {
++            item.context_mut().exit_status =
++                Some(crate::panterm_exit::ChildExitStatus::from_raw(raw_status));
++        }
++    }
++
++    /// Return the hold banner if closing `route_id` should keep the pane open
++    /// (always on abnormal child exit, or on any exit when `always_hold` is set).
++    pub fn hold_notice_for_close(
++        &mut self,
++        route_id: usize,
++        always_hold: bool,
++    ) -> Option<String> {
++        let exit_status = self
++            .get_by_route_id(route_id)
++            .and_then(|item| item.context_mut().exit_status);
++        crate::panterm_exit::hold_notice_for_close(always_hold, exit_status)
++    }
++
+     /// Holds the exited pane open with a note instead of closing it.
+     /// Returns false when the pane is gone or was already held, so the
+     /// close goes ahead.
++    #[cfg_attr(not(test), allow(dead_code))]
+     pub fn hold_exited(&mut self, route_id: usize) -> bool {
++        self.hold_exited_with_notice(
++            route_id,
++            "Process exited. Press any key to close the terminal.",
++        )
++    }
++
++    /// Holds the exited pane open with `notice` printed below the process output.
++    /// Returns false when the pane is gone or was already held, so the
++    /// close goes ahead.
++    pub fn hold_exited_with_notice(&mut self, route_id: usize, notice: &str) -> bool {
+         let Some(item) = self.get_by_route_id(route_id) else {
+             return false;
+         };
+@@ -549,7 +587,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             terminal.set_active_charset(CharsetIndex::G0);
+             terminal.carriage_return();
+             terminal.linefeed();
+-            terminal.input_str("Process exited. Press any key to close the terminal.");
++            terminal.input_str(notice);
+             for mode in [
+                 NamedPrivateMode::ShowCursor,
+                 NamedPrivateMode::ReportX10MouseClicks,
+@@ -1730,6 +1768,49 @@ pub mod test {
+         assert!(!cm.hold_exited(usize::MAX));
+     }
+ 
++    #[test]
++    fn failed_child_exit_holds_pane_and_clean_exit_closes() {
++        use rio_backend::crosswords::pos::{Column, Line, Pos};
++        use rio_backend::crosswords::CrosswordsSize;
++
++        let mut cm =
++            ContextManager::start_with_capacity(5, VoidListener {}, WindowId::from(0))
++                .unwrap();
++        let route = cm.current().route_id;
++        cm.current().terminal.lock().resize(CrosswordsSize::new(80, 4));
++
++        // Clean exit (code 0) closes immediately when config.hold is false.
++        cm.record_child_exit(route, Some(0));
++        assert_eq!(cm.hold_notice_for_close(route, false), None);
++
++        // Non-zero exit holds even when config.hold is false.
++        #[cfg(unix)]
++        let raw_fail = 1 << 8;
++        #[cfg(not(unix))]
++        let raw_fail = 1;
++        cm.record_child_exit(route, Some(raw_fail));
++        let notice = cm
++            .hold_notice_for_close(route, false)
++            .expect("non-zero exit must hold");
++        assert!(notice.contains("code 1"), "{notice:?}");
++        assert!(cm.hold_exited_with_notice(route, &notice));
++        assert!(cm.current().exited);
++
++        let text = {
++            let terminal = cm.current().terminal.lock();
++            let end = Pos::new(
++                Line(terminal.screen_lines() as i32 - 1),
++                Column(terminal.columns() - 1),
++            );
++            terminal.bounds_to_string(Pos::new(Line(0), Column(0)), end)
++        };
++        assert!(text.contains(&notice), "{text:?}");
++
++        // Second close (after key press via close_if_exited) proceeds.
++        assert!(cm.close_if_exited());
++        assert!(!cm.hold_exited_with_notice(route, &notice));
++    }
++
+     #[test]
+     fn update_titles_only_current_leaves_other_tabs_dirty() {
+         let mut cm =
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index 114b4d9..35795d2 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -17,6 +17,7 @@ mod messenger;
+ mod mouse;
+ #[cfg(windows)]
+ mod panic;
++mod panterm_exit;
+ mod panterm_policy;
+ mod panterm_refresh;
+ mod platform;
+diff --git a/frontends/rioterm/src/panterm_exit.rs b/frontends/rioterm/src/panterm_exit.rs
+new file mode 100644
+index 0000000..b6031f7
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_exit.rs
+@@ -0,0 +1,198 @@
++//! PanTerm failed-exit hold policy (issue I-3).
++//!
++//! When PanTerm's child process (typically PanCode or `wsl.exe ... pancode`)
++//! exits with a non-zero status, terminates by signal, or loses its PTY reader,
++//! holding the pane open preserves startup and crash diagnostics (for example
++//! an invalid `settings.yaml` report) instead of closing the window before the
++//! user can read or copy them. A clean exit (code 0) still closes immediately
++//! unless `--hold` / `hold = true` is configured.
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum ChildExitStatus {
++    /// Clean exit (code 0).
++    Success,
++    /// Non-zero exit code.
++    Code(u32),
++    /// Terminated by a Unix signal.
++    #[cfg_attr(windows, allow(dead_code))]
++    Signal(i32),
++    /// Reader failed or wait status could not be retrieved.
++    Unknown,
++}
++
++impl ChildExitStatus {
++    /// Decode the platform-specific raw status delivered by `RioEvent::ChildExited`.
++    pub fn from_raw(raw: Option<i32>) -> Self {
++        let Some(raw) = raw else {
++            return Self::Unknown;
++        };
++        #[cfg(unix)]
++        {
++            Self::from_unix_wait_status(raw)
++        }
++        #[cfg(windows)]
++        {
++            Self::from_windows_exit_code(raw as u32)
++        }
++        #[cfg(not(any(unix, windows)))]
++        {
++            if raw == 0 {
++                Self::Success
++            } else {
++                Self::Code(raw as u32)
++            }
++        }
++    }
++
++    #[cfg_attr(not(unix), allow(dead_code))]
++    pub(crate) fn from_unix_wait_status(raw: i32) -> Self {
++        #[cfg(unix)]
++        {
++            use std::os::unix::process::ExitStatusExt;
++            let status = std::process::ExitStatus::from_raw(raw);
++            if status.success() {
++                Self::Success
++            } else if let Some(code) = status.code() {
++                Self::Code(code as u32)
++            } else if let Some(sig) = status.signal() {
++                Self::Signal(sig)
++            } else {
++                Self::Unknown
++            }
++        }
++        #[cfg(not(unix))]
++        {
++            let sig = raw & 0x7f;
++            let code = (raw >> 8) & 0xff;
++            if raw == 0 {
++                Self::Success
++            } else if sig == 0 {
++                Self::Code(code as u32)
++            } else {
++                Self::Signal(sig)
++            }
++        }
++    }
++
++    #[cfg_attr(not(windows), allow(dead_code))]
++    pub(crate) fn from_windows_exit_code(code: u32) -> Self {
++        if code == 0 {
++            Self::Success
++        } else {
++            Self::Code(code)
++        }
++    }
++
++    fn format_code(code: u32) -> String {
++        if code >= 0x8000_0000 {
++            format!("0x{code:08X}")
++        } else {
++            code.to_string()
++        }
++    }
++}
++
++/// Decide whether closing a pane should hold it open and return the notice text
++/// to print below the process output.
++///
++/// - Clean exit (`Success`) closes immediately unless `always_hold` (`config.hold`) is set.
++/// - Any abnormal exit (`Code(n)`, `Signal(s)`, `Unknown`) always holds with a specific notice.
++/// - A close without a recorded `ChildExited` holds only when `always_hold` is set.
++pub fn hold_notice_for_close(
++    always_hold: bool,
++    exit_status: Option<ChildExitStatus>,
++) -> Option<String> {
++    match exit_status {
++        Some(ChildExitStatus::Code(code)) => Some(format!(
++            "Process exited with code {}. Press any key to close the terminal.",
++            ChildExitStatus::format_code(code)
++        )),
++        Some(ChildExitStatus::Signal(sig)) => Some(format!(
++            "Process terminated by signal {sig}. Press any key to close the terminal."
++        )),
++        Some(ChildExitStatus::Unknown) => Some(
++            "Process exited unexpectedly. Press any key to close the terminal."
++                .to_string(),
++        ),
++        Some(ChildExitStatus::Success) | None => {
++            if always_hold {
++                Some("Process exited. Press any key to close the terminal.".to_string())
++            } else {
++                None
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn unix_wait_status_decoding() {
++        assert_eq!(
++            ChildExitStatus::from_unix_wait_status(0),
++            ChildExitStatus::Success
++        );
++        assert_eq!(
++            ChildExitStatus::from_unix_wait_status(1 << 8),
++            ChildExitStatus::Code(1)
++        );
++        assert_eq!(
++            ChildExitStatus::from_unix_wait_status(127 << 8),
++            ChildExitStatus::Code(127)
++        );
++        assert_eq!(
++            ChildExitStatus::from_unix_wait_status(9),
++            ChildExitStatus::Signal(9)
++        );
++    }
++
++    #[test]
++    fn windows_exit_code_decoding() {
++        assert_eq!(
++            ChildExitStatus::from_windows_exit_code(0),
++            ChildExitStatus::Success
++        );
++        assert_eq!(
++            ChildExitStatus::from_windows_exit_code(1),
++            ChildExitStatus::Code(1)
++        );
++        assert_eq!(
++            ChildExitStatus::from_windows_exit_code(0xC000_0135),
++            ChildExitStatus::Code(0xC000_0135)
++        );
++    }
++
++    #[test]
++    fn hold_policy_holds_failures_and_closes_clean_exits() {
++        assert_eq!(
++            hold_notice_for_close(false, Some(ChildExitStatus::Success)),
++            None
++        );
++        assert_eq!(hold_notice_for_close(false, None), None);
++        assert_eq!(
++            hold_notice_for_close(true, Some(ChildExitStatus::Success)).as_deref(),
++            Some("Process exited. Press any key to close the terminal.")
++        );
++        assert_eq!(
++            hold_notice_for_close(false, Some(ChildExitStatus::Code(1))).as_deref(),
++            Some("Process exited with code 1. Press any key to close the terminal.")
++        );
++        assert_eq!(
++            hold_notice_for_close(false, Some(ChildExitStatus::Code(0xC000_0135)))
++                .as_deref(),
++            Some(
++                "Process exited with code 0xC0000135. Press any key to close the terminal."
++            )
++        );
++        assert_eq!(
++            hold_notice_for_close(false, Some(ChildExitStatus::Signal(11))).as_deref(),
++            Some("Process terminated by signal 11. Press any key to close the terminal.")
++        );
++        assert_eq!(
++            hold_notice_for_close(false, Some(ChildExitStatus::Unknown)).as_deref(),
++            Some("Process exited unexpectedly. Press any key to close the terminal.")
++        );
++    }
++}
+diff --git a/rio-vt/src/performer/mod.rs b/rio-vt/src/performer/mod.rs
+index 1514b47..44b8e54 100644
+--- a/rio-vt/src/performer/mod.rs
++++ b/rio-vt/src/performer/mod.rs
+@@ -438,6 +438,8 @@ where
+ 
+         let mut events = Events::with_capacity(1024);
+         let mut last_interest = Ready::readable();
++        #[cfg(target_os = "linux")]
++        let mut pty_closed = false;
+ 
+         loop {
+             // Wakeup the event loop when a synchronized update timeout was reached.
+@@ -497,10 +499,37 @@ where
+                         let hung_up = false;
+                         // HUP can accompany unread final output.
+                         if event.readiness().is_readable() || hung_up {
+-                            self.pty_read(state, buf)?;
++                            match self.pty_read(state, buf) {
++                                Ok(_) => {}
++                                #[cfg(target_os = "linux")]
++                                Err(err) if err.raw_os_error() == Some(5) => {
++                                    // Linux returns EIO on PTY master read once all
++                                    // slave fds close on child exit. Collect the real
++                                    // waitpid status instead of losing the exit code.
++                                    if let Some(teletypewriter::ChildEvent::Exited(
++                                        status,
++                                    )) = self.pty.next_child_event()
++                                    {
++                                        return Ok(ExitReason::ChildExited(status));
++                                    }
++                                    if !pty_closed {
++                                        pty_closed = true;
++                                        let _ = self.pty.reregister(
++                                            &self.poll,
++                                            Ready::empty(),
++                                            poll_opts,
++                                        );
++                                    }
++                                }
++                                Err(err) => return Err(err),
++                            }
+                         }
+ 
+-                        if !hung_up && event.readiness().is_writable() {
++                        #[cfg(target_os = "linux")]
++                        let can_write = !hung_up && !pty_closed;
++                        #[cfg(not(target_os = "linux"))]
++                        let can_write = !hung_up;
++                        if can_write && event.readiness().is_writable() {
+                             self.pty_write(state)?;
+                         }
+                     }
+@@ -509,13 +538,19 @@ where
+             }
+ 
+             // Update the PTY registration when write interest changed.
+-            let mut interest = Ready::readable();
+-            if state.needs_write() {
+-                interest.insert(Ready::writable());
+-            }
+-            if interest != last_interest {
+-                self.pty.reregister(&self.poll, interest, poll_opts)?;
+-                last_interest = interest;
++            #[cfg(target_os = "linux")]
++            let keep_polling_pty = !pty_closed;
++            #[cfg(not(target_os = "linux"))]
++            let keep_polling_pty = true;
++            if keep_polling_pty {
++                let mut interest = Ready::readable();
++                if state.needs_write() {
++                    interest.insert(Ready::writable());
++                }
++                if interest != last_interest {
++                    self.pty.reregister(&self.poll, interest, poll_opts)?;
++                    last_interest = interest;
++                }
+             }
+         }
+     }
+diff --git a/teletypewriter/src/unix/mod.rs b/teletypewriter/src/unix/mod.rs
+index 9971c5c..9e8860b 100644
+--- a/teletypewriter/src/unix/mod.rs
++++ b/teletypewriter/src/unix/mod.rs
+@@ -136,6 +136,7 @@ pub struct Pty {
+     token: corcovado::Token,
+     signals_token: corcovado::Token,
+     signals: Signals,
++    file_registered: bool,
+     child_event_emitted: bool,
+ }
+ 
+@@ -223,6 +224,7 @@ impl ProcessReadWrite for Pty {
+             interest,
+             poll_opts,
+         )?;
++        self.file_registered = true;
+ 
+         self.signals_token = token.next().unwrap();
+         poll.register(
+@@ -239,12 +241,27 @@ impl ProcessReadWrite for Pty {
+         interest: corcovado::Ready,
+         poll_opts: corcovado::PollOpt,
+     ) -> io::Result<()> {
+-        poll.reregister(
+-            &EventedFd(&self.file.as_raw_fd()),
+-            self.token,
+-            interest,
+-            poll_opts,
+-        )?;
++        if interest.is_empty() {
++            if self.file_registered {
++                poll.deregister(&EventedFd(&self.file.as_raw_fd()))?;
++                self.file_registered = false;
++            }
++        } else if self.file_registered {
++            poll.reregister(
++                &EventedFd(&self.file.as_raw_fd()),
++                self.token,
++                interest,
++                poll_opts,
++            )?;
++        } else {
++            poll.register(
++                &EventedFd(&self.file.as_raw_fd()),
++                self.token,
++                interest,
++                poll_opts,
++            )?;
++            self.file_registered = true;
++        }
+ 
+         poll.reregister(
+             &self.signals,
+@@ -255,7 +272,10 @@ impl ProcessReadWrite for Pty {
+     }
+ 
+     fn deregister(&mut self, poll: &corcovado::Poll) -> io::Result<()> {
+-        poll.deregister(&EventedFd(&self.file.as_raw_fd()))?;
++        if self.file_registered {
++            poll.deregister(&EventedFd(&self.file.as_raw_fd()))?;
++            self.file_registered = false;
++        }
+         poll.deregister(&self.signals)
+     }
+ }
+@@ -723,6 +743,7 @@ pub fn create_pty_with_spawn(
+ 
+             Ok(Pty {
+                 child: child_unix,
++                file_registered: false,
+                 child_event_emitted: false,
+                 file,
+                 token: corcovado::Token::from(0),
+@@ -827,6 +848,7 @@ pub fn create_pty_with_fork(
+ 
+             Ok(Pty {
+                 child,
++                file_registered: false,
+                 child_event_emitted: false,
+                 signals,
+                 file,
+@@ -904,15 +926,13 @@ impl EventedPty for Pty {
+         if self.child_event_emitted {
+             return None;
+         }
+-        self.signals.pending().next().and_then(|signal| {
+-            if signal != sigconsts::SIGCHLD {
+-                return None;
+-            }
+-
+-            let event = self.child.poll_exit().ok().flatten()?;
+-            self.child_event_emitted = true;
+-            Some(event)
+-        })
++        // Drain pending SIGCHLD notifications, then poll waitpid(WNOHANG)
++        // directly so a POLLHUP/EIO racing ahead of the signal pipe still
++        // collects the real exit status.
++        for _ in self.signals.pending() {}
++        let event = self.child.poll_exit().ok().flatten()?;
++        self.child_event_emitted = true;
++        Some(event)
+     }
+ 
+     #[inline]
