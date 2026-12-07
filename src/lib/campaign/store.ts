@@ -8,7 +8,17 @@
  * (schemaVersion 3 `entry.json`, `run.stdout.log`, `run.stderr.log`, `home/`).
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	readSync,
+	renameSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -34,6 +44,106 @@ const ENTRY_KEYS = new Set(["connection", "model", "thinking", "label"]);
 const SKIP_SCAN_DIRS = new Set([".git", "node_modules", "dist", "build", ".pancode", ".next", "target"]);
 const STREAM_TEXT_MAX_CHARS = 32_000;
 const STDERR_MAX_CHARS = 16_000;
+const STREAM_CACHE_MAX_ENTRIES = 24;
+const STREAM_TOOLS_MAX = 60;
+
+interface CampaignStreamCacheEntry {
+	ino: number;
+	mtimeMs: number;
+	size: number;
+	offset: number;
+	streamed: string;
+	finalMessage: string;
+	tools: Array<{ name: string; ok: boolean | null }>;
+	turns: number;
+	lastEvent: string | null;
+}
+
+const campaignStreamCache = new Map<string, CampaignStreamCacheEntry>();
+
+function readStreamSlice(filePath: string, offset: number, length: number): Buffer {
+	const buf = Buffer.allocUnsafe(length);
+	const fd = openSync(filePath, "r");
+	try {
+		let pos = 0;
+		while (pos < length) {
+			const n = readSync(fd, buf, pos, length - pos, offset + pos);
+			if (n <= 0) break;
+			pos += n;
+		}
+		return pos === length ? buf : buf.subarray(0, pos);
+	} finally {
+		closeSync(fd);
+	}
+}
+
+function emptyCampaignStreamCache(ino: number): CampaignStreamCacheEntry {
+	return {
+		ino,
+		mtimeMs: -1,
+		size: 0,
+		offset: 0,
+		streamed: "",
+		finalMessage: "",
+		tools: [],
+		turns: 0,
+		lastEvent: null,
+	};
+}
+
+function foldCampaignStreamLine(state: CampaignStreamCacheEntry, line: string): void {
+	const trimmed = line.trim();
+	if (trimmed.length === 0) return;
+	let frame: unknown;
+	try {
+		frame = JSON.parse(trimmed);
+	} catch {
+		return;
+	}
+	if (!isRecord(frame) || typeof frame.type !== "string") return;
+	state.lastEvent = frame.type;
+	if (frame.type === "turn_start") {
+		state.turns++;
+	} else if (frame.type === "text_delta" && typeof frame.delta === "string") {
+		state.streamed += frame.delta;
+		if (state.streamed.length > STREAM_TEXT_MAX_CHARS) {
+			state.streamed = state.streamed.slice(state.streamed.length - STREAM_TEXT_MAX_CHARS);
+		}
+	} else if (frame.type === "message_end" && typeof frame.text === "string" && frame.text.length > 0) {
+		state.finalMessage = frame.text;
+	} else if (frame.type === "tool_execution_start" && typeof frame.toolName === "string") {
+		state.tools.push({ name: frame.toolName, ok: null });
+		if (state.tools.length > STREAM_TOOLS_MAX * 2) state.tools.splice(0, state.tools.length - STREAM_TOOLS_MAX);
+	} else if (frame.type === "tool_execution_end" && typeof frame.toolName === "string") {
+		const ok = frame.isError !== true;
+		let updated = false;
+		for (let i = state.tools.length - 1; i >= 0; i--) {
+			const slot = state.tools[i];
+			if (slot && slot.name === frame.toolName && slot.ok === null) {
+				slot.ok = ok;
+				updated = true;
+				break;
+			}
+		}
+		if (!updated) state.tools.push({ name: frame.toolName, ok });
+		if (state.tools.length > STREAM_TOOLS_MAX * 2) state.tools.splice(0, state.tools.length - STREAM_TOOLS_MAX);
+	} else if (frame.type === "run_end" && typeof frame.finalText === "string" && frame.finalText.length > 0) {
+		state.finalMessage = frame.finalText;
+	}
+}
+
+function toCampaignLiveStream(state: CampaignStreamCacheEntry, bytes: number): CampaignLiveStream {
+	const combined = state.streamed.length > 0 ? state.streamed : state.finalMessage;
+	const text =
+		combined.length > STREAM_TEXT_MAX_CHARS ? combined.slice(combined.length - STREAM_TEXT_MAX_CHARS) : combined;
+	return {
+		text,
+		tools: state.tools.slice(-STREAM_TOOLS_MAX).map((tool) => ({ ...tool })),
+		turns: state.turns,
+		lastEvent: state.lastEvent,
+		bytes,
+	};
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
@@ -549,67 +659,67 @@ export function readCampaignContextFacts(home: string): CampaignContextFacts | n
 	return facts.sessions === 0 ? null : facts;
 }
 
-/** Read an entry's `run.stdout.log` stream-json NDJSON frames into readable text + tool trace. */
+/** Read an entry's `run.stdout.log` stream-json NDJSON frames incrementally into readable text + tool trace. */
 export function readCampaignEntryStream(entryDir: string): CampaignLiveStream {
 	const logPath = join(entryDir, "run.stdout.log");
-	let raw = "";
-	try {
-		raw = readFileSync(logPath, "utf8");
-	} catch {
+	const stat = statSync(logPath, { throwIfNoEntry: false });
+	if (!stat) {
+		campaignStreamCache.delete(logPath);
 		return { text: "", tools: [], turns: 0, lastEvent: null, bytes: 0 };
 	}
-	const chunks: string[] = [];
-	const tools: Array<{ name: string; ok: boolean | null }> = [];
-	let turns = 0;
-	let lastEvent: string | null = null;
-	let finalMessage = "";
-
-	for (const line of raw.split("\n")) {
-		const trimmed = line.trim();
-		if (trimmed.length === 0) continue;
-		let frame: unknown;
-		try {
-			frame = JSON.parse(trimmed);
-		} catch {
-			continue;
-		}
-		if (!isRecord(frame) || typeof frame.type !== "string") continue;
-		lastEvent = frame.type;
-		if (frame.type === "turn_start") {
-			turns++;
-		} else if (frame.type === "text_delta" && typeof frame.delta === "string") {
-			chunks.push(frame.delta);
-		} else if (frame.type === "message_end" && typeof frame.text === "string" && frame.text.length > 0) {
-			finalMessage = frame.text;
-		} else if (frame.type === "tool_execution_start" && typeof frame.toolName === "string") {
-			tools.push({ name: frame.toolName, ok: null });
-		} else if (frame.type === "tool_execution_end" && typeof frame.toolName === "string") {
-			const ok = frame.isError !== true;
-			let updated = false;
-			for (let i = tools.length - 1; i >= 0; i--) {
-				const slot = tools[i];
-				if (slot && slot.name === frame.toolName && slot.ok === null) {
-					slot.ok = ok;
-					updated = true;
-					break;
+	const cached = campaignStreamCache.get(logPath);
+	let entry: CampaignStreamCacheEntry;
+	let trailing = "";
+	if (
+		cached !== undefined &&
+		cached.ino === stat.ino &&
+		cached.size === stat.size &&
+		cached.mtimeMs === stat.mtimeMs &&
+		cached.offset === stat.size
+	) {
+		entry = cached;
+	} else {
+		entry =
+			cached !== undefined &&
+			cached.ino === stat.ino &&
+			stat.size >= cached.offset &&
+			!(stat.size === cached.size && stat.mtimeMs !== cached.mtimeMs)
+				? cached
+				: emptyCampaignStreamCache(stat.ino);
+		if (stat.size > entry.offset) {
+			try {
+				const slice = readStreamSlice(logPath, entry.offset, stat.size - entry.offset);
+				const lastNl = slice.lastIndexOf(0x0a);
+				if (lastNl >= 0) {
+					const complete = slice.subarray(0, lastNl).toString("utf8");
+					for (const line of complete.split("\n")) foldCampaignStreamLine(entry, line);
+					entry.offset += lastNl + 1;
 				}
+				if (lastNl < slice.length - 1) {
+					trailing = slice.subarray(lastNl + 1).toString("utf8");
+				}
+			} catch {
+				return { text: "", tools: [], turns: 0, lastEvent: null, bytes: 0 };
 			}
-			if (!updated) tools.push({ name: frame.toolName, ok });
-		} else if (frame.type === "run_end" && typeof frame.finalText === "string" && frame.finalText.length > 0) {
-			finalMessage = frame.finalText;
+		}
+		entry.size = stat.size;
+		entry.mtimeMs = stat.mtimeMs;
+		campaignStreamCache.delete(logPath);
+		campaignStreamCache.set(logPath, entry);
+		while (campaignStreamCache.size > STREAM_CACHE_MAX_ENTRIES) {
+			const oldest = campaignStreamCache.keys().next().value;
+			if (oldest !== undefined) campaignStreamCache.delete(oldest);
 		}
 	}
-
-	const combined = chunks.length > 0 ? chunks.join("") : finalMessage;
-	const text =
-		combined.length > STREAM_TEXT_MAX_CHARS ? combined.slice(combined.length - STREAM_TEXT_MAX_CHARS) : combined;
-	return {
-		text,
-		tools: tools.slice(-60),
-		turns,
-		lastEvent,
-		bytes: Buffer.byteLength(raw),
-	};
+	if (trailing.trim().length > 0) {
+		const preview: CampaignStreamCacheEntry = {
+			...entry,
+			tools: entry.tools.map((tool) => ({ ...tool })),
+		};
+		foldCampaignStreamLine(preview, trailing);
+		return toCampaignLiveStream(preview, stat.size);
+	}
+	return toCampaignLiveStream(entry, stat.size);
 }
 
 export function readCampaignEntryStderr(entryDir: string): string {

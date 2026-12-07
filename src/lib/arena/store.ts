@@ -15,6 +15,7 @@ import {
 	openSync,
 	readdirSync,
 	readFileSync,
+	readSync,
 	renameSync,
 	rmSync,
 	statSync,
@@ -54,6 +55,129 @@ const ARENA_ELO_K = 32;
 const HIDDEN = "[hidden]";
 const LIVE_TOOL_HISTORY_MAX = 40;
 const LIVE_STREAM_TEXT_MAX = 128 * 1024;
+const LIVE_CACHE_MAX_ENTRIES = 24;
+
+interface ArenaLiveCacheEntry {
+	ino: number;
+	mtimeMs: number;
+	size: number;
+	offset: number;
+	wrappers: Map<string, "blocks" | "toolErrors" | "writes" | null>;
+	streamed: string;
+	lastTurnText: string;
+	activeTool: string | null;
+	tools: string[];
+	turns: number;
+	toolCalls: number;
+	toolErrors: number;
+	writes: number;
+	blocks: number;
+	snapshot?: { matchId: string; revealed: boolean; value: ArenaLiveContenderStream };
+}
+
+const arenaLiveCache = new Map<string, ArenaLiveCacheEntry>();
+
+function readFileSlice(filePath: string, offset: number, length: number): Buffer {
+	const buf = Buffer.allocUnsafe(length);
+	const fd = openSync(filePath, "r");
+	try {
+		let pos = 0;
+		while (pos < length) {
+			const n = readSync(fd, buf, pos, length - pos, offset + pos);
+			if (n <= 0) break;
+			pos += n;
+		}
+		return pos === length ? buf : buf.subarray(0, pos);
+	} finally {
+		closeSync(fd);
+	}
+}
+
+function emptyArenaLiveCacheEntry(ino: number): ArenaLiveCacheEntry {
+	return {
+		ino,
+		mtimeMs: -1,
+		size: 0,
+		offset: 0,
+		wrappers: new Map(),
+		streamed: "",
+		lastTurnText: "",
+		activeTool: null,
+		tools: [],
+		turns: 0,
+		toolCalls: 0,
+		toolErrors: 0,
+		writes: 0,
+		blocks: 0,
+	};
+}
+
+function foldArenaLiveLine(state: ArenaLiveCacheEntry, line: string): void {
+	const trimmed = line.trim();
+	if (!trimmed.startsWith("{")) return;
+	let frame: unknown;
+	try {
+		frame = JSON.parse(trimmed);
+	} catch {
+		return;
+	}
+	if (!isRecord(frame)) return;
+	switch (frame.type) {
+		case "text_delta":
+			if (typeof frame.delta === "string") {
+				state.streamed += frame.delta;
+				if (state.streamed.length > LIVE_STREAM_TEXT_MAX) state.streamed = state.streamed.slice(-LIVE_STREAM_TEXT_MAX);
+			}
+			break;
+		case "turn_end": {
+			state.turns += 1;
+			state.activeTool = null;
+			const text = typeof frame.text === "string" ? frame.text.trim() : assistantText(frame.message);
+			if (text.length > 0) {
+				state.lastTurnText = text;
+				state.streamed = text;
+			}
+			break;
+		}
+		case "tool_execution_start": {
+			const name = typeof frame.toolName === "string" ? frame.toolName : "tool";
+			const detail = summarizeToolArgs(frame.args);
+			state.activeTool = detail.length > 0 ? `${name} ${detail}` : name;
+			break;
+		}
+		case "tool_execution_end": {
+			if (frame.notRun !== undefined) break;
+			state.activeTool = null;
+			const parent = typeof frame.parentToolCallId === "string" ? frame.parentToolCallId : undefined;
+			if (parent !== undefined && state.wrappers.has(parent)) {
+				const counted = state.wrappers.get(parent);
+				state.wrappers.delete(parent);
+				state.toolCalls -= 1;
+				if (counted === "blocks") state.blocks -= 1;
+				else if (counted === "toolErrors") state.toolErrors -= 1;
+				else if (counted === "writes") state.writes -= 1;
+			}
+			state.toolCalls += 1;
+			const blocked = frame.decision === "blocked" || frame.decision === "denied" || frame.outcome === "blocked";
+			const counted = blocked
+				? "blocks"
+				: frame.isError === true || frame.outcome === "error"
+					? "toolErrors"
+					: frame.actionClass === "write" && frame.outcome === "ok"
+						? "writes"
+						: null;
+			if (counted === "blocks") state.blocks += 1;
+			else if (counted === "toolErrors") state.toolErrors += 1;
+			else if (counted === "writes") state.writes += 1;
+			if (parent === undefined && typeof frame.toolCallId === "string") state.wrappers.set(frame.toolCallId, counted);
+			const name = typeof frame.toolName === "string" ? frame.toolName : "tool";
+			const status = blocked ? "blocked" : frame.isError === true || frame.outcome === "error" ? "err" : "ok";
+			state.tools.push(`${name} (${status})`);
+			if (state.tools.length > LIVE_TOOL_HISTORY_MAX) state.tools.shift();
+			break;
+		}
+	}
+}
 
 type Frame = Record<string, unknown>;
 
@@ -720,102 +844,93 @@ export function readArenaLiveStream(
 		blocks: 0,
 	};
 	const filePath = contenderStreamPath(matchDir(root, match.id), contenderIndex);
-	if (!existsSync(filePath)) return empty;
-	let raw: string;
-	try {
-		raw = readFileSync(filePath, "utf8");
-	} catch {
+	const stat = statSync(filePath, { throwIfNoEntry: false });
+	if (!stat) {
+		arenaLiveCache.delete(filePath);
 		return empty;
 	}
-	const blind = revealed ? (text: string) => text : blindRedactor(match);
-	const wrappers = new Map<string, "blocks" | "toolErrors" | "writes" | null>();
-	let streamed = "";
-	let lastTurnText = "";
-	let activeTool: string | null = null;
-	const tools: string[] = [];
-	let turns = 0;
-	let toolCalls = 0;
-	let toolErrors = 0;
-	let writes = 0;
-	let blocks = 0;
-
-	for (const line of raw.split("\n")) {
-		const trimmed = line.trim();
-		if (!trimmed.startsWith("{")) continue;
-		let frame: unknown;
-		try {
-			frame = JSON.parse(trimmed);
-		} catch {
-			continue;
+	const cached = arenaLiveCache.get(filePath);
+	let entry: ArenaLiveCacheEntry;
+	if (
+		cached !== undefined &&
+		cached.ino === stat.ino &&
+		cached.size === stat.size &&
+		cached.mtimeMs === stat.mtimeMs &&
+		cached.offset === stat.size
+	) {
+		entry = cached;
+	} else {
+		entry =
+			cached !== undefined &&
+			cached.ino === stat.ino &&
+			stat.size >= cached.offset &&
+			!(stat.size === cached.size && stat.mtimeMs !== cached.mtimeMs)
+				? cached
+				: emptyArenaLiveCacheEntry(stat.ino);
+		delete entry.snapshot;
+		let trailing = "";
+		if (stat.size > entry.offset) {
+			try {
+				const slice = readFileSlice(filePath, entry.offset, stat.size - entry.offset);
+				const lastNl = slice.lastIndexOf(0x0a);
+				if (lastNl >= 0) {
+					const complete = slice.subarray(0, lastNl).toString("utf8");
+					for (const line of complete.split("\n")) foldArenaLiveLine(entry, line);
+					entry.offset += lastNl + 1;
+				}
+				if (lastNl < slice.length - 1) {
+					trailing = slice.subarray(lastNl + 1).toString("utf8");
+				}
+			} catch {
+				return empty;
+			}
 		}
-		if (!isRecord(frame)) continue;
-		switch (frame.type) {
-			case "text_delta":
-				if (typeof frame.delta === "string") {
-					streamed += frame.delta;
-					if (streamed.length > LIVE_STREAM_TEXT_MAX) streamed = streamed.slice(-LIVE_STREAM_TEXT_MAX);
-				}
-				break;
-			case "turn_end": {
-				turns += 1;
-				activeTool = null;
-				const text = typeof frame.text === "string" ? frame.text.trim() : assistantText(frame.message);
-				if (text.length > 0) {
-					lastTurnText = text;
-					streamed = text;
-				}
-				break;
-			}
-			case "tool_execution_start": {
-				const name = typeof frame.toolName === "string" ? frame.toolName : "tool";
-				const detail = summarizeToolArgs(frame.args);
-				activeTool = detail.length > 0 ? `${name} ${detail}` : name;
-				break;
-			}
-			case "tool_execution_end": {
-				if (frame.notRun !== undefined) break;
-				activeTool = null;
-				const parent = typeof frame.parentToolCallId === "string" ? frame.parentToolCallId : undefined;
-				if (parent !== undefined && wrappers.has(parent)) {
-					const counted = wrappers.get(parent);
-					wrappers.delete(parent);
-					toolCalls -= 1;
-					if (counted === "blocks") blocks -= 1;
-					else if (counted === "toolErrors") toolErrors -= 1;
-					else if (counted === "writes") writes -= 1;
-				}
-				toolCalls += 1;
-				const blocked = frame.decision === "blocked" || frame.decision === "denied" || frame.outcome === "blocked";
-				const counted = blocked
-					? "blocks"
-					: frame.isError === true || frame.outcome === "error"
-						? "toolErrors"
-						: frame.actionClass === "write" && frame.outcome === "ok"
-							? "writes"
-							: null;
-				if (counted === "blocks") blocks += 1;
-				else if (counted === "toolErrors") toolErrors += 1;
-				else if (counted === "writes") writes += 1;
-				if (parent === undefined && typeof frame.toolCallId === "string") wrappers.set(frame.toolCallId, counted);
-				const name = typeof frame.toolName === "string" ? frame.toolName : "tool";
-				const status = blocked ? "blocked" : frame.isError === true || frame.outcome === "error" ? "err" : "ok";
-				tools.push(`${name} (${status})`);
-				if (tools.length > LIVE_TOOL_HISTORY_MAX) tools.shift();
-				break;
-			}
+		entry.size = stat.size;
+		entry.mtimeMs = stat.mtimeMs;
+		arenaLiveCache.delete(filePath);
+		arenaLiveCache.set(filePath, entry);
+		while (arenaLiveCache.size > LIVE_CACHE_MAX_ENTRIES) {
+			const oldest = arenaLiveCache.keys().next().value;
+			if (oldest !== undefined) arenaLiveCache.delete(oldest);
+		}
+		if (trailing.trim().length > 0) {
+			const preview: ArenaLiveCacheEntry = {
+				...entry,
+				wrappers: new Map(entry.wrappers),
+				tools: [...entry.tools],
+			};
+			foldArenaLiveLine(preview, trailing);
+			const blind = revealed ? (text: string) => text : blindRedactor(match);
+			const combinedText = preview.streamed.trim().length > 0 ? preview.streamed : preview.lastTurnText;
+			return {
+				text: blind(combinedText),
+				activeTool: preview.activeTool === null ? null : blind(preview.activeTool),
+				tools: preview.tools.map(blind),
+				turns: preview.turns,
+				toolCalls: preview.toolCalls,
+				toolErrors: preview.toolErrors,
+				writes: preview.writes,
+				blocks: preview.blocks,
+			};
 		}
 	}
-	const combinedText = streamed.trim().length > 0 ? streamed : lastTurnText;
-	return {
+	if (entry.snapshot && entry.snapshot.matchId === match.id && entry.snapshot.revealed === revealed) {
+		return entry.snapshot.value;
+	}
+	const blind = revealed ? (text: string) => text : blindRedactor(match);
+	const combinedText = entry.streamed.trim().length > 0 ? entry.streamed : entry.lastTurnText;
+	const value: ArenaLiveContenderStream = {
 		text: blind(combinedText),
-		activeTool: activeTool === null ? null : blind(activeTool),
-		tools: tools.map(blind),
-		turns,
-		toolCalls,
-		toolErrors,
-		writes,
-		blocks,
+		activeTool: entry.activeTool === null ? null : blind(entry.activeTool),
+		tools: entry.tools.map(blind),
+		turns: entry.turns,
+		toolCalls: entry.toolCalls,
+		toolErrors: entry.toolErrors,
+		writes: entry.writes,
+		blocks: entry.blocks,
 	};
+	entry.snapshot = { matchId: match.id, revealed, value };
+	return value;
 }
 
 export function contenderWrites(streamWrites: number, diff: ArenaDiffStat | null): number {
