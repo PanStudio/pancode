@@ -533,6 +533,7 @@ export function turnSettlementFromCalls(
 	fallbackCause?: FailureCause,
 	noAnswer?: TurnNoAnswerCause,
 	bareFinishRefusals = 0,
+	durationMs?: number,
 ): EventPayload<"turn.settled"> {
 	const reason = (
 		typeof stopReason === "string" && STOP_REASONS.has(stopReason) ? stopReason : "error"
@@ -572,5 +573,8 @@ export function turnSettlementFromCalls(
 			...(noAnswer !== undefined && (reason === "stop" || reason === "toolUse") && cause === null ? { noAnswer } : {}),
 		},
 		...(bareFinishRefusals > 0 ? { bareFinishRefusals: Math.trunc(bareFinishRefusals) } : {}),
+		...(durationMs !== undefined && Number.isFinite(durationMs)
+			? { durationMs: Math.max(0, Math.round(durationMs)) }
+			: {}),
 	};
 }

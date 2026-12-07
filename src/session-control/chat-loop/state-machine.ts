@@ -548,6 +548,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 		retries: number,
 		fallbackCause?: FailureCause,
 		noAnswer?: TurnNoAnswerCause,
+		durationMs?: number,
 	): Promise<void> => {
 		const calls = turnRuntime.takeSettledCalls(userTurnId);
 		const bareFinishRefusals = turnRuntime.takeBareFinishRefusals(userTurnId);
@@ -559,7 +560,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 			try {
 				telemetryHub().emit(
 					"turn.settled",
-					turnSettlementFromCalls(stopReason, calls, retries, fallbackCause, noAnswer, bareFinishRefusals),
+					turnSettlementFromCalls(stopReason, calls, retries, fallbackCause, noAnswer, bareFinishRefusals, durationMs),
 					lease.context,
 				);
 			} finally {
@@ -605,7 +606,14 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 		const parentTurnId = state.lastTurnId;
 		deps.session?.appendEntry({ kind: "custom", customType: "turnOutcome", parentTurnId, display: false, data: record });
 		outcomeCollector.seedClarificationStreak(record.conversation.clarificationStreak);
-		await recordTurnSettled(record.turnId, settle.stopReason, settle.retries, settle.cause, settle.noAnswer);
+		await recordTurnSettled(
+			record.turnId,
+			settle.stopReason,
+			settle.retries,
+			settle.cause,
+			settle.noAnswer,
+			record.durationMs,
+		);
 		workerReceipts.amendLate({ turnId: record.turnId, parentTurnId, runIds: settle.runIds, missing: settle.missing });
 	};
 

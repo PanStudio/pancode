@@ -693,6 +693,8 @@ const TimelineEntrySchema = Type.Union([
 			/** `retries` as the renderer words it. */
 			retriesShown: shown,
 			callIds: Type.Array(CallIdSchema),
+			/** Monotonic wall duration of the turn when the record carries `durationMs`. */
+			duration: Type.Optional(shown),
 		},
 		closed,
 	),
@@ -703,6 +705,8 @@ const TimelineEntrySchema = Type.Union([
 			...at,
 			callIds: Type.Array(CallIdSchema),
 			outcome: vocabulary(["committed", "discarded", "failed", "unresolved"]),
+			/** Monotonic duration of the compaction when the record carries `durationMs`. */
+			duration: Type.Optional(shown),
 		},
 		closed,
 	),
@@ -955,6 +959,8 @@ const RunTimelineEntrySchema = Type.Union([
 			...at,
 			event: vocabulary(["started", "exited"]),
 			exitCode: Type.Union([Type.Integer(), Type.Null()]),
+			/** Process uptime at exit when `process.exited` carries `uptimeMs`. */
+			uptime: Type.Optional(shown),
 		},
 		closed,
 	),

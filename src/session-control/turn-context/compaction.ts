@@ -169,6 +169,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		shared.lastCompactionCardSettled = false;
 		compaction.foldDecision = null;
 		shared.reductionPendingText = args[4];
+		const compactStarted = performance.now();
 		const operation = performAutoCompact(...operationArgs)
 			.then(
 				(changed) => {
@@ -179,7 +180,12 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 						...(compaction.compactionNotice !== undefined ? { notice: compaction.compactionNotice } : {}),
 					});
 					if (compaction.compactionLifecycleStarted)
-						deps.bus?.emit("compaction.ended", { trigger: compaction.compactionLifecycleTrigger, at: Date.now(), outcome });
+						deps.bus?.emit("compaction.ended", {
+							trigger: compaction.compactionLifecycleTrigger,
+							at: Date.now(),
+							outcome,
+							durationMs: Math.max(0, Math.round(performance.now() - compactStarted)),
+						});
 					return changed;
 				},
 				(error: unknown) => {
@@ -201,7 +207,12 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 						...(compaction.compactionTokens ? { tokens: compaction.compactionTokens } : {}),
 					});
 					if (compaction.compactionLifecycleStarted)
-						deps.bus?.emit("compaction.ended", { trigger: compaction.compactionLifecycleTrigger, at: Date.now(), outcome });
+						deps.bus?.emit("compaction.ended", {
+							trigger: compaction.compactionLifecycleTrigger,
+							at: Date.now(),
+							outcome,
+							durationMs: Math.max(0, Math.round(performance.now() - compactStarted)),
+						});
 					throw error;
 				},
 			)
@@ -252,6 +263,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		if (skills.protectedStart !== null) return false;
 		const continuity = continuityContextFromSession(deps.session);
 		const continuityCarry = checkpointContinuityCarry({ entries: active, ...continuity });
+		const stepStarted = performance.now();
 		deps.bus?.emit("compaction.started", { trigger: "step", at: Date.now() });
 		const threshold = deps.getSettings().context.compaction?.threshold ?? null;
 		const before = captureRuntimeContextSnapshot(agentRuntime, state.activeUserTurnId || "compaction", threshold);
@@ -287,7 +299,12 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 			// A write may reach the ledger before its caller throws: the checkpoint id decides, as it does for a summary.
 			if (!ledgerHoldsCheckpoint(deps.readSessionEntries(), entry.turnId)) {
 				decision.stage({ stage: "step_checkpoint", outcome: "failed", reason: "error" });
-				deps.bus?.emit("compaction.ended", { trigger: "step", at: Date.now(), outcome: "failed" });
+				deps.bus?.emit("compaction.ended", {
+					trigger: "step",
+					at: Date.now(),
+					outcome: "failed",
+					durationMs: Math.max(0, Math.round(performance.now() - stepStarted)),
+				});
 				decision.close();
 				throw error;
 			}
@@ -309,7 +326,12 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 			});
 			decision.committed({ tokensBefore: published.tokensBefore, tokensAfter: published.tokensAfter });
 			// Ended last: its subscriber restarts the cache comparison for the new context generation.
-			deps.bus?.emit("compaction.ended", { trigger: "step", at: Date.now(), outcome: "completed" });
+			deps.bus?.emit("compaction.ended", {
+				trigger: "step",
+				at: Date.now(),
+				outcome: "completed",
+				durationMs: Math.max(0, Math.round(performance.now() - stepStarted)),
+			});
 		} finally {
 			decision.close();
 		}

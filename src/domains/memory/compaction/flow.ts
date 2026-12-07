@@ -272,6 +272,7 @@ export async function runCompactionFlow(
 		{ role: "compaction", id: meta.id },
 		budget?.chargeTurnId,
 	);
+	const started = performance.now();
 	const callIds = new Set<string>();
 	const closure: EventPayload<"compaction.settled"> = { callIds: [], outcome: "failed", checkpointTurnId: null };
 	try {
@@ -683,7 +684,11 @@ export async function runCompactionFlow(
 		throw error;
 	} finally {
 		if (lease && callIds.size > 0)
-			telemetryHub().emit("compaction.settled", { ...closure, callIds: [...callIds] }, lease.context);
+			telemetryHub().emit(
+				"compaction.settled",
+				{ ...closure, callIds: [...callIds], durationMs: Math.max(0, Math.round(performance.now() - started)) },
+				lease.context,
+			);
 		await lease?.release();
 	}
 }

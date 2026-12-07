@@ -90,6 +90,8 @@ export const TurnSettledSchema = Type.Object(
 		 * when there was none and in journals before CLI-P50.
 		 */
 		bareFinishRefusals: Type.Optional(Type.Integer({ minimum: 1 })),
+		/** Monotonic wall duration of the turn in milliseconds, from submission to settlement. */
+		durationMs: Type.Optional(duration),
 	},
 	closed,
 );
