@@ -412,8 +412,8 @@ test("terminal host probe discovers PanTerm via XTVERSION with forced theme, pro
 	const tty1 = makeTty((text, stdin) => {
 		if (text === "\u001b[>0q\u001b[c") {
 			stdin.write("\u001bP>|PanTerm 0.5.32-1\u001b\\typed\u001b[?62;4c");
-		} else if (text === "\u001b[?7701h") {
-			stdin.write("\u001b[?7701;120000n");
+		} else if (text === "\u001b[?7701h\u001b[c") {
+			stdin.write("\u001b[?7701;120000n\u001b[?62;4c");
 		}
 	});
 	await probeTerminalBackground({
@@ -422,7 +422,7 @@ test("terminal host probe discovers PanTerm via XTVERSION with forced theme, pro
 		env: { PANCODE_THEME: "dark" },
 		timeoutMs: 100,
 	});
-	deepStrictEqual(tty1.writes, ["\u001b[>0q\u001b[c", "\u001b[?7701h", "\u001b[?7701l"]);
+	deepStrictEqual(tty1.writes, ["\u001b[>0q\u001b[c", "\u001b[?7701h\u001b[c", "\u001b[?7701l"]);
 	strictEqual(tty1.rawStdin.isRaw, false);
 	strictEqual((tty1.rawStdin.read() as Buffer | null)?.toString("latin1"), "typed");
 	strictEqual(terminalHost({}).panterm, "XTVERSION PanTerm 0.5.32-1");
@@ -454,7 +454,7 @@ test("terminal host probe discovers PanTerm via XTVERSION with forced theme, pro
 	reportTerminalVersion("");
 	reportRefreshRate(0);
 	const ttyDirect = makeTty((text, stdin) => {
-		if (text === "\u001b[?7701h") stdin.write("\u001b[?7701;144000n");
+		if (text === "\u001b[?7701h\u001b[c") stdin.write("\u001b[?7701;144000n\u001b[?62;4c");
 	});
 	await probeTerminalHost({
 		stdin: ttyDirect.stdin,
@@ -462,7 +462,7 @@ test("terminal host probe discovers PanTerm via XTVERSION with forced theme, pro
 		env: { TERM_PROGRAM: "PanTerm" },
 		timeoutMs: 100,
 	});
-	deepStrictEqual(ttyDirect.writes, ["\u001b[?7701h", "\u001b[?7701l"]);
+	deepStrictEqual(ttyDirect.writes, ["\u001b[?7701h\u001b[c", "\u001b[?7701l"]);
 	strictEqual(terminalRefreshMilliHertz({ TERM_PROGRAM: "PanTerm" }), 144_000);
 
 	// 4. Doctor terminal row reports monitor Hz and interface defaults cleanly without PanTerm/herdr/rio wording.

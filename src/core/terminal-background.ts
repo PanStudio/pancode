@@ -252,27 +252,30 @@ async function probeTerminalRefreshRate(
 			};
 			const onData = (chunk: Buffer | string): void => {
 				buffer += (typeof chunk === "string" ? Buffer.from(chunk) : chunk).toString("latin1");
-				REFRESH_REPORT_REPLY.lastIndex = 0;
-				if (REFRESH_REPORT_REPLY.test(buffer)) finish();
-				REFRESH_REPORT_REPLY.lastIndex = 0;
+				DA1_REPLY.lastIndex = 0;
+				if (DA1_REPLY.test(buffer)) finish();
+				DA1_REPLY.lastIndex = 0;
 			};
 			const timer = setTimeout(finish, options.timeoutMs ?? 200);
 			stdin.setRawMode(true);
 			stdin.on("data", onData);
 			stdin.resume();
-			stdout.write(`\u001b[?${PANTERM_REFRESH_MODE}h`);
+			// Follow CSI ? 7701 h with DA1, which every terminal answers, so a PanTerm build or SSH hop
+			// that ignores 7701 costs one round trip instead of waiting for the timeout.
+			stdout.write(`\u001b[?${PANTERM_REFRESH_MODE}h\u001b[c`);
 		});
 	} finally {
 		stdout.write(`\u001b[?${PANTERM_REFRESH_MODE}l`);
 		stdin.pause();
 		stdin.setRawMode(wasRaw);
 	}
+	REFRESH_REPORT_REPLY.lastIndex = 0;
 	let lastMilliHertz: number | null = null;
 	for (const [, raw = ""] of reply.matchAll(REFRESH_REPORT_REPLY)) {
 		const parsed = Number(raw);
 		if (Number.isFinite(parsed)) lastMilliHertz = parsed;
 	}
-	const rest = reply.replace(REFRESH_REPORT_REPLY, "");
+	const rest = reply.replace(REFRESH_REPORT_REPLY, "").replace(DA1_REPLY, "");
 	if (rest.length > 0) stdin.unshift(Buffer.from(rest, "latin1"));
 	if (lastMilliHertz !== null) reportRefreshRate(lastMilliHertz);
 	return lastMilliHertz !== null && lastMilliHertz > 0 ? lastMilliHertz : null;

@@ -609,7 +609,12 @@ function terminalHostFinding(workspaceRoot: string, userSettings: PancodeSetting
 	const hostValues = hostInterfaceValues((key) => sources[key] !== undefined);
 	const effectiveMode = hostValues["interface.mode"] ?? settings.interface.mode;
 	const effectiveFrameRate = hostValues["interface.frameRate"] ?? settings.interface.frameRate;
-	const modeOrigin = hostValues["interface.mode"] !== undefined ? "terminal" : "settings";
+	const modeOrigin =
+		hostValues["interface.mode"] !== undefined
+			? "terminal"
+			: sources["interface.mode"] !== undefined
+				? "settings"
+				: "default";
 	const rateOrigin =
 		hostValues["interface.frameRate"] !== undefined
 			? "terminal"
