@@ -19,6 +19,7 @@ import type { UserTasksStore } from "../../domains/user-tasks/store.js";
 import type { UserTasksInboxWatcher } from "../../domains/user-tasks/watch.js";
 import type { ApplicationInputTui } from "../../engine/tui.js";
 import type { ArenaOpenRequest } from "../../lib/arena/types.js";
+import type { CampaignOpenRequest } from "../../lib/campaign/types.js";
 import type { ChatLoop, DraftOutcome, QueuedChatMessage } from "../../session-control/chat-loop.js";
 import type { OutOfTurnRoute } from "../../session-control/side-question.js";
 import type {
@@ -28,6 +29,7 @@ import type {
 } from "../../session-control/slash-command-types.js";
 import type { ArtifactProviderDeps } from "../../session-control/view-artifacts.js";
 import type { openArenaOverlay } from "../arena/arena-overlay.js";
+import type { openCampaignOverlay } from "../campaign/campaign-overlay.js";
 import type { openCollectivesOverlay } from "../collectives-overlay.js";
 import type { CommandNotice } from "../command-fallbacks.js";
 import type { OpenContextOverlayOptions, openContextOverlay } from "../context-overlay.js";
@@ -113,6 +115,7 @@ export interface OverlayGeneralOpenersDeps {
 	openQueueNavigatorOverlay?: typeof openQueueNavigatorOverlay;
 	openCollectivesOverlay?: typeof openCollectivesOverlay;
 	openArenaOverlay?: typeof openArenaOverlay;
+	openCampaignOverlay?: typeof openCampaignOverlay;
 	providers?: ProvidersContract;
 	mux?: MuxContract | null;
 	/**
@@ -209,6 +212,8 @@ export interface OverlayGeneralOpeners {
 	openCollectives(): void;
 	/** `/arena`: live side-by-side blind model comparison, vote, reveal and standings. */
 	openArena(request?: ArenaOpenRequest): void;
+	/** `/campaign`: roster comparison matrix, side-by-side deltas, gates/context/grader inspector. */
+	openCampaign(request?: CampaignOpenRequest): void;
 	/** The steering queue as a list the operator can reorder, relabel, edit, remove or send now. */
 	openQueueNavigator(): void;
 	openSideQuestion(question: string): void;

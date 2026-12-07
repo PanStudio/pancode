@@ -13,6 +13,14 @@ import {
 	type ArenaContenderSpec,
 	type ArenaOpenRequest,
 } from "../../lib/arena/types.js";
+import { isValidCampaignLabel } from "../../lib/campaign/store.js";
+import {
+	CAMPAIGN_THINKING_LEVELS,
+	type CampaignAutonomy,
+	type CampaignOpenRequest,
+	type CampaignProbe,
+	type CampaignRosterEntry,
+} from "../../lib/campaign/types.js";
 import type { BuiltinSlashCommand, SlashCommand, SlashCommandContext } from "../slash-command-types.js";
 import type { ParsedArgs } from "../slash-spec.js";
 import { shareWorkerRun } from "./run.js";
@@ -160,6 +168,51 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			if (command.kind !== "arena") return;
 			if (ctx.openArena) ctx.openArena(command.request);
 			else ctx.notice("error", "/arena is available only in the interactive terminal");
+		},
+	},
+	{
+		name: "campaign",
+		rank: 2,
+		acp: false,
+		description: "Inspect or launch a roster campaign with matrix view, side-by-side comparison, gates and context facts",
+		group: "Work",
+		kinds: ["campaign"],
+		subcommandDescriptions: {
+			new: "Open the new campaign composer",
+			run: "Run a campaign across a roster of models live in the TUI",
+			show: "Inspect a campaign output directory (--out)",
+			list: "Browse discovered campaigns",
+		},
+		args: {
+			subcommands: {
+				new: { positionals: [{ name: "prompt", required: false, rest: true }] },
+				list: {},
+				show: { positionals: [{ name: "dir", required: true }] },
+				run: {
+					parseFlagsBeforeRest: true,
+					flags: [
+						{ name: "--contender", takesValue: true, repeatable: true, valueName: "conn/model[@thinking]" },
+						{ name: "--roster", takesValue: true, valueName: "file" },
+						{ name: "--fixture", takesValue: true, valueName: "dir" },
+						{ name: "--answers", takesValue: true, valueName: "file" },
+						{ name: "--grader", takesValue: true, valueName: "dir" },
+						{ name: "--out", takesValue: true, valueName: "dir" },
+						{ name: "--repeat", takesValue: true, valueName: "N" },
+						{ name: "--timeout", takesValue: true, valueName: "seconds" },
+						{ name: "--probe", takesValue: true, valueName: "ext:cmd" },
+						{ name: "--arm", takesValue: true, valueName: "label" },
+						{ name: "--autonomy", takesValue: true, valueName: "default|yolo", values: ["default", "yolo"] },
+					],
+					positionals: [{ name: "prompt", required: true, rest: true }],
+				},
+			},
+			positionals: [{ name: "dir", required: false }],
+		},
+		fromArgs: campaignFromArgs,
+		handle(command, ctx) {
+			if (command.kind !== "campaign") return;
+			if (ctx.openCampaign) ctx.openCampaign(command.request);
+			else ctx.notice("error", "/campaign is available only in the interactive terminal");
 		},
 	},
 	{
@@ -379,6 +432,110 @@ function arenaFromArgs(parsed: ParsedArgs): SlashCommand {
 		...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
 	};
 	return { kind: "arena", request };
+}
+
+function parseCampaignContender(raw: string): CampaignRosterEntry | null {
+	const trimmed = raw.trim();
+	const at = trimmed.lastIndexOf("@");
+	let base = trimmed;
+	let thinking: string | null = null;
+	if (at > 0 && at < trimmed.length - 1) {
+		const candidateThinking = trimmed.slice(at + 1);
+		if ((CAMPAIGN_THINKING_LEVELS as ReadonlyArray<string>).includes(candidateThinking)) {
+			thinking = candidateThinking;
+			base = trimmed.slice(0, at);
+		}
+	}
+	const slash = base.indexOf("/");
+	if (slash <= 0 || slash === base.length - 1) return null;
+	const connection = base.slice(0, slash);
+	const model = base.slice(slash + 1);
+	const label = `${connection}/${model}${thinking === null ? "" : `@${thinking}`}`;
+	return { connection, model, thinking, label };
+}
+
+function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
+	if (parsed.error) return usageError("campaign", parsed.error, parsed.subcommand);
+	const sub = parsed.subcommand;
+	if (sub === undefined) {
+		const dir = parsed.positionals[0]?.trim();
+		if (dir) return { kind: "campaign", request: { mode: "show", dir } };
+		return { kind: "campaign", request: { mode: "home" } };
+	}
+	if (sub === "list") return { kind: "campaign", request: { mode: "list" } };
+	if (sub === "new") {
+		const prompt = (parsed.rest ?? parsed.positionals[0] ?? "").trim();
+		return { kind: "campaign", request: { mode: "new", ...(prompt.length > 0 ? { prompt } : {}) } };
+	}
+	if (sub === "show") {
+		const dir = parsed.positionals[0]?.trim() ?? "";
+		if (dir.length === 0) return usageError("campaign", "show requires a campaign output directory", "show");
+		return { kind: "campaign", request: { mode: "show", dir } };
+	}
+	if (sub !== "run") return usageError("campaign", `Unknown subcommand: ${sub}`);
+
+	const contenders: CampaignRosterEntry[] = [];
+	for (const raw of parsed.flagValues.get("--contender") ?? []) {
+		const entry = parseCampaignContender(raw);
+		if (entry === null) {
+			return usageError("campaign", `--contender takes <connection>/<model>[@<thinking>], got '${raw}'`, "run");
+		}
+		contenders.push(entry);
+	}
+	const rosterFile = parsed.flagValues.get("--roster")?.[0];
+	const prompt = (parsed.rest ?? parsed.positionals[0] ?? "").trim();
+	if (prompt.length === 0) return usageError("campaign", "campaign run requires a prompt", "run");
+
+	const repeatRaw = parsed.flagValues.get("--repeat")?.[0];
+	const repeat = repeatRaw === undefined ? undefined : Number(repeatRaw);
+	if (repeat !== undefined && (!Number.isInteger(repeat) || repeat <= 0)) {
+		return usageError("campaign", "--repeat must be a positive integer", "run");
+	}
+	const timeoutRaw = parsed.flagValues.get("--timeout")?.[0];
+	const timeoutSeconds = timeoutRaw === undefined ? undefined : Number(timeoutRaw);
+	if (
+		timeoutSeconds !== undefined &&
+		(!Number.isInteger(timeoutSeconds) || timeoutSeconds <= 0 || timeoutSeconds > 86_400)
+	) {
+		return usageError("campaign", "--timeout must be a whole number from 1 to 86400", "run");
+	}
+	const autonomyRaw = parsed.flagValues.get("--autonomy")?.[0];
+	if (autonomyRaw !== undefined && autonomyRaw !== "default" && autonomyRaw !== "yolo") {
+		return usageError("campaign", "--autonomy takes default or yolo", "run");
+	}
+	const arm = parsed.flagValues.get("--arm")?.[0];
+	if (arm !== undefined && !isValidCampaignLabel(arm)) {
+		return usageError("campaign", `--arm '${arm}' is not a valid campaign label`, "run");
+	}
+	const probeRaw = parsed.flagValues.get("--probe")?.[0];
+	let probe: CampaignProbe | undefined;
+	if (probeRaw !== undefined) {
+		const colon = probeRaw.indexOf(":");
+		if (colon <= 0 || colon === probeRaw.length - 1) {
+			return usageError("campaign", `--probe takes <extension>:<command>, got '${probeRaw}'`, "run");
+		}
+		probe = { extension: probeRaw.slice(0, colon), command: probeRaw.slice(colon + 1) };
+	}
+	const fixture = parsed.flagValues.get("--fixture")?.[0];
+	const answersFile = parsed.flagValues.get("--answers")?.[0];
+	const grader = parsed.flagValues.get("--grader")?.[0];
+	const out = parsed.flagValues.get("--out")?.[0];
+	const request: CampaignOpenRequest = {
+		mode: "run",
+		prompt,
+		contenders,
+		...(fixture !== undefined ? { fixture } : {}),
+		...(rosterFile !== undefined ? { rosterFile } : {}),
+		...(answersFile !== undefined ? { answersFile } : {}),
+		...(grader !== undefined ? { grader } : {}),
+		...(out !== undefined ? { out } : {}),
+		...(repeat !== undefined ? { repeat } : {}),
+		...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+		...(autonomyRaw !== undefined ? { autonomy: autonomyRaw as CampaignAutonomy } : {}),
+		...(probe !== undefined ? { probe } : {}),
+		...(arm !== undefined ? { arm } : {}),
+	};
+	return { kind: "campaign", request };
 }
 
 type UserTaskCommands = NonNullable<SlashCommandContext["userTasks"]>;
