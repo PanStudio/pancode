@@ -49,6 +49,7 @@ export type OverlayLifecycleApplicationDeps = Pick<
 	| "systemOne"
 	| "systemOneControl"
 	| "interop"
+	| "mux"
 	| "telemetry"
 	| "onContextClear"
 	| "onForkSession"
@@ -221,6 +222,7 @@ export interface OverlayLifecycleController {
 	openProjectTrustState: import("./overlay-resource-openers.js").OverlayResourceOpeners["openProjectTrustState"];
 	toggleDispatchBoardOverlay(): void;
 	openCollectivesOverlayState(): void;
+	openArenaOverlayState(request?: import("../lib/arena/types.js").ArenaOpenRequest): void;
 	openQueueNavigatorState(): void;
 	confirmPermission(): void;
 	/** The live card offers its sandbox escape's session option (M-7), and choosing it. */
@@ -581,6 +583,8 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.setFleetRunPhase ? { setFleetRunPhase: deps.setFleetRunPhase } : {}),
 		...(deps.fleetPlans ? { fleetPlans: deps.fleetPlans } : {}),
 		...(deps.app.fleetRuns ? { fleetRuns: deps.app.fleetRuns } : {}),
+		providers: deps.app.providers,
+		mux: deps.app.mux ?? null,
 	});
 
 	// The report host and the domain behind it load on the first /report, never at boot.
@@ -647,6 +651,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openProjectTrustState: overlayResourceOpeners.openProjectTrustState,
 		toggleDispatchBoardOverlay: overlayGeneralOpeners.toggleDispatchBoard,
 		openCollectivesOverlayState: overlayGeneralOpeners.openCollectives,
+		openArenaOverlayState: overlayGeneralOpeners.openArena,
 		openQueueNavigatorState: overlayGeneralOpeners.openQueueNavigator,
 		// The router and the leader menu's session-allow item hold Enter and the session grant while the card settles and
 		// while its choices are scrolled out of view (7.4, 225); the card's own dimmed-allow row reads only the settle window.

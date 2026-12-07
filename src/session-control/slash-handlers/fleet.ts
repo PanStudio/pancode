@@ -5,6 +5,14 @@ import { bindPlaybookTask } from "../../domains/agents/playbook-task.js";
 import { acceptanceFromTaskFlags } from "../../domains/dispatch/task-acceptance.js";
 import { formatUserTaskHandoff } from "../../domains/user-tasks/handoff.js";
 import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
+import { isArenaChoice, isArenaMatchId } from "../../lib/arena/store.js";
+import {
+	ARENA_MAX_CONTENDERS,
+	ARENA_MIN_CONTENDERS,
+	type ArenaAutonomy,
+	type ArenaContenderSpec,
+	type ArenaOpenRequest,
+} from "../../lib/arena/types.js";
 import type { BuiltinSlashCommand, SlashCommand, SlashCommandContext } from "../slash-command-types.js";
 import type { ParsedArgs } from "../slash-spec.js";
 import { shareWorkerRun } from "./run.js";
@@ -102,6 +110,56 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				...(command.resume !== undefined ? { resume: command.resume } : {}),
 				...(command.task !== undefined ? { task: command.task } : {}),
 			});
+		},
+	},
+	{
+		name: "arena",
+		rank: 2,
+		acp: false,
+		description: "Run one prompt on 2-4 models side by side in blind PanCode panes, vote, and view standings",
+		group: "Work",
+		kinds: ["arena"],
+		subcommandDescriptions: {
+			new: "Compose a new side-by-side blind arena match",
+			run: "Start a live side-by-side blind match across 2-4 contenders",
+			show: "Open a recorded match side by side",
+			vote: "Record a blind vote and reveal identities",
+			list: "Browse recorded arena matches",
+			standings: "View Elo standings from your recorded votes",
+		},
+		args: {
+			subcommands: {
+				new: {},
+				list: { flags: [{ name: "--suite", takesValue: true, valueName: "name" }] },
+				standings: { flags: [{ name: "--suite", takesValue: true, valueName: "name" }] },
+				show: { positionals: [{ name: "match-id", required: true }] },
+				vote: {
+					flags: [{ name: "--note", takesValue: true, valueName: "text" }, { name: "--replace" }],
+					positionals: [
+						{ name: "match-id", required: true },
+						{ name: "choice", required: true, values: ["A", "B", "C", "D", "tie", "both-bad"] },
+					],
+				},
+				run: {
+					parseFlagsBeforeRest: true,
+					flags: [
+						{ name: "--contender", takesValue: true, repeatable: true, valueName: "connection/model" },
+						{ name: "--check", takesValue: true, valueName: "verifier-id" },
+						{ name: "--suite", takesValue: true, valueName: "name" },
+						{ name: "--read-only" },
+						{ name: "--autonomy", takesValue: true, valueName: "default|yolo", values: ["default", "yolo"] },
+						{ name: "--timeout", takesValue: true, valueName: "seconds" },
+						{ name: "--max-cost-usd", takesValue: true, valueName: "amount" },
+					],
+					positionals: [{ name: "prompt", required: true, rest: true }],
+				},
+			},
+		},
+		fromArgs: arenaFromArgs,
+		handle(command, ctx) {
+			if (command.kind !== "arena") return;
+			if (ctx.openArena) ctx.openArena(command.request);
+			else ctx.notice("error", "/arena is available only in the interactive terminal");
 		},
 	},
 	{
@@ -229,6 +287,99 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 ];
 
 const USER_TASK_ID = /^u[1-9]\d*$/u;
+
+function parseArenaContender(value: string): ArenaContenderSpec | null {
+	const slash = value.indexOf("/");
+	if (slash <= 0 || slash === value.length - 1) return null;
+	return { connection: value.slice(0, slash), model: value.slice(slash + 1) };
+}
+
+function arenaFromArgs(parsed: ParsedArgs): SlashCommand {
+	if (parsed.error) return usageError("arena", parsed.error, parsed.subcommand);
+	const sub = parsed.subcommand;
+	if (sub === undefined) {
+		if (parsed.positionals.length > 0) return usageError("arena", `Unexpected argument: ${parsed.positionals[0]}`);
+		return { kind: "arena", request: { mode: "home" } };
+	}
+	if (sub === "new") return { kind: "arena", request: { mode: "new" } };
+	if (sub === "list" || sub === "standings") {
+		const suite = parsed.flagValues.get("--suite")?.[0];
+		return { kind: "arena", request: { mode: sub, ...(suite !== undefined ? { suite } : {}) } };
+	}
+	if (sub === "show") {
+		const matchId = parsed.positionals[0] ?? "";
+		if (!isArenaMatchId(matchId)) return usageError("arena", `'${matchId}' is not an arena match id`, "show");
+		return { kind: "arena", request: { mode: "show", matchId } };
+	}
+	if (sub === "vote") {
+		const matchId = parsed.positionals[0] ?? "";
+		const choice = parsed.positionals[1] ?? "";
+		if (!isArenaMatchId(matchId)) return usageError("arena", `'${matchId}' is not an arena match id`, "vote");
+		if (!isArenaChoice(choice)) {
+			return usageError("arena", "choice must be A, B, C, D, tie, or both-bad", "vote");
+		}
+		const note = parsed.flagValues.get("--note")?.[0];
+		const replace = parsed.flags.has("--replace");
+		return {
+			kind: "arena",
+			request: {
+				mode: "vote",
+				matchId,
+				choice,
+				...(note !== undefined ? { note } : {}),
+				...(replace ? { replace: true } : {}),
+			},
+		};
+	}
+	if (sub !== "run") return usageError("arena", `Unknown subcommand: ${sub}`);
+	const rawContenders = parsed.flagValues.get("--contender") ?? [];
+	const contenders: ArenaContenderSpec[] = [];
+	for (const raw of rawContenders) {
+		const spec = parseArenaContender(raw);
+		if (spec === null) return usageError("arena", `--contender takes <connection>/<model>, got '${raw}'`, "run");
+		contenders.push(spec);
+	}
+	if (contenders.length < ARENA_MIN_CONTENDERS || contenders.length > ARENA_MAX_CONTENDERS) {
+		return usageError(
+			"arena",
+			`--contender must be given ${ARENA_MIN_CONTENDERS} to ${ARENA_MAX_CONTENDERS} times (got ${contenders.length})`,
+			"run",
+		);
+	}
+	const prompt = (parsed.rest ?? parsed.positionals[0] ?? "").trim();
+	if (prompt.length === 0) return usageError("arena", "arena run requires a prompt", "run");
+	const autonomyRaw = parsed.flagValues.get("--autonomy")?.[0];
+	if (autonomyRaw !== undefined && autonomyRaw !== "default" && autonomyRaw !== "yolo") {
+		return usageError("arena", "--autonomy takes default or yolo", "run");
+	}
+	const timeoutRaw = parsed.flagValues.get("--timeout")?.[0];
+	const timeoutSeconds = timeoutRaw === undefined ? undefined : Number(timeoutRaw);
+	if (
+		timeoutSeconds !== undefined &&
+		(!Number.isInteger(timeoutSeconds) || timeoutSeconds <= 0 || timeoutSeconds > 86_400)
+	) {
+		return usageError("arena", "--timeout must be a whole number from 1 to 86400", "run");
+	}
+	const costRaw = parsed.flagValues.get("--max-cost-usd")?.[0];
+	const maxCostUsd = costRaw === undefined ? undefined : Number(costRaw);
+	if (maxCostUsd !== undefined && (!Number.isFinite(maxCostUsd) || maxCostUsd <= 0 || maxCostUsd > 1000)) {
+		return usageError("arena", "--max-cost-usd must be a positive number up to 1000", "run");
+	}
+	const suite = parsed.flagValues.get("--suite")?.[0];
+	const check = parsed.flagValues.get("--check")?.[0];
+	const request: ArenaOpenRequest = {
+		mode: "run",
+		contenders,
+		prompt,
+		...(suite !== undefined ? { suite } : {}),
+		...(check !== undefined ? { check } : {}),
+		...(parsed.flags.has("--read-only") ? { readOnly: true } : {}),
+		...(autonomyRaw !== undefined ? { autonomy: autonomyRaw as ArenaAutonomy } : {}),
+		...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+		...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+	};
+	return { kind: "arena", request };
+}
 
 type UserTaskCommands = NonNullable<SlashCommandContext["userTasks"]>;
 

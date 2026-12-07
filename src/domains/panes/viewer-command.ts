@@ -112,6 +112,26 @@ export function paneCommandRunnerArgv(
 	];
 }
 
+/** The argv a live blind Arena contender pane executes inside a PanCode mux tab. */
+export function arenaPaneViewerCommand(
+	matchDirPath: string,
+	slot: number,
+	options: Pick<ViewerCommandOptions, "entryPath" | "execPath" | "colorDepth" | "tapPath"> = {},
+): ReadonlyArray<string> {
+	return [
+		options.execPath ?? process.execPath,
+		options.entryPath ?? pancodeCliEntryPath(),
+		"panes",
+		"_arena",
+		"--match",
+		matchDirPath,
+		"--slot",
+		String(slot),
+		...(options.colorDepth === undefined ? [] : ["--color-depth", options.colorDepth]),
+		...(options.tapPath === undefined ? [] : ["--dock-taps", options.tapPath]),
+	];
+}
+
 export const PANE_RUN_SPEC_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/iu;
 const PANE_RUN_FILE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.record)?\.json$/iu;
 

@@ -39,6 +39,10 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 		const { runPaneCommandRunner } = await import("./panes-run.js");
 		return await runPaneCommandRunner(rest);
 	}
+	if (subcommand === "_arena") {
+		const { runArenaPaneViewer } = await import("./arena-pane.js");
+		return await runArenaPaneViewer(rest);
+	}
 	const json = argv.includes("--json");
 	if (subcommand === undefined) {
 		process.stderr.write(HELP);

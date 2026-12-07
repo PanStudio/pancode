@@ -10,10 +10,13 @@ import { filterEntriesToActivePath } from "../domains/session/tree/active-path.j
 import type { GitChanges } from "../domains/session/workspace/git-probe.js";
 import { probeGitChangesAsync } from "../domains/session/workspace/git-probe.js";
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";
+import type { ArenaOpenRequest } from "../lib/arena/types.js";
+import { type ArenaRunner, createArenaRunner } from "../session-control/arena-runner.js";
 import { boardArtifactProvider, boardViewSources } from "../session-control/board-views.js";
 import { createCollectivesViewService, resolveSessionCollectivesScope } from "../session-control/collectives-view.js";
 import type { UsageTab } from "../session-control/slash-command-types.js";
 import { createDefaultArtifactProviders } from "../session-control/view-artifacts/default-providers.js";
+import { openArenaOverlay } from "./arena/arena-overlay.js";
 import { renderBoardDocument } from "./board-render.js";
 import { COLLECTIVES_POLL_MS, openCollectivesOverlay } from "./collectives-overlay.js";
 import { openContextOverlay } from "./context-overlay.js";
@@ -302,6 +305,30 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		});
 		deps.requestRender();
 	};
+	const openArenaFactory = deps.openArenaOverlay ?? openArenaOverlay;
+	let arenaRunner: ArenaRunner | null = null;
+	const openArena = (request?: ArenaOpenRequest): void => {
+		if (deps.transitions.state !== "closed") return;
+		const providers = deps.providers;
+		if (!providers) {
+			deps.notify("warning", "arena: provider registry is unavailable in this session", "arena:unavailable");
+			return;
+		}
+		const workspace = deps.getSessionMeta()?.cwd ?? process.cwd();
+		arenaRunner ??= createArenaRunner(workspace);
+		deps.transitions.state = "arena";
+		deps.transitions.handle = openArenaFactory(deps.tui, {
+			runner: arenaRunner,
+			providers,
+			workspace,
+			mux: deps.mux ?? null,
+			...(request !== undefined ? { initialRequest: request } : {}),
+			width: Math.max(40, deps.terminal.columns - 4),
+			notify: deps.notify,
+			onClose: deps.closeOverlay,
+		});
+		deps.requestRender();
+	};
 	// `c` is offered once the session has a collective to show. One seen stays, so while there is none the ledger is
 	// read at most once a poll, not on every board frame.
 	let collectivesSeen: { sessionId: string; at: number; found: boolean } | null = null;
@@ -371,10 +398,15 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openView,
 		toggleDispatchBoard,
 		openCollectives,
+		openArena,
 		openQueueNavigator,
 		openSideQuestion,
 		openDraft,
 		startFleetRun,
-		dispose: disposeFleetRun,
+		dispose: () => {
+			disposeFleetRun();
+			void arenaRunner?.dispose();
+			arenaRunner = null;
+		},
 	};
 }
