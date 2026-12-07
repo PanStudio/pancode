@@ -37,6 +37,7 @@ import type { ExtensionReloadOutcome } from "../entry/extension-reload.js";
 import type { ArenaOpenRequest } from "../lib/arena/types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { CampaignOpenRequest } from "../lib/campaign/types.js";
+import type { ResearchOpenRequest } from "../lib/research/types.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolProfileName } from "../tools/profiles.js";
 import type { CouncilCommandOptions, CouncilRosters } from "./council.js";
@@ -161,6 +162,8 @@ type SlashCommandVariant =
 	| { kind: "arena"; request: ArenaOpenRequest }
 	/** `/campaign`: roster matrix, side-by-side comparison, gates/context/grader inspector, and launcher. */
 	| { kind: "campaign"; request: CampaignOpenRequest }
+	/** `/research`: hill-climb trajectory chart, iteration timeline, sample audit, and launcher. */
+	| { kind: "research"; request: ResearchOpenRequest }
 	/** `/loop`: a bounded recurring job, or one of its control verbs. The words are parsed by loop-command.ts. */
 	| { kind: "loop"; command: LoopCommand }
 	| { kind: "agents"; connect?: boolean }
@@ -671,6 +674,7 @@ interface SessionCommandContext {
 	openCollectives?: () => void;
 	openArena?: (request?: ArenaOpenRequest) => void;
 	openCampaign?: (request?: CampaignOpenRequest) => void;
+	openResearch?: (request?: ResearchOpenRequest) => void;
 	/** Resume `target` (an id, unique id prefix or exact name) directly, or open the picker. */
 	openResume?: (target?: string) => void;
 	renameSession?: (name?: string) => void;

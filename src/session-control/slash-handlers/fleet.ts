@@ -21,6 +21,13 @@ import {
 	type CampaignProbe,
 	type CampaignRosterEntry,
 } from "../../lib/campaign/types.js";
+import { isResearchCampaignId } from "../../lib/research/store.js";
+import type {
+	ResearchAutonomy,
+	ResearchDirection,
+	ResearchOpenRequest,
+	ResearchStartRequest,
+} from "../../lib/research/types.js";
 import type { BuiltinSlashCommand, SlashCommand, SlashCommandContext } from "../slash-command-types.js";
 import type { ParsedArgs } from "../slash-spec.js";
 import { shareWorkerRun } from "./run.js";
@@ -213,6 +220,59 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			if (command.kind !== "campaign") return;
 			if (ctx.openCampaign) ctx.openCampaign(command.request);
 			else ctx.notice("error", "/campaign is available only in the interactive terminal");
+		},
+	},
+	{
+		name: "research",
+		rank: 2,
+		acp: false,
+		description: "Hill-climb metric trajectory, kept/rejected runs, bootstrap audit, or start/resume",
+		group: "Work",
+		kinds: ["research"],
+		subcommandDescriptions: {
+			new: "Configure and launch a new research hill-climb campaign",
+			start: "Start a hill-climb campaign live in the TUI",
+			show: "Open a research campaign by id",
+			report: "Open a campaign and run a deterministic bootstrap regrade audit",
+			resume: "Resume a stopped or interrupted research campaign",
+			list: "Browse recorded research campaigns",
+		},
+		args: {
+			subcommands: {
+				new: {},
+				list: {},
+				show: { positionals: [{ name: "id", required: true }] },
+				report: { positionals: [{ name: "id", required: true }] },
+				resume: { positionals: [{ name: "id", required: true }] },
+				start: {
+					flags: [
+						{ name: "--check", takesValue: true, valueName: "verifier-id" },
+						{ name: "--metric", takesValue: true, valueName: "key" },
+						{ name: "--direction", takesValue: true, valueName: "min|max", values: ["min", "max"] },
+						{ name: "--max-iterations", takesValue: true, valueName: "N" },
+						{ name: "--gate", takesValue: true, repeatable: true, valueName: "verifier-id" },
+						{ name: "--scope", takesValue: true, repeatable: true, valueName: "glob" },
+						{ name: "--trials", takesValue: true, valueName: "N" },
+						{ name: "--min-improvement", takesValue: true, valueName: "fraction" },
+						{ name: "--max-wall-minutes", takesValue: true, valueName: "minutes" },
+						{ name: "--max-cost-usd", takesValue: true, valueName: "usd" },
+						{ name: "--allow-unpriced" },
+						{ name: "--allow-noisy" },
+						{ name: "--keep" },
+						{ name: "--autonomy", takesValue: true, valueName: "default|yolo", values: ["default", "yolo"] },
+						{ name: "--connection", takesValue: true, valueName: "id" },
+						{ name: "--model", takesValue: true, valueName: "id" },
+						{ name: "--goal", takesValue: true, valueName: "text" },
+					],
+				},
+			},
+			positionals: [{ name: "id", required: false }],
+		},
+		fromArgs: researchFromArgs,
+		handle(command, ctx) {
+			if (command.kind !== "research") return;
+			if (ctx.openResearch) ctx.openResearch(command.request);
+			else ctx.notice("error", "/research is available only in the interactive terminal");
 		},
 	},
 	{
@@ -536,6 +596,100 @@ function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
 		...(arm !== undefined ? { arm } : {}),
 	};
 	return { kind: "campaign", request };
+}
+
+function researchFromArgs(parsed: ParsedArgs): SlashCommand {
+	if (parsed.error) return usageError("research", parsed.error, parsed.subcommand);
+	const sub = parsed.subcommand;
+	if (sub === undefined) {
+		const id = parsed.positionals[0]?.trim();
+		if (id) {
+			if (!isResearchCampaignId(id)) return usageError("research", `'${id}' is not a research campaign id`);
+			return { kind: "research", request: { mode: "show", id } };
+		}
+		return { kind: "research", request: { mode: "home" } };
+	}
+	if (sub === "list" || sub === "new") return { kind: "research", request: { mode: sub } };
+	if (sub === "show" || sub === "report" || sub === "resume") {
+		const id = parsed.positionals[0]?.trim() ?? "";
+		if (!isResearchCampaignId(id)) return usageError("research", `'${id}' is not a research campaign id`, sub);
+		if (sub === "resume") return { kind: "research", request: { mode: "resume", id } };
+		return { kind: "research", request: { mode: "show", id, ...(sub === "report" ? { regrade: true } : {}) } };
+	}
+	if (sub !== "start") return usageError("research", `Unknown subcommand: ${sub}`);
+
+	const check = parsed.flagValues.get("--check")?.[0]?.trim() ?? "";
+	const metric = parsed.flagValues.get("--metric")?.[0]?.trim() ?? "";
+	const direction = parsed.flagValues.get("--direction")?.[0]?.trim() ?? "";
+	const maxIterRaw = parsed.flagValues.get("--max-iterations")?.[0];
+	const maxIterations = maxIterRaw === undefined ? Number.NaN : Number(maxIterRaw);
+	if (!check) return usageError("research", "research start requires --check <id>", "start");
+	if (!metric) return usageError("research", "research start requires --metric <key>", "start");
+	if (direction !== "min" && direction !== "max") {
+		return usageError("research", "--direction must be min or max", "start");
+	}
+	if (!Number.isInteger(maxIterations) || maxIterations <= 0) {
+		return usageError("research", "--max-iterations must be a positive whole number", "start");
+	}
+	const trialsRaw = parsed.flagValues.get("--trials")?.[0];
+	const trials = trialsRaw === undefined ? undefined : Number(trialsRaw);
+	if (trials !== undefined && (!Number.isInteger(trials) || trials < 2)) {
+		return usageError("research", "--trials must be an integer of at least 2", "start");
+	}
+	const minImpRaw = parsed.flagValues.get("--min-improvement")?.[0];
+	const minImprovement = minImpRaw === undefined ? undefined : Number(minImpRaw);
+	if (
+		minImprovement !== undefined &&
+		(!Number.isFinite(minImprovement) || minImprovement <= 0 || (direction === "min" && minImprovement >= 1))
+	) {
+		return usageError(
+			"research",
+			direction === "min"
+				? "--min-improvement must be a positive fraction less than 1 for min"
+				: "--min-improvement must be a positive number",
+			"start",
+		);
+	}
+	const wallRaw = parsed.flagValues.get("--max-wall-minutes")?.[0];
+	const maxWallMinutes = wallRaw === undefined ? undefined : Number(wallRaw);
+	if (maxWallMinutes !== undefined && (!Number.isFinite(maxWallMinutes) || maxWallMinutes <= 0)) {
+		return usageError("research", "--max-wall-minutes must be a positive number", "start");
+	}
+	const costRaw = parsed.flagValues.get("--max-cost-usd")?.[0];
+	const maxCostUsd = costRaw === undefined ? undefined : Number(costRaw);
+	if (maxCostUsd !== undefined && (!Number.isFinite(maxCostUsd) || maxCostUsd <= 0)) {
+		return usageError("research", "--max-cost-usd must be a positive number", "start");
+	}
+	const autonomyRaw = parsed.flagValues.get("--autonomy")?.[0];
+	if (autonomyRaw !== undefined && autonomyRaw !== "default" && autonomyRaw !== "yolo") {
+		return usageError("research", "--autonomy takes default or yolo", "start");
+	}
+	const connection = parsed.flagValues.get("--connection")?.[0];
+	const model = parsed.flagValues.get("--model")?.[0];
+	if ((connection !== undefined) !== (model !== undefined)) {
+		return usageError("research", "pass both --connection and --model or neither", "start");
+	}
+	const goal = parsed.flagValues.get("--goal")?.[0];
+	const startReq: ResearchStartRequest = {
+		check,
+		metric,
+		direction: direction as ResearchDirection,
+		maxIterations,
+		gates: [...(parsed.flagValues.get("--gate") ?? [])],
+		scope: [...(parsed.flagValues.get("--scope") ?? [])],
+		...(trials !== undefined ? { trials } : {}),
+		...(minImprovement !== undefined ? { minImprovement } : {}),
+		...(maxWallMinutes !== undefined ? { maxWallMinutes } : {}),
+		...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+		...(parsed.flags.has("--allow-unpriced") ? { allowUnpriced: true } : {}),
+		...(parsed.flags.has("--allow-noisy") ? { allowNoisy: true } : {}),
+		...(parsed.flags.has("--keep") ? { keep: true } : {}),
+		...(autonomyRaw !== undefined ? { autonomy: autonomyRaw as ResearchAutonomy } : {}),
+		...(connection !== undefined && model !== undefined ? { connection, model } : {}),
+		...(goal !== undefined ? { goal } : {}),
+	};
+	const request: ResearchOpenRequest = { mode: "start", request: startReq };
+	return { kind: "research", request };
 }
 
 type UserTaskCommands = NonNullable<SlashCommandContext["userTasks"]>;

@@ -223,6 +223,7 @@ export interface InteractiveSlashRuntimeDeps {
 	openCollectives?: () => void;
 	openArena?: SlashCommandContext["openArena"];
 	openCampaign?: SlashCommandContext["openCampaign"];
+	openResearch?: SlashCommandContext["openResearch"];
 	openResume: (target?: string) => void;
 	startNewSession: () => void;
 	openTree: () => void;
