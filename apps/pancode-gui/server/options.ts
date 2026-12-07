@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isIP } from "node:net";
 import { parseArgs } from "node:util";
 import { MAX_TIMER_DELAY_MS, parseDuration } from "./pancode/http-shims.js";
 
@@ -13,9 +12,17 @@ export type ReuseMode = "required" | "preferred" | "never";
  * to loopback on the server itself (`127.0.1.1` on Debian), and a guessed interface is exposure nobody chose.
  */
 export function listenAddress(value: string): string {
-	// The spelling a URL gives it, so every way to write the wildcard, loopback or an IPv4-mapped address is one string.
-	const address = isIP(value) === 6 && !value.includes("%") ? new URL(`http://[${value}]`).hostname.slice(1, -1) : value;
-	if (!isIP(address) || address.includes("%") || /^(127\.|0\.0\.0\.0$|::1?$|::ffff:)/.test(address))
+	// Read as a URL host, so every way to write the wildcard, loopback or an IPv4-mapped address is one string,
+	// and without `node:net`, which only the listener itself may import.
+	let address = "";
+	try {
+		const host = new URL(`http://${value.includes(":") ? `[${value}]` : value}`).hostname;
+		if (host.startsWith("[")) address = host.slice(1, -1);
+		else if (host === value && /^\d+(\.\d+){3}$/.test(value)) address = host;
+	} catch {
+		// Not an address; refused below with the rest.
+	}
+	if (address === "" || /^(127\.|0\.0\.0\.0$|::1?$|::ffff:)/.test(address))
 		throw new Error(
 			"--listen takes one IP address of this machine other than loopback, such as its tailnet address (tailscale ip -4).",
 		);
