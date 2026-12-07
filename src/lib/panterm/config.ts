@@ -43,7 +43,7 @@ const PANTERM_CHILD_ENV = ["TERM_PROGRAM=PanTerm", "COLORTERM=truecolor"] as con
 
 export function pantermShell(target: PantermLaunchTarget): PantermShell {
 	const [program, ...args] = target.command;
-	if (program === undefined) throw new Error("PanTerm needs a PanCode command to run.");
+	if (program === undefined) throw new Error("The embedded terminal needs a PanCode command to run.");
 	if (target.kind === "host") return { program, args };
 	if (!/^[\w.-]{1,64}$/u.test(target.distro) || !/^[\w.-]{1,64}$/u.test(target.user))
 		throw new Error("Unsupported WSL distribution or user name.");
@@ -192,7 +192,11 @@ export function resolvePantermLocation(options?: {
 		? join(env.PANCODE_DATA_DIR.trim(), "tools")
 		: useProcessLadder
 			? programsRoot()
-			: undefined;
+			: platform === "linux" && env.XDG_DATA_HOME?.trim()
+				? join(env.XDG_DATA_HOME.trim(), "pancode", "tools")
+				: platform === "linux" && env.HOME?.trim()
+					? join(env.HOME.trim(), ".local", "share", "pancode", "tools")
+					: undefined;
 	if (platform === "win32") {
 		const ladder = useProcessLadder ? resolveProgramBinary("panterm") : null;
 		if (ladder?.vendoredPath) return { path: ladder.vendoredPath, source: "vendored" };

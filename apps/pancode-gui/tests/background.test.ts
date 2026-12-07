@@ -35,6 +35,7 @@ import {
 } from "../server/launcher/background-config.js";
 import { desktopEntry } from "../server/launcher/desktop-entry.js";
 import { launcherStatus } from "../server/launcher/install.js";
+import { linuxDesktopEntryConfig } from "../server/launcher/panterm.js";
 import {
 	agentCopy,
 	launchdCalls,
@@ -315,7 +316,7 @@ test("installed background configuration launches plain Node and preserves a bra
 	const desktop = await launcherStatus(config.desktopPrefix);
 	assert.equal(desktop.status, "installed");
 	const text = await readFile(desktop.entry, "utf8");
-	assert.equal(text, desktopEntry({ ...config.launch, background: directory }));
+	assert.equal(text, desktopEntry((await linuxDesktopEntryConfig({ ...config.launch, background: directory })).paths));
 	assert.ok(text.includes(`Icon=${icon}`));
 	assert.ok(!text.includes("--import"));
 	const movedEntry = join(root, "moved-server.js"),
@@ -335,7 +336,10 @@ test("installed background configuration launches plain Node and preserves a bra
 	assert.deepEqual(calls.slice(-3), ["reload", "enable", "restart"]);
 	const movedDesktop = await launcherStatus(config.desktopPrefix);
 	assert.equal(movedDesktop.status, "installed");
-	assert.equal(await readFile(movedDesktop.entry, "utf8"), desktopEntry({ ...repinned.launch, background: directory }));
+	assert.equal(
+		await readFile(movedDesktop.entry, "utf8"),
+		desktopEntry((await linuxDesktopEntryConfig({ ...repinned.launch, background: directory })).paths),
+	);
 	await assert.rejects(
 		installBackground(directory, { ...moved, packageRoot: root }, control, async () => {}),
 		/another installation/,
@@ -374,8 +378,86 @@ test("restart repins moved launch paths for the same installation before startin
 	assert.ok((await readFile(files.unitFile, "utf8")).includes(currentEntry));
 	const desktop = await launcherStatus(prefix);
 	assert.equal(desktop.status, "installed");
-	assert.equal(await readFile(desktop.entry, "utf8"), desktopEntry({ ...repinned.launch, background: directory }));
+	assert.equal(
+		await readFile(desktop.entry, "utf8"),
+		desktopEntry((await linuxDesktopEntryConfig({ ...repinned.launch, background: directory })).paths),
+	);
 	assert.equal((await uninstallBackground(directory, control)).status, "absent");
+});
+
+test("Linux background install selects stable embedded-terminal launcher (I-6 d) and survives removal with default-terminal fallback (I-6 e)", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-linux-bg-panterm-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const installRoot = join(root, "install");
+	const versionDir = join(installRoot, "versions/0.9.9");
+	const serverEntry = join(versionDir, "lib/node_modules/pancode/dist/gui/server.js");
+	const versionNode = join(versionDir, "bin/node");
+	const stableBin = join(root, "bin/pancode");
+	const directory = join(root, "background");
+	const prefix = join(root, "desktop");
+	await mkdir(join(versionDir, "lib/node_modules/pancode/dist/gui"), { recursive: true });
+	await mkdir(join(versionDir, "bin"), { recursive: true });
+	await mkdir(join(root, "bin"), { recursive: true });
+	await writeFile(serverEntry, "export {};\n");
+	await writeFile(versionNode, "#!/bin/sh\n");
+	await writeFile(stableBin, "#!/bin/sh\n");
+	await chmod(stableBin, 0o755);
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({
+			schema: 3,
+			kind: "pancode-installer",
+			current: versionDir,
+			node: versionNode,
+			launcher: stableBin,
+		}),
+	);
+	const vendoredPanterm = join(process.env.PANCODE_DATA_DIR ?? "", "tools", "panterm", "0.5.32-1", "panterm");
+	await mkdir(join(vendoredPanterm, ".."), { recursive: true });
+	await writeFile(vendoredPanterm, '#!/bin/sh\nprintf \'panterm|%s\\n\' "$*" > "$LAUNCH_LOG"\n', { mode: 0o755 });
+	await chmod(vendoredPanterm, 0o755);
+	const fakeTerm = join(root, "bin", "xterm");
+	await writeFile(fakeTerm, '#!/bin/sh\nprintf \'xterm|%s\\n\' "$*" > "$LAUNCH_LOG"\n', { mode: 0o755 });
+	await chmod(fakeTerm, 0o755);
+
+	const config = await newBackgroundConfig(4325, { node: process.execPath, entry: serverEntry }, prefix);
+	const files = backgroundPaths(directory);
+	const calls: string[] = [];
+	const control: typeof controlService = async (action) => {
+		calls.push(action);
+		return `FragmentPath=${calls.includes("enable") ? files.unitFile : ""}\nActiveState=active\nUnitFileState=enabled\nMainPID=123\n`;
+	};
+	await installBackground(directory, config, control, async () => ({ pancode: "0.9.9", idle: true }));
+	const desktop = await launcherStatus(prefix, "linux");
+	assert.equal(desktop.status, "installed");
+	const entryText = await readFile(desktop.entry, "utf8");
+	assert.match(entryText, /^Name=PanCode$/mu);
+	assert.match(entryText, /^StartupWMClass=dev\.pancode\.PanCode$/mu);
+	const manifest = JSON.parse(await readFile(desktop.manifest, "utf8")) as {
+		launch: { pantermLauncher?: string };
+	};
+	const launcherPath = manifest.launch.pantermLauncher;
+	if (!launcherPath) assert.fail("expected pantermLauncher in Linux desktop manifest");
+	assert.ok(launcherPath.endsWith("/panterm/launch.sh"));
+	assert.equal((await backgroundStatus(directory, control, async () => true)).desktop, "installed");
+
+	const logFile = join(root, "launch.log");
+	const { spawnSync } = await import("node:child_process");
+	const runEnv = { ...process.env, PATH: `${join(root, "bin")}:/usr/bin:/bin`, TERMINAL: fakeTerm, LAUNCH_LOG: logFile };
+	let run = spawnSync("/bin/sh", [launcherPath], { env: runEnv, encoding: "utf8" });
+	assert.equal(run.status, 0, run.stderr);
+	assert.match((await readFile(logFile, "utf8")).trim(), /^panterm\|--config-dir /u);
+
+	// Removing PanTerm keeps the desktop entry healthy and falls back to the default terminal without reinstalling.
+	await rm(vendoredPanterm);
+	await rm(logFile);
+	assert.equal((await launcherStatus(prefix, "linux")).status, "installed");
+	run = spawnSync("/bin/sh", [launcherPath], { env: runEnv, encoding: "utf8" });
+	assert.equal(run.status, 0, run.stderr);
+	assert.equal((await readFile(logFile, "utf8")).trim(), `xterm|-e ${stableBin}`);
+
+	assert.equal((await uninstallBackground(directory, control)).status, "absent");
+	assert.equal((await launcherStatus(prefix, "linux")).status, "absent");
 });
 
 test("a bare launch reuses only this installation's verified background app and otherwise explains", async (t) => {

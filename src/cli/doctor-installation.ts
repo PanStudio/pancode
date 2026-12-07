@@ -216,6 +216,7 @@ function windowsLauncherDoctorFindings(
 		owner?: unknown;
 		mode?: unknown;
 		target?: unknown;
+		menuArgs?: unknown;
 		distro?: unknown;
 		appDirectory?: unknown;
 		appLocalDirectory?: unknown;
@@ -230,7 +231,11 @@ function windowsLauncherDoctorFindings(
 	const mode = parsed.mode === "wsl" ? "wsl" : parsed.mode === "win32" ? "win32" : null;
 	if (mode === null) return [];
 	const target = parsed.target;
-	const targetIsPanterm = win32.basename(target).toLowerCase() === "panterm.exe";
+	const menuArgs = typeof parsed.menuArgs === "string" ? parsed.menuArgs : "";
+	const targetIsPantermExe = win32.basename(target).toLowerCase() === "panterm.exe";
+	const targetIsEmbeddedLauncher =
+		win32.basename(target).toLowerCase() === "powershell.exe" && /\blaunch\.ps1(?:"|$|\s)/iu.test(menuArgs);
+	const usesEmbeddedTerminal = targetIsPantermExe || targetIsEmbeddedLauncher;
 	const localAppDir =
 		typeof parsed.appLocalDirectory === "string"
 			? parsed.appLocalDirectory
@@ -240,7 +245,7 @@ function windowsLauncherDoctorFindings(
 					: parsed.appDirectory
 				: null;
 	const configTarget =
-		targetIsPanterm && localAppDir !== null
+		usesEmbeddedTerminal && localAppDir !== null
 			? describePantermConfigTarget(join(localAppDir, "panterm", "config.toml"))
 			: null;
 	const chosenTarget =
@@ -257,8 +262,10 @@ function windowsLauncherDoctorFindings(
 			? resolveWindowsPantermLocation(env, localAppData)
 			: resolvePantermLocation({ platform: "win32", env, ...(localAppData ? { localAppData } : {}) });
 	const terminalSource = foundPanterm === null ? "not installed" : foundPanterm.source;
+	const launchScriptMissing =
+		targetIsEmbeddedLauncher && localAppDir !== null && !existsSync(join(localAppDir, "launch.ps1"));
 	const targetCheckPath = mode === "wsl" ? windowsDriveToWsl(target) : platform === "win32" ? target : null;
-	if (targetCheckPath !== null && !existsSync(targetCheckPath)) {
+	if (launchScriptMissing || (targetCheckPath !== null && !existsSync(targetCheckPath))) {
 		return [
 			{
 				ok: true,
@@ -268,12 +275,19 @@ function windowsLauncherDoctorFindings(
 			},
 		];
 	}
+	const terminalSummary = targetIsEmbeddedLauncher
+		? foundPanterm === null
+			? "embedded terminal: not installed; native console fallback"
+			: `embedded terminal: ${terminalSource}`
+		: targetIsPantermExe
+			? `embedded terminal: ${terminalSource}`
+			: `GUI; embedded terminal: ${terminalSource}`;
 	return [
 		{
 			ok: true,
 			level: "info",
 			name: "Start Menu launcher",
-			detail: `PanCode.lnk -> ${chosenTarget} (${targetIsPanterm ? `embedded terminal: ${terminalSource}` : `GUI; embedded terminal: ${terminalSource}`})`,
+			detail: `PanCode.lnk -> ${chosenTarget} (${terminalSummary})`,
 		},
 	];
 }
