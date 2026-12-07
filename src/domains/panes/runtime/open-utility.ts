@@ -163,6 +163,77 @@ export async function openUtilityPaneImpl(
 			let ref: MuxPaneRef;
 			let placement: Omit<MuxOpenedPaneRef, keyof MuxPaneRef> =
 				request.share !== undefined ? { share: clampPaneShare(request.share) } : {};
+			/**
+			 * Plan a horizontal split against `targetPaneId` while preserving the 60-column floor on every split
+			 * (anchor tab and named tabs alike). Only anchor splits may stack vertically under an open dock column.
+			 */
+			const planRightSplit = async (
+				targetPaneId: string,
+				isAnchor: boolean,
+			): Promise<
+				| {
+						direction: "right" | "down";
+						targetPaneId: string;
+						ratio: number | undefined;
+						placement: Omit<MuxOpenedPaneRef, keyof MuxPaneRef>;
+				  }
+				| { refused: string }
+			> => {
+				const geometry = await live.paneLayout(targetPaneId);
+				const targetRect = geometry.panes.find((pane) => pane.paneId === targetPaneId)?.rect;
+				if (!targetRect) {
+					return { direction: "right", targetPaneId, ratio, placement };
+				}
+				const subject = isAnchor ? "PanCode" : "the target pane";
+				const dockCol = isAnchor ? (docks?.columnPaneId(geometry) ?? null) : null;
+				if (request.share !== undefined) {
+					const fitted = fitAnchorRightShare(targetRect.width, request.share);
+					if (fitted.ok) {
+						return {
+							direction: "right",
+							targetPaneId,
+							ratio: 1 - fitted.share,
+							placement: {
+								share: fitted.share,
+								...(fitted.capped ? { shareCapped: true, shareCapReason: "anchor-floor" as const } : {}),
+							},
+						};
+					}
+					if (dockCol !== null) {
+						const stacked = fitDockColumnStackShare(request.share);
+						return {
+							direction: "down",
+							targetPaneId: dockCol,
+							ratio: 1 - stacked.share,
+							placement: {
+								share: stacked.share,
+								stacked: true,
+								...(stacked.capped ? { shareCapped: true, shareCapReason: "dock-column" as const } : {}),
+							},
+						};
+					}
+					return {
+						refused: `${request.label} needs ${fitted.needed} more columns: opening it would leave ${subject} ${fitted.kept} columns, and it keeps at least 60.`,
+					};
+				}
+				if (isAnchor) {
+					const placed = planUtilityPlacement({ paneId: targetPaneId, width: targetRect.width }, dockCol, request.label);
+					if ("refused" in placed) return placed;
+					return {
+						direction: placed.direction,
+						targetPaneId: placed.targetPaneId,
+						ratio,
+						placement: placed.direction === "down" ? { stacked: true } : {},
+					};
+				}
+				const kept = Math.floor(targetRect.width / 2);
+				if (kept < 60) {
+					return {
+						refused: `${request.label} needs ${60 - kept} more columns: opening it would leave ${subject} ${kept} columns, and it keeps at least 60.`,
+					};
+				}
+				return { direction: "right", targetPaneId, ratio, placement: {} };
+			};
 			if (request.dock && docks) {
 				const placed = await docks.open(request.dock.slot, {
 					onRefused: (message) => report({ message }),
@@ -193,7 +264,12 @@ export async function openUtilityPaneImpl(
 					const tabPanes = panes.filter((pane) => pane.tabId === existingTab.tabId);
 					const targetPane = tabPanes.filter((pane) => registry.owns(pane.paneId)).at(-1);
 					if (targetPane) {
-						openedInExisting = toPaneRef(await live.paneSplit(splitRequest("right", targetPane.paneId, ratio)));
+						const planned = await planRightSplit(targetPane.paneId, false);
+						if ("refused" in planned) return refusePlacement(planned.refused);
+						placement = planned.placement;
+						openedInExisting = toPaneRef(
+							await live.paneSplit(splitRequest(planned.direction, planned.targetPaneId, planned.ratio)),
+						);
 					} else if (tabPanes.length > 0) {
 						return refusePlacement(`tab '${tabName}' contains only panes PanCode did not open`);
 					}
@@ -209,6 +285,8 @@ export async function openUtilityPaneImpl(
 						...(env ? { env } : {}),
 					});
 					ownedTabs.set(created.tab.tabId, { tabId: created.tab.tabId, workspaceId, name: tabName });
+					// A brand-new tab is unsplit, so no split share was applied.
+					placement = {};
 					ref = { paneId: created.rootPane.paneId, tabId: created.rootPane.tabId, workspaceId };
 				}
 			} else {
@@ -224,57 +302,24 @@ export async function openUtilityPaneImpl(
 					if (!targetPane) {
 						return refusePlacement(`tab '${request.tab}' has no PanCode-owned pane to split`);
 					}
-					ref = toPaneRef(await live.paneSplit(splitRequest(direction, targetPane.paneId, ratio)));
+					if (direction === "right") {
+						const planned = await planRightSplit(targetPane.paneId, false);
+						if ("refused" in planned) return refusePlacement(planned.refused);
+						placement = planned.placement;
+						ref = toPaneRef(await live.paneSplit(splitRequest(planned.direction, planned.targetPaneId, planned.ratio)));
+					} else {
+						ref = toPaneRef(await live.paneSplit(splitRequest(direction, targetPane.paneId, ratio)));
+					}
 				} else {
 					const anchor = anchorPaneId ?? (await live.paneCurrent()).paneId;
-					let split: { direction: "right" | "down"; targetPaneId: string } = {
-						direction,
-						targetPaneId: anchor,
-					};
-					let splitRatio = ratio;
-					if (split.direction === "right") {
-						// Protect PanCode's 60-column floor whether or not an explicit share was requested.
-						const geometry = await live.paneLayout(anchor);
-						const anchorRect = geometry.panes.find((pane) => pane.paneId === anchor)?.rect;
-						if (anchorRect) {
-							if (request.share !== undefined) {
-								const fitted = fitAnchorRightShare(anchorRect.width, request.share);
-								if (fitted.ok) {
-									splitRatio = 1 - fitted.share;
-									placement = {
-										share: fitted.share,
-										...(fitted.capped ? { shareCapped: true, shareCapReason: "anchor-floor" } : {}),
-									};
-								} else {
-									const dockCol = docks?.columnPaneId(geometry) ?? null;
-									if (dockCol !== null) {
-										const stacked = fitDockColumnStackShare(request.share);
-										split = { direction: "down", targetPaneId: dockCol };
-										splitRatio = 1 - stacked.share;
-										placement = {
-											share: stacked.share,
-											stacked: true,
-											...(stacked.capped ? { shareCapped: true, shareCapReason: "dock-column" } : {}),
-										};
-									} else {
-										return refusePlacement(
-											`${request.label} needs ${fitted.needed} more columns: opening it would leave PanCode ${fitted.kept} columns, and it keeps at least 60.`,
-										);
-									}
-								}
-							} else {
-								const placed = planUtilityPlacement(
-									{ paneId: anchor, width: anchorRect.width },
-									docks?.columnPaneId(geometry) ?? null,
-									request.label,
-								);
-								if ("refused" in placed) return refusePlacement(placed.refused);
-								split = placed;
-								if (placed.direction === "down") placement = { stacked: true };
-							}
-						}
+					if (direction === "right") {
+						const planned = await planRightSplit(anchor, true);
+						if ("refused" in planned) return refusePlacement(planned.refused);
+						placement = planned.placement;
+						ref = toPaneRef(await live.paneSplit(splitRequest(planned.direction, planned.targetPaneId, planned.ratio)));
+					} else {
+						ref = toPaneRef(await live.paneSplit(splitRequest(direction, anchor, ratio)));
 					}
-					ref = toPaneRef(await live.paneSplit(splitRequest(split.direction, split.targetPaneId, splitRatio)));
 				}
 			}
 			const purpose = request.purpose ?? "utility";

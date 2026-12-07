@@ -165,7 +165,7 @@ export const panesToolSurface = {
 		tab: Type.Optional(
 			Type.String({
 				description:
-					"open or handoff (with where=tab): tab name to create or reuse (defaults from cwd on handoff). arrange: optional owned tab name.",
+					"open (with where=tab): tab name to create or reuse; with where=beside|below: existing owned tab to split. handoff (with where=tab): optional new tab name (defaults from cwd and disambiguates on repeat). arrange: optional owned tab name.",
 			}),
 		),
 		share: Type.Optional(

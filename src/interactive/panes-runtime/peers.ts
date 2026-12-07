@@ -68,42 +68,44 @@ function handoffPanes(owned: ReadonlyArray<MuxPaneRecord>): ReadonlyArray<MuxPan
 	return owned.filter((record) => record.label.endsWith(PANE_HANDOFF_LABEL_SUFFIX));
 }
 
-/** Expand a leading `~` or `~/` to the user's home directory before resolving `cwd`. */
+/** Expand a leading `~` or `~/` to the user's home directory without altering other characters. */
 function expandHomeDir(selected: string): string {
-	const trimmed = selected.trim();
-	if (trimmed === "~") return homedir();
-	if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) return resolve(homedir(), trimmed.slice(2));
-	return trimmed;
+	if (selected === "~") return homedir();
+	if (selected.startsWith("~/") || selected.startsWith("~\\")) return resolve(homedir(), selected.slice(2));
+	return selected;
 }
 
-/** Pick a unique, non-reserved tab label from `cwd` when `where="tab"` omits `tab`. */
-async function pickDefaultTabName(mux: MuxContract, cwd: string, peer: PanePeerId): Promise<string> {
-	const folder = basename(cwd).trim().slice(0, 48);
-	const direct = validatePaneName(folder);
-	if (direct.ok && (await findNameCollision(mux, direct.name)) === null) return direct.name;
-	const hasControl = [...folder].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f);
-	const stem = folder.length > 0 && !hasControl ? folder.slice(0, 40) : `${peer}-tab`;
+/** Pick a unique, non-reserved new tab name from `desired`, never colliding with `excludeName` or any existing tab/pane. */
+async function pickUniqueTabName(
+	mux: MuxContract,
+	desired: string,
+	peer: PanePeerId,
+	excludeName?: string,
+): Promise<string> {
+	const excludedLower = excludeName?.toLowerCase();
+	const available = async (candidate: string): Promise<boolean> => {
+		const checked = validatePaneName(candidate);
+		if (!checked.ok) return false;
+		if (excludedLower !== undefined && checked.name.toLowerCase() === excludedLower) return false;
+		return (await findNameCollision(mux, checked.name)) === null;
+	};
+	const trimmed = desired.trim().slice(0, 48);
+	if (await available(trimmed)) return trimmed;
+	const hasControl = [...trimmed].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f);
+	const stem = trimmed.length > 0 && !hasControl ? trimmed.slice(0, 40) : `${peer}-tab`;
 	for (let index = 2; index < 100; index += 1) {
 		const candidate = `${stem}-${index}`;
-		if (validatePaneName(candidate).ok && (await findNameCollision(mux, candidate)) === null) return candidate;
+		if (await available(candidate)) return candidate;
 	}
 	return `${peer}-${Date.now()}`;
 }
 
-/** Pick a unique pane name for a handoff when `name` is omitted, preserving the default label for the first peer. */
-async function pickDefaultHandoffName(
-	mux: MuxContract,
-	label: string,
-	peer: PanePeerId,
-	tabName: string | undefined,
-): Promise<string> {
-	if ((await checkOpenNames(mux, label, tabName)) === null) return label;
-	if (tabName !== undefined) {
-		const scoped = `${peer} (${tabName})`;
-		if (validatePaneName(scoped).ok && (await checkOpenNames(mux, scoped, tabName)) === null) return scoped;
-	}
+/** Pick a unique pane name for a handoff placed in a named tab when `name` is omitted. */
+async function pickTabHandoffName(mux: MuxContract, peer: PanePeerId, tabName: string): Promise<string> {
+	const scoped = `${peer} (${tabName.slice(0, 36)})`;
+	if (validatePaneName(scoped).ok && (await checkOpenNames(mux, scoped, tabName)) === null) return scoped;
 	for (let index = 2; index < 100; index += 1) {
-		const candidate = `${label} ${index}`;
+		const candidate = `${peer} (${tabName.slice(0, 30)}) ${index}`;
 		if (validatePaneName(candidate).ok && (await checkOpenNames(mux, candidate, tabName)) === null) return candidate;
 	}
 	return `${peer}-${Date.now()}`;
@@ -117,7 +119,7 @@ export interface PanesPeerOperationsContext {
 	probe: (name: string) => string | null;
 	unavailableReason: () => string;
 	matchOwnedPane: (owned: ReadonlyArray<MuxPaneRecord>, target: string) => MuxPaneRecord | null;
-	serializeNamespace?: <T>(task: () => Promise<T>) => Promise<T>;
+	serializeNamespace: <T>(task: () => Promise<T>) => Promise<T>;
 	beginPendingOpen: (label: string) => string;
 	endPendingOpen: (id: string) => void;
 	openUtility: (
@@ -171,6 +173,12 @@ export function createPanesPeerOperations(
 						reason: `peer handoff workspace is not an existing directory: ${request.cwd ?? ctx.getCwd()}`,
 					};
 				}
+				let validatedName: string | undefined;
+				if (request.name !== undefined) {
+					const checked = validatePaneName(request.name);
+					if (!checked.ok) return { status: "refused", reason: checked.reason };
+					validatedName = checked.name;
+				}
 				let resolvedTab: string | undefined;
 				if (request.tab !== undefined) {
 					const checked = validatePaneName(request.tab);
@@ -180,14 +188,18 @@ export function createPanesPeerOperations(
 				if (request.where === "background" && resolvedTab !== undefined) {
 					return { status: "refused", reason: "tab cannot be combined with where=background" };
 				}
-				if (request.where === "tab" && resolvedTab === undefined) {
-					resolvedTab = await pickDefaultTabName(ctx.mux, cwd, request.peer);
-				}
-				let validatedName: string | undefined;
-				if (request.name !== undefined) {
-					const checked = validatePaneName(request.name);
-					if (!checked.ok) return { status: "refused", reason: checked.reason };
-					validatedName = checked.name;
+				if (request.where === "tab") {
+					if (resolvedTab !== undefined) {
+						const nonTabCollision = await findNameCollision(ctx.mux, resolvedTab, { allowExistingTab: true });
+						if (nonTabCollision !== null)
+							return { status: "refused", reason: `invalid tab '${resolvedTab}': ${nonTabCollision}` };
+						// A tab handoff opens a new tab instead of splitting an existing tab of the same name.
+						if ((await findNameCollision(ctx.mux, resolvedTab)) !== null) {
+							resolvedTab = await pickUniqueTabName(ctx.mux, resolvedTab, request.peer, validatedName);
+						}
+					} else {
+						resolvedTab = await pickUniqueTabName(ctx.mux, basename(cwd), request.peer, validatedName);
+					}
 				}
 				const binary = panePeerBinary(request.peer);
 				// A PanCode peer is this install, which a pancode on PATH may not be (FX-14.9).
@@ -224,12 +236,13 @@ export function createPanesPeerOperations(
 					const collision = await checkOpenNames(ctx.mux, validatedName, resolvedTab);
 					if (collision !== null) return { status: "refused", reason: collision };
 					effectiveName = validatedName;
+				} else if (resolvedTab !== undefined) {
+					const tabCollision = await findNameCollision(ctx.mux, resolvedTab, { allowExistingTab: true });
+					if (tabCollision !== null) return { status: "refused", reason: `invalid tab '${resolvedTab}': ${tabCollision}` };
+					effectiveName = await pickTabHandoffName(ctx.mux, request.peer, resolvedTab);
 				} else {
-					if (resolvedTab !== undefined) {
-						const tabCollision = await findNameCollision(ctx.mux, resolvedTab, { allowExistingTab: true });
-						if (tabCollision !== null) return { status: "refused", reason: `invalid tab '${resolvedTab}': ${tabCollision}` };
-					}
-					effectiveName = await pickDefaultHandoffName(ctx.mux, label, request.peer, resolvedTab);
+					// Default handoffs (including `/panes peer`) keep the canonical label so newest-wins targeting stays intact.
+					effectiveName = label;
 				}
 				const appliedShare = request.share !== undefined ? clampPaneShare(request.share) : undefined;
 				const pendingId = ctx.beginPendingOpen(effectiveName);
@@ -267,7 +280,7 @@ export function createPanesPeerOperations(
 					ctx.endPendingOpen(pendingId);
 				}
 			};
-			return ctx.serializeNamespace ? ctx.serializeNamespace(run) : run();
+			return ctx.serializeNamespace(run);
 		},
 
 		async read(target: string, lines?: number): Promise<PanesReadResult> {

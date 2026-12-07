@@ -12,6 +12,7 @@ import {
 import { sha256Hex } from "./hash.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { resolvePackageRoot } from "./package-root.js";
+import { disabledToolHerdrSocket, isInsidePancodePaneHost } from "./pane-host-socket.js";
 import { relaunchScript } from "./relaunch-script.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { pancodeStateDir, pancodeStatePath } from "./xdg.js";
@@ -61,7 +62,6 @@ const HOST_TERMINAL_ENV_KEYS = [
 ] as const;
 
 let privateTmuxDir: string | null | undefined;
-let privateHerdrSocket: { root: string; socketPath: string } | null = null;
 
 /** The socket directory a tool command's tmux uses, so a bare `tmux` starts its own server; null when none can be made. */
 function toolTmuxDir(): string | null {
@@ -77,33 +77,20 @@ function toolTmuxDir(): string | null {
 }
 
 /**
- * Private socket path for tool commands' `HERDR_SOCKET_PATH`. Clearing `HERDR_*`
- * alone makes a bare `herdr` fall back to its default socket, which is the
- * operator's own outer workspace (I-15).
- */
-function toolHerdrSocket(): string {
-	const root = tmpdir();
-	if (privateHerdrSocket !== null && privateHerdrSocket.root === root) return privateHerdrSocket.socketPath;
-	const dir = path.join(root, `pancode-tool-herdr-${process.getuid?.() ?? "user"}`);
-	try {
-		makeDirectorySync(dir, 0o700);
-	} catch {
-		// Read-only temp root (e.g. a nested sandbox): pointing at the absent path still blocks the default socket.
-	}
-	const socketPath = path.join(dir, "herdr.sock");
-	privateHerdrSocket = { root, socketPath };
-	return socketPath;
-}
-
-/**
- * Drops the host terminal's coordinates from a tool command's environment, in place. Bare `tmux` and `herdr` would still
- * reach the operator's server through their default sockets once their coordinates are cleared, so each gets a private
- * socket location under `tmpdir()` instead.
+ * Drops the host terminal's coordinates from a tool command's environment, in place. Inside PanCode's own private pane
+ * host, `HERDR_SOCKET_PATH` is pointed at a disabled socket inside that host's private runtime dir so a bare `herdr`
+ * cannot fall back to the operator's outer default socket (I-15); plain terminals, SSH and operator-owned pane hosts
+ * stay unredirected. Under tmux, a private socket directory stops a bare `tmux` from reaching the host server.
  */
 export function dropHostTerminalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const privateHostSocket = isInsidePancodePaneHost(process.env)
+		? process.env.HERDR_SOCKET_PATH
+		: isInsidePancodePaneHost(env)
+			? env.HERDR_SOCKET_PATH
+			: null;
 	for (const key of Object.keys(env)) if (key.startsWith("HERDR_")) Reflect.deleteProperty(env, key);
 	for (const key of HOST_TERMINAL_ENV_KEYS) Reflect.deleteProperty(env, key);
-	env.HERDR_SOCKET_PATH = toolHerdrSocket();
+	if (privateHostSocket !== null) env.HERDR_SOCKET_PATH = disabledToolHerdrSocket(privateHostSocket);
 	if (process.env.TMUX !== undefined && process.env.TMUX !== "") {
 		const dir = toolTmuxDir();
 		if (dir !== null) env.TMUX_TMPDIR = dir;

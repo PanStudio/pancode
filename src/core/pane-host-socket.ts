@@ -25,6 +25,26 @@ export function isInsidePancodePaneHost(
 	return env.HERDR_ENV === "1" && isPancodeHostSocket(env.HERDR_SOCKET_PATH);
 }
 
+/**
+ * Non-existent socket path inside a PanCode private host's own runtime/session
+ * directory. Tool commands spawned from inside PanCode's private host inherit
+ * this as `HERDR_SOCKET_PATH` so a bare `herdr` cannot fall back to the
+ * operator's default outer socket, while creating no directory under tmpdir()
+ * and never matching {@link isPancodeHostSocket}.
+ */
+export function disabledToolHerdrSocket(hostSocketPath: string): string {
+	const win = hostSocketPath.includes("\\");
+	const normalized = hostSocketPath.replace(/\\/gu, "/");
+	const name = basename(normalized);
+	const dir = dirname(normalized);
+	const suffix =
+		name.endsWith(".sock") && HOST_HASH.test(name.slice(0, -".sock".length))
+			? `${name.slice("pancode-".length, -".sock".length)}/none/tool.sock`
+			: "none/tool.sock";
+	const joined = dir === "/" ? `/${suffix}` : `${dir}/${suffix}`;
+	return win ? joined.replaceAll("/", "\\") : joined;
+}
+
 /** Coordinates of an operator's outer herdr pane (outside PanCode's own private pane host). */
 export interface OuterHerdrCoords {
 	readonly socketPath: string;

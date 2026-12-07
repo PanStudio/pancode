@@ -136,7 +136,9 @@ export function matchFuzzyPeerPane(owned: ReadonlyArray<MuxPaneRecord>, target: 
 	const needle = trimmed.toLowerCase();
 	const newestFirst = [...owned].reverse();
 	return (
-		newestFirst.find((record) => paneDisplayName(record).toLowerCase() === needle) ??
+		newestFirst.find(
+			(record) => paneDisplayName(record).toLowerCase() === needle || record.label.toLowerCase() === needle,
+		) ??
 		newestFirst.find((record) => record.ref.paneId.toLowerCase() === needle) ??
 		newestFirst.find((record) => record.label.toLowerCase().includes(needle)) ??
 		newestFirst.find((record) => record.purpose === needle) ??
