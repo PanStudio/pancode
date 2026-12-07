@@ -5,13 +5,26 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { desktopArgument, desktopEntry, launcherId } from "../server/launcher/desktop-entry.js";
 import { installLauncher, launcherStatus, uninstallLauncher } from "../server/launcher/install.js";
 import { linuxDesktopEntryConfig, linuxPantermLauncherScript } from "../server/launcher/panterm.js";
 import { formatFolderActionLabel, recentProjectFolders } from "../server/launcher/recent-folders.js";
 import { findPanterm, pantermConfigDir, resolvePancodeDirs } from "../server/pancode/http-shims.js";
+import { isolatePancodeEnv } from "./harness/scratch-home.js";
+
+let envIsolated = false;
+beforeEach(async (t) => {
+	// Nested t.test() subtests inherit the enclosing test's isolated env instead of re-entering the env lock.
+	if (envIsolated || !("after" in t)) return;
+	const isolated = await isolatePancodeEnv("pancode-gui-launcher-linux-");
+	envIsolated = true;
+	t.after(() => {
+		envIsolated = false;
+		isolated.restore();
+	});
+});
 
 test("Linux launcher installs absolute checkout paths, verifies ownership, and leaves changed or unrelated files alone", async (t) => {
 	const prefix = await mkdtemp(join(tmpdir(), "pancode web launcher-"));

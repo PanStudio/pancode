@@ -838,13 +838,19 @@ export async function uninstallBackground(
 	await control("disable", state.files.unit, state.files.unitFile);
 	if (desktop) await uninstallLauncher(state.config.desktopPrefix, "linux");
 	if (platform === "darwin") await uninstallMacosApp(directory);
-	await uninstallWindowsLauncher(directory, runPs);
+	let warning: string | undefined;
+	await uninstallWindowsLauncher(directory, runPs, {
+		onWarning: (message) => {
+			warning = message;
+			console.warn(`Warning: ${message}`);
+		},
+	});
 	for (const file of [state.files.manifest, state.files.unitFile, state.files.config]) await unlink(file);
 	await control("reload", state.files.unit, state.files.unitFile);
 	await rmdir(directory).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "ENOTEMPTY") throw error;
 	});
-	return { status: "absent", directory };
+	return { status: "absent", directory, ...(warning ? { warning } : {}) };
 }
 
 /** Verify before root uninstall removes the state needed to stop this service. */

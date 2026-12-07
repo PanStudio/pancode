@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, join } from "node:path";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	detectWslPancodeScript,
@@ -36,6 +36,9 @@ import {
 	writePantermConfig,
 } from "../server/pancode/http-shims.js";
 import { isWsl, runWindowsPowerShell } from "../server/process-policy.js";
+import { isolatePancodeEnvForTest } from "./harness/scratch-home.js";
+
+beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-gui-launcher-windows-"));
 
 test("Windows launch wrapper retains literal WSL arguments and reports exit failures with a timeout", () => {
 	const raw = wslLaunchArguments(
@@ -1603,6 +1606,65 @@ test("Windows Jump List registers New PanCode window, Open a folder…, and rece
 	assert.match(fallbackSpec.tasks[0]?.args ?? "", /background open --directory/);
 	assert.match(fallbackSpec.tasks[1]?.args ?? "", /-PickFolder/);
 	assert.equal(await uninstallWindowsLauncher(fallbackDir, runPs), "absent");
+
+	// 6b. Native fallback shortcut & pin updates stay pure WScript.Shell (no Add-Type inside the transaction),
+	//     and a DeleteJumpList COM/Add-Type failure on uninstall warns without aborting file or ownership cleanup.
+	const noAddTypeDir = join(root, "bg-no-addtype");
+	await mkdir(noAddTypeDir, { recursive: true });
+	const noAddTypePin = join(pinLocal, "PanCode.lnk");
+	await writeFile(noAddTypePin, "existing-pin");
+	const noAddTypePs = async (script: string, values: Record<string, string> = {}) => {
+		if (script.includes("--list --verbose")) return "";
+		if (values.PANCODE_WIN_PIN_INSPECT_FOLDER) {
+			return JSON.stringify([{ name: "PanCode.lnk", target: "", args: "" }]);
+		}
+		if (values.PANCODE_WIN_PIN_FOLDER) {
+			assert.equal(values.PANCODE_WIN_IDENTITY_SOURCE, undefined, "fallback pin update must not require Add-Type");
+			assert.equal(values.PANCODE_WIN_APP_ID, undefined, "fallback pin update must not require Add-Type");
+			return JSON.stringify({ updated: [], error: "" });
+		}
+		if (values.PANCODE_WIN_MENU_PATH) {
+			assert.ok(!script.includes("Add-Type"), "native fallback shortcut must stay pure WScript.Shell without Add-Type");
+			assert.equal(values.PANCODE_WIN_IDENTITY_SOURCE, undefined);
+			assert.equal(values.PANCODE_WIN_APP_ID, undefined);
+			await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+			return "";
+		}
+		if (script.includes("Add-Type")) throw new Error("Add-Type disallowed by host policy");
+		return "";
+	};
+	const noAddTypeRes = await installWindowsLauncher(
+		noAddTypeDir,
+		{ node: process.execPath, entry: bareEntry, icon },
+		[programsLocal, "", localLocal, pinLocal],
+		"win32",
+		noAddTypePs,
+		{ SystemRoot: "C:\\Windows", PATH: "" },
+		{ recentFolders: winRecent },
+	);
+	assert.equal(noAddTypeRes.status, "installed");
+	assert.ok("warning" in noAddTypeRes && typeof noAddTypeRes.warning === "string");
+	assert.match(noAddTypeRes.warning, /Windows Jump List could not be updated\./);
+	assert.equal(await windowsLauncherStatus(noAddTypeDir, "win32"), "installed");
+	const noAddTypeManifest = JSON.parse(await readFile(join(noAddTypeDir, "windows.json"), "utf8")) as {
+		appDirectory: string;
+		menuPath: string;
+	};
+	const deleteWarnings: string[] = [];
+	assert.equal(
+		await uninstallWindowsLauncher(noAddTypeDir, noAddTypePs, {
+			onWarning: (warning) => {
+				deleteWarnings.push(warning);
+			},
+		}),
+		"absent",
+	);
+	assert.deepEqual(deleteWarnings, ["Windows Jump List could not be cleared."]);
+	assert.doesNotMatch(deleteWarnings[0] ?? "", /panterm|herdr|\brio\b/iu);
+	await assert.rejects(stat(noAddTypeManifest.menuPath), { code: "ENOENT" });
+	await assert.rejects(stat(join(noAddTypeDir, "windows.json")), { code: "ENOENT" });
+	await assert.rejects(stat(join(localLocal, "pancode", "gui", "menu-owner.json")), { code: "ENOENT" });
+	await rm(noAddTypePin, { force: true });
 
 	// WSL without PanTerm also registers a Jump List under its per-install app id.
 	const wslFallbackDir = join(root, "bg-wsl-fallback-jl");

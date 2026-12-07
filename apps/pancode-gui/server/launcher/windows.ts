@@ -115,12 +115,14 @@ const menuShortcutLines = [
 	"$a.WindowStyle=[int]$env:PANCODE_WIN_MENU_STYLE",
 	"$a.Save()",
 ];
+const nativeShortcutScript = menuShortcutLines.join("; ");
 /**
- * Every native Start Menu entry carries PanCode's app id so Windows groups windows, notifications, and the Jump List
- * under one entry. It is written to a staged path and moved into place only after the app id is set, so a failure
- * leaves no half-made shortcut.
+ * The native entry that opens the embedded terminal also carries PanCode's app id so Windows groups windows,
+ * notifications, and the Jump List under one entry. It is written to a staged path and moved into place only after
+ * the app id is set, so a failure leaves no half-made shortcut. Native fallback keeps pure WScript.Shell (`nativeShortcutScript`)
+ * so hosts where Add-Type/C# compilation is disallowed still get a working fallback launcher.
  */
-const nativeIdentityShortcutScript = [
+const nativePantermShortcutScript = [
 	...menuShortcutLines,
 	"Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE",
 	"[PancodeIdentity]::SetShortcut($env:PANCODE_WIN_MENU_PATH,$env:PANCODE_WIN_APP_ID)",
@@ -1783,14 +1785,13 @@ async function installNativeWindowsLauncher(
 				// WScript.Shell names a shortcut by its .lnk extension, so the staged entry keeps it.
 				const staged = join(dirname(menu), `${basename(menu, ".lnk")}.${randomUUID()}.lnk`);
 				try {
-					await runPs(nativeIdentityShortcutScript, {
+					await runPs(viaPanterm === null ? nativeShortcutScript : nativePantermShortcutScript, {
 						PANCODE_WIN_MENU_PATH: staged,
 						PANCODE_WIN_TARGET: menuTarget,
 						PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
 						PANCODE_WIN_MENU_ARGS: menuArgs,
 						PANCODE_WIN_ICON: `${icon},0`,
-						PANCODE_WIN_IDENTITY_SOURCE: identitySource,
-						PANCODE_WIN_APP_ID: launcherId,
+						...(viaPanterm === null ? {} : { PANCODE_WIN_IDENTITY_SOURCE: identitySource, PANCODE_WIN_APP_ID: launcherId }),
 					});
 				} finally {
 					rollback.recordMaybeMutated(staged, null, "staged Start Menu shortcut");
@@ -1836,8 +1837,7 @@ async function installNativeWindowsLauncher(
 										PANCODE_WIN_ALT_PREVIOUS_ARGS: altPreviousTarget.args,
 									}
 								: {}),
-							PANCODE_WIN_IDENTITY_SOURCE: identitySource,
-							PANCODE_WIN_APP_ID: launcherId,
+							...(viaPanterm === null ? {} : { PANCODE_WIN_IDENTITY_SOURCE: identitySource, PANCODE_WIN_APP_ID: launcherId }),
 						},
 						runPs,
 						rollback,
@@ -2255,7 +2255,11 @@ export async function openManagedWindowsApp(
 }
 
 /** Removes only what this installation recorded, and only while the recorded bytes are still there. */
-export async function uninstallWindowsLauncher(directory: string, runPs: RunWindowsPowerShell = runWindowsPowerShell) {
+export async function uninstallWindowsLauncher(
+	directory: string,
+	runPs: RunWindowsPowerShell = runWindowsPowerShell,
+	options?: { onWarning?: (warning: string) => void },
+) {
 	const manifest = await readManifest(directory);
 	if (manifest === null) return "absent" as const;
 	const base = manifestLocalAppDir(manifest);
@@ -2286,12 +2290,19 @@ export async function uninstallWindowsLauncher(directory: string, runPs: RunWind
 					recordedIdentity !== undefined && identityBytes !== null && sha256Hex(identityBytes) === recordedIdentity.sha256;
 				const identityWin =
 					manifest.mode === "wsl" ? `${manifest.appDirectory}\\identity.cs` : join(manifest.appDirectory, "identity.cs");
-				await runPs(windowsDeleteJumpListScript, {
-					...(verifiedOnDisk
-						? { PANCODE_WIN_IDENTITY_SOURCE: identityWin }
-						: { PANCODE_WIN_IDENTITY_CODE: windowsIdentitySource }),
-					PANCODE_WIN_APP_ID: deleteAppId,
-				});
+				// Jump List cleanup is best-effort: warn on COM/Add-Type failure and still remove files and ownership record.
+				try {
+					await runPs(windowsDeleteJumpListScript, {
+						...(verifiedOnDisk
+							? { PANCODE_WIN_IDENTITY_SOURCE: identityWin }
+							: { PANCODE_WIN_IDENTITY_CODE: windowsIdentitySource }),
+						PANCODE_WIN_APP_ID: deleteAppId,
+					});
+				} catch {
+					const warning = "Windows Jump List could not be cleared.";
+					if (options?.onWarning) options.onWarning(warning);
+					else console.warn(`Warning: ${warning}`);
+				}
 			}
 			if (manifest.mode === "wsl") {
 				const identity = join(base, "app-id");
