@@ -140,7 +140,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 	};
 
 	const { cancelSelectedDispatch, steerSelectedDispatch } = createDispatchSteering({
-		getSelectedRow: () => dispatchBoard.selectedRow(),
+		getSelectedRow: () => (dispatchBoard.hasVisibleTarget() ? dispatchBoard.selectedRow() : null),
 		notify,
 		abortDispatch: (runId) => deps.dispatch.abort(runId),
 		cancelPlan: (rootId) => dispatchBoardStore.plans.cancel(rootId),
@@ -175,6 +175,11 @@ export function createAppOverlays(scope: ApplicationScope) {
 
 	const handleInlineSteerInput = (data: string): void => {
 		const outcome = dispatchBoard.handleInlineSteerInput(data);
+		if (outcome.kind === "target-gone") {
+			notify("warning", outcome.message, `dispatch-board:target-gone:${outcome.runId}`);
+			tui.requestRender();
+			return;
+		}
 		if (outcome.kind === "submit") {
 			const { row, text } = outcome;
 			if (row.peer !== undefined) {
@@ -212,6 +217,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 	};
 
 	const focusSelectedPeer = (): boolean => {
+		if (!dispatchBoard.hasVisibleTarget()) return false;
 		const peer = dispatchBoard.selectedRow()?.peer;
 		if (peer === undefined || !deps.mux?.available()) return false;
 		void deps.mux.focusPane(peer.paneId);

@@ -289,9 +289,9 @@ export function createAppPanes(scope: ApplicationScope) {
 		}
 	}
 	const selectedWatchableRun = (): { runId: string; agentId: string } | null => {
-		if (!watchPane) return null;
+		if (!watchPane || !dispatchBoard.hasVisibleTarget()) return null;
 		const row = dispatchBoard.selectedRow();
-		if (!row || row.plan !== undefined) return null;
+		if (!row || row.plan !== undefined || row.peer !== undefined) return null;
 		const decision = paneWatchDecision({ source: "workers-view", runStatus: row.status });
 		return decision.open ? { runId: row.runId, agentId: row.agentId } : null;
 	};
