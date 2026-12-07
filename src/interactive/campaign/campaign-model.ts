@@ -47,7 +47,7 @@ export interface CampaignModelOption {
 }
 
 export function campaignSplitLayout(totalWidth: number, zoomed: boolean): CampaignSplitGrid {
-	const safe = Math.max(24, Math.floor(totalWidth));
+	const safe = Math.max(1, Math.floor(totalWidth));
 	if (zoomed || safe < SPLIT_MIN_WIDTH) return { mode: "single", width: safe };
 	const avail = safe - PANE_SEP_WIDTH;
 	const leftWidth = Math.max(46, Math.min(72, Math.floor(avail * 0.52)));
@@ -57,7 +57,7 @@ export function campaignSplitLayout(totalWidth: number, zoomed: boolean): Campai
 }
 
 export function campaignCompareLayout(totalWidth: number): CampaignCompareGrid {
-	const safe = Math.max(24, Math.floor(totalWidth));
+	const safe = Math.max(1, Math.floor(totalWidth));
 	if (safe < COMPARE_MIN_WIDTH) return { mode: "single", width: safe };
 	const avail = safe - PANE_SEP_WIDTH;
 	const leftWidth = Math.ceil(avail / 2);
@@ -258,7 +258,7 @@ export function renderCampaignMatrixPane(input: {
 }): string[] {
 	const theme = pancodeTheme();
 	const { summary, selectedIndex, pinnedIndex, focused, width, height, tick } = input;
-	const safeH = Math.max(4, height);
+	const safeH = Math.max(1, Math.floor(height));
 	const entries = summary.record.entries;
 	const lines: string[] = [];
 
@@ -288,7 +288,10 @@ export function renderCampaignMatrixPane(input: {
 	];
 	lines.push(fitLine(theme.fg("annotation", headerCells.join("")), width));
 
-	const listRows = Math.max(1, safeH - lines.length);
+	const listRows = Math.max(0, safeH - lines.length);
+	if (listRows === 0) {
+		return lines.slice(0, safeH);
+	}
 	if (entries.length === 0) {
 		lines.push(fitLine(theme.fg("annotation", "  No campaign entries found."), width));
 	} else {
@@ -541,7 +544,8 @@ export function renderCampaignDetailPane(input: {
 }): { lines: string[]; totalLines: number; maxScroll: number } {
 	const theme = pancodeTheme();
 	const { summary, entry, stream, stderrText, tab, scrollOffset, focused, width, height } = input;
-	const safeH = Math.max(4, height);
+	const safeW = Math.max(1, Math.floor(width));
+	const safeH = Math.max(1, Math.floor(height));
 	const lines: string[] = [];
 
 	const ownerMark = focused ? theme.fg("accent", GLYPH.laneOwner) : theme.fg("annotation", GLYPH.laneCurrent);
@@ -559,33 +563,36 @@ export function renderCampaignDetailPane(input: {
 		)
 		.join(" ");
 	const name = entry ? campaignEntryName(summary, entry) : "No entry";
-	lines.push(fitLine(`${ownerMark} ${theme.style("accent", name, { bold: true })}`, width));
-	lines.push(fitLine(tabBar, width));
-	lines.push(focused ? theme.fg("accent", GLYPH.laneRule.repeat(width)) : rule(theme, width));
+	lines.push(fitLine(`${ownerMark} ${theme.style("accent", name, { bold: true })}`, safeW));
+	lines.push(fitLine(tabBar, safeW));
+	lines.push(focused ? theme.fg("accent", GLYPH.laneRule.repeat(safeW)) : rule(theme, safeW));
 
-	const bodyH = Math.max(1, safeH - lines.length);
+	const bodyH = Math.max(0, safeH - lines.length);
+	if (bodyH === 0) {
+		return { lines: lines.slice(0, safeH), totalLines: 0, maxScroll: 0 };
+	}
 	let body: string[];
 	if (!entry) {
 		body = [theme.fg("annotation", "Select an entry to inspect.")];
 	} else if (tab === "overview") {
-		body = buildOverviewBody(entry, width);
+		body = buildOverviewBody(entry, safeW);
 	} else if (tab === "context") {
-		body = buildContextBody(entry, width);
+		body = buildContextBody(entry, safeW);
 	} else if (tab === "output") {
-		body = buildOutputBody(stream, width);
+		body = buildOutputBody(stream, safeW);
 	} else {
 		body =
 			stderrText.trim().length > 0
-				? stderrText.split("\n").flatMap((line) => (line.length === 0 ? [""] : wrapTextWithAnsi(line, width)))
+				? stderrText.split("\n").flatMap((line) => (line.length === 0 ? [""] : wrapTextWithAnsi(line, safeW)))
 				: [theme.fg("annotation", "run.stderr.log is empty.")];
 	}
 
 	const maxScroll = Math.max(0, body.length - bodyH);
 	const clamped = Math.max(0, Math.min(scrollOffset, maxScroll));
 	for (const line of body.slice(clamped, clamped + bodyH)) {
-		lines.push(fitLine(line, width));
+		lines.push(fitLine(line, safeW));
 	}
-	while (lines.length < safeH) lines.push(" ".repeat(width));
+	while (lines.length < safeH) lines.push(" ".repeat(safeW));
 	return { lines: lines.slice(0, safeH), totalLines: body.length, maxScroll };
 }
 
@@ -696,7 +703,9 @@ export function renderCampaignCompareView(input: {
 	height: number;
 }): { lines: string[]; maxScroll: number } {
 	const { summary, baseline, candidate, baselineStream, candidateStream, scrollOffset, width, height } = input;
-	const layout = campaignCompareLayout(width);
+	const safeW = Math.max(1, Math.floor(width));
+	const safeH = Math.max(1, Math.floor(height));
+	const layout = campaignCompareLayout(safeW);
 	const leftTitle = campaignEntryName(summary, baseline);
 	const rightTitle = campaignEntryName(summary, candidate);
 	let combined: string[];
@@ -711,10 +720,10 @@ export function renderCampaignCompareView(input: {
 			...renderCompareColumn(rightTitle, "candidate", candidate, baseline, candidateStream, layout.width),
 		];
 	}
-	const maxScroll = Math.max(0, combined.length - height);
+	const maxScroll = Math.max(0, combined.length - safeH);
 	const clamped = Math.max(0, Math.min(scrollOffset, maxScroll));
-	const visible = combined.slice(clamped, clamped + height);
-	while (visible.length < height) visible.push(" ".repeat(width));
+	const visible = combined.slice(clamped, clamped + safeH);
+	while (visible.length < safeH) visible.push(" ".repeat(safeW));
 	return { lines: visible, maxScroll };
 }
 

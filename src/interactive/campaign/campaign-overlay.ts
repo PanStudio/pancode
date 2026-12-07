@@ -131,8 +131,28 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 		this.applyInitialRequest(deps.initialRequest);
 	}
 
+	private activeTextInput(): Input | null {
+		if (this.screen !== "new") return null;
+		if (this.newFocus === "prompt") return this.promptInput;
+		if (this.newFocus === "options" && this.optionField === "fixture") return this.fixtureInput;
+		if (this.newFocus === "options" && this.optionField === "arm") return this.armInput;
+		return null;
+	}
+
+	get keyboardScope(): "edit" | "browse" {
+		return this.activeTextInput() !== null ? "edit" : "browse";
+	}
+
+	undoInput(): boolean {
+		const input = this.activeTextInput();
+		if (input === null) return false;
+		input.applyEdit("undo");
+		this.deps.requestRender();
+		return true;
+	}
+
 	setBodyRows(rows: number): void {
-		this.rows = Math.max(8, rows);
+		if (rows > 0) this.rows = Math.max(1, Math.floor(rows));
 	}
 
 	invalidate(): void {
@@ -766,7 +786,7 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 	}
 
 	render(width: number): string[] {
-		const safeW = Math.max(24, width);
+		const safeW = Math.max(1, Math.floor(width));
 		if (this.screen === "list") return this.renderList(safeW);
 		if (this.screen === "new") return this.renderNew(safeW);
 		return this.renderCampaign(safeW);
@@ -780,10 +800,10 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 			lines.push("");
 		}
 		const rows = renderCampaignListLines(this.campaigns, this.listSelected, width);
-		const bodyBudget = Math.max(3, this.rows - lines.length);
+		const bodyBudget = Math.max(1, this.rows - lines.length);
 		const [start, end] = centeredWindow(rows.length, this.listSelected, bodyBudget);
 		lines.push(...rows.slice(start, end));
-		return fitRows(lines, this.rows, width);
+		return fitRows(lines, width, this.rows);
 	}
 
 	private renderNew(width: number): string[] {
@@ -797,13 +817,16 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 				? `${theme.fg("accent", GLYPH.laneOwner)} ${theme.style("accent", label, { bold: true })}`
 				: `${theme.fg("annotation", GLYPH.laneCurrent)} ${theme.fg("annotation", label)}`;
 
+		let focusLine = 0;
 		lines.push(sec("prompt", "Prompt"));
+		if (this.newFocus === "prompt") focusLine = lines.length;
 		lines.push(...this.promptInput.render(width));
 		lines.push("");
 
 		lines.push(sec("roster", `Roster (${this.chosenModels.size} selected)`));
-		const maxModels = Math.max(3, this.rows - lines.length - 7);
+		const maxModels = Math.max(1, this.rows - lines.length - 7);
 		if (this.modelOptions.length === 0) {
+			if (this.newFocus === "roster") focusLine = lines.length;
 			lines.push(theme.fg("annotation", "  No configured provider models found."));
 		} else {
 			const [start, end] = centeredWindow(this.modelOptions.length, this.modelCursor, maxModels);
@@ -811,6 +834,7 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 				const opt = this.modelOptions[absIdx];
 				if (!opt) continue;
 				const selected = this.newFocus === "roster" && absIdx === this.modelCursor;
+				if (selected) focusLine = lines.length;
 				const checked = this.chosenModels.has(opt.key)
 					? theme.fg("success", GLYPH.ok)
 					: theme.fg("annotation", GLYPH.hollow);
@@ -830,6 +854,7 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 		lines.push(sec("options", "Options"));
 		const optRow = (field: typeof this.optionField, label: string, body: string): string => {
 			const active = this.newFocus === "options" && this.optionField === field;
+			if (active) focusLine = lines.length;
 			return truncateToWidth(
 				`${selectionMark(active)} ${selectionLabel(active, label.padEnd(10))} ${body}`,
 				width,
@@ -837,11 +862,16 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 				true,
 			);
 		};
-		lines.push(optRow("fixture", "Fixture", this.fixtureInput.render(Math.max(12, width - 16))[0] ?? "."));
+		const inputW = Math.max(1, width - 16);
+		lines.push(optRow("fixture", "Fixture", this.fixtureInput.render(inputW)[0] ?? "."));
 		lines.push(optRow("repeat", "Repeat", `${this.repeatCount}x ${theme.fg("annotation", "(- / +)")}`));
 		lines.push(optRow("autonomy", "Autonomy", `${this.autonomy} ${theme.fg("annotation", "(Space toggles)")}`));
-		lines.push(optRow("arm", "Arm label", this.armInput.render(Math.max(12, width - 16))[0] ?? ""));
-		return fitRows(lines, this.rows, width);
+		lines.push(optRow("arm", "Arm label", this.armInput.render(inputW)[0] ?? ""));
+		if (lines.length > this.rows) {
+			const [start, end] = centeredWindow(lines.length, focusLine, this.rows);
+			return fitRows(lines.slice(start, end), width, this.rows);
+		}
+		return fitRows(lines, width, this.rows);
 	}
 
 	private renderCampaign(width: number): string[] {
@@ -853,8 +883,8 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 					theme.fg("annotation", "No campaign loaded."),
 					theme.fg("annotation", "Press n to launch a campaign, l to list campaigns, or run /campaign show <dir>."),
 				],
-				this.rows,
 				width,
+				this.rows,
 			);
 		}
 		const live = this.deps.runner.active();
@@ -865,13 +895,13 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 		}
 		lines.push(rule(theme, width));
 
-		const bodyHeight = Math.max(6, this.rows - lines.length);
+		const bodyHeight = Math.max(1, this.rows - lines.length);
 
 		if (this.compareMode) {
 			const pair = this.comparePair();
 			if (!pair) {
 				lines.push(theme.fg("annotation", "Need at least 2 entries to compare side by side."));
-				return fitRows(lines, this.rows, width);
+				return fitRows(lines, width, this.rows);
 			}
 			const baseStream = readCampaignEntryStream(pair.baseline.dir);
 			const candStream = readCampaignEntryStream(pair.candidate.dir);
@@ -896,11 +926,11 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 				candidateStream: candStream,
 				scrollOffset: this.compareScroll,
 				width,
-				height: Math.max(4, bodyHeight - 1),
+				height: Math.max(1, bodyHeight - 1),
 			});
 			this.compareScroll = Math.min(this.compareScroll, cmp.maxScroll);
 			lines.push(...cmp.lines);
-			return fitRows(lines, this.rows, width);
+			return fitRows(lines, width, this.rows);
 		}
 
 		const layout = campaignSplitLayout(width, this.zoomed);
@@ -930,35 +960,54 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 			});
 			this.detailScroll = Math.min(this.detailScroll, right.maxScroll);
 			lines.push(...zipTwoColumns(left, right.lines, layout.leftWidth, layout.rightWidth));
-		} else if (this.focusPane === "matrix") {
-			lines.push(
-				...renderCampaignMatrixPane({
+		} else {
+			const showSwitcher = bodyHeight >= 4;
+			const paneHeight = showSwitcher ? bodyHeight - 1 : bodyHeight;
+			if (showSwitcher) {
+				const tab = (active: boolean, label: string): string =>
+					active
+						? theme.style("selectedOption", `[${label}]`, { bold: true, bg: "selectionBackground" })
+						: theme.fg("annotation", label);
+				const modeTag = this.zoomed ? "zoomed, z unzooms" : "narrow, Tab switches";
+				lines.push(
+					truncateToWidth(
+						`${tab(this.focusPane === "matrix", "Matrix")}  ${tab(this.focusPane === "detail", "Detail")}  ${theme.fg("annotation", `(${modeTag})`)}`,
+						width,
+						GLYPH.ellipsis,
+						true,
+					),
+				);
+			}
+			if (this.focusPane === "matrix") {
+				lines.push(
+					...renderCampaignMatrixPane({
+						summary,
+						selectedIndex: this.selectedEntry,
+						pinnedIndex: this.pinnedEntry,
+						focused: true,
+						width: layout.width,
+						height: paneHeight,
+						tick: this.tick,
+					}),
+				);
+			} else {
+				const detail = renderCampaignDetailPane({
 					summary,
-					selectedIndex: this.selectedEntry,
-					pinnedIndex: this.pinnedEntry,
+					entry,
+					stream: detailData.stream,
+					stderrText: detailData.stderr,
+					tab: this.detailTab,
+					scrollOffset: this.detailScroll,
 					focused: true,
 					width: layout.width,
-					height: bodyHeight,
-					tick: this.tick,
-				}),
-			);
-		} else {
-			const detail = renderCampaignDetailPane({
-				summary,
-				entry,
-				stream: detailData.stream,
-				stderrText: detailData.stderr,
-				tab: this.detailTab,
-				scrollOffset: this.detailScroll,
-				focused: true,
-				width: layout.width,
-				height: bodyHeight,
-			});
-			this.detailScroll = Math.min(this.detailScroll, detail.maxScroll);
-			lines.push(...detail.lines);
+					height: paneHeight,
+				});
+				this.detailScroll = Math.min(this.detailScroll, detail.maxScroll);
+				lines.push(...detail.lines);
+			}
 		}
 
-		return fitRows(lines, this.rows, width);
+		return fitRows(lines, width, this.rows);
 	}
 }
 

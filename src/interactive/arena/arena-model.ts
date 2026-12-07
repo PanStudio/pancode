@@ -50,7 +50,7 @@ export type ArenaPaneGrid =
  */
 export function arenaPaneLayout(count: number, totalWidth: number, zoomed: boolean): ArenaPaneGrid {
 	const safeCount = Math.max(1, count);
-	const safeWidth = Math.max(16, Math.floor(totalWidth));
+	const safeWidth = Math.max(1, Math.floor(totalWidth));
 	if (zoomed || safeCount === 1) return { mode: "single", width: safeWidth };
 	const sepTotal = ARENA_PANE_SEP_WIDTH * (safeCount - 1);
 	const colFloor = Math.floor((safeWidth - sepTotal) / safeCount);
@@ -233,8 +233,8 @@ export function renderContenderPane(options: RenderContenderPaneOptions): {
 } {
 	const { view, entry, live, focused, contentMode, width, height, tick } = options;
 	const theme = pancodeTheme();
-	const safeWidth = Math.max(8, width);
-	const safeHeight = Math.max(3, height);
+	const safeWidth = Math.max(1, Math.floor(width));
+	const safeHeight = Math.max(1, Math.floor(height));
 	const isRunning = entry.status === "running" || entry.status === "pending";
 	const spinner = isRunning ? `${arenaSpinnerGlyph(tick)} ` : "";
 	const statusToken =
@@ -268,7 +268,15 @@ export function renderContenderPane(options: RenderContenderPaneOptions): {
 	const metaLine = padAnsi(`  ${theme.fg("annotation", metrics)}`, safeWidth, GLYPH.ellipsis);
 	const divider = rule(theme, safeWidth, { fillToken: focused ? "selectedOption" : "border" });
 
-	const bodyHeight = Math.max(1, safeHeight - 3);
+	const header = [headLine, metaLine, divider];
+	if (safeHeight <= header.length) {
+		return {
+			lines: header.slice(0, safeHeight),
+			maxScroll: 0,
+			appliedScroll: 0,
+		};
+	}
+	const bodyHeight = safeHeight - header.length;
 	const allBody = buildContenderPaneLines(view, entry, live, contentMode, safeWidth);
 	const maxScroll = Math.max(0, allBody.length - bodyHeight);
 	const appliedScroll =
@@ -281,7 +289,7 @@ export function renderContenderPane(options: RenderContenderPaneOptions): {
 	while (visible.length < bodyHeight) visible.push(" ".repeat(safeWidth));
 
 	return {
-		lines: [headLine, metaLine, divider, ...visible],
+		lines: [...header, ...visible],
 		maxScroll,
 		appliedScroll,
 	};

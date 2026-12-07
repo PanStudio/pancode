@@ -157,21 +157,29 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 		this.applyInitialRequest(deps.initialRequest);
 	}
 
+	private activeTextInput(): Input | null {
+		if (this.voting && this.voteChoice !== null) return this.voteNoteInput;
+		if (this.screen !== "new") return null;
+		if (this.newFocus === "prompt") return this.promptInput;
+		if (this.newFocus === "contenders") return this.contenderFilterInput;
+		if (this.newFocus === "options" && this.newOptionCursor === 3) return this.suiteInput;
+		return null;
+	}
+
 	get keyboardScope(): "edit" | "browse" {
-		if (this.voting && this.voteChoice !== null) return "edit";
-		if (
-			this.screen === "new" &&
-			(this.newFocus === "prompt" ||
-				this.newFocus === "contenders" ||
-				(this.newFocus === "options" && this.newOptionCursor === 3))
-		) {
-			return "edit";
-		}
-		return "browse";
+		return this.activeTextInput() !== null ? "edit" : "browse";
+	}
+
+	undoInput(): boolean {
+		const input = this.activeTextInput();
+		if (input === null) return false;
+		input.applyEdit("undo");
+		this.deps.requestRender();
+		return true;
 	}
 
 	setBodyRows(rows: number): void {
-		this.rows = Math.max(6, Math.floor(rows));
+		if (rows > 0) this.rows = Math.max(1, Math.floor(rows));
 	}
 
 	dispose(): void {
@@ -401,8 +409,8 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 	}
 
 	render(width: number): string[] {
-		const safeWidth = Math.max(24, Math.floor(width));
-		const bodyHeight = Math.max(6, this.rows);
+		const safeWidth = Math.max(1, Math.floor(width));
+		const bodyHeight = Math.max(1, this.rows);
 		if (this.screen === "new") return this.renderNewMatch(safeWidth, bodyHeight);
 		if (this.screen === "matches") return this.renderMatches(safeWidth, bodyHeight);
 		if (this.screen === "standings") return this.renderStandings(safeWidth, bodyHeight);
@@ -482,77 +490,57 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 			lines.push(padAnsi(theme.fg(token, this.statusMessage.text), width, GLYPH.ellipsis));
 		}
 
-		// Optional inline blind vote bar at the bottom
+		// Optional inline blind vote bar at the bottom; reserve its rows first so voting is never clipped on short terminals.
 		const voteBarLines = this.voting ? this.renderVoteBar(view, width) : [];
-		const paneAreaHeight = Math.max(4, height - lines.length - voteBarLines.length - 1);
-		lines.push(rule(theme, width, { fillToken: "border" }));
+		const paneAreaHeight = Math.max(0, height - lines.length - voteBarLines.length - 1);
+		if (paneAreaHeight > 0) {
+			lines.push(rule(theme, width, { fillToken: "border" }));
 
-		const liveStreams: Array<ArenaLiveContenderStream | null> = view.entries.map((_, slot) => {
-			const contenderIdx = match.order[slot];
-			return contenderIdx === undefined
-				? null
-				: readArenaLiveStream(this.deps.runner.dataDir, match, contenderIdx, view.revealed);
-		});
-		const layout = arenaPaneLayout(count, width, this.zoomed);
-
-		if (layout.mode === "single") {
-			// Single-pane switcher bar so operator always sees all contenders A..D even on narrow terminals or when zoomed.
-			const switcher = view.entries
-				.map((entry, idx) => {
-					const active = idx === this.focusedPane;
-					const tag = entry.reveal ? `${entry.label}:${entry.reveal.model}` : entry.label;
-					const text = `[${idx + 1}] ${tag} (${entry.status})`;
-					return active
-						? theme.style("selectedOption", text, { bold: true, bg: "selectionBackground" })
-						: theme.fg("annotation", text);
-				})
-				.join("  ");
-			lines.push(padAnsi(switcher, width, GLYPH.ellipsis));
-			const entry = view.entries[this.focusedPane];
-			if (entry !== undefined) {
-				const rendered = renderContenderPane({
-					view,
-					entry,
-					live: liveStreams[this.focusedPane] ?? null,
-					focused: true,
-					contentMode: this.contentMode,
-					scrollOffset: this.paneScrolls[this.focusedPane] ?? 0,
-					followTail: this.paneFollow[this.focusedPane] ?? true,
-					width,
-					height: Math.max(3, paneAreaHeight - 1),
-					tick: this.tick,
-				});
-				this.paneMaxScrolls[this.focusedPane] = rendered.maxScroll;
-				this.paneScrolls[this.focusedPane] = rendered.appliedScroll;
-				lines.push(...rendered.lines);
-			}
-		} else if (layout.mode === "columns") {
-			const cols = view.entries.map((entry, idx) => {
-				const rendered = renderContenderPane({
-					view,
-					entry,
-					live: liveStreams[idx] ?? null,
-					focused: idx === this.focusedPane,
-					contentMode: this.contentMode,
-					scrollOffset: this.paneScrolls[idx] ?? 0,
-					followTail: this.paneFollow[idx] ?? true,
-					width: layout.colWidths[idx] ?? 28,
-					height: paneAreaHeight,
-					tick: this.tick,
-				});
-				this.paneMaxScrolls[idx] = rendered.maxScroll;
-				this.paneScrolls[idx] = rendered.appliedScroll;
-				return rendered.lines;
+			const liveStreams: Array<ArenaLiveContenderStream | null> = view.entries.map((_, slot) => {
+				const contenderIdx = match.order[slot];
+				return contenderIdx === undefined
+					? null
+					: readArenaLiveStream(this.deps.runner.dataDir, match, contenderIdx, view.revealed);
 			});
-			lines.push(...zipArenaColumns(cols, layout.colWidths));
-		} else {
-			// 2x2 grid for 4 contenders on medium terminals
-			const topHeight = Math.max(3, Math.floor((paneAreaHeight - 1) / 2));
-			const bottomHeight = Math.max(3, paneAreaHeight - 1 - topHeight);
-			const renderRow = (indices: [number, number], rowHeight: number): string[] => {
-				const cols = indices.map((idx, colPos) => {
-					const entry = view.entries[idx];
-					if (entry === undefined) return Array.from({ length: rowHeight }, () => "");
+			const rawLayout = arenaPaneLayout(count, width, this.zoomed);
+			const layout = rawLayout.mode === "grid2x2" && paneAreaHeight < 9 ? { mode: "single" as const, width } : rawLayout;
+
+			if (layout.mode === "single") {
+				// Single-pane switcher bar so operator always sees all contenders A..D even on narrow/short terminals or when zoomed.
+				const showSwitcher = paneAreaHeight >= 2;
+				if (showSwitcher) {
+					const switcher = view.entries
+						.map((entry, idx) => {
+							const active = idx === this.focusedPane;
+							const tag = entry.reveal ? `${entry.label}:${entry.reveal.model}` : entry.label;
+							const text = `[${idx + 1}] ${tag} (${entry.status})`;
+							return active
+								? theme.style("selectedOption", text, { bold: true, bg: "selectionBackground" })
+								: theme.fg("annotation", text);
+						})
+						.join("  ");
+					lines.push(padAnsi(switcher, width, GLYPH.ellipsis));
+				}
+				const entry = view.entries[this.focusedPane];
+				if (entry !== undefined) {
+					const rendered = renderContenderPane({
+						view,
+						entry,
+						live: liveStreams[this.focusedPane] ?? null,
+						focused: true,
+						contentMode: this.contentMode,
+						scrollOffset: this.paneScrolls[this.focusedPane] ?? 0,
+						followTail: this.paneFollow[this.focusedPane] ?? true,
+						width,
+						height: Math.max(1, paneAreaHeight - (showSwitcher ? 1 : 0)),
+						tick: this.tick,
+					});
+					this.paneMaxScrolls[this.focusedPane] = rendered.maxScroll;
+					this.paneScrolls[this.focusedPane] = rendered.appliedScroll;
+					lines.push(...rendered.lines);
+				}
+			} else if (layout.mode === "columns") {
+				const cols = view.entries.map((entry, idx) => {
 					const rendered = renderContenderPane({
 						view,
 						entry,
@@ -561,21 +549,50 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 						contentMode: this.contentMode,
 						scrollOffset: this.paneScrolls[idx] ?? 0,
 						followTail: this.paneFollow[idx] ?? true,
-						width: layout.colWidths[colPos] ?? 28,
-						height: rowHeight,
+						width: layout.colWidths[idx] ?? 28,
+						height: paneAreaHeight,
 						tick: this.tick,
 					});
 					this.paneMaxScrolls[idx] = rendered.maxScroll;
 					this.paneScrolls[idx] = rendered.appliedScroll;
 					return rendered.lines;
 				});
-				return zipArenaColumns(cols, layout.colWidths);
-			};
-			lines.push(...renderRow([0, 1], topHeight));
-			lines.push(rule(theme, width, { fillToken: "border" }));
-			lines.push(...renderRow([2, 3], bottomHeight));
+				lines.push(...zipArenaColumns(cols, layout.colWidths));
+			} else {
+				// 2x2 grid for 4 contenders on medium terminals (requires >= 9 rows)
+				const topHeight = Math.floor((paneAreaHeight - 1) / 2);
+				const bottomHeight = paneAreaHeight - 1 - topHeight;
+				const renderRow = (indices: [number, number], rowHeight: number): string[] => {
+					const cols = indices.map((idx, colPos) => {
+						const entry = view.entries[idx];
+						if (entry === undefined) return Array.from({ length: rowHeight }, () => "");
+						const rendered = renderContenderPane({
+							view,
+							entry,
+							live: liveStreams[idx] ?? null,
+							focused: idx === this.focusedPane,
+							contentMode: this.contentMode,
+							scrollOffset: this.paneScrolls[idx] ?? 0,
+							followTail: this.paneFollow[idx] ?? true,
+							width: layout.colWidths[colPos] ?? 28,
+							height: rowHeight,
+							tick: this.tick,
+						});
+						this.paneMaxScrolls[idx] = rendered.maxScroll;
+						this.paneScrolls[idx] = rendered.appliedScroll;
+						return rendered.lines;
+					});
+					return zipArenaColumns(cols, layout.colWidths);
+				};
+				lines.push(...renderRow([0, 1], topHeight));
+				lines.push(rule(theme, width, { fillToken: "border" }));
+				lines.push(...renderRow([2, 3], bottomHeight));
+			}
 		}
 
+		if (voteBarLines.length > 0 && lines.length + voteBarLines.length > height) {
+			lines.splice(Math.max(0, height - voteBarLines.length));
+		}
 		lines.push(...voteBarLines);
 		return fitRows(lines, width, height);
 	}
@@ -601,7 +618,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 				),
 			);
 			this.voteNoteInput.focused = true;
-			const inputRows = this.voteNoteInput.render(Math.max(12, width - 8));
+			const inputRows = this.voteNoteInput.render(Math.max(1, width - 8));
 			out.push(padAnsi(`  Note: ${inputRows[0] ?? ""}`, width, GLYPH.ellipsis));
 		}
 		return out;
@@ -617,24 +634,26 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 
 	private renderNewMatch(width: number, height: number): string[] {
 		const theme = pancodeTheme();
-		const lines: string[] = [this.renderTabStrip(width), rule(theme, width, { fillToken: "border" })];
+		const header: string[] = [this.renderTabStrip(width), rule(theme, width, { fillToken: "border" })];
+		const body: string[] = [];
+		let focusLine = 0;
 		const chosenSummary =
 			this.selectedContenders.length === 0
 				? theme.fg("annotation", "none selected — pick 2 to 4 below with [Space]")
 				: this.selectedContenders
 						.map((c, i) => theme.style("guidance", `${i + 1}:${formatContenderSpec(c)}`, { bold: true }))
 						.join("  ");
-		lines.push(
+		body.push(
 			padAnsi(`${theme.style("groupHeading", "Contenders:", { bold: true })} ${chosenSummary}`, width, GLYPH.ellipsis),
 		);
 		if (this.statusMessage !== null) {
 			const token = this.statusMessage.level === "error" ? "error" : "warning";
-			lines.push(padAnsi(theme.fg(token, this.statusMessage.text), width, GLYPH.ellipsis));
+			body.push(padAnsi(theme.fg(token, this.statusMessage.text), width, GLYPH.ellipsis));
 		}
 
 		// Prompt section
 		const promptFocused = this.newFocus === "prompt";
-		lines.push(
+		body.push(
 			padAnsi(
 				theme.style(promptFocused ? "selectedOption" : "groupHeading", `${promptFocused ? GLYPH.cursor : " "} Prompt:`, {
 					bold: promptFocused,
@@ -644,8 +663,9 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 			),
 		);
 		this.promptInput.focused = promptFocused;
-		const promptLines = this.promptInput.render(Math.max(12, width - 4));
-		lines.push(padAnsi(`  ${promptLines[0] ?? ""}`, width, GLYPH.ellipsis));
+		if (promptFocused) focusLine = body.length;
+		const promptLines = this.promptInput.render(Math.max(1, width - 4));
+		body.push(padAnsi(`  ${promptLines[0] ?? ""}`, width, GLYPH.ellipsis));
 
 		// Options section (compact 1-line summary or interactive rows)
 		const optsFocused = this.newFocus === "options";
@@ -663,19 +683,20 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 					: theme.fg("annotation", label),
 			)
 			.join(`  ${GLYPH.sep}  `);
-		lines.push(
+		if (optsFocused) focusLine = body.length;
+		body.push(
 			padAnsi(
 				`${theme.style(optsFocused ? "selectedOption" : "groupHeading", `${optsFocused ? GLYPH.cursor : " "} Options:`, { bold: optsFocused })} ${optRow}`,
 				width,
 				GLYPH.ellipsis,
 			),
 		);
-		lines.push(rule(theme, width, { fillToken: "divider" }));
+		body.push(rule(theme, width, { fillToken: "divider" }));
 
 		// Contender list section
 		const listFocused = this.newFocus === "contenders";
 		const filterValue = this.contenderFilterInput.getValue();
-		lines.push(
+		body.push(
 			padAnsi(
 				`${theme.style(listFocused ? "selectedOption" : "groupHeading", `${listFocused ? GLYPH.cursor : " "} Pick 2-4 models`, { bold: listFocused })}  ${theme.fg("annotation", filterValue.length > 0 ? `filter: ${filterValue}` : "(type to filter, Space toggles, Tab moves to prompt)")}`,
 				width,
@@ -683,9 +704,11 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 			),
 		);
 		const filtered = this.filteredContenderOptions();
-		const listHeight = Math.max(2, height - lines.length);
+		const bodyBudget = Math.max(1, height - header.length);
+		const listHeight = Math.max(1, bodyBudget - body.length);
 		if (filtered.length === 0) {
-			lines.push(
+			if (listFocused) focusLine = body.length;
+			body.push(
 				...wrapTextWithAnsi(
 					theme.fg(
 						"annotation",
@@ -696,29 +719,37 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 					width,
 				),
 			);
-			return fitRows(lines, width, height);
+		} else {
+			if (this.contenderCursor >= filtered.length) this.contenderCursor = Math.max(0, filtered.length - 1);
+			const [start, end] = centeredWindow(filtered.length, this.contenderCursor, listHeight);
+			for (let idx = start; idx < end; idx += 1) {
+				const opt = filtered[idx];
+				if (opt === undefined) continue;
+				const focusedRow = listFocused && idx === this.contenderCursor;
+				if (focusedRow) focusLine = body.length;
+				const pickSlot = this.selectedContenders.findIndex((c) => c.connection === opt.connection && c.model === opt.model);
+				const mark =
+					pickSlot >= 0 ? theme.style("success", `[${pickSlot + 1}]`, { bold: true }) : theme.fg("annotation", "[ ]");
+				const statusMeta = opt.available
+					? theme.fg("annotation", opt.reason)
+					: theme.fg("warning", `unavailable: ${opt.reason}`);
+				body.push(
+					padAnsi(
+						`${selectionMark(focusedRow)} ${mark} ${selectionLabel(focusedRow, opt.key)}  ${statusMeta}`,
+						width,
+						GLYPH.ellipsis,
+					),
+				);
+			}
 		}
-		if (this.contenderCursor >= filtered.length) this.contenderCursor = Math.max(0, filtered.length - 1);
-		const [start, end] = centeredWindow(filtered.length, this.contenderCursor, listHeight);
-		for (let idx = start; idx < end; idx += 1) {
-			const opt = filtered[idx];
-			if (opt === undefined) continue;
-			const focusedRow = listFocused && idx === this.contenderCursor;
-			const pickSlot = this.selectedContenders.findIndex((c) => c.connection === opt.connection && c.model === opt.model);
-			const mark =
-				pickSlot >= 0 ? theme.style("success", `[${pickSlot + 1}]`, { bold: true }) : theme.fg("annotation", "[ ]");
-			const statusMeta = opt.available
-				? theme.fg("annotation", opt.reason)
-				: theme.fg("warning", `unavailable: ${opt.reason}`);
-			lines.push(
-				padAnsi(
-					`${selectionMark(focusedRow)} ${mark} ${selectionLabel(focusedRow, opt.key)}  ${statusMeta}`,
-					width,
-					GLYPH.ellipsis,
-				),
-			);
+		if (height <= header.length) {
+			return fitRows(header, width, height);
 		}
-		return fitRows(lines, width, height);
+		if (body.length > bodyBudget) {
+			const [start, end] = centeredWindow(body.length, focusLine, bodyBudget);
+			return fitRows([...header, ...body.slice(start, end)], width, height);
+		}
+		return fitRows([...header, ...body], width, height);
 	}
 
 	private renderMatches(width: number, height: number): string[] {

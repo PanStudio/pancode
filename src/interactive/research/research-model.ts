@@ -36,7 +36,7 @@ export type ResearchSplitGrid =
 export type ResearchDetailTab = "summary" | "samples" | "agent";
 
 export function researchSplitLayout(totalWidth: number, zoomed: boolean): ResearchSplitGrid {
-	const safe = Math.max(24, Math.floor(totalWidth));
+	const safe = Math.max(1, Math.floor(totalWidth));
 	if (zoomed || safe < SPLIT_MIN_WIDTH) return { mode: "single", width: safe };
 	const avail = safe - PANE_SEP_WIDTH;
 	const leftWidth = Math.max(42, Math.min(64, Math.floor(avail * 0.48)));
@@ -223,7 +223,7 @@ export function renderHillClimbChart(input: {
 }): string[] {
 	const theme = pancodeTheme();
 	const { view, selectedStep, width, plotRows } = input;
-	const safeW = Math.max(30, width);
+	const safeW = Math.max(1, Math.floor(width));
 	const safeRows = Math.max(4, Math.min(10, plotRows));
 	const obj = view.campaign.objective;
 	const sep = dotSep(theme);
@@ -256,7 +256,10 @@ export function renderHillClimbChart(input: {
 	}
 
 	const yAxisW = 10;
-	const plotW = Math.max(12, safeW - yAxisW - 2);
+	if (safeW < yAxisW + 6) {
+		return [headerLine];
+	}
+	const plotW = Math.max(4, safeW - yAxisW - 2);
 	const visiblePoints: ReadonlyArray<ResearchTrajectoryPoint> =
 		points.length > plotW ? points.slice(points.length - plotW) : points;
 
@@ -402,7 +405,7 @@ export function renderResearchTimelinePane(input: {
 }): string[] {
 	const theme = pancodeTheme();
 	const { view, rows, selectedIndex, focused, width, height, tick } = input;
-	const safeH = Math.max(4, height);
+	const safeH = Math.max(1, Math.floor(height));
 	const lines: string[] = [];
 	const dir = view.campaign.objective.direction;
 
@@ -428,7 +431,10 @@ export function renderResearchTimelinePane(input: {
 	];
 	lines.push(fitLine(theme.fg("annotation", hdr.join("")), width));
 
-	const listRows = Math.max(1, safeH - lines.length);
+	const listRows = Math.max(0, safeH - lines.length);
+	if (listRows === 0) {
+		return lines.slice(0, safeH);
+	}
 	if (rows.length === 0) {
 		lines.push(fitLine(theme.fg("annotation", "  Waiting for A/A and iterations..."), width));
 	} else {
@@ -755,7 +761,7 @@ export function renderResearchDetailPane(input: {
 }): { lines: string[]; maxScroll: number } {
 	const theme = pancodeTheme();
 	const { view, row, samples, regrade, tab, scrollOffset, focused, width, height, runnerStep, runnerTail } = input;
-	const safeH = Math.max(4, height);
+	const safeH = Math.max(1, Math.floor(height));
 	const lines: string[] = [];
 
 	const ownerMark = focused ? theme.fg("accent", GLYPH.laneOwner) : theme.fg("annotation", GLYPH.laneCurrent);
@@ -776,7 +782,10 @@ export function renderResearchDetailPane(input: {
 	lines.push(fitLine(tabBar, width));
 	lines.push(focused ? theme.fg("accent", GLYPH.laneRule.repeat(width)) : rule(theme, width));
 
-	const bodyH = Math.max(1, safeH - lines.length);
+	const bodyH = Math.max(0, safeH - lines.length);
+	if (bodyH === 0) {
+		return { lines: lines.slice(0, safeH), maxScroll: 0 };
+	}
 	const body =
 		tab === "summary"
 			? buildSummaryTab(view, row, regrade, width)
