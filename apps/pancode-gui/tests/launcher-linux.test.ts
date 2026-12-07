@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { desktopArgument, desktopEntry, launcherId } from "../server/launcher/desktop-entry.js";
 import { installLauncher, launcherStatus, uninstallLauncher } from "../server/launcher/install.js";
+import { linuxPantermLauncherScript } from "../server/launcher/panterm.js";
 
 test("Linux launcher installs absolute checkout paths, verifies ownership, and leaves changed or unrelated files alone", async (t) => {
 	const prefix = await mkdtemp(join(tmpdir(), "pancode web launcher-"));
@@ -205,4 +206,56 @@ test("concurrent desktop installs leave one owned entry and give a useful retry 
 			assert.doesNotMatch(String(result.reason), /EEXIST/);
 		}
 	assert.equal((await launcherStatus(prefix)).status, "installed");
+});
+
+test("Linux stable launcher runs embedded terminal across version bumps and falls back to default terminal on removal (I-6 e)", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-linux-fallback-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const cfgDir = join(root, "state", "panterm");
+	const toolsDir = join(root, "data", "tools");
+	const binDir = join(root, "bin");
+	const logFile = join(root, "launch.log");
+	await mkdir(cfgDir, { recursive: true });
+	await mkdir(binDir, { recursive: true });
+	await writeFile(join(cfgDir, "config.toml"), 'theme = "pancode-dark"\n');
+	const scriptPath = join(cfgDir, "launch.sh");
+	const pancodeCmd = [join(binDir, "pancode")];
+	await writeFile(scriptPath, linuxPantermLauncherScript(cfgDir, pancodeCmd, toolsDir), { mode: 0o755 });
+	await chmod(scriptPath, 0o755);
+
+	const writeStub = async (file: string, label: string) => {
+		await mkdir(join(file, ".."), { recursive: true });
+		await writeFile(file, `#!/bin/sh\nprintf '%s|%s\\n' '${label}' "$*" > "$LAUNCH_LOG"\n`, { mode: 0o755 });
+		await chmod(file, 0o755);
+	};
+	const v1 = join(toolsDir, "panterm", "0.5.32-1", "panterm");
+	await writeStub(v1, "panterm-v1");
+	const fakeTerm = join(binDir, "xdg-terminal-exec");
+	await writeStub(fakeTerm, "xdg-term");
+	const env = { PATH: `${binDir}:/usr/bin:/bin`, LAUNCH_LOG: logFile };
+
+	// 1. Vendored embedded terminal runs when installed.
+	let run = spawnSync("/bin/sh", [scriptPath], { env, encoding: "utf8" });
+	assert.equal(run.status, 0, run.stderr);
+	assert.equal((await readFile(logFile, "utf8")).trim(), `panterm-v1|--config-dir ${cfgDir}`);
+
+	// 2. Version bump + prune of old version works without reinstalling the launcher.
+	const v2 = join(toolsDir, "panterm", "0.5.32-10", "panterm");
+	await writeStub(v2, "panterm-v10");
+	await rm(join(toolsDir, "panterm", "0.5.32-1"), { recursive: true, force: true });
+	run = spawnSync("/bin/sh", [scriptPath], { env, encoding: "utf8" });
+	assert.equal(run.status, 0, run.stderr);
+	assert.equal((await readFile(logFile, "utf8")).trim(), `panterm-v10|--config-dir ${cfgDir}`);
+
+	// 3. Removing embedded terminal completely falls back to the default terminal running PanCode, no reinstall (I-6 e).
+	await rm(join(toolsDir, "panterm"), { recursive: true, force: true });
+	run = spawnSync("/bin/sh", [scriptPath], { env, encoding: "utf8" });
+	assert.equal(run.status, 0, run.stderr);
+	assert.equal((await readFile(logFile, "utf8")).trim(), `xdg-term|-- ${pancodeCmd[0]}`);
+
+	// 4. User-clean error wording when only one embedded terminal field is supplied (04:1x invisible-PanTerm rule).
+	assert.throws(
+		() => desktopEntry({ node: "/usr/bin/node", entry: "/srv/main.js", panterm: "/usr/bin/panterm" }),
+		(error: Error) => !/panterm|herdr|\brio\b/iu.test(error.message),
+	);
 });

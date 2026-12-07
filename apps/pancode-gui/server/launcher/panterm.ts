@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { realpath, stat } from "node:fs/promises";
-import { join } from "node:path";
-import { resolvePackageRoot } from "../pancode/http-shims.js";
+import { randomUUID } from "node:crypto";
+import { chmod, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import {
+	makeDirectory,
+	pantermConfigDir,
+	pantermShell,
+	resolvePackageRoot,
+	resolvePancodeDirs,
+	writePantermConfig,
+} from "../pancode/http-shims.js";
 import type { LaunchPaths } from "./desktop-entry.js";
+import { missing } from "./fs-util.js";
 import { resolveStableLauncher } from "./macos-app.js";
 
 /**
@@ -19,4 +28,163 @@ export async function terminalCommand(launch: LaunchPaths): Promise<string[] | n
 		() => false,
 	);
 	return built ? [await realpath(launch.node), cli] : null;
+}
+
+function posixShellQuote(value: string): string {
+	if ([...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+		throw new Error("Launcher paths cannot contain control characters.");
+	return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** Canonicalize a path's existing prefix so symlinked temp/home roots match `realpath` without requiring the leaf yet. */
+async function canonicalizePrefix(path: string): Promise<string> {
+	let current = resolve(path);
+	const tail: string[] = [];
+	for (;;) {
+		try {
+			const real = await realpath(current);
+			return join(real, ...tail.reverse());
+		} catch (error) {
+			if (!missing(error)) return resolve(path);
+			const parent = dirname(current);
+			if (parent === current) return resolve(path);
+			tail.push(basename(current));
+			current = parent;
+		}
+	}
+}
+
+/**
+ * Stable POSIX `/bin/sh` launcher for the Linux desktop entry: resolves the embedded terminal dynamically at launch
+ * time (`PANCODE_PROGRAMS_DIR`, `PATH`, `<data>/tools/panterm/<version>/panterm`), so version bumps and prunes never
+ * break the entry, and falls back to the user's default terminal emulator running PanCode when the embedded terminal
+ * is absent, unsupported, or removed (I-6 d/e) without reinstalling.
+ */
+export function linuxPantermLauncherScript(
+	configDir: string,
+	command: readonly string[],
+	dataToolsDir: string,
+): string {
+	if (!isAbsolute(configDir) || !isAbsolute(dataToolsDir)) throw new Error("Launcher paths must be absolute.");
+	if (command.length === 0) throw new Error("The embedded terminal needs a PanCode command to run.");
+	const quotedConfig = posixShellQuote(configDir);
+	const quotedTools = posixShellQuote(dataToolsDir);
+	const quotedCommand = command.map(posixShellQuote).join(" ");
+	return `${[
+		"#!/bin/sh",
+		"set -eu",
+		"find_in_root() {",
+		'  root="$1"',
+		'  [ -n "$root" ] || return 1',
+		'  case "$root" in /*) ;; *) return 1 ;; esac',
+		'  if [ -d "$root/panterm" ]; then',
+		"    found=$(",
+		'      ls -1 "$root/panterm" 2>/dev/null | (sort -Vr 2>/dev/null || sort -r) | while IFS= read -r v; do',
+		'        case "$v" in ""|.*) continue ;; esac',
+		'        cand="$root/panterm/$v/panterm"',
+		'        if [ -f "$cand" ] && [ -x "$cand" ]; then',
+		"          printf '%s\\n' \"$cand\"",
+		"          break",
+		"        fi",
+		"      done",
+		"    )",
+		'    if [ -n "$found" ]; then',
+		"      printf '%s\\n' \"$found\"",
+		"      return 0",
+		"    fi",
+		"  fi",
+		'  for c in "$root/panterm/panterm" "$root/panterm"; do',
+		'    if [ -f "$c" ] && [ -x "$c" ]; then',
+		"      printf '%s\\n' \"$c\"",
+		"      return 0",
+		"    fi",
+		"  done",
+		"  return 1",
+		"}",
+		"run_terminal() {",
+		'  t="$1"; shift',
+		`  case "\${t##*/}" in`,
+		'    xdg-terminal-exec|gnome-terminal|kgx|kitty|foot) exec "$t" -- "$@" ;;',
+		'    wezterm) exec "$t" start -- "$@" ;;',
+		'    xfce4-terminal|mate-terminal|terminator) exec "$t" -x "$@" ;;',
+		'    *) exec "$t" -e "$@" ;;',
+		"  esac",
+		"}",
+		`cfg_dir=${quotedConfig}`,
+		'pt=""',
+		`if [ -n "\${PANCODE_PROGRAMS_DIR:-}" ]; then`,
+		'  pt=$(find_in_root "$PANCODE_PROGRAMS_DIR" || true)',
+		"fi",
+		'if [ -z "$pt" ]; then',
+		"  cand=$(command -v panterm 2>/dev/null || true)",
+		'  if [ -n "$cand" ] && [ -f "$cand" ] && [ -x "$cand" ]; then',
+		'    pt="$cand"',
+		"  fi",
+		"fi",
+		`if [ -z "$pt" ] && [ -n "\${PANCODE_DATA_DIR:-}" ]; then`,
+		'  pt=$(find_in_root "$PANCODE_DATA_DIR/tools" || true)',
+		"fi",
+		'if [ -z "$pt" ]; then',
+		`  pt=$(find_in_root ${quotedTools} || true)`,
+		"fi",
+		'if [ -n "$pt" ] && [ -f "$cfg_dir/config.toml" ]; then',
+		'  exec "$pt" --config-dir "$cfg_dir"',
+		"fi",
+		`set -- ${quotedCommand}`,
+		`if [ -n "\${TERMINAL:-}" ]; then`,
+		'  t=$(command -v "$TERMINAL" 2>/dev/null || true)',
+		'  if [ -n "$t" ] && [ -x "$t" ]; then',
+		'    run_terminal "$t" "$@"',
+		"  fi",
+		"fi",
+		"for name in xdg-terminal-exec x-terminal-emulator gnome-terminal kgx konsole xfce4-terminal mate-terminal kitty alacritty wezterm ghostty foot tilix terminator lxterminal urxvt xterm; do",
+		'  t=$(command -v "$name" 2>/dev/null || true)',
+		'  if [ -n "$t" ] && [ -x "$t" ]; then',
+		'    run_terminal "$t" "$@"',
+		"  fi",
+		"done",
+		"printf '%s\\n' 'PanCode could not find a terminal emulator to open.' >&2",
+		"exit 127",
+	].join("\n")}\n`;
+}
+
+async function writeLinuxPantermLauncher(
+	scriptPath: string,
+	configDir: string,
+	command: readonly string[],
+	dataToolsDir: string,
+): Promise<void> {
+	const dir = dirname(scriptPath);
+	await makeDirectory(dir);
+	const content = linuxPantermLauncherScript(configDir, command, dataToolsDir);
+	const temp = join(dir, `.${basename(scriptPath)}.${randomUUID()}.tmp`);
+	try {
+		await writeFile(temp, content, { flag: "wx", mode: 0o755 });
+		await chmod(temp, 0o755);
+		await rename(temp, scriptPath);
+	} finally {
+		await rm(temp, { force: true });
+	}
+}
+
+/**
+ * Prepares the Linux desktop entry targets: points `dev.pancode.PanCode.desktop` at the stable `<state>/panterm/launch.sh`
+ * wrapper (which opens the embedded terminal when installed and falls back to the default terminal running PanCode when
+ * absent, unsupported, or later removed). Returns plain `paths` only when no terminal command exists (unbuilt checkout).
+ */
+export async function linuxDesktopEntryConfig(
+	paths: LaunchPaths,
+): Promise<{ paths: LaunchPaths; publish?: () => Promise<void> }> {
+	const command = await terminalCommand(paths);
+	if (command === null) return { paths };
+	const configDir = await canonicalizePrefix(pantermConfigDir());
+	const dataToolsDir = await canonicalizePrefix(join(resolvePancodeDirs().data, "tools"));
+	const launcherScript = join(configDir, "launch.sh");
+	return {
+		paths: { ...paths, pantermLauncher: launcherScript },
+		publish: async () => {
+			writePantermConfig(configDir, pantermShell({ kind: "host", command }));
+			await writeLinuxPantermLauncher(launcherScript, configDir, command, dataToolsDir);
+		},
+	};
 }

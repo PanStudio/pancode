@@ -18,28 +18,33 @@ export type LaunchPaths = {
 	entry: string;
 	icon?: string;
 	background?: string;
-	/** PanTerm and its `--config-dir`: the entry opens PanTerm running the terminal app instead of the GUI. */
+	/** Stable launcher script for the embedded terminal (with default-terminal fallback when removed). */
+	pantermLauncher?: string;
+	/** Direct embedded terminal executable and `--config-dir` (retained for existing manifests). */
 	panterm?: string;
 	pantermConfig?: string;
 };
 export function desktopEntry(paths: LaunchPaths) {
-	if (!Object.values(paths).every(isAbsolute)) throw new Error("Launcher paths must be absolute.");
+	if (!Object.values(paths).every((value) => value === undefined || isAbsolute(value)))
+		throw new Error("Launcher paths must be absolute.");
 	if (paths.background !== undefined && !isAbsolute(paths.background))
 		throw new Error("Background directory must be absolute.");
 	if ((paths.panterm === undefined) !== (paths.pantermConfig === undefined))
-		throw new Error("PanTerm needs both its executable and its configuration directory.");
+		throw new Error("The embedded terminal entry needs both its executable and its configuration directory.");
 	if (paths.icon) desktopArgument(paths.icon);
 	const argv =
-		paths.panterm !== undefined && paths.pantermConfig !== undefined
-			? [paths.panterm, "--config-dir", paths.pantermConfig]
-			: [
-					paths.node,
-					...(paths.loader ? ["--import", paths.loader] : []),
-					paths.entry,
-					...(paths.background
-						? ["background", "open", "--directory", paths.background]
-						: ["--open", "--idle-exit", "60000"]),
-				];
+		paths.pantermLauncher !== undefined
+			? [paths.pantermLauncher]
+			: paths.panterm !== undefined && paths.pantermConfig !== undefined
+				? [paths.panterm, "--config-dir", paths.pantermConfig]
+				: [
+						paths.node,
+						...(paths.loader ? ["--import", paths.loader] : []),
+						paths.entry,
+						...(paths.background
+							? ["background", "open", "--directory", paths.background]
+							: ["--open", "--idle-exit", "60000"]),
+					];
 	return [
 		"[Desktop Entry]",
 		"Type=Application",
@@ -51,8 +56,8 @@ export function desktopEntry(paths: LaunchPaths) {
 		"Categories=Development;",
 		"Keywords=PanCode;AI;Coding;",
 		"StartupNotify=false",
-		// PanTerm's windows carry the launcher id as their app id and class, so the dock groups them under this entry.
-		...(paths.panterm !== undefined ? [`StartupWMClass=${launcherId}`] : []),
+		// The embedded terminal's windows carry the launcher id as their app id and class, so the dock groups them under this entry.
+		...(paths.pantermLauncher !== undefined || paths.panterm !== undefined ? [`StartupWMClass=${launcherId}`] : []),
 		"",
 	].join("\n");
 }

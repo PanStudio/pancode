@@ -41,6 +41,7 @@ import {
 	macosAppStatus,
 	uninstallMacosApp,
 } from "./macos-app.js";
+import { linuxDesktopEntryConfig } from "./panterm.js";
 import { DEFAULT_GUI_PORT } from "./ports.js";
 import {
 	assertWindowsLauncherInstallable,
@@ -258,12 +259,35 @@ async function desktopOwned(config: BackgroundConfig, directory: string, platfor
 	if (platform !== "linux") return false;
 	const state = await launcherStatus(config.desktopPrefix, "linux");
 	if (state.status === "absent") return false;
-	if (
-		state.status === "conflict" ||
-		(await contents(state.entry)) !== desktopEntry({ ...config.launch, background: directory })
-	)
-		throw new Error(await launcherClash(state, config.desktopPrefix));
-	return true;
+	if (state.status === "conflict") throw new Error(await launcherClash(state, config.desktopPrefix));
+	const entry = await contents(state.entry);
+	if (entry === desktopEntry({ ...config.launch, background: directory })) return true;
+	try {
+		const manifest = JSON.parse((await contents(state.manifest)) ?? "null") as { launch?: LaunchPaths };
+		const recorded = manifest?.launch;
+		const expectedBg = await realpath(directory).catch(() => directory);
+		const expectedNode = await realpath(config.launch.node).catch(() => config.launch.node);
+		const expectedEntry = await realpath(config.launch.entry).catch(() => config.launch.entry);
+		const expectedLoader = config.launch.loader
+			? await realpath(config.launch.loader).catch(() => config.launch.loader)
+			: undefined;
+		const expectedIcon = config.launch.icon
+			? await realpath(config.launch.icon).catch(() => config.launch.icon)
+			: undefined;
+		if (
+			recorded &&
+			recorded.background === expectedBg &&
+			recorded.node === expectedNode &&
+			recorded.entry === expectedEntry &&
+			recorded.loader === expectedLoader &&
+			recorded.icon === expectedIcon
+		) {
+			return true;
+		}
+	} catch {
+		/* Fall through to launcherClash. */
+	}
+	throw new Error(await launcherClash(state, config.desktopPrefix));
 }
 export interface InstallBackgroundOptions {
 	handover?: boolean;
@@ -347,7 +371,23 @@ export async function installBackground(
 	} else if (platform === "win32" && options.windowsLauncher !== false) {
 		await assertWindowsLauncherInstallable(directory, winFolders, process.env, options.runWindowsPowerShell);
 	}
-	if (launchMoved && hasLinuxDesktop) await uninstallLauncher(config.desktopPrefix, "linux");
+	const linuxDesktop =
+		platform === "linux" ? await linuxDesktopEntryConfig({ ...config.launch, background: directory }) : null;
+	let replaceLinuxDesktop = launchMoved && hasLinuxDesktop;
+	if (!replaceLinuxDesktop && hasLinuxDesktop && linuxDesktop !== null) {
+		const currentDesktop = await launcherStatus(config.desktopPrefix, "linux");
+		const desiredLaunch: LaunchPaths = {
+			node: await realpath(linuxDesktop.paths.node),
+			...(linuxDesktop.paths.loader ? { loader: await realpath(linuxDesktop.paths.loader) } : {}),
+			...(linuxDesktop.paths.icon ? { icon: await realpath(linuxDesktop.paths.icon) } : {}),
+			entry: await realpath(linuxDesktop.paths.entry),
+			background: await realpath(directory),
+			...(linuxDesktop.paths.pantermLauncher ? { pantermLauncher: linuxDesktop.paths.pantermLauncher } : {}),
+		};
+		replaceLinuxDesktop =
+			currentDesktop.status !== "installed" || (await contents(currentDesktop.entry)) !== desktopEntry(desiredLaunch);
+	}
+	if (replaceLinuxDesktop) await uninstallLauncher(config.desktopPrefix, "linux");
 	if (state.status === "absent") await publishOwned(directory, config, files, false, true, platform);
 	else if (launchMoved) {
 		await publishOwned(directory, config, files, true, true, platform);
@@ -357,8 +397,8 @@ export async function installBackground(
 	if (launchMoved) await control("restart", files.unit, files.unitFile);
 	// The app falls back to its second port while another program holds the first; report where it listens.
 	const port = serverReport(await ready(config.port, config.token, currentToken(files))).port ?? config.port;
-	if (platform === "linux")
-		await installLauncher(config.desktopPrefix, { ...config.launch, background: directory }, "linux");
+	if (platform === "linux" && linuxDesktop !== null)
+		await installLauncher(config.desktopPrefix, linuxDesktop.paths, "linux", undefined, linuxDesktop.publish);
 	else if (platform === "darwin")
 		await installMacosApp(directory, config.desktopPrefix, { ...config.launch, background: directory }, "darwin");
 	else if (platform === "win32" && options.windowsLauncher !== false)
@@ -482,9 +522,10 @@ async function pinCurrentLaunch(
 	const config = { ...state.config, packageRoot: proposed.packageRoot, launch: proposed.launch };
 	await publishOwned(directory, config, state.files, true, true, platform);
 	await control("reload", state.files.unit, state.files.unitFile);
-	if (platform === "linux")
-		await installLauncher(config.desktopPrefix, { ...config.launch, background: directory }, "linux");
-	else if (platform === "darwin") {
+	if (platform === "linux") {
+		const linuxDesktop = await linuxDesktopEntryConfig({ ...config.launch, background: directory });
+		await installLauncher(config.desktopPrefix, linuxDesktop.paths, "linux", undefined, linuxDesktop.publish);
+	} else if (platform === "darwin") {
 		if ((await macosAppStatus(directory, config.desktopPrefix, "darwin")).status === "installed")
 			await installMacosApp(directory, config.desktopPrefix, { ...config.launch, background: directory }, "darwin");
 	}

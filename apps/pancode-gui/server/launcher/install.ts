@@ -17,7 +17,7 @@ import {
 import { desktopEntry, type LaunchPaths, launcherId, launcherUnsupported } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 import { defaultMacosApplicationsDir, installMacosApp, macosAppStatus, uninstallMacosApp } from "./macos-app.js";
-import { terminalCommand } from "./panterm.js";
+import { linuxDesktopEntryConfig, terminalCommand } from "./panterm.js";
 
 const names = { entry: `${launcherId}.desktop`, manifest: `${launcherId}.desktop.owner.json` };
 const defaultMacosManifestDir = () => join(resolvePancodeDirs().state, "gui/background");
@@ -91,12 +91,14 @@ export async function launcherStatus(
 			desktopEntry(value.launch) === entry;
 		if (owned) {
 			await access(value.launch.node, constants.X_OK);
+			if (value.launch.pantermLauncher) await access(value.launch.pantermLauncher, constants.X_OK);
 			if (value.launch.panterm) await access(value.launch.panterm, constants.X_OK);
 			for (const path of [
 				value.launch.node,
 				value.launch.entry,
 				...(value.launch.loader ? [value.launch.loader] : []),
 				...(value.launch.icon ? [value.launch.icon] : []),
+				...(value.launch.pantermLauncher ? [value.launch.pantermLauncher] : []),
 				...(value.launch.panterm ? [value.launch.panterm, join(value.launch.pantermConfig, "config.toml")] : []),
 			]) {
 				await access(path, constants.R_OK);
@@ -141,12 +143,12 @@ export async function installLauncher(
 	paths: LaunchPaths,
 	platform: NodeJS.Platform = process.platform,
 	manifestDir?: string,
-	/** Writes files the entry names (PanCode's PanTerm configuration) once no other entry is in the way. */
-	publishTargets?: () => void,
+	/** Writes files the entry names (PanCode's PanTerm configuration and launcher) once no other entry is in the way. */
+	publishTargets?: () => void | Promise<void>,
 ) {
 	if (platform === "darwin") {
 		const dir = manifestDir ?? paths.background ?? defaultMacosManifestDir();
-		await installMacosApp(dir, prefix, paths, platform, publishTargets);
+		await installMacosApp(dir, prefix, paths, platform, publishTargets ? () => void publishTargets() : undefined);
 		return launcherStatus(prefix, platform, dir);
 	}
 	const launch = {
@@ -155,6 +157,7 @@ export async function installLauncher(
 		...(paths.icon ? { icon: await realpath(paths.icon) } : {}),
 		entry: await realpath(paths.entry),
 		...(paths.background ? { background: await realpath(paths.background) } : {}),
+		...(paths.pantermLauncher ? { pantermLauncher: paths.pantermLauncher } : {}),
 		...(paths.panterm && paths.pantermConfig
 			? { panterm: await realpath(paths.panterm), pantermConfig: paths.pantermConfig }
 			: {}),
@@ -163,7 +166,7 @@ export async function installLauncher(
 	const state = await launcherStatus(prefix, platform);
 	const current = state.status === "installed" && (await contents(state.entry)) === entry;
 	if (!current && state.status !== "absent") throw new Error(await launcherClash(state, prefix));
-	publishTargets?.();
+	await publishTargets?.();
 	if (current) return state;
 	await makeDirectory(state.directory);
 	await launcherFiles(prefix, platform);
@@ -206,17 +209,38 @@ export async function uninstallLauncher(
 	const state = await launcherStatus(prefix, platform);
 	if (state.status === "conflict") throw new Error("Launcher ownership could not be verified; no files were removed.");
 	if (state.status === "installed" || state.status === "unavailable") {
+		let launcherScript: string | null = null;
+		try {
+			const manifest = JSON.parse((await contents(state.manifest)) ?? "null") as {
+				launch?: { pantermLauncher?: unknown };
+			};
+			if (typeof manifest?.launch?.pantermLauncher === "string") launcherScript = manifest.launch.pantermLauncher;
+		} catch {
+			/* Status already verified ownership; proceed with removing the entry and manifest. */
+		}
 		await unlink(state.entry);
 		await unlink(state.manifest);
+		if (launcherScript !== null) {
+			await unlink(launcherScript).catch((error: NodeJS.ErrnoException) => {
+				if (!missing(error)) throw error;
+			});
+		}
 	}
 	return launcherStatus(prefix, platform);
 }
 
 /**
  * An entry that opens PanTerm running the terminal app, and the step that writes PanCode's PanTerm configuration for it;
- * null, so the entry stays the GUI's, when PanTerm is not installed or this PanCode has no terminal command.
+ * on Linux uses the stable launcher wrapper with default-terminal fallback whenever a terminal command exists.
  */
-async function pantermEntry(paths: LaunchPaths): Promise<{ paths: LaunchPaths; publish: () => void } | null> {
+async function pantermEntry(
+	paths: LaunchPaths,
+	platform: NodeJS.Platform,
+): Promise<{ paths: LaunchPaths; publish?: () => void | Promise<void> } | null> {
+	if (platform === "linux") {
+		const resolved = await linuxDesktopEntryConfig(paths);
+		return resolved.paths.pantermLauncher ? resolved : null;
+	}
 	const panterm = findPanterm();
 	if (panterm === null) return null;
 	const command = await terminalCommand(paths);
@@ -224,7 +248,9 @@ async function pantermEntry(paths: LaunchPaths): Promise<{ paths: LaunchPaths; p
 	const config = pantermConfigDir();
 	return {
 		paths: { ...paths, panterm, pantermConfig: config },
-		publish: () => writePantermConfig(config, pantermShell({ kind: "host", command })),
+		publish: () => {
+			writePantermConfig(config, pantermShell({ kind: "host", command }));
+		},
 	};
 }
 
@@ -241,7 +267,7 @@ export async function launcher(args: string[], paths: LaunchPaths, platform: Nod
 			? defaultMacosApplicationsDir()
 			: xdgBaseDir(process.env.XDG_DATA_HOME, join(homedir(), ".local/share")));
 	const panterm =
-		command === "install" && (platform === "linux" || platform === "darwin") ? await pantermEntry(paths) : null;
+		command === "install" && (platform === "linux" || platform === "darwin") ? await pantermEntry(paths, platform) : null;
 	const result =
 		command === "install"
 			? await installLauncher(prefix, panterm?.paths ?? paths, platform, undefined, panterm?.publish)
