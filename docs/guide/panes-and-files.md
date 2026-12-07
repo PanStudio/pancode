@@ -76,7 +76,7 @@ through the explicit install commands:
 ```bash
 npm install -g @panstudio/pancode
 pancode configure
-pancode programs install herdr     # the installers and `pancode panes install` do this for you
+pancode panes install              # the installers do this for you
 pancode programs install yazi
 ```
 
@@ -104,7 +104,7 @@ has panes updates them when the pinned version moves: the launch prints
 `PanCode: setting up terminal panes (one time)...` and downloads the new pin,
 waiting at most 30 seconds. If that fails, it prints ``PanCode: terminal
 panes unavailable (<reason>). Continuing in this terminal; run `pancode
-programs install herdr` for details.`` and the session runs in the plain terminal. Later
+panes install` to retry.`` and the session runs in the plain terminal. Later
 launches skip that update for a day, or until the pinned version changes, and
 stay quiet. On a platform with no pinned herdr
 build the session simply runs in the plain terminal. The installers
@@ -178,7 +178,7 @@ rows. For example, run from a plain terminal with the files pane enabled and
 an outdated files engine, the diagnostics include:
 
 ```text
-OK   external tool herdr    pane host 0.9.5 (PanCode's pinned copy) at /home/you/.local/share/pancode/tools/herdr/0.9.5/herdr
+OK   terminal panes         pane host 0.9.5 (PanCode's pinned copy) at /home/you/.local/share/pancode/tools/herdr/0.9.5/herdr
 WARN external tool yazi     PATH copy /home/you/.local/bin/yazi is 26.1.22, below the 26.9.1 floor, and nothing is vendored (install with `pancode programs install yazi`)
 INFO files pane profile     /home/you/.cache/pancode/yazi/profile (missing); user config /home/you/.config/yazi is separate and untouched
 OK   panes mode             PanCode's private pane host opens with bare `pancode`; this command is not running inside one
@@ -190,9 +190,9 @@ A missing pinned herdr is a WARN that names `pancode panes install`; a bare laun
 on a platform with no pinned herdr the row is INFO. A missing yazi is a WARN only while the files pane is enabled;
 otherwise `files pane profile` reads `disabled by settings`. A missing asciinema is always INFO. Outside a pane host,
 doctor prints only `panes mode` and `panes layout` and does not probe a socket. Run inside PanCode's own pane host, it adds
-`panes socket`, `panes binary`, and `panes journal dir`. `panes binary` names the pinned herdr the private host runs, as the `external tool herdr` row does; a herdr on PATH is never that binary.
+`panes socket`, `panes binary`, and `panes journal dir`. `panes binary` names the pinned herdr the private host runs, as the `terminal panes` row does; a herdr on PATH is never that binary.
 The `panes mode` row reports what a bare `pancode` would do from where doctor runs, by the same rule the launcher uses.
-From a pane of your own herdr it reads ``plain; bare `pancode` stays in this terminal (already inside a terminal multiplexer (herdr))``.
+From a pane of your own herdr it reads ``plain; bare `pancode` stays in this terminal (already inside a terminal multiplexer)``.
 Inside PanCode's own host, or under tmux, zellij, screen, `TERM=dumb`, or an
 editor's integrated terminal (VS Code, JetBrains, Zed), it says the launch stays
 in the terminal and why; in an editor terminal it also names `/view` and the
@@ -381,7 +381,7 @@ deletes it; the next open rebuilds it.
 **`the files pane is inactive: this session started without panes`** on `/files` or `Alt+E`: the session booted without the panes extension. Restart with
 `pancode` in a plain terminal to open its own pane host.
 
-**``panes are inactive: terminal panes are not installed. Run `pancode panes install`, then restart `pancode` ``** (or the same ending after `the files pane is inactive`): PanCode's pinned herdr is missing, so the launch stayed in the plain terminal without a notice. Run `pancode panes install`, then start `pancode` again. `pancode doctor` shows the same gap as a WARN on the `external tool herdr` row.
+**``panes are inactive: terminal panes are not installed. Run `pancode panes install`, then restart `pancode` ``** (or the same ending after `the files pane is inactive`): PanCode's pinned herdr is missing, so the launch stayed in the plain terminal without a notice. Run `pancode panes install`, then start `pancode` again. `pancode doctor` shows the same gap as a WARN on the `terminal panes` row.
 
 **`terminal panes are not available in this session: ...`**
 on `/panes open logs` or `shell`: PanCode is not running inside its own pane host.
