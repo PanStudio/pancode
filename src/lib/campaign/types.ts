@@ -11,6 +11,8 @@
  */
 
 export const CAMPAIGN_SCHEMA_VERSION = 3;
+export const CAMPAIGN_MAX_REPEAT = 100;
+export const CAMPAIGN_MAX_ENTRIES = 500;
 
 export const CAMPAIGN_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type CampaignThinkingLevel = (typeof CAMPAIGN_THINKING_LEVELS)[number];

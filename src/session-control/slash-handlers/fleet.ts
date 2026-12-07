@@ -15,6 +15,7 @@ import {
 } from "../../lib/arena/types.js";
 import { isValidCampaignLabel } from "../../lib/campaign/store.js";
 import {
+	CAMPAIGN_MAX_REPEAT,
 	CAMPAIGN_THINKING_LEVELS,
 	type CampaignAutonomy,
 	type CampaignOpenRequest,
@@ -565,8 +566,8 @@ function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
 
 	const repeatRaw = parsed.flagValues.get("--repeat")?.[0];
 	const repeat = repeatRaw === undefined ? undefined : Number(repeatRaw);
-	if (repeat !== undefined && (!Number.isInteger(repeat) || repeat <= 0)) {
-		return usageError("campaign", "--repeat must be a positive integer", "run");
+	if (repeat !== undefined && (!Number.isInteger(repeat) || repeat <= 0 || repeat > CAMPAIGN_MAX_REPEAT)) {
+		return usageError("campaign", `--repeat must be a whole number from 1 to ${CAMPAIGN_MAX_REPEAT}`, "run");
 	}
 	const timeoutRaw = parsed.flagValues.get("--timeout")?.[0];
 	const timeoutSeconds = timeoutRaw === undefined ? undefined : Number(timeoutRaw);
