@@ -1549,4 +1549,31 @@ test("doctor --fix (inspectBackground) still repairs Linux config.toml when Wind
 	assert.match(oversizedRow?.detail ?? "", /unreadable/i);
 	assert.ok(await stat(linuxPantermCfg));
 	assert.equal(psCalls, callsBeforeOversized);
+
+	// 3c. Valid windows.json + unreadable menu-owner.json (symlink) reports unreadable instead of throwing, and still repairs Linux config.toml.
+	await writeFile(windowsJsonPath, savedValidManifest);
+	await writeFile(wslMenu, originalMenuBytes);
+	const ownerDecoy = join(root, "decoy-menu-owner.json");
+	await writeFile(ownerDecoy, originalOwnerBytes);
+	await rm(originalOwnerPath);
+	await symlink(ownerDecoy, originalOwnerPath);
+	assert.equal(await windowsLauncherStatus(wslDir, "linux", true), "unreadable");
+	await rm(linuxPantermCfg);
+	const callsBeforeUnreadableOwner = psCalls;
+	const unreadableOwnerRows = await inspectBackground(wslDir, wslLaunch, true, "linux", {
+		control: wslSvc.control,
+		ready,
+		waitReady: ready,
+		runWindowsPowerShell: wslRunPs,
+		windowsFolders: wslFolders,
+		env: wslEnv,
+		wslOptions: { mountRoot, wsl: true },
+	});
+	const unreadableOwnerRow = unreadableOwnerRows.find((row) => row.name === "GUI background");
+	assert.equal(unreadableOwnerRow?.repaired, true);
+	assert.equal(unreadableOwnerRow?.level, "warn");
+	assert.match(unreadableOwnerRow?.detail ?? "", /unreadable/i);
+	assert.doesNotMatch(unreadableOwnerRow?.detail ?? "", /panterm|herdr|\brio\b/iu);
+	assert.ok(await stat(linuxPantermCfg));
+	assert.equal(psCalls, callsBeforeUnreadableOwner);
 });

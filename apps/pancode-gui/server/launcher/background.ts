@@ -537,7 +537,7 @@ export async function inspectBackground(
 	const windowsNotice = windowsModified
 		? "Windows Start Menu launcher files were modified; restore or remove them, then run `pancode doctor --fix`"
 		: windowsUnreadable
-			? "Windows Start Menu launcher record is unreadable; check permissions or remove windows.json"
+			? "Windows Start Menu launcher record or files are unreadable; check permissions or remove the unreadable file"
 			: windowsOwnerUnknown && windowsCandidateForRepair
 				? fix
 					? "Windows Start Menu launcher ownership could not be checked; skipped Windows launcher repair"
