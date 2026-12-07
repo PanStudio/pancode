@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { backgroundCapability } from "../../contracts/launch-capability.js";
 import { findLocalServer, type LocalServerMeta, launchTicket, showPage, waitForLocalServer } from "../local-server.js";
-import { listenAddress } from "../options.js";
+import { listenAddress, networkOrigin } from "../options.js";
 import {
 	getVersionInfo,
 	makeDirectory,
@@ -632,13 +632,7 @@ async function pinCurrentLaunch(
 	runPs?: RunWindowsPowerShell,
 	windowsFolders?: WindowsFolders,
 ): Promise<Installed> {
-	const proposed = await newBackgroundConfig(
-		state.config.port,
-		launch,
-		state.config.desktopPrefix,
-		undefined,
-		state.config.listen,
-	);
+	const proposed = await newBackgroundConfig(state.config.port, launch, state.config.desktopPrefix);
 	if (!(await sameInstallation(state.config.packageRoot, proposed.packageRoot)))
 		throw new Error(
 			"Background setup belongs to another installation and its launch paths were left unchanged. Finish active work, then run: pancode gui background install --handover",
@@ -693,8 +687,6 @@ export async function ticketUrl(
 	if (ticket) next.hash = `ticket=${ticket}`;
 	return next.href;
 }
-const networkOrigin = (listen: string, port: number | string) =>
-	`http://${listen.includes(":") ? `[${listen}]` : listen}:${port}`;
 /**
  * The launch link for a browser on another machine, with a ticket of its own, when the app was installed with
  * `--listen`; null for a loopback-only app. `url` is the loopback link, whose port and page it keeps.

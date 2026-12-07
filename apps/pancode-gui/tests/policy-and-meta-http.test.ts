@@ -197,7 +197,19 @@ describe("HTTP meta", () => {
 		assert.equal(await answers(hosts, { Host: "dragon:4343", Origin: "http://127.0.0.1:4343" }), 401);
 		assert.equal(await answers(hosts, { Host: "127.0.0.1:4343", Origin: "http://dragon:4343" }), 401);
 		assert.equal(listenAddress("100.64.0.7"), "100.64.0.7");
-		for (const refused of ["dragon", "127.0.0.1", "0.0.0.0", "::", "::1", "fe80::1%eth0"])
+		assert.equal(listenAddress("FD7A:115C:A1E0:0::7"), "fd7a:115c:a1e0::7");
+		// Every spelling of a name, loopback, the wildcard, an IPv4-mapped address and a zoned one.
+		for (const refused of [
+			"dragon",
+			"127.0.0.1",
+			"0.0.0.0",
+			"::",
+			"::0",
+			"::1",
+			"0:0:0:0:0:0:0:1",
+			"::ffff:10.0.0.1",
+			"fe80::1%eth0",
+		])
 			assert.throws(() => listenAddress(refused), /--listen takes one IP address/);
 	});
 	test("meta authentication, Host, Origin, version, snapshots, and exhaustive route registration", async (t) => {

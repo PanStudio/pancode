@@ -15,7 +15,7 @@ import { networkHosts } from "./http/auth.js";
 import { backgroundEnvironment } from "./launcher/background-config.js";
 import { listenPorts } from "./launcher/ports.js";
 import { restrictNetwork } from "./network-policy.js";
-import { serverOptions } from "./options.js";
+import { listenAddress, serverOptions } from "./options.js";
 import {
 	getVersionInfo,
 	registerRunningBuild,
@@ -190,7 +190,7 @@ export async function main(args = process.argv.slice(2)) {
 		: undefined;
 	if (persistent) Object.assign(process.env, backgroundEnvironment(persistent));
 	const port = persistent?.port ?? values.port;
-	const address = persistent?.listen ?? values.listen;
+	const address = persistent?.listen === undefined ? values.listen : listenAddress(persistent.listen);
 	// Read before anything starts, so a parent that sends nothing costs no workers or children.
 	const stdinToken = values.tokenStdin ? await readStdinToken(process.stdin) : undefined;
 	const releaseFetch = restrictNetwork();
@@ -317,6 +317,8 @@ export async function main(args = process.argv.slice(2)) {
 	// Loopback stays the address launchers, the background app's own tools and fleet attach dial; the address
 	// `--listen` names is a second listener on the same port for browsers on other machines.
 	const remote = address ? createAdaptorServer({ fetch: app.fetch, hostname: address }) : undefined;
+	const listeners = remote ? [server, remote] : [server];
+	let retrying = false;
 	// One listener for the whole sequence: a failed attempt leaves its own callback registered.
 	server.once("listening", () => {
 		const info = server.address() as AddressInfo;
@@ -359,8 +361,13 @@ export async function main(args = process.argv.slice(2)) {
 			remote.on("error", (error: NodeJS.ErrnoException) => {
 				// The background app can start before its network does; it serves loopback meanwhile and keeps asking.
 				if (persistent && !remote.listening) {
-					void log.write(`Cannot listen on ${address} yet (${error.code ?? error.message}); retrying.`).catch(failLog);
-					setTimeout(() => remote.listen(info.port, address), 5_000).unref();
+					// Said once, where the service manager keeps it: an address that never comes up would otherwise fail silently.
+					if (!retrying)
+						console.error(`[pancode:gui] Cannot listen on ${address} (${error.message}); retrying every 5 seconds.`);
+					retrying = true;
+					setTimeout(() => {
+						if (!closing) remote.listen(info.port, address);
+					}, 5_000).unref();
 					return;
 				}
 				const own = Object.values(networkInterfaces())
@@ -403,7 +410,7 @@ export async function main(args = process.argv.slice(2)) {
 						void close(`idle exit after ${values.idleLabel}`).catch(failClose);
 					},
 				);
-	for (const listener of remote ? [server, remote] : [server])
+	for (const listener of listeners)
 		listener.prependListener("request", (_request, response) => {
 			const release = idle?.hold();
 			if (release) response.once("close", release);
@@ -428,7 +435,7 @@ export async function main(args = process.argv.slice(2)) {
 		await log.write(`Stopping (${reason}).`).catch(() => {
 			// A broken log must not block server, worker or child shutdown; the final log write still reports it.
 		});
-		for (const listener of remote ? [server, remote] : [server]) {
+		for (const listener of listeners) {
 			listener.close();
 			if ("closeAllConnections" in listener) listener.closeAllConnections();
 		}

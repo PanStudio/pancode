@@ -348,7 +348,7 @@ The edges that existed when the rule landed are listed per key, with their count
 
 ## The graphical application boundary
 
-The graphical application is a separate workspace package, `pancode-gui`, under `apps/pancode-gui`. It has its own `package.json`, TypeScript configs, test suite, and lint step, and its server is a Hono process bound to `127.0.0.1` that serves only clients holding a credential. A launcher gets a credential by proving it holds the launch token over a single-use challenge, a browser opens through a single-use launch ticket, and the launch token is new on every start, the background app's included. The guide to using it is [the GUI guide](../guide/gui.md).
+The graphical application is a separate workspace package, `pancode-gui`, under `apps/pancode-gui`. It has its own `package.json`, TypeScript configs, test suite, and lint step, and its server is a Hono process bound to `127.0.0.1`, and to one more address of the machine when `--listen` names it, that serves only clients holding a credential. A launcher gets a credential by proving it holds the launch token over a single-use challenge, a browser opens through a single-use launch ticket, and the launch token is new on every start, the background app's included. The guide to using it is [the GUI guide](../guide/gui.md).
 
 The root checker in `tests/boundaries/check-boundaries.ts` holds it only to the telemetry rules 10 and 11 and the package rule 20. Its own `apps/pancode-gui/tests/boundaries.test.ts` allows exactly six ways to reach root `src/`:
 

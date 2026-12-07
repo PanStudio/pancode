@@ -13,12 +13,17 @@ export type ReuseMode = "required" | "preferred" | "never";
  * to loopback on the server itself (`127.0.1.1` on Debian), and a guessed interface is exposure nobody chose.
  */
 export function listenAddress(value: string): string {
-	if (!isIP(value) || value.includes("%") || /^(127\.|0\.0\.0\.0$|::1?$)/.test(value))
+	// The spelling a URL gives it, so every way to write the wildcard, loopback or an IPv4-mapped address is one string.
+	const address = isIP(value) === 6 && !value.includes("%") ? new URL(`http://[${value}]`).hostname.slice(1, -1) : value;
+	if (!isIP(address) || address.includes("%") || /^(127\.|0\.0\.0\.0$|::1?$|::ffff:)/.test(address))
 		throw new Error(
 			"--listen takes one IP address of this machine other than loopback, such as its tailnet address (tailscale ip -4).",
 		);
-	return value;
+	return address;
 }
+/** The origin a browser on another machine uses for a server that listens on `listen`. */
+export const networkOrigin = (listen: string, port: number | string) =>
+	`http://${listen.includes(":") ? `[${listen}]` : listen}:${port}`;
 
 export function serverOptions(args: string[]) {
 	const { values } = parseArgs({

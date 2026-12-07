@@ -3,7 +3,7 @@
 import type { Hono } from "hono";
 import { routes } from "../../contracts/routes.js";
 import { answerLaunchProof } from "../launch-proof.js";
-import type { ClientRegistry } from "../services/clients.js";
+import { type ClientRegistry, LAUNCHER_TTL_MS } from "../services/clients.js";
 import type { EventHub } from "../services/event-hub.js";
 import { AppProblem } from "../services/problem.js";
 import type { SessionControls } from "../services/session-control.js";
@@ -44,8 +44,8 @@ export function authRoutes(
 					? "The launch ticket is unknown, used or expired."
 					: "A launch ticket, a launch proof or a live credential is required.",
 			);
-		const opened = clients.open(body.label, body.resume);
-		return answer === null ? opened : { ...opened, serverProof: answer };
+		if (answer === null) return clients.open(body.label, body.resume);
+		return { ...clients.open(body.label, body.resume, LAUNCHER_TTL_MS), serverProof: answer };
 	});
 	register(app, hub, routes.authLaunchTicket, () => clients.launchTicket());
 	register(app, hub, routes.authRotate, (_input, context) => clients.rotate(requestClient(context)));

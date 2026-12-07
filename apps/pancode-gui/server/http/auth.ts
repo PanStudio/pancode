@@ -3,6 +3,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { machinePrefix } from "../../contracts/pages.js";
 import { routes } from "../../contracts/routes.js";
+import { networkOrigin } from "../options.js";
 import type { ClientRecord, ClientRegistry } from "../services/clients.js";
 import { AppProblem } from "../services/problem.js";
 import { SECURITY_HEADERS } from "./security-headers.js";
@@ -38,9 +39,9 @@ export function requestClient(context: Context): ClientRecord {
  */
 export function networkHosts(listen: string, port: number, name: string): string[] {
 	const hosts = new Set<string>();
-	for (const host of [listen.includes(":") ? `[${listen}]` : listen, name.toLowerCase()])
+	for (const origin of [networkOrigin(listen, port), `http://${name.toLowerCase()}:${port}`])
 		try {
-			const url = new URL(`http://${host}:${port}`);
+			const url = new URL(origin);
 			// A machine name that is not a plain host name would otherwise parse as a credential, a path or a query.
 			if (!url.username && url.pathname === "/" && !url.search && !url.hash) hosts.add(url.host);
 		} catch {

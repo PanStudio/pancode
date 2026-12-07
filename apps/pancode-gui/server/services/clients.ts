@@ -13,6 +13,12 @@ import { sha256Hex } from "../launcher/fs-util.js";
  * which it gets back because no live credential holds it.
  */
 export const CREDENTIAL_TTL_MS = 7 * 24 * 60 * 60_000;
+/**
+ * A launcher proves the launch token again whenever it likes, and every CLI process that asks the app
+ * anything opens a client. With a browser's lifetime those would fill the client bound within days and
+ * push out the browser that is asleep, so they keep the short one.
+ */
+export const LAUNCHER_TTL_MS = 15 * 60_000;
 const ROTATE_AFTER_MS = 7.5 * 60_000;
 /** A request already in flight with the old credential when the window rotated still lands. */
 export const ROTATION_GRACE_MS = 60_000;
@@ -34,6 +40,8 @@ export interface ClientRecord extends ClientIdentity {
 	streams: number;
 	/** Ends each event stream this client holds open, so a revoked credential stops hearing the server at once. */
 	enders: Set<() => void>;
+	/** How long a credential issued to this client lives. */
+	ttl: number;
 	credential: { hash: string; expiresAt: number };
 	previous: { hash: string; expiresAt: number } | null;
 }
@@ -51,8 +59,8 @@ export class ClientRegistry {
 	private readonly spentChallenges = new Map<string, number>();
 	constructor(private readonly now: () => number = Date.now) {}
 
-	/** Issue a credential to a client that presented the launch token. */
-	open(label: string | undefined, resume?: string): ClientCredential {
+	/** Issue a credential to a client that presented a launch ticket, a launch proof or a live credential. */
+	open(label: string | undefined, resume?: string, ttl = CREDENTIAL_TTL_MS): ClientCredential {
 		const now = this.now();
 		const held = resume === undefined ? undefined : this.clients.get(resume);
 		// A live credential still holds the id: a duplicated tab or a second process gets its own.
@@ -63,6 +71,7 @@ export class ClientRegistry {
 			if (held.previous) this.byCredential.delete(held.previous.hash);
 			held.previous = null;
 			held.lastSeen = now;
+			held.ttl = ttl;
 			// The same window, so it keeps the name other windows already know it by.
 			return this.issue(held, now);
 		}
@@ -73,6 +82,7 @@ export class ClientRegistry {
 			lastSeen: now,
 			streams: 0,
 			enders: new Set(),
+			ttl,
 			credential: { hash: "", expiresAt: 0 },
 			previous: null,
 		};
@@ -244,22 +254,27 @@ export class ClientRegistry {
 	private issue(record: ClientRecord, now: number): ClientCredential {
 		const credential = secret();
 		const hash = sha256Hex(credential);
-		record.credential = { hash, expiresAt: now + CREDENTIAL_TTL_MS };
+		record.credential = { hash, expiresAt: now + record.ttl };
 		this.byCredential.set(hash, record.clientId);
 		return {
 			clientId: record.clientId,
 			label: record.label,
 			credential,
 			expiresAt: new Date(record.credential.expiresAt).toISOString(),
-			expiresIn: CREDENTIAL_TTL_MS / 1000,
-			rotateIn: ROTATE_AFTER_MS / 1000,
+			expiresIn: record.ttl / 1000,
+			rotateIn: Math.min(ROTATE_AFTER_MS, record.ttl / 2) / 1000,
 		};
 	}
 
-	/** Two windows of one browser both call themselves "Browser window"; a take-over must say which. */
+	/**
+	 * Two windows of one browser both call themselves "Browser window"; a take-over must say which. Only a
+	 * window that is here now holds its name: a closed one keeps its credential for days, and counting it
+	 * would number every window a browser ever opened.
+	 */
 	private distinct(label: string, now: number) {
 		const taken = new Set<string>();
-		for (const record of this.clients.values()) if (!this.expired(record, now)) taken.add(record.label);
+		for (const record of this.clients.values())
+			if (!this.expired(record, now) && this.present(record.clientId)) taken.add(record.label);
 		if (!taken.has(label)) return label;
 		const base = label.slice(0, 74);
 		for (let n = 2; ; n += 1) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;

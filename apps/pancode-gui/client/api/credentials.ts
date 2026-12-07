@@ -97,7 +97,7 @@ function remembered() {
 
 /**
  * One per document, shared by every client in it. A launch ticket goes to POST /api/auth/clients and
- * nowhere else; the credential it buys lives in memory, rotates at half-life and is handed to the next
+ * nowhere else; the credential it buys lives in memory, rotates every few minutes and is handed to the next
  * page only across a reload, so a duplicated tab never inherits it and gets its own client id. The
  * latest credential is also remembered in this browser, so a window reopened while it lives opens its
  * own client with it.
@@ -202,7 +202,7 @@ export function createCredentials(
 		schedule();
 		return held;
 	};
-	// Background tabs throttle timers to about a minute, well inside the half-life.
+	// Background tabs throttle timers to about a minute, well inside the credential's life.
 	const schedule = () => {
 		if (timer !== null) clearTimeout(timer);
 		timer = null;

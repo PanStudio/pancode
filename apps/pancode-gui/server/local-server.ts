@@ -125,7 +125,7 @@ const HELD_MAX = 512;
 
 /**
  * This process's own credential on the app at `port`, opened with a proof of its launch token bound to
- * `listenerPort` and rotated at half-life. The launch token itself is never sent: whatever owns the port
+ * `listenerPort` and rotated when the app says to. The launch token itself is never sent: whatever owns the port
  * (another user's listener included) sees only a proof the real app on any other port refuses, and a
  * listener that cannot prove the token back is not this app. Null when nothing answers as this app.
  */
