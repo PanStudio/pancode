@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, win32 } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import { missingBuildFiles, staleRunningBuilds } from "../core/running-build.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { packageManagerLaunch } from "../core/self-update.js";
@@ -168,7 +168,7 @@ function guiOrphanFindings(
 		const localGuiDir = join(env.LOCALAPPDATA || join(home, "AppData/Local"), "pancode/gui");
 		const hasLiveWslLauncher = listMatching(localGuiDir, (entry) => isWslGuiLauncherDir(localGuiDir, entry)).length > 0;
 		const programsDir = join(env.APPDATA || join(home, "AppData/Roaming"), "Microsoft/Windows/Start Menu/Programs");
-		const shortcuts = [...(hasLiveWslLauncher ? [] : ["PanCode.lnk"]), "PanCode (Windows).lnk"];
+		const shortcuts = hasLiveWslLauncher ? [] : ["PanCode.lnk"];
 		for (const name of shortcuts) {
 			const shortcut = join(programsDir, name);
 			if (pathPresent(shortcut))
@@ -188,10 +188,59 @@ function guiOrphanFindings(
 	return rows;
 }
 
-function windowsDriveToWsl(windowsPath: string): string | null {
+function deriveWslMountRoot(appDirectory: unknown, appLocalDirectory: unknown): string {
+	if (typeof appDirectory !== "string" || typeof appLocalDirectory !== "string") return "/mnt";
+	const match = /^([A-Za-z]):\\(.*)$/u.exec(appDirectory.trim());
+	if (!match?.[1]) return "/mnt";
+	const tail = `/${match[1].toLowerCase()}/${(match[2] ?? "").replaceAll("\\", "/")}`;
+	if (appLocalDirectory.endsWith(tail)) {
+		return appLocalDirectory.slice(0, appLocalDirectory.length - tail.length) || "/";
+	}
+	return "/mnt";
+}
+
+function windowsDriveToWsl(windowsPath: string, mountRoot = "/mnt"): string | null {
 	const match = /^([A-Za-z]):\\(.*)$/u.exec(windowsPath.trim());
 	if (!match?.[1]) return null;
-	return `/mnt/${match[1].toLowerCase()}/${(match[2] ?? "").replaceAll("\\", "/")}`;
+	const root = mountRoot.replace(/\/+$/u, "");
+	return `${root}/${match[1].toLowerCase()}/${(match[2] ?? "").replaceAll("\\", "/")}`;
+}
+
+function readMenuOwnerSummary(localAppDir: string | null, menuPath: unknown): string | null {
+	if (localAppDir === null) return null;
+	const raw = readText(join(dirname(localAppDir), "menu-owner.json"));
+	if (raw === null) return null;
+	try {
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		if (
+			parsed?.v !== 1 ||
+			parsed.owner !== "pancode-gui-windows" ||
+			typeof parsed.id !== "string" ||
+			!/^[a-f0-9]{16}$/.test(parsed.id) ||
+			(parsed.mode !== "wsl" && parsed.mode !== "win32") ||
+			typeof parsed.menuSha256 !== "string" ||
+			!/^[0-9a-f]{64}$/.test(parsed.menuSha256)
+		) {
+			return null;
+		}
+		const ownerMode = parsed.mode === "wsl" ? "WSL" : "native Windows";
+		const selfId = basename(localAppDir);
+		const checkMenuPath =
+			typeof menuPath === "string" ? menuPath.replace(/PanCode \(Windows\)\.lnk$/iu, "PanCode.lnk") : null;
+		let verified = checkMenuPath === null;
+		if (checkMenuPath !== null && existsSync(checkMenuPath)) {
+			try {
+				const actualSha = createHash("sha256").update(readFileSync(checkMenuPath)).digest("hex");
+				verified = actualSha === parsed.menuSha256;
+			} catch {
+				verified = false;
+			}
+		}
+		if (!verified) return `owner: ${ownerMode} (unverified)`;
+		return parsed.id === selfId ? `owner: ${ownerMode}` : `owner: ${ownerMode} (other launcher)`;
+	} catch {
+		return null;
+	}
 }
 
 function describePantermConfigTarget(configPath: string): string | null {
@@ -215,6 +264,7 @@ function windowsLauncherDoctorFindings(
 	let parsed: {
 		owner?: unknown;
 		mode?: unknown;
+		menuPath?: unknown;
 		target?: unknown;
 		menuArgs?: unknown;
 		distro?: unknown;
@@ -237,14 +287,16 @@ function windowsLauncherDoctorFindings(
 	const targetIsEmbeddedLauncher =
 		(targetBase === "conhost.exe" || targetBase === "powershell.exe") && /\blaunch\.ps1(?:"|$|\s)/iu.test(menuArgs);
 	const usesEmbeddedTerminal = targetIsPantermExe || targetIsEmbeddedLauncher;
+	const mountRoot = mode === "wsl" ? deriveWslMountRoot(parsed.appDirectory, parsed.appLocalDirectory) : "/mnt";
 	const localAppDir =
 		typeof parsed.appLocalDirectory === "string"
 			? parsed.appLocalDirectory
 			: typeof parsed.appDirectory === "string"
 				? mode === "wsl"
-					? windowsDriveToWsl(parsed.appDirectory)
+					? windowsDriveToWsl(parsed.appDirectory, mountRoot)
 					: parsed.appDirectory
 				: null;
+	const ownerSummary = readMenuOwnerSummary(localAppDir, parsed.menuPath);
 	const configTarget =
 		usesEmbeddedTerminal && localAppDir !== null
 			? describePantermConfigTarget(join(localAppDir, "panterm", "config.toml"))
@@ -260,19 +312,21 @@ function windowsLauncherDoctorFindings(
 			: env.LOCALAPPDATA;
 	const foundPanterm =
 		mode === "wsl"
-			? resolveWindowsPantermLocation(env, localAppData)
+			? resolveWindowsPantermLocation(env, localAppData, mountRoot)
 			: resolvePantermLocation({ platform: "win32", env, ...(localAppData ? { localAppData } : {}) });
 	const terminalSource = foundPanterm === null ? "not installed" : foundPanterm.source;
 	const launchScriptMissing =
 		targetIsEmbeddedLauncher && localAppDir !== null && !existsSync(join(localAppDir, "launch.ps1"));
-	const targetCheckPath = mode === "wsl" ? windowsDriveToWsl(target) : platform === "win32" ? target : null;
+	const targetCheckPath = mode === "wsl" ? windowsDriveToWsl(target, mountRoot) : platform === "win32" ? target : null;
+	const metaParts = (terminalPart: string) =>
+		ownerSummary === null ? terminalPart : `${ownerSummary}; ${terminalPart}`;
 	if (launchScriptMissing || (targetCheckPath !== null && !existsSync(targetCheckPath))) {
 		return [
 			{
 				ok: true,
 				level: "warn",
 				name: "Start Menu launcher",
-				detail: `PanCode.lnk recorded target (${chosenTarget}) no longer exists (embedded terminal: ${terminalSource}); run \`pancode gui background install\` to refresh`,
+				detail: `PanCode.lnk recorded target (${chosenTarget}) no longer exists (${metaParts(`embedded terminal: ${terminalSource}`)}); run \`pancode gui background install\` to refresh`,
 			},
 		];
 	}
@@ -288,7 +342,7 @@ function windowsLauncherDoctorFindings(
 			ok: true,
 			level: "info",
 			name: "Start Menu launcher",
-			detail: `PanCode.lnk -> ${chosenTarget} (${terminalSummary})`,
+			detail: `PanCode.lnk -> ${chosenTarget} (${metaParts(terminalSummary)})`,
 		},
 	];
 }

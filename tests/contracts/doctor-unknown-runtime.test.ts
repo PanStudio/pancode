@@ -272,4 +272,80 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	strictEqual(missing.level, "warn");
 	match(missing.detail, /recorded target \(WSL2 \(Ubuntu-24\.04\)\) no longer exists/u);
 	ok(!/panterm|herdr|\brio\b/iu.test(missing.detail), missing.detail);
+
+	// Item E: WSL manifest derives a non-/mnt mount root from appLocalDirectory and reports owner from menu-owner.json.
+	const customMount = join(home.dir, "custom-mnt");
+	const wslLocalWin = "C:\\Users\\dev\\AppData\\Local";
+	const wslAppWin = `${wslLocalWin}\\pancode\\gui\\fedcba9876543210`;
+	const wslAppLocal = join(customMount, "c", "Users", "dev", "AppData", "Local", "pancode", "gui", "fedcba9876543210");
+	const wslPanterm = join(customMount, "c", "Users", "dev", "AppData", "Local", "PanCode", "PanTerm", "panterm.exe");
+	const wslConhost = join(customMount, "c", "Windows", "System32", "conhost.exe");
+	const wslMenu = join(customMount, "c", "Users", "dev", "Programs", "PanCode.lnk");
+	mkdirSync(join(wslAppLocal, "panterm"), { recursive: true });
+	mkdirSync(dirname(wslPanterm), { recursive: true });
+	mkdirSync(dirname(wslConhost), { recursive: true });
+	mkdirSync(dirname(wslMenu), { recursive: true });
+	writeFileSync(wslPanterm, "pe-contract");
+	writeFileSync(wslConhost, "conhost-exe");
+	writeFileSync(join(wslAppLocal, "launch.ps1"), "# launcher\n");
+	writeFileSync(
+		join(wslAppLocal, "panterm", "config.toml"),
+		'[shell]\nprogram = "wsl.exe"\nargs = ["-d", "Debian", "-u", "dev", "--cd", "~", "--exec", "env", "TERM_PROGRAM=PanTerm", "/home/dev/.local/bin/pancode"]\n',
+	);
+	const wslMenuBytes = Buffer.from("wsl-menu-lnk");
+	writeFileSync(wslMenu, wslMenuBytes);
+	const { createHash } = await import("node:crypto");
+	writeFileSync(
+		join(dirname(wslAppLocal), "menu-owner.json"),
+		JSON.stringify({
+			v: 1,
+			owner: "pancode-gui-windows",
+			id: "fedcba9876543210",
+			mode: "wsl",
+			menuSha256: createHash("sha256").update(wslMenuBytes).digest("hex"),
+		}),
+	);
+	writeFileSync(
+		join(bgDir, "windows.json"),
+		JSON.stringify({
+			v: 1,
+			owner: "pancode-gui-windows",
+			mode: "wsl",
+			distro: "Debian",
+			launch: "0".repeat(64),
+			files: [],
+			menuPath: wslMenu,
+			pinFolder: "",
+			target: "C:\\Windows\\System32\\conhost.exe",
+			menuArgs: `--headless "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${wslAppWin}\\launch.ps1"`,
+			appDirectory: wslAppWin,
+			appLocalDirectory: wslAppLocal,
+			appId: "dev.pancode.PanCode.fedcba9876543210",
+			folders: ["C:\\Users\\dev\\Programs", "C:\\Users\\dev\\Startup", wslLocalWin, ""],
+		}),
+	);
+	const findLinuxRow = async () => (await installationFindings(false)).find((row) => row.name === "Start Menu launcher");
+	const wslRow = await findLinuxRow();
+	ok(wslRow, "doctor reports WSL Start Menu launcher using derived custom mount root");
+	strictEqual(wslRow.level, "info");
+	match(wslRow.detail, /WSL2 \(Debian\)/u);
+	match(wslRow.detail, /owner: WSL/u);
+	match(wslRow.detail, /embedded terminal: contract/u);
+	ok(!/panterm|herdr|\brio\b/iu.test(wslRow.detail), wslRow.detail);
+
+	// When a sibling launcher owns PanCode.lnk, doctor names that owner clearly.
+	writeFileSync(
+		join(dirname(wslAppLocal), "menu-owner.json"),
+		JSON.stringify({
+			v: 1,
+			owner: "pancode-gui-windows",
+			id: "0011223344556677",
+			mode: "win32",
+			menuSha256: createHash("sha256").update(wslMenuBytes).digest("hex"),
+		}),
+	);
+	const siblingRow = await findLinuxRow();
+	ok(siblingRow);
+	match(siblingRow.detail, /owner: native Windows \(other launcher\)/u);
+	ok(!/panterm|herdr|\brio\b/iu.test(siblingRow.detail), siblingRow.detail);
 });
