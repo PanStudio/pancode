@@ -359,6 +359,15 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	ok(siblingRow);
 	match(siblingRow.detail, /owner: native Windows \(other launcher\)/u);
 	ok(!/panterm|herdr|\brio\b/iu.test(siblingRow.detail), siblingRow.detail);
+
+	// Missing panterm/config.toml flags incomplete launcher files and advises doctor --fix.
+	rmSync(join(wslAppLocal, "panterm", "config.toml"));
+	const incompleteRow = await findLinuxRow();
+	ok(incompleteRow);
+	strictEqual(incompleteRow.level, "warn");
+	match(incompleteRow.detail, /launcher files .* are incomplete/u);
+	match(incompleteRow.detail, /pancode doctor --fix/u);
+	ok(!/panterm|herdr|\brio\b/iu.test(incompleteRow.detail), incompleteRow.detail);
 });
 
 test("terminal host probe discovers PanTerm via XTVERSION with forced theme, probes refresh rate, hands over across panes, and doctor renders user-clean terminal row", async (t) => {

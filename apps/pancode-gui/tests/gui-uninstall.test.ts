@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,7 @@ import { installBackground } from "../server/launcher/background.js";
 import { backgroundPaths, newBackgroundConfig } from "../server/launcher/background-config.js";
 import { installLauncher, launcherStatus } from "../server/launcher/install.js";
 import { prepareGuiUninstall } from "../server/launcher/uninstall.js";
+import { installWindowsLauncher, windowsToWsl } from "../server/launcher/windows.js";
 
 const launch = {
 	node: process.execPath,
@@ -207,4 +208,58 @@ test("Windows uninstall removes Task Scheduler task and hash-verified Start Menu
 	assert.equal(svc.isActive(), false);
 	await assert.rejects(readFile(shortcut), { code: "ENOENT" });
 	await assert.rejects(readFile(files.manifest), { code: "ENOENT" });
+});
+
+test("WSL GUI uninstall previews and removes Start Menu shortcut while leaving Windows embedded terminal copy to CLI uninstall", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-gui-uninstall-wsl-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const stateDir = join(root, "state");
+	const desktopPrefix = join(root, "desktop");
+	const directory = join(stateDir, "gui/background");
+	const mountRoot = join(root, "mnt");
+	const winDrive = join(mountRoot, "c");
+	const programsLocal = join(winDrive, "Users", "dev", "Programs");
+	const startupLocal = join(winDrive, "Users", "dev", "Startup");
+	const localLocal = join(winDrive, "Users", "dev", "Local");
+	const ptDir = join(localLocal, "PanCode", "PanTerm");
+	for (const d of [programsLocal, startupLocal, localLocal, ptDir]) await mkdir(d, { recursive: true });
+	await writeFile(join(ptDir, "panterm.exe"), Buffer.from("MZ-panterm-wsl"));
+
+	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const wslLaunch = { ...launch, icon };
+	const config = await newBackgroundConfig(4317, wslLaunch, desktopPrefix);
+	const files = backgroundPaths(directory, "linux");
+	const svc = fakeService(files.unitFile);
+	const resolvePath = (p: string) => (/^[A-Za-z]:\\/u.test(p) ? windowsToWsl(p, mountRoot) : p);
+	const runPs = async (_script: string, values: Record<string, string> = {}) => {
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(resolvePath(values.PANCODE_WIN_MENU_PATH), "wsl-menu-lnk");
+		if (values.PANCODE_WIN_STARTUP_PATH) await writeFile(resolvePath(values.PANCODE_WIN_STARTUP_PATH), "wsl-startup-lnk");
+		return "";
+	};
+	await installBackground(directory, config, svc.control, async () => {}, { platform: "linux" });
+	await installWindowsLauncher(
+		directory,
+		{ ...wslLaunch, background: directory },
+		["C:\\Users\\dev\\Programs", "C:\\Users\\dev\\Startup", "C:\\Users\\dev\\Local", ""],
+		"linux",
+		runPs,
+		{ WSL_DISTRO_NAME: "Ubuntu-24.04", PATH: "" },
+		{ mountRoot, wsl: true },
+	);
+
+	const options = { stateDir, desktopPrefix, packageRoot: config.packageRoot };
+	const plan = await prepareGuiUninstall(options, svc.control, "linux", runPs);
+	assert.deepEqual(
+		plan.items.map((item) => item.label),
+		["Background service", "Windows Start Menu launcher", "Desktop launcher"],
+	);
+	for (const item of plan.items) {
+		assert.doesNotMatch(item.label, /panterm|herdr|\brio\b/iu);
+	}
+	await plan.remove();
+	await assert.rejects(stat(join(programsLocal, "PanCode.lnk")), { code: "ENOENT" });
+	// Windows embedded terminal copy stays untouched for CLI uninstall (`src/cli/uninstall.ts`).
+	assert.ok(await stat(join(ptDir, "panterm.exe")));
+	assert.equal((await launcherStatus(desktopPrefix, "linux")).status, "absent");
+	assert.deepEqual((await prepareGuiUninstall(options, svc.control, "linux", runPs)).items, []);
 });

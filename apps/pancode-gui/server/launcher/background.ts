@@ -416,6 +416,7 @@ export async function backgroundStatus(
 	control: Control = controlService,
 	ready: (port: number, token: string) => Promise<LocalServerMeta | boolean | null> = findLocalServer,
 	platform: NodeJS.Platform = process.platform,
+	wsl?: boolean,
 ) {
 	const state = await owned(directory, true, platform);
 	if (state.status === "absent") return { status: "absent", directory };
@@ -424,11 +425,13 @@ export async function backgroundStatus(
 	const report = serverReport(found);
 	// The app may be listening on its documented fallback port; the address a person should use is the live one.
 	const port = report.port ?? state.config.port;
-	const windows = await windowsLauncherStatus(directory, platform);
+	const windows = await windowsLauncherStatus(directory, platform, wsl);
 	const desktop =
 		platform === "linux"
 			? (await desktopOwned(state.config, directory, platform))
-				? "installed"
+				? (await launcherStatus(state.config.desktopPrefix, "linux")).status === "installed"
+					? "installed"
+					: "unavailable"
 				: "absent"
 			: platform === "darwin"
 				? (await macosAppStatus(directory, state.config.desktopPrefix, "darwin")).status
@@ -455,25 +458,55 @@ export async function backgroundStatus(
 	};
 }
 
+export interface InspectBackgroundOptions {
+	control?: Control;
+	ready?: (port: number, token: string) => Promise<LocalServerMeta | boolean | null>;
+	waitReady?: Ready;
+	runWindowsPowerShell?: RunWindowsPowerShell;
+	windowsFolders?: WindowsFolders;
+	env?: NodeJS.ProcessEnv;
+	wslOptions?: { mountRoot?: string; wsl?: boolean };
+}
+
 /** Doctor may transfer only hash-verified files and an idle service belonging to these data roots. */
 export async function inspectBackground(
 	directory: string,
 	launch: LaunchPaths,
 	fix: boolean,
 	platform: NodeJS.Platform = process.platform,
+	options: InspectBackgroundOptions = {},
 ) {
 	const state = await owned(directory, true, platform);
 	if (state.status === "absent") return [];
+	const control = options.control ?? controlService;
+	const ready = options.ready ?? findLocalServer;
+	const waitReady = options.waitReady ?? waitForLocalServer;
 	const config = await newBackgroundConfig(state.config.port, launch, state.config.desktopPrefix);
 	const foreign = !(await sameInstallation(state.config.packageRoot, config.packageRoot));
 	const moved = !sameLaunch(state.config.launch, config.launch);
-	let status = await backgroundStatus(directory, undefined, undefined, platform);
-	const needsRepair = foreign || moved || status.desktop !== "installed" || status.windows === "absent" || !status.ready;
+	let status = await backgroundStatus(directory, control, ready, platform, options.wslOptions?.wsl);
+	const windowsModified = status.windows === "modified";
+	const windowsNeedsRepair = status.windows === "absent" || status.windows === "missing" || status.windows === "invalid";
+	const needsRepair =
+		!windowsModified && (foreign || moved || status.desktop !== "installed" || windowsNeedsRepair || !status.ready);
 	if (fix && needsRepair) {
-		await installBackground(directory, config, undefined, undefined, { handover: true, platform });
+		await installBackground(directory, config, control, waitReady, {
+			handover: true,
+			platform,
+			...(options.windowsFolders ? { windowsFolders: options.windowsFolders } : {}),
+			...(options.runWindowsPowerShell ? { runWindowsPowerShell: options.runWindowsPowerShell } : {}),
+		});
 		if (platform === "linux")
-			await installWindowsLauncher(directory, { ...config.launch, background: directory }, undefined, platform);
-		status = await backgroundStatus(directory, undefined, undefined, platform);
+			await installWindowsLauncher(
+				directory,
+				{ ...config.launch, background: directory },
+				options.windowsFolders,
+				platform,
+				options.runWindowsPowerShell,
+				options.env ?? process.env,
+				options.wslOptions,
+			);
+		status = await backgroundStatus(directory, control, ready, platform, options.wslOptions?.wsl);
 	}
 	const latest = getVersionInfo().pancode;
 	const pending = Boolean(status.running && (status.running !== latest || status.stale));
@@ -490,10 +523,11 @@ export async function inspectBackground(
 			: []),
 		{
 			ok: true,
-			...(!fix && needsRepair ? { level: "warn" as const } : {}),
+			...(windowsModified || (!fix && needsRepair) ? { level: "warn" as const } : {}),
 			name: "GUI background",
-			detail:
-				!fix && needsRepair
+			detail: windowsModified
+				? "Windows Start Menu launcher files were modified; restore or remove them, then run `pancode doctor --fix`"
+				: !fix && needsRepair
 					? `${foreign ? `owned by ${state.config.packageRoot}; handover available` : "service or launchers need repair"}; run \`pancode doctor --fix\``
 					: `${fix && needsRepair ? "repaired; " : ""}${status.origin}; launchers resolve the current address; run \`pancode gui\` to renew the browser connection`,
 			...(fix && needsRepair ? { repaired: true } : {}),
@@ -749,7 +783,13 @@ export async function backgroundRemoval(
 	const macosPath = platform === "darwin" ? await assertMacosAppRemovable(directory) : null;
 	const windowsPath = await assertWindowsLauncherRemovable(directory);
 	const desktopPath = platform === "darwin" ? macosPath : platform === "win32" ? windowsPath : null;
-	return { path: directory, desktopPath, remove: () => uninstallBackground(directory, control, platform, runPs) };
+	const windowsDesktopPath = platform === "linux" ? windowsPath : null;
+	return {
+		path: directory,
+		desktopPath,
+		windowsDesktopPath,
+		remove: () => uninstallBackground(directory, control, platform, runPs),
+	};
 }
 
 /** Opening after activation updates the service target, preserving work until it is idle. */

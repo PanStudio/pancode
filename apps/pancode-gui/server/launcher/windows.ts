@@ -164,7 +164,7 @@ type MenuOwnerRecord = {
 	manifestPath?: string;
 };
 type Manifest = NativeManifest | WslManifest;
-export type WindowsLauncherState = "unsupported" | "absent" | "installed" | "modified";
+export type WindowsLauncherState = "unsupported" | "absent" | "installed" | "missing" | "invalid" | "modified";
 
 async function publish(path: string, value: string | Buffer) {
 	const temp = `${path}.${randomUUID()}.tmp`;
@@ -587,11 +587,14 @@ async function inspectManifest(manifest: Manifest) {
 export async function windowsLauncherStatus(
 	directory: string,
 	platform: NodeJS.Platform = process.platform,
+	wsl = isWsl(),
 ): Promise<WindowsLauncherState> {
-	const manifest = await readManifest(directory);
-	if (manifest === null) return platform === "win32" || (platform === "linux" && isWsl()) ? "absent" : "unsupported";
-	const { changed, missing: gone } = await inspectManifest(manifest);
-	return changed || gone ? "modified" : "installed";
+	const state = await readManifestState(directory);
+	if (state.kind === "absent") return platform === "win32" || (platform === "linux" && wsl) ? "absent" : "unsupported";
+	if (state.kind === "invalid") return "invalid";
+	const { changed, missing: gone } = await inspectManifest(state.manifest);
+	if (changed) return "modified";
+	return gone ? "missing" : "installed";
 }
 
 function nativeWindowsFolders(folders: WindowsFolders | undefined, existing: Manifest | null, env: NodeJS.ProcessEnv) {
