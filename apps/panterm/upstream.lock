@@ -16,6 +16,15 @@ repo = "https://github.com/raphamorim/rio.git"
 tag = "v0.5.32"
 sha = "54f7f9257ba84af84cccfc087fe4be50da6f1ded"
 
+[tools.rust]
+# Rust toolchain version is NOT restated here: build.sh reads upstream's rust-toolchain.toml.
+# Pinned SHA-256 of Rust's release manifest (`<dist_server>/dist/channel-rust-<channel>.toml`),
+# which transitively pins every component tarball URL and SHA-256 (`rustc`, `cargo`, `rust-std`).
+# build.sh verifies the manifest and required component tarballs, then runs rustup against that
+# verified local file:// mirror.
+dist_server = "https://static.rust-lang.org"
+dist_manifest_sha256 = "fb152be80975c194aa5fc684b2aec3a6e14e2b855efe2faa4e5f8ae6e590f463"
+
 [tools.cargo_xwin]
 version = "0.24.2"
 url = "https://github.com/rust-cross/cargo-xwin/releases/download/v0.24.2/cargo-xwin-v0.24.2.x86_64-unknown-linux-musl.tar.gz"
@@ -53,10 +62,20 @@ glibc_floor = "2.28"
 [tools.xwin]
 # Visual Studio major version, Windows 11 SDK version, and MSVC CRT manifest version
 # passed to cargo-xwin via XWIN_VERSION, XWIN_SDK_VERSION, XWIN_CRT_VERSION.
-# Note: xwin matches the VS manifest CRT id ("14.44.17.14", which provides MSVC 14.44.35220).
+# Note: xwin matches the VS manifest CRT id ("14.44.17.14", which provides MSVC 14.44.35220 headers / 14.44.35226 libs).
+# cargo-xwin (xwin 0.10.0) cannot accept a manifest or payload digest pin itself:
+# build.sh verifies the VS channel manifest, VisualStudio.vsman, and CRT/SDK payload digests
+# before running cargo-xwin cache xwin, and verifies the splatted xwin/ sysroot tree
+# (crt/, sdk/, sorted DONE) against splat_sha256 after fetch and on every Windows build.
 version = "17"
 sdk_version = "10.0.26100"
 crt_version = "14.44.17.14"
+channel_url = "https://aka.ms/vs/17/release/channel"
+channel_sha256 = "44a3e7dc44486c945abdc1fae97e7e22de4d05e80f03b00e9302ba4b72c3e0e3"
+manifest_url = "https://download.visualstudio.microsoft.com/download/pr/95995f57-8355-4ff5-8d90-a7e1669fb3b3/da49c304df0fff4e75c20849171840a06840e845ce814104d709dfb5cd461668/VisualStudio.vsman"
+manifest_sha256 = "d1d8109899558618035724949673f69f8c1b5704f542a2e76f31d87e425d5710"
+payloads_sha256 = "eac074e7e2b9fa64b8eecb3f8a90a434f36742e744ba996ae2ec243c67fd255a"
+splat_sha256 = "800e1848fd50d812e7360f219e979a08e8786006d2e4a41219bedbe453cc802c"
 
 [packages.conpty]
 version = "1.25.261109001"
