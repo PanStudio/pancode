@@ -41,9 +41,10 @@ margin = [0]
 option-as-alt = "both"
 
 [title]
-# Keep the window title branded as PanCode rather than showing shell/path chrome.
-content = "PanCode"
-# Initial title before any OSC title sequence arrives.
+# Display the active PanCode session title emitted via OSC 0/2; falls back to
+# `placeholder` before PanCode publishes a title (never the host wrapper like wsl.exe).
+content = "{{ TITLE }}"
+# Initial and fallback title before any OSC title sequence arrives.
 placeholder = "PanCode"
 
 [window]
@@ -64,9 +65,11 @@ opacity = 1.0
 colorspace = "srgb"
 
 [navigation]
-# Remove Rio's tab bar/island chrome completely (single-purpose PanCode window).
-mode = "Plain"
-# Never reserve a top tab-strip band for the single PanCode context.
+# Enable PanTerm's GPU-rendered tab strip; each tab runs the configured `[shell]`
+# (PanCode) while splits and extra windows remain refused in Patch 2.
+mode = "Tab"
+# Hide the top tab strip while only one PanCode session is open so a single
+# session keeps full vertical space; the strip appears automatically on tab 2+.
 hide-if-single = true
 
 [renderer]
@@ -124,10 +127,10 @@ light-magenta = "#c3affe"
 light-cyan = "#0becbb"
 light-white = "#f1eee6"
 
-# Refused Rio actions (tabs, splits, new windows, config editor, command palette,
+# Refused Rio actions (splits, new windows, config editor, command palette,
 # search/vi/hint modes) are stripped from default, platform, mouse, and config
 # bindings in Patch 2 (`panterm_policy.rs`), so no manual `ReceiveChar` table is
-# required here.
+# required here. PanTerm's own tab actions remain allowed.
 
 # The launcher populates `[shell]` in the runtime `--config-dir` copy, e.g.:
 # [shell]
