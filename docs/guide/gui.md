@@ -136,6 +136,28 @@ For a server that keeps running after the terminal closes, install the backgroun
 
 A browser that holds a launch link is the operator of that PanCode: it can do everything the app can do on the server, as the user who started it. There are no reduced or read-only remote clients.
 
+### Walkthrough: open two machines from one browser
+
+Use two machines you control on the same private tailnet. Call the first one the *laptop* and the second one the *server*. Install the same PanCode build on both. Use a clean disposable Git project on a branch and test accounts: a browser admitted to either app has the full authority of the account running it. The browser device needs network access, not PanCode. In the commands below, replace `LAPTOP_IP` and `SERVER_IP` with each machine's own tailnet IPv4 address, shown in its Tailscale app or by `tailscale ip -4`.
+
+1. **Check a project's worker host.** From the disposable project on the laptop, run the following, replacing `lab` with the server's working SSH alias. The first command previews setup; run the second only if the proposed install or checkout is intended. This requires working noninteractive SSH. See [Host setup](fleet-dispatch.md#host-setup) if the project is missing or the check fails.
+
+   ```sh
+   pancode fleet hosts setup lab --host lab
+   pancode fleet hosts setup lab --yes
+   pancode gui --no-open --listen LAPTOP_IP
+   ```
+
+   Leave the GUI running. On the browser device, open the laptop's **From another machine** link. Open the disposable project by its path **on the laptop**, then go to **Hosts**, select that project under **Project context**, and select `lab`. The machine switcher should name the laptop. Under **Workers for this project**, look for **Ready for this project** or a specific reason it is not ready. This is the last worker check. **Open its PanCode** is a separate connection; it need not say **Connected** yet.
+
+2. **Open the server directly, twice.** On the server, using the installation and account SSH will reach, run `pancode gui --no-open --listen SERVER_IP`. Leave it running. Open its **From another machine** link in a second tab. The switcher should now name the server. Open the disposable project there. In a second terminal **on the server**, with the same PanCode home, run `pancode gui --no-open` (no `--listen`). Open the fresh network link in a third tab. Both server tabs should show the same machine and list the project you opened. Each link works once within 60 seconds; get a fresh one rather than restarting the app.
+
+3. **Reach that same server through the laptop.** In the original laptop tab, choose `lab` in the machine switcher. The address should keep the laptop's host and port but gain `/m/lab/`. The switcher should name the server, and its projects should agree with the direct server tab. Visit **Hosts** there: it lists the server's registered hosts, not the laptop's. Switch back to the laptop and check that its own project is still there. Switching the view does not move a project or dispatch a worker.
+
+A browser assistant can do the visual checks in an already-open test tab. Give it only the test tabs and ask it to read the host labels, switch to `lab`, compare the project lists, and switch back. Have it stop on an unexpected prompt. It needs neither a launch link pasted into chat nor permission to send a message, approve a tool or change settings.
+
+To finish, stop each foreground GUI with `Ctrl+C` in its original terminal. If a step differs, use [Report a problem](#report-a-problem) and review the draft before sending it. Include the step, PanCode build (`pancode version --build`), browser and OS, whether you opened a direct or switched view, and the expected and actual label or error. Use machine aliases and just the path (for example `/m/lab/`); omit full launch URLs, tickets, credentials and private project names.
+
 ## Standalone desktop launcher
 
 `pancode gui launcher install|status|uninstall [--prefix DIR]` manages the platform launcher without a background service on Linux and macOS. On Linux `--prefix` defaults to `$XDG_DATA_HOME` (`~/.local/share`) and writes `dev.pancode.PanCode.desktop`; on macOS `--prefix` defaults to `~/Applications` and writes `PanCode.app` with its manifest under `<state>/gui/background/macos-app.json`. The launcher opens a private server (`--open --idle-exit 60000`, or `pancode gui --open` through the stable installer launcher on macOS). Output is JSON. `status` reports `absent`, `installed`, `unavailable` (launch paths no longer exist) or `conflict` (the entry or bundle is not PanCode's), and `conflict` or `unavailable` exits 1.
