@@ -12,10 +12,18 @@ import {
 	pantermConfigDir,
 	pantermShell,
 	resolvePancodeDirs,
+	StateFileLockTimeoutError,
+	withStateFileLock,
 	writePantermConfig,
 	xdgBaseDir,
 } from "../pancode/http-shims.js";
-import { desktopEntry, type LaunchPaths, launcherId, launcherUnsupported } from "./desktop-entry.js";
+import {
+	desktopEntry,
+	type LaunchPaths,
+	launcherId,
+	launcherUnsupported,
+	matchesOwnedDesktopEntry,
+} from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 import { defaultMacosApplicationsDir, installMacosApp, macosAppStatus, uninstallMacosApp } from "./macos-app.js";
 import { linuxDesktopEntryConfig, terminalCommand } from "./panterm.js";
@@ -26,6 +34,74 @@ const defaultMacosManifestDir = () => join(resolvePancodeDirs().state, "gui/back
 
 /** A file at a launcher path that is there but is not one PanCode may read: a symlink, a directory, a hard link, too large, or another user's. */
 class UnsafeLauncherFile extends Error {}
+
+interface FileSnapshot {
+	bytes: Buffer;
+	mode: number;
+	dev: number;
+	ino: number;
+	sha256: string;
+}
+
+async function readFileSnapshot(path: string): Promise<FileSnapshot | null> {
+	try {
+		const data = await readBoundedFile(
+			path,
+			16_384,
+			(info) => info.nlink === 1 && (!process.getuid || info.uid === process.getuid()),
+			() => new UnsafeLauncherFile("Launcher file is not a small regular file owned by this user."),
+		);
+		const info = await lstat(path);
+		if (info.isSymbolicLink() || !info.isFile() || info.nlink !== 1 || (process.getuid && info.uid !== process.getuid()))
+			throw new UnsafeLauncherFile("Launcher file is not a small regular file owned by this user.");
+		return {
+			bytes: data,
+			mode: info.mode & 0o777,
+			dev: info.dev,
+			ino: info.ino,
+			sha256: sha256Hex(data),
+		};
+	} catch (error) {
+		if (missing(error)) return null;
+		throw error;
+	}
+}
+
+function sameSnapshot(left: FileSnapshot | null, right: FileSnapshot | null): boolean {
+	if (left === null || right === null) return left === right;
+	return left.dev === right.dev && left.ino === right.ino && left.sha256 === right.sha256 && left.mode === right.mode;
+}
+
+/** Acquires exclusive file locks in canonical sorted order so concurrent installers/uninstallers serialize without deadlock. */
+async function withLauncherLocks<T>(targets: readonly string[], fn: () => Promise<T>): Promise<T> {
+	const ordered = [...new Set(targets)].sort();
+	const run = async (index: number): Promise<T> => {
+		const target = ordered[index];
+		if (target === undefined) return fn();
+		try {
+			return await withStateFileLock(target, () => run(index + 1), {
+				timeoutMs: 10_000,
+				note: "updating the desktop launcher",
+			});
+		} catch (error) {
+			if (error instanceof StateFileLockTimeoutError)
+				throw new Error(
+					"Another launcher installation is updating the desktop entry. Wait for it to finish, then retry or inspect launcher status.",
+				);
+			throw error;
+		}
+	};
+	return run(0);
+}
+
+async function assertDirectoryNotSymlink(directory: string, label: string): Promise<void> {
+	try {
+		const info = await lstat(directory);
+		if (info.isSymbolicLink() || !info.isDirectory()) throw new Error(`${label} must be a directory, not a symlink.`);
+	} catch (error) {
+		if (!missing(error)) throw error;
+	}
+}
 
 export async function contents(path: string) {
 	try {
@@ -85,21 +161,12 @@ export async function launcherStatus(
 		available = false;
 	try {
 		const value = JSON.parse(manifest ?? "null");
-		const matchesCurrent =
-			desktopEntry(
-				value.launch,
-				value.recentFolders !== undefined ? { recentFolders: value.recentFolders } : undefined,
-			) === entry;
-		const matchesPreActions =
-			!matchesCurrent &&
-			value.recentFolders === undefined &&
-			desktopEntry(value.launch, { includeActions: false }) === entry;
 		owned =
 			entry !== null &&
 			value?.version === 1 &&
 			value?.owner === launcherId &&
 			value?.sha256 === sha256Hex(entry) &&
-			(matchesCurrent || matchesPreActions);
+			matchesOwnedDesktopEntry(value.launch, value.recentFolders, entry);
 		if (owned && typeof value.launch?.pantermLauncher === "string" && typeof value.pantermLauncherSha256 === "string") {
 			const launcherText = await read(value.launch.pantermLauncher);
 			if (launcherText !== null && sha256Hex(launcherText) !== value.pantermLauncherSha256) owned = false;
@@ -193,139 +260,164 @@ export async function installLauncher(
 			: {}),
 	};
 	const entry = desktopEntry(launch, recentFolders ? { recentFolders } : undefined);
-	const state = await launcherStatus(prefix, platform);
-	const existingEntry = state.status === "installed" ? await contents(state.entry) : null;
-	const current = state.status === "installed" && existingEntry === entry;
-	let refreshSameInstall = false;
-	if (!current && state.status === "installed") {
-		try {
-			const recorded = (JSON.parse((await contents(state.manifest)) ?? "null") as { launch?: LaunchPaths } | null)?.launch;
-			refreshSameInstall =
-				recorded !== undefined &&
-				recorded.node === launch.node &&
-				recorded.entry === launch.entry &&
-				recorded.loader === launch.loader &&
-				recorded.icon === launch.icon &&
-				recorded.background === launch.background &&
-				recorded.pantermLauncher === launch.pantermLauncher &&
-				recorded.panterm === launch.panterm &&
-				recorded.pantermConfig === launch.pantermConfig;
-		} catch {
-			refreshSameInstall = false;
-		}
-	}
-	if (!current && !refreshSameInstall && state.status !== "absent") throw new Error(await launcherClash(state, prefix));
-	const replaceAtomic = async (target: string, payload: string, mode: number, exactMode = false) => {
-		const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
-		let renamed = false;
-		try {
-			await writeFile(temp, payload, { flag: "wx", mode });
-			if (exactMode) await chmod(temp, mode);
-			await rename(temp, target);
-			renamed = true;
-		} catch (error) {
-			if (!renamed) {
-				try {
-					await rm(temp, { force: true });
-				} catch (cleanupError) {
-					throw new Error("Desktop entry write failed (rollback also failed: could not remove temporary file)", {
-						cause: new AggregateError([error, cleanupError], "Write and temporary file cleanup failed"),
-					});
-				}
-			}
-			throw error;
-		}
-	};
-	let priorLauncher: { content: string; mode: number } | null = null;
-	if (launch.pantermLauncher) {
-		const priorText = await contents(launch.pantermLauncher);
-		if (priorText !== null) {
-			const info = await lstat(launch.pantermLauncher);
-			priorLauncher = { content: priorText, mode: info.mode & 0o777 };
-		}
-	}
-	let launcherContent: string | null = null;
-	let entryReplaced = false;
-	let entryCreated = false;
-	try {
-		await publishTargets?.();
-		launcherContent = launch.pantermLauncher ? await contents(launch.pantermLauncher) : null;
-		const pantermLauncherSha256 = launcherContent !== null ? sha256Hex(launcherContent) : undefined;
-		const manifestPayload = `${JSON.stringify({
-			version: 1,
-			owner: launcherId,
-			sha256: sha256Hex(entry),
-			...(pantermLauncherSha256 !== undefined ? { pantermLauncherSha256 } : {}),
-			...(recentFolders && recentFolders.length > 0 ? { recentFolders } : {}),
-			launch,
-		})}\n`;
-		if (current || refreshSameInstall) {
-			if (refreshSameInstall) {
-				await replaceAtomic(state.entry, entry, 0o644);
-				entryReplaced = true;
-			}
-			const existingManifest = await contents(state.manifest);
-			if (existingManifest !== manifestPayload) {
-				await replaceAtomic(state.manifest, manifestPayload, 0o600);
-			}
-			return launcherStatus(prefix, platform);
-		}
-		await makeDirectory(state.directory);
-		await launcherFiles(prefix, platform);
-		try {
-			await writeFile(state.entry, entry, { flag: "wx", mode: 0o644 });
-			entryCreated = true;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "EEXIST")
-				throw new Error(
-					"Another launcher installation created the desktop entry. Wait for it to finish, then retry or inspect launcher status.",
-				);
-			throw error;
-		}
-		await writeFile(state.manifest, manifestPayload, {
-			flag: "wx",
-			mode: 0o600,
-		});
-		return launcherStatus(prefix, platform);
-	} catch (error) {
-		const rollbackErrors: unknown[] = [];
-		if (entryReplaced && existingEntry !== null) {
+	const files = await launcherFiles(prefix, platform);
+	if (launch.pantermLauncher) await assertDirectoryNotSymlink(dirname(launch.pantermLauncher), "Launcher directory");
+	const lockTargets = [files.entry, ...(launch.pantermLauncher ? [launch.pantermLauncher] : [])];
+	return withLauncherLocks(lockTargets, async () => {
+		const state = await launcherStatus(prefix, platform);
+		const existingEntrySnapshot = state.status === "installed" ? await readFileSnapshot(state.entry) : null;
+		const existingEntry = existingEntrySnapshot?.bytes.toString("utf8") ?? null;
+		const current = state.status === "installed" && existingEntry === entry;
+		let refreshSameInstall = false;
+		if (!current && state.status === "installed") {
 			try {
-				await replaceAtomic(state.entry, existingEntry, 0o644);
-			} catch (restoreError) {
-				rollbackErrors.push(restoreError);
+				const recorded = (JSON.parse((await contents(state.manifest)) ?? "null") as { launch?: LaunchPaths } | null)
+					?.launch;
+				refreshSameInstall =
+					recorded !== undefined &&
+					recorded.node === launch.node &&
+					recorded.entry === launch.entry &&
+					recorded.loader === launch.loader &&
+					recorded.icon === launch.icon &&
+					recorded.background === launch.background &&
+					recorded.pantermLauncher === launch.pantermLauncher &&
+					recorded.panterm === launch.panterm &&
+					recorded.pantermConfig === launch.pantermConfig;
+			} catch {
+				refreshSameInstall = false;
 			}
 		}
-		if (entryCreated) {
+		if (!current && !refreshSameInstall && state.status !== "absent") throw new Error(await launcherClash(state, prefix));
+		const replaceAtomic = async (target: string, payload: string | Buffer, mode: number, exactMode = false) => {
+			const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+			let renamed = false;
 			try {
-				if ((await contents(state.entry)) === entry) await unlink(state.entry);
-			} catch (unlinkError) {
-				rollbackErrors.push(unlinkError);
-			}
-		}
-		if (launch.pantermLauncher) {
-			try {
-				const currentText = await contents(launch.pantermLauncher).catch(() => null);
-				if (priorLauncher !== null) {
-					if (currentText !== priorLauncher.content) {
-						await replaceAtomic(launch.pantermLauncher, priorLauncher.content, priorLauncher.mode, true);
+				await writeFile(temp, payload, { flag: "wx", mode });
+				if (exactMode) await chmod(temp, mode);
+				await rename(temp, target);
+				renamed = true;
+			} catch (error) {
+				if (!renamed) {
+					try {
+						await rm(temp, { force: true });
+					} catch (cleanupError) {
+						throw new Error("Desktop entry write failed (rollback also failed: could not remove temporary file)", {
+							cause: new AggregateError([error, cleanupError], "Write and temporary file cleanup failed"),
+						});
 					}
-				} else if (currentText !== null && (launcherContent === null || currentText === launcherContent)) {
-					await unlink(launch.pantermLauncher).catch((unlinkError: NodeJS.ErrnoException) => {
-						if (!missing(unlinkError)) throw unlinkError;
-					});
 				}
-			} catch (launcherRestoreError) {
-				rollbackErrors.push(launcherRestoreError);
+				throw error;
 			}
-		}
-		if (rollbackErrors.length > 0) {
-			throw new Error("Desktop entry update failed (rollback also failed: could not restore launcher files)", {
-				cause: new AggregateError([error, ...rollbackErrors], "Update and rollback failed"),
+		};
+		const managesLauncher = launch.pantermLauncher !== undefined && publishTargets !== undefined;
+		const priorLauncher =
+			managesLauncher && launch.pantermLauncher ? await readFileSnapshot(launch.pantermLauncher) : null;
+		let publishTargetsFinished = false;
+		let publishedLauncher: FileSnapshot | null = null;
+		let launcherMutatedByUs = false;
+		let entryReplaced = false;
+		let entryCreated = false;
+		let writtenEntrySnapshot: FileSnapshot | null = null;
+		try {
+			await publishTargets?.();
+			publishTargetsFinished = true;
+			publishedLauncher = launch.pantermLauncher ? await readFileSnapshot(launch.pantermLauncher) : null;
+			launcherMutatedByUs = managesLauncher && !sameSnapshot(priorLauncher, publishedLauncher);
+			const pantermLauncherSha256 = publishedLauncher?.sha256;
+			const manifestPayload = `${JSON.stringify({
+				version: 1,
+				owner: launcherId,
+				sha256: sha256Hex(entry),
+				...(pantermLauncherSha256 !== undefined ? { pantermLauncherSha256 } : {}),
+				...(recentFolders && recentFolders.length > 0 ? { recentFolders } : {}),
+				launch,
+			})}\n`;
+			if (current || refreshSameInstall) {
+				if (refreshSameInstall) {
+					await replaceAtomic(state.entry, entry, existingEntrySnapshot?.mode ?? 0o644, existingEntrySnapshot !== null);
+					entryReplaced = true;
+					writtenEntrySnapshot = await readFileSnapshot(state.entry);
+				}
+				const existingManifest = await contents(state.manifest);
+				if (existingManifest !== manifestPayload) {
+					await replaceAtomic(state.manifest, manifestPayload, 0o600);
+				}
+				return launcherStatus(prefix, platform);
+			}
+			await makeDirectory(state.directory);
+			await launcherFiles(prefix, platform);
+			try {
+				await writeFile(state.entry, entry, { flag: "wx", mode: 0o644 });
+				entryCreated = true;
+				writtenEntrySnapshot = await readFileSnapshot(state.entry);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "EEXIST")
+					throw new Error(
+						"Another launcher installation created the desktop entry. Wait for it to finish, then retry or inspect launcher status.",
+					);
+				throw error;
+			}
+			await writeFile(state.manifest, manifestPayload, {
+				flag: "wx",
+				mode: 0o600,
 			});
+			return launcherStatus(prefix, platform);
+		} catch (error) {
+			const rollbackErrors: unknown[] = [];
+			if (entryReplaced && existingEntrySnapshot !== null) {
+				try {
+					const currentEntry = await readFileSnapshot(state.entry);
+					if (writtenEntrySnapshot !== null && sameSnapshot(currentEntry, writtenEntrySnapshot)) {
+						await replaceAtomic(state.entry, existingEntrySnapshot.bytes, existingEntrySnapshot.mode, true);
+					}
+				} catch (restoreError) {
+					if (!(restoreError instanceof UnsafeLauncherFile)) rollbackErrors.push(restoreError);
+				}
+			}
+			if (entryCreated && writtenEntrySnapshot !== null) {
+				try {
+					const currentEntry = await readFileSnapshot(state.entry);
+					if (sameSnapshot(currentEntry, writtenEntrySnapshot)) await unlink(state.entry);
+				} catch (unlinkError) {
+					if (!(unlinkError instanceof UnsafeLauncherFile)) rollbackErrors.push(unlinkError);
+				}
+			}
+			if (managesLauncher && launch.pantermLauncher) {
+				try {
+					const currentLauncher = await readFileSnapshot(launch.pantermLauncher);
+					if (publishTargetsFinished) {
+						// Only roll back when this call actually mutated launch.sh and still owns the exact published inode/bytes.
+						if (launcherMutatedByUs && sameSnapshot(currentLauncher, publishedLauncher)) {
+							if (priorLauncher !== null) {
+								await replaceAtomic(launch.pantermLauncher, priorLauncher.bytes, priorLauncher.mode, true);
+							} else if (currentLauncher !== null) {
+								await unlink(launch.pantermLauncher).catch((unlinkError: NodeJS.ErrnoException) => {
+									if (!missing(unlinkError)) throw unlinkError;
+								});
+							}
+						}
+					} else if (!sameSnapshot(currentLauncher, priorLauncher)) {
+						// publishTargets threw after mutating launch.sh under our exclusive lock.
+						if (priorLauncher !== null) {
+							await replaceAtomic(launch.pantermLauncher, priorLauncher.bytes, priorLauncher.mode, true);
+						} else if (currentLauncher !== null) {
+							await unlink(launch.pantermLauncher).catch((unlinkError: NodeJS.ErrnoException) => {
+								if (!missing(unlinkError)) throw unlinkError;
+							});
+						}
+					}
+				} catch (launcherRestoreError) {
+					if (!(launcherRestoreError instanceof UnsafeLauncherFile)) rollbackErrors.push(launcherRestoreError);
+				}
+			}
+			if (rollbackErrors.length > 0) {
+				throw new Error("Desktop entry update failed (rollback also failed: could not restore launcher files)", {
+					cause: new AggregateError([error, ...rollbackErrors], "Update and rollback failed"),
+				});
+			}
+			throw error;
 		}
-		throw error;
-	}
+	});
 }
 export async function uninstallLauncher(
 	prefix: string,
@@ -339,31 +431,61 @@ export async function uninstallLauncher(
 		await uninstallMacosApp(dir);
 		return launcherStatus(prefix, platform, dir);
 	}
-	const state = await launcherStatus(prefix, platform);
-	if (state.status === "conflict") throw new Error("Launcher ownership could not be verified; no files were removed.");
-	if (state.status === "installed" || state.status === "unavailable") {
-		let launcherScript: string | null = null;
-		let launcherHash: string | null = null;
+	const files = await launcherFiles(prefix, platform);
+	try {
+		await lstat(files.directory);
+	} catch (error) {
+		if (missing(error)) return { status: "absent" as const, ...files };
+		throw error;
+	}
+	const readRecordedLauncher = async (): Promise<{ script: string | null; hash: string | null }> => {
 		try {
-			const manifest = JSON.parse((await contents(state.manifest)) ?? "null") as {
+			const manifest = JSON.parse((await contents(files.manifest)) ?? "null") as {
 				pantermLauncherSha256?: unknown;
 				launch?: { pantermLauncher?: unknown };
 			};
-			if (typeof manifest?.launch?.pantermLauncher === "string") launcherScript = manifest.launch.pantermLauncher;
-			if (typeof manifest?.pantermLauncherSha256 === "string") launcherHash = manifest.pantermLauncherSha256;
+			return {
+				script: typeof manifest?.launch?.pantermLauncher === "string" ? manifest.launch.pantermLauncher : null,
+				hash: typeof manifest?.pantermLauncherSha256 === "string" ? manifest.pantermLauncherSha256 : null,
+			};
 		} catch {
-			/* Status already verified ownership; proceed with removing the entry and manifest. */
+			return { script: null, hash: null };
 		}
-		await unlink(state.entry);
-		await unlink(state.manifest);
-		if (launcherScript !== null && launcherHash !== null) {
-			const launcherText = await contents(launcherScript).catch(() => null);
-			if (launcherText !== null && sha256Hex(launcherText) === launcherHash) {
-				await unlink(launcherScript).catch((error: NodeJS.ErrnoException) => {
-					if (!missing(error)) throw error;
-				});
+	};
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		const peeked = await readRecordedLauncher();
+		let lockScript: string | null = null;
+		if (peeked.script) {
+			try {
+				const dirInfo = await lstat(dirname(peeked.script));
+				if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory())
+					throw new Error("Launcher directory must be a directory, not a symlink.");
+				lockScript = peeked.script;
+			} catch (error) {
+				if (!missing(error)) throw error;
 			}
 		}
+		const lockTargets = [files.entry, ...(lockScript ? [lockScript] : [])];
+		const outcome = await withLauncherLocks(lockTargets, async () => {
+			const state = await launcherStatus(prefix, platform);
+			if (state.status === "conflict") throw new Error("Launcher ownership could not be verified; no files were removed.");
+			if (state.status === "installed" || state.status === "unavailable") {
+				const recorded = await readRecordedLauncher();
+				if (recorded.script !== peeked.script && attempt === 0) return null;
+				await unlink(state.entry);
+				await unlink(state.manifest);
+				if (recorded.script !== null && recorded.hash !== null) {
+					const launcherText = await contents(recorded.script).catch(() => null);
+					if (launcherText !== null && sha256Hex(launcherText) === recorded.hash) {
+						await unlink(recorded.script).catch((error: NodeJS.ErrnoException) => {
+							if (!missing(error)) throw error;
+						});
+					}
+				}
+			}
+			return launcherStatus(prefix, platform);
+		});
+		if (outcome !== null) return outcome;
 	}
 	return launcherStatus(prefix, platform);
 }

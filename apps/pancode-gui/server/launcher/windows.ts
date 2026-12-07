@@ -611,7 +611,6 @@ export function wslLaunchArguments(
 	directory: string,
 	verb: "open" | "start",
 	launcher: string | null = null,
-	options: { newWindow?: boolean } = {},
 ) {
 	if (!/^[\w.-]{1,64}$/.test(distro) || !/^[\w.-]{1,64}$/.test(user))
 		throw new Error("Unsupported WSL distribution or user name.");
@@ -630,7 +629,6 @@ export function wslLaunchArguments(
 		verb,
 		"--directory",
 		directory,
-		...(verb === "open" && options.newWindow ? ["--new-window"] : []),
 	]
 		.map(windowsArgument)
 		.join(" ");

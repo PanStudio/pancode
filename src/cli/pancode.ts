@@ -368,8 +368,8 @@ export async function runPancodeCommand(
 					))
 				)
 					return 1;
+				pendingLauncherNotice = null;
 				if (process.cwd() !== launchCwd) {
-					pendingLauncherNotice = null;
 					canonicalCwd = realpathSync(process.cwd());
 					concern = workspaceConcern(canonicalCwd, canonicalHome);
 					approvedBroadWorkspace = concern !== null ? canonicalCwd : undefined;
@@ -554,8 +554,8 @@ export async function runPancodeCommand(
 			process.stdout.write(wrapToTerminal("Your model is set up. cd into a project folder and run pancode there."));
 			return 0;
 		}
+		pendingLauncherNotice = null;
 		if (process.cwd() !== beforeWorkspaceCheck) {
-			pendingLauncherNotice = null;
 			const { realpathSync } = await import("node:fs");
 			canonicalCwd = realpathSync(process.cwd());
 			concern = canonicalHome !== undefined ? workspaceConcern(canonicalCwd, canonicalHome) : null;
@@ -588,7 +588,7 @@ export async function runPancodeCommand(
 			{
 				launchCwd,
 				...(approvedBroadWorkspace !== undefined ? { approvedWorkspace: approvedBroadWorkspace } : {}),
-				...(fromHome ? { reattach: false } : {}),
+				...(fromHome || pendingLauncherNotice !== null ? { reattach: false } : {}),
 				...(pendingLauncherNotice !== null ? { launcherNotice: pendingLauncherNotice } : {}),
 			},
 			() => maybeLaunchWorkspace(options, startupSettings),

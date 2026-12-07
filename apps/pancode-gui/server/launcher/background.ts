@@ -1303,9 +1303,16 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		: await showBackgroundPage(directory, Number(new URL(url).port || 80), undefined, hostPlatform).catch(
 				() => "unknown",
 			);
-	await openApp(url, process.env, directory, !newWindow && live === "shown", { newWindow }).catch((error: unknown) => {
-		console.log(`[pancode:gui] ${url}`);
-		console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
-		throw new Error(`Desktop launch failed: ${error instanceof Error ? error.message : String(error)}`);
-	});
+	const outcome = await openApp(url, process.env, directory, !newWindow && live === "shown", { newWindow }).catch(
+		(error: unknown) => {
+			console.log(`[pancode:gui] ${url}`);
+			console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
+			throw new Error(`Desktop launch failed: ${error instanceof Error ? error.message : String(error)}`);
+		},
+	);
+	if (newWindow && outcome === "opened-default") {
+		console.warn(
+			"[pancode:gui] Default opener cannot guarantee a separate browser window; opened PanCode in the default browser.",
+		);
+	}
 }
