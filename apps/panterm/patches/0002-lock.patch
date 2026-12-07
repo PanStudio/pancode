@@ -1,0 +1,857 @@
+From c7cd9e6ab84b409922baae9d74494130c9d971c2 Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Sun, 6 Dec 2026 17:57:22 -0600
+Subject: [PATCH] panterm: lock down actions, config source, menus, and shell
+ spawn
+
+What PanCode gets:
+- Single-purpose PanCode window: `frontends/rioterm/src/panterm_policy.rs`
+  classifies every `Action` variant in an exhaustive `match` with no wildcard
+  arm, so any upstream pin bump adding or renaming an `Action` fails to compile
+  until explicitly classified.
+- Refused actions (tabs, splits, new windows/processes, config editor, quake,
+  command palette, search/vi/hint modes) are stripped from default, platform,
+  mouse, and config binding tables so those key chords pass straight through to
+  PanCode, and dropped again at dispatch, event-loop, and macOS menu/dock
+  boundaries.
+- One config source and no outside paths: `--config-dir <path>` is the sole
+  directory PanTerm reads or writes (`RIO_CONFIG_HOME`, `~/.config/rio`,
+  `%LOCALAPPDATA%\rio`, `$XDG_CONFIG_HOME/rio`, and `$XDG_CACHE_HOME/rio`
+  Vulkan pipeline cache are never read or written), `--write-config` is removed
+  from the CLI, and shell fallback is removed so PanTerm exits non-zero with a
+  fatal startup error unless `[shell].program` (or `-e`) is provided.
+
+---
+ frontends/rioterm/src/application.rs          | 108 ++------------
+ frontends/rioterm/src/bindings/mod.rs         |  21 ++-
+ frontends/rioterm/src/cli.rs                  |   8 +-
+ frontends/rioterm/src/context/mod.rs          |  14 +-
+ frontends/rioterm/src/main.rs                 |  51 +++++--
+ frontends/rioterm/src/panterm_policy.rs       | 139 ++++++++++++++++++
+ frontends/rioterm/src/router/mod.rs           |   2 +-
+ frontends/rioterm/src/screen/mod.rs           |   4 +
+ rio-backend/src/config/defaults.rs            |  17 +--
+ rio-backend/src/config/mod.rs                 |  36 +----
+ .../src/platform_impl/macos/app_delegate.rs   |  17 ---
+ rio-window/src/platform_impl/macos/menu.rs    |  80 ----------
+ sugarloaf/src/context/vulkan.rs               |  25 ++--
+ 13 files changed, 246 insertions(+), 276 deletions(-)
+ create mode 100644 frontends/rioterm/src/panterm_policy.rs
+
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index bb22a63..3ba96ec 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -315,13 +315,8 @@ impl Application<'_> {
+     /// global hotkey API, the compositor keybinding + a regular
+     /// binding cover it there.
+     fn setup_quake_hotkey(&mut self) {
+-        // Drop any previous manager first: registering a chord the old
+-        // manager still holds fails on Windows and X11.
++        // ToggleQuake is refused by PanTerm's action policy; never register a global quake hotkey.
+         self.global_hotkey = None;
+-        self.global_hotkey = crate::global_hotkey::setup(
+-            self.event_proxy.clone(),
+-            &self.config.bindings.keys,
+-        );
+     }
+ 
+     /// The monitor the quake window should drop down on: the one
+@@ -1129,53 +1124,17 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 }
+             }
+             RioEventType::Rio(RioEvent::CreateWindow) => {
+-                self.router.create_window(
+-                    event_loop,
+-                    self.event_proxy.clone(),
+-                    &self.config,
+-                    None,
+-                    self.app_id.as_deref(),
+-                );
++                tracing::debug!("PanTerm lock: refused CreateWindow event");
+             }
+             RioEventType::Rio(RioEvent::ToggleQuake) => {
+-                self.toggle_quake_window(event_loop);
++                tracing::debug!("PanTerm lock: refused ToggleQuake event");
+             }
+             #[cfg(target_os = "macos")]
+-            RioEventType::Rio(RioEvent::CreateNativeTab(working_dir_overwrite)) => {
+-                if let Some(route) = self.router.routes.get(&window_id) {
+-                    // This case happens only for native tabs
+-                    // every time that a new tab is created through context
+-                    // it also reaches for the foreground process path if
+-                    // config.use_current_path is true
+-                    // For these case we need to make a workaround
+-                    let config = if working_dir_overwrite.is_some() {
+-                        rio_backend::config::Config {
+-                            working_dir: working_dir_overwrite,
+-                            ..self.config.clone()
+-                        }
+-                    } else {
+-                        self.config.clone()
+-                    };
+-
+-                    self.router.create_native_tab(
+-                        event_loop,
+-                        self.event_proxy.clone(),
+-                        &config,
+-                        Some(&route.window.winit_window.tabbing_identifier()),
+-                        None,
+-                    );
+-                }
++            RioEventType::Rio(RioEvent::CreateNativeTab(_)) => {
++                tracing::debug!("PanTerm lock: refused CreateNativeTab event");
+             }
+             RioEventType::Rio(RioEvent::CreateConfigEditor) => {
+-                if self.config.navigation.open_config_with_split {
+-                    self.router.open_config_split(&self.config);
+-                } else {
+-                    self.router.open_config_window(
+-                        event_loop,
+-                        self.event_proxy.clone(),
+-                        &self.config,
+-                    );
+-                }
++                tracing::debug!("PanTerm lock: refused CreateConfigEditor event");
+             }
+             #[cfg(target_os = "macos")]
+             RioEventType::Rio(RioEvent::CloseWindow) => {
+@@ -1291,47 +1250,8 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+     }
+ 
+     #[cfg(target_os = "macos")]
+-    fn open_urls(&mut self, active_event_loop: &ActiveEventLoop, urls: Vec<String>) {
+-        if !self.config.navigation.is_native() {
+-            let config = &self.config;
+-            for url in urls {
+-                self.router.create_window(
+-                    active_event_loop,
+-                    self.event_proxy.clone(),
+-                    config,
+-                    Some(url),
+-                    self.app_id.as_deref(),
+-                );
+-            }
+-            return;
+-        }
+-
+-        let mut tab_id = None;
+-
+-        // In case only have one window
+-        for route in self.router.routes.values() {
+-            if tab_id.is_none() {
+-                tab_id = Some(route.window.winit_window.tabbing_identifier());
+-            }
+-
+-            if route.window.is_focused {
+-                tab_id = Some(route.window.winit_window.tabbing_identifier());
+-                break;
+-            }
+-        }
+-
+-        if tab_id.is_some() {
+-            let config = &self.config;
+-            for url in urls {
+-                self.router.create_native_tab(
+-                    active_event_loop,
+-                    self.event_proxy.clone(),
+-                    config,
+-                    tab_id.as_deref(),
+-                    Some(url),
+-                );
+-            }
+-        }
++    fn open_urls(&mut self, _active_event_loop: &ActiveEventLoop, _urls: Vec<String>) {
++        tracing::debug!("PanTerm lock: refused open_urls");
+     }
+ 
+     fn window_event(
+@@ -2484,16 +2404,8 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+         event_loop.set_control_flow(control_flow);
+     }
+ 
+-    fn open_config(&mut self, event_loop: &ActiveEventLoop) {
+-        if self.config.navigation.open_config_with_split {
+-            self.router.open_config_split(&self.config);
+-        } else {
+-            self.router.open_config_window(
+-                event_loop,
+-                self.event_proxy.clone(),
+-                &self.config,
+-            );
+-        }
++    fn open_config(&mut self, _event_loop: &ActiveEventLoop) {
++        tracing::debug!("PanTerm lock: refused open_config");
+     }
+ 
+     fn hook_event(
+diff --git a/frontends/rioterm/src/bindings/mod.rs b/frontends/rioterm/src/bindings/mod.rs
+index 4c99c3b..2d30e15 100644
+--- a/frontends/rioterm/src/bindings/mod.rs
++++ b/frontends/rioterm/src/bindings/mod.rs
+@@ -630,12 +630,14 @@ macro_rules! trigger {
+ }
+ 
+ pub fn default_mouse_bindings() -> Vec<MouseBinding> {
+-    bindings!(
++    let mut bindings = bindings!(
+         MouseBinding;
+         MouseButton::Right;                            MouseAction::ExpandSelection;
+         MouseButton::Right,   ModifiersState::CONTROL; MouseAction::ExpandSelection;
+         MouseButton::Middle, ~BindingMode::VI;         Action::PasteSelection;
+-    )
++    );
++    bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
++    bindings
+ }
+ 
+ pub fn default_key_bindings(config: &rio_backend::config::Config) -> Vec<KeyBinding> {
+@@ -764,7 +766,10 @@ pub fn default_key_bindings(config: &rio_backend::config::Config) -> Vec<KeyBind
+     // Add hint bindings
+     bindings.extend(create_hint_bindings(&config.hints.rules));
+ 
+-    config_key_bindings(config.bindings.keys.to_owned(), bindings)
++    bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
++    let mut resolved = config_key_bindings(config.bindings.keys.to_owned(), bindings);
++    resolved.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
++    resolved
+ }
+ 
+ #[derive(Clone, Debug, PartialEq, Eq)]
+@@ -1010,6 +1015,13 @@ pub fn config_key_bindings(
+     for ckb in config_key_bindings {
+         match convert(ckb) {
+             Ok(key_binding) => {
++                if !crate::panterm_policy::is_action_allowed(&key_binding.action) {
++                    tracing::debug!(
++                        "PanTerm lock: refused config key binding action {:?}",
++                        key_binding.action
++                    );
++                    continue;
++                }
+                 // Remove any default binding that would conflict with this user binding
+                 // This ensures user bindings always take precedence and prevents conflicts
+                 bindings.retain(|b| !b.triggers_match(&key_binding));
+@@ -1195,6 +1207,7 @@ pub fn platform_key_bindings(
+         ));
+     }
+ 
++    key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
+     key_bindings
+ }
+ 
+@@ -1258,6 +1271,7 @@ pub fn platform_key_bindings(
+         ));
+     }
+ 
++    key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
+     key_bindings
+ }
+ 
+@@ -1328,6 +1342,7 @@ pub fn platform_key_bindings(
+ 
+     // Note: Hint bindings are added separately in Screen::new() based on config
+ 
++    key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
+     key_bindings
+ }
+ 
+diff --git a/frontends/rioterm/src/cli.rs b/frontends/rioterm/src/cli.rs
+index 5226015..328bb71 100644
+--- a/frontends/rioterm/src/cli.rs
++++ b/frontends/rioterm/src/cli.rs
+@@ -23,6 +23,10 @@ pub struct WindowOptions {
+ 
+ #[derive(Serialize, Deserialize, Args, Default, Debug, Clone, PartialEq, Eq)]
+ pub struct TerminalOptions {
++    /// Configuration directory containing config.toml (the only config source PanTerm reads).
++    #[clap(long, value_name = "DIR", value_hint = ValueHint::DirPath)]
++    pub config_dir: Option<PathBuf>,
++
+     /// Command and args to execute (must be last argument).
+     #[clap(short = 'e', long, allow_hyphen_values = true, num_args = 1..)]
+     pub command: Vec<String>,
+@@ -31,10 +35,6 @@ pub struct TerminalOptions {
+     #[clap(short, long, value_hint = ValueHint::FilePath)]
+     pub working_dir: Option<String>,
+ 
+-    /// Writes the config to a given path or the default location.
+-    #[clap(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
+-    pub write_config: Option<Option<PathBuf>>,
+-
+     /// Writes the logs to a file inside the config directory.
+     #[clap(long)]
+     pub enable_log_file: bool,
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index da4a544..94175ec 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -155,16 +155,7 @@ pub struct ContextManager<T: EventListener> {
+ fn spawned_program_name(config: &ContextManagerConfig) -> String {
+     let program = match config.shell.program.as_deref() {
+         Some(program) if !program.is_empty() => program.to_string(),
+-        _ => {
+-            #[cfg(unix)]
+-            {
+-                teletypewriter::default_shell_program()
+-            }
+-            #[cfg(not(unix))]
+-            {
+-                String::from("powershell")
+-            }
+-        }
++        _ => String::from("PanCode"),
+     };
+     std::path::Path::new(&program)
+         .file_name()
+@@ -305,6 +296,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+                 config.shell.args.as_slice(),
+             ),
+         };
++        if shell_program.map_or(true, |p| p.trim().is_empty()) {
++            return Err("PanTerm refuses to spawn a default shell without [shell].program or -e".into());
++        }
+ 
+         let pty;
+         #[cfg(not(target_os = "windows"))]
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index d24e910..8d0702d 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -17,6 +17,7 @@ mod messenger;
+ mod mouse;
+ #[cfg(windows)]
+ mod panic;
++mod panterm_policy;
+ mod platform;
+ mod renderer;
+ mod router;
+@@ -130,23 +131,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     // to the console of the parent process, so we do it explicitly. This fails
+     // silently if the parent has no console.
+     #[cfg(windows)]
+-    unsafe {
+-        AttachConsole(ATTACH_PARENT_PROCESS);
+-    }
++    let console_attached = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) != 0 };
++    #[cfg(not(windows))]
++    let console_attached = false;
+ 
+     // Load command line options.
+     let args = cli::Cli::parse();
+ 
+-    let write_config_path = args.window_options.terminal_options.write_config.clone();
+-    if let Some(config_path) = write_config_path {
+-        let _ = setup_logs_by_filter_level("TRACE", false);
+-        rio_backend::config::create_config_file(config_path);
+-        return Ok(());
++    let Some(config_dir) = args.window_options.terminal_options.config_dir.clone() else {
++        panterm_policy::fatal_startup_error(
++            "--config-dir <DIR> is required (PanTerm reads configuration only from --config-dir and does not start a default shell)",
++            console_attached,
++        );
++    };
++    if !config_dir.is_dir() {
++        panterm_policy::fatal_startup_error(
++            &format!(
++                "--config-dir '{}' does not exist or is not a directory",
++                config_dir.display()
++            ),
++            console_attached,
++        );
+     }
++    #[cfg(target_os = "linux")]
++    rio_backend::sugarloaf::context::vulkan::set_pipeline_cache_dir(config_dir.clone());
++    rio_backend::config::set_config_dir(config_dir);
+ 
+     let (mut config, config_error) = match rio_backend::config::Config::try_load() {
+         Ok(config) => (config, None),
+-        Err(err) => (rio_backend::config::Config::default(), Some(err)),
++        Err(err) => {
++            panterm_policy::fatal_startup_error(
++                &format!(
++                    "failed to load configuration from '{}': {err:?}",
++                    rio_backend::config::config_file_path().display()
++                ),
++                console_attached,
++            );
++        }
+     };
+ 
+     let log_to_file = args.window_options.terminal_options.enable_log_file;
+@@ -160,6 +181,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let overrides = args.window_options.terminal_options.overrides();
+     overrides.apply(&mut config);
+ 
++    if config
++        .shell
++        .program
++        .as_deref()
++        .map_or(true, |p| p.trim().is_empty())
++    {
++        panterm_policy::fatal_startup_error(
++            "no program configured: set [shell].program in config.toml or pass -e <command>",
++            console_attached,
++        );
++    }
++
+     setup_environment_variables(&config);
+ 
+     let window_event_loop =
+diff --git a/frontends/rioterm/src/panterm_policy.rs b/frontends/rioterm/src/panterm_policy.rs
+new file mode 100644
+index 0000000..1e5c692
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_policy.rs
+@@ -0,0 +1,139 @@
++//! Single-purpose PanTerm action policy and fatal startup reporting.
++//!
++//! PanTerm exists solely as PanCode's window: users must never be able to open
++//! tabs, splits, extra windows, Rio's config editor, command palette, or
++//! arbitrary processes.
++//!
++//! `is_action_allowed` is an exhaustive `match` over every `Action` variant
++//! with NO wildcard arm. Any upstream Rio pin bump that adds or renames an
++//! `Action` fails to compile until that variant is explicitly classified here.
++
++use crate::bindings::Action;
++
++/// Classify every `Action` variant under the PanTerm lock rule:
++/// - Allowed: window control (size, fullscreen, minimise, hide, quit),
++///   clipboard, font size, terminal scrollback/selection, and key passthrough.
++/// - Refused: anything that creates a context, window, or process, or opens
++///   Rio's own interface (tabs, splits, config editor, quake, command palette,
++///   search, vi, hints, appearance theme override, log notice UI).
++#[inline]
++pub fn is_action_allowed(action: &Action) -> bool {
++    match action {
++        // Key encoding / passthrough
++        Action::Esc(_) | Action::ReceiveChar | Action::None => true,
++
++        // Clipboard and selection
++        Action::Paste
++        | Action::Copy
++        | Action::PasteSelection
++        | Action::ClearSelection
++        | Action::SelectAll
++        | Action::Mouse(_) => true,
++        #[cfg(not(any(target_os = "macos", windows)))]
++        Action::CopySelection => true,
++
++        // Font size
++        Action::IncreaseFontSize | Action::DecreaseFontSize | Action::ResetFontSize => {
++            true
++        }
++
++        // Terminal scrollback
++        Action::Scroll(_)
++        | Action::ScrollPageUp
++        | Action::ScrollPageDown
++        | Action::ScrollHalfPageUp
++        | Action::ScrollHalfPageDown
++        | Action::ScrollToTop
++        | Action::ScrollToBottom
++        | Action::ScrollToPrevPrompt
++        | Action::ScrollToNextPrompt
++        | Action::ClearHistory => true,
++
++        // Window lifecycle
++        Action::Hide
++        | Action::Minimize
++        | Action::Quit
++        | Action::ToggleFullscreen
++        | Action::ToggleMaximized => true,
++        #[cfg(target_os = "macos")]
++        Action::HideOtherApplications | Action::ToggleSimpleFullscreen => true,
++
++        // Refused: process/window/context creation
++        Action::Run(_)
++        | Action::SpawnNewInstance
++        | Action::WindowCreateNew
++        | Action::ConfigEditor
++        | Action::ToggleQuake => false,
++
++        // Refused: tabs
++        Action::TabCreateNew
++        | Action::MoveCurrentTabToPrev
++        | Action::MoveCurrentTabToNext
++        | Action::SelectNextTab
++        | Action::SelectPrevTab
++        | Action::TabCloseCurrent
++        | Action::CloseCurrentSplitOrTab
++        | Action::TabCloseUnfocused
++        | Action::SelectTab(_)
++        | Action::SelectLastTab => false,
++
++        // Refused: splits
++        Action::SplitRight
++        | Action::SplitDown
++        | Action::SelectNextSplit
++        | Action::SelectPrevSplit
++        | Action::SelectNextSplitOrTab
++        | Action::SelectPrevSplitOrTab
++        | Action::MoveDividerUp
++        | Action::MoveDividerDown
++        | Action::MoveDividerLeft
++        | Action::MoveDividerRight => false,
++
++        // Refused: Rio's own interfaces (palette, search, vi, hints, theme/notice UI)
++        Action::OpenCommandPalette
++        | Action::Hint(_)
++        | Action::ViMotion(_)
++        | Action::Vi(_)
++        | Action::ToggleViMode
++        | Action::Search(_)
++        | Action::SearchForward
++        | Action::SearchBackward
++        | Action::ToggleAppearanceTheme
++        | Action::ClearLogNotice => false,
++    }
++}
++
++/// Report a fatal startup error the way Rio reports fatal errors on each
++/// platform, and exit non-zero without launching a shell.
++pub fn fatal_startup_error(reason: &str, console_attached: bool) -> ! {
++    eprintln!("panterm: {reason}");
++
++    #[cfg(windows)]
++    {
++        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
++        use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
++        use windows_sys::Win32::UI::WindowsAndMessaging::{
++            MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MB_TASKMODAL,
++        };
++
++        let has_stderr_handle = unsafe {
++            let h = GetStdHandle(STD_ERROR_HANDLE);
++            !h.is_null() && h != INVALID_HANDLE_VALUE
++        };
++        if !console_attached && !has_stderr_handle {
++            unsafe {
++                MessageBoxW(
++                    std::ptr::null_mut(),
++                    crate::panic::win32_string(reason).as_ptr(),
++                    crate::panic::win32_string("PanTerm: Startup Error").as_ptr(),
++                    MB_ICONERROR | MB_OK | MB_SETFOREGROUND | MB_TASKMODAL,
++                );
++            }
++        }
++    }
++
++    #[cfg(not(windows))]
++    let _ = console_attached;
++
++    std::process::exit(1);
++}
+diff --git a/frontends/rioterm/src/router/mod.rs b/frontends/rioterm/src/router/mod.rs
+index 25fe9eb..b5361b0 100644
+--- a/frontends/rioterm/src/router/mod.rs
++++ b/frontends/rioterm/src/router/mod.rs
+@@ -153,7 +153,7 @@ impl Route<'_> {
+     #[inline]
+     pub fn report_error(&mut self, error: &RioError) {
+         if error.report == RioErrorType::ConfigurationNotFound {
+-            self.path = RoutePath::Welcome;
++            tracing::warn!("PanTerm configuration file not found during reload");
+             return;
+         }
+ 
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index 493c2ff..f3f8f69 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -1030,6 +1030,7 @@ impl Screen<'_> {
+             }
+ 
+             if binding.is_triggered_by(binding_mode.to_owned(), mods, &button)
++                && crate::panterm_policy::is_action_allowed(&binding.action)
+                 && binding.action == Act::PasteSelection
+             {
+                 let content = clipboard.get(ClipboardType::Selection);
+@@ -1087,6 +1088,9 @@ impl Screen<'_> {
+             };
+ 
+             if binding.is_triggered_by(binding_mode.to_owned(), mods, &key_match) {
++                if !crate::panterm_policy::is_action_allowed(&action) {
++                    continue;
++                }
+                 *ignore_chars.get_or_insert(true) &= action != Act::ReceiveChar;
+ 
+                 match &action {
+diff --git a/rio-backend/src/config/defaults.rs b/rio-backend/src/config/defaults.rs
+index 672679f..d7db6d9 100644
+--- a/rio-backend/src/config/defaults.rs
++++ b/rio-backend/src/config/defaults.rs
+@@ -37,20 +37,9 @@ pub fn default_margin() -> crate::config::layout::Margin {
+ 
+ #[inline]
+ pub fn default_shell() -> crate::config::Shell {
+-    #[cfg(not(target_os = "windows"))]
+-    {
+-        crate::config::Shell {
+-            program: None,
+-            args: vec![String::from("--login")],
+-        }
+-    }
+-
+-    #[cfg(target_os = "windows")]
+-    {
+-        crate::config::Shell {
+-            program: Some(String::from("powershell")),
+-            args: vec![],
+-        }
++    crate::config::Shell {
++        program: None,
++        args: vec![],
+     }
+ }
+ 
+diff --git a/rio-backend/src/config/mod.rs b/rio-backend/src/config/mod.rs
+index e790a80..0c20365 100644
+--- a/rio-backend/src/config/mod.rs
++++ b/rio-backend/src/config/mod.rs
+@@ -270,39 +270,19 @@ pub struct CursorConfig {
+     pub blinking_interval: u64,
+ }
+ 
+-#[cfg(target_os = "macos")]
+-#[inline]
+-pub fn config_dir_path() -> PathBuf {
+-    std::env::var("RIO_CONFIG_HOME")
+-        .map(PathBuf::from)
+-        .unwrap_or(dirs::home_dir().unwrap().join(".config").join("rio"))
+-}
++static CONFIG_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+ 
+-#[cfg(target_os = "windows")]
+-#[inline]
+-pub fn config_dir_path() -> PathBuf {
+-    std::env::var("RIO_CONFIG_HOME")
+-        .map(PathBuf::from)
+-        .unwrap_or(
+-            dirs::home_dir()
+-                .unwrap()
+-                .join("AppData")
+-                .join("Local")
+-                .join("rio"),
+-        )
++/// Set PanTerm's sole configuration directory (passed via `--config-dir`).
++pub fn set_config_dir(path: PathBuf) {
++    let _ = CONFIG_DIR.set(path);
+ }
+ 
+-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+ #[inline]
+ pub fn config_dir_path() -> PathBuf {
+-    std::env::var("RIO_CONFIG_HOME")
+-        .map(PathBuf::from)
+-        .unwrap_or(
+-            std::env::var("XDG_CONFIG_HOME")
+-                .map(PathBuf::from)
+-                .unwrap_or(dirs::home_dir().unwrap().join(".config"))
+-                .join("rio"),
+-        )
++    CONFIG_DIR
++        .get()
++        .cloned()
++        .expect("PanTerm requires --config-dir to be set before reading configuration")
+ }
+ 
+ #[inline]
+diff --git a/rio-window/src/platform_impl/macos/app_delegate.rs b/rio-window/src/platform_impl/macos/app_delegate.rs
+index 5a24c96..ddc3b2d 100644
+--- a/rio-window/src/platform_impl/macos/app_delegate.rs
++++ b/rio-window/src/platform_impl/macos/app_delegate.rs
+@@ -150,24 +150,7 @@ declare_class!(
+         #[method(applicationDockMenu:)]
+         fn dock_menu(&self, _sender: Option<&AnyObject>) -> *mut NSMenu {
+             let mtm = MainThreadMarker::from(self);
+-
+             let menubar = NSMenu::new(mtm);
+-            let new_window_item_title = ns_string!("New Window");
+-            let new_window_item = menu_item(
+-                mtm,
+-                new_window_item_title,
+-                Some(sel!(rioCreateWindow:)),
+-                None,
+-            );
+-            let new_tab_item_title = ns_string!("New Tab");
+-            let new_tab_item = menu_item(
+-                mtm,
+-                new_tab_item_title,
+-                Some(sel!(rioCreateTab:)),
+-                None,
+-            );
+-            menubar.addItem(&new_window_item);
+-            menubar.addItem(&new_tab_item);
+             Retained::<NSMenu>::autorelease_return(menubar)
+         }
+ 
+diff --git a/rio-window/src/platform_impl/macos/menu.rs b/rio-window/src/platform_impl/macos/menu.rs
+index c399c05..d7977c7 100644
+--- a/rio-window/src/platform_impl/macos/menu.rs
++++ b/rio-window/src/platform_impl/macos/menu.rs
+@@ -14,14 +14,12 @@ pub fn initialize(app: &NSApplication) {
+     let menubar = NSMenu::new(mtm);
+ 
+     let app_menu_item = NSMenuItem::new(mtm);
+-    let shell_menu_item = NSMenuItem::new(mtm);
+     let edit_menu_item = NSMenuItem::new(mtm);
+     let view_menu_item = NSMenuItem::new(mtm);
+     let help_menu_item = NSMenuItem::new(mtm);
+     let window_menu_item = NSMenuItem::new(mtm);
+ 
+     menubar.addItem(&app_menu_item);
+-    menubar.addItem(&shell_menu_item);
+     menubar.addItem(&edit_menu_item);
+     menubar.addItem(&view_menu_item);
+     menubar.addItem(&window_menu_item);
+@@ -47,17 +45,6 @@ pub fn initialize(app: &NSApplication) {
+     // Separator menu item
+     let sep_first = NSMenuItem::separatorItem(mtm);
+ 
+-    let open_config_title = ns_string!("Edit Configuration");
+-    let open_config = menu_item(
+-        mtm,
+-        open_config_title,
+-        Some(sel!(openConfig:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!(","),
+-            masks: Some(NSEventModifierFlags::NSEventModifierFlagCommand),
+-        }),
+-    );
+-
+     // Hide application menu item
+     let hide_item_title = ns_string!("Hide ").stringByAppendingString(&process_name);
+     let hide_item = menu_item(
+@@ -109,65 +96,6 @@ pub fn initialize(app: &NSApplication) {
+         }),
+     );
+ 
+-    // New window menu item
+-    let create_window_item_title = ns_string!("New Window");
+-    let create_window_item = menu_item(
+-        mtm,
+-        create_window_item_title,
+-        Some(sel!(rioCreateWindow:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!("n"),
+-            masks: Some(NSEventModifierFlags::NSEventModifierFlagCommand),
+-        }),
+-    );
+-
+-    let create_tab_item_title = ns_string!("New Tab");
+-    let create_tab_item = menu_item(
+-        mtm,
+-        create_tab_item_title,
+-        Some(sel!(rioCreateTab:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!("t"),
+-            masks: Some(NSEventModifierFlags::NSEventModifierFlagCommand),
+-        }),
+-    );
+-
+-    let close_item_title = ns_string!("Close");
+-    let close_item = menu_item(
+-        mtm,
+-        close_item_title,
+-        Some(sel!(rioClose:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!("w"),
+-            masks: Some(NSEventModifierFlags::NSEventModifierFlagCommand),
+-        }),
+-    );
+-
+-    let create_split_horizontally_item_title = ns_string!("Split Right");
+-    let create_split_horizontally_item = menu_item(
+-        mtm,
+-        create_split_horizontally_item_title,
+-        Some(sel!(rioSplitRight:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!("d"),
+-            masks: Some(NSEventModifierFlags::NSEventModifierFlagCommand),
+-        }),
+-    );
+-
+-    let create_split_vertical_item_title = ns_string!("Split Down");
+-    let create_split_vertical_item = menu_item(
+-        mtm,
+-        create_split_vertical_item_title,
+-        Some(sel!(rioSplitDown:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!("d"),
+-            masks: Some(
+-                NSEventModifierFlags::NSEventModifierFlagCommand
+-                    | NSEventModifierFlags::NSEventModifierFlagShift,
+-            ),
+-        }),
+-    );
+-
+     let copy_title = ns_string!("Copy");
+     let copy_item = menu_item(
+         mtm,
+@@ -189,7 +117,6 @@ pub fn initialize(app: &NSApplication) {
+         }),
+     );
+ 
+-    let shell_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Shell")) };
+     let edit_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Edit")) };
+     let view_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("View")) };
+     let window_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Window")) };
+@@ -198,19 +125,12 @@ pub fn initialize(app: &NSApplication) {
+     app_menu.addItem(&about_item);
+     app_menu.addItem(&sep_first);
+     app_menu.addItem(&services_item);
+-    app_menu.addItem(&open_config);
+     app_menu.addItem(&hide_item);
+     app_menu.addItem(&hide_others_item);
+     app_menu.addItem(&show_all_item);
+     app_menu.addItem(&sep);
+     app_menu.addItem(&quit_item);
+     app_menu_item.setSubmenu(Some(&app_menu));
+-    shell_menu.addItem(&create_window_item);
+-    shell_menu.addItem(&create_tab_item);
+-    shell_menu.addItem(&close_item);
+-    shell_menu.addItem(&create_split_horizontally_item);
+-    shell_menu.addItem(&create_split_vertical_item);
+-    shell_menu_item.setSubmenu(Some(&shell_menu));
+     edit_menu.addItem(&copy_item);
+     edit_menu.addItem(&paste_item);
+     edit_menu_item.setSubmenu(Some(&edit_menu));
+diff --git a/sugarloaf/src/context/vulkan.rs b/sugarloaf/src/context/vulkan.rs
+index 6b3be34..35f2dee 100644
+--- a/sugarloaf/src/context/vulkan.rs
++++ b/sugarloaf/src/context/vulkan.rs
+@@ -1047,19 +1047,20 @@ impl Drop for VulkanContext {
+ // Pipeline cache (load on `new`, save on `Drop`)
+ // =======================================================================
+ 
+-/// Path to the on-disk pipeline cache. Returns `None` if neither
+-/// `XDG_CACHE_HOME` nor `HOME` is set.
++static VULKAN_CACHE_DIR: std::sync::OnceLock<std::path::PathBuf> =
++    std::sync::OnceLock::new();
++
++/// Direct the Vulkan pipeline cache into PanTerm's `--config-dir` so nothing is
++/// written under `~/.cache/rio` or `$XDG_CACHE_HOME/rio`.
++pub fn set_pipeline_cache_dir(dir: std::path::PathBuf) {
++    let _ = VULKAN_CACHE_DIR.set(dir);
++}
++
++/// Path to the on-disk pipeline cache inside PanTerm's `--config-dir`.
+ fn pipeline_cache_path() -> Option<std::path::PathBuf> {
+-    let dir = if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
+-        std::path::PathBuf::from(xdg)
+-    } else if let Some(home) = std::env::var_os("HOME") {
+-        let mut p = std::path::PathBuf::from(home);
+-        p.push(".cache");
+-        p
+-    } else {
+-        return None;
+-    };
+-    Some(dir.join("rio").join("sugarloaf-vulkan.cache"))
++    VULKAN_CACHE_DIR
++        .get()
++        .map(|dir| dir.join("sugarloaf-vulkan.cache"))
+ }
+ 
+ fn create_pipeline_cache(device: &Device) -> vk::PipelineCache {

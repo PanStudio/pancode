@@ -1,0 +1,309 @@
+From 5a75a570b87527629442bdd27b03024ff6a40872 Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Sun, 6 Dec 2026 17:57:22 -0600
+Subject: [PATCH] panterm: DirectWrite MapCharacters fallback and embedded
+ PanCode glyph coverage
+
+What PanCode gets:
+- Eliminates the ~540 ms Windows first-paint fallback stall for all Unicode
+  code points (not just one glyph) by replacing the `font-kit` system-font walk
+  in `sugarloaf/src/font/windows.rs` with a single cached DirectWrite
+  `IDWriteFontFallback::MapCharacters` call via `dwrote` (already in
+  `Cargo.lock`, with `default-features = false`).
+- Guarantees zero missing PanCode glyphs on first paint without consulting
+  system fonts by embedding DejaVuSansMono 2.37, DejaVuSans 2.37, and
+  SymbolsNerdFontMono 3.4.0 via `sugarloaf/src/font/panterm_embedded.rs`
+  (covering all 18 gaps between `CascadiaCodeNF.ttf` and PanCode's source-
+  derived repertoire, enforced by `apps/panterm/scripts/check-glyphs.py`).
+
+---
+ Cargo.lock                             |   1 +
+ sugarloaf/Cargo.toml                   |   3 +
+ sugarloaf/src/font/mod.rs              |  11 ++
+ sugarloaf/src/font/panterm_embedded.rs |  28 +++++
+ sugarloaf/src/font/windows.rs          | 168 ++++++++++++++-----------
+ 5 files changed, 140 insertions(+), 71 deletions(-)
+ create mode 100644 sugarloaf/src/font/panterm_embedded.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index de52ae7..5d3d633 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4629,6 +4629,7 @@ dependencies = [
+  "criterion",
+  "dashmap",
+  "deflate",
++ "dwrote",
+  "font-kit",
+  "fontconfig-parser",
+  "futures",
+diff --git a/sugarloaf/Cargo.toml b/sugarloaf/Cargo.toml
+index 8256543..f526c08 100644
+--- a/sugarloaf/Cargo.toml
++++ b/sugarloaf/Cargo.toml
+@@ -122,6 +122,9 @@ ash = "0.38.0"
+ # only Debian-packaged DirectWrite binding (winapi 0.3) is fading out and the
+ # higher-level `windows` crate isn't in Debian at all.
+ 
++[target.'cfg(target_os = "windows")'.dependencies]
++dwrote = { version = "0.11.5", default-features = false }
++
+ [dev-dependencies]
+ rio-window = { workspace = true }
+ png = "0.17.16"
+diff --git a/sugarloaf/src/font/mod.rs b/sugarloaf/src/font/mod.rs
+index ba4199d..724b583 100644
+--- a/sugarloaf/src/font/mod.rs
++++ b/sugarloaf/src/font/mod.rs
+@@ -12,6 +12,8 @@ pub mod loader;
+ #[cfg(target_os = "macos")]
+ pub mod macos;
+ pub mod metrics;
++#[cfg(not(target_arch = "wasm32"))]
++mod panterm_embedded;
+ // Lives in rio-fonts so librio's CPU renderers share the same table;
+ // re-exported here to keep the sugarloaf-internal path stable.
+ pub use rio_fonts::nerd_font as nerd_font_attributes;
+@@ -982,6 +984,15 @@ impl FontLibraryData {
+             }
+         }
+ 
++        // Register PanTerm's embedded fallback fonts so every code point in
++        // PanCode's repertoire resolves in memory without platform font
++        // discovery on first paint.
++        for font_bytes in panterm_embedded::EMBEDDED_FALLBACK_FONTS {
++            if let Ok(font_data) = FontData::from_static_slice(font_bytes) {
++                self.insert(font_data);
++            }
++        }
++
+         // On macOS, append CoreText's default cascade list for the primary
+         // font. Dynamic fallback: we let CoreText name every font it would
+         // normally fall back to (emoji, CJK, symbols, script typefaces) so
+diff --git a/sugarloaf/src/font/panterm_embedded.rs b/sugarloaf/src/font/panterm_embedded.rs
+new file mode 100644
+index 0000000..a3509b2
+--- /dev/null
++++ b/sugarloaf/src/font/panterm_embedded.rs
+@@ -0,0 +1,28 @@
++//! Embedded fallback fonts covering PanCode's full visible glyph repertoire.
++//!
++//! Files under `resources/PanTerm/` are staged and SHA-256 verified by
++//! `apps/panterm/build.sh` from `apps/panterm/upstream.lock`, and coverage is
++//! verified against PanCode's source before compilation by
++//! `apps/panterm/scripts/check-glyphs.py`.
++
++/// DejaVu Sans Mono 2.37 (Bitstream Vera / Public Domain): monospace fallback
++/// covering 16 of the 17 standard Unicode gaps in CascadiaCodeNF, including
++/// `∀` (U+2200) in the `▐∀▌` brand mark.
++pub const FONT_DEJAVU_SANS_MONO: &[u8] =
++    include_bytes!("./resources/PanTerm/DejaVuSansMono.ttf");
++
++/// DejaVu Sans 2.37 (Bitstream Vera / Public Domain): covers `⟳` (U+27F3) and
++/// remaining mathematical/symbol glyphs absent from monospace faces.
++pub const FONT_DEJAVU_SANS: &[u8] =
++    include_bytes!("./resources/PanTerm/DejaVuSans.ttf");
++
++/// Symbols Nerd Font Mono 3.4.0 (MIT): covers PanCode's opt-in Nerd Font glyph
++/// U+EE9C (`nf-fa-brain`) and modern Nerd Font icon code points.
++pub const FONT_SYMBOLS_NERD_MONO: &[u8] =
++    include_bytes!("./resources/PanTerm/SymbolsNerdFontMono-Regular.ttf");
++
++pub const EMBEDDED_FALLBACK_FONTS: [&[u8]; 3] = [
++    FONT_DEJAVU_SANS_MONO,
++    FONT_DEJAVU_SANS,
++    FONT_SYMBOLS_NERD_MONO,
++];
+diff --git a/sugarloaf/src/font/windows.rs b/sugarloaf/src/font/windows.rs
+index 2d596b2..677e541 100644
+--- a/sugarloaf/src/font/windows.rs
++++ b/sugarloaf/src/font/windows.rs
+@@ -1,91 +1,117 @@
+-//! Windows per-codepoint font discovery via font-kit walk.
++//! Windows per-codepoint font discovery via DirectWrite `IDWriteFontFallback::MapCharacters`.
+ //!
+-//! On Linux we get this via fontconfig's `FcFontSort` + `FcCharSet`
+-//! (a single C call returns sorted candidates). On Windows there's no
+-//! equivalent in our dep tree — `IDWriteFontFallback::MapCharacters`
+-//! would be the moral twin but lives in the `windows` / `dwrote` crates,
+-//! neither of which Debian ships, so we'd violate the workspace's
+-//! Debian-only constraint.
+-//!
+-//! The fallback approach here: ask font-kit for every installed font,
+-//! then mmap each and probe its CMAP for the codepoint via ttf-parser.
+-//! Slower per cold lookup than DirectWrite (we touch every font file
+-//! once until we hit a match), but cached at the font-cache layer so
+-//! the cost amortizes to zero after the first hit per codepoint per
+-//! session. doesn't ship Windows discovery yet either, so this
+-//! still puts us ahead.
+-//!
+-//! Future replacement path: when either `windows` or `dwrote` lands in
+-//! Debian, swap the body of `discover_fallback` for a single
+-//! `IDWriteFontFallback::MapCharacters` call and delete the walk.
++//! Replaces upstream's font-kit `SystemSource::all_fonts()` full-directory walk
++//! and per-font mmap/CMAP scan (which stalled ~540 ms on the first missing
++//! codepoint) with a single cached DirectWrite fallback lookup.
+ 
++use std::borrow::Cow;
+ use std::path::PathBuf;
+-use std::sync::OnceLock;
++use std::sync::{Mutex, OnceLock};
++
++use dwrote::{
++    FontCollection, FontFallback, FontStretch, FontStyle, FontWeight,
++    TextAnalysisSource, TextAnalysisSourceMethods,
++};
+ 
+-use font_kit::handle::Handle;
+-use font_kit::source::SystemSource;
+-use memmap2::Mmap;
++struct DWriteFallback {
++    fallback: FontFallback,
++    collection: FontCollection,
++}
++
++// SAFETY: DirectWrite's shared `IDWriteFontFallback` and `IDWriteFontCollection`
++// COM objects (created via `DWRITE_FACTORY_TYPE_SHARED`) are free-threaded and
++// safe to send across threads; access is serialized through the `Mutex`.
++unsafe impl Send for DWriteFallback {}
+ 
+-/// Cached list of every installed font path + collection index.
+-/// Built once on first miss; subsequent misses iterate in-memory only.
+-/// `Vec<(PathBuf, u32)>` rather than `Vec<Handle>` so we don't hold
+-/// onto font-kit's Memory variant (would defeat the lazy mmap).
+-static SYSTEM_FONTS: OnceLock<Vec<(PathBuf, u32)>> = OnceLock::new();
++static DWRITE_FALLBACK: OnceLock<Option<Mutex<DWriteFallback>>> = OnceLock::new();
+ 
+-fn system_font_index() -> &'static [(PathBuf, u32)] {
+-    SYSTEM_FONTS
++fn dwrite_fallback() -> Option<&'static Mutex<DWriteFallback>> {
++    DWRITE_FALLBACK
+         .get_or_init(|| {
+-            let source = SystemSource::new();
+-            source
+-                .all_fonts()
+-                .unwrap_or_default()
+-                .into_iter()
+-                .filter_map(|h| match h {
+-                    Handle::Path { path, font_index } => Some((path, font_index)),
+-                    Handle::Memory { .. } => None,
+-                })
+-                .collect()
++            let fallback = FontFallback::get_system_fallback()?;
++            let collection = FontCollection::system();
++            Some(Mutex::new(DWriteFallback {
++                fallback,
++                collection,
++            }))
+         })
+-        .as_slice()
++        .as_ref()
+ }
+ 
+-/// Find a font file installed on the system that contains `ch`.
++struct SingleCharSource {
++    utf16_len: u32,
++}
++
++impl TextAnalysisSourceMethods for SingleCharSource {
++    fn get_locale_name(&self, text_position: u32) -> (Cow<'_, str>, u32) {
++        (Cow::Borrowed(""), self.utf16_len.saturating_sub(text_position))
++    }
++
++    fn get_paragraph_reading_direction(&self) -> u32 {
++        // DWRITE_READING_DIRECTION_LEFT_TO_RIGHT = 0
++        0
++    }
++}
++
++/// Find a system font file that contains `ch` using DirectWrite's
++/// `IDWriteFontFallback::MapCharacters`.
+ ///
+-/// The signature mirrors `font/linux.rs::discover_fallback` so the
+-/// cross-platform call site in `FontLibrary::resolve_font_for_char`
+-/// stays platform-uniform. Style hints are accepted but ignored on
+-/// this path — picking the right weight/italic among multiple matches
+-/// would require reading each candidate's `OS/2` table, and the
+-/// payoff is small for fallback glyphs (CJK, emoji, symbols are
+-/// usually single-weight families anyway).
++/// Mirrors `font/linux.rs::discover_fallback` so `FontLibrary::resolve_font_for_char`
++/// remains platform-uniform.
+ pub fn discover_fallback(
+     _primary_family: &str,
+     ch: char,
+     _want_mono: bool,
+-    _want_bold: bool,
+-    _want_italic: bool,
++    want_bold: bool,
++    want_italic: bool,
+ ) -> Option<(PathBuf, u32)> {
+-    for (path, face_index) in system_font_index() {
+-        if face_contains_char(path, *face_index, ch) {
+-            return Some((path.clone(), *face_index));
+-        }
+-    }
+-    None
+-}
++    let state_lock = dwrite_fallback()?;
++    let state = state_lock.lock().ok()?;
+ 
+-/// `true` if the font at `(path, face_index)` declares a glyph for
+-/// `ch`. mmap + parse + CMAP lookup; fast in practice (< 1 ms per
+-/// font) because ttf-parser only walks the table directory and the
+-/// CMAP, not the full font.
+-fn face_contains_char(path: &PathBuf, face_index: u32, ch: char) -> bool {
+-    let Ok(file) = std::fs::File::open(path) else {
+-        return false;
+-    };
+-    let Ok(mmap) = (unsafe { Mmap::map(&file) }) else {
+-        return false;
++    let mut utf16 = [0u16; 2];
++    let encoded = ch.encode_utf16(&mut utf16);
++    let utf16_len = encoded.len() as u32;
++
++    let source = TextAnalysisSource::from_text(
++        Box::new(SingleCharSource { utf16_len }),
++        Cow::Borrowed(encoded),
++    );
++
++    let weight = if want_bold {
++        FontWeight::Bold
++    } else {
++        FontWeight::Regular
+     };
+-    let Ok(face) = ttf_parser::Face::parse(&mmap, face_index) else {
+-        return false;
++    let style = if want_italic {
++        FontStyle::Italic
++    } else {
++        FontStyle::Normal
+     };
+-    face.glyph_index(ch).is_some()
++
++    // Pass `None` for `base_family`:
++    // 1. We are only invoked after primary + embedded fonts missed `ch`, so we
++    //    want DirectWrite's system fallback table directly.
++    // 2. `dwrote 0.11.5`'s `FontFallback::map_characters` has a dangling-pointer
++    //    bug when `base_family` is `Some(...)` (`to_wide_null().as_mut_ptr()`).
++    let mapped = state.fallback.map_characters(
++        &source,
++        0,
++        utf16_len,
++        &state.collection,
++        None,
++        weight,
++        style,
++        FontStretch::Normal,
++    );
++
++    if mapped.mapped_length == 0 {
++        return None;
++    }
++
++    let font = mapped.mapped_font?;
++    let face = font.create_font_face();
++    let face_index = face.get_index();
++    let files = face.files().ok()?;
++    let path = files.first()?.font_file_path().ok()?;
++    Some((path, face_index))
+ }

@@ -1,0 +1,135 @@
+# PanTerm configuration template (apps/panterm/brand/config.toml).
+#
+# This is the single configuration template for PanTerm. The PanCode launcher
+# copies or materializes this template into PanCode's managed config directory
+# (passed to `panterm --config-dir <dir>`) and populates `[shell]` with the
+# PanCode entry command. PanTerm never reads RIO_CONFIG_HOME or ~/.config/rio
+# and refuses to start without `--config-dir` and a configured `[shell].program`.
+#
+# Every key below carries the reason it is set. Keys omitted here inherit
+# upstream Rio defaults deliberately (notably `target-fps`, which is left unset
+# so presentation follows the display refresh rate; setting `240` was measured
+# to collapse displayed frames to ~18 fps).
+
+# PanCode owns session exit and clean shutdown; suppress Rio's terminal quit prompt.
+confirm-before-quit = false
+
+# Do not extract shell-integration scripts or inject zsh/fish hooks; PanTerm
+# launches PanCode, not an interactive shell, and must not write extra files.
+shell-integration = false
+
+# PanCode renders its own fullscreen TUI and transcript scroll state; hide
+# terminal scrollbar chrome so the window reads as a PanCode app.
+enable-scroll-bar = false
+
+# Preset DEC mode 2027 grapheme clustering so multi-codepoint emoji and PanCode
+# glyphs align to cell boundaries on first paint.
+grapheme-clustering = true
+
+# Keep the mouse pointer out of the way while typing in the PanCode composer.
+hide-mouse-cursor-when-typing = true
+
+# Bounded terminal scrollback when running PanCode in standard (non-alt-screen) mode.
+scrollback-history-limit = 10000
+
+# PanCode manages its own outer TUI framing; zero terminal margin eliminates an
+# extra border strip around the fullscreen interface.
+margin = [0]
+
+# Forward macOS Option+<key> as Alt+<key> so PanCode shortcuts (Alt+E, Alt+K,
+# Alt+W) work instead of composing dead-key characters.
+option-as-alt = "both"
+
+[title]
+# Keep the window title branded as PanCode rather than showing shell/path chrome.
+content = "PanCode"
+# Initial title before any OSC title sequence arrives.
+placeholder = "PanCode"
+
+[window]
+# Open a normal desktop window while PanCode runs TUI fullscreen inside it
+# (OS fullscreen remains an optional user toggle).
+mode = "Windowed"
+# Default logical window geometry matching the validated measurement rig so
+# transcript, panes, and footer fit without an immediate resize.
+width = 1600
+height = 1000
+# Retain native title bar and borders for drag, resize, snap, and full mouse
+# support; Windows tints the native title bar to `[colors].background`.
+decorations = "Enabled"
+# Opaque surface skips alpha-capable adapter negotiation and preserves PanCode's
+# contrast-solved theme palette.
+opacity = 1.0
+# Interpret hex and ANSI colors in sRGB to match `src/core/theme-token-hex.ts`.
+colorspace = "srgb"
+
+[navigation]
+# Remove Rio's tab bar/island chrome completely (single-purpose PanCode window).
+mode = "Plain"
+# Never reserve a top tab-strip band for the single PanCode context.
+hide-if-single = true
+
+[renderer]
+# Event-driven rendering holds 120 presents/s at ~13.5 ms present-to-glass;
+# `Game` strategy adds a full frame of latency (~24 ms) and burns idle GPU cycles.
+strategy = "Events"
+# Keep live agent/worker output updating while the PanCode window is visible
+# beside an editor or browser.
+disable-unfocused-render = false
+# Stop GPU work when the window is minimized or completely occluded.
+disable-occluded-render = true
+
+[fonts]
+# Readable default cell size on standard and HiDPI panels; users can still zoom
+# with Ctrl/Cmd + / - / 0.
+size = 14
+# Geometrically draw box-drawing and block characters at exact cell boundaries
+# for crisp PanCode borders, frames, and progress bars.
+use-drawable-chars = true
+
+[cursor]
+# Match PanCode's composer cursor shape.
+shape = "Block"
+# Avoid idle wakeup frames while reading output.
+blinking = false
+
+[colors]
+# Canonical PanCode dark palette from `apps/pancode-gui/client/design/brand.css`
+# (`:root[data-theme="dark"]`) and `src/core/theme-token-hex.ts`.
+# PanCode reads `background` via OSC 11 and adapts raised/selection surfaces
+# from this ground; Windows DWM also tints the title bar to this color.
+background = "#0e1113"
+foreground = "#ebeff2"
+cursor = "#07e4b4"
+selection-background = "#001a12"
+selection-foreground = "#ebeff2"
+
+# ANSI 16 palette aligned to PanCode's dark semantic tokens so child tool output
+# (git diff, compilers, tests) stays cohesive with PanCode's own chrome.
+black = "#151a1d"
+red = "#ff6b60"
+green = "#61e165"
+yellow = "#f2b106"
+blue = "#4aa8ff"
+magenta = "#c3affe"
+cyan = "#08d4a7"
+white = "#d6d2c7"
+
+light-black = "#6a757a"
+light-red = "#ff6b60"
+light-green = "#61e165"
+light-yellow = "#f2b106"
+light-blue = "#7dbdfd"
+light-magenta = "#c3affe"
+light-cyan = "#0becbb"
+light-white = "#f1eee6"
+
+# Refused Rio actions (tabs, splits, new windows, config editor, command palette,
+# search/vi/hint modes) are stripped from default, platform, mouse, and config
+# bindings in Patch 2 (`panterm_policy.rs`), so no manual `ReceiveChar` table is
+# required here.
+
+# The launcher populates `[shell]` in the runtime `--config-dir` copy, e.g.:
+# [shell]
+# program = "/path/to/pancode"
+# args = []

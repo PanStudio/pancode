@@ -1,0 +1,88 @@
+# Pinned inputs for PanTerm (apps/panterm/).
+# Single tracked source of truth for PanTerm's version, upstream Rio pin,
+# build toolchains, runtime packages, and embedded fallback fonts.
+# Rust toolchain version is NOT restated here: build.sh reads upstream's rust-toolchain.toml.
+
+[panterm]
+version = "0.5.32-1"
+product_name = "PanTerm"
+window_title = "PanCode"
+company_name = "PanCode"
+app_id = "dev.pancode.PanCode"
+bundle_identifier = "dev.pancode.PanCode"
+
+[upstream]
+repo = "https://github.com/raphamorim/rio.git"
+tag = "v0.5.32"
+sha = "54f7f9257ba84af84cccfc087fe4be50da6f1ded"
+
+[tools.cargo_xwin]
+version = "0.24.2"
+url = "https://github.com/rust-cross/cargo-xwin/releases/download/v0.24.2/cargo-xwin-v0.24.2.x86_64-unknown-linux-musl.tar.gz"
+sha256 = "b17075336a26dbbb11e6ad02c91b198da175f2fab7e252ca60cce532ab61337d"
+
+[tools.llvm]
+version = "23.1.7"
+url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-Linux-X64.tar.xz"
+sha256 = "18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78"
+
+[tools.glslang]
+# Khronos GLSL -> SPIR-V compiler needed by sugarloaf/build.rs for Linux Vulkan shaders.
+version = "16.7.0"
+url = "https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-linux-x86_64-release.tar.gz"
+sha256 = "d0b5b4e5c49555481787cbe609dc1852e5b3c2c077d2ff2c1c1286f2d8697b9c"
+
+[tools.cargo_zigbuild]
+# Targets the declared [linux].glibc_floor without needing a container runtime or host glibc downgrade.
+version = "0.24.1"
+url = "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.24.1/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz"
+sha256 = "f09b180a517af0e4dd4bffc921bb88e5ab705452a9dd948c61e489b3020c68c2"
+
+[tools.zig]
+# Supplies glibc 2.28 link stubs and static libc++/libc++abi/libunwind for C++ dependencies.
+version = "0.17.1"
+url = "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz"
+sha256 = "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+
+[linux]
+# Declared Linux x64 glibc floor (RHEL 8, Ubuntu 20.04, Debian 11 and newer).
+# Passed as `--target x86_64-unknown-linux-gnu.<glibc_floor>` to cargo-zigbuild
+# and enforced post-build against `objdump -T` and `readelf -V`.
+glibc_floor = "2.28"
+
+[tools.xwin]
+# Visual Studio major version, Windows 11 SDK version, and MSVC CRT manifest version
+# passed to cargo-xwin via XWIN_VERSION, XWIN_SDK_VERSION, XWIN_CRT_VERSION.
+# Note: xwin matches the VS manifest CRT id ("14.44.17.14", which provides MSVC 14.44.35220).
+version = "17"
+sdk_version = "10.0.26100"
+crt_version = "14.44.17.14"
+
+[packages.conpty]
+version = "1.25.261109001"
+url = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/1.25.261109001/microsoft.windows.console.conpty.1.25.261109001.nupkg"
+sha256 = "3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09"
+conpty_dll_member = "runtimes/win-x64/native/conpty.dll"
+conpty_dll_sha256 = "e971856f89748dc3b458125e9afdd79b5e9574a7c937676116d3cbbd3b71f492"
+openconsole_x64_member = "build/native/runtimes/x64/OpenConsole.exe"
+openconsole_x64_sha256 = "b17e48b07ef153b420f0a6e178bacd31fb4c3390e21ae746586213fc0719a775"
+
+[fonts.dejavu]
+# Bitstream Vera / Arev / DejaVu public-domain licence (brand/fonts/LICENSE-DejaVu.txt).
+# Covers all 17 standard Unicode gaps between PanCode's repertoire and Rio's embedded CascadiaCodeNF.ttf.
+version = "2.37"
+url = "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2"
+sha256 = "fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7"
+mono_member = "dejavu-fonts-ttf-2.37/ttf/DejaVuSansMono.ttf"
+mono_sha256 = "b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582"
+sans_member = "dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf"
+sans_sha256 = "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
+
+[fonts.nerd_symbols]
+# MIT licence (brand/fonts/LICENSE-NerdFonts.txt).
+# Covers PanCode's opt-in Nerd Font glyph U+EE9C (nf-fa-brain) and modern Nerd Font symbols.
+version = "3.4.0"
+url = "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.tar.xz"
+sha256 = "7f8c090da3b0eaa7108646bf34cbbb6ed13d5358a72460522108b06c7ecd716a"
+mono_member = "SymbolsNerdFontMono-Regular.ttf"
+mono_sha256 = "f0f624d9b474bea1662cf7e862d44aebe1ae1f6c7f9cb7a0ca5d0e5ac9561c60"

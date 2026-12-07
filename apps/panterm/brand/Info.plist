@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleAllowMixedLocalizations</key>
+  <true/>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>English</string>
+  <key>CFBundleDisplayName</key>
+  <string>PanCode</string>
+  <key>CFBundleExecutable</key>
+  <string>panterm</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.pancode.PanCode</string>
+  <key>CFBundleGetInfoString</key>
+  <string>PanCode terminal window (PanTerm)</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>PanCode</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleIconFile</key>
+  <string>panterm</string>
+  <key>CFBundleShortVersionString</key>
+  <string>{{PANTERM_VERSION}}</string>
+  <key>CFBundleVersion</key>
+  <string>{{PANTERM_VERSION}}</string>
+  <key>CSResourcesFileMapped</key>
+  <true/>
+  <key>LSRequiresNativeExecution</key>
+  <true/>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.developer-tools</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>10.15.7</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>An application in PanCode would like to access AppleScript.</string>
+  <key>NSSystemAdministrationUsageDescription</key>
+  <string>An application in PanCode requires elevated permissions.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>A program running inside PanCode would like to access the local network.</string>
+  <key>NSRequiresAquaSystemAppearance</key>
+  <string>NO</string>
+  <key>NSSupportsSuddenTermination</key>
+  <false/>
+  <key>TICapsLockLanguageSwitchCapable</key>
+  <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>PanCode. Built on Rio (MIT, Copyright (c) Raphael Amorim).</string>
+</dict>
+</plist>

@@ -1,0 +1,650 @@
+From de594a40b31ecffa57f8e2e429b1f1f1574fe416 Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Sun, 6 Dec 2026 17:57:22 -0600
+Subject: [PATCH] panterm: rebrand identity, version source, and cross-host
+ Windows resources
+
+What PanCode gets:
+- Every user- and program-visible surface reports PanCode or PanTerm with no
+  remaining Rio identity: binary name `panterm`, XTVERSION `PanTerm <version>`,
+  `TERM_PROGRAM=PanTerm`, window title `PanCode`, desktop app id
+  `dev.pancode.PanCode` (case preserved so Linux desktop shells match PanCode's
+  `.desktop` entry), notifications, and panic dialogs.
+- Single source of truth: `rio-vt/build.rs` and `frontends/rioterm/panterm_build.rs`
+  read `[panterm]` from `panterm.lock` (staged from `apps/panterm/upstream.lock`).
+- Host-independent Windows PE resources: `panterm_build.rs` compiles the
+  8-frame PanCode icon and VERSIONINFO via `llvm-rc` (or `rc.exe`) whenever
+  `CARGO_CFG_TARGET_OS == "windows"`, failing the build if the resource cannot
+  be produced so cross-built binaries never ship without an exe/taskbar icon.
+
+---
+ frontends/rioterm/Cargo.toml                  |   2 +-
+ frontends/rioterm/build.rs                    |  27 +--
+ frontends/rioterm/panterm_build.rs            | 225 ++++++++++++++++++
+ frontends/rioterm/src/cli.rs                  |   2 +-
+ frontends/rioterm/src/main.rs                 |  21 +-
+ frontends/rioterm/src/panic.rs                |   2 +-
+ frontends/rioterm/src/renderer/assistant.rs   |   2 +-
+ frontends/rioterm/src/router/mod.rs           |   4 +-
+ frontends/rioterm/src/router/window.rs        |   8 +-
+ frontends/rioterm/src/screen/mod.rs           |   2 +-
+ rio-backend/src/config/defaults.rs            |  12 +-
+ rio-notifier/src/lib.rs                       |  12 +-
+ rio-vt/build.rs                               |  40 ++++
+ rio-vt/src/crosswords/mod.rs                  |   4 +-
+ .../src/platform_impl/macos/app_delegate.rs   |   2 +-
+ .../src/platform_impl/windows/event_loop.rs   |   2 +-
+ 16 files changed, 297 insertions(+), 70 deletions(-)
+ create mode 100644 frontends/rioterm/panterm_build.rs
+ create mode 100644 rio-vt/build.rs
+
+diff --git a/frontends/rioterm/Cargo.toml b/frontends/rioterm/Cargo.toml
+index 760d916..3514420 100644
+--- a/frontends/rioterm/Cargo.toml
++++ b/frontends/rioterm/Cargo.toml
+@@ -13,7 +13,7 @@ documentation.workspace = true
+ readme.workspace = true
+ 
+ [[bin]]
+-name = "rio"
++name = "panterm"
+ path = "src/main.rs"
+ 
+ [dependencies]
+diff --git a/frontends/rioterm/build.rs b/frontends/rioterm/build.rs
+index 93e2722..bc7426b 100644
+--- a/frontends/rioterm/build.rs
++++ b/frontends/rioterm/build.rs
+@@ -1,3 +1,5 @@
++mod panterm_build;
++
+ fn main() {
+     cfg_aliases::cfg_aliases! {
+         // rioterm's own `wgpu` feature, or the targets whose
+@@ -28,28 +30,5 @@ fn main() {
+         println!("cargo:rustc-link-arg-bins=CoreGraphics");
+     }
+ 
+-    #[cfg(windows)]
+-    load_app_icon();
+-}
+-
+-// The exe resource Explorer and the taskbar read; the same image the
+-// runtime window icon uses (router::window::LOGO_ICON). cfg(windows) in
+-// a build script is the host, so cross-compiles from a windows host to
+-// another os must still skip via the target check.
+-#[cfg(windows)]
+-fn load_app_icon() {
+-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+-        return;
+-    }
+-    let icon_path = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+-        .join("src")
+-        .join("router")
+-        .join("resources")
+-        .join("images")
+-        .join("rio-logo.ico");
+-    println!("cargo:rerun-if-changed={}", icon_path.display());
+-    let mut res = winres::WindowsResource::new();
+-    res.set_icon(icon_path.to_str().expect("manifest dir must be utf-8"));
+-    res.compile()
+-        .expect("failed to compile the windows icon resource");
++    panterm_build::emit_identity_and_resources();
+ }
+diff --git a/frontends/rioterm/panterm_build.rs b/frontends/rioterm/panterm_build.rs
+new file mode 100644
+index 0000000..99525bb
+--- /dev/null
++++ b/frontends/rioterm/panterm_build.rs
+@@ -0,0 +1,225 @@
++use std::collections::HashMap;
++use std::path::{Path, PathBuf};
++use std::process::Command;
++
++struct PanTermIdentity {
++    version: String,
++    product_name: String,
++    window_title: String,
++    company_name: String,
++    app_id: String,
++}
++
++fn read_identity(lock_path: &Path) -> PanTermIdentity {
++    let content = std::fs::read_to_string(lock_path).unwrap_or_else(|err| {
++        panic!(
++            "failed to read {} (stage apps/panterm/upstream.lock as panterm.lock): {err}",
++            lock_path.display()
++        )
++    });
++    let mut fields = HashMap::new();
++    let mut in_panterm = false;
++    for raw_line in content.lines() {
++        let line = raw_line.trim();
++        if line.is_empty() || line.starts_with('#') {
++            continue;
++        }
++        if line.starts_with('[') && line.ends_with(']') {
++            in_panterm = line == "[panterm]";
++            continue;
++        }
++        if in_panterm {
++            if let Some((k, v)) = line.split_once('=') {
++                let val = v.trim().trim_matches('"').to_string();
++                fields.insert(k.trim().to_string(), val);
++            }
++        }
++    }
++    let mut req = |k: &str| -> String {
++        fields
++            .remove(k)
++            .filter(|v| !v.is_empty())
++            .unwrap_or_else(|| panic!("missing [panterm].{k} in {}", lock_path.display()))
++    };
++    PanTermIdentity {
++        version: req("version"),
++        product_name: req("product_name"),
++        window_title: req("window_title"),
++        company_name: req("company_name"),
++        app_id: req("app_id"),
++    }
++}
++
++/// Parse `<major>.<minor>.<patch>-<rev>` (or `<major>.<minor>.<patch>`) into a 4-tuple for PE VERSIONINFO.
++fn parse_numeric_version(version: &str) -> (u16, u16, u16, u16) {
++    let (core, rev_str) = match version.split_once('-') {
++        Some((c, r)) => (c, Some(r)),
++        None => (version, None),
++    };
++    let mut parts = core.split('.');
++    let parse_u16 = |s: Option<&str>, label: &str| -> u16 {
++        s.unwrap_or_else(|| panic!("invalid PANTERM_VERSION '{version}': missing {label}"))
++            .parse::<u16>()
++            .unwrap_or_else(|e| panic!("invalid PANTERM_VERSION '{version}' ({label}): {e}"))
++    };
++    let major = parse_u16(parts.next(), "major");
++    let minor = parse_u16(parts.next(), "minor");
++    let patch = parse_u16(parts.next(), "patch");
++    let rev = match rev_str {
++        Some(r) => r
++            .split(|c: char| !c.is_ascii_digit())
++            .next()
++            .filter(|s| !s.is_empty())
++            .and_then(|s| s.parse::<u16>().ok())
++            .unwrap_or_else(|| panic!("invalid PANTERM_VERSION '{version}': non-numeric revision")),
++        None => 0,
++    };
++    (major, minor, patch, rev)
++}
++
++fn escape_rc_string(s: &str) -> String {
++    s.replace('\\', "\\\\").replace('"', "\"\"")
++}
++
++fn find_rc_compiler() -> PathBuf {
++    if let Ok(explicit) = std::env::var("PANTERM_LLVM_RC") {
++        if !explicit.is_empty() {
++            return PathBuf::from(explicit);
++        }
++    }
++    if cfg!(windows) {
++        if Command::new("llvm-rc").arg("/?").output().is_ok() {
++            return PathBuf::from("llvm-rc");
++        }
++        return PathBuf::from("rc.exe");
++    }
++    PathBuf::from("llvm-rc")
++}
++
++fn compile_windows_resources(manifest_dir: &Path, id: &PanTermIdentity) {
++    let icon_path = manifest_dir
++        .join("src")
++        .join("router")
++        .join("resources")
++        .join("images")
++        .join("panterm-logo.ico");
++    println!("cargo:rerun-if-changed={}", icon_path.display());
++    println!("cargo:rerun-if-env-changed=PANTERM_LLVM_RC");
++
++    let icon_meta = std::fs::metadata(&icon_path).unwrap_or_else(|err| {
++        panic!(
++            "PanTerm Windows icon missing at {} (stage apps/panterm/brand/panterm.ico): {err}",
++            icon_path.display()
++        )
++    });
++    if icon_meta.len() == 0 {
++        panic!("PanTerm Windows icon at {} is empty", icon_path.display());
++    }
++
++    let (maj, min, pat, rev) = parse_numeric_version(&id.version);
++    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
++    let rc_path = out_dir.join("panterm.rc");
++    let res_path = out_dir.join("panterm.res");
++
++    let icon_rc = escape_rc_string(
++        icon_path
++            .to_str()
++            .expect("manifest dir icon path must be valid UTF-8"),
++    );
++    let rc_body = format!(
++        concat!(
++            "#pragma code_page(65001)\n",
++            "LANGUAGE 9, 1\n",
++            "1 VERSIONINFO\n",
++            "FILEVERSION {maj}, {min}, {pat}, {rev}\n",
++            "PRODUCTVERSION {maj}, {min}, {pat}, {rev}\n",
++            "FILEOS 0x40004\n",
++            "FILETYPE 0x1\n",
++            "FILESUBTYPE 0x0\n",
++            "FILEFLAGSMASK 0x3f\n",
++            "FILEFLAGS 0x0\n",
++            "{{\n",
++            "  BLOCK \"StringFileInfo\"\n",
++            "  {{\n",
++            "    BLOCK \"040904b0\"\n",
++            "    {{\n",
++            "      VALUE \"CompanyName\", \"{company}\"\n",
++            "      VALUE \"FileDescription\", \"{title}\"\n",
++            "      VALUE \"FileVersion\", \"{version}\"\n",
++            "      VALUE \"InternalName\", \"panterm\"\n",
++            "      VALUE \"OriginalFilename\", \"panterm.exe\"\n",
++            "      VALUE \"ProductName\", \"{product}\"\n",
++            "      VALUE \"ProductVersion\", \"{version}\"\n",
++            "    }}\n",
++            "  }}\n",
++            "  BLOCK \"VarFileInfo\"\n",
++            "  {{\n",
++            "    VALUE \"Translation\", 0x0409, 0x04b0\n",
++            "  }}\n",
++            "}}\n",
++            "1 ICON \"{icon}\"\n",
++        ),
++        maj = maj,
++        min = min,
++        pat = pat,
++        rev = rev,
++        company = escape_rc_string(&id.company_name),
++        title = escape_rc_string(&id.window_title),
++        version = escape_rc_string(&id.version),
++        product = escape_rc_string(&id.product_name),
++        icon = icon_rc,
++    );
++
++    std::fs::write(&rc_path, rc_body).unwrap_or_else(|err| {
++        panic!("failed to write {}: {err}", rc_path.display())
++    });
++
++    let rc_tool = find_rc_compiler();
++    let status = Command::new(&rc_tool)
++        .arg("/FO")
++        .arg(&res_path)
++        .arg(&rc_path)
++        .status()
++        .unwrap_or_else(|err| {
++            panic!(
++                "failed to invoke resource compiler '{}' to build Windows icon/version resource: {err}",
++                rc_tool.display()
++            )
++        });
++    if !status.success() {
++        panic!(
++            "resource compiler '{}' failed with status {} compiling {}",
++            rc_tool.display(),
++            status,
++            rc_path.display()
++        );
++    }
++    let res_meta = std::fs::metadata(&res_path).unwrap_or_else(|err| {
++        panic!(
++            "compiled resource {} missing after resource compiler succeeded: {err}",
++            res_path.display()
++        )
++    });
++    if res_meta.len() == 0 {
++        panic!("compiled resource {} is empty", res_path.display());
++    }
++
++    println!("cargo:rustc-link-arg-bins={}", res_path.display());
++}
++
++pub fn emit_identity_and_resources() {
++    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
++    let lock_path = manifest_dir.join("..").join("..").join("panterm.lock");
++    println!("cargo:rerun-if-changed={}", lock_path.display());
++
++    let id = read_identity(&lock_path);
++    println!("cargo:rustc-env=PANTERM_VERSION={}", id.version);
++    println!("cargo:rustc-env=PANTERM_PRODUCT_NAME={}", id.product_name);
++    println!("cargo:rustc-env=PANTERM_WINDOW_TITLE={}", id.window_title);
++    println!("cargo:rustc-env=PANTERM_COMPANY_NAME={}", id.company_name);
++    println!("cargo:rustc-env=PANTERM_APP_ID={}", id.app_id);
++
++    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
++        compile_windows_resources(&manifest_dir, &id);
++    }
++}
+diff --git a/frontends/rioterm/src/cli.rs b/frontends/rioterm/src/cli.rs
+index e6742a9..5226015 100644
+--- a/frontends/rioterm/src/cli.rs
++++ b/frontends/rioterm/src/cli.rs
+@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
+ use std::path::PathBuf;
+ 
+ #[derive(Parser, Default, Debug)]
+-#[clap(author, about, version)]
++#[clap(name = "panterm", version = env!("PANTERM_VERSION"), about = "PanCode terminal window")]
+ pub struct Cli {
+     /// Options which can be passed via IPC.
+     #[clap(flatten)]
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index 1545a1b..d24e910 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -41,22 +41,12 @@ use windows_sys::Win32::System::Console::{
+     AttachConsole, FreeConsole, ATTACH_PARENT_PROCESS,
+ };
+ 
+-const LOG_LEVEL_ENV: &str = "RIO_LOG_LEVEL";
++const LOG_LEVEL_ENV: &str = "PANTERM_LOG_LEVEL";
+ 
+ pub fn setup_environment_variables(config: &rio_backend::config::Config) {
+     #[cfg(unix)]
+     {
+-        let terminfo = match (
+-            teletypewriter::terminfo_exists("xterm-rio"),
+-            teletypewriter::terminfo_exists("rio"),
+-        ) {
+-            // In case `xterm-rio` exists we prioritize it
+-            (true, _) => "xterm-rio",
+-            // If is only `rio` installed (which was the default for versions under 0.2.27)
+-            (false, true) => "rio",
+-            // If none, then fallback to `xterm-256color`
+-            (false, false) => "xterm-256color",
+-        };
++        let terminfo = "xterm-256color";
+ 
+         let span = tracing::span!(tracing::Level::INFO, "setup_environment_variables");
+         let _guard = span.enter();
+@@ -64,9 +54,8 @@ pub fn setup_environment_variables(config: &rio_backend::config::Config) {
+         std::env::set_var("TERM", terminfo);
+     }
+ 
+-    // https://github.com/raphamorim/rio/issues/200
+-    std::env::set_var("TERM_PROGRAM", "rio");
+-    std::env::set_var("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
++    std::env::set_var("TERM_PROGRAM", env!("PANTERM_PRODUCT_NAME"));
++    std::env::set_var("TERM_PROGRAM_VERSION", env!("PANTERM_VERSION"));
+ 
+     std::env::set_var("COLORTERM", "truecolor");
+     std::env::remove_var("DESKTOP_STARTUP_ID");
+@@ -109,7 +98,7 @@ fn setup_logs_by_filter_level(
+     let mut log_file_path = PathBuf::new();
+     if log_file {
+         let log_dir_path = config_dir_path().join("log");
+-        log_file_path = log_dir_path.join("rio.log");
++        log_file_path = log_dir_path.join("panterm.log");
+         std::fs::create_dir_all(&log_dir_path)?;
+         let log_file = std::fs::File::create(&log_file_path)?;
+         let file_subscriber = tracing_subscriber::fmt::layer()
+diff --git a/frontends/rioterm/src/panic.rs b/frontends/rioterm/src/panic.rs
+index ca222dc..1755cde 100644
+--- a/frontends/rioterm/src/panic.rs
++++ b/frontends/rioterm/src/panic.rs
+@@ -25,7 +25,7 @@ pub fn attach_handler() {
+             MessageBoxW(
+                 std::ptr::null_mut(),
+                 win32_string(&msg).as_ptr(),
+-                win32_string("Rio: Runtime Error").as_ptr(),
++                win32_string("PanTerm: Runtime Error").as_ptr(),
+                 MB_ICONERROR | MB_OK | MB_SETFOREGROUND | MB_TASKMODAL,
+             );
+         }
+diff --git a/frontends/rioterm/src/renderer/assistant.rs b/frontends/rioterm/src/renderer/assistant.rs
+index a24041d..a1679d8 100644
+--- a/frontends/rioterm/src/renderer/assistant.rs
++++ b/frontends/rioterm/src/renderer/assistant.rs
+@@ -39,7 +39,7 @@ const HEADING_HEIGHT: f32 = 28.0;
+ const LINK_ROW_HEIGHT: f32 = 24.0;
+ const MAX_VISIBLE_LINES: usize = 16;
+ 
+-const DOCS_URL: &str = "rioterm.com/docs/config";
++const DOCS_URL: &str = "pancode.dev";
+ 
+ // Colors
+ const BACKDROP_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.35];
+diff --git a/frontends/rioterm/src/router/mod.rs b/frontends/rioterm/src/router/mod.rs
+index d421a74..25fe9eb 100644
+--- a/frontends/rioterm/src/router/mod.rs
++++ b/frontends/rioterm/src/router/mod.rs
+@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
+ // #[cfg(any(target_os = "macos", target_os = "windows"))]
+ // const RIO_TITLE: &str = "𜱭𜱭";
+ // #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+-const RIO_TITLE: &str = "▲";
++const RIO_TITLE: &str = env!("PANTERM_WINDOW_TITLE");
+ 
+ /// The modal overlays that can own keyboard/IME input, in dispatch
+ /// priority order (see [`Route::active_modal`]).
+@@ -591,7 +591,7 @@ impl Router<'_> {
+             event_proxy,
+             &new_config,
+             &self.font_library,
+-            "Rio Settings",
++            "PanCode Settings",
+             None,
+             None,
+             None,
+diff --git a/frontends/rioterm/src/router/window.rs b/frontends/rioterm/src/router/window.rs
+index 043535d..04a2773 100644
+--- a/frontends/rioterm/src/router/window.rs
++++ b/frontends/rioterm/src/router/window.rs
+@@ -4,7 +4,7 @@ use rio_window::window::{
+     CursorIcon, Fullscreen, Icon, ImePurpose, Window, WindowAttributes,
+ };
+ 
+-pub const LOGO_ICON: &[u8; 410598] = include_bytes!("./resources/images/rio-logo.ico");
++pub const LOGO_ICON: &[u8] = include_bytes!("./resources/images/panterm-logo.ico");
+ // Terminal W/H constraints
+ pub const DEFAULT_MINIMUM_WINDOW_HEIGHT: i32 = 200;
+ pub const DEFAULT_MINIMUM_WINDOW_WIDTH: i32 = 300;
+@@ -13,7 +13,7 @@ pub const DEFAULT_MINIMUM_WINDOW_WIDTH: i32 = 300;
+     any(feature = "wayland", feature = "x11"),
+     not(any(target_os = "macos", windows))
+ ))]
+-pub const APPLICATION_ID: &str = "Rio";
++pub const APPLICATION_ID: &str = env!("PANTERM_APP_ID");
+ 
+ pub fn create_window_builder(
+     title: &str,
+@@ -73,14 +73,14 @@ pub fn create_window_builder(
+     {
+         use rio_window::platform::x11::WindowAttributesExtX11;
+         let app_name = app_id.unwrap_or(APPLICATION_ID);
+-        window_builder = window_builder.with_name(app_name.to_lowercase(), app_name);
++        window_builder = window_builder.with_name(app_name, app_name);
+     }
+ 
+     #[cfg(all(feature = "wayland", not(any(target_os = "macos", windows))))]
+     {
+         use rio_window::platform::wayland::WindowAttributesExtWayland;
+         let app_name = app_id.unwrap_or(APPLICATION_ID);
+-        window_builder = window_builder.with_name(app_name.to_lowercase(), app_name);
++        window_builder = window_builder.with_name(app_name, app_name);
+     }
+ 
+     #[cfg(target_os = "windows")]
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index 69df910..493c2ff 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -2686,7 +2686,7 @@ impl Screen<'_> {
+     }
+ 
+     fn open_docs_url() {
+-        let url = "https://rioterm.com/docs/config";
++        let url = "https://pancode.dev";
+         #[cfg(target_os = "macos")]
+         {
+             let _ = std::process::Command::new("open").arg(url).spawn();
+diff --git a/rio-backend/src/config/defaults.rs b/rio-backend/src/config/defaults.rs
+index 7ac50ad..672679f 100644
+--- a/rio-backend/src/config/defaults.rs
++++ b/rio-backend/src/config/defaults.rs
+@@ -22,16 +22,12 @@ pub fn default_scrollback_history_limit() -> usize {
+ 
+ #[inline]
+ pub fn default_title_placeholder() -> Option<String> {
+-    Some(String::from("▲"))
++    Some(String::from("PanCode"))
+ }
+ 
+ #[inline]
+ pub fn default_title_content() -> String {
+-    #[cfg(unix)]
+-    return String::from("{{ TITLE || RELATIVE_PATH }}");
+-
+-    #[cfg(not(unix))]
+-    return String::from("{{ TITLE || PROGRAM }}");
++    String::from("PanCode")
+ }
+ 
+ #[inline]
+@@ -159,7 +155,5 @@ pub fn default_forward_to_ime_modifier_mask() -> Vec<String> {
+ }
+ 
+ pub fn default_config_file_content() -> String {
+-    String::from(
+-        "# See the full configuration reference: https://rioterm.com/docs/config\n",
+-    )
++    String::from("# PanTerm configuration\n")
+ }
+diff --git a/rio-notifier/src/lib.rs b/rio-notifier/src/lib.rs
+index c4fd813..3402082 100644
+--- a/rio-notifier/src/lib.rs
++++ b/rio-notifier/src/lib.rs
+@@ -15,7 +15,7 @@ pub fn request_authorization() {
+ /// Spawns a background thread so the caller is never blocked.
+ pub fn send_notification(title: &str, body: &str) {
+     let title = if title.is_empty() {
+-        "Rio".to_string()
++        "PanCode".to_string()
+     } else {
+         title.to_string()
+     };
+@@ -79,7 +79,7 @@ mod platform {
+             content.setTitle(&NSString::from_str(title));
+             content.setBody(&NSString::from_str(body));
+ 
+-            let identifier = NSString::from_str("rio-notification");
++            let identifier = NSString::from_str("panterm-notification");
+             let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+                 &identifier,
+                 &content,
+@@ -111,9 +111,9 @@ mod platform {
+         let _: Result<u32, _> = proxy.call(
+             "Notify",
+             &(
+-                "Rio",          // app_name
+-                0u32,           // replaces_id
+-                "rio",          // app_icon
++                "PanCode",             // app_name
++                0u32,                  // replaces_id
++                "dev.pancode.PanCode", // app_icon
+                 title,          // summary
+                 body,           // body
+                 &[] as &[&str], // actions
+@@ -145,7 +145,7 @@ mod platform {
+             return;
+         };
+         let Ok(notifier) =
+-            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("Rio"))
++            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("dev.pancode.PanCode"))
+         else {
+             return;
+         };
+diff --git a/rio-vt/build.rs b/rio-vt/build.rs
+new file mode 100644
+index 0000000..6ed78c6
+--- /dev/null
++++ b/rio-vt/build.rs
+@@ -0,0 +1,40 @@
++use std::path::Path;
++
++fn read_panterm_version(lock_path: &Path) -> String {
++    let content = std::fs::read_to_string(lock_path).unwrap_or_else(|err| {
++        panic!(
++            "failed to read {} (stage apps/panterm/upstream.lock as panterm.lock): {err}",
++            lock_path.display()
++        )
++    });
++    let mut in_panterm = false;
++    for raw_line in content.lines() {
++        let line = raw_line.trim();
++        if line.is_empty() || line.starts_with('#') {
++            continue;
++        }
++        if line.starts_with('[') && line.ends_with(']') {
++            in_panterm = line == "[panterm]";
++            continue;
++        }
++        if in_panterm {
++            if let Some((key, val)) = line.split_once('=') {
++                if key.trim() == "version" {
++                    let v = val.trim().trim_matches('"');
++                    if !v.is_empty() {
++                        return v.to_string();
++                    }
++                }
++            }
++        }
++    }
++    panic!("missing [panterm].version in {}", lock_path.display());
++}
++
++fn main() {
++    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
++    let lock_path = Path::new(&manifest_dir).join("..").join("panterm.lock");
++    println!("cargo:rerun-if-changed={}", lock_path.display());
++    let version = read_panterm_version(&lock_path);
++    println!("cargo:rustc-env=PANTERM_VERSION={version}");
++}
+diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
+index 51733b3..a65fda5 100644
+--- a/rio-vt/src/crosswords/mod.rs
++++ b/rio-vt/src/crosswords/mod.rs
+@@ -4120,8 +4120,8 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     #[inline]
+     fn report_version(&mut self) {
+         trace!("Reporting terminal version (XTVERSION)");
+-        let version = env!("CARGO_PKG_VERSION");
+-        let text = format!("\x1bP>|Rio {version}\x1b\\");
++        let version = env!("PANTERM_VERSION");
++        let text = format!("\x1bP>|PanTerm {version}\x1b\\");
+         self.event_proxy
+             .send_event(RioEvent::PtyWrite(self.route_id, text), self.window_id);
+     }
+diff --git a/rio-window/src/platform_impl/macos/app_delegate.rs b/rio-window/src/platform_impl/macos/app_delegate.rs
+index 201dbfc..5a24c96 100644
+--- a/rio-window/src/platform_impl/macos/app_delegate.rs
++++ b/rio-window/src/platform_impl/macos/app_delegate.rs
+@@ -113,7 +113,7 @@ declare_class!(
+                 let panel: *mut Object = msg_send![class!(NSAlert), new];
+ 
+                 let prompt = "All sessions will be closed";
+-                let title = "Quit Rio terminal?";
++                let title = "Quit PanCode?";
+                 let yes = "Yes";
+                 let no = "No";
+                 let cancel = "Cancel";
+diff --git a/rio-window/src/platform_impl/windows/event_loop.rs b/rio-window/src/platform_impl/windows/event_loop.rs
+index fd9d615..35ddcd8 100644
+--- a/rio-window/src/platform_impl/windows/event_loop.rs
++++ b/rio-window/src/platform_impl/windows/event_loop.rs
+@@ -2931,7 +2931,7 @@ unsafe fn confirm_close_native(hwnd: HWND) -> bool {
+     use std::iter::once;
+     use std::os::windows::ffi::OsStrExt;
+ 
+-    let title: Vec<u16> = OsStr::new("Close Rio terminal?")
++    let title: Vec<u16> = OsStr::new("Close PanCode?")
+         .encode_wide()
+         .chain(once(0))
+         .collect();
