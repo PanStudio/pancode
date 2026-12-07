@@ -102,8 +102,11 @@ export interface YaziSessionOptions {
 export function resolveYaziBinaries(): YaziResolvedBinaries {
 	const entry = findPinnedProgram("yazi");
 	const status = entry ? programStatus(entry) : null;
+	// Resolve each pinned binary independently so `profile: user` can still run pinned yazi when
+	// `ya` alone is absent, while `programStatus` keeps aggregate health strict for doctor/status
+	// and `profile: managed` checks `yaPath` before launching.
 	return {
-		yaziPath: status?.resolution.binaryPath ?? null,
+		yaziPath: resolveProgramBinary("yazi").binaryPath,
 		yaPath: resolveProgramBinary("ya").binaryPath,
 		missingYaziDetail: status ? describeResolution(status) : "yazi is not in the pinned tool registry",
 	};

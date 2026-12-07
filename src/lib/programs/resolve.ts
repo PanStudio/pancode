@@ -181,7 +181,12 @@ function findReleaseVendoredBinary(name: string): { binaryPath: string; version:
  */
 export function resolveProgramBinary(name: string): ProgramResolution {
 	const normalized = normalizeProgramBinaryName(name);
-	const entry = findPinnedProgramByBinary(name) ?? findPinnedProgram(name) ?? findPinnedProgram(normalized);
+	const allowFold = process.platform === "win32" || /\.exe$/iu.test(name);
+	const foldedById = findPinnedProgram(normalized);
+	const entry =
+		findPinnedProgramByBinary(name) ??
+		findPinnedProgram(name) ??
+		(foldedById !== null && (allowFold || foldedById.pinnedOnly === true) ? foldedById : null);
 	if (entry === null) {
 		const found = findExecutableOnPath(name);
 		const vendored = findReleaseVendoredBinary(name);
@@ -327,7 +332,7 @@ export function programStatuses(): ProgramStatus[] {
 
 /** The one command that fixes a tool PanCode cannot resolve. */
 export function installRemedy(id: string): string {
-	return `pancode programs install ${id}`;
+	return id === "yazi" ? "pancode panes install" : `pancode programs install ${id}`;
 }
 
 /**

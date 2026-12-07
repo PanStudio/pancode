@@ -261,9 +261,24 @@ export function normalizeProgramBinaryName(name: string): string {
  * The row that owns this executable name.
  *
  * Resolution is asked for by binary name (`ya` belongs to yazi), so the lookup
- * has to cover every name an entry installs, not just the tool id.
+ * has to cover every name an entry installs, not just the tool id. Case-folding
+ * and `.exe` stripping apply on Windows, for explicit `.exe` names, and for
+ * `pinnedOnly` rows so uppercase aliases on case-sensitive POSIX hosts do not
+ * hit unrelated registry rows while Windows-cased lookups for pinned-only tools
+ * can never bypass the pin.
  */
-export function findPinnedProgramByBinary(name: string): PinnedProgram | null {
+export function findPinnedProgramByBinary(
+	name: string,
+	platform: NodeJS.Platform = process.platform,
+): PinnedProgram | null {
+	const exact = PINNED_PROGRAMS.find((entry) => entry.binaries.includes(name));
+	if (exact !== undefined) return exact;
 	const normalized = normalizeProgramBinaryName(name);
-	return PINNED_PROGRAMS.find((entry) => entry.binaries.some((bin) => bin.toLowerCase() === normalized)) ?? null;
+	const allowFold = platform === "win32" || /\.exe$/iu.test(name);
+	return (
+		PINNED_PROGRAMS.find(
+			(entry) =>
+				(allowFold || entry.pinnedOnly === true) && entry.binaries.some((bin) => bin.toLowerCase() === normalized),
+		) ?? null
+	);
 }

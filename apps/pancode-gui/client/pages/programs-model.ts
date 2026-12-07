@@ -28,9 +28,12 @@ export function toolCandidateNote(tool: Pick<Program, "resolution">): string | n
 }
 
 /** Explain the effect beside the action rather than making an operator infer it from the resolution. */
-export function toolActionEffect(tool: Pick<Program, "supported" | "installed" | "resolution">): string {
-	if (!tool.supported)
-		return "No pinned download is available for this platform. A compatible program on PATH can still be inspected above.";
+export function toolActionEffect(tool: Pick<Program, "id" | "supported" | "installed" | "resolution">): string {
+	if (!tool.supported) {
+		return tool.id === "yazi"
+			? "No pinned files-pane build is available for this platform. PanCode does not use a copy on PATH."
+			: "No pinned download is available for this platform. A compatible program on PATH can still be inspected above.";
+	}
 	if (tool.installed) return "Check confirms the pinned binaries are present. Remove deletes only the vendored copy.";
 	return tool.resolution.source === "path"
 		? "Install adds a pinned fallback. The compatible PATH copy may remain the executable PanCode uses."

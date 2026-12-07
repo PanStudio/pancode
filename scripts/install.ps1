@@ -73,6 +73,20 @@ function Install-Pancode {
 	function Say([string]$Text) { Write-Host "[install] $Text" }
 	function Ok([string]$Text) { Write-Host "[install] ok: $Text" }
 	function Warn([string]$Text) { Write-Warning $Text }
+	# Optional-setup notices stay non-fatal even when the caller ran with -WarningAction Stop.
+	function WarnOptional([string]$Text) {
+		try {
+			Write-Warning $Text -WarningAction Continue
+		} catch {
+			Write-Host "[install] warning: $Text"
+		}
+	}
+	function Get-JsonProp($Obj, [string]$Name) {
+		if ($null -eq $Obj) { return $null }
+		$prop = $Obj.PSObject.Properties[$Name]
+		if ($null -eq $prop) { return $null }
+		return $prop.Value
+	}
 	function Fail([string]$Text) { throw "[install] error: $Text" }
 
 	# file:// URLs are copied, so an airgapped mirror on a shared filesystem needs no web server.
@@ -613,14 +627,41 @@ function Install-Pancode {
 		} finally {
 			if ($null -eq $savedPaneMirror) { Remove-Item Env:PANCODE_PROGRAMS_MIRROR -ErrorAction SilentlyContinue } else { $env:PANCODE_PROGRAMS_MIRROR = $savedPaneMirror }
 		}
-		if ($panes -and $panes.ok) {
-			if ($panes.message) { Ok $panes.message } else { Ok "terminal panes ready" }
-		} elseif ($paneOffline) {
-			Warn "terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online. PanCode runs in the plain terminal until then"
-		} elseif ($panes -and $panes.message) {
-			Warn "$($panes.message). PanCode runs in the plain terminal until it is installed"
+		$paneOk = [bool](Get-JsonProp $panes "ok")
+		$paneFailureKind = [string](Get-JsonProp $panes "failureKind")
+		$paneMessage = [string](Get-JsonProp $panes "message")
+		$panePruneRaw = Get-JsonProp $panes "pruneFailed"
+		$panePruneFailed = if ($null -ne $panePruneRaw) { @($panePruneRaw).Count } else { 0 }
+		if ($panes -and $paneOk) {
+			$paneMsg = if ($paneMessage) { $paneMessage } else { "terminal panes ready" }
+			if ($panePruneFailed -gt 0) { WarnOptional $paneMsg } else { Ok $paneMsg }
+		} elseif ($paneOffline -and (-not $panes -or -not $paneFailureKind -or $paneFailureKind -eq "offline")) {
+			WarnOptional "terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online. PanCode runs in the plain terminal until then"
+		} elseif ($panes -and $paneFailureKind -eq "unsupported" -and $paneMessage) {
+			WarnOptional "$paneMessage. PanCode runs in the plain terminal on this platform"
+		} elseif ($panes -and $paneMessage) {
+			WarnOptional "$paneMessage. PanCode runs in the plain terminal until it is installed"
 		} else {
-			Warn "terminal panes are not set up yet. PanCode runs in the plain terminal until you run: pancode panes install"
+			WarnOptional "terminal panes are not set up yet. PanCode runs in the plain terminal until you run: pancode panes install"
+		}
+		# The same document reports the files pane separately under filesPane (older host-only receipts omit it).
+		$filesPane = Get-JsonProp $panes "filesPane"
+		$filesOk = [bool](Get-JsonProp $filesPane "ok")
+		$filesFailureKind = [string](Get-JsonProp $filesPane "failureKind")
+		$filesMessage = [string](Get-JsonProp $filesPane "message")
+		$filesPruneRaw = Get-JsonProp $filesPane "pruneFailed"
+		$filesPruneFailed = if ($null -ne $filesPruneRaw) { @($filesPruneRaw).Count } else { 0 }
+		if ($filesPane -and $filesOk) {
+			$filesMsg = if ($filesMessage) { $filesMessage } else { "files pane ready" }
+			if ($filesPruneFailed -gt 0) { WarnOptional $filesMsg } else { Ok $filesMsg }
+		} elseif ($paneOffline -and (-not $filesPane -or -not $filesFailureKind -or $filesFailureKind -eq "offline")) {
+			WarnOptional "the files pane was not set up because a bundle install makes no network call; run 'pancode panes install' when online"
+		} elseif ($filesPane -and $filesFailureKind -eq "unsupported" -and $filesMessage) {
+			WarnOptional $filesMessage
+		} elseif ($filesPane -and $filesMessage) {
+			WarnOptional "$filesMessage; retry with: pancode panes install"
+		} else {
+			WarnOptional "the files pane is not set up yet; run: pancode panes install"
 		}
 
 		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before GUI
