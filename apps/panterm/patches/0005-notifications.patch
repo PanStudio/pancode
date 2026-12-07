@@ -1,0 +1,255 @@
+From 21e1f69cc4025678bc106182c347721d98e865ef Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Sun, 6 Dec 2026 20:27:16 -0600
+Subject: [PATCH] panterm: harden OSC 9 / OSC 777 native OS notifications with
+ PanCode identity
+
+What PanCode gets:
+- Reliable Windows Toast notifications for arbitrary terminal text:
+  `rio-notifier/src/panterm.rs` strips invalid XML 1.0 control characters and
+  escapes `&`, `<`, `>`, `"`, `'` before `XmlDocument::LoadXml` so payloads
+  containing code or shell syntax are never silently dropped, omits empty
+  second `<text>` nodes, and drops blank notifications.
+- Windows process AUMID binding: `frontends/rioterm/src/main.rs` calls
+  `SetCurrentProcessExplicitAppUserModelID` with `env!("PANTERM_APP_ID")`
+  (`dev.pancode.PanCode`) in-process (no disk/registry writes) so Windows
+  associates the window, taskbar button, and WinRT toast notifications with
+  PanCode's Start Menu shortcut AUMID.
+- Linux desktop integration: `rio-notifier/src/lib.rs` passes the freedesktop
+  `desktop-entry` hint (`dev.pancode.PanCode`) alongside `app_name = "PanCode"`
+  and `app_icon = "dev.pancode.PanCode"` on `org.freedesktop.Notifications.Notify`.
+- macOS: monotonic `UNNotificationRequest` identifiers so consecutive
+  notifications do not clobber one another.
+- OSC 777 title-only support: `rio-vt/src/performer/handler.rs` accepts both
+  4-param `OSC 777;notify;<title>;<body>` and 3-param `OSC 777;notify;<title>`
+  alongside existing OSC 9 (`9;<body>`, preserving `9;4` progress and `9;9` cwd).
+
+Assisted-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
+Co-authored-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
+---
+ frontends/rioterm/src/main.rs   |   8 +++
+ rio-notifier/src/lib.rs         |  23 +++----
+ rio-notifier/src/panterm.rs     | 112 ++++++++++++++++++++++++++++++++
+ rio-vt/src/performer/handler.rs |   9 ++-
+ 4 files changed, 138 insertions(+), 14 deletions(-)
+ create mode 100644 rio-notifier/src/panterm.rs
+
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index 8d0702d..a49fe67 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -195,6 +195,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+ 
+     setup_environment_variables(&config);
+ 
++    #[cfg(windows)]
++    unsafe {
++        let aumid = panic::win32_string(env!("PANTERM_APP_ID"));
++        let _ = windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(
++            aumid.as_ptr(),
++        );
++    }
++
+     let window_event_loop =
+         rio_window::event_loop::EventLoop::<EventPayload>::with_user_event().build()?;
+ 
+diff --git a/rio-notifier/src/lib.rs b/rio-notifier/src/lib.rs
+index 277d84c..2596853 100644
+--- a/rio-notifier/src/lib.rs
++++ b/rio-notifier/src/lib.rs
+@@ -1,3 +1,5 @@
++mod panterm;
++
+ /// Request notification authorization from the OS.
+ /// On macOS this triggers the permission prompt on first call.
+ /// No-op on other platforms.
+@@ -14,12 +16,9 @@ pub fn request_authorization() {
+ ///
+ /// Spawns a background thread so the caller is never blocked.
+ pub fn send_notification(title: &str, body: &str) {
+-    let title = if title.is_empty() {
+-        env!("PANTERM_WINDOW_TITLE").to_string()
+-    } else {
+-        title.to_string()
++    let Some((title, body)) = panterm::normalize_notification(title, body) else {
++        return;
+     };
+-    let body = body.to_string();
+ 
+     std::thread::spawn(move || {
+         platform::notify(&title, &body);
+@@ -79,7 +78,8 @@ mod platform {
+             content.setTitle(&NSString::from_str(title));
+             content.setBody(&NSString::from_str(body));
+ 
+-            let identifier = NSString::from_str("panterm-notification");
++            let id_str = crate::panterm::next_notification_id();
++            let identifier = NSString::from_str(&id_str);
+             let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+                 &identifier,
+                 &content,
+@@ -107,7 +107,11 @@ mod platform {
+         ) else {
+             return;
+         };
+-        let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
++        let mut hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
++        hints.insert(
++            "desktop-entry",
++            zbus::zvariant::Value::from(env!("PANTERM_APP_ID")),
++        );
+         let _: Result<u32, _> = proxy.call(
+             "Notify",
+             &(
+@@ -134,10 +138,7 @@ mod platform {
+         let Ok(xml) = XmlDocument::new() else {
+             return;
+         };
+-        let toast_xml = format!(
+-            r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,
+-            title, body,
+-        );
++        let toast_xml = crate::panterm::build_windows_toast_xml(title, body);
+         if xml.LoadXml(&HSTRING::from(&toast_xml)).is_err() {
+             return;
+         }
+diff --git a/rio-notifier/src/panterm.rs b/rio-notifier/src/panterm.rs
+new file mode 100644
+index 0000000..4d60e30
+--- /dev/null
++++ b/rio-notifier/src/panterm.rs
+@@ -0,0 +1,112 @@
++//! PanTerm notification normalization, XML escaping, and platform identifiers.
++
++use std::sync::atomic::{AtomicU64, Ordering};
++
++static NEXT_NOTIFICATION_ID: AtomicU64 = AtomicU64::new(1);
++
++/// Normalize notification title/body from OSC 9 or OSC 777:
++/// - Drop notifications whose title and body are both blank so stray sequences
++///   never pop empty toasts.
++/// - Default an empty title (e.g. OSC 9) to `[panterm].window_title` (`PanCode`).
++pub(crate) fn normalize_notification(title: &str, body: &str) -> Option<(String, String)> {
++    let title = title.trim();
++    let body = body.trim();
++    if title.is_empty() && body.is_empty() {
++        return None;
++    }
++    let resolved_title = if title.is_empty() {
++        env!("PANTERM_WINDOW_TITLE").to_string()
++    } else {
++        title.to_string()
++    };
++    Some((resolved_title, body.to_string()))
++}
++
++/// Strip characters forbidden in XML 1.0 and escape XML special characters so
++/// arbitrary terminal text (`&`, `<`, `>`, `"`, `'`, control chars) never
++/// causes Windows `XmlDocument::LoadXml` to reject the toast payload.
++#[allow(dead_code)]
++pub(crate) fn escape_xml_text(input: &str) -> String {
++    let mut out = String::with_capacity(input.len());
++    for ch in input.chars() {
++        match ch {
++            '&' => out.push_str("&amp;"),
++            '<' => out.push_str("&lt;"),
++            '>' => out.push_str("&gt;"),
++            '"' => out.push_str("&quot;"),
++            '\'' => out.push_str("&apos;"),
++            '\t' | '\n' | '\r' => out.push(ch),
++            c if c < '\u{20}' || c == '\u{7f}' => {}
++            c => out.push(c),
++        }
++    }
++    out
++}
++
++/// Build a valid Windows `ToastGeneric` XML payload with escaped text elements.
++#[allow(dead_code)]
++pub(crate) fn build_windows_toast_xml(title: &str, body: &str) -> String {
++    let escaped_title = escape_xml_text(title);
++    let escaped_body = escape_xml_text(body);
++    if escaped_body.is_empty() {
++        format!(
++            r#"<toast><visual><binding template="ToastGeneric"><text>{escaped_title}</text></binding></visual></toast>"#
++        )
++    } else {
++        format!(
++            r#"<toast><visual><binding template="ToastGeneric"><text>{escaped_title}</text><text>{escaped_body}</text></binding></visual></toast>"#
++        )
++    }
++}
++
++/// Unique per-notification identifier for macOS `UNNotificationRequest` so
++/// consecutive notifications do not overwrite one another.
++#[allow(dead_code)]
++pub(crate) fn next_notification_id() -> String {
++    let id = NEXT_NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed);
++    format!("panterm-notification-{id}")
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn normalize_drops_blank_and_defaults_empty_title() {
++        assert_eq!(normalize_notification("", ""), None);
++        assert_eq!(normalize_notification("  ", "\n\t"), None);
++        assert_eq!(
++            normalize_notification("", "Turn complete"),
++            Some((
++                env!("PANTERM_WINDOW_TITLE").to_string(),
++                "Turn complete".to_string()
++            ))
++        );
++        assert_eq!(
++            normalize_notification("  Attention ", " Needs approval "),
++            Some(("Attention".to_string(), "Needs approval".to_string()))
++        );
++    }
++
++    #[test]
++    fn windows_toast_xml_escapes_special_and_control_chars() {
++        let xml = build_windows_toast_xml("PanCode <ask>", "a && b > \"c\" 'd'\x00\x07");
++        assert_eq!(
++            xml,
++            r#"<toast><visual><binding template="ToastGeneric"><text>PanCode &lt;ask&gt;</text><text>a &amp;&amp; b &gt; &quot;c&quot; &apos;d&apos;</text></binding></visual></toast>"#
++        );
++        let title_only = build_windows_toast_xml("Ready", "");
++        assert_eq!(
++            title_only,
++            r#"<toast><visual><binding template="ToastGeneric"><text>Ready</text></binding></visual></toast>"#
++        );
++    }
++
++    #[test]
++    fn notification_ids_are_monotonic() {
++        let first = next_notification_id();
++        let second = next_notification_id();
++        assert_ne!(first, second);
++        assert!(first.starts_with("panterm-notification-"));
++    }
++}
+diff --git a/rio-vt/src/performer/handler.rs b/rio-vt/src/performer/handler.rs
+index 54f59a8..575e19a 100644
+--- a/rio-vt/src/performer/handler.rs
++++ b/rio-vt/src/performer/handler.rs
+@@ -1067,11 +1067,14 @@ impl<U: Handler> Perform for Performer<'_, U> {
+                 None => unhandled(params),
+             },
+ 
+-            // OSC 777 - rxvt notification.
+-            b"777" if params.len() >= 4 && params[1] == b"notify" => {
++            // OSC 777 - rxvt notification (supports both 777;notify;<title>;<body>
++            // and title-only 777;notify;<title>).
++            b"777" if params.len() >= 3 && params[1] == b"notify" => {
+                 self.handler.desktop_notification(
+                     osc::text_lossy(params[2]).into_owned(),
+-                    osc::text_lossy(params[3]).into_owned(),
++                    params
++                        .get(3)
++                        .map_or_else(String::new, |p| osc::text_lossy(p).into_owned()),
+                 );
+             }
+ 
