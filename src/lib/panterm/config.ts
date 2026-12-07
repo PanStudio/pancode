@@ -28,11 +28,12 @@ export interface PantermShell {
 }
 
 /**
- * How PanTerm reaches PanCode. `posix`: both run on this Linux or macOS host, and `command` is PanCode's launcher.
+ * How PanTerm reaches PanCode. `host`: both run on this Linux, macOS or Windows host, and `command` is PanCode's
+ * launcher (on Windows a `.cmd` launcher runs as the program itself; PanTerm starts it directly).
  * `wsl`: PanTerm runs on Windows and PanCode in a WSL distribution; `command` is the launcher inside it.
  */
 export type PantermLaunchTarget =
-	| { kind: "posix"; command: ReadonlyArray<string> }
+	| { kind: "host"; command: ReadonlyArray<string> }
 	| { kind: "wsl"; distro: string; user: string; command: ReadonlyArray<string> };
 
 /** What PanTerm sets for its children on its own host, restated where `wsl.exe` does not carry it across. */
@@ -41,7 +42,7 @@ const PANTERM_CHILD_ENV = ["TERM_PROGRAM=PanTerm", "COLORTERM=truecolor"] as con
 export function pantermShell(target: PantermLaunchTarget): PantermShell {
 	const [program, ...args] = target.command;
 	if (program === undefined) throw new Error("PanTerm needs a PanCode command to run.");
-	if (target.kind === "posix") return { program, args };
+	if (target.kind === "host") return { program, args };
 	if (!/^[\w.-]{1,64}$/u.test(target.distro) || !/^[\w.-]{1,64}$/u.test(target.user))
 		throw new Error("Unsupported WSL distribution or user name.");
 	// `--exec` runs the command without the distribution's login shell, so nothing re-splits or expands it.

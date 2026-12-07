@@ -224,7 +224,7 @@ async function pantermEntry(paths: LaunchPaths): Promise<{ paths: LaunchPaths; p
 	const config = pantermConfigDir();
 	return {
 		paths: { ...paths, panterm, pantermConfig: config },
-		publish: () => writePantermConfig(config, pantermShell({ kind: "posix", command })),
+		publish: () => writePantermConfig(config, pantermShell({ kind: "host", command })),
 	};
 }
 
