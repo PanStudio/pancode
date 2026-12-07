@@ -71,7 +71,7 @@ import { truncateUtf8 } from "./truncate-utf8.js";
  */
 export interface ToolTelemetry {
 	onStart?(event: ToolStartEvent): void;
-	onFinish?(event: ToolFinishEvent): void;
+	onFinish?(event: ToolFinishEvent, overhead?: { parkedMs?: number; hookMs?: number }): void;
 }
 
 export type ToolOutcome = "ok" | "error" | "blocked";
@@ -177,10 +177,6 @@ export interface ToolFinishEvent {
 	toolCallId?: string;
 	posture: "operating";
 	durationMs: number;
-	/** Time the call spent parked awaiting operator approval; absent when zero. */
-	parkedMs?: number;
-	/** Time spent in middleware hooks around this call; absent when zero. */
-	hookMs?: number;
 	outcome: ToolOutcome;
 	terminate?: boolean;
 	reason?: string;
@@ -317,24 +313,26 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 		hookMs += ms;
 		callerOnHookTime?.(ms);
 	};
-	const executedMs = (): number =>
-		Math.max(0, Math.round(performance.now() - startedAtClock) - Math.round(parkedMs) - Math.round(hookMs));
 	// The registry scopes its own work the same way, so the record joins its session, turn, tool call and the model
 	// call that asked for it (#434).
 	const telemetryCtx = withToolTelemetryContext(invokeOpts, telemetryContext);
 	const finish = (outcome: ToolOutcome, extra: Parameters<typeof emitFinish>[4], result?: ToolResult): void => {
 		const roundedParkedMs = Math.round(parkedMs);
 		const roundedHookMs = Math.round(hookMs);
-		emitFinish(telemetry, spec.name, executedMs, outcome, {
-			...extra,
-			...(roundedParkedMs > 0 ? { parkedMs: roundedParkedMs } : {}),
-			...(roundedHookMs > 0 ? { hookMs: roundedHookMs } : {}),
-		});
+		const durationMs = Math.max(0, Math.round(performance.now() - startedAtClock) - roundedParkedMs - roundedHookMs);
+		const overhead =
+			roundedParkedMs > 0 || roundedHookMs > 0
+				? {
+						...(roundedParkedMs > 0 ? { parkedMs: roundedParkedMs } : {}),
+						...(roundedHookMs > 0 ? { hookMs: roundedHookMs } : {}),
+					}
+				: undefined;
+		emitFinish(telemetry, spec.name, durationMs, outcome, extra, overhead);
 		recordToolSettled(
 			telemetryCtx,
 			spec.name,
 			outcome,
-			executedMs(),
+			durationMs,
 			roundedParkedMs,
 			roundedHookMs,
 			extra,
@@ -546,7 +544,7 @@ function recordToolSettled(
 function emitFinish(
 	telemetry: ToolTelemetry | undefined,
 	tool: string,
-	executedMs: () => number,
+	durationMs: number,
 	outcome: ToolOutcome,
 	extra?: {
 		reason?: string;
@@ -560,19 +558,16 @@ function emitFinish(
 		denial?: ToolDenial;
 		skillActivation?: SkillActivation;
 		toolCallId?: string;
-		parkedMs?: number;
-		hookMs?: number;
 		executionStarted?: true;
 		executionDecisions?: ReadonlyArray<SafetyDecision>;
 	},
+	overhead?: { parkedMs?: number; hookMs?: number },
 ): void {
 	if (!telemetry?.onFinish) return;
 	const event: ToolFinishEvent = {
 		tool,
 		posture: "operating",
-		durationMs: executedMs(),
-		...(extra?.parkedMs !== undefined && extra.parkedMs > 0 ? { parkedMs: extra.parkedMs } : {}),
-		...(extra?.hookMs !== undefined && extra.hookMs > 0 ? { hookMs: extra.hookMs } : {}),
+		durationMs,
 		outcome,
 	};
 	if (extra?.toolCallId !== undefined) event.toolCallId = extra.toolCallId;
@@ -623,7 +618,7 @@ function emitFinish(
 	if (extra?.skillActivation !== undefined) {
 		event.skillActivation = extra.skillActivation;
 	}
-	telemetry.onFinish(event);
+	telemetry.onFinish(event, overhead);
 }
 
 function errorMessage(err: unknown): string {
