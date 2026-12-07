@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-PanCode-1.0
+# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+"""Render and validate PanTerm.app/Contents/Info.plist from apps/panterm/brand/Info.plist.
+
+Substitutes {{PANTERM_VERSION}} from apps/panterm/upstream.lock, assigns
+PanTerm.app its distinct bundle identity (dev.pancode.PanTerm / PanTerm) so it
+never collides in LaunchServices or Spotlight with ~/Applications/PanCode.app
+(dev.pancode.PanCode / PanCode), keeps CFBundleName as PanCode for the running
+macOS menu bar, sets LSMinimumSystemVersion for the target architecture, and
+parses the result with plistlib to guarantee well-formed Apple PropertyList XML.
+
+Usage:
+  render-plist.py --template PATH --lock PATH --min-os VERSION --output PATH
+"""
+
+from __future__ import annotations
+
+import argparse
+import plistlib
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+PANTERM_BUNDLE_ID = "dev.pancode.PanTerm"
+PANTERM_DISPLAY_NAME = "PanTerm"
+
+
+def render_plist(template_path: Path, lock_path: Path, min_os: str) -> bytes:
+    with lock_path.open("rb") as f:
+        lock = tomllib.load(f)
+
+    version = str(lock["panterm"]["version"]).strip()
+    window_title = str(lock["panterm"]["window_title"]).strip()
+    if not version:
+        raise ValueError(f"missing [panterm].version in {lock_path}")
+    if not window_title:
+        raise ValueError(f"missing [panterm].window_title in {lock_path}")
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", min_os):
+        raise ValueError(f"invalid --min-os value: {min_os!r}")
+
+    raw_text = template_path.read_text(encoding="utf-8")
+    rendered_text = raw_text.replace("{{PANTERM_VERSION}}", version)
+    leftover = re.findall(r"\{\{[^}]+\}\}", rendered_text)
+    if leftover:
+        raise ValueError(f"unsubstituted template placeholder(s) in {template_path}: {leftover}")
+
+    plist = plistlib.loads(rendered_text.encode("utf-8"))
+    if not isinstance(plist, dict):
+        raise ValueError(f"{template_path} did not parse to a plist <dict>")
+
+    plist["CFBundleIdentifier"] = PANTERM_BUNDLE_ID
+    plist["CFBundleDisplayName"] = PANTERM_DISPLAY_NAME
+    plist["CFBundleName"] = window_title
+    plist["CFBundleExecutable"] = "panterm"
+    plist["CFBundleIconFile"] = "panterm"
+    plist["CFBundleShortVersionString"] = version
+    plist["CFBundleVersion"] = version
+    plist["LSMinimumSystemVersion"] = min_os
+
+    out_bytes = plistlib.dumps(plist, fmt=plistlib.FMT_XML, sort_keys=False)
+
+    # Round-trip validation and identity invariants.
+    parsed = plistlib.loads(out_bytes)
+    for key in (
+        "CFBundleIdentifier",
+        "CFBundleDisplayName",
+        "CFBundleName",
+        "CFBundleExecutable",
+        "CFBundleIconFile",
+        "CFBundleShortVersionString",
+        "CFBundleVersion",
+        "LSMinimumSystemVersion",
+    ):
+        val = parsed.get(key)
+        if not isinstance(val, str) or not val:
+            raise ValueError(f"rendered Info.plist missing string key {key}")
+        if "rio" in val.lower():
+            raise ValueError(f"rendered Info.plist key {key} contains forbidden 'rio': {val!r}")
+
+    return out_bytes
+
+
+def main() -> int:
+    script_dir = Path(__file__).resolve().parent
+    panterm_dir = script_dir.parent
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--template",
+        type=Path,
+        default=panterm_dir / "brand" / "Info.plist",
+        help="Input Info.plist template (default: apps/panterm/brand/Info.plist)",
+    )
+    parser.add_argument(
+        "--lock",
+        type=Path,
+        default=panterm_dir / "upstream.lock",
+        help="Input upstream.lock (default: apps/panterm/upstream.lock)",
+    )
+    parser.add_argument(
+        "--min-os",
+        required=True,
+        help="LSMinimumSystemVersion (e.g. 11.0 for arm64, 10.15.7 for x86_64)",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="Destination path for rendered Info.plist",
+    )
+    args = parser.parse_args()
+
+    out_bytes = render_plist(args.template, args.lock, args.min_os)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_bytes(out_bytes)
+    print(
+        f"wrote {args.output} ({len(out_bytes)} bytes, "
+        f"id={PANTERM_BUNDLE_ID}, display={PANTERM_DISPLAY_NAME}, min_os={args.min_os})"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
