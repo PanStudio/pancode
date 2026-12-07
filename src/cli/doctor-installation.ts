@@ -304,16 +304,22 @@ function windowsLauncherDoctorFindings(
 	const terminalSource = foundPanterm === null ? "not installed" : foundPanterm.source;
 	const launchScriptMissing =
 		targetIsEmbeddedLauncher && localAppDir !== null && !existsSync(join(localAppDir, "launch.ps1"));
+	const configMissing =
+		usesEmbeddedTerminal && localAppDir !== null && !existsSync(join(localAppDir, "panterm", "config.toml"));
 	const targetCheckPath = mode === "wsl" ? windowsDriveToWsl(target, mountRoot) : platform === "win32" ? target : null;
+	const targetMissing = targetCheckPath !== null && !existsSync(targetCheckPath);
 	const metaParts = (terminalPart: string) =>
 		ownerSummary === null ? terminalPart : `${ownerSummary}; ${terminalPart}`;
-	if (launchScriptMissing || (targetCheckPath !== null && !existsSync(targetCheckPath))) {
+	if (targetMissing || launchScriptMissing || configMissing) {
+		const problem = targetMissing
+			? `PanCode.lnk recorded target (${chosenTarget}) no longer exists`
+			: `PanCode.lnk launcher files (${chosenTarget}) are incomplete`;
 		return [
 			{
 				ok: true,
 				level: "warn",
 				name: "Start Menu launcher",
-				detail: `PanCode.lnk recorded target (${chosenTarget}) no longer exists (${metaParts(`embedded terminal: ${terminalSource}`)}); run \`pancode gui background install\` to refresh`,
+				detail: `${problem} (${metaParts(`embedded terminal: ${terminalSource}`)}); run \`pancode doctor --fix\` or \`pancode gui background install\` to refresh`,
 			},
 		];
 	}

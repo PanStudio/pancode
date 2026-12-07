@@ -86,6 +86,7 @@ export async function prepareGuiUninstall(
 		...backgrounds.flatMap((plan) => [
 			{ label: "Background service", path: plan.path },
 			...(plan.desktopPath ? [{ label: "Desktop launcher", path: plan.desktopPath }] : []),
+			...(plan.windowsDesktopPath ? [{ label: "Windows Start Menu launcher", path: plan.windowsDesktopPath }] : []),
 		]),
 		...(ownedLinuxDesktop ? [{ label: "Desktop launcher", path: ownedLinuxDesktop }] : []),
 		...(ownedMacosApp ? [{ label: "Desktop launcher", path: ownedMacosApp }] : []),

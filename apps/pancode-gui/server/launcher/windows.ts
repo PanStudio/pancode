@@ -164,7 +164,14 @@ type MenuOwnerRecord = {
 	manifestPath?: string;
 };
 type Manifest = NativeManifest | WslManifest;
-export type WindowsLauncherState = "unsupported" | "absent" | "installed" | "modified";
+export type WindowsLauncherState =
+	| "unsupported"
+	| "absent"
+	| "installed"
+	| "missing"
+	| "invalid"
+	| "unreadable"
+	| "modified";
 
 async function publish(path: string, value: string | Buffer) {
 	const temp = `${path}.${randomUUID()}.tmp`;
@@ -386,10 +393,21 @@ function isOwnedList(value: unknown): value is Owned[] {
 	);
 }
 
-type ManifestRead = { kind: "absent" } | { kind: "valid"; manifest: Manifest } | { kind: "invalid"; file: string };
+type ManifestRead =
+	| { kind: "absent" }
+	| { kind: "valid"; manifest: Manifest }
+	| { kind: "invalid"; file: string }
+	| { kind: "unreadable"; file: string; error: unknown };
 
 async function readManifestStateAt(file: string): Promise<ManifestRead> {
-	const text = await bytes(file);
+	let text: Buffer | null;
+	try {
+		text = await bytes(file);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "EACCES" || code === "EPERM") return { kind: "unreadable", file, error };
+		throw error;
+	}
 	if (text === null) return { kind: "absent" };
 	try {
 		const value = JSON.parse(text.toString("utf8")) as Record<string, unknown>;
@@ -434,6 +452,7 @@ async function readManifest(directory: string): Promise<Manifest | null> {
 	const state = await readManifestState(directory);
 	if (state.kind === "absent") return null;
 	if (state.kind === "valid") return state.manifest;
+	if (state.kind === "unreadable") throw state.error;
 	throw invalidManifestError(state.file);
 }
 
@@ -587,11 +606,22 @@ async function inspectManifest(manifest: Manifest) {
 export async function windowsLauncherStatus(
 	directory: string,
 	platform: NodeJS.Platform = process.platform,
+	wsl = isWsl(),
 ): Promise<WindowsLauncherState> {
-	const manifest = await readManifest(directory);
-	if (manifest === null) return platform === "win32" || (platform === "linux" && isWsl()) ? "absent" : "unsupported";
-	const { changed, missing: gone } = await inspectManifest(manifest);
-	return changed || gone ? "modified" : "installed";
+	const state = await readManifestState(directory);
+	if (state.kind === "absent") return platform === "win32" || (platform === "linux" && wsl) ? "absent" : "unsupported";
+	if (state.kind === "unreadable") return "unreadable";
+	if (state.kind === "invalid") return "invalid";
+	const { changed, missing: gone } = await inspectManifest(state.manifest);
+	if (changed) return "modified";
+	return gone ? "missing" : "installed";
+}
+
+/** True when this installation's Start Menu shortcut has been handed to another live PanCode launcher. */
+export async function windowsMenuOwnedBySibling(directory: string): Promise<boolean> {
+	const state = await readManifestState(directory);
+	if (state.kind !== "valid") return false;
+	return (await inspectManifest(state.manifest)).menuHandedToSibling;
 }
 
 function nativeWindowsFolders(folders: WindowsFolders | undefined, existing: Manifest | null, env: NodeJS.ProcessEnv) {
@@ -616,6 +646,7 @@ type InstallManifest = { manifest: Manifest; repairing: false } | { manifest: nu
 async function loadInstallManifest(directory: string): Promise<InstallManifest> {
 	const state = await readManifestState(directory);
 	if (state.kind === "invalid") return { manifest: null, repairing: true };
+	if (state.kind === "unreadable") throw state.error;
 	if (state.kind === "absent") return { manifest: null, repairing: false };
 	if ((await inspectManifest(state.manifest)).changed)
 		throw new Error("Windows launcher files were changed; they will not be replaced. Remove them or restore them first.");
@@ -1535,6 +1566,7 @@ export async function assertWindowsLauncherRemovable(
 ): Promise<string | null> {
 	const state = await readManifestState(directory);
 	if (state.kind === "absent") return null;
+	if (state.kind === "unreadable") throw state.error;
 	if (state.kind === "invalid") {
 		if (options.allowInvalid) return null;
 		throw invalidManifestError(state.file);

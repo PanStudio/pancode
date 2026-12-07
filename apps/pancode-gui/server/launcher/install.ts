@@ -103,7 +103,9 @@ export async function launcherStatus(
 				value.launch.entry,
 				...(value.launch.loader ? [value.launch.loader] : []),
 				...(value.launch.icon ? [value.launch.icon] : []),
-				...(value.launch.pantermLauncher ? [value.launch.pantermLauncher] : []),
+				...(value.launch.pantermLauncher
+					? [value.launch.pantermLauncher, join(dirname(value.launch.pantermLauncher), "config.toml")]
+					: []),
 				...(value.launch.panterm ? [value.launch.panterm, join(value.launch.pantermConfig, "config.toml")] : []),
 			]) {
 				await access(path, constants.R_OK);
