@@ -112,18 +112,20 @@ function macosLauncherScript(launch: LaunchPaths, stableLauncher: string | null)
 	if (!Object.values(launch).every(isAbsolute)) throw new Error("Launcher paths must be absolute.");
 	if (stableLauncher !== null && !isAbsolute(stableLauncher)) throw new Error("Stable launcher path must be absolute.");
 	const argv =
-		stableLauncher !== null
-			? launch.background
-				? [stableLauncher, "gui", "background", "open", "--directory", launch.background]
-				: [stableLauncher, "gui", "--open"]
-			: [
-					launch.node,
-					...(launch.loader ? ["--import", launch.loader] : []),
-					launch.entry,
-					...(launch.background
-						? ["background", "open", "--directory", launch.background]
-						: ["--open", "--idle-exit", "60000"]),
-				];
+		launch.panterm !== undefined && launch.pantermConfig !== undefined
+			? [launch.panterm, "--config-dir", launch.pantermConfig]
+			: stableLauncher !== null
+				? launch.background
+					? [stableLauncher, "gui", "background", "open", "--directory", launch.background]
+					: [stableLauncher, "gui", "--open"]
+				: [
+						launch.node,
+						...(launch.loader ? ["--import", launch.loader] : []),
+						launch.entry,
+						...(launch.background
+							? ["background", "open", "--directory", launch.background]
+							: ["--open", "--idle-exit", "60000"]),
+					];
 	return `#!/bin/sh\nexec ${argv.map(posixShellQuote).join(" ")}\n`;
 }
 
@@ -292,6 +294,8 @@ export async function installMacosApp(
 	applicationsDir: string,
 	paths: LaunchPaths,
 	platform: NodeJS.Platform = process.platform,
+	/** Writes files the app's launcher names (PanCode's PanTerm configuration) once no other app is in the way. */
+	publishTargets?: () => void,
 ): Promise<MacosAppStatus> {
 	const manifestPath = join(manifestDir, MACOS_APP_MANIFEST);
 	const appPath = join(applicationsDir, MACOS_APP_NAME);
@@ -304,6 +308,9 @@ export async function installMacosApp(
 		...(paths.icon ? { icon: await realpath(paths.icon) } : {}),
 		entry: await realpath(paths.entry),
 		...(paths.background ? { background: await realpath(paths.background) } : {}),
+		...(paths.panterm && paths.pantermConfig
+			? { panterm: await realpath(paths.panterm), pantermConfig: paths.pantermConfig }
+			: {}),
 	};
 	const desired: Record<MacosOwnedPath, { data: Buffer; mode: number }> = {
 		"Contents/Info.plist": { data: MACOS_INFO_PLIST, mode: 0o644 },
@@ -327,6 +334,7 @@ export async function installMacosApp(
 				throw new Error(
 					`PanCode.app is already installed at ${existing.appPath}. Uninstall it before moving it to ${appPath}.`,
 				);
+			publishTargets?.();
 			const prevHashes = new Map(existing.files.map((item) => [item.path, item.sha256]));
 			if (existing.entry === record.entry && files.every((file) => prevHashes.get(file.path) === file.sha256))
 				return { status: "installed", appPath, manifest: manifestPath, entry: record.entry };
@@ -341,6 +349,7 @@ export async function installMacosApp(
 			`An application at ${appPath} already exists and is not verified as PanCode's, so it was left in place. Move it aside, then run this command again.`,
 		);
 	}
+	publishTargets?.();
 	await makeDirectory(applicationsDir);
 	await makeDirectory(manifestDir, 0o700);
 	const staging = await mkdtemp(join(applicationsDir, ".PanCode.app-"));

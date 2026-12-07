@@ -146,7 +146,7 @@ export async function installLauncher(
 ) {
 	if (platform === "darwin") {
 		const dir = manifestDir ?? paths.background ?? defaultMacosManifestDir();
-		await installMacosApp(dir, prefix, paths, platform);
+		await installMacosApp(dir, prefix, paths, platform, publishTargets);
 		return launcherStatus(prefix, platform, dir);
 	}
 	const launch = {
@@ -240,7 +240,8 @@ export async function launcher(args: string[], paths: LaunchPaths, platform: Nod
 		(platform === "darwin"
 			? defaultMacosApplicationsDir()
 			: xdgBaseDir(process.env.XDG_DATA_HOME, join(homedir(), ".local/share")));
-	const panterm = command === "install" && platform === "linux" ? await pantermEntry(paths) : null;
+	const panterm =
+		command === "install" && (platform === "linux" || platform === "darwin") ? await pantermEntry(paths) : null;
 	const result =
 		command === "install"
 			? await installLauncher(prefix, panterm?.paths ?? paths, platform, undefined, panterm?.publish)
