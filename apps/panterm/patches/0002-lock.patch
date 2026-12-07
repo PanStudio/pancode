@@ -1,19 +1,25 @@
-From c7cd9e6ab84b409922baae9d74494130c9d971c2 Mon Sep 17 00:00:00 2001
+From cc8612208b53934c4b27233ef814b7388d26ae50 Mon Sep 17 00:00:00 2001
 From: PanTerm Builder <panterm@pancode.dev>
-Date: Sun, 6 Dec 2026 17:57:22 -0600
-Subject: [PATCH] panterm: lock down actions, config source, menus, and shell
- spawn
+Date: Sun, 6 Dec 2026 19:59:06 -0600
+Subject: [PATCH] panterm: allow own tabs, lock down splits, windows, menus,
+ and config source
 
 What PanCode gets:
-- Single-purpose PanCode window: `frontends/rioterm/src/panterm_policy.rs`
-  classifies every `Action` variant in an exhaustive `match` with no wildcard
-  arm, so any upstream pin bump adding or renaming an `Action` fails to compile
-  until explicitly classified.
-- Refused actions (tabs, splits, new windows/processes, config editor, quake,
-  command palette, search/vi/hint modes) are stripped from default, platform,
-  mouse, and config binding tables so those key chords pass straight through to
-  PanCode, and dropped again at dispatch, event-loop, and macOS menu/dock
-  boundaries.
+- Single-purpose PanCode window with PanTerm's own tabs enabled:
+  `frontends/rioterm/src/panterm_policy.rs` classifies every `Action` variant
+  in an exhaustive `match` with no wildcard arm, so any upstream pin bump
+  adding or renaming an `Action` fails to compile until explicitly classified.
+- Tab actions (create, close, select, move) are allowed so each tab runs the
+  configured `[shell]` (PanCode), with default keyboard tab-move chords
+  (`Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`), preserved Windows `working_dir`
+  on new tabs, and macOS `Tab` / Dock menu entries for `New Tab` and `Close Tab`.
+- Tab and window titles carry the active PanCode session title from OSC 0/2
+  (`{{ TITLE }}` default template) and fall back to the configured placeholder
+  (`PanCode`) rather than leaking a launcher wrapper basename such as `wsl.exe`.
+- Refused actions (splits, new windows/processes, config editor, quake, command
+  palette, search/vi/hint modes) stay stripped from default, platform, mouse,
+  and config binding tables so those key chords pass straight through to
+  PanCode, and dropped again at dispatch, event-loop, and macOS menu boundaries.
 - One config source and no outside paths: `--config-dir <path>` is the sole
   directory PanTerm reads or writes (`RIO_CONFIG_HOME`, `~/.config/rio`,
   `%LOCALAPPDATA%\rio`, `$XDG_CONFIG_HOME/rio`, and `$XDG_CACHE_HOME/rio`
@@ -21,21 +27,23 @@ What PanCode gets:
   from the CLI, and shell fallback is removed so PanTerm exits non-zero with a
   fatal startup error unless `[shell].program` (or `-e`) is provided.
 
+Assisted-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
+Co-authored-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
 ---
- frontends/rioterm/src/application.rs          | 108 ++------------
- frontends/rioterm/src/bindings/mod.rs         |  21 ++-
+ frontends/rioterm/src/application.rs          | 108 ++-----------
+ frontends/rioterm/src/bindings/mod.rs         |  27 +++-
  frontends/rioterm/src/cli.rs                  |   8 +-
- frontends/rioterm/src/context/mod.rs          |  14 +-
+ frontends/rioterm/src/context/mod.rs          |  42 +++--
  frontends/rioterm/src/main.rs                 |  51 +++++--
- frontends/rioterm/src/panterm_policy.rs       | 139 ++++++++++++++++++
+ frontends/rioterm/src/panterm_policy.rs       | 144 ++++++++++++++++++
  frontends/rioterm/src/router/mod.rs           |   2 +-
  frontends/rioterm/src/screen/mod.rs           |   4 +
- rio-backend/src/config/defaults.rs            |  17 +--
+ rio-backend/src/config/defaults.rs            |  19 +--
  rio-backend/src/config/mod.rs                 |  36 +----
- .../src/platform_impl/macos/app_delegate.rs   |  17 ---
- rio-window/src/platform_impl/macos/menu.rs    |  80 ----------
- sugarloaf/src/context/vulkan.rs               |  25 ++--
- 13 files changed, 246 insertions(+), 276 deletions(-)
+ .../src/platform_impl/macos/app_delegate.rs   |   9 --
+ rio-window/src/platform_impl/macos/menu.rs    |  66 +-------
+ sugarloaf/src/context/vulkan.rs               |  25 +--
+ 13 files changed, 281 insertions(+), 260 deletions(-)
  create mode 100644 frontends/rioterm/src/panterm_policy.rs
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
@@ -186,7 +194,7 @@ index bb22a63..3ba96ec 100644
  
      fn hook_event(
 diff --git a/frontends/rioterm/src/bindings/mod.rs b/frontends/rioterm/src/bindings/mod.rs
-index 4c99c3b..2d30e15 100644
+index 4c99c3b..3ef0be5 100644
 --- a/frontends/rioterm/src/bindings/mod.rs
 +++ b/frontends/rioterm/src/bindings/mod.rs
 @@ -630,12 +630,14 @@ macro_rules! trigger {
@@ -232,7 +240,16 @@ index 4c99c3b..2d30e15 100644
                  // Remove any default binding that would conflict with this user binding
                  // This ensures user bindings always take precedence and prevents conflicts
                  bindings.retain(|b| !b.triggers_match(&key_binding));
-@@ -1195,6 +1207,7 @@ pub fn platform_key_bindings(
+@@ -1168,6 +1180,8 @@ pub fn platform_key_bindings(
+             "7", ModifiersState::SUPER; Action::SelectTab(6);
+             "8", ModifiersState::SUPER; Action::SelectTab(7);
+             "9", ModifiersState::SUPER; Action::SelectLastTab;
++            Key::Named(PageUp), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToPrev;
++            Key::Named(PageDown), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToNext;
+         ));
+     }
+ 
+@@ -1195,6 +1209,7 @@ pub fn platform_key_bindings(
          ));
      }
  
@@ -240,7 +257,16 @@ index 4c99c3b..2d30e15 100644
      key_bindings
  }
  
-@@ -1258,6 +1271,7 @@ pub fn platform_key_bindings(
+@@ -1241,6 +1256,8 @@ pub fn platform_key_bindings(
+             "[", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectPrevTab;
+             "]", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectNextTab;
+             "w", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::CloseCurrentSplitOrTab;
++            Key::Named(PageUp), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToPrev;
++            Key::Named(PageDown), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToNext;
+         ));
+     }
+ 
+@@ -1258,6 +1275,7 @@ pub fn platform_key_bindings(
          ));
      }
  
@@ -248,7 +274,16 @@ index 4c99c3b..2d30e15 100644
      key_bindings
  }
  
-@@ -1328,6 +1342,7 @@ pub fn platform_key_bindings(
+@@ -1309,6 +1327,8 @@ pub fn platform_key_bindings(
+             "w", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::CloseCurrentSplitOrTab;
+             "[", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectPrevTab;
+             "]", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectNextTab;
++            Key::Named(PageUp), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToPrev;
++            Key::Named(PageDown), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToNext;
+         ));
+     }
+ 
+@@ -1328,6 +1348,7 @@ pub fn platform_key_bindings(
  
      // Note: Hint bindings are added separately in Screen::new() based on config
  
@@ -283,7 +318,7 @@ index 5226015..328bb71 100644
      #[clap(long)]
      pub enable_log_file: bool,
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
-index da4a544..94175ec 100644
+index da4a544..ecea42f 100644
 --- a/frontends/rioterm/src/context/mod.rs
 +++ b/frontends/rioterm/src/context/mod.rs
 @@ -155,16 +155,7 @@ pub struct ContextManager<T: EventListener> {
@@ -314,6 +349,56 @@ index da4a544..94175ec 100644
  
          let pty;
          #[cfg(not(target_os = "windows"))]
+@@ -1032,9 +1026,10 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+     }
+ 
+     /// The title the strip displays for `index`'s tab: the user rename,
+-    /// else the rendered content, else the foreground program, else
+-    /// "~". The native titlebar reads the same chain, so the two can
+-    /// never disagree.
++    /// else the rendered content (PanCode session OSC 0/2 title), else the
++    /// configured placeholder (`PanCode`) — never a launcher wrapper basename
++    /// like `wsl.exe` or `"~"`. The native titlebar reads the same chain, so
++    /// the two can never disagree.
+     pub fn displayed_title_for_tab(&self, index: usize) -> String {
+         if let Some(custom) = self.custom_title(index) {
+             return custom.to_string();
+@@ -1044,11 +1039,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             if !context.title.content.is_empty() {
+                 return context.title.content.clone();
+             }
+-            if !context.spawned_program.is_empty() {
+-                return context.spawned_program.clone();
+-            }
+         }
+-        String::from("~")
++        if let Some(placeholder) = self
++            .config
++            .title
++            .placeholder
++            .as_deref()
++            .filter(|s| !s.is_empty())
++        {
++            return placeholder.to_string();
++        }
++        env!("PANTERM_WINDOW_TITLE").to_string()
+     }
+ 
+     #[inline]
+@@ -1422,11 +1423,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+             #[cfg(target_os = "windows")]
+             {
+-                // if let Ok(path) = teletypewriter::foreground_process_path() {
+-                //     working_dir =
+-                //         Some(path.to_string_lossy().to_string());
+-                // }
+-                working_dir = None;
++                // Preserve any configured `working_dir` when Windows cwd
++                // introspection is unavailable instead of clearing it to None.
+             }
+         }
+ 
 diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
 index d24e910..8d0702d 100644
 --- a/frontends/rioterm/src/main.rs
@@ -400,15 +485,16 @@ index d24e910..8d0702d 100644
      let window_event_loop =
 diff --git a/frontends/rioterm/src/panterm_policy.rs b/frontends/rioterm/src/panterm_policy.rs
 new file mode 100644
-index 0000000..1e5c692
+index 0000000..898edfb
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_policy.rs
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,144 @@
 +//! Single-purpose PanTerm action policy and fatal startup reporting.
 +//!
-+//! PanTerm exists solely as PanCode's window: users must never be able to open
-+//! tabs, splits, extra windows, Rio's config editor, command palette, or
-+//! arbitrary processes.
++//! PanTerm exists solely as PanCode's window: PanTerm's own tabs are allowed
++//! (each new tab spawns the configured `[shell]`, never a default shell), while
++//! splits, extra windows, Rio's config editor, command palette, and arbitrary
++//! processes remain refused.
 +//!
 +//! `is_action_allowed` is an exhaustive `match` over every `Action` variant
 +//! with NO wildcard arm. Any upstream Rio pin bump that adds or renames an
@@ -418,10 +504,12 @@ index 0000000..1e5c692
 +
 +/// Classify every `Action` variant under the PanTerm lock rule:
 +/// - Allowed: window control (size, fullscreen, minimise, hide, quit),
-+///   clipboard, font size, terminal scrollback/selection, and key passthrough.
-+/// - Refused: anything that creates a context, window, or process, or opens
-+///   Rio's own interface (tabs, splits, config editor, quake, command palette,
-+///   search, vi, hints, appearance theme override, log notice UI).
++///   PanTerm's own tabs (create, close, select, move — each running the
++///   configured `[shell]`), clipboard, font size, terminal scrollback/selection,
++///   and key passthrough.
++/// - Refused: anything that creates a split, extra window, or arbitrary
++///   process, or opens Rio's own interface (splits, config editor, quake,
++///   command palette, search, vi, hints, appearance theme override, log notice UI).
 +#[inline]
 +pub fn is_action_allowed(action: &Action) -> bool {
 +    match action {
@@ -464,14 +552,9 @@ index 0000000..1e5c692
 +        #[cfg(target_os = "macos")]
 +        Action::HideOtherApplications | Action::ToggleSimpleFullscreen => true,
 +
-+        // Refused: process/window/context creation
-+        Action::Run(_)
-+        | Action::SpawnNewInstance
-+        | Action::WindowCreateNew
-+        | Action::ConfigEditor
-+        | Action::ToggleQuake => false,
-+
-+        // Refused: tabs
++        // Tabs: PanTerm's own tabs inside the single window; each new tab
++        // spawns the configured `[shell]` (never a default shell) and
++        // `CloseCurrentSplitOrTab` closes the active tab because splits are refused.
 +        Action::TabCreateNew
 +        | Action::MoveCurrentTabToPrev
 +        | Action::MoveCurrentTabToNext
@@ -481,7 +564,14 @@ index 0000000..1e5c692
 +        | Action::CloseCurrentSplitOrTab
 +        | Action::TabCloseUnfocused
 +        | Action::SelectTab(_)
-+        | Action::SelectLastTab => false,
++        | Action::SelectLastTab => true,
++
++        // Refused: process/window/context creation
++        Action::Run(_)
++        | Action::SpawnNewInstance
++        | Action::WindowCreateNew
++        | Action::ConfigEditor
++        | Action::ToggleQuake => false,
 +
 +        // Refused: splits
 +        Action::SplitRight
@@ -579,9 +669,18 @@ index 493c2ff..f3f8f69 100644
  
                  match &action {
 diff --git a/rio-backend/src/config/defaults.rs b/rio-backend/src/config/defaults.rs
-index 672679f..d7db6d9 100644
+index 672679f..21ba64a 100644
 --- a/rio-backend/src/config/defaults.rs
 +++ b/rio-backend/src/config/defaults.rs
+@@ -27,7 +27,7 @@ pub fn default_title_placeholder() -> Option<String> {
+ 
+ #[inline]
+ pub fn default_title_content() -> String {
+-    String::from("PanCode")
++    String::from("{{ TITLE }}")
+ }
+ 
+ #[inline]
 @@ -37,20 +37,9 @@ pub fn default_margin() -> crate::config::layout::Margin {
  
  #[inline]
@@ -659,10 +758,10 @@ index e790a80..0c20365 100644
  
  #[inline]
 diff --git a/rio-window/src/platform_impl/macos/app_delegate.rs b/rio-window/src/platform_impl/macos/app_delegate.rs
-index 5a24c96..ddc3b2d 100644
+index 5a24c96..ed41e2c 100644
 --- a/rio-window/src/platform_impl/macos/app_delegate.rs
 +++ b/rio-window/src/platform_impl/macos/app_delegate.rs
-@@ -150,24 +150,7 @@ declare_class!(
+@@ -150,15 +150,7 @@ declare_class!(
          #[method(applicationDockMenu:)]
          fn dock_menu(&self, _sender: Option<&AnyObject>) -> *mut NSMenu {
              let mtm = MainThreadMarker::from(self);
@@ -675,27 +774,27 @@ index 5a24c96..ddc3b2d 100644
 -                Some(sel!(rioCreateWindow:)),
 -                None,
 -            );
--            let new_tab_item_title = ns_string!("New Tab");
--            let new_tab_item = menu_item(
--                mtm,
--                new_tab_item_title,
--                Some(sel!(rioCreateTab:)),
--                None,
--            );
+             let new_tab_item_title = ns_string!("New Tab");
+             let new_tab_item = menu_item(
+                 mtm,
+@@ -166,7 +158,6 @@ declare_class!(
+                 Some(sel!(rioCreateTab:)),
+                 None,
+             );
 -            menubar.addItem(&new_window_item);
--            menubar.addItem(&new_tab_item);
+             menubar.addItem(&new_tab_item);
              Retained::<NSMenu>::autorelease_return(menubar)
          }
- 
 diff --git a/rio-window/src/platform_impl/macos/menu.rs b/rio-window/src/platform_impl/macos/menu.rs
-index c399c05..d7977c7 100644
+index c399c05..81fb609 100644
 --- a/rio-window/src/platform_impl/macos/menu.rs
 +++ b/rio-window/src/platform_impl/macos/menu.rs
-@@ -14,14 +14,12 @@ pub fn initialize(app: &NSApplication) {
+@@ -14,14 +14,14 @@ pub fn initialize(app: &NSApplication) {
      let menubar = NSMenu::new(mtm);
  
      let app_menu_item = NSMenuItem::new(mtm);
 -    let shell_menu_item = NSMenuItem::new(mtm);
++    let tab_menu_item = NSMenuItem::new(mtm);
      let edit_menu_item = NSMenuItem::new(mtm);
      let view_menu_item = NSMenuItem::new(mtm);
      let help_menu_item = NSMenuItem::new(mtm);
@@ -703,10 +802,11 @@ index c399c05..d7977c7 100644
  
      menubar.addItem(&app_menu_item);
 -    menubar.addItem(&shell_menu_item);
++    menubar.addItem(&tab_menu_item);
      menubar.addItem(&edit_menu_item);
      menubar.addItem(&view_menu_item);
      menubar.addItem(&window_menu_item);
-@@ -47,17 +45,6 @@ pub fn initialize(app: &NSApplication) {
+@@ -47,17 +47,6 @@ pub fn initialize(app: &NSApplication) {
      // Separator menu item
      let sep_first = NSMenuItem::separatorItem(mtm);
  
@@ -724,7 +824,7 @@ index c399c05..d7977c7 100644
      // Hide application menu item
      let hide_item_title = ns_string!("Hide ").stringByAppendingString(&process_name);
      let hide_item = menu_item(
-@@ -109,65 +96,6 @@ pub fn initialize(app: &NSApplication) {
+@@ -109,18 +98,6 @@ pub fn initialize(app: &NSApplication) {
          }),
      );
  
@@ -740,28 +840,22 @@ index c399c05..d7977c7 100644
 -        }),
 -    );
 -
--    let create_tab_item_title = ns_string!("New Tab");
--    let create_tab_item = menu_item(
--        mtm,
--        create_tab_item_title,
--        Some(sel!(rioCreateTab:)),
--        Some(KeyEquivalent {
--            key: ns_string!("t"),
--            masks: Some(NSEventModifierFlags::NSEventModifierFlagCommand),
--        }),
--    );
--
+     let create_tab_item_title = ns_string!("New Tab");
+     let create_tab_item = menu_item(
+         mtm,
+@@ -132,7 +109,7 @@ pub fn initialize(app: &NSApplication) {
+         }),
+     );
+ 
 -    let close_item_title = ns_string!("Close");
--    let close_item = menu_item(
--        mtm,
--        close_item_title,
--        Some(sel!(rioClose:)),
--        Some(KeyEquivalent {
--            key: ns_string!("w"),
--            masks: Some(NSEventModifierFlags::NSEventModifierFlagCommand),
--        }),
--    );
--
++    let close_item_title = ns_string!("Close Tab");
+     let close_item = menu_item(
+         mtm,
+         close_item_title,
+@@ -143,31 +120,6 @@ pub fn initialize(app: &NSApplication) {
+         }),
+     );
+ 
 -    let create_split_horizontally_item_title = ns_string!("Split Right");
 -    let create_split_horizontally_item = menu_item(
 -        mtm,
@@ -790,15 +884,16 @@ index c399c05..d7977c7 100644
      let copy_title = ns_string!("Copy");
      let copy_item = menu_item(
          mtm,
-@@ -189,7 +117,6 @@ pub fn initialize(app: &NSApplication) {
+@@ -189,7 +141,7 @@ pub fn initialize(app: &NSApplication) {
          }),
      );
  
 -    let shell_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Shell")) };
++    let tab_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Tab")) };
      let edit_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Edit")) };
      let view_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("View")) };
      let window_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Window")) };
-@@ -198,19 +125,12 @@ pub fn initialize(app: &NSApplication) {
+@@ -198,19 +150,15 @@ pub fn initialize(app: &NSApplication) {
      app_menu.addItem(&about_item);
      app_menu.addItem(&sep_first);
      app_menu.addItem(&services_item);
@@ -815,6 +910,9 @@ index c399c05..d7977c7 100644
 -    shell_menu.addItem(&create_split_horizontally_item);
 -    shell_menu.addItem(&create_split_vertical_item);
 -    shell_menu_item.setSubmenu(Some(&shell_menu));
++    tab_menu.addItem(&create_tab_item);
++    tab_menu.addItem(&close_item);
++    tab_menu_item.setSubmenu(Some(&tab_menu));
      edit_menu.addItem(&copy_item);
      edit_menu.addItem(&paste_item);
      edit_menu_item.setSubmenu(Some(&edit_menu));
