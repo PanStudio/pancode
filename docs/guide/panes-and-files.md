@@ -59,13 +59,14 @@ PanCode bundles neither the pane host nor the files-pane engine. The npm
 package ships the engine's configuration (the profile under
 `src/domains/panes/yazi/assets/`), and the programs are downloaded only
 when an operator asks, from a registry that pins each release's URL and
-sha256 per platform. A copy already on `PATH` wins over a vendored one when it
-clears the registry's minimum version.
+sha256 per platform. PanCode runs only its own pinned yazi and `ya`; a copy on
+`PATH` is never used. For other programs, a copy already on `PATH` wins over a
+vendored one when it clears the registry's minimum version.
 
 | Program | Role | Pinned | Minimum on `PATH` |
 | --- | --- | --- | --- |
 | herdr | Pane host. PanCode hosts itself only on its own pinned copy; a herdr on `PATH` is never used for that. | 0.9.5 | not used for hosting |
-| yazi | Files pane engine; the install also provides its `ya` helper. | 26.9.1 | 26.9.1 |
+| yazi | Files pane engine; the install also provides its `ya` helper. A yazi or `ya` on `PATH` is never used. | 26.9.1 | not used |
 
 The registry is `src/lib/programs/registry.ts`. herdr has pinned assets for Linux and macOS on x64 and arm64 and for Windows on x64. The Windows asset is a zip holding `herdr.exe` and the ConPTY runtime it loads from `conpty/`. On Windows the pane client talks to herdr over its named pipe, and PanCode's private host runs as a herdr `--session` named `pancode-<12 hex>`, so its socket and logs live under herdr's own config directory (`%APPDATA%\herdr\sessions\`, or `$XDG_CONFIG_HOME\herdr\sessions\` when that is set) while its managed config stays in the state directory. PanCode opened from PowerShell or Windows Terminal gets the same host, docks and keys as on Linux and macOS. New panes start herdr's PowerShell, and a shell, logs or files pane receives its command through the `PANCODE_PANE_RUN` variable, so the line PowerShell records in its history is the same inert runner each time. In the files pane, Yazi runs its keymap commands through `cmd.exe`, and the managed profile writes the Ctrl+Y and Alt+E bindings in that form. Windows on ARM has no herdr asset, so PanCode runs in the plain terminal there.
 
@@ -81,9 +82,10 @@ pancode programs install yazi
 ```
 
 Install verifies the registry's checksum before publishing the executable.
-`pancode programs list` shows the selected binary and version. If a `PATH` copy
-is below the registry's minimum version, the listing explains why PanCode selects
-the vendored copy or requests installation.
+`pancode programs list` shows the selected binary and version. For programs
+that accept a `PATH` copy, if a `PATH` copy is below the registry's minimum
+version, the listing explains why PanCode selects the vendored copy or requests
+installation.
 
 The vendored programs live under the data root (`pancode paths`), so
 `pancode reset --data` removes them and `programs install` brings them back.
@@ -175,11 +177,11 @@ When PanCode inside the pane crashes or ends on a signal, it still records its e
 `pancode doctor` never fails an install for missing panes; the rows are
 warnings that name the next step. The tool rows come first, then the pane
 rows. For example, run from a plain terminal with the files pane enabled and
-an outdated files engine, the diagnostics include:
+a superseded vendored files engine, the diagnostics include:
 
 ```text
 OK   terminal panes         pane host 0.9.5 (PanCode's pinned copy) at /home/you/.local/share/pancode/tools/herdr/0.9.5/herdr
-WARN external tool yazi     PATH copy /home/you/.local/bin/yazi is 26.1.22, below the 26.9.1 floor, and nothing is vendored (install with `pancode programs install yazi`)
+WARN files pane             files pane 26.8.15 is superseded by 26.9.1; run `pancode programs install yazi`
 INFO files pane profile     /home/you/.cache/pancode/yazi/profile (missing); user config /home/you/.config/yazi is separate and untouched
 OK   panes mode             PanCode's private pane host opens with bare `pancode`; this command is not running inside one
 OK   panes layout           off

@@ -355,14 +355,17 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				};
 			}
 			if (result.status === "missing-binary") {
+				const detail = /^the files pane|^files pane/iu.test(result.detail)
+					? result.detail
+					: `the files pane is not available: ${result.detail}`;
+				const hasHint = /`[^`]+`/u.test(detail) || /not available on this platform/iu.test(detail);
 				return {
 					status: "missing-binary",
 					binary: result.binary,
 					installHint: preset.installHint,
-					// The engine's own resolution sentence, prefixed with the surface it
-					// serves: an operator who typed `/files` should not have to know the
-					// name of the program to read the answer.
-					detail: `the files pane engine is not available: ${result.detail}`,
+					// The engine's own resolution sentence, carrying the install remedy whenever the
+					// platform is supported so `/files` always tells the operator how to fix it.
+					detail: hasHint ? detail : `${detail}; run \`${preset.installHint}\``,
 				};
 			}
 			return {

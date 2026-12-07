@@ -92,26 +92,30 @@ export function programFindings(options: ProgramFindingOptions = {}): DoctorFind
 	const tools = programStatuses().map((status) =>
 		status.id === "herdr"
 			? paneHostFinding(status)
-			: {
-					ok: true,
-					name: `external tool ${status.id}`,
-					// Active integrations share the tools-status resolution sentence. Disabled
-					// experimental integrations stay neutral and do not advertise setup work.
-					detail:
-						status.id === "yazi" && !filesEnabled
-							? "experimental integration disabled by settings"
-							: describeResolution(status),
-					level:
-						status.id === "yazi" && !filesEnabled
-							? ("ok" as const)
-							: status.resolution.source === "none"
-								? status.id === "yazi"
-									? ("warn" as const)
-									: ("info" as const)
-								: ("ok" as const),
-				},
+			: status.id === "yazi"
+				? filesPaneFinding(status, filesEnabled)
+				: {
+						ok: true,
+						name: `external tool ${status.id}`,
+						detail: describeResolution(status),
+						level: status.resolution.source === "none" ? ("info" as const) : ("ok" as const),
+					},
 	);
 	return [...tools, yaziProfileFinding(filesEnabled, options.fix === true)];
+}
+
+/** The pinned files pane engine, never a PATH copy, sharing the resolution sentence with CLI and GUI. */
+function filesPaneFinding(status: ProgramStatus, filesEnabled: boolean): DoctorFinding {
+	const name = "files pane";
+	if (!filesEnabled) {
+		return { ok: true, name, level: "ok", detail: "disabled by settings" };
+	}
+	return {
+		ok: true,
+		name,
+		detail: describeResolution(status),
+		level: status.resolution.source !== "none" ? "ok" : status.supported ? "warn" : "info",
+	};
 }
 
 /**

@@ -23,6 +23,7 @@ import { basename, join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { panesFindings, panesModeFinding } from "../../src/cli/doctor-panes.js";
+import { programFindings } from "../../src/cli/doctor-programs.js";
 import { workspaceEligibility, workspaceExitNotice } from "../../src/cli/workspace-launch.js";
 import { detectEditorTerminal, EDITOR_TERMINAL_PANES_SETTING } from "../../src/core/editor-terminal.js";
 import { sha256Hex } from "../../src/core/hash.js";
@@ -53,8 +54,11 @@ import {
 	posixRuntimeDirPlan,
 	renderPosixShellShim,
 } from "../../src/domains/panes/workspace/platform-posix.js";
+import { inspectCurrentYaziProfile } from "../../src/domains/panes/yazi/profile.js";
+import { resolveYaziBinaries } from "../../src/domains/panes/yazi/session.js";
 import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/install.js";
 import { findPinnedProgram } from "../../src/lib/programs/registry.js";
+import { describeResolution, programStatus, resolveProgramBinary } from "../../src/lib/programs/resolve.js";
 import { panesInactiveWords } from "../../src/session-control/slash-commands.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { makeShortSocketDir } from "../harness/short-socket-dir.js";
@@ -1341,6 +1345,106 @@ describe("doctor's panes binary row", () => {
 		const present = await row();
 		equal(present?.level, "ok");
 		equal(present?.detail, `pane host ${pin.version} (PanCode's pinned copy) at ${vendored}`);
+	});
+
+	it("resolves yazi and ya only from PanCode's vendored pin, ignoring PATH and Windows case variants, and flags incomplete installs", {
+		skip: process.platform === "win32",
+	}, (t) => {
+		const scratch = mkdtempSync(join(tmpdir(), "pancode-yazi-pinned-only-"));
+		const saved = {
+			PATH: process.env.PATH,
+			PANCODE_DATA_DIR: process.env.PANCODE_DATA_DIR,
+			PANCODE_CACHE_DIR: process.env.PANCODE_CACHE_DIR,
+			PANCODE_PROGRAMS_DIR: process.env.PANCODE_PROGRAMS_DIR,
+		};
+		t.after(() => {
+			for (const [key, value] of Object.entries(saved)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+			resetXdgCache();
+			rmSync(scratch, { recursive: true, force: true });
+		});
+		const pin = findPinnedProgram("yazi");
+		ok(pin);
+		equal(pin.pinnedOnly, true);
+
+		// A qualifying PATH yazi/ya and Windows-style case variants must never bypass the pin.
+		const bin = join(scratch, "bin");
+		mkdirSync(bin);
+		for (const name of ["yazi", "ya", "Yazi.exe", "YA.EXE", "YAZI"]) {
+			writeFileSync(join(bin, name), `#!/bin/sh\necho "Yazi ${pin.version}"\n`);
+			chmodSync(join(bin, name), 0o755);
+		}
+		process.env.PATH = bin;
+		process.env.PANCODE_DATA_DIR = join(scratch, "data");
+		process.env.PANCODE_CACHE_DIR = join(scratch, "cache");
+		process.env.PANCODE_PROGRAMS_DIR = join(scratch, "data", "tools");
+		resetXdgCache();
+
+		for (const lookup of ["yazi", "ya", "Yazi.exe", "YA.EXE", "YAZI", "Ya"]) {
+			const res = resolveProgramBinary(lookup);
+			equal(res.source, "none", `${lookup} must not resolve from PATH`);
+			equal(res.pathCandidate, null, `${lookup} must not probe PATH`);
+		}
+		const missingStatus = programStatus(pin);
+		equal(missingStatus.installed, false);
+		equal(missingStatus.resolution.source, "none");
+		match(describeResolution(missingStatus), /^files pane \S+ is not installed; run `pancode /u);
+		const missingPane = resolveYaziBinaries();
+		equal(missingPane.yaziPath, null);
+		equal(missingPane.yaPath, null);
+		equal(inspectCurrentYaziProfile().stamp.yaPath, "(unresolved)");
+		const doctorMissing = programFindings({ filesEnabled: true }).find((f) => f.name === "files pane");
+		ok(doctorMissing, "doctor row is named 'files pane'");
+		equal(doctorMissing.level, "warn");
+		equal(/PATH copy|not found/u.test(doctorMissing.detail), false, doctorMissing.detail);
+		match(doctorMissing.detail, /^files pane \S+ is not installed; run `pancode /u);
+		equal(
+			programFindings({ filesEnabled: true }).some((f) => f.name === "external tool yazi"),
+			false,
+		);
+		// Unsupported platform wording names the files pane cleanly.
+		equal(
+			describeResolution({ ...missingStatus, supported: false, platform: null }),
+			`the files pane is not available on this platform (${process.platform}-${process.arch})`,
+		);
+
+		// Partial vendored pin (yazi present, ya missing) must read unhealthy across status, doctor and pane.
+		const vendoredDir = join(scratch, "data", "tools", "yazi", pin.version);
+		mkdirSync(vendoredDir, { recursive: true });
+		const vendoredYazi = join(vendoredDir, "yazi");
+		writeFileSync(vendoredYazi, "");
+		const partialStatus = programStatus(pin);
+		equal(partialStatus.installed, false);
+		equal(partialStatus.resolution.source, "none");
+		deepStrictEqual(partialStatus.missingBinaries, ["ya"]);
+		match(describeResolution(partialStatus), /files pane \S+ is incomplete \(missing ya\); run `pancode .+ --force`/u);
+		equal(resolveYaziBinaries().yaziPath, null);
+		const doctorPartial = programFindings({ filesEnabled: true }).find((f) => f.name === "files pane");
+		equal(doctorPartial?.level, "warn");
+		match(doctorPartial?.detail ?? "", /incomplete \(missing ya\)/u);
+
+		// Once both vendored binaries exist, pane, doctor, profile and Windows case lookups all resolve the pin.
+		const vendoredYa = join(vendoredDir, "ya");
+		writeFileSync(vendoredYa, "");
+
+		equal(resolveProgramBinary("yazi").source, "vendored");
+		equal(resolveProgramBinary("yazi").binaryPath, vendoredYazi);
+		equal(resolveProgramBinary("Yazi.exe").binaryPath, vendoredYazi);
+		equal(resolveProgramBinary("ya").source, "vendored");
+		equal(resolveProgramBinary("ya").binaryPath, vendoredYa);
+		equal(resolveProgramBinary("YA.EXE").binaryPath, vendoredYa);
+		const presentStatus = programStatus(pin);
+		equal(presentStatus.installed, true);
+		equal(presentStatus.missingBinaries, undefined);
+		const presentPane = resolveYaziBinaries();
+		equal(presentPane.yaziPath, vendoredYazi);
+		equal(presentPane.yaPath, vendoredYa);
+		equal(inspectCurrentYaziProfile().stamp.yaPath, vendoredYa);
+		const doctorPresent = programFindings({ filesEnabled: true }).find((f) => f.name === "files pane");
+		equal(doctorPresent?.level, "ok");
+		equal(doctorPresent?.detail, `files pane ${pin.version} (PanCode's pinned copy) at ${vendoredYazi}`);
 	});
 });
 

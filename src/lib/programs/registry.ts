@@ -159,13 +159,15 @@ export const PINNED_PROGRAMS: ReadonlyArray<PinnedProgram> = [
 		license: "MIT",
 		binaries: ["yazi", "ya"],
 		primaryBinary: "yazi",
+		displayName: "files pane",
+		// The files pane runs PanCode's own pinned copy only: an operator's yazi or ya
+		// on PATH is never resolved, whatever its version.
+		pinnedOnly: true,
 		// Stays at the pin. The managed profile PanCode generates (`yazi.toml`,
 		// `keymap.toml`, `init.lua`) and the DDS payload shapes a pick comes
 		// back in were driven end to end on this release only, and a profile
 		// schema mismatch degrades quietly into a file manager that opens and
-		// does the wrong thing, which is worse than vendoring a second copy.
-		// Lower this once a pick round trip has been driven on an older
-		// release, never below 26.8.15 (GHSA-9g7f-j48q-ppp9).
+		// does the wrong thing. Never below 26.8.15 (GHSA-9g7f-j48q-ppp9).
 		minimumVersion: "26.9.1",
 		versionArgs: ["--version"],
 		downloads: {
@@ -249,6 +251,12 @@ export function findPinnedProgram(id: string): PinnedProgram | null {
 	return PINNED_PROGRAMS.find((entry) => entry.id === id) ?? null;
 }
 
+/** Normalize an executable lookup name: lowercase and strip a trailing `.exe` suffix. */
+export function normalizeProgramBinaryName(name: string): string {
+	const lower = name.toLowerCase();
+	return lower.endsWith(".exe") ? lower.slice(0, -4) : lower;
+}
+
 /**
  * The row that owns this executable name.
  *
@@ -256,6 +264,6 @@ export function findPinnedProgram(id: string): PinnedProgram | null {
  * has to cover every name an entry installs, not just the tool id.
  */
 export function findPinnedProgramByBinary(name: string): PinnedProgram | null {
-	const bare = name.endsWith(".exe") ? name.slice(0, -4) : name;
-	return PINNED_PROGRAMS.find((entry) => entry.binaries.includes(bare)) ?? null;
+	const normalized = normalizeProgramBinaryName(name);
+	return PINNED_PROGRAMS.find((entry) => entry.binaries.some((bin) => bin.toLowerCase() === normalized)) ?? null;
 }
