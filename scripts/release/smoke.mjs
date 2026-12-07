@@ -211,39 +211,148 @@ const linuxDesktopFiles = ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.d
 const isWslHost = linux && Boolean(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP);
 const INTERNAL_BRAND_RE = /panterm|herdr|\brio\b/iu;
 
+function detectLinuxGlibcVersion() {
+	if (!linux) return null;
+	const getconf = spawnSync("getconf", ["GNU_LIBC_VERSION"], { encoding: "utf8" });
+	if (getconf.status === 0) {
+		const ver = getconf.stdout.trim().split(/\s+/u)[1];
+		if (ver && /^\d+\.\d+/u.test(ver)) return ver;
+	}
+	const ldd = spawnSync("ldd", ["--version"], { encoding: "utf8" });
+	const lddText = `${ldd.stdout ?? ""}\n${ldd.stderr ?? ""}`;
+	if (/musl/iu.test(lddText)) return null;
+	const firstLine = lddText.split(/\r?\n/u)[0] ?? "";
+	const matches = firstLine.match(/\d+\.\d+/gu);
+	if (matches && matches.length > 0) return matches.at(-1) ?? null;
+	const runtime = process.report?.getReport?.()?.header?.glibcVersionRuntime;
+	return typeof runtime === "string" && /^\d+\.\d+/u.test(runtime) ? runtime : null;
+}
+
+function versionAtLeast(actual, minMajor, minMinor) {
+	if (!actual) return false;
+	const [major = 0, minor = 0] = actual.split(".").map((part) => Number.parseInt(part, 10));
+	return major > minMajor || (major === minMajor && minor >= minMinor);
+}
+
+const linuxGlibc = detectLinuxGlibcVersion();
+const linuxGlibcSupported = versionAtLeast(linuxGlibc, 2, 28);
+
 function assertBrandClean(output, label) {
 	const combined = `${output.stdout}\n${output.stderr}`;
 	if (INTERNAL_BRAND_RE.test(combined)) throw new Error(`${label} leaked internal terminal branding:\n${combined}`);
 }
 
+function windowsToWslPath(raw) {
+	const cleaned = typeof raw === "string" ? raw.replaceAll("\r", "").trim() : "";
+	if (!cleaned) return null;
+	if (cleaned.startsWith("/")) return cleaned.replace(/\/+$/u, "") || "/";
+	const wslpath = spawnSync("wslpath", ["-u", cleaned], { encoding: "utf8", timeout: 5_000 });
+	if (wslpath.status === 0) {
+		const converted = (wslpath.stdout ?? "").split(/\r?\n/u)[0]?.trim() ?? "";
+		if (converted.startsWith("/")) return converted.replace(/\/+$/u, "") || "/";
+	}
+	const driveMatch = /^([A-Za-z]):[\\/](.*)$/u.exec(cleaned);
+	if (!driveMatch?.[1]) return null;
+	const drive = driveMatch[1].toLowerCase();
+	const rest = (driveMatch[2] ?? "").replaceAll("\\", "/").replace(/\/+$/u, "");
+	return rest ? `/mnt/${drive}/${rest}` : `/mnt/${drive}`;
+}
+
+let cachedWslLocalAppData;
+function resolveWslLocalAppData() {
+	if (cachedWslLocalAppData !== undefined) return cachedWslLocalAppData;
+	const fromEnv = windowsToWslPath(env.LOCALAPPDATA);
+	if (fromEnv !== null) {
+		cachedWslLocalAppData = fromEnv;
+		return fromEnv;
+	}
+	const defaultPs = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+	const psBin = existsSync(defaultPs) ? defaultPs : "powershell.exe";
+	const res = spawnSync(
+		psBin,
+		["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('LocalApplicationData')"],
+		{ env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 },
+	);
+	if (res.status === 0) {
+		const winLocal = (res.stdout ?? "").split(/\r?\n/u)[0]?.replaceAll("\r", "").trim() ?? "";
+		cachedWslLocalAppData = windowsToWslPath(winLocal);
+		return cachedWslLocalAppData;
+	}
+	cachedWslLocalAppData = null;
+	return null;
+}
+
+function resolveEmbeddedTerminalSpec() {
+	// Match the exact platform, arch, glibc and placement gates install.sh / install.ps1 apply.
+	if (linux && isWslHost && process.arch === "x64" && target === "linux-x64") {
+		const localAppData = resolveWslLocalAppData();
+		if (!localAppData) {
+			return { spec: null, skipReason: "WSL Windows interop / LOCALAPPDATA unavailable" };
+		}
+		return {
+			spec: {
+				suffix: "-win-x64.zip",
+				expectedTarget: "win-x64",
+				bin: "panterm.exe",
+				dir: () => join(localAppData, "PanCode", "PanTerm"),
+			},
+			skipReason: null,
+		};
+	}
+	if (linux && !isWslHost && process.arch === "x64" && target === "linux-x64") {
+		if (!linuxGlibcSupported) {
+			return {
+				spec: null,
+				skipReason: linuxGlibc ? `glibc ${linuxGlibc} < 2.28` : "non-glibc Linux host",
+			};
+		}
+		return {
+			spec: {
+				suffix: "-linux-x64.tar.gz",
+				expectedTarget: "linux-x64",
+				bin: "panterm",
+				dir: (ptVersion) => join(env.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+			},
+			skipReason: null,
+		};
+	}
+	if (windows && target === "win-x64") {
+		return {
+			spec: {
+				suffix: "-win-x64.zip",
+				expectedTarget: "win-x64",
+				bin: "panterm.exe",
+				dir: (ptVersion) => join(env.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+			},
+			skipReason: null,
+		};
+	}
+	if (macos && (target === "darwin-arm64" || target === "darwin-x64")) {
+		return {
+			spec: {
+				suffix: `-${target}.tar.gz`,
+				expectedTarget: target,
+				bin: join("bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm"),
+				dir: (ptVersion) => join(env.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+			},
+			skipReason: null,
+		};
+	}
+	return { spec: null, skipReason: `target ${target} on ${process.platform}-${process.arch}` };
+}
+
+let loggedEmbeddedTerminalSkip = false;
 function verifyEmbeddedTerminalInstalled() {
-	// Match the exact asset and placement install.sh / install.ps1 use for this host.
-	const spec =
-		linux && isWslHost && target === "linux-x64"
-			? {
-					suffix: "-win-x64.zip",
-					expectedTarget: "win-x64",
-					bin: "panterm.exe",
-					dir: () => join(env.LOCALAPPDATA, "PanCode", "PanTerm"),
-				}
-			: linux && !isWslHost && target === "linux-x64"
-				? {
-						suffix: "-linux-x64.tar.gz",
-						expectedTarget: "linux-x64",
-						bin: "panterm",
-						dir: (ptVersion) => join(env.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
-					}
-				: windows && target === "win-x64"
-					? {
-							suffix: "-win-x64.zip",
-							expectedTarget: "win-x64",
-							bin: "panterm.exe",
-							dir: (ptVersion) => join(env.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
-						}
-					: null;
-	if (spec === null) return;
+	const { spec, skipReason } = resolveEmbeddedTerminalSpec();
+	if (spec === null) {
+		if (!loggedEmbeddedTerminalSkip) {
+			console.log(`skip embedded terminal placement check (${skipReason})`);
+			loggedEmbeddedTerminalSkip = true;
+		}
+		return;
+	}
 	const asset = pantermFiles.find((name) => name.endsWith(spec.suffix));
-	if (!asset) return;
+	if (!asset) throw new Error(`missing embedded terminal archive (*${spec.suffix}) in ${assets} for ${target}`);
 	const ptVersion = asset.slice("panterm-".length, -spec.suffix.length);
 	const ptDir = spec.dir(ptVersion);
 	const receiptPath = join(ptDir, "pancode-install.json");
@@ -257,7 +366,7 @@ function verifyEmbeddedTerminalInstalled() {
 	if (!existsSync(binPath)) throw new Error(`missing embedded terminal binary at ${binPath}`);
 	const binStat = statSync(binPath);
 	if (binStat.size <= 0) throw new Error(`empty embedded terminal binary at ${binPath}`);
-	if (spec.expectedTarget === "linux-x64" && (binStat.mode & 0o111) === 0)
+	if ((spec.expectedTarget === "linux-x64" || spec.expectedTarget.startsWith("darwin-")) && (binStat.mode & 0o111) === 0)
 		throw new Error(`embedded terminal binary is not executable: ${binPath}`);
 	const archiveSha = createHash("sha256")
 		.update(readFileSync(join(assets, asset)))
@@ -265,6 +374,18 @@ function verifyEmbeddedTerminalInstalled() {
 	const binSha = createHash("sha256").update(readFileSync(binPath)).digest("hex");
 	if (receipt.archiveSha256 !== archiveSha || receipt.binarySha256 !== binSha)
 		throw new Error(`embedded terminal receipt digest mismatch at ${receiptPath}`);
+}
+
+function verifyEmbeddedTerminalRemoved() {
+	const { spec } = resolveEmbeddedTerminalSpec();
+	if (spec === null) return;
+	const asset = pantermFiles.find((name) => name.endsWith(spec.suffix));
+	if (!asset) return;
+	const ptVersion = asset.slice("panterm-".length, -spec.suffix.length);
+	const ptDir = spec.dir(ptVersion);
+	if (existsSync(ptDir)) {
+		throw new Error(`uninstall left embedded terminal directory at ${ptDir}`);
+	}
 }
 
 function installBundle(modifyPath) {
@@ -293,9 +414,10 @@ function installBundle(modifyPath) {
 }
 
 function waitRemoved() {
-	// Windows removes the running launcher, its Node and the installed versions from a detached process
-	// after this one has exited, so they outlive the command by however long that removal takes.
-	const left = () => [root, command("pancode")].filter((file) => existsSync(file));
+	// Windows removes the running launcher, its Node, the installed versions and any locked
+	// data-root embedded terminal from a detached process after this one has exited, so they
+	// outlive the command by however long that removal takes.
+	const left = () => [root, command("pancode"), join(env.PANCODE_HOME, "data")].filter((file) => existsSync(file));
 	for (let waited = 0; left().length > 0 && waited < 360; waited++)
 		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
 	if (left().length > 0) {
@@ -346,8 +468,18 @@ function verifyGuiArtifacts(unit) {
 		const execPath = join(macApp, "Contents", "MacOS", "PanCode");
 		if ((statSync(execPath).mode & 0o111) === 0) throw new Error("PanCode.app executable is not executable");
 		const script = readFileSync(execPath, "utf8");
-		if (!script.includes(command("pancode")) || !script.includes("background"))
-			throw new Error(`PanCode.app executable does not exec stable launcher: ${script}`);
+		for (const needle of [
+			command("pancode"),
+			"bundle.noindex/PanTerm.app/Contents/MacOS/panterm",
+			"'--config-dir'",
+			"-a Terminal",
+		]) {
+			if (!script.includes(needle)) throw new Error(`PanCode.app executable missing ${needle}:\n${script}`);
+		}
+		if (script.includes("/Applications/PanTerm.app"))
+			throw new Error(`PanCode.app executable must not reference /Applications/PanTerm.app:\n${script}`);
+		if (existsSync(join(home, "Applications", "PanTerm.app")))
+			throw new Error("hidden embedded terminal bundle must not be placed in ~/Applications");
 		if (!existsSync(join(bgDir, "macos-app.json"))) throw new Error("missing macos-app.json ownership manifest");
 		const agentText = readFileSync(macAgent(unit), "utf8");
 		if (!agentText.includes("<key>AssociatedBundleIdentifiers</key>") || !agentText.includes("dev.pancode.PanCode"))
@@ -428,12 +560,16 @@ try {
 		if (guiSupported && activeGuiUnit) verifyGuiArtifacts(activeGuiUnit);
 	});
 	step(`rollback to ${version}`, () => {
-		run(command("pancode"), ["upgrade", "--rollback"], guiEnv);
+		const output = runWithOutput(command("pancode"), ["upgrade", "--rollback"], guiEnv);
+		assertBrandClean(output, "rollback");
 		expectVersion(version);
+		verifyEmbeddedTerminalInstalled();
 	});
 	step("uninstall", () => {
-		run(command("pancode"), ["uninstall", "--yes"], guiEnv);
+		const output = runWithOutput(command("pancode"), ["uninstall", "--yes"], guiEnv);
+		assertBrandClean(output, "uninstall");
 		waitRemoved();
+		verifyEmbeddedTerminalRemoved();
 		if (!windows) {
 			const text = existsSync(rcFile) ? readFileSync(rcFile, "utf8") : "";
 			if (text.includes(pathMark) || text.includes(bin))
@@ -454,8 +590,10 @@ try {
 			installGuiBackground();
 		});
 		step("final uninstall after reinstall", () => {
-			run(command("pancode"), ["uninstall", "--yes"], guiEnv);
+			const output = runWithOutput(command("pancode"), ["uninstall", "--yes"], guiEnv);
+			assertBrandClean(output, "final uninstall");
 			waitRemoved();
+			verifyEmbeddedTerminalRemoved();
 			verifyZeroGuiResidue(activeGuiUnit);
 			activeGuiUnit = null;
 		});

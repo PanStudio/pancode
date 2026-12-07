@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { execFileSync, spawn } from "node:child_process";
 import {
+	chmodSync,
 	closeSync,
 	existsSync,
 	fchmodSync,
@@ -9,6 +10,7 @@ import {
 	fsyncSync,
 	lstatSync,
 	mkdirSync,
+	mkdtempSync,
 	openSync,
 	readdirSync,
 	readFileSync,
@@ -18,9 +20,10 @@ import {
 	rmdirSync,
 	rmSync,
 	statSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { PANCODE_GIT_COMMITS_ENABLED_ENV, setGitCommitAttributionEnabled } from "../core/git-commit-attribution.js";
@@ -53,6 +56,7 @@ import {
 	installRootServiceFiles,
 	launchReceipts,
 } from "../domains/install/install-plan.js";
+import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import { GUI_UNINSTALL_ADVICE, prepareGuiUninstall } from "./gui.js";
 import type { InstallItem, InstallPresenter } from "./install-presenter.js";
 import { createInstallPresenter, measurePath, shortenPath } from "./install-presenter.js";
@@ -228,36 +232,817 @@ function firstRecordedCwd(hashDir: string): string | null {
 	return null;
 }
 
+export interface DeferredDataCleanup {
+	/** Locked `<data>/tools/panterm/<version>` directories (never the whole data root). */
+	versionDirs: ReadonlyArray<string>;
+	/**
+	 * When true, once every directory in `versionDirs` is gone, prune the empty
+	 * `<data>/tools/panterm`, `<data>/tools`, and `<data>` (if empty or holding solely
+	 * a non-reparse `.pancode-root` file) non-recursively. False when other data failures remain.
+	 */
+	pruneEmptyDataRoot: boolean;
+}
+
+export interface DeferredRemovalScriptOptions {
+	/** Private scratch directory holding the script when `emptyRoot` is null; pruned on exit. */
+	selfTempDir?: string | null;
+	/** Max seconds to wait while a process whose executable lives under a locked version dir is still running. */
+	holderWaitSeconds?: number;
+}
+
 /**
- * Delete `paths`, then `emptyRoot` if nothing else is left in it, from a
- * detached cmd.exe once this process and its .cmd launcher have exited.
- * cmd gives PowerShell the console it needs to wait on the PID and retry locked
- * files; launching detached PowerShell directly exits before running the script.
+ * PowerShell 5.1 script for detached post-exit cleanup on Windows.
+ *
+ * Uses .NET `[IO.File]::GetAttributes` + `[IO.Directory]::Delete($p, $false)` so
+ * NTFS junctions and symlinks (`ReparsePoint`) are removed non-recursively and
+ * never followed out of the tree (Windows PowerShell 5.1 `Remove-Item -Recurse`
+ * follows directory junctions). All variable names are kept case-insensitively
+ * distinct because PowerShell variable names ignore case.
+ *
+ * Phase 1 removes `installPaths`, `.install-lock`, this `.ps1` script (when stored
+ * inside `emptyRoot`), and `emptyRoot` immediately once `ownerPid` exits.
+ * Phase 2 removes locked `dataCleanup.versionDirs`, waiting up to `holderWaitSeconds`
+ * while any process whose executable lives under those directories is still running,
+ * then prunes empty ancestors non-recursively.
  */
-function scheduleRemovalAfterExit(paths: string[], emptyRoot: string | null): void {
+export function buildDeferredRemovalScript(
+	installPaths: ReadonlyArray<string>,
+	emptyRoot: string | null,
+	dataCleanup: DeferredDataCleanup | null = null,
+	ownerPid: number = process.pid,
+	options: DeferredRemovalScriptOptions = {},
+): string {
 	const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
-	const targets = paths.map(literal).join(",");
-	const script =
-		`$ErrorActionPreference='Stop'; $owner=${process.pid}; while (Get-Process -Id $owner -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 250 }; Start-Sleep -Seconds 1; ` +
-		`$targets=@(${targets}); for ($i=0; $i -lt 30; $i++) { foreach ($p in $targets) { if (Test-Path -LiteralPath $p) { try { Remove-Item -LiteralPath $p -Recurse -Force } catch { } } }; if (-not ($targets | Where-Object { Test-Path -LiteralPath $_ })) { break }; Start-Sleep -Seconds 1 }; ` +
-		(emptyRoot
-			? `if (-not ($targets | Where-Object { Test-Path -LiteralPath $_ })) { Remove-Item -LiteralPath ${literal(join(emptyRoot, ".install-lock"))} -Recurse -Force -ErrorAction SilentlyContinue; if (-not (Get-ChildItem -LiteralPath ${literal(emptyRoot)} -Force)) { Remove-Item -LiteralPath ${literal(emptyRoot)} -Force } } else { [Console]::Error.WriteLine('Deferred cleanup incomplete; retained install lock for recovery') }`
-			: "");
+	const extraPaths = (dataCleanup?.versionDirs ?? []).map((dir) => dir.replace(/[\\/]+$/u, "") || dir);
+	const pruneData = dataCleanup?.pruneEmptyDataRoot === true && extraPaths.length > 0;
+	const holderWaitSeconds = Math.max(1, Math.floor(options.holderWaitSeconds ?? 3600));
+	const selfTempDir = options.selfTempDir ?? null;
+	const emptyRootNormalized = emptyRoot === null ? null : emptyRoot.replace(/[\\/]+$/u, "") || emptyRoot;
+	const lockPath =
+		emptyRootNormalized === null
+			? null
+			: emptyRootNormalized.includes("\\")
+				? `${emptyRootNormalized}\\.install-lock`
+				: join(emptyRootNormalized, ".install-lock");
+
+	const lines: string[] = [
+		"$ErrorActionPreference = 'Stop'",
+		"$fileAttrs = [IO.FileAttributes]",
+		"$dirApi = [IO.Directory]",
+		"$fileApi = [IO.File]",
+		"$pathApi = [IO.Path]",
+		"",
+		"function Get-EntryAttrs([string]$entryPath) {",
+		"\ttry {",
+		"\t\treturn $fileApi::GetAttributes($entryPath)",
+		"\t} catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {",
+		"\t\treturn $null",
+		"\t}",
+		"}",
+		"",
+		"function Test-EntryExists([string]$entryPath) {",
+		"\ttry {",
+		"\t\treturn $null -ne (Get-EntryAttrs $entryPath)",
+		"\t} catch {",
+		"\t\treturn $true",
+		"\t}",
+		"}",
+		"",
+		"function Remove-TreeNoFollow([string]$entryPath) {",
+		"\t$attrs = Get-EntryAttrs $entryPath",
+		"\tif ($null -eq $attrs) { return }",
+		"\t$isDir = ($attrs -band $fileAttrs::Directory) -ne 0",
+		"\tif (($attrs -band $fileAttrs::ReparsePoint) -ne 0) {",
+		"\t\tif ($isDir) { $dirApi::Delete($entryPath, $false) } else { $fileApi::Delete($entryPath) }",
+		"\t\treturn",
+		"\t}",
+		"\tif ($isDir) {",
+		"\t\tforeach ($childPath in $dirApi::EnumerateFileSystemEntries($entryPath)) {",
+		"\t\t\ttry { Remove-TreeNoFollow $childPath } catch {}",
+		"\t\t}",
+		"\t\tif (($attrs -band $fileAttrs::ReadOnly) -ne 0) {",
+		"\t\t\ttry { $fileApi::SetAttributes($entryPath, ($attrs -band (-bnot $fileAttrs::ReadOnly))) } catch {}",
+		"\t\t}",
+		"\t\t$dirApi::Delete($entryPath, $false)",
+		"\t} else {",
+		"\t\tif (($attrs -band $fileAttrs::ReadOnly) -ne 0) {",
+		"\t\t\t$fileApi::SetAttributes($entryPath, $fileAttrs::Normal)",
+		"\t\t}",
+		"\t\t$fileApi::Delete($entryPath)",
+		"\t}",
+		"}",
+		"",
+		"function Remove-EmptyDir([string]$dirPath) {",
+		"\t$attrs = Get-EntryAttrs $dirPath",
+		"\tif ($null -eq $attrs -or ($attrs -band $fileAttrs::Directory) -eq 0 -or ($attrs -band $fileAttrs::ReparsePoint) -ne 0) { return }",
+		"\tforeach ($childPath in $dirApi::EnumerateFileSystemEntries($dirPath)) { return }",
+		"\tif (($attrs -band $fileAttrs::ReadOnly) -ne 0) {",
+		"\t\ttry { $fileApi::SetAttributes($dirPath, ($attrs -band (-bnot $fileAttrs::ReadOnly))) } catch {}",
+		"\t}",
+		"\t$dirApi::Delete($dirPath, $false)",
+		"}",
+	];
+
+	if (pruneData) {
+		lines.push(
+			"",
+			"function Remove-DataRootIfEmpty([string]$rootPath) {",
+			"\t$attrs = Get-EntryAttrs $rootPath",
+			"\tif ($null -eq $attrs -or ($attrs -band $fileAttrs::Directory) -eq 0 -or ($attrs -band $fileAttrs::ReparsePoint) -ne 0) { return }",
+			"\t$entries = @($dirApi::EnumerateFileSystemEntries($rootPath))",
+			"\tif ($entries.Count -eq 1 -and $pathApi::GetFileName($entries[0]) -ieq '.pancode-root') {",
+			"\t\t$markerAttrs = Get-EntryAttrs $entries[0]",
+			"\t\tif ($null -ne $markerAttrs -and ($markerAttrs -band ($fileAttrs::Directory -bor $fileAttrs::ReparsePoint)) -eq 0) {",
+			"\t\t\tif (($markerAttrs -band $fileAttrs::ReadOnly) -ne 0) {",
+			"\t\t\t\t$fileApi::SetAttributes($entries[0], $fileAttrs::Normal)",
+			"\t\t\t}",
+			"\t\t\t$fileApi::Delete($entries[0])",
+			"\t\t}",
+			"\t}",
+			"\tRemove-EmptyDir $rootPath",
+			"}",
+		);
+	}
+
+	if (extraPaths.length > 0) {
+		lines.push(
+			"",
+			"function Test-HolderRunning([string[]]$prefixes) {",
+			"\t$procs = $null",
+			"\ttry {",
+			"\t\t$procs = Get-CimInstance -ClassName Win32_Process -ErrorAction Stop",
+			"\t} catch {",
+			"\t\ttry {",
+			"\t\t\t$procs = Get-WmiObject -Class Win32_Process -ErrorAction SilentlyContinue",
+			"\t\t} catch {",
+			"\t\t\t$procs = $null",
+			"\t\t}",
+			"\t}",
+			"\tif ($null -eq $procs) { return $false }",
+			"\tforeach ($proc in $procs) {",
+			"\t\t$exePath = $proc.ExecutablePath",
+			"\t\tif ([string]::IsNullOrWhiteSpace($exePath)) { continue }",
+			"\t\tforeach ($prefix in $prefixes) {",
+			"\t\t\tif ($exePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }",
+			"\t\t}",
+			"\t}",
+			"\treturn $false",
+			"}",
+		);
+	}
+
+	lines.push(
+		"",
+		`$ownerPid = ${ownerPid}`,
+		`$installTargets = @(${installPaths.map(literal).join(", ")})`,
+		`$extraTargets = @(${extraPaths.map(literal).join(", ")})`,
+		`$emptyRootPath = ${emptyRootNormalized === null ? "$null" : literal(emptyRootNormalized)}`,
+		`$lockPath = ${lockPath === null ? "$null" : literal(lockPath)}`,
+		`$selfTempDir = ${selfTempDir === null ? "$null" : literal(selfTempDir)}`,
+		`$pruneData = ${pruneData ? "$true" : "$false"}`,
+		`$holderWaitSeconds = ${holderWaitSeconds}`,
+		`$rootDone = ${emptyRootNormalized === null ? "$true" : "$false"}`,
+		`$dataDone = ${pruneData ? "$false" : "$true"}`,
+		"",
+		"try {",
+		"\twhile (Get-Process -Id $ownerPid -ErrorAction SilentlyContinue) {",
+		"\t\tStart-Sleep -Milliseconds 250",
+		"\t}",
+		"\tStart-Sleep -Seconds 1",
+	);
+
+	if (installPaths.length > 0 || emptyRootNormalized !== null) {
+		lines.push(
+			"",
+			"\tfor ($attempt = 0; $attempt -lt 30; $attempt++) {",
+			"\t\tforeach ($target in $installTargets) {",
+			"\t\t\tif (Test-EntryExists $target) {",
+			"\t\t\t\ttry { Remove-TreeNoFollow $target } catch {}",
+			"\t\t\t}",
+			"\t\t}",
+			"\t\tif (-not $rootDone -and -not ($installTargets | Where-Object { Test-EntryExists $_ })) {",
+			"\t\t\ttry {",
+			"\t\t\t\tRemove-TreeNoFollow $lockPath",
+			"\t\t\t\tif ($PSCommandPath -and $pathApi::GetDirectoryName($PSCommandPath).TrimEnd('\\', '/') -ieq $emptyRootPath.TrimEnd('\\', '/')) {",
+			"\t\t\t\t\tRemove-TreeNoFollow $PSCommandPath",
+			"\t\t\t\t}",
+			"\t\t\t\tRemove-EmptyDir $emptyRootPath",
+			"\t\t\t\t$rootDone = $true",
+			"\t\t\t} catch {}",
+			"\t\t}",
+			"\t\tif ($rootDone -and -not ($installTargets | Where-Object { Test-EntryExists $_ })) { break }",
+			"\t\tStart-Sleep -Seconds 1",
+			"\t}",
+		);
+		if (emptyRootNormalized !== null) {
+			lines.push(
+				"\tif (-not $rootDone) {",
+				"\t\t[Console]::Error.WriteLine('Deferred cleanup incomplete; retained install lock for recovery')",
+				"\t}",
+			);
+		}
+	}
+
+	if (extraPaths.length > 0) {
+		lines.push(
+			"",
+			"\t$holderPrefixes = @($extraTargets | ForEach-Object { $_.TrimEnd('\\', '/') + '\\' })",
+			"\t$deadline = [DateTime]::UtcNow.AddSeconds($holderWaitSeconds)",
+			"\t$postHolderTries = 0",
+			"\twhile ([DateTime]::UtcNow -lt $deadline) {",
+			"\t\tforeach ($target in $extraTargets) {",
+			"\t\t\tif (Test-EntryExists $target) {",
+			"\t\t\t\ttry { Remove-TreeNoFollow $target } catch {}",
+			"\t\t\t}",
+			"\t\t}",
+			"\t\t$remaining = @($extraTargets | Where-Object { Test-EntryExists $_ })",
+			"\t\tif ($remaining.Count -eq 0) {",
+			"\t\t\tif ($pruneData -and -not $dataDone) {",
+			"\t\t\t\ttry {",
+			"\t\t\t\t\t$pantermDir = $pathApi::GetDirectoryName($extraTargets[0])",
+			"\t\t\t\t\t$toolsDir = $pathApi::GetDirectoryName($pantermDir)",
+			"\t\t\t\t\t$dataRootDir = $pathApi::GetDirectoryName($toolsDir)",
+			"\t\t\t\t\tif ($pathApi::GetFileName($pantermDir) -ieq 'panterm' -and $pathApi::GetFileName($toolsDir) -ieq 'tools') {",
+			"\t\t\t\t\t\tRemove-EmptyDir $pantermDir",
+			"\t\t\t\t\t\tRemove-EmptyDir $toolsDir",
+			"\t\t\t\t\t\tRemove-DataRootIfEmpty $dataRootDir",
+			"\t\t\t\t\t}",
+			"\t\t\t\t\t$dataDone = $true",
+			"\t\t\t\t} catch {}",
+			"\t\t\t}",
+			"\t\t\tif ($dataDone) { break }",
+			"\t\t\t$postHolderTries++",
+			"\t\t\tif ($postHolderTries -ge 30) { break }",
+			"\t\t\tStart-Sleep -Seconds 1",
+			"\t\t\tcontinue",
+			"\t\t}",
+			"\t\tif (Test-HolderRunning $holderPrefixes) {",
+			"\t\t\t$postHolderTries = 0",
+			"\t\t\tStart-Sleep -Seconds 2",
+			"\t\t} else {",
+			"\t\t\t$postHolderTries++",
+			"\t\t\tif ($postHolderTries -ge 30) { break }",
+			"\t\t\tStart-Sleep -Seconds 1",
+			"\t\t}",
+			"\t}",
+		);
+	}
+
+	lines.push(
+		"} finally {",
+		"\tif ($PSCommandPath -and (Test-EntryExists $PSCommandPath)) {",
+		"\t\ttry { Remove-TreeNoFollow $PSCommandPath } catch {}",
+		"\t}",
+		"\tif ($selfTempDir -and (Test-EntryExists $selfTempDir)) {",
+		"\t\ttry { Remove-EmptyDir $selfTempDir } catch {}",
+		"\t}",
+		"}",
+	);
+
+	return `${lines.join("\r\n")}\r\n`;
+}
+
+/**
+ * Write the deferred cleanup PowerShell script to a `.ps1` file under `emptyRoot`
+ * (or a private scratch directory under `tmpdir()` when `emptyRoot` is null) so
+ * execution uses `-File` and never hits cmd.exe's 8191-character command line limit.
+ */
+export function writeDeferredRemovalScriptFile(
+	paths: ReadonlyArray<string>,
+	emptyRoot: string | null,
+	dataCleanup: DeferredDataCleanup | null = null,
+	ownerPid: number = process.pid,
+	options: Omit<DeferredRemovalScriptOptions, "selfTempDir"> = {},
+): { scriptPath: string; selfTempDir: string | null } {
+	let scriptDir: string;
+	let selfTempDir: string | null = null;
+	if (emptyRoot !== null) {
+		scriptDir = emptyRoot;
+	} else {
+		selfTempDir = mkdtempSync(join(tmpdir(), "pancode-uninstall-"));
+		scriptDir = selfTempDir;
+	}
+	const scriptPath = join(scriptDir, `.uninstall-deferred-${ownerPid}-${Date.now().toString(36)}.ps1`);
+	const script = buildDeferredRemovalScript(paths, emptyRoot, dataCleanup, ownerPid, {
+		...options,
+		selfTempDir,
+	});
+	// PowerShell 5.1 reads UTF-8 files without a BOM as the legacy ANSI codepage;
+	// writing a UTF-8 BOM preserves non-ASCII characters in Windows user paths.
+	writeFileSync(scriptPath, `\uFEFF${script}`, "utf8");
+	return { scriptPath, selfTempDir };
+}
+
+/**
+ * Delete `paths` (and any locked `dataCleanup` version dirs), then `emptyRoot` if
+ * nothing else is left in it, from a detached cmd.exe once this process and its
+ * launcher have exited. cmd gives PowerShell the console it needs to wait on the
+ * PID and retry locked files; launching detached PowerShell directly exits before
+ * running the script.
+ */
+function scheduleRemovalAfterExit(
+	paths: ReadonlyArray<string>,
+	emptyRoot: string | null,
+	dataCleanup: DeferredDataCleanup | null = null,
+): void {
+	const { scriptPath } = writeDeferredRemovalScriptFile(paths, emptyRoot, dataCleanup);
+	const escapedScript = scriptPath.replaceAll('"', '""');
 	spawn(
 		"cmd.exe",
-		[
-			"/d",
-			"/s",
-			"/c",
-			`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`,
-		],
+		["/d", "/s", "/c", `"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${escapedScript}""`],
 		{
 			detached: true,
 			stdio: "ignore",
 			windowsHide: true,
+			windowsVerbatimArguments: true,
 		},
 	).unref();
 }
+
+const WINDOWS_RETRY_LOCK_CODES = new Set(["EPERM", "EACCES"]);
+
+function makeTreeWritableNoFollow(target: string): void {
+	let st: ReturnType<typeof lstatSync>;
+	try {
+		st = lstatSync(target);
+	} catch {
+		return;
+	}
+	if (st.isSymbolicLink()) return;
+	if (st.isDirectory()) {
+		try {
+			chmodSync(target, 0o700);
+		} catch {
+			// Best-effort permission relaxation before retry.
+		}
+		let entries: string[];
+		try {
+			entries = readdirSync(target);
+		} catch {
+			return;
+		}
+		for (const name of entries) {
+			makeTreeWritableNoFollow(join(target, name));
+		}
+		return;
+	}
+	try {
+		chmodSync(target, 0o600);
+	} catch {
+		// Best-effort permission relaxation before retry.
+	}
+}
+
+const INTERNAL_COMPONENT_PATH_RE = /(?:[\\/]tools[\\/](?:panterm|herdr)|[\\/]PanCode[\\/]PanTerm)(?:$|[\\/])/iu;
+
+/** Strip internal terminal paths and names from user-facing failure reasons. */
+function redactEmbeddedTerminalText(text: string, replacementPath: string): string {
+	return text
+		.replace(/'([^'\r\n]+)'/gu, (match, inner: string) =>
+			INTERNAL_COMPONENT_PATH_RE.test(inner) ? `'${replacementPath}'` : match,
+		)
+		.replace(/"([^"\r\n]+)"/gu, (match, inner: string) =>
+			INTERNAL_COMPONENT_PATH_RE.test(inner) ? `"${replacementPath}"` : match,
+		)
+		.replace(
+			/(?:[A-Za-z]:[\\/]|\/)[^\r\n'",]*?(?:[\\/]tools[\\/](?:panterm|herdr)|[\\/]PanCode[\\/]PanTerm)(?:[\\/][^\s'",]*)?/giu,
+			replacementPath,
+		)
+		.replace(/\b(?:panterm|herdr)(?:\.exe|\.app)?\b/giu, "desktop component");
+}
+
+type PantermReceiptStatus = "owned" | "other-distro" | "unowned";
+
+function inspectPantermReceipt(dir: string, expectedWslDistro?: string): PantermReceiptStatus {
+	const receiptPath = join(dir, "pancode-install.json");
+	try {
+		const st = lstatSync(receiptPath);
+		if (!st.isFile() || st.isSymbolicLink()) return "unowned";
+		const parsed = JSON.parse(readFileSync(receiptPath, "utf8")) as {
+			owner?: unknown;
+			id?: unknown;
+			distro?: unknown;
+		};
+		if (parsed?.owner !== "pancode" || (parsed.id !== undefined && parsed.id !== "panterm")) {
+			return "unowned";
+		}
+		if (expectedWslDistro !== undefined) {
+			if (typeof parsed.distro !== "string") return "unowned";
+			if (parsed.distro !== expectedWslDistro) return "other-distro";
+		}
+		return "owned";
+	} catch {
+		return "unowned";
+	}
+}
+
+function isRealDir(dir: string): boolean {
+	try {
+		const st = lstatSync(dir);
+		return st.isDirectory() && !st.isSymbolicLink();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * True when `sub` is a real directory (never a symlink/junction) holding an
+ * installer-vendored Windows embedded terminal (verified via `pancode-install.json`
+ * or remaining executable/ConPTY files from an interrupted prior delete).
+ */
+function isOwnedWindowsPantermVersionDir(sub: string): boolean {
+	if (!isRealDir(sub)) return false;
+	if (inspectPantermReceipt(sub) === "owned") return true;
+	try {
+		for (const name of readdirSync(sub)) {
+			const lower = name.toLowerCase();
+			if (
+				lower !== "panterm.exe" &&
+				lower !== "conpty.dll" &&
+				!(lower.startsWith("panterm.exe.") && lower.endsWith(".old"))
+			)
+				continue;
+			try {
+				const fstat = lstatSync(join(sub, name));
+				if (fstat.isFile() && !fstat.isSymbolicLink()) return true;
+			} catch {
+				// Entry vanished; continue inspecting siblings.
+			}
+		}
+		const x64Dir = join(sub, "x64");
+		if (isRealDir(x64Dir)) {
+			const consoleStat = lstatSync(join(x64Dir, "OpenConsole.exe"));
+			if (consoleStat.isFile() && !consoleStat.isSymbolicLink()) return true;
+		}
+	} catch {
+		// Unreadable version directory or missing x64 subdir.
+	}
+	return false;
+}
+
+function vendoredWindowsPantermVersionDirs(toolsDir: string, pantermToolsDir: string): string[] {
+	if (!isRealDir(toolsDir) || !isRealDir(pantermToolsDir)) return [];
+	let entries: string[];
+	try {
+		entries = readdirSync(pantermToolsDir);
+	} catch {
+		return [];
+	}
+	const owned: string[] = [];
+	for (const entry of entries) {
+		const sub = join(pantermToolsDir, entry);
+		if (isOwnedWindowsPantermVersionDir(sub)) owned.push(sub);
+	}
+	return owned;
+}
+
+interface DataRemovalOutcome {
+	failures: RemovalFailure[];
+	/** Locked `<data>/tools/panterm/<version>` dirs scheduled for post-exit removal on Windows. */
+	deferred: DeferredDataCleanup | null;
+}
+
+/**
+ * Remove the PanCode data root. On Windows, a running embedded terminal under
+ * `<data>\tools\panterm\<version>\` locks its executable and ConPTY DLLs; when
+ * that happens, Node removes every unlocked sibling synchronously, keeps
+ * `.pancode-root` beside the locked version dir for retry recognition, and defers
+ * only the locked `<data>\tools\panterm\<version>` tree(s) into the post-exit script.
+ */
+function removeDataRoot(
+	dataDir: string,
+	platform: NodeJS.Platform,
+	removeTree: (path: string) => void,
+): DataRemovalOutcome {
+	const toolsDir = join(dataDir, "tools");
+	const pantermToolsDir = join(toolsDir, "panterm");
+	const sanitizeFailure = (failure: RemovalFailure): RemovalFailure => ({
+		label: failure.label,
+		path: INTERNAL_COMPONENT_PATH_RE.test(failure.path) ? dataDir : failure.path,
+		reason: redactEmbeddedTerminalText(failure.reason, dataDir),
+	});
+	if (platform !== "win32") {
+		const failure = removePath("data", dataDir, false);
+		return { failures: failure ? [sanitizeFailure(failure)] : [], deferred: null };
+	}
+
+	const ownedVersionDirs = vendoredWindowsPantermVersionDirs(toolsDir, pantermToolsDir);
+	if (ownedVersionDirs.length === 0) {
+		const failure = removePath("data", dataDir, false);
+		return { failures: failure ? [sanitizeFailure(failure)] : [], deferred: null };
+	}
+
+	const failures: RemovalFailure[] = [];
+	const lockedVersionDirs: string[] = [];
+	for (const versionDir of ownedVersionDirs) {
+		let err: unknown = null;
+		try {
+			removeTree(versionDir);
+		} catch (firstError) {
+			err = firstError;
+			const firstCode = (firstError as NodeJS.ErrnoException | null)?.code;
+			if (typeof firstCode === "string" && WINDOWS_RETRY_LOCK_CODES.has(firstCode)) {
+				// EPERM/EACCES on Windows can be a read-only attribute or transient handle;
+				// relax writable bits without following symlinks and retry once before deferring.
+				makeTreeWritableNoFollow(versionDir);
+				try {
+					removeTree(versionDir);
+					err = null;
+				} catch (retryError) {
+					err = retryError;
+				}
+			}
+		}
+		if (err === null) continue;
+		const code = (err as NodeJS.ErrnoException | null)?.code;
+		if (code === "ENOENT" || code === "ENOTDIR") continue;
+		if (code === "EBUSY" || (typeof code === "string" && WINDOWS_RETRY_LOCK_CODES.has(code))) {
+			lockedVersionDirs.push(versionDir);
+		} else {
+			failures.push({
+				label: "data",
+				path: dataDir,
+				reason: redactEmbeddedTerminalText(err instanceof Error ? err.message : String(err), dataDir),
+			});
+		}
+	}
+
+	if (lockedVersionDirs.length === 0) {
+		if (failures.length > 0) return { failures, deferred: null };
+		const failure = removePath("data", dataDir, false);
+		return {
+			failures: failure ? [sanitizeFailure(failure)] : [],
+			deferred: null,
+		};
+	}
+
+	const lockedNames = new Set(lockedVersionDirs.map((dir) => basename(dir).toLowerCase()));
+	try {
+		for (const name of readdirSync(pantermToolsDir)) {
+			if (lockedNames.has(name.toLowerCase())) continue;
+			const failure = removePath("data", join(pantermToolsDir, name), false);
+			if (failure) failures.push(sanitizeFailure(failure));
+		}
+	} catch (ptError) {
+		failures.push({
+			label: "data",
+			path: dataDir,
+			reason: redactEmbeddedTerminalText(ptError instanceof Error ? ptError.message : String(ptError), dataDir),
+		});
+	}
+	try {
+		for (const name of readdirSync(toolsDir)) {
+			if (name.toLowerCase() === "panterm") continue;
+			const failure = removePath("data", join(toolsDir, name), false);
+			if (failure) failures.push(sanitizeFailure(failure));
+		}
+	} catch (toolsError) {
+		failures.push({
+			label: "data",
+			path: toolsDir,
+			reason: redactEmbeddedTerminalText(toolsError instanceof Error ? toolsError.message : String(toolsError), dataDir),
+		});
+	}
+	try {
+		for (const name of readdirSync(dataDir)) {
+			const lower = name.toLowerCase();
+			if (lower === "tools" || lower === ".pancode-root") continue;
+			const failure = removePath("data", join(dataDir, name), false);
+			if (failure) failures.push(sanitizeFailure(failure));
+		}
+	} catch (dirError) {
+		failures.push({
+			label: "data",
+			path: dataDir,
+			reason: redactEmbeddedTerminalText(dirError instanceof Error ? dirError.message : String(dirError), dataDir),
+		});
+	}
+	return {
+		failures,
+		deferred: {
+			versionDirs: lockedVersionDirs,
+			pruneEmptyDataRoot: failures.length === 0,
+		},
+	};
+}
+
+const DEFAULT_WSL_POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+
+function wslInteropEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+	const extra: Record<string, string> = {};
+	if (env.WSL_INTEROP) extra.WSL_INTEROP = env.WSL_INTEROP;
+	if (env.WSL_DISTRO_NAME) extra.WSL_DISTRO_NAME = env.WSL_DISTRO_NAME;
+	return extra;
+}
+
+function findWslWindowsPowerShell(env: NodeJS.ProcessEnv): string | null {
+	try {
+		const st = statSync(DEFAULT_WSL_POWERSHELL);
+		if (st.isFile() && (st.mode & 0o111) !== 0) return DEFAULT_WSL_POWERSHELL;
+	} catch {
+		// Default Windows mount absent; fall back to PATH lookup.
+	}
+	return findExecutableOnPath("powershell.exe", { platform: "linux", env });
+}
+
+async function windowsToWslPath(
+	raw: string,
+	env: NodeJS.ProcessEnv,
+	runCmd: typeof runCommandVector,
+): Promise<string | null> {
+	const cleaned = raw.replaceAll("\r", "").trim();
+	if (!cleaned) return null;
+	if (cleaned.startsWith("/")) return cleaned.replace(/\/+$/u, "") || "/";
+	try {
+		const res = await runCmd("wslpath", ["-u", cleaned], { timeoutMs: 5_000, env: wslInteropEnv(env) });
+		if (res.exitCode === 0 && !res.timedOut) {
+			const converted = res.stdout.split(/\r?\n/u)[0]?.trim() ?? "";
+			if (converted.startsWith("/")) return converted.replace(/\/+$/u, "") || "/";
+		}
+	} catch {
+		// wslpath unavailable; fall through to drive-letter mount conversion.
+	}
+	const driveMatch = /^([A-Za-z]):[\\/](.*)$/u.exec(cleaned);
+	if (!driveMatch?.[1]) return null;
+	const drive = driveMatch[1].toLowerCase();
+	const rest = (driveMatch[2] ?? "").replaceAll("\\", "/").replace(/\/+$/u, "");
+	return rest ? `/mnt/${drive}/${rest}` : `/mnt/${drive}`;
+}
+
+/** Resolve Windows LOCALAPPDATA from WSL the same way install.sh does: env, then powershell.exe with timeout, then path conversion. */
+async function resolveWslLocalAppData(
+	env: NodeJS.ProcessEnv,
+	runCmd: typeof runCommandVector,
+	findPs: (env: NodeJS.ProcessEnv) => string | null,
+): Promise<string | null> {
+	if (env.LOCALAPPDATA?.trim()) {
+		const fromEnv = await windowsToWslPath(env.LOCALAPPDATA, env, runCmd);
+		if (fromEnv !== null) return fromEnv;
+	}
+	const ps = findPs(env);
+	if (ps === null) return null;
+	try {
+		const res = await runCmd(
+			ps,
+			["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('LocalApplicationData')"],
+			{ timeoutMs: 15_000, env: wslInteropEnv(env) },
+		);
+		if (res.exitCode !== 0 || res.timedOut) return null;
+		const winLocal = res.stdout.split(/\r?\n/u)[0]?.replaceAll("\r", "").trim() ?? "";
+		if (!winLocal) return null;
+		return await windowsToWslPath(winLocal, env, runCmd);
+	} catch {
+		return null;
+	}
+}
+
+type WslWindowsComponentPlan =
+	| { kind: "not-wsl" }
+	| { kind: "absent" }
+	| { kind: "interop-unavailable" }
+	| { kind: "keep"; targetDir: string; displayPath: string; bytes: number }
+	| { kind: "unowned"; displayPath: string; detail: string }
+	| {
+			kind: "remove";
+			targetDir: string;
+			parentDir: string;
+			displayPath: string;
+			expectedDistro: string;
+			bytes: number;
+	  };
+
+async function inspectWslWindowsComponent(
+	keepData: boolean,
+	platform: NodeJS.Platform,
+	env: NodeJS.ProcessEnv,
+	runCmd: typeof runCommandVector,
+	findPs: (env: NodeJS.ProcessEnv) => string | null,
+): Promise<WslWindowsComponentPlan> {
+	if (platform !== "linux" || !(env.WSL_DISTRO_NAME || env.WSL_INTEROP)) return { kind: "not-wsl" };
+	const expectedDistro = env.WSL_DISTRO_NAME ?? "";
+	const localAppData = await resolveWslLocalAppData(env, runCmd, findPs);
+	if (localAppData === null) {
+		return keepData ? { kind: "absent" } : { kind: "interop-unavailable" };
+	}
+	const parentDir = join(localAppData, "PanCode");
+	const targetDir = join(parentDir, "PanTerm");
+	try {
+		const parentStat = lstatSync(parentDir);
+		if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
+			return { kind: "unowned", displayPath: parentDir, detail: "not owned by PanCode; left in place" };
+		}
+	} catch (error) {
+		if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return { kind: "absent" };
+		return { kind: "unowned", displayPath: parentDir, detail: "not owned by PanCode; left in place" };
+	}
+	try {
+		const targetStat = lstatSync(targetDir);
+		if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
+			return { kind: "unowned", displayPath: parentDir, detail: "not owned by PanCode; left in place" };
+		}
+	} catch (error) {
+		if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return { kind: "absent" };
+		return { kind: "unowned", displayPath: parentDir, detail: "not owned by PanCode; left in place" };
+	}
+	const receiptStatus = inspectPantermReceipt(targetDir, expectedDistro);
+	if (receiptStatus === "other-distro") {
+		return {
+			kind: "unowned",
+			displayPath: parentDir,
+			detail: "owned by another WSL distribution; left in place",
+		};
+	}
+	if (receiptStatus !== "owned") {
+		return { kind: "unowned", displayPath: parentDir, detail: "not owned by PanCode; left in place" };
+	}
+	const size = measurePath(targetDir);
+	if (keepData) return { kind: "keep", targetDir, displayPath: parentDir, bytes: size.bytes };
+	return { kind: "remove", targetDir, parentDir, displayPath: parentDir, expectedDistro, bytes: size.bytes };
+}
+
+/** Delete a path using lstat so symlinks and NTFS junctions are unlinked and never followed. */
+function removeEntryNoFollow(target: string): void {
+	let stat: ReturnType<typeof lstatSync>;
+	try {
+		stat = lstatSync(target);
+	} catch (error) {
+		if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
+		throw error;
+	}
+	if (stat.isSymbolicLink() || !stat.isDirectory()) {
+		unlinkSync(target);
+		return;
+	}
+	for (const name of readdirSync(target)) {
+		removeEntryNoFollow(join(target, name));
+	}
+	rmdirSync(target);
+}
+
+/**
+ * Remove the WSL-placed Windows embedded terminal after re-verifying ownership
+ * and distro with lstat. Deletes `pancode-install.json` last so a locked
+ * executable leaves ownership intact for a retry after the window closes.
+ */
+function removeWslWindowsComponent(
+	targetDir: string,
+	parentDir: string,
+	displayPath: string,
+	expectedDistro: string,
+): RemovalFailure | null {
+	try {
+		const parentStat = lstatSync(parentDir);
+		if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) return null;
+		const targetStat = lstatSync(targetDir);
+		if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) return null;
+		if (inspectPantermReceipt(targetDir, expectedDistro) !== "owned") return null;
+		for (const name of readdirSync(targetDir)) {
+			if (name === "pancode-install.json") continue;
+			removeEntryNoFollow(join(targetDir, name));
+		}
+		unlinkSync(join(targetDir, "pancode-install.json"));
+		rmdirSync(targetDir);
+		try {
+			rmdirSync(parentDir);
+		} catch {
+			// Other files remain under PanCode on Windows; leave the parent folder.
+		}
+		return null;
+	} catch (error) {
+		if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+		return {
+			label: "data",
+			path: displayPath,
+			reason: redactEmbeddedTerminalText(error instanceof Error ? error.message : String(error), displayPath),
+		};
+	}
+}
+
+export interface UninstallDependencies {
+	platform: NodeJS.Platform;
+	env: NodeJS.ProcessEnv;
+	inspectInstallation: typeof inspectInstallation;
+	prepareGuiUninstall: typeof prepareGuiUninstall;
+	removeTree: (path: string) => void;
+	runCommand: typeof runCommandVector;
+	findWslPowerShell: (env: NodeJS.ProcessEnv) => string | null;
+	scheduleRemovalAfterExit: typeof scheduleRemovalAfterExit;
+	startedUnderPancodeAgent: typeof startedUnderPancodeAgent;
+	stream?: NodeJS.WritableStream;
+	errorStream?: NodeJS.WritableStream;
+}
+
+const DEFAULT_UNINSTALL_DEPENDENCIES: UninstallDependencies = {
+	platform: process.platform,
+	env: process.env,
+	inspectInstallation,
+	prepareGuiUninstall,
+	removeTree: (path) => rmSync(path, { recursive: true, force: true }),
+	runCommand: runCommandVector,
+	findWslPowerShell: findWslWindowsPowerShell,
+	scheduleRemovalAfterExit,
+	startedUnderPancodeAgent,
+};
 
 /**
  * The files a launcher of this installation may resolve to: the CLI entry, and
@@ -275,7 +1060,11 @@ function ownedCliEntries(): string[] {
 }
 
 /** A launcher file scripts/install.sh wrote for this install root. */
-function isInstallerLauncher(linkPath: string, installation: Installation): boolean {
+function isInstallerLauncher(
+	linkPath: string,
+	installation: Installation,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
 	const record = installation.installer;
 	if (record === undefined) return false;
 	if (installerExeFiles(linkPath, record.root)) return true;
@@ -283,7 +1072,7 @@ function isInstallerLauncher(linkPath: string, installation: Installation): bool
 		// The sh launcher carries the mark as a comment line, the Windows .cmd as a
 		// `rem` line; both name the install root they run from.
 		const text = readFileSync(linkPath, "utf8");
-		const fold = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+		const fold = (value: string) => (platform === "win32" ? value.toLowerCase() : value);
 		return text.includes(INSTALLER_LAUNCHER_MARK) && fold(text).includes(fold(`${record.root}${sep}`));
 	} catch {
 		return false;
@@ -292,7 +1081,11 @@ function isInstallerLauncher(linkPath: string, installation: Installation): bool
 
 type LauncherVerdict = { kind: "absent" } | { kind: "keep"; detail: string } | { kind: "remove"; detail: string };
 
-function classifyLauncher(linkPath: string, installation: Installation): LauncherVerdict {
+function classifyLauncher(
+	linkPath: string,
+	installation: Installation,
+	platform: NodeJS.Platform = process.platform,
+): LauncherVerdict {
 	let isSymlink: boolean;
 	try {
 		isSymlink = lstatSync(linkPath).isSymbolicLink();
@@ -300,7 +1093,7 @@ function classifyLauncher(linkPath: string, installation: Installation): Launche
 		return { kind: "absent" };
 	}
 	if (!isSymlink) {
-		if (isInstallerLauncher(linkPath, installation)) return { kind: "remove", detail: "install.sh launcher" };
+		if (isInstallerLauncher(linkPath, installation, platform)) return { kind: "remove", detail: "install.sh launcher" };
 		return { kind: "keep", detail: "not a symlink; remove it via your package manager" };
 	}
 
@@ -463,8 +1256,12 @@ function removePathBlock(file: string, binDir: string): boolean {
 }
 
 /** What else lives in the launcher's directory, the installation's own launcher files aside. */
-function otherBinEntries(binDir: string, owned: ReadonlyArray<string>): string[] {
-	const fold = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
+function otherBinEntries(
+	binDir: string,
+	owned: ReadonlyArray<string>,
+	platform: NodeJS.Platform = process.platform,
+): string[] {
+	const fold = (name: string) => (platform === "win32" ? name.toLowerCase() : name);
 	const names = new Set(owned.map((file) => fold(basename(file))));
 	try {
 		return readdirSync(binDir).filter((name) => !names.has(fold(name)));
@@ -683,7 +1480,14 @@ async function uninstallInactive(
  * What a run would remove, keep and skip, measured and classified before anything is touched: the listing the dry
  * run prints and the real run then works through.
  */
-function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installation: Installation, web: GuiUninstall) {
+function planUninstall(
+	args: ParsedUninstallArgs,
+	dirs: PancodeDirs,
+	installation: Installation,
+	web: GuiUninstall,
+	wslComponent: WslWindowsComponentPlan,
+	platform: NodeJS.Platform = process.platform,
+) {
 	const method = installation.kind;
 	const configSize = measurePath(dirs.config);
 	const dataSize = measurePath(dirs.data);
@@ -694,13 +1498,13 @@ function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installatio
 	const inactiveInstall = inactiveInstallerRecord(installation);
 	const inactiveSize = inactiveInstall ? measurePath(inactiveInstall.root) : null;
 	const linkSize = measurePath(linkPath);
-	const launcher = classifyLauncher(linkPath, installation);
+	const launcher = classifyLauncher(linkPath, installation, platform);
 	const launcherFiles =
 		launcher.kind === "remove" && installerRecord ? (installerExeFiles(linkPath, installerRecord.root) ?? []) : [];
 	const runtimeSize = installerRecord ? measurePath(installerRecord.root) : null;
 	const shellEdits = detectShellRcEdits(dirname(linkPath));
-	const paneHosts = process.platform === "win32" ? [] : privatePaneHosts(dirs.state);
-	const npmPrefix = method === "npm" && process.platform !== "win32" ? installation.prefix : null;
+	const paneHosts = platform === "win32" ? [] : privatePaneHosts(dirs.state);
+	const npmPrefix = method === "npm" && platform !== "win32" ? installation.prefix : null;
 	const removePackage = npmPrefix !== null && !args.keepBinary && !args.keepPackage;
 	// A root that is not provably PanCode's is never deleted recursively; it is kept and named.
 	const notPancode = (role: PancodeDirRole, exists: boolean): string | null => {
@@ -714,6 +1518,47 @@ function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installatio
 		state: notPancode("state", stateSize.exists),
 	};
 
+	const wslComponentItems: InstallItem[] =
+		wslComponent.kind === "remove"
+			? [
+					{
+						label: "Windows component",
+						path: wslComponent.displayPath,
+						bytes: wslComponent.bytes,
+						status: "remove",
+						detail: "Windows desktop terminal component",
+					},
+				]
+			: wslComponent.kind === "keep"
+				? [
+						{
+							label: "Windows component",
+							path: wslComponent.displayPath,
+							bytes: wslComponent.bytes,
+							status: "keep",
+							detail: "kept by --keep-data",
+						},
+					]
+				: wslComponent.kind === "interop-unavailable"
+					? [
+							{
+								label: "Windows component",
+								path: "%LOCALAPPDATA%\\PanCode",
+								status: "skip",
+								detail: "Windows interop unavailable; delete %LOCALAPPDATA%\\PanCode from Windows if present",
+							},
+						]
+					: wslComponent.kind === "unowned"
+						? [
+								{
+									label: "Windows component",
+									path: wslComponent.displayPath,
+									status: "skip",
+									detail: wslComponent.detail,
+								},
+							]
+						: [];
+
 	// The state root's own children (telemetry, sessions) are inside the State row
 	// and go with it; listing them again as separate removals double-counted the
 	// bytes and promised per-child results that one recursive delete never
@@ -726,6 +1571,7 @@ function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installatio
 			status: args.keepData ? "keep" : refused.data ? "skip" : dataSize.exists ? "remove" : "absent",
 			detail: args.keepData ? "kept by --keep-data" : (refused.data ?? undefined),
 		},
+		...wslComponentItems,
 		{
 			label: "Cache",
 			path: dirs.cache,
@@ -816,13 +1662,13 @@ function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installatio
 	// points at; any other mention is reported and never edited.
 	// The block put a shared directory on PATH, and other tools (pipx, uv, pip --user)
 	// rely on it once they install there, so it goes only when the launcher was alone.
-	const binShared = otherBinEntries(dirname(linkPath), [linkPath, ...launcherFiles]).length > 0;
+	const binShared = otherBinEntries(dirname(linkPath), [linkPath, ...launcherFiles], platform).length > 0;
 	const removePathBlocks = !args.keepBinary && launcher.kind !== "keep" && !binShared;
 	const pathBlockKept =
 		args.keepBinary || launcher.kind === "keep" ? "kept with the launcher" : sharedBinReason(linkPath);
 	const normWin = (value: string) => (value.replace(/[\\/]+$/u, "") || value).toLowerCase().replaceAll("/", "\\");
 	const windowsPathEntry =
-		process.platform === "win32" &&
+		platform === "win32" &&
 		installerRecord?.pathAdded === true &&
 		installerRecord.pathEntry &&
 		normWin(installerRecord.pathEntry) === normWin(dirname(installerRecord.launcher))
@@ -875,7 +1721,11 @@ function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installatio
 	};
 }
 
-export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<number> {
+export async function runUninstallCommand(
+	argv: ReadonlyArray<string>,
+	dependencies: Partial<UninstallDependencies> = {},
+): Promise<number> {
+	const deps: UninstallDependencies = { ...DEFAULT_UNINSTALL_DEPENDENCIES, ...dependencies };
 	let args: ParsedUninstallArgs;
 	try {
 		args = parseUninstallArgs(argv);
@@ -890,7 +1740,7 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 		process.stdout.write(HELP);
 		return 0;
 	}
-	if (!args.dryRun && startedUnderPancodeAgent()) {
+	if (!args.dryRun && deps.startedUnderPancodeAgent()) {
 		writeCliFailure({
 			path: UNINSTALL_PATH,
 			slug: "admission_refused",
@@ -927,9 +1777,13 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 		});
 		return 2;
 	}
-	const installation = inspectInstallation();
+	const installation = deps.inspectInstallation();
 	const method = installation.kind;
-	const presenter = createInstallPresenter({ json: args.json, dryRun: args.dryRun });
+	const presenter = createInstallPresenter({
+		json: args.json,
+		dryRun: args.dryRun,
+		...(deps.stream !== undefined ? { stream: deps.stream } : {}),
+	});
 	if (args.inactive) return uninstallInactive(installation, args, presenter);
 
 	presenter.header("Uninstall PanCode", "uninstall");
@@ -940,17 +1794,25 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 	let web: GuiUninstall;
 	try {
 		const desktopPrefix =
-			process.platform === "darwin"
+			deps.platform === "darwin"
 				? join(homedir(), "Applications")
 				: process.env.XDG_DATA_HOME && isAbsolute(process.env.XDG_DATA_HOME)
 					? process.env.XDG_DATA_HOME
 					: join(homedir(), ".local/share");
-		web = await prepareGuiUninstall({ stateDir: dirs.state, desktopPrefix });
+		web = await deps.prepareGuiUninstall({ stateDir: dirs.state, desktopPrefix });
 	} catch (error) {
 		presenter.fail(error instanceof Error ? error.message : "Web installation ownership could not be checked.");
 		presenter.finish();
 		return 1;
 	}
+
+	const wslComponent = await inspectWslWindowsComponent(
+		args.keepData,
+		deps.platform,
+		deps.env,
+		deps.runCommand,
+		deps.findWslPowerShell,
+	);
 
 	const {
 		configSize,
@@ -972,7 +1834,7 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 		keepGuiState,
 		removePathBlocks,
 		windowsPathEntry,
-	} = planUninstall(args, dirs, installation, web);
+	} = planUninstall(args, dirs, installation, web, wslComponent, deps.platform);
 
 	presenter.listItems("The following will be removed", items);
 	if (web.unmanaged.length > 0) {
@@ -1087,10 +1949,33 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 			else presenter.completedStep("Removed Cache");
 		}
 
+		let deferredData: DeferredDataCleanup | null = null;
 		if (!args.keepData && dataSize.exists && !refused.data) {
-			const failure = removePath("data", dirs.data, false);
+			const dataResult = removeDataRoot(dirs.data, deps.platform, deps.removeTree);
+			failures.push(...dataResult.failures);
+			deferredData = dataResult.deferred;
+			if (dataResult.failures.length === 0) {
+				presenter.completedStep(
+					dataResult.deferred !== null
+						? "Data will be removed once this command and any open PanCode terminal window exit"
+						: "Removed Data",
+				);
+			}
+		}
+
+		if (wslComponent.kind === "interop-unavailable") {
+			presenter.warn(
+				"Skipped Windows desktop component removal (Windows interop unavailable); delete %LOCALAPPDATA%\\PanCode from Windows if present",
+			);
+		} else if (!args.keepData && wslComponent.kind === "remove") {
+			const failure = removeWslWindowsComponent(
+				wslComponent.targetDir,
+				wslComponent.parentDir,
+				wslComponent.displayPath,
+				wslComponent.expectedDistro,
+			);
 			if (failure) failures.push(failure);
-			else presenter.completedStep("Removed Data");
+			else presenter.completedStep("Removed Windows desktop component");
 		}
 
 		if (!args.keepConfig && configSize.exists && !refused.config) {
@@ -1116,18 +2001,17 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 		let launcherRemoved = false;
 		// Windows keeps a running node.exe locked, and cmd.exe rereads the .cmd
 		// launcher after Node exits. Both go once this process and its launcher exit.
-		const deferToExit = process.platform === "win32" && installerRecord !== undefined && !args.keepBinary;
-		const deferred: string[] = [];
+		const deferToExit = deps.platform === "win32" && installerRecord !== undefined && !args.keepBinary;
+		const deferredInstall: string[] = [];
 		// The re-run the failure report advises needs the launcher and the Node it runs; both stay until everything
 		// before them is gone and the launchers themselves could be removed.
-		const removesRuntime =
-			!deferToExit && !args.keepBinary && installerRecord !== undefined && runtimeSize?.exists === true;
+		const removesRuntime = !args.keepBinary && installerRecord !== undefined && runtimeSize?.exists === true;
 		const keptToRerun: string[] = [];
-		if (removesRuntime && failures.length > 0) {
+		if ((removesRuntime || deferToExit) && failures.length > 0) {
 			if (launcher.kind === "remove") keptToRerun.push(linkPath, ...launcherFiles);
-			keptToRerun.push(installerRecord.root);
+			if (removesRuntime && installerRecord) keptToRerun.push(installerRecord.root);
 		} else if (deferToExit && launcher.kind === "remove") {
-			deferred.push(linkPath, ...launcherFiles);
+			deferredInstall.push(linkPath, ...launcherFiles);
 			presenter.completedStep("Launcher will be removed when this command exits");
 			launcherRemoved = true;
 		} else if (!args.keepBinary && launcher.kind === "remove") {
@@ -1139,7 +2023,8 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 			} else if (removesRuntime) keptToRerun.push(installerRecord.root);
 		}
 
-		const sharedNow = removePathBlocks && otherBinEntries(dirname(linkPath), [linkPath, ...launcherFiles]).length > 0;
+		const sharedNow =
+			removePathBlocks && otherBinEntries(dirname(linkPath), [linkPath, ...launcherFiles], deps.platform).length > 0;
 		if (windowsPathEntry !== null && removePathBlocks) {
 			if (sharedNow) {
 				stayed.add(`User PATH|${windowsPathEntry}`);
@@ -1191,15 +2076,15 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 		// The running Node and package live under this root. Unlinking them is safe
 		// on Linux and macOS: the open files stay readable until this process exits.
 		let runtimeRemoved = false;
-		if (deferToExit && installerRecord && runtimeSize?.exists) {
-			deferred.push(...INSTALLER_OWNED_ENTRIES.map((name) => join(installerRecord.root, name)));
-			scheduleRemovalAfterExit(deferred, installerRecord.root);
+		if (deferToExit && installerRecord && runtimeSize?.exists && failures.length === 0 && keptToRerun.length === 0) {
+			deferredInstall.push(...INSTALLER_OWNED_ENTRIES.map((name) => join(installerRecord.root, name)));
+			deps.scheduleRemovalAfterExit(deferredInstall, installerRecord.root, deferredData);
 			deferredLock = true;
 			presenter.completedStep("Runtime and installed versions will be removed when this command exits");
 			runtimeRemoved = true;
-		} else if (deferred.length > 0) {
-			scheduleRemovalAfterExit(deferred, null);
-		} else if (removesRuntime && installerRecord && keptToRerun.length === 0) {
+		} else if (deferredInstall.length > 0 || deferredData !== null) {
+			deps.scheduleRemovalAfterExit(deferredInstall, null, deferredData);
+		} else if (!deferToExit && removesRuntime && installerRecord && keptToRerun.length === 0) {
 			// Only what install.sh creates is removed, then the root if it is left
 			// empty: --install-dir may have named a directory that holds other files.
 			const failed = INSTALLER_OWNED_ENTRIES.flatMap(
@@ -1257,6 +2142,7 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 				`pancode uninstall${args.keepBinary ? " --keep-binary" : ""}${args.keepConfig ? " --keep-config" : ""}${args.keepData ? " --keep-data" : ""} --yes`,
 				failures,
 				keptToRerun,
+				deps.errorStream,
 			);
 			presenter.finish();
 			return 1;

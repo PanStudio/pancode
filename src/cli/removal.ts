@@ -93,14 +93,15 @@ export function reportRemovalFailures(
 	command: string,
 	failures: ReadonlyArray<RemovalFailure>,
 	keptToRerun: ReadonlyArray<string> = [],
+	stream: NodeJS.WritableStream = process.stderr,
 ): void {
-	process.stderr.write(`\n${failures.length} path(s) could not be removed:\n`);
+	stream.write(`\n${failures.length} path(s) could not be removed:\n`);
 	for (const failure of failures) {
-		process.stderr.write(`  ${failure.label.padEnd(8)} ${failure.path}\n    ${failure.reason}\n`);
+		stream.write(`  ${failure.label.padEnd(8)} ${failure.path}\n    ${failure.reason}\n`);
 	}
 	if (keptToRerun.length > 0)
-		process.stderr.write(`\nKept so \`${command}\` can run again:\n${keptToRerun.map((path) => `  ${path}\n`).join("")}`);
-	process.stderr.write(
+		stream.write(`\nKept so \`${command}\` can run again:\n${keptToRerun.map((path) => `  ${path}\n`).join("")}`);
+	stream.write(
 		`\nEverything else was removed. Fix the permissions above, or close the process holding those\npaths, then run \`${command}\` again; it resumes from whatever is left.\n`,
 	);
 }
