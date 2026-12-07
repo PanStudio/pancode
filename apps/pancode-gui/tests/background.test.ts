@@ -1231,3 +1231,190 @@ test("doctor --fix (inspectBackground) repairs deleted Linux launch.sh/config.to
 	assert.equal(wslTampered.find((row) => row.name === "GUI background")?.level, "warn");
 	assert.equal(await readFile(wslMenu, "utf8"), "tampered-wsl-lnk");
 });
+
+test("doctor --fix (inspectBackground) still repairs Linux config.toml when Windows PanCode.lnk is modified, handed to a live sibling, or windows.json is unreadable", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-bg-decoupled-repair-"));
+	const windowsJsonPath = join(root, "wsl-bg", "windows.json");
+	t.after(async () => {
+		await chmod(windowsJsonPath, 0o600).catch(() => {});
+		await rm(root, { recursive: true, force: true });
+	});
+
+	// Build an installer-backed Linux launch so linuxDesktopEntryConfig writes launch.sh + panterm/config.toml.
+	const installRoot = join(root, "install");
+	const versionDir = join(installRoot, "versions/0.9.9");
+	const entry = join(versionDir, "lib/node_modules/pancode/dist/gui/server.js");
+	const nodeBin = join(versionDir, "bin/node");
+	const launcherBin = join(root, "bin/pancode");
+	for (const d of [join(versionDir, "lib/node_modules/pancode/dist/gui"), join(versionDir, "bin"), join(root, "bin")]) {
+		await mkdir(d, { recursive: true });
+	}
+	await writeFile(entry, "export {};\n");
+	await writeFile(nodeBin, "#!/bin/sh\n");
+	await chmod(nodeBin, 0o755);
+	await writeFile(launcherBin, "#!/bin/sh\n");
+	await chmod(launcherBin, 0o755);
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({
+			schema: 3,
+			kind: "pancode-installer",
+			current: versionDir,
+			node: nodeBin,
+			launcher: launcherBin,
+		}),
+	);
+
+	const mountRoot = join(root, "mnt");
+	const wslPrograms = join(mountRoot, "c", "Users", "dev", "Programs");
+	const wslStartup = join(mountRoot, "c", "Users", "dev", "Startup");
+	const wslLocal = join(mountRoot, "c", "Users", "dev", "Local");
+	for (const d of [wslPrograms, wslStartup, wslLocal, join(wslLocal, "PanCode", "PanTerm")]) {
+		await mkdir(d, { recursive: true });
+	}
+	await writeFile(join(wslLocal, "PanCode", "PanTerm", "panterm.exe"), "MZ-panterm");
+
+	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const wslLaunch = { node: nodeBin, entry, icon };
+	const wslDir = join(root, "wsl-bg");
+	const wslDesktop = join(root, "wsl-desktop");
+	const wslConfig = await newBackgroundConfig(4331, wslLaunch, wslDesktop);
+	const wslFiles = backgroundPaths(wslDir, "linux");
+	const wslSvc = fakeService(wslFiles.unitFile);
+	const ready = async () => ({ pancode: "0.9.9", idle: true });
+	const wslFolders = ["C:\\Users\\dev\\Programs", "C:\\Users\\dev\\Startup", "C:\\Users\\dev\\Local", ""] as const;
+	const wslEnv = { WSL_DISTRO_NAME: "Ubuntu-24.04", PATH: "" };
+	const resolveWsl = (p: string) => (/^[A-Za-z]:\\/u.test(p) ? windowsToWsl(p, mountRoot) : p);
+	let psCalls = 0;
+	const wslRunPs = async (_script: string, values: Record<string, string> = {}) => {
+		psCalls += 1;
+		if (values.PANCODE_WIN_SHORTCUT_PATH) return await readFile(resolveWsl(values.PANCODE_WIN_SHORTCUT_PATH), "utf8");
+		if (values.PANCODE_WIN_MENU_PATH) {
+			await writeFile(
+				resolveWsl(values.PANCODE_WIN_MENU_PATH),
+				JSON.stringify({ target: values.PANCODE_WIN_TARGET, args: values.PANCODE_WIN_MENU_ARGS }),
+			);
+		}
+		if (values.PANCODE_WIN_STARTUP_PATH) {
+			await writeFile(
+				resolveWsl(values.PANCODE_WIN_STARTUP_PATH),
+				JSON.stringify({ target: values.PANCODE_WIN_TARGET, args: values.PANCODE_WIN_STARTUP_ARGS }),
+			);
+		}
+		return "";
+	};
+
+	await installBackground(wslDir, wslConfig, wslSvc.control, ready, { platform: "linux" });
+	await installWindowsLauncher(wslDir, { ...wslLaunch, background: wslDir }, wslFolders, "linux", wslRunPs, wslEnv, {
+		mountRoot,
+		wsl: true,
+	});
+	const desktopBefore = await launcherStatus(wslDesktop, "linux");
+	assert.equal(desktopBefore.status, "installed");
+	const desktopManifest = JSON.parse(await readFile(desktopBefore.manifest, "utf8")) as {
+		launch: { pantermLauncher?: string };
+	};
+	assert.ok(desktopManifest.launch.pantermLauncher);
+	const linuxPantermCfg = join(desktopManifest.launch.pantermLauncher, "..", "config.toml");
+	const wslMenu = join(wslPrograms, "PanCode.lnk");
+	const originalMenuBytes = await readFile(wslMenu);
+	const originalOwnerPath = join(wslLocal, "pancode", "gui", "menu-owner.json");
+	const originalOwnerBytes = await readFile(originalOwnerPath);
+
+	// 1. Modified PanCode.lnk + missing Linux config.toml: Linux config.toml is repaired, tampered .lnk is untouched.
+	await writeFile(wslMenu, "user-hand-edited-lnk");
+	await rm(linuxPantermCfg);
+	const callsBeforeModified = psCalls;
+	const modifiedRows = await inspectBackground(wslDir, wslLaunch, true, "linux", {
+		control: wslSvc.control,
+		ready,
+		waitReady: ready,
+		runWindowsPowerShell: wslRunPs,
+		windowsFolders: wslFolders,
+		env: wslEnv,
+		wslOptions: { mountRoot, wsl: true },
+	});
+	const modifiedRow = modifiedRows.find((row) => row.name === "GUI background");
+	assert.equal(modifiedRow?.repaired, true);
+	assert.equal(modifiedRow?.level, "warn");
+	assert.match(modifiedRow?.detail ?? "", /modified/i);
+	assert.doesNotMatch(modifiedRow?.detail ?? "", /panterm|herdr|\brio\b/iu);
+	assert.equal((await launcherStatus(wslDesktop, "linux")).status, "installed");
+	assert.ok(await stat(linuxPantermCfg), "Linux panterm config.toml should be restored");
+	assert.equal(await readFile(wslMenu, "utf8"), "user-hand-edited-lnk", "modified PanCode.lnk must stay untouched");
+	assert.equal(psCalls, callsBeforeModified, "Windows launcher write must be skipped when modified");
+
+	// 2. Start Menu shortcut handed to a live sibling install + missing Linux config.toml: repairs Linux without stealing PanCode.lnk.
+	const siblingId = "0011223344556677";
+	const siblingDir = join(wslLocal, "pancode", "gui", siblingId);
+	await mkdir(siblingDir, { recursive: true });
+	await writeFile(join(siblingDir, "open.ps1"), "# live sibling\n");
+	const siblingMenuBytes = Buffer.from("sibling-owned-panCode-lnk");
+	await writeFile(wslMenu, siblingMenuBytes);
+	const siblingOwner = `${JSON.stringify(
+		{
+			v: 1,
+			owner: "pancode-gui-windows",
+			id: siblingId,
+			mode: "wsl",
+			menuSha256: createHash("sha256").update(siblingMenuBytes).digest("hex"),
+		},
+		null,
+		2,
+	)}\n`;
+	await writeFile(originalOwnerPath, siblingOwner);
+	await rm(linuxPantermCfg);
+	// Also delete a WSL launcher script so status.windows is "missing" — proving the live-sibling guard itself stops takeover.
+	const wslManifest = JSON.parse(await readFile(windowsJsonPath, "utf8")) as { appLocalDirectory?: string };
+	assert.ok(wslManifest.appLocalDirectory);
+	await rm(join(wslManifest.appLocalDirectory, "launch.ps1"));
+	const callsBeforeSibling = psCalls;
+	const siblingRows = await inspectBackground(wslDir, wslLaunch, true, "linux", {
+		control: wslSvc.control,
+		ready,
+		waitReady: ready,
+		runWindowsPowerShell: wslRunPs,
+		windowsFolders: wslFolders,
+		env: wslEnv,
+		wslOptions: { mountRoot, wsl: true },
+	});
+	const siblingRow = siblingRows.find((row) => row.name === "GUI background");
+	assert.equal(siblingRow?.repaired, true);
+	assert.equal(siblingRow?.level, undefined);
+	assert.ok(await stat(linuxPantermCfg), "Linux config.toml should be restored while sibling owns PanCode.lnk");
+	assert.deepEqual(await readFile(wslMenu), siblingMenuBytes, "sibling PanCode.lnk must stay untouched");
+	assert.equal(await readFile(originalOwnerPath, "utf8"), siblingOwner, "menu-owner.json must remain owned by sibling");
+	assert.equal(psCalls, callsBeforeSibling, "installWindowsLauncher must not run when shortcut belongs to live sibling");
+
+	// 3. Unreadable (EACCES) windows.json: doctor reports warning without throwing and never repairs windows.json, while still repairing Linux config.toml.
+	if (process.platform !== "win32" && process.getuid?.() !== 0) {
+		await writeFile(wslMenu, originalMenuBytes);
+		await writeFile(originalOwnerPath, originalOwnerBytes);
+		const savedWindowsJson = await readFile(windowsJsonPath, "utf8");
+		await chmod(windowsJsonPath, 0o000);
+		await rm(linuxPantermCfg);
+		const callsBeforeEacces = psCalls;
+		const eaccesRows = await inspectBackground(wslDir, wslLaunch, true, "linux", {
+			control: wslSvc.control,
+			ready,
+			waitReady: ready,
+			runWindowsPowerShell: wslRunPs,
+			windowsFolders: wslFolders,
+			env: wslEnv,
+			wslOptions: { mountRoot, wsl: true },
+		});
+		const eaccesRow = eaccesRows.find((row) => row.name === "GUI background");
+		assert.equal(eaccesRow?.repaired, true);
+		assert.equal(eaccesRow?.level, "warn");
+		assert.match(eaccesRow?.detail ?? "", /unreadable/i);
+		assert.doesNotMatch(eaccesRow?.detail ?? "", /panterm|herdr|\brio\b/iu);
+		assert.ok(await stat(linuxPantermCfg), "Linux config.toml should still be repaired when windows.json is unreadable");
+		assert.equal(psCalls, callsBeforeEacces, "unreadable windows.json must not trigger Windows launcher repair");
+		await chmod(windowsJsonPath, 0o600);
+		assert.equal(
+			await readFile(windowsJsonPath, "utf8"),
+			savedWindowsJson,
+			"unreadable windows.json must not be modified",
+		);
+	}
+});

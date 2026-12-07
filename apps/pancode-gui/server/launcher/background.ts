@@ -51,6 +51,7 @@ import {
 	uninstallWindowsLauncher,
 	type WindowsFolders,
 	windowsLauncherStatus,
+	windowsMenuOwnedBySibling,
 } from "./windows.js";
 
 type Control = typeof controlService;
@@ -337,8 +338,10 @@ export async function installBackground(
 				)
 			)
 				throw new Error("Background handover requires the same PanCode data roots. Run: pancode gui background status");
-			// Handover runs loadInstallManifest next, which repairs an invalid record in place instead of looping.
-			await assertWindowsLauncherRemovable(directory, { allowInvalid: true });
+			if (options.windowsLauncher !== false) {
+				// Handover runs loadInstallManifest next, which repairs an invalid record in place instead of looping.
+				await assertWindowsLauncherRemovable(directory, { allowInvalid: true });
+			}
 		}
 		launchMoved = foreign || !sameLaunch(state.config.launch, proposed.launch);
 		if (launchMoved) {
@@ -486,17 +489,29 @@ export async function inspectBackground(
 	const moved = !sameLaunch(state.config.launch, config.launch);
 	let status = await backgroundStatus(directory, control, ready, platform, options.wslOptions?.wsl);
 	const windowsModified = status.windows === "modified";
+	const windowsUnreadable = status.windows === "unreadable";
+	const windowsBlocked = windowsModified || windowsUnreadable;
 	const windowsNeedsRepair = status.windows === "absent" || status.windows === "missing" || status.windows === "invalid";
-	const needsRepair =
-		!windowsModified && (foreign || moved || status.desktop !== "installed" || windowsNeedsRepair || !status.ready);
+	const windowsOwnedBySibling =
+		platform === "linux" && !windowsBlocked ? await windowsMenuOwnedBySibling(directory) : false;
+	const repairWindows =
+		!windowsBlocked &&
+		!windowsOwnedBySibling &&
+		(windowsNeedsRepair || ((foreign || moved) && status.windows !== "unsupported"));
+	const desktopNeedsRepair = platform !== "win32" && status.desktop !== "installed";
+	const otherNeedsRepair = foreign || moved || desktopNeedsRepair || !status.ready;
+	const needsRepair = otherNeedsRepair || repairWindows;
 	if (fix && needsRepair) {
-		await installBackground(directory, config, control, waitReady, {
-			handover: true,
-			platform,
-			...(options.windowsFolders ? { windowsFolders: options.windowsFolders } : {}),
-			...(options.runWindowsPowerShell ? { runWindowsPowerShell: options.runWindowsPowerShell } : {}),
-		});
-		if (platform === "linux")
+		if (otherNeedsRepair || (platform === "win32" && repairWindows)) {
+			await installBackground(directory, config, control, waitReady, {
+				handover: true,
+				platform,
+				...(!repairWindows ? { windowsLauncher: false } : {}),
+				...(options.windowsFolders ? { windowsFolders: options.windowsFolders } : {}),
+				...(options.runWindowsPowerShell ? { runWindowsPowerShell: options.runWindowsPowerShell } : {}),
+			});
+		}
+		if (platform === "linux" && repairWindows)
 			await installWindowsLauncher(
 				directory,
 				{ ...config.launch, background: directory },
@@ -510,6 +525,22 @@ export async function inspectBackground(
 	}
 	const latest = getVersionInfo().pancode;
 	const pending = Boolean(status.running && (status.running !== latest || status.stale));
+	const repaired = fix && needsRepair;
+	const windowsNotice = windowsModified
+		? "Windows Start Menu launcher files were modified; restore or remove them, then run `pancode doctor --fix`"
+		: windowsUnreadable
+			? "Windows Start Menu launcher record is unreadable; fix permissions on windows.json"
+			: null;
+	const detail =
+		windowsNotice !== null
+			? repaired
+				? `repaired service and other launchers; ${windowsNotice}`
+				: !fix && needsRepair
+					? `${foreign ? `owned by ${state.config.packageRoot}; handover available` : "service or other launchers need repair"}; ${windowsNotice}`
+					: windowsNotice
+			: !fix && needsRepair
+				? `${foreign ? `owned by ${state.config.packageRoot}; handover available` : "service or launchers need repair"}; run \`pancode doctor --fix\``
+				: `${repaired ? "repaired; " : ""}${status.origin}; launchers resolve the current address; run \`pancode gui\` to renew the browser connection`;
 	return [
 		...(pending
 			? [
@@ -523,14 +554,10 @@ export async function inspectBackground(
 			: []),
 		{
 			ok: true,
-			...(windowsModified || (!fix && needsRepair) ? { level: "warn" as const } : {}),
+			...(windowsNotice !== null || (!fix && needsRepair) ? { level: "warn" as const } : {}),
 			name: "GUI background",
-			detail: windowsModified
-				? "Windows Start Menu launcher files were modified; restore or remove them, then run `pancode doctor --fix`"
-				: !fix && needsRepair
-					? `${foreign ? `owned by ${state.config.packageRoot}; handover available` : "service or launchers need repair"}; run \`pancode doctor --fix\``
-					: `${fix && needsRepair ? "repaired; " : ""}${status.origin}; launchers resolve the current address; run \`pancode gui\` to renew the browser connection`,
-			...(fix && needsRepair ? { repaired: true } : {}),
+			detail,
+			...(repaired ? { repaired: true } : {}),
 		},
 	];
 }
