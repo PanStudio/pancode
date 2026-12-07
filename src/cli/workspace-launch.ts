@@ -28,6 +28,7 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
 import { detectEditorTerminal, type EditorTerminal } from "../core/editor-terminal.js";
+import { LAUNCHER_NOTICE_ENV } from "../core/launcher-notice.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { isPancodeHostSocket } from "../core/pane-host-socket.js";
 import { relaunchScript } from "../core/relaunch-script.js";
@@ -247,6 +248,8 @@ interface WorkspaceHandoverOptions {
 	approvedWorkspace?: string;
 	/** Override pane reattachment policy (false for explicit Home screen actions so a new session never reattaches). */
 	reattach?: boolean;
+	/** One-shot startup notice handed from the outer launcher to the inner PanCode pane. */
+	launcherNotice?: string;
 }
 
 let activeHandover: WorkspaceHandoverOptions = {};
@@ -308,6 +311,7 @@ export async function maybeLaunchWorkspace(
 		pancodeEnv: {
 			...pancodePaneEnv(process.env, settings.connections),
 			...terminalHandover(),
+			...(handover.launcherNotice !== undefined ? { [LAUNCHER_NOTICE_ENV]: handover.launcherNotice } : {}),
 		},
 		...(handover.approvedWorkspace !== undefined ? { approvedWorkspace: handover.approvedWorkspace } : {}),
 		// Explicit resume/continue launches and explicit Home actions must not reattach to an unrelated detached pane

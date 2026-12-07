@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { access, chmod, lstat, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -215,79 +215,117 @@ export async function installLauncher(
 		}
 	}
 	if (!current && !refreshSameInstall && state.status !== "absent") throw new Error(await launcherClash(state, prefix));
-	await publishTargets?.();
-	const launcherContent = launch.pantermLauncher ? await contents(launch.pantermLauncher) : null;
-	const pantermLauncherSha256 = launcherContent !== null ? sha256Hex(launcherContent) : undefined;
-	const manifestPayload = `${JSON.stringify({
-		version: 1,
-		owner: launcherId,
-		sha256: sha256Hex(entry),
-		...(pantermLauncherSha256 !== undefined ? { pantermLauncherSha256 } : {}),
-		...(recentFolders && recentFolders.length > 0 ? { recentFolders } : {}),
-		launch,
-	})}\n`;
-	if (current || refreshSameInstall) {
-		const replaceAtomic = async (target: string, payload: string, mode: number) => {
-			const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
-			let renamed = false;
-			try {
-				await writeFile(temp, payload, { flag: "wx", mode });
-				await rename(temp, target);
-				renamed = true;
-			} catch (error) {
-				if (!renamed) {
-					try {
-						await rm(temp, { force: true });
-					} catch (cleanupError) {
-						throw new Error("Desktop entry write failed (rollback also failed: could not remove temporary file)", {
-							cause: new AggregateError([error, cleanupError], "Write and temporary file cleanup failed"),
-						});
-					}
+	const replaceAtomic = async (target: string, payload: string, mode: number, exactMode = false) => {
+		const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+		let renamed = false;
+		try {
+			await writeFile(temp, payload, { flag: "wx", mode });
+			if (exactMode) await chmod(temp, mode);
+			await rename(temp, target);
+			renamed = true;
+		} catch (error) {
+			if (!renamed) {
+				try {
+					await rm(temp, { force: true });
+				} catch (cleanupError) {
+					throw new Error("Desktop entry write failed (rollback also failed: could not remove temporary file)", {
+						cause: new AggregateError([error, cleanupError], "Write and temporary file cleanup failed"),
+					});
 				}
-				throw error;
 			}
-		};
-		if (refreshSameInstall) await replaceAtomic(state.entry, entry, 0o644);
-		const existingManifest = await contents(state.manifest);
-		if (existingManifest !== manifestPayload) {
-			try {
-				await replaceAtomic(state.manifest, manifestPayload, 0o600);
-			} catch (error) {
-				if (refreshSameInstall && existingEntry !== null) {
-					try {
-						await replaceAtomic(state.entry, existingEntry, 0o644);
-					} catch (restoreError) {
-						throw new Error("Desktop entry update failed (rollback also failed: could not restore desktop entry)", {
-							cause: new AggregateError([error, restoreError], "Update and rollback failed"),
-						});
-					}
-				}
-				throw error;
-			}
+			throw error;
 		}
-		return launcherStatus(prefix, platform);
+	};
+	let priorLauncher: { content: string; mode: number } | null = null;
+	if (launch.pantermLauncher) {
+		const priorText = await contents(launch.pantermLauncher);
+		if (priorText !== null) {
+			const info = await lstat(launch.pantermLauncher);
+			priorLauncher = { content: priorText, mode: info.mode & 0o777 };
+		}
 	}
-	await makeDirectory(state.directory);
-	await launcherFiles(prefix, platform);
+	let launcherContent: string | null = null;
+	let entryReplaced = false;
+	let entryCreated = false;
 	try {
-		await writeFile(state.entry, entry, { flag: "wx", mode: 0o644 });
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "EEXIST")
-			throw new Error(
-				"Another launcher installation created the desktop entry. Wait for it to finish, then retry or inspect launcher status.",
-			);
-		throw error;
-	}
-	try {
+		await publishTargets?.();
+		launcherContent = launch.pantermLauncher ? await contents(launch.pantermLauncher) : null;
+		const pantermLauncherSha256 = launcherContent !== null ? sha256Hex(launcherContent) : undefined;
+		const manifestPayload = `${JSON.stringify({
+			version: 1,
+			owner: launcherId,
+			sha256: sha256Hex(entry),
+			...(pantermLauncherSha256 !== undefined ? { pantermLauncherSha256 } : {}),
+			...(recentFolders && recentFolders.length > 0 ? { recentFolders } : {}),
+			launch,
+		})}\n`;
+		if (current || refreshSameInstall) {
+			if (refreshSameInstall) {
+				await replaceAtomic(state.entry, entry, 0o644);
+				entryReplaced = true;
+			}
+			const existingManifest = await contents(state.manifest);
+			if (existingManifest !== manifestPayload) {
+				await replaceAtomic(state.manifest, manifestPayload, 0o600);
+			}
+			return launcherStatus(prefix, platform);
+		}
+		await makeDirectory(state.directory);
+		await launcherFiles(prefix, platform);
+		try {
+			await writeFile(state.entry, entry, { flag: "wx", mode: 0o644 });
+			entryCreated = true;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST")
+				throw new Error(
+					"Another launcher installation created the desktop entry. Wait for it to finish, then retry or inspect launcher status.",
+				);
+			throw error;
+		}
 		await writeFile(state.manifest, manifestPayload, {
 			flag: "wx",
 			mode: 0o600,
 		});
+		return launcherStatus(prefix, platform);
 	} catch (error) {
-		if ((await contents(state.entry)) === entry) await unlink(state.entry);
+		const rollbackErrors: unknown[] = [];
+		if (entryReplaced && existingEntry !== null) {
+			try {
+				await replaceAtomic(state.entry, existingEntry, 0o644);
+			} catch (restoreError) {
+				rollbackErrors.push(restoreError);
+			}
+		}
+		if (entryCreated) {
+			try {
+				if ((await contents(state.entry)) === entry) await unlink(state.entry);
+			} catch (unlinkError) {
+				rollbackErrors.push(unlinkError);
+			}
+		}
+		if (launch.pantermLauncher) {
+			try {
+				const currentText = await contents(launch.pantermLauncher).catch(() => null);
+				if (priorLauncher !== null) {
+					if (currentText !== priorLauncher.content) {
+						await replaceAtomic(launch.pantermLauncher, priorLauncher.content, priorLauncher.mode, true);
+					}
+				} else if (currentText !== null && (launcherContent === null || currentText === launcherContent)) {
+					await unlink(launch.pantermLauncher).catch((unlinkError: NodeJS.ErrnoException) => {
+						if (!missing(unlinkError)) throw unlinkError;
+					});
+				}
+			} catch (launcherRestoreError) {
+				rollbackErrors.push(launcherRestoreError);
+			}
+		}
+		if (rollbackErrors.length > 0) {
+			throw new Error("Desktop entry update failed (rollback also failed: could not restore launcher files)", {
+				cause: new AggregateError([error, ...rollbackErrors], "Update and rollback failed"),
+			});
+		}
 		throw error;
 	}
-	return launcherStatus(prefix, platform);
 }
 export async function uninstallLauncher(
 	prefix: string,

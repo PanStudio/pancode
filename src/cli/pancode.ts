@@ -7,6 +7,7 @@ import { validateSettingsFile } from "../core/config.js";
 import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { initializePancodeHome } from "../core/init.js";
+import { consumeLauncherNotice } from "../core/launcher-notice.js";
 import {
 	consumeApprovedWorkspaceToken,
 	isInsidePancodePaneHost,
@@ -224,9 +225,10 @@ export async function runPancodeCommand(
 	dependencies: Partial<PancodeCommandDependencies> = {},
 ): Promise<number> {
 	const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
-	// Consume and delete the one-launch window marker unconditionally so no child pane, tool, subshell, or restart
-	// handoff ever inherits it.
+	// Consume and delete the one-launch window marker and launcher notice unconditionally so no child pane, tool,
+	// subshell, or restart handoff ever inherits them.
 	const launcherWindow = consumeLauncherWindowMarker(process.env);
+	let pendingLauncherNotice = consumeLauncherNotice(process.env);
 	const launchCwd = process.cwd();
 	let options = requested;
 	const restartHandoff = !options.headless && !options.acp && hasPendingRestartIntent(pancodeStatePath(), launchCwd);
@@ -359,8 +361,15 @@ export async function runPancodeCommand(
 				!chatRouteChosen(options.route?.preset);
 			if (!deferWorkspaceCheck && !deferHomeCheck) {
 				const { confirmStartupWorkspace } = await import("./workspace-check.js");
-				if (!(await confirmStartupWorkspace(canonicalCwd))) return 1;
+				if (
+					!(await confirmStartupWorkspace(
+						canonicalCwd,
+						pendingLauncherNotice !== null ? { notice: pendingLauncherNotice } : undefined,
+					))
+				)
+					return 1;
 				if (process.cwd() !== launchCwd) {
+					pendingLauncherNotice = null;
 					canonicalCwd = realpathSync(process.cwd());
 					concern = workspaceConcern(canonicalCwd, canonicalHome);
 					approvedBroadWorkspace = concern !== null ? canonicalCwd : undefined;
@@ -470,7 +479,13 @@ export async function runPancodeCommand(
 	) {
 		const { runHomeScreen } = await import("./home-screen.js");
 		const beforeHome = process.cwd();
-		const outcome = await runHomeScreen({ cwd: canonicalCwd, home: canonicalHome, launcherWindow });
+		const outcome = await runHomeScreen({
+			cwd: canonicalCwd,
+			home: canonicalHome,
+			launcherWindow,
+			...(pendingLauncherNotice !== null ? { notice: pendingLauncherNotice } : {}),
+		});
+		pendingLauncherNotice = null;
 		if (outcome.kind === "exit") return 0;
 		if (outcome.kind === "cancel") return 1;
 		homeHandled = true;
@@ -529,12 +544,18 @@ export async function runPancodeCommand(
 			import("./workspace-check.js"),
 			import("./workspace-concern.js"),
 		]);
-		if (!(await confirmStartupWorkspace(beforeWorkspaceCheck, { afterSetup: routeState.setupRan }))) {
+		if (
+			!(await confirmStartupWorkspace(beforeWorkspaceCheck, {
+				afterSetup: routeState.setupRan,
+				...(pendingLauncherNotice !== null ? { notice: pendingLauncherNotice } : {}),
+			}))
+		) {
 			if (!routeState.setupRan) return 1;
 			process.stdout.write(wrapToTerminal("Your model is set up. cd into a project folder and run pancode there."));
 			return 0;
 		}
 		if (process.cwd() !== beforeWorkspaceCheck) {
+			pendingLauncherNotice = null;
 			const { realpathSync } = await import("node:fs");
 			canonicalCwd = realpathSync(process.cwd());
 			concern = canonicalHome !== undefined ? workspaceConcern(canonicalCwd, canonicalHome) : null;
@@ -568,6 +589,7 @@ export async function runPancodeCommand(
 				launchCwd,
 				...(approvedBroadWorkspace !== undefined ? { approvedWorkspace: approvedBroadWorkspace } : {}),
 				...(fromHome ? { reattach: false } : {}),
+				...(pendingLauncherNotice !== null ? { launcherNotice: pendingLauncherNotice } : {}),
 			},
 			() => maybeLaunchWorkspace(options, startupSettings),
 		);
@@ -654,6 +676,7 @@ export async function runPancodeCommand(
 						: {}),
 					...(hasStartupProjectWarning ? { startupProjectWarning: projectWarning } : {}),
 					...(trustCardNotices !== undefined ? { trustCardNotices } : {}),
+					...(pendingLauncherNotice !== null ? { launcherNotice: pendingLauncherNotice } : {}),
 					...(terminalLease ? { terminalLease } : {}),
 				}),
 		);

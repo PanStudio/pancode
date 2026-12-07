@@ -584,7 +584,12 @@ export function windowsArgument(value: string) {
 	if (/^[\w@%+=:,./~-]+$/.test(value)) return value;
 	return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }
-export function nativeWindowsLaunchArguments(launch: LaunchPaths, directory: string, launcher: string | null = null) {
+export function nativeWindowsLaunchArguments(
+	launch: LaunchPaths,
+	directory: string,
+	launcher: string | null = null,
+	options: { newWindow?: boolean } = {},
+) {
 	return [
 		"--headless",
 		...(launcher
@@ -594,6 +599,7 @@ export function nativeWindowsLaunchArguments(launch: LaunchPaths, directory: str
 		"open",
 		"--directory",
 		directory,
+		...(options.newWindow ? ["--new-window"] : []),
 	]
 		.map(windowsArgument)
 		.join(" ");
@@ -605,6 +611,7 @@ export function wslLaunchArguments(
 	directory: string,
 	verb: "open" | "start",
 	launcher: string | null = null,
+	options: { newWindow?: boolean } = {},
 ) {
 	if (!/^[\w.-]{1,64}$/.test(distro) || !/^[\w.-]{1,64}$/.test(user))
 		throw new Error("Unsupported WSL distribution or user name.");
@@ -623,6 +630,7 @@ export function wslLaunchArguments(
 		verb,
 		"--directory",
 		directory,
+		...(verb === "open" && options.newWindow ? ["--new-window"] : []),
 	]
 		.map(windowsArgument)
 		.join(" ");
@@ -631,19 +639,20 @@ export function wslLaunchArguments(
 export function visibleWslScript(args: string) {
 	const script = [
 		"$ErrorActionPreference='Stop'",
-		"try { $p=New-Object System.Diagnostics.Process; $p.StartInfo.FileName=Join-Path $env:WINDIR 'System32\\wsl.exe'",
-		`$p.StartInfo.Arguments=${psSingleQuoted(args)}`,
+		`try { $wslArgs=${psSingleQuoted(args)}; if ($NewWindow) { $wslArgs += ' --new-window' }; $p=New-Object System.Diagnostics.Process; $p.StartInfo.FileName=Join-Path $env:WINDIR 'System32\\wsl.exe'`,
+		"$p.StartInfo.Arguments=$wslArgs",
 		"$p.StartInfo.UseShellExecute=$false; $p.StartInfo.CreateNoWindow=$true; $p.StartInfo.RedirectStandardOutput=$true; $p.StartInfo.RedirectStandardError=$true",
 		"[void]$p.Start(); $out=$p.StandardOutput.ReadToEndAsync(); $err=$p.StandardError.ReadToEndAsync()",
 		"if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'WSL did not finish launching PanCode within 60 seconds.' }",
 		"$text=$out.Result + $err.Result; if ($p.ExitCode -ne 0) { throw ('WSL exited with code ' + $p.ExitCode + ': ' + $text) }",
 		"} catch { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show(('PanCode could not open.' + [Environment]::NewLine + $_.Exception.Message + [Environment]::NewLine + 'Open your WSL terminal and run: pancode doctor --fix'), 'PanCode launch failed', 'OK', 'Error'); exit 1 }",
 	].join("; ");
-	return `\uFEFF${script}\n`;
+	return `\uFEFFparam([switch]$NewWindow)\n${script}\n`;
 }
 
-export function visibleWslArguments(scriptPath: string) {
-	const args = `-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ${windowsArgument(scriptPath)}`;
+export function visibleWslArguments(scriptPath: string, scriptArgs: readonly string[] = []) {
+	const suffix = scriptArgs.length > 0 ? ` ${scriptArgs.map(windowsArgument).join(" ")}` : "";
+	const args = `-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ${windowsArgument(scriptPath)}${suffix}`;
 	if (args.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	return args;
 }
@@ -816,11 +825,14 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 				"  if($wslDir -match '^\\\\\\\\(?:wsl\\.localhost|wsl\\$)\\\\([^\\\\]+)(?:\\\\(.*))?$'){ if($Matches[1] -ieq $wslDistro){ $sub=if($Matches[2]){$Matches[2].Replace('\\','/')}else{''}; $wslDir='/' + $sub.TrimStart('/') } }",
 				"  $wslArgv=$null",
 				"  if($wslDir.StartsWith('/')){",
-				`    $wslArgv=@(${literal(wslExeWin)},'-d',$wslDistro,'-u',$wslUser,'--cd','~','--exec','/bin/sh','-c','cd "$1" 2>/dev/null || { printf "Folder no longer exists: %s -- opening PanCode in your home folder.\\n" "$1" >&2; cd "$HOME"; }; shift; exec "$@"','_',$wslDir) + $wslCmd`,
+				`    $wslArgv=@(${literal(wslExeWin)},'-d',$wslDistro,'-u',$wslUser,'--cd','~','--exec','/bin/sh','-c','cd "$1" 2>/dev/null || { msg="Folder no longer exists: $1 -- opening PanCode in your home folder."; printf "%s\\n" "$msg" >&2; export PANCODE_LAUNCHER_NOTICE="$msg"; cd "$HOME"; }; shift; exec "$@"','_',$wslDir) + $wslCmd`,
 				"  } elseif(Test-Path -LiteralPath $wslDir -PathType Container){",
 				`    $wslArgv=@(${literal(wslExeWin)},'-d',$wslDistro,'-u',$wslUser,'--cd',$wslDir,'--exec') + $wslCmd`,
 				"  } else {",
-				"    [Console]::Error.WriteLine(('Folder no longer exists: ' + $targetDir + ' -- opening PanCode in your home folder.'))",
+				"    $notice='Folder no longer exists: ' + $targetDir + ' -- opening PanCode in your home folder.'",
+				"    [Console]::Error.WriteLine($notice)",
+				"    $env:PANCODE_LAUNCHER_NOTICE=$notice",
+				"    $env:WSLENV=if($env:WSLENV){($env:WSLENV.TrimEnd(':') + ':PANCODE_LAUNCHER_NOTICE/u')}else{'PANCODE_LAUNCHER_NOTICE/u'}",
 				"  }",
 				"  if($null -ne $wslArgv){",
 				"    # PanTerm's Windows ConPTY backend joins `-e` args with spaces before CreateProcessW, so keep one quoting layer for ConPTY.",
@@ -833,7 +845,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 				"$runPtArgs=$ptArgs",
 				"$runFallbackArgs=$fallbackArgs",
 				"$workDir=$null",
-				"if($targetDir){ if(Test-Path -LiteralPath $targetDir -PathType Container){ $workDir=$targetDir; $runPtArgs=$ptArgs + ' --working-dir ' + (Quote-WinArg $targetDir) } else { [Console]::Error.WriteLine(('Folder no longer exists: ' + $targetDir + ' -- opening PanCode in your default folder.')) } }",
+				"if($targetDir){ if(Test-Path -LiteralPath $targetDir -PathType Container){ $workDir=$targetDir; $runPtArgs=$ptArgs + ' --working-dir ' + (Quote-WinArg $targetDir) } else { $notice='Folder no longer exists: ' + $targetDir + ' -- opening PanCode in your default folder.'; [Console]::Error.WriteLine($notice); $env:PANCODE_LAUNCHER_NOTICE=$notice } }",
 			];
 	const script = [
 		"param([switch]$NewWindow,[switch]$PickFolder,[string]$Directory='')",
@@ -843,6 +855,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		"function Find-InRoot([string]$r){ if(-not $r -or -not [IO.Path]::IsPathRooted($r)){return $null}; $pd=Join-Path $r 'panterm'; if(Test-Path -LiteralPath $pd -PathType Container){ $dirs=Get-ChildItem -LiteralPath $pd -Directory -ErrorAction SilentlyContinue | Where-Object {-not $_.Name.StartsWith('.')} | Sort-Object {[regex]::Replace($_.Name,'\\d+',[System.Text.RegularExpressions.MatchEvaluator]{param($m)$m.Value.PadLeft(10,'0')})} -Descending; foreach($d in $dirs){ $c=Join-Path $d.FullName 'panterm.exe'; if(Test-Exe $c){return $c} } }; foreach($c in @((Join-Path $pd 'panterm.exe'),(Join-Path $r 'panterm.exe'))){ if(Test-Exe $c){return $c} }; return $null }",
 		"function Find-AtContract([string]$l){ if(-not $l -or -not [IO.Path]::IsPathRooted($l)){return $null}; $c=Join-Path $l 'PanCode\\PanTerm\\panterm.exe'; if(Test-Exe $c){return $c}; return $null }",
 		"try {",
+		"Remove-Item Env:PANCODE_LAUNCHER_NOTICE -ErrorAction Ignore",
 		"$targetDir=$Directory",
 		"if($PickFolder){ Add-Type -AssemblyName System.Windows.Forms; $owner=New-Object System.Windows.Forms.Form; $owner.TopMost=$true; $owner.ShowInTaskbar=$false; $dialog=New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description='Open a folder in PanCode'; $dialog.ShowNewFolderButton=$true; $res=$dialog.ShowDialog($owner); $owner.Dispose(); if($res -ne [System.Windows.Forms.DialogResult]::OK -or -not $dialog.SelectedPath){ exit 0 }; $targetDir=$dialog.SelectedPath }",
 		`$cfgDir=${literal(spec.pantermDir)}`,
@@ -951,10 +964,19 @@ async function readManifestStateAt(file: string): Promise<ManifestRead> {
 				typeof value.distro === "string" &&
 				typeof value.pinFolder === "string" &&
 				typeof value.appId === "string" &&
-				isPancodeAppId(value.appId) &&
 				Array.isArray(value.folders) &&
 				value.folders.length >= 3
 			) {
+				const selfId = win32.basename(value.appDirectory);
+				if (!/^[a-f0-9]{16}$/u.test(selfId) || value.appId !== `${launcherId}.${selfId}`) {
+					return { kind: "invalid", file };
+				}
+				if (
+					value.appLocalDirectory !== undefined &&
+					(typeof value.appLocalDirectory !== "string" || basename(value.appLocalDirectory) !== selfId)
+				) {
+					return { kind: "invalid", file };
+				}
 				if (
 					value.jumpList !== undefined &&
 					(value.jumpList as JumpListRecord).appId !== launcherId &&
@@ -1737,7 +1759,14 @@ async function installNativeWindowsLauncher(
 					target: menuTarget,
 					iconWin: icon,
 					...(hasActionScript ? { launchScriptWin: launchScript } : {}),
-					...(viaPanterm === null ? { fallbackLaunch: { target: menuTarget, args: menuArgs } } : {}),
+					...(viaPanterm === null
+						? {
+								fallbackLaunch: {
+									target: menuTarget,
+									args: nativeWindowsLaunchArguments(launch, directory, launcher, { newWindow: true }),
+								},
+							}
+						: {}),
 					recentFolders: resolvedRecent,
 					env,
 				});
@@ -2037,7 +2066,14 @@ export async function installWindowsLauncher(
 					target: nativeWindowsHostTarget(env),
 					iconWin: `${windowsDirectory}\\${iconName}`,
 					...(hasActionScript ? { launchScriptWin: `${windowsDirectory}\\launch.ps1` } : {}),
-					...(viaPanterm === null ? { fallbackLaunch: { target: menuTarget, args: menuArgs } } : {}),
+					...(viaPanterm === null
+						? {
+								fallbackLaunch: {
+									target: menuTarget,
+									args: visibleWslArguments(`${windowsDirectory}\\open.ps1`, ["-NewWindow"]),
+								},
+							}
+						: {}),
 					recentFolders: resolvedRecent,
 					env,
 				});
@@ -2236,6 +2272,7 @@ export async function openManagedWindowsApp(
 	directory: string,
 	live = false,
 	runPs: RunWindowsPowerShell = runWindowsPowerShell,
+	newWindow = false,
 ): Promise<false | "focused" | "opened"> {
 	if (!isWsl()) return false;
 	const manifest = await readManifest(directory);
@@ -2248,6 +2285,7 @@ export async function openManagedWindowsApp(
 		PANCODE_WIN_APP_SCRIPT: `${manifest.appDirectory}\\app.ps1`,
 		PANCODE_WIN_URL: url,
 		PANCODE_WIN_LIVE: live ? "1" : "0",
+		...(newWindow ? { PANCODE_WIN_NEW_WINDOW: "1" } : {}),
 		PANCODE_WIN_ICON: `${manifest.appDirectory}\\${basename(iconFile.path)},0`,
 	});
 	// A launch that does not report `focused` counts as opened.
@@ -2270,6 +2308,31 @@ export async function uninstallWindowsLauncher(
 		async () => {
 			const { changed, menuHandedToSibling } = await inspectManifest(manifest);
 			if (changed) throw new Error("Windows launcher files were changed; they will not be removed.");
+			let verifiedWslAppId = false;
+			if (manifest.mode === "wsl") {
+				const identity = join(base, "app-id");
+				const recordedAppId = manifest.files.find((file) => file.path === identity);
+				const appIdBytes = recordedAppId !== undefined ? await bytes(identity) : null;
+				if (
+					recordedAppId === undefined ||
+					appIdBytes === null ||
+					sha256Hex(appIdBytes) !== recordedAppId.sha256 ||
+					appIdBytes.toString("utf8").trim() !== manifest.appId
+				) {
+					throw new Error("Windows desktop profile ownership could not be verified.");
+				}
+				verifiedWslAppId = true;
+			}
+			const identityLocal = join(base, "identity.cs");
+			const recordedIdentity = manifest.files.find((file) => file.path === identityLocal);
+			const identityBytes = recordedIdentity !== undefined ? await bytes(identityLocal) : null;
+			const verifiedIdentityOnDisk =
+				recordedIdentity !== undefined && identityBytes !== null && sha256Hex(identityBytes) === recordedIdentity.sha256;
+			const identityWin =
+				manifest.mode === "wsl" ? `${manifest.appDirectory}\\identity.cs` : join(manifest.appDirectory, "identity.cs");
+			const identityEnv = verifiedIdentityOnDisk
+				? { PANCODE_WIN_IDENTITY_SOURCE: identityWin }
+				: { PANCODE_WIN_IDENTITY_CODE: windowsIdentitySource };
 			if (!menuHandedToSibling && manifest.pinFolder) {
 				await runPs(
 					"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; if (Test-Path -LiteralPath $env:PANCODE_WIN_PIN_FOLDER) { Get-ChildItem -LiteralPath $env:PANCODE_WIN_PIN_FOLDER -Filter '*.lnk' | ForEach-Object { $c=$s.CreateShortcut($_.FullName); if ($c.TargetPath -eq $env:PANCODE_WIN_TARGET -and $c.Arguments -eq $env:PANCODE_WIN_MENU_ARGS) { Remove-Item -LiteralPath $_.FullName -Force } } }",
@@ -2282,20 +2345,13 @@ export async function uninstallWindowsLauncher(
 			}
 			if (!menuHandedToSibling && manifest.jumpList) {
 				const deleteAppId =
-					manifest.mode === "wsl" && manifest.jumpList.appId === manifest.appId ? manifest.appId : launcherId;
-				const identityLocal = join(base, "identity.cs");
-				const recordedIdentity = manifest.files.find((file) => file.path === identityLocal);
-				const identityBytes = recordedIdentity !== undefined ? await bytes(identityLocal) : null;
-				const verifiedOnDisk =
-					recordedIdentity !== undefined && identityBytes !== null && sha256Hex(identityBytes) === recordedIdentity.sha256;
-				const identityWin =
-					manifest.mode === "wsl" ? `${manifest.appDirectory}\\identity.cs` : join(manifest.appDirectory, "identity.cs");
+					manifest.mode === "wsl" && verifiedWslAppId && manifest.jumpList.appId === manifest.appId
+						? manifest.appId
+						: launcherId;
 				// Jump List cleanup is best-effort: warn on COM/Add-Type failure and still remove files and ownership record.
 				try {
 					await runPs(windowsDeleteJumpListScript, {
-						...(verifiedOnDisk
-							? { PANCODE_WIN_IDENTITY_SOURCE: identityWin }
-							: { PANCODE_WIN_IDENTITY_CODE: windowsIdentitySource }),
+						...identityEnv,
 						PANCODE_WIN_APP_ID: deleteAppId,
 					});
 				} catch {
@@ -2305,21 +2361,18 @@ export async function uninstallWindowsLauncher(
 				}
 			}
 			if (manifest.mode === "wsl") {
-				const identity = join(base, "app-id");
-				if (
-					!manifest.files.some((file) => file.path === identity) ||
-					(await readFile(identity, "utf8")).trim() !== manifest.appId
-				)
-					throw new Error("Windows desktop profile ownership could not be verified.");
-				// Close only browser processes using the profile this launcher created; personal profiles are untouched.
-				await runPs(
-					"$ErrorActionPreference='Stop'; Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE; Get-CimInstance Win32_Process | Where-Object { $_.Name -in @('chrome.exe','msedge.exe') -and [PancodeIdentity]::UsesProfile($_.CommandLine,$env:PANCODE_WIN_PROFILE) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-					{
-						PANCODE_WIN_PROFILE: `${manifest.appDirectory}\\browser`,
-						PANCODE_WIN_IDENTITY_SOURCE: `${manifest.appDirectory}\\identity.cs`,
-					},
-				);
-				await rm(join(base, "browser"), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+				const browserDir = join(base, "browser");
+				if (await isDirectoryPresent(browserDir)) {
+					// Close only browser processes using the profile this launcher created; personal profiles are untouched.
+					await runPs(
+						"$ErrorActionPreference='Stop'; if ($env:PANCODE_WIN_IDENTITY_SOURCE) { Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE } else { Add-Type -TypeDefinition $env:PANCODE_WIN_IDENTITY_CODE }; Get-CimInstance Win32_Process | Where-Object { $_.Name -in @('chrome.exe','msedge.exe') -and [PancodeIdentity]::UsesProfile($_.CommandLine,$env:PANCODE_WIN_PROFILE) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+						{
+							PANCODE_WIN_PROFILE: `${manifest.appDirectory}\\browser`,
+							...identityEnv,
+						},
+					);
+				}
+				await rm(browserDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 				await rm(join(base, "last-link"), { force: true });
 				await rm(join(base, "last-window-mode"), { force: true });
 			}

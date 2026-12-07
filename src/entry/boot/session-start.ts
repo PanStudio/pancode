@@ -25,6 +25,7 @@ interface BootSessionCells {
 /** What startBootSession reads from the names bootOrchestrator built before it. */
 interface BootSessionInput {
 	heldTrustNotices: string[];
+	launcherNotice?: string | null;
 	interactive: boolean;
 	middlewareDomain: MiddlewareDomain;
 	providers: ProvidersContract | undefined;
@@ -39,8 +40,16 @@ interface BootSessionInput {
  * initial notices with the once-per-version upgrade notice.
  */
 export async function startBootSession(input: BootSessionInput) {
-	const { heldTrustNotices, interactive, middlewareDomain, providers, readFlowSessionEntries, result, telemetryDomain } =
-		input;
+	const {
+		heldTrustNotices,
+		interactive,
+		launcherNotice,
+		middlewareDomain,
+		providers,
+		readFlowSessionEntries,
+		result,
+		telemetryDomain,
+	} = input;
 	const { cells } = input;
 	const middleware = result.getContract("middleware");
 	const middlewareRegistrar = middlewareDomain.registrar();
@@ -106,7 +115,11 @@ export async function startBootSession(input: BootSessionInput) {
 	const contextDomain = result.getContract("context");
 	const interop = result.getContract("interop");
 	const initialNotices = interactive
-		? [...heldTrustNotices, ...(contextDomain?.startupHints() ?? []).map((hint) => hint.text)]
+		? [
+				...(launcherNotice ? [launcherNotice] : []),
+				...heldTrustNotices,
+				...(contextDomain?.startupHints() ?? []).map((hint) => hint.text),
+			]
 		: [];
 	// Once per version, interactive only: headless and ACP have no operator at
 	// the keyboard to tell, and the record is left unclaimed for the boot that does.

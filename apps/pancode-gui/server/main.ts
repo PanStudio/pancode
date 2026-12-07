@@ -179,6 +179,7 @@ export async function main(args = process.argv.slice(2)) {
 				console.error(
 					`[pancode:gui] Restarted the idle background app from PanCode ${reused.restartedFrom} to ${reused.running ?? version}.`,
 				);
+			if ("warning" in reused && reused.warning) console.error(`[pancode:gui] Warning: ${reused.warning}`);
 			if (reused.running && reused.running !== version)
 				console.error(
 					`[pancode:gui] The background app is still running PanCode ${reused.running}; this installation is ${version}. Restart it to use this version: pancode gui background restart`,

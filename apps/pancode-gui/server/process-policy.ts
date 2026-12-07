@@ -294,8 +294,10 @@ export function windowsAppCommand(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 	exists: (path: string) => boolean = existsSync,
+	options: { newWindow?: boolean } = {},
 ): { file: string; argv: string[]; cwd?: string } | null {
 	browserCommand(url, platform, env);
+	const newWindowArgs = options.newWindow ? ["--new-window"] : [];
 	if (platform === "win32") {
 		const programFiles = env.ProgramFiles || "C:\\Program Files";
 		const programFilesX86 = env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
@@ -331,6 +333,7 @@ export function windowsAppCommand(
 					return {
 						file,
 						argv: [
+							...newWindowArgs,
 							"--profile-directory=Default",
 							`--app-id=${pwaId}`,
 							`--app-launch-url-for-shortcuts-menu-item=${parsed.href}`,
@@ -338,11 +341,11 @@ export function windowsAppCommand(
 					};
 			}
 		}
-		return fallbackFile ? { file: fallbackFile, argv: [`--app=${parsed.href}`] } : null;
+		return fallbackFile ? { file: fallbackFile, argv: [...newWindowArgs, `--app=${parsed.href}`] } : null;
 	}
 	if (!isWsl(env, platform, exists)) return null;
 	const file = WINDOWS_APP_BROWSERS.find((candidate) => exists(candidate));
-	return file ? { file, argv: [`--app=${url}`], cwd: "/mnt/c/Windows" } : null;
+	return file ? { file, argv: [...newWindowArgs, `--app=${url}`], cwd: "/mnt/c/Windows" } : null;
 }
 
 /** macOS browsers that can show PanCode in a chromeless app window, checked in order. */
@@ -361,6 +364,7 @@ export function macosAppCommand(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 	exists: (path: string) => boolean = existsSync,
+	options: { newWindow?: boolean } = {},
 ): { file: string; argv: string[] } | null {
 	browserCommand(url, platform, env);
 	if (platform !== "darwin") return null;
@@ -370,7 +374,8 @@ export function macosAppCommand(
 		join(home, "Applications", bundle),
 	]);
 	const file = candidates.find((candidate) => exists(candidate));
-	return file ? { file, argv: [`--app=${new URL(url).href}`] } : null;
+	const newWindowArgs = options.newWindow ? ["--new-window"] : [];
+	return file ? { file, argv: [...newWindowArgs, `--app=${new URL(url).href}`] } : null;
 }
 
 /** One way {@link openApp} may open the app; `managed` may decline, and the first other step ends the walk. */
@@ -389,10 +394,13 @@ export function appOpenSteps(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 	exists: (path: string) => boolean = existsSync,
+	options: { newWindow?: boolean } = {},
 ): AppOpenStep[] {
 	const steps: AppOpenStep[] = isWsl(env, platform, exists) ? [{ kind: "managed" }] : [];
 	const app =
-		platform === "darwin" ? macosAppCommand(url, env, platform, exists) : windowsAppCommand(url, env, platform, exists);
+		platform === "darwin"
+			? macosAppCommand(url, env, platform, exists, options)
+			: windowsAppCommand(url, env, platform, exists, options);
 	steps.push(app ? { kind: "app", ...app } : { kind: "tab", command: browserCommand(url, platform, env) });
 	return steps;
 }
@@ -465,11 +473,12 @@ export async function openApp(
 	env: NodeJS.ProcessEnv = process.env,
 	directory = join(resolvePancodeDirs().state, "gui/background"),
 	reuse = false,
+	options: { newWindow?: boolean } = {},
 ): Promise<"focused" | "opened"> {
-	for (const step of appOpenSteps(url, env)) {
+	for (const step of appOpenSteps(url, env, undefined, undefined, options)) {
 		if (step.kind === "managed") {
 			const { openManagedWindowsApp } = await import("./launcher/windows.js");
-			const managed = await openManagedWindowsApp(url, directory, reuse);
+			const managed = await openManagedWindowsApp(url, directory, reuse, undefined, options.newWindow === true);
 			if (managed) return managed;
 			continue;
 		}

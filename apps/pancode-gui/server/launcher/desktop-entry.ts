@@ -87,7 +87,12 @@ export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) 
 					{
 						id: "new-window",
 						name: "New PanCode window",
-						exec: execLine,
+						exec:
+							paths.panterm !== undefined && paths.pantermConfig !== undefined
+								? execLine
+								: paths.background
+									? `${execLine} ${desktopArgument("--new-window")}`
+									: execLine,
 					},
 				];
 	return [
