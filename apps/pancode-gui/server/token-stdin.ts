@@ -12,7 +12,10 @@ const TOKEN_PATTERN = /^[\w-]{32,256}$/;
 export function readStdinToken(input: Readable, limit = 512): Promise<string> {
 	return new Promise((resolve, reject) => {
 		let buffered = "";
+		const timer = setTimeout(() => fail("Timed out waiting for the launch token."), 10_000);
 		const cleanup = () => {
+			clearTimeout(timer);
+			input.pause();
 			input.removeListener("data", onData);
 			input.removeListener("end", onEnd);
 			input.removeListener("error", onError);
@@ -29,6 +32,7 @@ export function readStdinToken(input: Readable, limit = 512): Promise<string> {
 			}
 			const newline = buffered.indexOf("\n");
 			if (newline === -1) return;
+			if (newline !== buffered.length - 1) return fail("Unexpected input after the launch token.");
 			const token = buffered.slice(0, newline).replace(/\r$/u, "");
 			cleanup();
 			if (!TOKEN_PATTERN.test(token)) {

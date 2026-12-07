@@ -36,24 +36,23 @@ export function useTokenRejected() {
 	);
 }
 
-/** The single-use launch ticket inside a pasted link `pancode gui` printed, or null. */
-export function ticketFromLaunchInput(text: string): string | null {
-	const input = text.trim();
-	if (/https?:\/\//i.test(input) && !originFromLaunchInput(input)) return null;
-	return /[#&]ticket=([\w-]{43})(?:$|[&#\s])/.exec(`${input} `)?.[1] ?? null;
-}
-
-/** A pasted local launch link also carries the current port; never attach its ticket to the old origin. */
-export function originFromLaunchInput(text: string): string | null {
+function launchInput(text: string) {
+	const link = text.trim().replace(/^\[pancode:gui\]\s+(?:From another machine:\s+)?/u, "");
+	if (!/^https?:\/\/\S+$/iu.test(link)) return null;
 	try {
-		const url = new URL(text.match(/https?:\/\/[^\s]+/i)?.[0] ?? text.trim());
-		return url.protocol === "http:" &&
-			["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
-			!url.username &&
-			!url.password
-			? url.origin
-			: null;
+		const url = new URL(link);
+		return url.username || url.password ? null : url;
 	} catch {
 		return null;
 	}
+}
+
+/** Read only the fragment of the single URL whose origin the form checks. */
+export function ticketFromLaunchInput(text: string): string | null {
+	return /^#ticket=([\w-]{43})$/u.exec(launchInput(text)?.hash ?? "")?.[1] ?? null;
+}
+
+export function originFromLaunchInput(text: string, page = globalThis.location?.hostname): string | null {
+	const url = launchInput(text);
+	return url?.hostname === page ? (url?.origin ?? null) : null;
 }

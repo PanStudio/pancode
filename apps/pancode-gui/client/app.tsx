@@ -267,10 +267,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 		setHelpFrom(opener());
 		setHelpOpen(true);
 	}, [opener]);
-	const openWindow = useCallback(
-		() => openAppWindow(`${client.prefix}${sessionId ? `/sessions/${sessionId}` : "/"}`),
-		[sessionId, client.prefix],
-	);
+	const openWindow = useCallback(() => openAppWindow(sessionId ? `/sessions/${sessionId}` : "/"), [sessionId]);
 	// Launching the installed app again focuses this window (`launch_handler` in the manifest) and
 	// hands the launch here, so a launch that named a page still arrives at it.
 	useEffect(() => {

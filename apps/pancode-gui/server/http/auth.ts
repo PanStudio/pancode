@@ -3,6 +3,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { machinePrefix } from "../../contracts/pages.js";
 import { routes } from "../../contracts/routes.js";
+import { networkOrigin } from "../options.js";
 import type { ClientRecord, ClientRegistry } from "../services/clients.js";
 import { AppProblem } from "../services/problem.js";
 import { SECURITY_HEADERS } from "./security-headers.js";
@@ -32,19 +33,43 @@ export function requestClient(context: Context): ClientRecord {
 }
 
 /**
+ * The Host values a listener on `listen` answers to besides loopback: that address and this machine's own
+ * name, on the port it bound. The list is exact, so a name an outside resolver points at this machine
+ * (DNS rebinding) is refused like any other. `listen` is an IP literal (`options.ts`).
+ */
+export function networkHosts(listen: string, port: number, name: string): string[] {
+	const hosts = new Set<string>();
+	for (const origin of [networkOrigin(listen, port), `http://${name.toLowerCase()}:${port}`])
+		try {
+			const url = new URL(origin);
+			// A machine name that is not a plain host name would otherwise parse as a credential, a path or a query.
+			if (!url.username && url.pathname === "/" && !url.search && !url.hash) hosts.add(url.host);
+		} catch {
+			// A machine name no URL can carry is one no browser can ask for.
+		}
+	return [...hosts];
+}
+
+/**
  * POST /api/auth/clients, which issues the caller its own credential, admits its caller itself
  * (`routes-auth.ts`): a launcher's proof of the launch token over a challenge from POST
  * /api/auth/challenge (which needs nothing), a launch ticket, or a live credential. Every other API request names its client with that credential, and the
  * event stream, which a browser cannot give a header, with a single-use ticket.
  */
-export function auth(origin: () => string, clients: ClientRegistry): MiddlewareHandler {
+export function auth(
+	origin: () => string,
+	clients: ClientRegistry,
+	/** Hosts a `--listen` listener also answers to (`networkHosts`); none for a loopback-only server. */
+	network: () => readonly string[] = () => [],
+): MiddlewareHandler {
 	return async (context, next) => {
-		const expected = new URL(origin());
 		const host = context.req.header("host") ?? new URL(context.req.url).host;
-		if (host !== expected.host) throw new AppProblem("unauthorized", "Host must match this loopback listener.", 421);
+		if (host !== new URL(origin()).host && !network().includes(host))
+			throw new AppProblem("unauthorized", "Host must be an address this server listens on.", 421);
+		// A page calls only the origin it was loaded from, whichever of this server's addresses that is.
 		const requestOrigin = context.req.header("origin");
-		if (requestOrigin && requestOrigin !== expected.origin)
-			throw new AppProblem("unauthorized", "Origin must match this loopback listener.");
+		if (requestOrigin && requestOrigin !== `http://${host}`)
+			throw new AppProblem("unauthorized", "Origin must match the address the request was sent to.");
 		// One set for API responses, problem responses, the SSE stream and static
 		// assets alike; a second copy anywhere else would only drift from this one.
 		for (const [name, value] of Object.entries(SECURITY_HEADERS)) context.header(name, value);

@@ -53,13 +53,12 @@ const matchers = PAGE_PATHS.map((pattern) => {
  * `/m/<machine>` in front of a page addresses a registered host's own GUI through this app. The id
  * is a fleet host id, so `local` is never one.
  */
-const MACHINE_PREFIX = /^\/m\/((?!local(?:\/|$))[A-Za-z0-9][A-Za-z0-9_-]{0,63})(?=\/|$)/;
-export function machinePrefix(path: string): { id: string; prefix: string; rest: string } | null {
+const MACHINE_PREFIX = /^\/m\/((?!local(?:\/|$))[A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:\/@([a-f0-9]{64}))?(?=\/|$)/;
+export function machinePrefix(path: string) {
 	const match = MACHINE_PREFIX.exec(path);
-	const id = match?.[1];
-	if (id === undefined) return null;
-	const prefix = `/m/${id}`;
-	return { id, prefix, rest: path.slice(prefix.length) || "/" };
+	if (!match?.[1]) return null;
+	const prefix = match[0];
+	return { id: match[1], endpoint: match[2] ?? null, prefix, rest: path.slice(prefix.length) || "/" };
 }
 
 /** Whether a request path is a client page rather than an asset, on this machine or through a host prefix. */

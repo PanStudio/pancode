@@ -97,7 +97,7 @@ function remembered() {
 
 /**
  * One per document, shared by every client in it. A launch ticket goes to POST /api/auth/clients and
- * nowhere else; the credential it buys lives in memory, rotates at half-life and is handed to the next
+ * nowhere else; the credential it buys lives in memory, rotates every few minutes and is handed to the next
  * page only across a reload, so a duplicated tab never inherits it and gets its own client id. The
  * latest credential is also remembered in this browser, so a window reopened while it lives opens its
  * own client with it.
@@ -125,6 +125,7 @@ export function createCredentials(
 				clientId: string;
 				credential: string;
 				expiresAt: number;
+				rotateAt?: number;
 			};
 			const left = value.expiresAt - Date.now();
 			// A document opened from a fresh launch link exchanges that link, so a link that fails says so at once.
@@ -132,7 +133,8 @@ export function createCredentials(
 				held = {
 					clientId: value.clientId,
 					credential: value.credential,
-					rotateAt: now() + Math.min(left - 30_000, left / 2),
+					// The rotation the old page had scheduled, which is minutes away while the credential lives for days.
+					rotateAt: now() + Math.min(left - 30_000, Math.max(0, (value.rotateAt ?? 0) - Date.now())),
 					expiresAt: now() + left,
 				};
 				savedInStorage = read(local, rememberedCredentialKey) !== null;
@@ -150,6 +152,7 @@ export function createCredentials(
 					clientId: held.clientId,
 					credential: held.credential,
 					expiresAt: Date.now() + (held.expiresAt - now()),
+					rotateAt: Date.now() + (held.rotateAt - now()),
 				}),
 			);
 	};
@@ -164,6 +167,8 @@ export function createCredentials(
 		try {
 			return await fetcher(path, {
 				method: "POST",
+				mode: "same-origin",
+				redirect: "error",
 				headers: {
 					...(bearer === null ? {} : { Authorization: `Bearer ${bearer}` }),
 					"Content-Type": "application/json",
@@ -199,7 +204,7 @@ export function createCredentials(
 		schedule();
 		return held;
 	};
-	// Background tabs throttle timers to about a minute, well inside the half-life.
+	// Background tabs throttle timers to about a minute, well inside the credential's life.
 	const schedule = () => {
 		if (timer !== null) clearTimeout(timer);
 		timer = null;

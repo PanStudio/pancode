@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
+import { emptyInput } from "../api/client.js";
 import { Icon } from "../design/icons.js";
 import { TONE_GLYPHS } from "../design/status.js";
 import { useDetailsDismiss } from "../interaction/use-details-dismiss.js";
@@ -9,9 +12,9 @@ import { attachmentStatus, hostChoices, hostDestination, switcherLabel } from ".
 import { useHostAttach } from "./use-host-attach.js";
 
 /**
- * Which machine's app this window shows. The list always comes from the app on this machine, so it
- * is the same whichever host the window is looking at; choosing a host starts its own GUI over SSH
- * when needed and then leaves for it.
+ * Which PanCode this window shows, named by its machine. The list always comes from the PanCode that
+ * serves this browser's address, so it is the same whichever host the window is looking at; choosing
+ * a host starts its own GUI over SSH when needed and then leaves for it.
  */
 export function HostSwitcher({
 	local,
@@ -19,17 +22,26 @@ export function HostSwitcher({
 	remoteHost,
 }: {
 	local: Client;
-	/** The registered host this window shows, or null for this machine. */
+	/** The registered host this window shows, or null for the PanCode serving this address. */
 	current: string | null;
+	/** The machine name the PanCode this window shows reports about itself. */
 	remoteHost: string | undefined;
 }) {
 	// The list costs a registry read on the server, and only the open menu shows it: read it when the menu first
 	// opens, not on every page load.
 	const [wanted, setWanted] = useState(false);
 	const { attachments, error, loading, pending, open } = useHostAttach(local, wanted);
+	// A view of a registered host reports that host's name; the entry's own name is read from the entry.
+	const entry = useQuery({
+		queryKey: ["meta", "entry"],
+		enabled: wanted && current !== null,
+		queryFn: ({ signal }) => local.call(routes.meta, emptyInput, undefined, signal),
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: false,
+	});
 	const ref = useRef<HTMLDetailsElement>(null);
 	useDetailsDismiss(ref);
-	const choices = hostChoices(attachments, current);
+	const choices = hostChoices(attachments, current, current === null ? remoteHost : entry.data?.host);
 	const label = switcherLabel(current, remoteHost);
 	return (
 		<details
@@ -39,7 +51,11 @@ export function HostSwitcher({
 				if (event.currentTarget.open) setWanted(true);
 			}}
 		>
-			<summary className="wb-action" aria-label={`Host: ${label}. Switch host`} title="Switch host">
+			<summary
+				className="wb-action"
+				aria-label={`PanCode on ${label}. Switch host`}
+				title={`PanCode on ${label}. Switch host`}
+			>
 				<Icon name="system" />
 				<span className="wb-machine__label">{label}</span>
 				<Icon name="chevronDown" />
@@ -66,9 +82,8 @@ export function HostSwitcher({
 							disabled={choice.current || pending !== null}
 							title={choice.detail ?? undefined}
 							onClick={() => {
-								if (choice.state === "local" || choice.state === "ready")
-									window.location.assign(hostDestination(choice.state === "local" ? null : choice.id));
-								else open(choice.id);
+								if (choice.state === "local") window.location.assign(hostDestination(null));
+								else if (choice.endpointKey) open(choice.id, choice.endpointKey);
 							}}
 						>
 							<Icon name={choice.current ? "check" : "system"} />
@@ -87,11 +102,11 @@ export function HostSwitcher({
 				{loading ? <p className="wb-note">Reading hosts…</p> : null}
 				{error ? (
 					<p className="wb-note" role="alert">
-						Hosts unavailable.
+						{error.message}
 					</p>
 				) : null}
 				{!loading && !error && attachments.length === 0 ? (
-					<p className="wb-note">No registered hosts yet. Add one under Hosts.</p>
+					<p className="wb-note">No other hosts registered here yet. Add one under Hosts.</p>
 				) : null}
 			</div>
 		</details>

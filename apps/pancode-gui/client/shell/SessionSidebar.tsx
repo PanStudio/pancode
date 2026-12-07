@@ -114,24 +114,26 @@ export function SessionSidebar({
 		meta: { errorSurface: "inline" },
 	});
 	// A reload in this tab states its last result while the idle recheck runs, so it never flashes Connecting or Checking.
-	const [recalled] = useState(() => {
+	// A registry alias can be reassigned. Remote diagnostics come only from the machine now attached.
+	const recalled = useMemo(() => {
+		if (client.machine) return undefined;
 		try {
 			return recalledSystem(sessionStorage.getItem(SYSTEM_STATUS_KEY));
 		} catch {
 			return undefined;
 		}
-	});
+	}, [client.machine]);
 	useEffect(() => {
-		if (!system.data) return;
+		if (client.machine || !system.data) return;
 		try {
 			sessionStorage.setItem(SYSTEM_STATUS_KEY, rememberedSystem(system.data, platform));
 		} catch {
 			// Storage may be full or disabled; the next load checks again.
 		}
-	}, [system.data, platform]);
+	}, [client.machine, system.data, platform]);
 	const status = systemStatus(connection, system.data?.findings ?? recalled?.findings, system.isError, true);
 	// Until the runtime reports its platform, the recalled one stands in, so a reload never reads "System Local" first.
-	const shownPlatform = platform ?? recalled?.platform;
+	const shownPlatform = platform ?? recalled?.platform ?? (client.machine ? "Unknown" : undefined);
 	const platformName = platformLabel(shownPlatform);
 	const checkedAt = system.data?.checkedAt ?? recalled?.checkedAt;
 	const runtimeDetail = systemDetail(shownPlatform, status.detail, checkedAt ? formatTime(checkedAt) : null);
@@ -585,7 +587,7 @@ function TaskItem({
 	);
 }
 
-const SYSTEM_STATUS_KEY = "pancode-system-status";
+const SYSTEM_STATUS_KEY = "pancode-system-status:local";
 // The check answers in tens of milliseconds; the wait only keeps it behind the first page's own reads.
 const SYSTEM_CHECK_DELAY_MS = 1_000;
 

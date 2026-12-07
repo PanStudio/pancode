@@ -207,7 +207,15 @@ export function sessionRoutes(
 	register(app, hub, routes.workspaces, () => workspaces.list());
 	// Both register before routes.workspace: "complete" and "pick" would otherwise match its :id segment.
 	register(app, hub, routes.workspacePathComplete, ({ query }) => workspaces.complete(query.input, query.hidden));
-	register(app, hub, routes.workspacePick, (_input, context) => workspaces.pick(context.req.raw.signal));
+	register(app, hub, routes.workspacePick, (_input, context) =>
+		// A browser on another machine (`--listen`) cannot see a dialog that opens on this machine's screen.
+		context.req.header("host")?.startsWith("127.0.0.1") === false
+			? {
+					status: "unavailable" as const,
+					reason: "A folder dialog would open on the server's screen. Type the path instead.",
+				}
+			: workspaces.pick(context.req.raw.signal),
+	);
 	register(app, hub, routes.workspace, ({ params }) => workspaces.get(params.id));
 	register(app, hub, routes.workspaceFiles, ({ params, query }) => workspaces.completeFile(params.id, query.input));
 	register(app, hub, routes.workspaceFile, ({ params, query }) => workspaces.readFile(params.id, query.path));

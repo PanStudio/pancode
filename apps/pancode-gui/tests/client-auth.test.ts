@@ -15,6 +15,7 @@ import { launcherProof, serverProof } from "../server/launch-proof.js";
 import {
 	ClientRegistry,
 	CREDENTIAL_TTL_MS,
+	LAUNCHER_TTL_MS,
 	PRESENCE_MS,
 	ROTATION_GRACE_MS,
 	TICKET_TTL_MS,
@@ -40,7 +41,9 @@ test("the launch token itself opens nothing; each window gets its own attributed
 	assert.ok(Value.Check(ClientCredential, issued));
 	assert.notEqual(a.clientId, b.clientId);
 	assert.notEqual(a.credential, b.credential);
-	assert.equal(a.expiresIn, CREDENTIAL_TTL_MS / 1000);
+	// The harness opens its windows by launch proof, as a launcher does; a ticket or a credential buys a browser's life.
+	assert.equal(a.expiresIn, LAUNCHER_TTL_MS / 1000);
+	assert.equal(new ClientRegistry().open("Browser window").expiresIn, CREDENTIAL_TTL_MS / 1000);
 	const answered = await a.request("/api/meta");
 	assert.equal(answered.status, 200);
 	assert.equal(answered.headers.get("X-Pancode-Client"), a.clientId);

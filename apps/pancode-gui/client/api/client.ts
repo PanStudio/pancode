@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Problem } from "../../contracts/common.js";
-import { machinePrefix } from "../../contracts/pages.js";
+import type { machinePrefix } from "../../contracts/pages.js";
 import { type Input, type Output, type Route, routes } from "../../contracts/runtime-routes.js";
 import { tokenRejected } from "./auth-state.js";
 import { clock } from "./clock.js";
@@ -18,17 +18,25 @@ export function problemCode(error: unknown): string | undefined {
 	return error instanceof ApiProblem ? error.problem.code : undefined;
 }
 /**
- * `prefix` is `/m/<id>` while this client drives a registered host's own GUI through the app on this
- * machine, which proxies every call there; empty for this machine's own app. `credentials` is the
+ * The document's machine selection pins both API calls and event streams through `/m/<id>`;
+ * this machine's own app needs no prefix or endpoint. `credentials` is the
  * document's one holder, shared with the unprefixed client, because this app issues every credential
  * and ticket the browser holds, whichever server the call reaches.
  */
 export function createClient(
 	launch: LaunchSecret = {},
 	fetcher: typeof fetch = fetch,
-	prefix = "",
+	machine: ReturnType<typeof machinePrefix> = null,
 	credentials: Credentials = createCredentials(launch, fetcher),
 ) {
+	const prefix = machine ? `/m/${machine.id}` : "";
+	const boundQuery = (query = new URLSearchParams()) => {
+		if (machine) {
+			if (!machine.endpoint) throw new Error("Select the remote host again from Hosts.");
+			query.set("pancodeEndpoint", machine.endpoint);
+		}
+		return query;
+	};
 	let epoch: string | undefined;
 	return {
 		/** Whether this document opened with anything that can open a client. */
@@ -36,7 +44,7 @@ export function createClient(
 		prefix,
 		credentials,
 		/** The registered host this client addresses, or null for this machine. */
-		machine: machinePrefix(prefix)?.id ?? null,
+		machine: machine?.id ?? null,
 		currentEpoch: () => epoch ?? null,
 		/** The event stream establishes which server may answer reads in this document (GUI-03). */
 		adoptEpoch(value: string) {
@@ -44,13 +52,14 @@ export function createClient(
 		},
 		/** The event stream's address: a ticket from this app opens it, never a bearer in the URL. */
 		async eventsUrl(after?: string) {
+			const query = boundQuery();
 			let ticket: string;
 			try {
 				ticket = await credentials.ticket();
 			} catch (error) {
 				throw error instanceof CredentialProblem ? new ApiProblem(error.problem) : error;
 			}
-			const query = new URLSearchParams({ ticket });
+			query.set("ticket", ticket);
 			if (after !== undefined) query.set("after", after);
 			return `${prefix}${routes.events.path}?${query}`;
 		},
@@ -75,6 +84,7 @@ export function createClient(
 			for (const [name, value] of Object.entries(input.query as Record<string, unknown>)) {
 				if (value !== undefined) query.set(name, String(value));
 			}
+			boundQuery(query);
 			let response: Response | undefined;
 			// A 401 means the server refused the credential before handling the request, so a retry with a
 			// fresh one cannot run it twice. A second refusal, or the exchange's own, settles it.
@@ -88,6 +98,8 @@ export function createClient(
 				try {
 					response = await fetcher(`${prefix}${path}${query.size ? `?${query}` : ""}`, {
 						method: route.method,
+						mode: "same-origin",
+						redirect: "error",
 						headers: {
 							Authorization: `Bearer ${bearer}`,
 							...(route.method !== "GET" ? { "Content-Type": "application/json", "Idempotency-Key": key ?? idempotency } : {}),

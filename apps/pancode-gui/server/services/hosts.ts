@@ -52,6 +52,17 @@ export class HostsService {
 		return result;
 	}
 
+	async checkOpen(workspaceId: string, id: string, expectedKey: string) {
+		const { path: cwd } = await this.workspaces.get(workspaceId);
+		const endpoints = await this.reads.call("hosts.endpoints", { cwd });
+		const endpoint = endpoints.find((row) => row.id === id);
+		if (!endpoint || fingerprint(endpoint) !== expectedKey)
+			throw new AppProblem(
+				"conflict",
+				"The project's SSH destination disagrees with the displayed registration. Refresh Hosts.",
+			);
+	}
+
 	async mutate(workspaceId: string | null, mutation: HostMutation, key: string) {
 		if (workspaceId === null && mutation.action === "check")
 			throw new AppProblem("validation", "Readiness is checked for one project. Open a workspace to check this host.");
@@ -69,8 +80,8 @@ export class HostsService {
 						: "Updating the user fleet-host registry.",
 				);
 				const result = await this.ops.call("hosts.mutate", { cwd, mutation }, { progress });
-				// A host that left the registry is no longer a place this app may reach.
-				if (mutation.action === "remove") this.attachments?.forget(mutation.id);
+				// Registration can bind an existing id to another endpoint.
+				if (mutation.action !== "check") this.attachments?.forget(result.id);
 				return result;
 			},
 		});

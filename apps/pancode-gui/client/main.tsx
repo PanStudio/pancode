@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// First, so every module below finds `crypto.randomUUID` on a page served over plain HTTP.
+import "./api/random-uuid.js";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import type { RouteObject } from "react-router";
 import { createBrowserRouter, isRouteErrorResponse, RouterProvider, useRouteError } from "react-router";
 import { machinePrefix } from "../contracts/pages.js";
 import { createClient, problemCode } from "./api/client.js";
@@ -20,7 +23,8 @@ import { sessionQuery } from "./api/session-query.js";
 
 // Under /m/<id> every call goes to that host's own GUI through the app on this machine. The switcher
 // and Hosts keep talking to this machine's app, so the window can always come back or move on.
-const prefix = machinePrefix(location.pathname)?.prefix ?? "";
+const machine = machinePrefix(location.pathname);
+const prefix = machine?.prefix ?? "";
 const launch = launchSecret();
 listenForLaunchLink();
 // One client identity per window: both clients below speak for it, and the event stream's ticket
@@ -31,8 +35,8 @@ const credentials = createCredentials(
 	matchMedia("(display-mode: standalone)").matches ? "Installed app window" : "Browser window",
 );
 listenForForget(credentials.revoke);
-const client = createClient(launch, fetch, prefix, credentials);
-const local = prefix ? createClient(launch, fetch, "", credentials) : client;
+const client = createClient(launch, fetch, machine, credentials);
+const local = machine ? createClient(launch, fetch, null, credentials) : client;
 const queries = new QueryClient({
 	// A few seconds of freshness stops two views that mount together from asking for the same thing twice.
 	defaultOptions: { queries: { retry: false, staleTime: 5_000 } },
@@ -94,7 +98,7 @@ function RouteError() {
 		</main>
 	);
 }
-const router = createBrowserRouter([
+const pages: RouteObject[] = [
 	{
 		element: <App client={client} local={local} />,
 		errorElement: <RouteError />,
@@ -327,16 +331,30 @@ const router = createBrowserRouter([
 			},
 		],
 	},
-]);
-// The router matched the URL when it was created and is already loading the route chunk. A deep link to a
-// task also reads its snapshot now, under the decoded id the page's query asks for. A second import site for
-// the route chunk would grow the eager bundle past its budget, so that load is left to the router.
-const opening = router.state.matches.at(-1);
-if (opening?.route.path === "/sessions/:id") void queries.prefetchQuery(sessionQuery(client, opening.params.id ?? ""));
+];
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing application root.");
-createRoot(root).render(
-	<QueryClientProvider client={queries}>
-		<RouterProvider router={router} />
-	</QueryClientProvider>,
-);
+if (machine && !machine.endpoint) {
+	createRoot(root).render(
+		<main className="route-error" role="alert">
+			<h1>Select the remote host again</h1>
+			<p>This link does not identify a selected endpoint. Open the host from the entry machine's Hosts page.</p>
+			<a className="primary" href={`/hosts?host=${encodeURIComponent(machine.id)}`}>
+				Choose host
+			</a>
+		</main>,
+	);
+} else {
+	// The router base carries the selection through links and reloads. A sign-in fragment belongs only to the entry app.
+	const router = createBrowserRouter(pages, { basename: prefix || "/" });
+	// The router matched the URL when it was created and is already loading the route chunk. A deep link to a
+	// task also reads its snapshot now, under the decoded id the page's query asks for. A second import site for
+	// the route chunk would grow the eager bundle past its budget, so that load is left to the router.
+	const opening = router.state.matches.at(-1);
+	if (opening?.route.path === "/sessions/:id") void queries.prefetchQuery(sessionQuery(client, opening.params.id ?? ""));
+	createRoot(root).render(
+		<QueryClientProvider client={queries}>
+			<RouterProvider router={router} />
+		</QueryClientProvider>,
+	);
+}

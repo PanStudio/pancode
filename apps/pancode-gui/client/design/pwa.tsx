@@ -143,24 +143,12 @@ export function AppPreferencesPanel({
 							Install app
 						</button>
 					) : (
-						!pwa.installed && (
+						// A page another machine loads over plain HTTP cannot be installed, so it is not told to try.
+						!pwa.installed &&
+						globalThis.isSecureContext !== false && (
 							<p>Use your browser’s Install app or Add to Home Screen command. Installation options depend on your browser.</p>
 						)
 					)}
-					<p>
-						This browser stays connected on this device. Forgetting it keeps saved sessions in PanCode, removes unsent drafts
-						from this tab, and requires a fresh launch link to reconnect.
-					</p>
-					<button
-						type="button"
-						disabled={forgetting}
-						onClick={() => {
-							setForgetting(true);
-							void forgetBrowser(revoke);
-						}}
-					>
-						{forgetting ? "Signing out…" : "Forget this browser"}
-					</button>
 				</>
 			) : (
 				<div className="app-dialog__launch">
@@ -175,6 +163,20 @@ export function AppPreferencesPanel({
 					) : null}
 				</div>
 			)}
+			<p>
+				This browser stays connected on this device. Forgetting it keeps saved sessions in PanCode, removes unsent drafts
+				from this tab, and requires a fresh launch link to reconnect.
+			</p>
+			<button
+				type="button"
+				disabled={forgetting}
+				onClick={() => {
+					setForgetting(true);
+					void forgetBrowser(revoke);
+				}}
+			>
+				{forgetting ? "Signing out…" : "Forget this browser"}
+			</button>
 			{message && <p role="status">{message}</p>}
 		</div>
 	);

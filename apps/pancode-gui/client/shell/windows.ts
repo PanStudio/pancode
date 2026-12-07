@@ -2,13 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // A second window is something the operator asks for. The launcher only ever focuses the window that
 // is already open, so this is the one place the app opens another.
+import { machinePrefix } from "../../contracts/pages.js";
 
 /**
- * Open a page of this app in its own window. The new window opens its own client with the credential
- * this browser remembers (`credentials.ts`), as a reopened window does.
+ * Open a page of this app in its own window, on the machine this window shows: under /m/<id> the page is
+ * that host's. The new window opens its own client with the credential this browser remembers
+ * (`credentials.ts`), as a reopened window does.
  */
 export function openAppWindow(path: string): void {
-	window.open(path, "_blank", `popup,noopener,width=${window.outerWidth},height=${window.outerHeight}`);
+	const prefix = machinePrefix(window.location.pathname)?.prefix ?? "";
+	window.open(`${prefix}${path}`, "_blank", `popup,noopener,width=${window.outerWidth},height=${window.outerHeight}`);
 }
 
 /** How long a launch waits for this window to become the one the launcher brought forward. */

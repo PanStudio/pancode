@@ -2,10 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import { createAdaptorServer } from "@hono/node-server";
 import type { HostAttachment } from "../../contracts/hosts.js";
 import type { HostAttachmentsApi, HostRoute } from "../http/routes-hosts.js";
-import { type RemoteServerMeta, remoteServerMeta } from "../local-server.js";
+import { attachPipe } from "../launcher/attach-pipe.js";
+import { type LaunchIdentity, type RemoteServerMeta, remoteServerMeta } from "../local-server.js";
 import { startSshCommand, startSshForward, stopPancodeCommand } from "../process-policy.js";
 import {
 	type BuildIdentity,
@@ -18,6 +20,7 @@ import {
 } from "../ssh-model.js";
 import type { HostEndpoint } from "../worker/protocol.js";
 import type { EventHub } from "./event-hub.js";
+import { fingerprint } from "./operations.js";
 import { AppProblem } from "./problem.js";
 
 export interface HostAttachDeps {
@@ -37,7 +40,8 @@ type ChildProcess = ReturnType<typeof startSshCommand>["child"] | ReturnType<typ
 type Owned = { child: ChildProcess; birthToken: string | null };
 type Live = {
 	endpoint: HostEndpoint;
-	token: string;
+	identity: LaunchIdentity;
+	closePipe?: () => void;
 	command: Owned | null;
 	forward: Owned | null;
 	localPort: number | null;
@@ -66,12 +70,19 @@ function freeLoopbackPort(): Promise<number> {
 }
 
 /** The remote port from the command channel's ready line; rejects when ssh ends or stays silent first. */
-function readyPort(child: ChildProcess, timeoutMs: number): Promise<number> {
+class UnsupportedAttach extends Error {}
+type Ready = { port: number; borrowed: boolean };
+function readyPort(child: ChildProcess, timeoutMs: number): Promise<Ready> {
 	return new Promise((resolve, reject) => {
 		let pending = "";
-		let stderr = "";
-		const finish = (result: number | Error) => {
+		let received = 0;
+		let diagnostic = "";
+		const onStderr = (chunk: Buffer) => {
+			diagnostic = (diagnostic + chunk.toString("utf8")).slice(-2048);
+		};
+		const finish = (result: Ready | Error) => {
 			clearTimeout(timer);
+			child.stderr?.off("data", onStderr);
 			child.stdout?.removeListener("data", onData);
 			child.removeListener("exit", onExit);
 			child.removeListener("error", onError);
@@ -84,34 +95,37 @@ function readyPort(child: ChildProcess, timeoutMs: number): Promise<number> {
 		);
 		timer.unref();
 		const onData = (chunk: Buffer) => {
-			pending += chunk.toString("utf8");
-			if (pending.length > READY_OUTPUT_LIMIT) {
+			received += chunk.length;
+			if (received > READY_OUTPUT_LIMIT) {
 				finish(new Error("PanCode on the host printed too much before reporting ready."));
 				return;
 			}
+			pending += chunk.toString("utf8");
 			const lines = pending.split("\n");
 			pending = lines.pop() ?? "";
 			for (const line of lines) {
-				const port = parseReadyLine(line);
-				if (port !== null) {
-					finish(port);
+				if (line === "[pancode:gui] ambiguous") {
+					finish(new Error("Multiple live GUI servers share the remote state root. Stop the extra apps and retry."));
+					return;
+				}
+				const borrowed = /^\[pancode:gui\] borrowed ([1-9]\d{0,4})$/u.exec(line);
+				const port = borrowed ? Number(borrowed[1]) : parseReadyLine(line);
+				if (port !== null && port <= 65535) {
+					finish({ port, borrowed: !!borrowed });
 					return;
 				}
 			}
 		};
 		const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-			const last = stderr.trim().split("\n").at(-1) ?? "";
 			finish(
-				new Error(
-					`ssh ended (${code ?? signal ?? "unknown"}) before PanCode on the host was ready${last ? `: ${last}` : "."}`,
-				),
+				diagnostic.includes("Unknown option '--attach-running'")
+					? new UnsupportedAttach()
+					: new Error(`ssh ended (${code ?? signal ?? "unknown"}) before PanCode on the host was ready.`),
 			);
 		};
 		const onError = (error: Error) => finish(new Error(`ssh could not start: ${error.message}`));
 		child.stdout?.on("data", onData);
-		child.stderr?.on("data", (chunk: Buffer) => {
-			stderr = (stderr + chunk.toString("utf8")).slice(-4096);
-		});
+		child.stderr?.on("data", onStderr).resume();
 		child.once("exit", onExit);
 		child.once("error", onError);
 	});
@@ -172,13 +186,13 @@ async function sleep(ms: number) {
 }
 
 /**
- * One attachment per registered host: this app starts the host's own GUI over SSH on demand, forwards
- * a local port to it and proxies the browser there. The host's GUI stops itself when idle; this app
- * stops every channel when it stops.
+ * One attachment per registered host: borrow its verified GUI or launch a private one on demand.
+ * This app owns the SSH channels, never the borrowed listener.
  */
 export class HostAttachments implements HostAttachmentsApi {
 	private readonly entries = new Map<string, Entry>();
 	private readonly startedAt = new Date().toISOString();
+	private reading: Promise<HostEndpoint[]> | null = null;
 	private stopped = false;
 	constructor(private readonly deps: HostAttachDeps) {}
 
@@ -187,11 +201,15 @@ export class HostAttachments implements HostAttachmentsApi {
 		return endpoints.map((endpoint) => this.entries.get(endpoint.id)?.attachment ?? this.detached(endpoint));
 	}
 
-	async attach(id: string): Promise<HostAttachment> {
+	async attach(id: string, expectedKey?: string): Promise<HostAttachment> {
 		if (this.stopped) throw new AppProblem("unavailable", "PanCode is stopping.");
+		// An Open must not authorize against a registry read already in flight before the click.
+		if (this.reading) await this.reading;
 		const endpoint = (await this.registry()).find((candidate) => candidate.id === id);
 		if (this.stopped) throw new AppProblem("unavailable", "PanCode is stopping.");
 		if (!endpoint) throw new AppProblem("not_found", `No fleet host is registered as ${id}.`);
+		if (expectedKey !== undefined && fingerprint(endpoint) !== expectedKey)
+			throw new AppProblem("conflict", "The registered SSH destination changed. Refresh Hosts before opening it.");
 		const current = this.entries.get(id);
 		if (current && (current.attachment.state === "ready" || current.attachment.state === "connecting"))
 			return current.attachment;
@@ -222,14 +240,24 @@ export class HostAttachments implements HostAttachmentsApi {
 		this.publish(entry);
 	}
 
-	route(id: string): HostRoute | null {
+	/** Inspection alone exposes state, never a forward or its identity. */
+	route(id: string): Pick<HostRoute, "kind"> | null;
+	route(id: string, expected: string | null): HostRoute | null;
+	route(id: string, expected?: string | null): HostRoute | Pick<HostRoute, "kind"> | null {
 		const entry = this.entries.get(id);
-		if (!entry) return null;
+		if (!entry || this.stopped) return null;
+		if (expected !== undefined && entry.attachment.endpointKey !== expected)
+			throw new AppProblem("conflict", "The registered destination changed. Select the host again before continuing.");
 		const state = entry.attachment.state;
 		if (state !== "ready") return { kind: "pending", state };
-		return entry.live?.localPort && entry.live.remotePort
-			? { kind: "ready", port: entry.live.localPort, remotePort: entry.live.remotePort, token: entry.live.token }
-			: { kind: "pending", state: "connecting" };
+		const live = entry.live;
+		if (live?.localPort && live.remotePort && live.forward && live.command) {
+			if (running(live.forward.child) && running(live.command.child)) {
+				if (expected === undefined) return { kind: "ready" };
+				return { kind: "ready", port: live.localPort, remotePort: live.remotePort, token: live.identity };
+			}
+		}
+		return { kind: "pending", state: "connecting" };
 	}
 
 	async stopAll(): Promise<void> {
@@ -244,17 +272,28 @@ export class HostAttachments implements HostAttachmentsApi {
 		for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
 	}
 
-	/** The registry as it stands now; an attachment whose host is no longer in it ends here. */
-	private async registry(): Promise<HostEndpoint[]> {
-		const endpoints = await this.deps.endpoints();
-		const registered = new Set(endpoints.map((endpoint) => endpoint.id));
-		for (const id of [...this.entries.keys()]) if (!registered.has(id)) this.forget(id);
-		return endpoints;
+	/** Overlapping reads share the same inventory lookup, never a previously settled result. */
+	private registry(): Promise<HostEndpoint[]> {
+		this.reading ??= this.deps
+			.endpoints()
+			.then((endpoints) => {
+				const registered = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint]));
+				for (const [id, entry] of this.entries) {
+					if (!isDeepStrictEqual(registered.get(id), entry.live?.endpoint)) this.forget(id);
+				}
+				return endpoints;
+			})
+			.finally(() => {
+				this.reading = null;
+			});
+		return this.reading;
 	}
 
 	private detached(endpoint: HostEndpoint): HostAttachment {
 		return {
 			id: endpoint.id,
+			endpointKey: fingerprint(endpoint),
+			destination: `${endpoint.user ? `${endpoint.user}@` : ""}${endpoint.host}${endpoint.port !== null ? ` · port ${endpoint.port}` : ""}`,
 			host: endpoint.host,
 			state: "detached",
 			since: this.startedAt,
@@ -276,9 +315,9 @@ export class HostAttachments implements HostAttachmentsApi {
 				attempt: failures,
 			},
 			live: {
-				endpoint,
+				endpoint: { ...endpoint },
 				// Fresh per attachment, delivered on stdin and kept only here; it never reaches a log or the browser.
-				token: randomBytes(32).toString("base64url"),
+				identity: randomBytes(32).toString("base64url"),
 				command: null,
 				forward: null,
 				localPort: null,
@@ -290,7 +329,14 @@ export class HostAttachments implements HostAttachmentsApi {
 		this.entries.set(endpoint.id, entry);
 		this.publish(entry);
 		void this.connect(entry).catch((error: unknown) => {
-			if (this.current(entry)) this.fail(entry, error instanceof Error ? error.message : String(error));
+			if (!this.current(entry)) return;
+			if (error instanceof UnsupportedAttach)
+				this.mismatch(
+					entry,
+					`The host does not support GUI attachment. Install this build there with: pancode fleet hosts install ${endpoint.id} --yes`,
+					null,
+				);
+			else this.fail(entry, error instanceof Error ? error.message : String(error));
 		});
 		return entry;
 	}
@@ -301,23 +347,28 @@ export class HostAttachments implements HostAttachmentsApi {
 
 	private async connect(entry: Entry): Promise<void> {
 		const live = entry.live;
-		if (!live) return;
+		if (!live || typeof live.identity !== "string") return;
 		const env = this.deps.env ?? process.env;
 		const command = startSshCommand(
 			live.endpoint,
-			remoteGuiCommand(live.endpoint.pancodeEntry, this.deps.idleMs ?? REMOTE_GUI_IDLE_MS),
+			remoteGuiCommand(live.endpoint.pancodeEntry, this.deps.idleMs ?? REMOTE_GUI_IDLE_MS, true),
 			env,
 		);
 		live.command = command;
 		// A channel that dies before reading its token raises EPIPE here; the exit itself is what gets reported.
 		command.child.stdin?.on("error", () => {});
-		command.child.stdin?.write(`${live.token}\n`);
-		const remotePort = await readyPort(command.child, this.deps.readyTimeoutMs ?? 30_000);
+		command.child.stdin?.write(`${live.identity}\n`);
+		const { port: remotePort, borrowed } = await readyPort(command.child, this.deps.readyTimeoutMs ?? 30_000);
 		if (!this.current(entry)) return;
+		if (borrowed) {
+			if (!command.child.stdin || !command.child.stdout) throw new Error("Missing SSH command pipe.");
+			const pipe = attachPipe(remotePort, command.child.stdout, command.child.stdin);
+			live.identity = pipe.identity;
+			live.closePipe = pipe.close;
+		}
 		live.remotePort = remotePort;
 		// Keep the channel's pipes draining so the remote never blocks on a full pipe.
 		command.child.stdout?.on("data", () => {});
-		command.child.stderr?.on("data", () => {});
 		command.child.once("exit", (code) => this.channelExited(entry, "command", code));
 		const localPort = await freeLoopbackPort();
 		if (!this.current(entry)) return;
@@ -330,25 +381,14 @@ export class HostAttachments implements HostAttachmentsApi {
 		forward.child.once("exit", (code) => this.channelExited(entry, "forward", code));
 		await held;
 		if (!this.current(entry)) return;
-		const remote = await this.waitForMeta(entry, localPort, remotePort, live.token, forward.child);
+		const remote = await this.waitForMeta(entry, localPort, remotePort, live.identity, forward.child);
 		if (!this.current(entry)) return;
 		// A forward gone meanwhile left the port to whoever takes it, so no answer there counts.
+		if (!running(command.child)) throw new Error("The SSH command ended during attachment.");
 		if (!running(forward.child)) throw new Error("The SSH forward ended before PanCode on the host answered through it.");
 		if (!remote) throw new Error("PanCode on the host did not answer through the SSH forward.");
 		const gate = versionGate(entry.attachment.id, this.deps.local(), remote);
-		if (!gate.ok) {
-			this.teardown(entry);
-			entry.attachment = {
-				...entry.attachment,
-				state: "version-mismatch",
-				since: new Date().toISOString(),
-				detail: gate.detail,
-				retryAt: null,
-				remote,
-			};
-			this.publish(entry);
-			return;
-		}
+		if (!gate.ok) return this.mismatch(entry, gate.detail, remote);
 		// A successful open leaves nothing of an earlier failure or idle exit behind.
 		entry.failures = 0;
 		entry.attachment = {
@@ -363,11 +403,24 @@ export class HostAttachments implements HostAttachmentsApi {
 		this.publish(entry);
 	}
 
+	private mismatch(entry: Entry, detail: string, remote: RemoteServerMeta | null) {
+		this.teardown(entry);
+		entry.attachment = {
+			...entry.attachment,
+			state: "version-mismatch",
+			since: new Date().toISOString(),
+			detail,
+			retryAt: null,
+			remote,
+		};
+		this.publish(entry);
+	}
+
 	private async waitForMeta(
 		entry: Entry,
 		port: number,
 		listenerPort: number,
-		token: string,
+		token: LaunchIdentity,
 		forward: ChildProcess,
 	): Promise<RemoteServerMeta | null> {
 		const deadline = performance.now() + (this.deps.metaTimeoutMs ?? 10_000);
@@ -382,7 +435,7 @@ export class HostAttachments implements HostAttachmentsApi {
 	private channelExited(entry: Entry, channel: "command" | "forward", code: number | null) {
 		if (!this.current(entry) || entry.attachment.state !== "ready") return;
 		// The host's GUI stopping itself after idling is the normal end; the next open starts it again.
-		if (channel === "command" && code === 0) {
+		if (channel === "command" && code === 0 && typeof entry.live?.identity === "string") {
 			this.teardown(entry);
 			entry.attachment = {
 				...entry.attachment,
@@ -414,19 +467,27 @@ export class HostAttachments implements HostAttachmentsApi {
 		};
 		this.publish(entry);
 		if (delay === null) return;
-		const endpoint = entry.live?.endpoint;
-		if (!endpoint) return;
 		entry.timer = setTimeout(() => {
 			entry.timer = null;
-			if (this.current(entry)) this.start(endpoint, failures);
+			if (!this.current(entry)) return;
+			void this.registry()
+				.then((endpoints) => {
+					const endpoint = endpoints.find(({ id }) => id === entry.attachment.id);
+					if (endpoint && this.current(entry)) this.start(endpoint, failures);
+				})
+				.catch(() => {
+					if (this.current(entry)) this.forget(entry.attachment.id);
+				});
 		}, delay);
 		entry.timer.unref();
 	}
 
-	/** Stop both channels; stdin's end tells the host's GUI its parent is gone before any signal lands. */
+	/** EOF stops the remote helper or private server. A borrowed listener has no channel to tear down. */
 	private teardown(entry: Entry): ChildProcess[] {
 		const live = entry.live;
 		if (!live) return [];
+		live.closePipe?.();
+		delete live.closePipe;
 		const children: ChildProcess[] = [];
 		for (const owned of [live.command, live.forward]) {
 			if (!owned) continue;

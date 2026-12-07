@@ -6,11 +6,20 @@ import { sha256Hex } from "../launcher/fs-util.js";
 
 /**
  * Credentials live only in this process, so a restart or a stop revokes every one of them. A window
- * rotates its credential at half-life; one that slept past expiry exchanges the launch token again and
- * asks to resume its old id, which it gets back because no live credential holds it.
+ * rotates its credential every few minutes, and the one it replaced stops working a minute later. The
+ * lifetime bounds how long a window may stay silent and still come back signed in: a laptop that slept
+ * overnight or a phone locked over a weekend (#2) cannot rotate, and on another machine a fresh launch
+ * link means a shell on the server. One that slept past it signs in again and asks to resume its old id,
+ * which it gets back because no live credential holds it.
  */
-export const CREDENTIAL_TTL_MS = 15 * 60_000;
-const ROTATE_AFTER_MS = CREDENTIAL_TTL_MS / 2;
+export const CREDENTIAL_TTL_MS = 7 * 24 * 60 * 60_000;
+/**
+ * A launcher proves the launch token again whenever it likes, and every CLI process that asks the app
+ * anything opens a client. With a browser's lifetime those would fill the client bound within days and
+ * push out the browser that is asleep, so they keep the short one.
+ */
+export const LAUNCHER_TTL_MS = 15 * 60_000;
+const ROTATE_AFTER_MS = 7.5 * 60_000;
 /** A request already in flight with the old credential when the window rotated still lands. */
 export const ROTATION_GRACE_MS = 60_000;
 export const TICKET_TTL_MS = 30_000;
@@ -31,6 +40,8 @@ export interface ClientRecord extends ClientIdentity {
 	streams: number;
 	/** Ends each event stream this client holds open, so a revoked credential stops hearing the server at once. */
 	enders: Set<() => void>;
+	/** How long a credential issued to this client lives. */
+	ttl: number;
 	credential: { hash: string; expiresAt: number };
 	previous: { hash: string; expiresAt: number } | null;
 }
@@ -48,8 +59,8 @@ export class ClientRegistry {
 	private readonly spentChallenges = new Map<string, number>();
 	constructor(private readonly now: () => number = Date.now) {}
 
-	/** Issue a credential to a client that presented the launch token. */
-	open(label: string | undefined, resume?: string): ClientCredential {
+	/** Issue a credential to a client that presented a launch ticket, a launch proof or a live credential. */
+	open(label: string | undefined, resume?: string, ttl = CREDENTIAL_TTL_MS): ClientCredential {
 		const now = this.now();
 		const held = resume === undefined ? undefined : this.clients.get(resume);
 		// A live credential still holds the id: a duplicated tab or a second process gets its own.
@@ -60,16 +71,18 @@ export class ClientRegistry {
 			if (held.previous) this.byCredential.delete(held.previous.hash);
 			held.previous = null;
 			held.lastSeen = now;
+			held.ttl = ttl;
 			// The same window, so it keeps the name other windows already know it by.
 			return this.issue(held, now);
 		}
 		this.prune(now);
 		const record: ClientRecord = {
 			clientId: resumable ? resume : randomBytes(9).toString("base64url"),
-			label: this.distinct(label?.trim() || "Client", now),
+			label: this.distinct(label?.trim() || "Client"),
 			lastSeen: now,
 			streams: 0,
 			enders: new Set(),
+			ttl,
 			credential: { hash: "", expiresAt: 0 },
 			previous: null,
 		};
@@ -241,22 +254,21 @@ export class ClientRegistry {
 	private issue(record: ClientRecord, now: number): ClientCredential {
 		const credential = secret();
 		const hash = sha256Hex(credential);
-		record.credential = { hash, expiresAt: now + CREDENTIAL_TTL_MS };
+		record.credential = { hash, expiresAt: now + record.ttl };
 		this.byCredential.set(hash, record.clientId);
 		return {
 			clientId: record.clientId,
 			label: record.label,
 			credential,
 			expiresAt: new Date(record.credential.expiresAt).toISOString(),
-			expiresIn: CREDENTIAL_TTL_MS / 1000,
-			rotateIn: ROTATE_AFTER_MS / 1000,
+			expiresIn: record.ttl / 1000,
+			rotateIn: Math.min(ROTATE_AFTER_MS, record.ttl / 2) / 1000,
 		};
 	}
 
-	/** Two windows of one browser both call themselves "Browser window"; a take-over must say which. */
-	private distinct(label: string, now: number) {
-		const taken = new Set<string>();
-		for (const record of this.clients.values()) if (!this.expired(record, now)) taken.add(record.label);
+	/** A sleeping window can return under its old credential and must still have its own name. */
+	private distinct(label: string) {
+		const taken = new Set(Array.from(this.clients.values(), (record) => record.label));
 		if (!taken.has(label)) return label;
 		const base = label.slice(0, 74);
 		for (let n = 2; ; n += 1) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;

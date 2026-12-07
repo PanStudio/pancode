@@ -112,41 +112,83 @@ export function hostDraft(draft: HostDraft): { machine: HostAdd; error?: never }
 	};
 }
 
-export function hostAge(machine: Host, now: number): string {
+/** What the Hosts page reads one answer against: how long it has been held, and the project it is for. */
+export type HostView = {
+	/**
+	 * Milliseconds since this browser received the inventory, measured on the browser's own clock at both
+	 * ends. The server-offset clock is never mixed in, so skew between the two clocks cannot enter an age.
+	 */
+	readonly heldMs: number;
+	/** The project readiness is for; null when no workspace is open. */
+	readonly projectRoot: string | null;
+};
+
+/** A recorded check older than this no longer counts as readiness. */
+const CHECK_LIFETIME_MS = 86_400_000;
+
+/** The server's `ageMs` at answer time plus the time held since; null when the service could not date the check. */
+function hostCheckAge(machine: Host, view: HostView): number | null {
+	if (!machine.checkedAt || machine.ageMs === null) return null;
+	return machine.ageMs + (Number.isFinite(view.heldMs) ? Math.max(0, view.heldMs) : 0);
+}
+
+export function hostAge(machine: Host, view: HostView): string {
+	if (view.projectRoot === null) return "No project open";
 	if (!machine.checkedAt) return "Never checked";
-	const checked = Date.parse(machine.checkedAt);
-	if (!Number.isFinite(checked) || checked > now) return "Check time unavailable";
-	const minutes = Math.floor((now - checked) / 60_000);
+	const age = hostCheckAge(machine, view);
+	if (age === null) return "Check time unavailable";
+	const minutes = Math.floor(age / 60_000);
 	if (minutes < 1) return "Less than a minute ago";
 	if (minutes < 60) return `${minutes} min ago`;
 	if (minutes < 1440) return `${Math.floor(minutes / 60)} hr ago`;
 	return `${Math.floor(minutes / 1440)} days ago`;
 }
 
-export function hostStatus(machine: Host, now: number) {
-	if (
-		machine.readiness === "ready for this project" &&
-		(!machine.checkedAt ||
-			!Number.isFinite(Date.parse(machine.checkedAt)) ||
-			now - Date.parse(machine.checkedAt) > 86_400_000 ||
-			Date.parse(machine.checkedAt) > now)
-	)
-		return { label: "Check expired", tone: "warn" as const, group: "attention" as const };
-	if (machine.readiness === "ready for this project")
-		return { label: "Ready for this project", tone: "success" as const, group: "ready" as const };
+type HostStatus = {
+	readonly label: string;
+	readonly tone: "success" | "warn" | "unverified";
+	readonly group: "ready" | "attention" | "unchecked";
+	/** What to do next for this project; null when nothing is needed. */
+	readonly next: string | null;
+};
+
+/** Whether this host can run workers for the open project, by the saved evidence alone. */
+export function hostStatus(machine: Host, view: HostView): HostStatus {
+	if (view.projectRoot === null)
+		return {
+			label: "No project open",
+			tone: "unverified",
+			group: "unchecked",
+			next: "Open a workspace to see whether this host can run its workers.",
+		};
+	if (machine.readiness === "ready for this project") {
+		const age = hostCheckAge(machine, view);
+		if (age !== null && age <= CHECK_LIFETIME_MS)
+			return { label: "Ready for this project", tone: "success", group: "ready", next: null };
+		const label = age === null ? "Check age unknown" : "Check expired";
+		return { label, tone: "warn", group: "attention", next: "Test readiness again for this project." };
+	}
 	if (machine.readiness === "not checked")
-		return { label: "Not checked", tone: "unverified" as const, group: "unchecked" as const };
+		return {
+			label: "Never checked for this project",
+			tone: "unverified",
+			group: "unchecked",
+			next: "Test readiness to find out whether it can run this project's workers.",
+		};
+	// The service's own reason, then its setup preview, which lists what it would change without changing it.
+	const preview = `Run pancode fleet hosts setup ${machine.id} to preview the fix, then test readiness again.`;
 	return {
-		label: machine.readiness === "offline" ? "Last check: offline" : "Needs attention",
-		tone: "warn" as const,
-		group: "attention" as const,
+		label: machine.readiness === "offline" ? "Offline at last check" : "Not ready for this project",
+		tone: "warn",
+		group: "attention",
+		next: machine.reason ? `${machine.reason} ${preview}` : preview,
 	};
 }
 
-export function hostSummary(machines: readonly Host[], now: number) {
+export function hostSummary(machines: readonly Host[], view: HostView) {
 	return machines.reduce(
 		(counts, machine) => {
-			counts[hostStatus(machine, now).group]++;
+			counts[hostStatus(machine, view).group]++;
 			return counts;
 		},
 		{ ready: 0, attention: 0, unchecked: 0 },
@@ -158,11 +200,11 @@ export function filterHosts(
 	machines: readonly Host[],
 	query: string,
 	filter: (typeof HOST_FILTERS)[number],
-	now: number,
+	view: HostView,
 ) {
 	return machines
 		.filter((machine) => {
-			if (filter !== "all" && hostStatus(machine, now).group !== filter) return false;
+			if (filter !== "all" && hostStatus(machine, view).group !== filter) return false;
 			return matchesText(query, [machine.id, machine.host, machine.user, ...machine.labels]);
 		})
 		.sort((a, b) => a.id.localeCompare(b.id));

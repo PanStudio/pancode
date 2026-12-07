@@ -165,7 +165,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	[
 		"gui background install",
 		"",
-		"gui background install [--handover] [--open] [--port <1-65535>] [--directory <dir>] [--prefix <dir>] [--json]",
+		"gui background install [--handover] [--open] [--port <1-65535>] [--listen <ip>] [--directory <dir>] [--prefix <dir>] [--json]",
 	],
 	[
 		"gui background status",
@@ -404,7 +404,7 @@ export const TOP_LEVEL_USAGE: Readonly<Record<string, string>> = {
 	configure: "configure",
 	connections: "connections [--json] [--probe [--reasoning] [--tools [--tools-timeout <duration>]]] [--connection <id>]",
 	doctor: "doctor [--fix [--yes]] [--json] [--verbose] [--deep [--tools-timeout <duration>]]",
-	gui: "gui [--path </app/path>] [--open | --no-open] [--foreground | --reuse-background] [--port <0-65535>] [--idle-exit <duration>] [--log-file <file>] [--token-stdin]",
+	gui: "gui [--path </app/path>] [--open | --no-open] [--foreground | --reuse-background] [--port <0-65535>] [--listen <ip>] [--idle-exit <duration>] [--log-file <file>] [--token-stdin]",
 	models: "models [<search>] [--connection <id>] [--json] [--offline]",
 	paths: "paths [--json]",
 	help: "help [<command> [<subcommand>...]] [--all] [--json] [--topics]",

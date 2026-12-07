@@ -72,6 +72,13 @@ export function subscribe(
 	let disposed = false;
 	let epoch: string | undefined;
 	let disconnected = false;
+	// A proxy stream can reconnect to a different runtime under the same alias. Invalidation alone
+	// would keep its predecessor's successful data visible while the replacement is still unknown.
+	const resetRemoteIdentity = () => {
+		if (!client.machine) return;
+		void queries.resetQueries({ queryKey: ["meta"], exact: true });
+		void queries.resetQueries({ queryKey: ["system", client.machine], exact: true });
+	};
 	const contextSnapshots = new WeakMap<ReturnType<typeof sessionBuffer>, { context: unknown }>();
 	const projectContext = (snapshot: SessionSnapshot) => {
 		const held = sessionBuffer(snapshot.id);
@@ -289,6 +296,7 @@ export function subscribe(
 			}
 			if (event.type === "hello") {
 				if (disconnected) {
+					resetRemoteIdentity();
 					if (!resynced) {
 						// A failed REST refresh can leave a conversation showing an error even
 						// after the event stream catches up. Heal the visible read on reconnect.
@@ -361,6 +369,7 @@ export function subscribe(
 		if (resynced) {
 			stopTelemetry();
 			void queries.cancelQueries();
+			resetRemoteIdentity();
 			queries.removeQueries({ queryKey: ["session-autonomy"] });
 			queries.removeQueries({ queryKey: ["operation"] });
 			resetSessionBuffers();
@@ -507,6 +516,7 @@ export function subscribe(
 			disconnected = true;
 			// Paint every received event before reporting a connection loss.
 			buffer.flush();
+			resetRemoteIdentity();
 			// The browser's own retry would present the same ticket, which the server has already
 			// spent, so every loss reconnects here with a fresh one. Minting it is an ordinary request,
 			// whose 401 handling also learns of a refused launch link.

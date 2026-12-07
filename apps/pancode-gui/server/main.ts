@@ -4,19 +4,21 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createAdaptorServer } from "@hono/node-server";
 import { backgroundCapability } from "../contracts/launch-capability.js";
 import { Supervisor } from "./acp/supervisor.js";
 import { createApp } from "./app.js";
+import { networkHosts } from "./http/auth.js";
 import { backgroundEnvironment } from "./launcher/background-config.js";
 import { listenPorts } from "./launcher/ports.js";
 import { restrictNetwork } from "./network-policy.js";
-import { serverOptions } from "./options.js";
+import { listenAddress, serverOptions } from "./options.js";
 import {
 	getVersionInfo,
+	ownerState,
 	registerRunningBuild,
 	resolvePackageRoot,
 	resolvePancodeDirs,
@@ -24,7 +26,7 @@ import {
 	startDailyUpdates,
 } from "./pancode/http-shims.js";
 import { autoOpenBrowser, focusAppWindow, isSshSession, openApp } from "./process-policy.js";
-import { relaunchWindow } from "./relaunch-model.js";
+import { type RelaunchSteps, relaunchWindow } from "./relaunch-model.js";
 import { ArenaService } from "./services/arena.js";
 import { CliRunner } from "./services/cli-runner.js";
 import { ClientRegistry } from "./services/clients.js";
@@ -123,7 +125,36 @@ export async function main(args = process.argv.slice(2)) {
 	const hint = (line: string) => {
 		if (process.stderr.isTTY) console.error(`[pancode:gui] ${line}`);
 	};
+	const reopen = async (
+		local: () => Promise<string>,
+		network: () => Promise<string | null>,
+		ask: RelaunchSteps["ask"],
+	) => {
+		console.log(`[pancode:gui] ${await local()}`);
+		const away = await network();
+		if (away) console.log(`[pancode:gui] From another machine: ${away}`);
+		if (!open) return;
+		const outcome = await relaunchWindow(values.path, {
+			ask,
+			focus: () => focusAppWindow(),
+			open: async (reuse) => openLink(await local(), reuse),
+		});
+		if (outcome !== "opened") hint("Brought the open PanCode window forward.");
+		if (outcome === "page-not-shown")
+			console.error(
+				"[pancode:gui] The open window was brought forward but could not be shown that page. Open the printed URL in it.",
+			);
+	};
 	let backgroundAbsent = false;
+	if (values.reuse === "preferred") {
+		const { discoverApp, appLinks } = await import("./launcher/foreground.js");
+		const running = await discoverApp("network-link");
+		if (running) {
+			const { local, network } = appLinks(running, values.path);
+			const { showPage } = await import("./local-server.js");
+			return reopen(local, network, (path) => showPage(running.port, running.token, path));
+		}
+	}
 	if (values.reuse !== "never") {
 		const background = await import("./launcher/background.js");
 		const directory = await background.defaultBackgroundDir();
@@ -143,10 +174,7 @@ export async function main(args = process.argv.slice(2)) {
 						launch(),
 					);
 		if (reused.kind === "open") {
-			// A fresh single-use ticket rather than the launch token, so neither the opener's argv nor the page keeps it.
-			const url = new URL(await background.ticketUrl(directory, reused.url));
-			url.pathname = values.path;
-			console.log(`[pancode:gui] ${url.href}`);
+			const url = new URL(values.path, reused.url);
 			if ("restartedFrom" in reused)
 				console.error(
 					`[pancode:gui] Restarted the idle background app from PanCode ${reused.restartedFrom} to ${reused.running ?? version}.`,
@@ -155,21 +183,11 @@ export async function main(args = process.argv.slice(2)) {
 				console.error(
 					`[pancode:gui] The background app is still running PanCode ${reused.running}; this installation is ${version}. Restart it to use this version: pancode gui background restart`,
 				);
-			// A window the app says is live is brought forward, still on its own page; a launch that named a
-			// page asks the app to show it there. A window left by a restarted server is dead, so the fresh link
-			// opens, as it does without a window a tool can raise.
-			if (!open) return;
-			const outcome = await relaunchWindow(values.path, {
-				ask: (path) => background.showBackgroundPage(directory, Number(url.port), path),
-				focus: () => focusAppWindow(),
-				open: (reuse) => openLink(url.href, reuse),
-			});
-			if (outcome !== "opened") hint("Brought the open PanCode window forward.");
-			if (outcome === "page-not-shown")
-				console.error(
-					"[pancode:gui] The open window was brought forward but could not be shown that page. Open the printed URL in it.",
-				);
-			return;
+			return reopen(
+				() => background.ticketUrl(directory, url.href),
+				() => background.networkTicketUrl(directory, url.href),
+				(path) => background.showBackgroundPage(directory, Number(url.port || 80), path),
+			);
 		}
 		// The flag's promise is that no second server starts. With no background app there is nothing to reuse.
 		if (values.reuse === "required")
@@ -187,8 +205,22 @@ export async function main(args = process.argv.slice(2)) {
 		: undefined;
 	if (persistent) Object.assign(process.env, backgroundEnvironment(persistent));
 	const port = persistent?.port ?? values.port;
+	const address = persistent?.listen === undefined ? values.listen : listenAddress(persistent.listen);
 	// Read before anything starts, so a parent that sends nothing costs no workers or children.
 	const stdinToken = values.tokenStdin ? await readStdinToken(process.stdin) : undefined;
+	if (values.attachRunning) {
+		if (process.stdin.isTTY || process.stdout.isTTY) throw new Error("An attachment requires private pipes.");
+		const { discoverApp, AmbiguousGuiError } = await import("./launcher/foreground.js");
+		const running = await discoverApp("ssh").catch((error: unknown) => {
+			if (error instanceof AmbiguousGuiError) console.log("[pancode:gui] ambiguous");
+			throw error;
+		});
+		if (running) {
+			const { serveAttachProofs } = await import("./launcher/attach-pipe.js");
+			await serveAttachProofs(running.port, running.token, () => ownerState(running) === "alive");
+			return;
+		}
+	}
 	const releaseFetch = restrictNetwork();
 	if (!existsSync(join(clientDir, "index.html")))
 		throw new Error("Client build is missing. Run pnpm --filter pancode-gui build before starting.");
@@ -254,9 +286,11 @@ export async function main(args = process.argv.slice(2)) {
 		throw error;
 	}
 	let origin = `http://127.0.0.1:${port}`;
+	/** What the `--listen` listener answers to once it is bound; a loopback-only server keeps none. */
+	let network: string[] = [];
 	const attachments = new HostAttachments({
-		// The registry is user-level; the state directory is a canonical cwd the CLI runner accepts.
-		endpoints: async () => reads.call("hosts.endpoints", { cwd: await realpath(stateRoot) }, { deadlineMs: 65_000 }),
+		// Open uses only the installation's registered endpoints, never a project override.
+		endpoints: () => reads.call("hosts.endpoints", {}),
 		local: () => ({ pancode: getVersionInfo().pancode, build: runningBuildId }),
 		hub,
 		env,
@@ -268,6 +302,7 @@ export async function main(args = process.argv.slice(2)) {
 		token,
 		clients,
 		origin: () => origin,
+		network: () => network,
 		hub,
 		operations,
 		toolchain: new ProgramsService(reads, ops, operations, hub),
@@ -306,11 +341,46 @@ export async function main(args = process.argv.slice(2)) {
 	// program owns it; launchers probe the same ports in the same order. A private server never falls back,
 	// because its caller named the port or asked for any free one.
 	const candidates = persistent ? listenPorts(port) : [port];
-	const server = createAdaptorServer({ fetch: app.fetch, hostname: "127.0.0.1" });
+	// Service managers probe HTTP readiness, not stdout. Neither surface reports ready before publication.
+	let accepting = false;
+	const fetch = (...args: Parameters<typeof app.fetch>) =>
+		accepting ? app.fetch(...args) : new Response(null, { status: 503 });
+	const server = createAdaptorServer({ fetch, hostname: "127.0.0.1" });
+	// Loopback stays the address launchers, the background app's own tools and fleet attach dial; the address
+	// `--listen` names is a second listener on the same port for browsers on other machines.
+	const remote = address ? createAdaptorServer({ fetch, hostname: address }) : undefined;
+	const listeners = remote ? [server, remote] : [server];
+	let retrying = false;
 	// One listener for the whole sequence: a failed attempt leaves its own callback registered.
-	server.once("listening", () => {
-		const info = server.address() as AddressInfo;
-		origin = `http://127.0.0.1:${info.port}`;
+	server.once("listening", () => void announce().catch(() => fail("could not publish GUI listener")));
+	const publishListener = async (port: number, listen: string | null) => {
+		if (values.tokenStdin || scratch || closing) return;
+		const { recordForeground, forgetForeground } = await import("./launcher/foreground.js");
+		if (closing) return;
+		await recordForeground(port, listen, token);
+		if (closing) await forgetForeground(token);
+		else recorded = true;
+	};
+	const announce = async () => {
+		const { port } = server.address() as AddressInfo;
+		origin = `http://127.0.0.1:${port}`;
+		// Do not advertise a network address before the second listener holds it.
+		let reached: string | null = null;
+		if (remote && address) {
+			const bound = new Promise<boolean>((resolve) => {
+				remote.once("listening", () => resolve(true));
+				remote.once("error", () => resolve(false));
+			});
+			remote.listen(port, address);
+			if (await bound) {
+				network = networkHosts(address, port, hostname());
+				reached = `http://${network[0]}`;
+			}
+		}
+		// A plain launch uses the service manager for managed apps, even when they listen on the network.
+		await publishListener(port, reached && !persistent ? (address ?? null) : null);
+		if (closing) return;
+		accepting = true;
 		// A single-use ticket, never the launch token: the printed link and the opener's argv each spend their own.
 		const launchUrl = () => `${origin}${values.path}#ticket=${clients.launchTicket().ticket}`;
 		if (scratch) console.log(`[pancode:gui] Fabricated tool fixture; isolated state: ${scratch}`);
@@ -334,12 +404,51 @@ export async function main(args = process.argv.slice(2)) {
 					"For a stable address that survives this terminal and installs as an app: pancode gui background install --open",
 				);
 		}
+		if (reached) {
+			console.log(
+				persistent
+					? `[pancode:gui] Also listening at ${reached}.`
+					: `[pancode:gui] From another machine: ${reached}${values.path}${values.tokenStdin ? "" : `#ticket=${clients.launchTicket().ticket}`}`,
+			);
+			void log.write(`Listening at ${reached}.`).catch(failLog);
+		}
 		if (open)
 			void openApp(launchUrl()).catch(() => {
 				console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
 				void log.write("Could not open PanCode; server remains available.").catch(failLog);
 			});
-	});
+	};
+	if (remote && address) {
+		remote.on("close", () => {
+			network = [];
+		});
+		remote.on("error", (error: NodeJS.ErrnoException) => {
+			if (closing) return;
+			if (persistent && !remote.listening) {
+				if (!retrying) {
+					console.error(`[pancode:gui] Cannot listen on ${address} (${error.message}); retrying every 5 seconds.`);
+					retrying = true;
+					remote.once("listening", () => {
+						const { port } = remote.address() as AddressInfo;
+						network = networkHosts(address, port, hostname());
+						if (!closing) console.log(`[pancode:gui] Also listening at http://${network[0]}.`);
+					});
+				}
+				setTimeout(() => {
+					if (!closing) remote.listen((server.address() as AddressInfo).port, address);
+				}, 5_000).unref();
+				return;
+			}
+			const own = Object.values(networkInterfaces())
+				.flat()
+				.filter((entry) => entry && !entry.internal && !entry.address.startsWith("fe80:"))
+				.map((entry) => entry?.address);
+			console.error(
+				`[pancode:gui] Cannot listen on ${address}: ${error.message}. This machine's addresses: ${own.join(", ") || "none"}.`,
+			);
+			fail(`listen error: ${errorMessage(error)}`);
+		});
+	}
 	const listen = () => {
 		server.listen(candidates[0], "127.0.0.1");
 	};
@@ -363,15 +472,19 @@ export async function main(args = process.argv.slice(2)) {
 						void close(`idle exit after ${values.idleLabel}`).catch(failClose);
 					},
 				);
-	server.prependListener("request", (_request, response) => {
-		const release = idle?.hold();
-		if (release) response.once("close", release);
-	});
+	for (const listener of listeners)
+		listener.prependListener("request", (_request, response) => {
+			const release = idle?.hold();
+			if (release) response.once("close", release);
+		});
 	let closing = false;
+	/** Whether this process published the home's foreground app record, which it withdraws on close. */
+	let recorded = false;
 	let stopUpgradeWatch: (() => void) | undefined;
 	const close = async (reason: string) => {
 		if (closing) return;
 		closing = true;
+		accepting = false;
 		idle?.stop();
 		stopUpgradeWatch?.();
 		process.removeListener("SIGINT", onSignal);
@@ -387,8 +500,10 @@ export async function main(args = process.argv.slice(2)) {
 		await log.write(`Stopping (${reason}).`).catch(() => {
 			// A broken log must not block server, worker or child shutdown; the final log write still reports it.
 		});
-		server.close();
-		if ("closeAllConnections" in server) server.closeAllConnections();
+		for (const listener of listeners) {
+			listener.close();
+			if ("closeAllConnections" in listener) listener.closeAllConnections();
+		}
 		sessions.board.close();
 		await Promise.all([
 			supervisor.shutdown(),
@@ -400,6 +515,7 @@ export async function main(args = process.argv.slice(2)) {
 		]);
 		await Promise.all([reads.close(), ops.close()]);
 		if (scratch) await rm(scratch, { recursive: true, force: true });
+		if (recorded) await (await import("./launcher/foreground.js")).forgetForeground(token).catch(() => undefined);
 		try {
 			await log.write(`Stopped (${reason}); owned work and children settled.`);
 		} finally {
@@ -461,7 +577,8 @@ export async function main(args = process.argv.slice(2)) {
 		// The parent holds stdin open for the server's lifetime; its end means the parent is gone.
 		process.stdin.once("end", onStdinEnd);
 		process.stdin.once("error", onStdinError);
-		process.stdin.resume();
+		if (process.stdin.readableEnded || process.stdin.destroyed) onStdinEnd();
+		else process.stdin.resume();
 	}
 }
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

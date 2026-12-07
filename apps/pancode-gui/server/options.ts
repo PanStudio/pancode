@@ -6,16 +6,44 @@ import { MAX_TIMER_DELAY_MS, parseDuration } from "./pancode/http-shims.js";
 export type OpenMode = "always" | "never" | "auto";
 export type ReuseMode = "required" | "preferred" | "never";
 
+/**
+ * The one address besides loopback a server listens on, so a browser on another machine of a tailnet, a LAN or
+ * a cluster reaches it. An IP literal of this machine and never a name: a server's own name commonly resolves
+ * to loopback on the server itself (`127.0.1.1` on Debian), and a guessed interface is exposure nobody chose.
+ */
+export function listenAddress(value: string): string {
+	// Read as a URL host, so every way to write the wildcard, loopback or an IPv4-mapped address is one string,
+	// and without `node:net`, which only the listener itself may import.
+	let address = "";
+	try {
+		const host = new URL(`http://${value.includes(":") ? `[${value}]` : value}`).hostname;
+		if (host.startsWith("[")) address = host.slice(1, -1);
+		else if (host === value && /^\d+(\.\d+){3}$/.test(value)) address = host;
+	} catch {
+		// Not an address; refused below with the rest.
+	}
+	if (address === "" || /^(127\.|0\.0\.0\.0$|::1?$|::ffff:)/.test(address))
+		throw new Error(
+			"--listen takes one IP address of this machine other than loopback, such as its tailnet address (tailscale ip -4).",
+		);
+	return address;
+}
+/** The origin a browser on another machine uses for a server that listens on `listen`. */
+export const networkOrigin = (listen: string, port: number | string) =>
+	`http://${listen.includes(":") ? `[${listen}]` : listen}:${port}`;
+
 export function serverOptions(args: string[]) {
 	const { values } = parseArgs({
 		args,
 		options: {
 			port: { type: "string" },
+			listen: { type: "string" },
 			fixture: { type: "boolean", default: false },
 			open: { type: "boolean", default: false },
 			"no-open": { type: "boolean", default: false },
 			"idle-exit": { type: "string" },
 			"token-stdin": { type: "boolean", default: false },
+			"attach-running": { type: "boolean", default: false },
 			"log-file": { type: "string" },
 			persistent: { type: "string" },
 			path: { type: "string" },
@@ -29,6 +57,22 @@ export function serverOptions(args: string[]) {
 			throw new Error(`--${name} must be an integer from ${min} to ${max}.`);
 		return number;
 	};
+	// Private SSH command mode: borrowing may replace only the usual scoped private launch.
+	if (
+		values["attach-running"] &&
+		(!values["token-stdin"] ||
+			!values.foreground ||
+			!values["no-open"] ||
+			values.port !== "0" ||
+			values.listen !== undefined ||
+			values.persistent !== undefined ||
+			values.fixture ||
+			values["idle-exit"] === undefined ||
+			values.open ||
+			values["log-file"] !== undefined ||
+			values.path !== undefined)
+	)
+		throw new Error("An attachment requires a private token-stdin command channel.");
 	if (values["log-file"] === "") throw new Error("--log-file must name a file.");
 	const path = values.path ?? "/";
 	let decoded: string;
@@ -51,32 +95,26 @@ export function serverOptions(args: string[]) {
 	// Any flag that configures this process's own listener asks for a private foreground server.
 	const configuresForeground =
 		values.port !== undefined ||
+		values.listen !== undefined ||
 		values["token-stdin"] ||
 		values.fixture ||
 		values.persistent !== undefined ||
 		values["idle-exit"] !== undefined ||
 		values["log-file"] !== undefined;
-	if (
-		values["reuse-background"] &&
-		(values.port !== undefined ||
-			values["token-stdin"] ||
-			values.fixture ||
-			values.persistent !== undefined ||
-			values["idle-exit"] !== undefined ||
-			values["log-file"] !== undefined)
-	)
+	if (values["reuse-background"] && configuresForeground)
 		throw new Error("--reuse-background cannot be combined with foreground server configuration flags.");
 	if (
 		values.persistent !== undefined &&
 		(!values.persistent ||
 			values.port !== undefined ||
+			values.listen !== undefined ||
 			values["token-stdin"] ||
 			values["idle-exit"] !== undefined ||
 			values.fixture ||
 			values.open)
 	)
 		throw new Error(
-			"--persistent requires a configuration file and cannot be combined with --port, --token-stdin, --idle-exit, --fixture or --open.",
+			"--persistent requires a configuration file and cannot be combined with --port, --listen, --token-stdin, --idle-exit, --fixture or --open.",
 		);
 	let idleMs: number | undefined;
 	let idleLabel: string | undefined;
@@ -91,6 +129,8 @@ export function serverOptions(args: string[]) {
 	}
 	return {
 		port: integer("port", values.port ?? "0", 0, 65535),
+		/** Undefined for the loopback-only server every launch without `--listen` is. */
+		listen: values.listen === undefined ? undefined : listenAddress(values.listen),
 		idleMs,
 		idleLabel,
 		fixture: values.fixture,
@@ -98,6 +138,7 @@ export function serverOptions(args: string[]) {
 		open: values["no-open"] || values.persistent !== undefined ? "never" : values.open ? "always" : ("auto" as OpenMode),
 		/** The token arrives as the first line of stdin, and stdin's end tells the server its parent is gone. */
 		tokenStdin: values["token-stdin"],
+		attachRunning: values["attach-running"],
 		logFile: values["log-file"],
 		persistent: values.persistent,
 		path,

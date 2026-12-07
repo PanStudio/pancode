@@ -106,12 +106,9 @@ export function dropStoredToken(reason: RefusalReason = "credential") {
  * Adopt a ticket the operator pasted. It goes through the same launch path as a link, so it is
  * validated once.
  */
-export function adoptLaunchSecret(secret: { ticket: string }, origin = location.origin) {
+export function adoptLaunchSecret(secret: { ticket: string }, origin: string) {
+	if (origin !== location.origin) return;
 	const hash = `ticket=${encodeURIComponent(secret.ticket)}`;
-	if (origin !== location.origin) {
-		location.assign(`${origin}/#${hash}`);
-		return;
-	}
 	adopting = true;
 	location.hash = hash;
 	location.reload();
