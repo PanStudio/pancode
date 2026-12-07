@@ -1,4 +1,4 @@
-From de594a40b31ecffa57f8e2e429b1f1f1574fe416 Mon Sep 17 00:00:00 2001
+From cac456a9fb7d24ebe4a88de24859f0e6d9277aa5 Mon Sep 17 00:00:00 2001
 From: PanTerm Builder <panterm@pancode.dev>
 Date: Sun, 6 Dec 2026 17:57:22 -0600
 Subject: [PATCH] panterm: rebrand identity, version source, and cross-host
@@ -6,12 +6,13 @@ Subject: [PATCH] panterm: rebrand identity, version source, and cross-host
 
 What PanCode gets:
 - Every user- and program-visible surface reports PanCode or PanTerm with no
-  remaining Rio identity: binary name `panterm`, XTVERSION `PanTerm <version>`,
-  `TERM_PROGRAM=PanTerm`, window title `PanCode`, desktop app id
+  remaining Rio identity: binary name `panterm`, XTVERSION `<product_name> <version>`,
+  `TERM_PROGRAM=<product_name>`, window title `PanCode`, desktop app id
   `dev.pancode.PanCode` (case preserved so Linux desktop shells match PanCode's
   `.desktop` entry), notifications, and panic dialogs.
-- Single source of truth: `rio-vt/build.rs` and `frontends/rioterm/panterm_build.rs`
-  read `[panterm]` from `panterm.lock` (staged from `apps/panterm/upstream.lock`).
+- Single source of truth: `rio-vt/build.rs`, `rio-notifier/build.rs`, and
+  `frontends/rioterm/panterm_build.rs` read `[panterm]` from `panterm.lock`
+  (staged from `apps/panterm/upstream.lock`).
 - Host-independent Windows PE resources: `panterm_build.rs` compiles the
   8-frame PanCode icon and VERSIONINFO via `llvm-rc` (or `rc.exe`) whenever
   `CARGO_CFG_TARGET_OS == "windows"`, failing the build if the resource cannot
@@ -29,13 +30,15 @@ What PanCode gets:
  frontends/rioterm/src/router/window.rs        |   8 +-
  frontends/rioterm/src/screen/mod.rs           |   2 +-
  rio-backend/src/config/defaults.rs            |  12 +-
- rio-notifier/src/lib.rs                       |  12 +-
- rio-vt/build.rs                               |  40 ++++
- rio-vt/src/crosswords/mod.rs                  |   4 +-
+ rio-notifier/build.rs                         |  49 ++++
+ rio-notifier/src/lib.rs                       |  14 +-
+ rio-vt/build.rs                               |  49 ++++
+ rio-vt/src/crosswords/mod.rs                  |   5 +-
  .../src/platform_impl/macos/app_delegate.rs   |   2 +-
  .../src/platform_impl/windows/event_loop.rs   |   2 +-
- 16 files changed, 297 insertions(+), 70 deletions(-)
+ 17 files changed, 358 insertions(+), 70 deletions(-)
  create mode 100644 frontends/rioterm/panterm_build.rs
+ create mode 100644 rio-notifier/build.rs
  create mode 100644 rio-vt/build.rs
 
 diff --git a/frontends/rioterm/Cargo.toml b/frontends/rioterm/Cargo.toml
@@ -517,8 +520,63 @@ index 7ac50ad..672679f 100644
 -    )
 +    String::from("# PanTerm configuration\n")
  }
+diff --git a/rio-notifier/build.rs b/rio-notifier/build.rs
+new file mode 100644
+index 0000000..fe9bb25
+--- /dev/null
++++ b/rio-notifier/build.rs
+@@ -0,0 +1,49 @@
++use std::collections::HashMap;
++use std::path::Path;
++
++fn read_panterm_fields(lock_path: &Path) -> HashMap<String, String> {
++    let content = std::fs::read_to_string(lock_path).unwrap_or_else(|err| {
++        panic!(
++            "failed to read {} (stage apps/panterm/upstream.lock as panterm.lock): {err}",
++            lock_path.display()
++        )
++    });
++    let mut fields = HashMap::new();
++    let mut in_panterm = false;
++    for raw_line in content.lines() {
++        let line = raw_line.trim();
++        if line.is_empty() || line.starts_with('#') {
++            continue;
++        }
++        if line.starts_with('[') && line.ends_with(']') {
++            in_panterm = line == "[panterm]";
++            continue;
++        }
++        if in_panterm {
++            if let Some((key, val)) = line.split_once('=') {
++                if let Some(unquoted) = val.trim().strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
++                    fields.insert(key.trim().to_string(), unquoted.to_string());
++                }
++            }
++        }
++    }
++    fields
++}
++
++fn require_field(fields: &mut HashMap<String, String>, key: &str, lock_path: &Path) -> String {
++    fields
++        .remove(key)
++        .filter(|v| !v.is_empty())
++        .unwrap_or_else(|| panic!("missing [panterm].{key} in {}", lock_path.display()))
++}
++
++fn main() {
++    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
++    let lock_path = Path::new(&manifest_dir).join("..").join("panterm.lock");
++    println!("cargo:rerun-if-changed={}", lock_path.display());
++    let mut fields = read_panterm_fields(&lock_path);
++    let app_id = require_field(&mut fields, "app_id", &lock_path);
++    let window_title = require_field(&mut fields, "window_title", &lock_path);
++    println!("cargo:rustc-env=PANTERM_APP_ID={app_id}");
++    println!("cargo:rustc-env=PANTERM_WINDOW_TITLE={window_title}");
++}
 diff --git a/rio-notifier/src/lib.rs b/rio-notifier/src/lib.rs
-index c4fd813..3402082 100644
+index c4fd813..277d84c 100644
 --- a/rio-notifier/src/lib.rs
 +++ b/rio-notifier/src/lib.rs
 @@ -15,7 +15,7 @@ pub fn request_authorization() {
@@ -526,7 +584,7 @@ index c4fd813..3402082 100644
  pub fn send_notification(title: &str, body: &str) {
      let title = if title.is_empty() {
 -        "Rio".to_string()
-+        "PanCode".to_string()
++        env!("PANTERM_WINDOW_TITLE").to_string()
      } else {
          title.to_string()
      };
@@ -546,36 +604,40 @@ index c4fd813..3402082 100644
 -                "Rio",          // app_name
 -                0u32,           // replaces_id
 -                "rio",          // app_icon
-+                "PanCode",             // app_name
-+                0u32,                  // replaces_id
-+                "dev.pancode.PanCode", // app_icon
++                env!("PANTERM_WINDOW_TITLE"), // app_name
++                0u32,                         // replaces_id
++                env!("PANTERM_APP_ID"),       // app_icon
                  title,          // summary
                  body,           // body
                  &[] as &[&str], // actions
-@@ -145,7 +145,7 @@ mod platform {
+@@ -145,7 +145,9 @@ mod platform {
              return;
          };
          let Ok(notifier) =
 -            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("Rio"))
-+            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("dev.pancode.PanCode"))
++            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(env!(
++                "PANTERM_APP_ID"
++            )))
          else {
              return;
          };
 diff --git a/rio-vt/build.rs b/rio-vt/build.rs
 new file mode 100644
-index 0000000..6ed78c6
+index 0000000..19a40ba
 --- /dev/null
 +++ b/rio-vt/build.rs
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,49 @@
++use std::collections::HashMap;
 +use std::path::Path;
 +
-+fn read_panterm_version(lock_path: &Path) -> String {
++fn read_panterm_fields(lock_path: &Path) -> HashMap<String, String> {
 +    let content = std::fs::read_to_string(lock_path).unwrap_or_else(|err| {
 +        panic!(
 +            "failed to read {} (stage apps/panterm/upstream.lock as panterm.lock): {err}",
 +            lock_path.display()
 +        )
 +    });
++    let mut fields = HashMap::new();
 +    let mut in_panterm = false;
 +    for raw_line in content.lines() {
 +        let line = raw_line.trim();
@@ -588,37 +650,45 @@ index 0000000..6ed78c6
 +        }
 +        if in_panterm {
 +            if let Some((key, val)) = line.split_once('=') {
-+                if key.trim() == "version" {
-+                    let v = val.trim().trim_matches('"');
-+                    if !v.is_empty() {
-+                        return v.to_string();
-+                    }
++                if let Some(unquoted) = val.trim().strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
++                    fields.insert(key.trim().to_string(), unquoted.to_string());
 +                }
 +            }
 +        }
 +    }
-+    panic!("missing [panterm].version in {}", lock_path.display());
++    fields
++}
++
++fn require_field(fields: &mut HashMap<String, String>, key: &str, lock_path: &Path) -> String {
++    fields
++        .remove(key)
++        .filter(|v| !v.is_empty())
++        .unwrap_or_else(|| panic!("missing [panterm].{key} in {}", lock_path.display()))
 +}
 +
 +fn main() {
 +    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
 +    let lock_path = Path::new(&manifest_dir).join("..").join("panterm.lock");
 +    println!("cargo:rerun-if-changed={}", lock_path.display());
-+    let version = read_panterm_version(&lock_path);
++    let mut fields = read_panterm_fields(&lock_path);
++    let version = require_field(&mut fields, "version", &lock_path);
++    let product_name = require_field(&mut fields, "product_name", &lock_path);
 +    println!("cargo:rustc-env=PANTERM_VERSION={version}");
++    println!("cargo:rustc-env=PANTERM_PRODUCT_NAME={product_name}");
 +}
 diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
-index 51733b3..a65fda5 100644
+index 51733b3..898d96c 100644
 --- a/rio-vt/src/crosswords/mod.rs
 +++ b/rio-vt/src/crosswords/mod.rs
-@@ -4120,8 +4120,8 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4120,8 +4120,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[inline]
      fn report_version(&mut self) {
          trace!("Reporting terminal version (XTVERSION)");
 -        let version = env!("CARGO_PKG_VERSION");
 -        let text = format!("\x1bP>|Rio {version}\x1b\\");
++        let product = env!("PANTERM_PRODUCT_NAME");
 +        let version = env!("PANTERM_VERSION");
-+        let text = format!("\x1bP>|PanTerm {version}\x1b\\");
++        let text = format!("\x1bP>|{product} {version}\x1b\\");
          self.event_proxy
              .send_event(RioEvent::PtyWrite(self.route_id, text), self.window_id);
      }

@@ -25,11 +25,26 @@ import struct
 import sys
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 
 # Exact 8 icon sizes embedded in stock Rio (16..256), yielding 8 RT_ICON entries
 # and 1 RT_GROUP_ICON entry when compiled into the Windows PE resource table.
 ICO_SIZES = (16, 24, 32, 48, 64, 96, 128, 256)
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+CANONICAL_PNG_HEADER = (512, 512, 8, 6, 0, 0, 0)
+
+
+class DecodedPng(NamedTuple):
+    width: int
+    height: int
+    bit_depth: int
+    color_type: int
+    compression: int
+    filter_method: int
+    interlace: int
+    chunk_types: tuple[bytes, ...]
+    trailing_bytes: int
+    rgba: bytearray
 
 
 def _paeth_predictor(a: int, b: int, c: int) -> int:
@@ -44,15 +59,18 @@ def _paeth_predictor(a: int, b: int, c: int) -> int:
     return c
 
 
-def decode_png_rgba(data: bytes) -> tuple[int, int, bytearray]:
-    """Decode a standard non-interlaced 8-bit PNG into (width, height, rgba_bytes)."""
+def decode_png_info(data: bytes) -> DecodedPng:
+    """Decode a standard non-interlaced 8-bit PNG into its IHDR fields, chunks, and RGBA buffer."""
     if len(data) < 8 or data[:8] != PNG_SIGNATURE:
         raise ValueError("input is not a valid PNG file")
 
-    width = height = bit_depth = color_type = 0
+    width = height = bit_depth = color_type = comp = flt = interlace = 0
+    saw_ihdr = False
+    saw_iend = False
     palette: bytes | None = None
     trns: bytes | None = None
     idat_parts: list[bytes] = []
+    chunk_types: list[bytes] = []
 
     pos = 8
     while pos + 12 <= len(data):
@@ -66,9 +84,15 @@ def decode_png_rgba(data: bytes) -> tuple[int, int, bytearray]:
         if (zlib.crc32(ctype + chunk) & 0xFFFFFFFF) != expected_crc:
             raise ValueError(f"CRC mismatch in PNG chunk {ctype!r}")
         pos = chunk_end + 4
+        chunk_types.append(ctype)
 
         if ctype == b"IHDR":
+            if saw_ihdr or len(chunk_types) != 1:
+                raise ValueError("IHDR must appear once as the first PNG chunk")
+            if length != 13:
+                raise ValueError(f"invalid IHDR length {length} (expected 13)")
             width, height, bit_depth, color_type, comp, flt, interlace = struct.unpack(">IIBBBBB", chunk)
+            saw_ihdr = True
             if comp != 0 or flt != 0 or interlace != 0:
                 raise ValueError(f"unsupported PNG flags: comp={comp} flt={flt} interlace={interlace}")
             if bit_depth != 8:
@@ -80,10 +104,16 @@ def decode_png_rgba(data: bytes) -> tuple[int, int, bytearray]:
         elif ctype == b"IDAT":
             idat_parts.append(chunk)
         elif ctype == b"IEND":
+            if length != 0:
+                raise ValueError(f"invalid IEND length {length} (expected 0)")
+            saw_iend = True
             break
 
-    if width <= 0 or height <= 0 or not idat_parts:
+    if not saw_ihdr or width <= 0 or height <= 0 or not idat_parts:
         raise ValueError("PNG missing IHDR or IDAT data")
+    if not saw_iend:
+        raise ValueError("PNG missing IEND chunk")
+    trailing_bytes = len(data) - pos
 
     bpp_map = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
     if color_type not in bpp_map:
@@ -132,60 +162,77 @@ def decode_png_rgba(data: bytes) -> tuple[int, int, bytearray]:
 
     # Convert to 8-bit RGBA.
     if color_type == 6:
-        return width, height, unfiltered
+        rgba = unfiltered
+    else:
+        rgba = bytearray(width * height * 4)
+        if color_type == 3:
+            if palette is None:
+                raise ValueError("indexed PNG missing PLTE chunk")
+            num_entries = len(palette) // 3
+            pal_rgba = [
+                (
+                    palette[i * 3],
+                    palette[i * 3 + 1],
+                    palette[i * 3 + 2],
+                    trns[i] if (trns is not None and i < len(trns)) else 255,
+                )
+                for i in range(num_entries)
+            ]
+            for idx, p in enumerate(unfiltered):
+                r, g, b, a = pal_rgba[p]
+                di = idx * 4
+                rgba[di] = r
+                rgba[di + 1] = g
+                rgba[di + 2] = b
+                rgba[di + 3] = a
+        elif color_type == 2:
+            trns_rgb = struct.unpack(">HHH", trns) if (trns is not None and len(trns) == 6) else None
+            for idx in range(width * height):
+                si = idx * 3
+                r, g, b = unfiltered[si], unfiltered[si + 1], unfiltered[si + 2]
+                a = 0 if (trns_rgb is not None and (r, g, b) == trns_rgb) else 255
+                di = idx * 4
+                rgba[di] = r
+                rgba[di + 1] = g
+                rgba[di + 2] = b
+                rgba[di + 3] = a
+        elif color_type == 4:
+            for idx in range(width * height):
+                si = idx * 2
+                v, a = unfiltered[si], unfiltered[si + 1]
+                di = idx * 4
+                rgba[di] = v
+                rgba[di + 1] = v
+                rgba[di + 2] = v
+                rgba[di + 3] = a
+        elif color_type == 0:
+            trns_g = struct.unpack(">H", trns)[0] if (trns is not None and len(trns) == 2) else None
+            for idx, v in enumerate(unfiltered):
+                a = 0 if (trns_g is not None and v == trns_g) else 255
+                di = idx * 4
+                rgba[di] = v
+                rgba[di + 1] = v
+                rgba[di + 2] = v
+                rgba[di + 3] = a
 
-    rgba = bytearray(width * height * 4)
-    if color_type == 3:
-        if palette is None:
-            raise ValueError("indexed PNG missing PLTE chunk")
-        num_entries = len(palette) // 3
-        pal_rgba = [
-            (
-                palette[i * 3],
-                palette[i * 3 + 1],
-                palette[i * 3 + 2],
-                trns[i] if (trns is not None and i < len(trns)) else 255,
-            )
-            for i in range(num_entries)
-        ]
-        for idx, p in enumerate(unfiltered):
-            r, g, b, a = pal_rgba[p]
-            di = idx * 4
-            rgba[di] = r
-            rgba[di + 1] = g
-            rgba[di + 2] = b
-            rgba[di + 3] = a
-    elif color_type == 2:
-        trns_rgb = struct.unpack(">HHH", trns) if (trns is not None and len(trns) == 6) else None
-        for idx in range(width * height):
-            si = idx * 3
-            r, g, b = unfiltered[si], unfiltered[si + 1], unfiltered[si + 2]
-            a = 0 if (trns_rgb is not None and (r, g, b) == trns_rgb) else 255
-            di = idx * 4
-            rgba[di] = r
-            rgba[di + 1] = g
-            rgba[di + 2] = b
-            rgba[di + 3] = a
-    elif color_type == 4:
-        for idx in range(width * height):
-            si = idx * 2
-            v, a = unfiltered[si], unfiltered[si + 1]
-            di = idx * 4
-            rgba[di] = v
-            rgba[di + 1] = v
-            rgba[di + 2] = v
-            rgba[di + 3] = a
-    elif color_type == 0:
-        trns_g = struct.unpack(">H", trns)[0] if (trns is not None and len(trns) == 2) else None
-        for idx, v in enumerate(unfiltered):
-            a = 0 if (trns_g is not None and v == trns_g) else 255
-            di = idx * 4
-            rgba[di] = v
-            rgba[di + 1] = v
-            rgba[di + 2] = v
-            rgba[di + 3] = a
+    return DecodedPng(
+        width=width,
+        height=height,
+        bit_depth=bit_depth,
+        color_type=color_type,
+        compression=comp,
+        filter_method=flt,
+        interlace=interlace,
+        chunk_types=tuple(chunk_types),
+        trailing_bytes=trailing_bytes,
+        rgba=rgba,
+    )
 
-    return width, height, rgba
+
+def decode_png_rgba(data: bytes) -> tuple[int, int, bytearray]:
+    """Decode a standard non-interlaced 8-bit PNG into (width, height, rgba_bytes)."""
+    info = decode_png_info(data)
+    return info.width, info.height, info.rgba
 
 
 def _png_chunk(ctype: bytes, payload: bytes) -> bytes:
@@ -193,10 +240,15 @@ def _png_chunk(ctype: bytes, payload: bytes) -> bytes:
 
 
 def encode_png_rgba(width: int, height: int, rgba: bytes | bytearray) -> bytes:
-    """Encode an 8-bit RGBA buffer into a deterministic canonical PNG."""
+    """Encode an 8-bit RGBA buffer into a canonical IHDR+IDAT+IEND PNG.
+
+    Note: deflate output from zlib.compress can vary across host zlib
+    implementations/versions; --check therefore compares PNG header fields
+    and decoded RGBA pixels rather than compressed PNG bytes.
+    """
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     stride = width * 4
-    # Filter type 1 (Sub) compresses flat/icon RGBA cleanly and deterministically.
+    # Filter type 1 (Sub) compresses flat/icon RGBA cleanly.
     scanlines = bytearray(height * (1 + stride))
     dst = 0
     for y in range(height):
@@ -210,6 +262,36 @@ def encode_png_rgba(width: int, height: int, rgba: bytes | bytearray) -> bytes:
 
     compressed = zlib.compress(bytes(scanlines), level=9)
     return PNG_SIGNATURE + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", compressed) + _png_chunk(b"IEND", b"")
+
+
+def verify_png_matches(actual_bytes: bytes, expected_rgba: bytes | bytearray) -> str | None:
+    """Verify a PNG's IHDR header fields, canonical chunk structure, and decoded RGBA pixels."""
+    try:
+        info = decode_png_info(actual_bytes)
+    except (ValueError, struct.error, zlib.error) as err:
+        return f"invalid PNG ({err})"
+
+    actual_header = (
+        info.width,
+        info.height,
+        info.bit_depth,
+        info.color_type,
+        info.compression,
+        info.filter_method,
+        info.interlace,
+    )
+    if actual_header != CANONICAL_PNG_HEADER:
+        return f"PNG header mismatch: expected {CANONICAL_PNG_HEADER}, got {actual_header}"
+
+    non_idat = [c for c in info.chunk_types if c != b"IDAT"]
+    if non_idat != [b"IHDR", b"IEND"]:
+        return f"unexpected PNG chunks: {[c.decode('latin1') for c in info.chunk_types]}"
+    if info.trailing_bytes != 0:
+        return f"unexpected {info.trailing_bytes} trailing byte(s) after IEND"
+
+    if info.rgba != expected_rgba:
+        return "decoded RGBA pixels differ from source"
+    return None
 
 
 def _lanczos3_weights(src_len: int, dst_len: int) -> list[tuple[int, list[float]]]:
@@ -402,11 +484,6 @@ def build_ico(src_w: int, src_h: int, src_rgba: bytearray) -> bytes:
     return bytes(out)
 
 
-def build_png512(src_w: int, src_h: int, src_rgba: bytearray) -> bytes:
-    rgba512 = resize_rgba_lanczos3(src_w, src_h, src_rgba, 512, 512)
-    return encode_png_rgba(512, 512, rgba512)
-
-
 def main() -> int:
     script_dir = Path(__file__).resolve().parent
     panterm_dir = script_dir.parent
@@ -428,7 +505,7 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Verify existing files in --out-dir match freshly generated output without writing",
+        help="Verify existing files in --out-dir match freshly generated output (decoded pixels + PNG IHDR for PNG) without writing",
     )
     args = parser.parse_args()
 
@@ -437,27 +514,50 @@ def main() -> int:
         return 1
 
     src_w, src_h, src_rgba = decode_png_rgba(args.source.read_bytes())
-    expected = {
-        "panterm.ico": build_ico(src_w, src_h, src_rgba),
-        "panterm-512.png": build_png512(src_w, src_h, src_rgba),
-    }
+    expected_ico = build_ico(src_w, src_h, src_rgba)
+    expected_png_rgba = resize_rgba_lanczos3(src_w, src_h, src_rgba, 512, 512)
 
     if args.check:
-        mismatches = []
-        for name, data in expected.items():
-            target = args.out_dir / name
-            if not target.is_file() or target.read_bytes() != data:
-                mismatches.append(str(target))
+        mismatches: list[str] = []
+
+        ico_target = args.out_dir / "panterm.ico"
+        if not ico_target.is_file():
+            mismatches.append(f"{ico_target} (missing)")
+        else:
+            actual_ico = ico_target.read_bytes()
+            if actual_ico != expected_ico:
+                mismatches.append(f"{ico_target} (DIB bytes differ)")
+
+        png_target = args.out_dir / "panterm-512.png"
+        actual_png = b""
+        if not png_target.is_file():
+            mismatches.append(f"{png_target} (missing)")
+        else:
+            actual_png = png_target.read_bytes()
+            png_err = verify_png_matches(actual_png, expected_png_rgba)
+            if png_err is not None:
+                mismatches.append(f"{png_target} ({png_err})")
+
         if mismatches:
             print("error: generated icon mismatch (re-run generate-icons.py):", file=sys.stderr)
             for m in mismatches:
                 print(f"  {m}", file=sys.stderr)
             return 1
-        for name, data in expected.items():
-            digest = hashlib.sha256(data).hexdigest()
-            print(f"ok {name} ({len(data)} bytes, sha256={digest})")
+
+        ico_digest = hashlib.sha256(expected_ico).hexdigest()
+        print(f"ok panterm.ico ({len(expected_ico)} bytes, sha256={ico_digest})")
+        pixel_digest = hashlib.sha256(expected_png_rgba).hexdigest()
+        file_digest = hashlib.sha256(actual_png).hexdigest()
+        print(
+            f"ok panterm-512.png ({len(actual_png)} bytes, 512x512 RGBA8, "
+            f"pixels_sha256={pixel_digest}, file_sha256={file_digest})"
+        )
         return 0
 
+    expected = {
+        "panterm.ico": expected_ico,
+        "panterm-512.png": encode_png_rgba(512, 512, expected_png_rgba),
+    }
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for name, data in expected.items():
         target = args.out_dir / name

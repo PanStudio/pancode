@@ -193,6 +193,8 @@ pairs = {
     "UPSTREAM_REPO": lock["upstream"]["repo"],
     "UPSTREAM_TAG": lock["upstream"]["tag"],
     "UPSTREAM_SHA": lock["upstream"]["sha"],
+    "RUST_DIST_SERVER": lock["tools"]["rust"]["dist_server"],
+    "RUST_DIST_MANIFEST_SHA256": lock["tools"]["rust"]["dist_manifest_sha256"],
     "CARGO_XWIN_VERSION": lock["tools"]["cargo_xwin"]["version"],
     "CARGO_XWIN_URL": lock["tools"]["cargo_xwin"]["url"],
     "CARGO_XWIN_SHA256": lock["tools"]["cargo_xwin"]["sha256"],
@@ -212,6 +214,12 @@ pairs = {
     "LOCK_XWIN_VERSION": lock["tools"]["xwin"]["version"],
     "LOCK_XWIN_SDK_VERSION": lock["tools"]["xwin"]["sdk_version"],
     "LOCK_XWIN_CRT_VERSION": lock["tools"]["xwin"]["crt_version"],
+    "LOCK_XWIN_CHANNEL_URL": lock["tools"]["xwin"]["channel_url"],
+    "LOCK_XWIN_CHANNEL_SHA256": lock["tools"]["xwin"]["channel_sha256"],
+    "LOCK_XWIN_MANIFEST_URL": lock["tools"]["xwin"]["manifest_url"],
+    "LOCK_XWIN_MANIFEST_SHA256": lock["tools"]["xwin"]["manifest_sha256"],
+    "LOCK_XWIN_PAYLOADS_SHA256": lock["tools"]["xwin"]["payloads_sha256"],
+    "LOCK_XWIN_SPLAT_SHA256": lock["tools"]["xwin"]["splat_sha256"],
     "CONPTY_VERSION": lock["packages"]["conpty"]["version"],
     "CONPTY_URL": lock["packages"]["conpty"]["url"],
     "CONPTY_SHA256": lock["packages"]["conpty"]["sha256"],
@@ -289,7 +297,7 @@ fi
 
 # 1. Verify committed brand icons match assets/pancode-app-icon-512.png.
 log "verifying brand icons against assets/pancode-app-icon-512.png"
-python3 "$SCRIPT_DIR/scripts/generate-icons.py" --check
+python3 -S "$SCRIPT_DIR/scripts/generate-icons.py" --check
 
 # 2. Clone pinned upstream Rio and verify the exact full commit SHA.
 log "cloning $UPSTREAM_REPO @ $UPSTREAM_TAG"
@@ -341,7 +349,8 @@ python3 "$SCRIPT_DIR/scripts/check-glyphs.py" \
 	--font "$FONT_STAGE/DejaVuSans.ttf" \
 	--font "$FONT_STAGE/SymbolsNerdFontMono-Regular.ttf"
 
-# 6. Install the exact Rust toolchain declared by upstream's rust-toolchain.toml into a keyed RUSTUP_HOME.
+# 6. Install the exact Rust toolchain declared by upstream's rust-toolchain.toml
+# from the SHA-256-pinned Rust dist manifest into a manifest-keyed RUSTUP_HOME.
 RUST_CHANNEL="$(python3 - "$SRC_DIR/rust-toolchain.toml" <<'PY'
 import sys, tomllib
 with open(sys.argv[1], "rb") as f:
@@ -349,15 +358,243 @@ with open(sys.argv[1], "rb") as f:
 PY
 )"
 [[ -n "$RUST_CHANNEL" ]] || die "could not read toolchain.channel from $SRC_DIR/rust-toolchain.toml"
-RUST_TOOLCHAIN_TOML_SHA256="$(sha256sum "$SRC_DIR/rust-toolchain.toml" | awk '{print $1}')"
-export RUSTUP_HOME="$TOOLS_DIR/rust-${RUST_CHANNEL}-${RUST_TOOLCHAIN_TOML_SHA256}"
+
+HOST_TRIPLE="x86_64-unknown-linux-gnu"
+RUST_MANIFEST_URL="${RUST_DIST_SERVER%/}/dist/channel-rust-${RUST_CHANNEL}.toml"
+RUST_MANIFEST_FILE="$DL_DIR/channel-rust-${RUST_CHANNEL}-${RUST_DIST_MANIFEST_SHA256}.toml"
+fetch_verified "$RUST_MANIFEST_URL" "$RUST_MANIFEST_FILE" "$RUST_DIST_MANIFEST_SHA256"
+
+export RUSTUP_HOME="$TOOLS_DIR/rust-${RUST_CHANNEL}-${RUST_DIST_MANIFEST_SHA256}"
 mkdir -p "$RUSTUP_HOME"
-log "ensuring Rust toolchain $RUST_CHANNEL in $RUSTUP_HOME"
-if ! "$RUSTUP_BIN" toolchain list | awk '{print $1}' | grep -qx "${RUST_CHANNEL}-x86_64-unknown-linux-gnu"; then
-	"$RUSTUP_BIN" toolchain install "$RUST_CHANNEL" --profile minimal --no-self-update
+log "ensuring pinned Rust toolchain $RUST_CHANNEL (manifest ${RUST_DIST_MANIFEST_SHA256:0:12}) in $RUSTUP_HOME"
+
+NEED_HOST_TOOLCHAIN=0
+if ! "$RUSTUP_BIN" toolchain list | awk '{print $1}' | grep -qx "${RUST_CHANNEL}-${HOST_TRIPLE}"; then
+	NEED_HOST_TOOLCHAIN=1
 fi
+NEED_TARGET_STD=0
+if [[ "$TARGET" != "$HOST_TRIPLE" ]]; then
+	if [[ "$NEED_HOST_TOOLCHAIN" -eq 1 ]] || ! "$RUSTUP_BIN" target list --installed --toolchain "$RUST_CHANNEL" | grep -qx "$TARGET"; then
+		NEED_TARGET_STD=1
+	fi
+fi
+
+if [[ "$NEED_HOST_TOOLCHAIN" -eq 1 || "$NEED_TARGET_STD" -eq 1 ]]; then
+	LOCAL_RUST_DIST="$TMPDIR/rust-dist.$$"
+	rm -rf "$LOCAL_RUST_DIST"
+	mkdir -p "$LOCAL_RUST_DIST/dist"
+	ln -sf "$RUST_MANIFEST_FILE" "$LOCAL_RUST_DIST/dist/channel-rust-${RUST_CHANNEL}.toml"
+	printf '%s  channel-rust-%s.toml\n' "$RUST_DIST_MANIFEST_SHA256" "$RUST_CHANNEL" \
+		> "$LOCAL_RUST_DIST/dist/channel-rust-${RUST_CHANNEL}.toml.sha256"
+
+	COMPONENTS_TSV="$LOCAL_RUST_DIST/components.tsv"
+	python3 - "$RUST_MANIFEST_FILE" "$RUST_DIST_SERVER" "$HOST_TRIPLE" "$TARGET" "$NEED_HOST_TOOLCHAIN" "$NEED_TARGET_STD" <<'PY' > "$COMPONENTS_TSV"
+import re, sys, tomllib
+from urllib.parse import urlparse
+
+manifest_path, dist_server, host, target, need_host, need_target = sys.argv[1:7]
+with open(manifest_path, "rb") as f:
+    doc = tomllib.load(f)
+
+prefix = dist_server.rstrip("/") + "/"
+needed: list[tuple[str, str]] = []
+if need_host == "1":
+    for pkg in doc["profiles"]["minimal"]:
+        targets = doc["pkg"][pkg]["target"]
+        if host in targets and targets[host].get("available"):
+            needed.append((pkg, host))
+        elif "*" in targets and targets["*"].get("available"):
+            needed.append((pkg, "*"))
+if need_target == "1":
+    needed.append(("rust-std", target))
+
+seen: set[tuple[str, str]] = set()
+for pkg, t in needed:
+    if (pkg, t) in seen:
+        continue
+    seen.add((pkg, t))
+    info = doc["pkg"][pkg]["target"].get(t)
+    if not info or not info.get("available"):
+        sys.exit(f"pinned Rust manifest missing component {pkg} for target {t}")
+    if info.get("xz_url") and info.get("xz_hash"):
+        url, sha = info["xz_url"], info["xz_hash"]
+    elif info.get("url") and info.get("hash"):
+        url, sha = info["url"], info["hash"]
+    else:
+        sys.exit(f"pinned Rust manifest entry {pkg}/{t} missing url or sha256")
+    if not url.startswith(prefix):
+        sys.exit(f"component URL {url!r} is outside pinned dist_server {prefix!r}")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        sys.exit(f"invalid sha256 {sha!r} for component {pkg}/{t}")
+    rel = urlparse(url).path.lstrip("/")
+    if not rel.startswith("dist/"):
+        sys.exit(f"unexpected component dist path {rel!r} for {pkg}/{t}")
+    print(f"{pkg}\t{t}\t{url}\t{sha}\t{rel}")
+PY
+
+	while IFS=$'\t' read -r _pkg _t url sha rel; do
+		dest="$DL_DIR/${sha}-$(basename "$url")"
+		fetch_verified "$url" "$dest" "$sha"
+		mkdir -p "$LOCAL_RUST_DIST/$(dirname "$rel")"
+		ln -sf "$dest" "$LOCAL_RUST_DIST/$rel"
+	done < "$COMPONENTS_TSV"
+
+	if [[ "$NEED_HOST_TOOLCHAIN" -eq 1 ]]; then
+		if ! RUSTUP_DIST_SERVER="file://$LOCAL_RUST_DIST" "$RUSTUP_BIN" toolchain install "$RUST_CHANNEL" --profile minimal --no-self-update; then
+			rm -rf "$LOCAL_RUST_DIST"
+			die "rustup toolchain install $RUST_CHANNEL failed against pinned manifest"
+		fi
+	fi
+	if [[ "$NEED_TARGET_STD" -eq 1 ]]; then
+		if ! RUSTUP_DIST_SERVER="file://$LOCAL_RUST_DIST" "$RUSTUP_BIN" target add --toolchain "$RUST_CHANNEL" "$TARGET"; then
+			rm -rf "$LOCAL_RUST_DIST"
+			die "rustup target add $TARGET failed against pinned manifest"
+		fi
+	fi
+	rm -rf "$LOCAL_RUST_DIST"
+fi
+
+# Verify installed rustup update-hash matches the pinned dist manifest hash.
+RUSTUP_UPDATE_HASH_FILE="$RUSTUP_HOME/update-hashes/${RUST_CHANNEL}-${HOST_TRIPLE}"
+[[ -f "$RUSTUP_UPDATE_HASH_FILE" ]] || die "missing rustup update-hash file: $RUSTUP_UPDATE_HASH_FILE"
+ACTUAL_RUSTUP_HASH="$(tr -d '[:space:]' < "$RUSTUP_UPDATE_HASH_FILE")"
+EXPECTED_RUSTUP_HASH="${RUST_DIST_MANIFEST_SHA256:0:20}"
+if [[ "$ACTUAL_RUSTUP_HASH" != "$EXPECTED_RUSTUP_HASH" ]]; then
+	die "rustup manifest hash mismatch in $RUSTUP_UPDATE_HASH_FILE: expected $EXPECTED_RUSTUP_HASH, got $ACTUAL_RUSTUP_HASH"
+fi
+if [[ "$TARGET" != "$HOST_TRIPLE" ]]; then
+	"$RUSTUP_BIN" target list --installed --toolchain "$RUST_CHANNEL" | grep -qx "$TARGET" \
+		|| die "rustup target $TARGET is not installed in $RUSTUP_HOME"
+fi
+
 TOOLCHAIN_CARGO="$("$RUSTUP_BIN" which --toolchain "$RUST_CHANNEL" cargo)"
 TOOLCHAIN_BIN="$(dirname "$TOOLCHAIN_CARGO")"
+
+verify_xwin_manifest_and_payloads() {
+	local vsman_path="$1"
+	local crt_ver="$2"
+	local sdk_ver="$3"
+	local expected_payloads_sha="$4"
+	python3 - "$vsman_path" "$crt_ver" "$sdk_ver" "$expected_payloads_sha" <<'PY'
+import hashlib, json, re, sys
+
+vsman_path, crt_ver, sdk_ver, expected_sha = sys.argv[1:5]
+with open(vsman_path, "r", encoding="utf-8") as f:
+    doc = json.load(f)
+
+by_id = {p.get("id"): p for p in doc.get("packages", [])}
+crt_ids = [
+    f"Microsoft.VC.{crt_ver}.CRT.Headers.base",
+    f"Microsoft.VC.{crt_ver}.CRT.x64.Desktop.base",
+    f"Microsoft.VC.{crt_ver}.CRT.x64.Store.base",
+]
+sdk_id = f"Win11SDK_{sdk_ver}"
+
+required_sdk_msis = [
+    "Installers/Universal CRT Headers Libraries and Sources-x86_en-us.msi",
+    "Installers/Windows SDK Desktop Headers x64-x86_en-us.msi",
+    "Installers/Windows SDK Desktop Headers x86-x86_en-us.msi",
+    "Installers/Windows SDK Desktop Libs x64-x86_en-us.msi",
+    "Installers/Windows SDK OnecoreUap Headers x64-x86_en-us.msi",
+    "Installers/Windows SDK OnecoreUap Headers x86-x86_en-us.msi",
+    "Installers/Windows SDK for Windows Store Apps Headers OnecoreUap-x86_en-us.msi",
+    "Installers/Windows SDK for Windows Store Apps Headers-x86_en-us.msi",
+    "Installers/Windows SDK for Windows Store Apps Libs-x86_en-us.msi",
+]
+
+entries: list[tuple[str, str, str]] = []
+for pid in crt_ids:
+    pkg = by_id.get(pid)
+    if not pkg or not pkg.get("payloads"):
+        sys.exit(f"pinned VS manifest missing CRT package {pid}")
+    for pl in pkg["payloads"]:
+        sha = pl.get("sha256", "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", sha):
+            sys.exit(f"invalid sha256 {sha!r} in CRT package {pid}")
+        entries.append((pid, pl["fileName"], sha))
+
+sdk_pkg = by_id.get(sdk_id)
+if not sdk_pkg or not sdk_pkg.get("payloads"):
+    sys.exit(f"pinned VS manifest missing SDK package {sdk_id}")
+sdk_files = set()
+for pl in sdk_pkg["payloads"]:
+    sha = pl.get("sha256", "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        sys.exit(f"invalid sha256 {sha!r} in SDK package {sdk_id}")
+    fn = pl["fileName"]
+    sdk_files.add(fn)
+    entries.append((sdk_id, fn, sha))
+
+missing_msis = [m for m in required_sdk_msis if m not in sdk_files]
+if missing_msis:
+    sys.exit(f"pinned VS manifest {sdk_id} missing required MSI payload(s): {missing_msis}")
+
+entries.sort()
+h = hashlib.sha256()
+for pid, fn, sha in entries:
+    h.update(f"{pid}\t{fn}\t{sha}\n".encode("utf-8"))
+actual_sha = h.hexdigest()
+if actual_sha != expected_sha:
+    sys.exit(
+        f"xwin CRT/SDK manifest payloads sha256 mismatch: expected {expected_sha}, got {actual_sha}"
+    )
+print(f"xwin manifest payloads OK ({len(entries)} entries, sha256={actual_sha})")
+PY
+}
+
+verify_xwin_splat_tree() {
+	local xwin_root="$1"
+	local expected_sha="$2"
+	python3 - "$xwin_root" "$expected_sha" <<'PY'
+import hashlib, os, sys
+
+root, expected_sha = sys.argv[1:3]
+for req in ("DONE", "crt", "sdk"):
+    if not os.path.exists(os.path.join(root, req)):
+        sys.exit(f"incomplete xwin splat tree at {root}: missing {req}")
+
+h = hashlib.sha256()
+files = 0
+symlinks = 0
+for dirpath, dirnames, filenames in os.walk(root):
+    dirnames.sort()
+    filenames.sort()
+    rel_dir = os.path.relpath(dirpath, root)
+    for d in list(dirnames):
+        full = os.path.join(dirpath, d)
+        if os.path.islink(full):
+            rel = os.path.join(rel_dir, d) if rel_dir != "." else d
+            h.update(f"L {rel} -> {os.readlink(full)}\n".encode("utf-8"))
+            symlinks += 1
+            dirnames.remove(d)
+    for fn in filenames:
+        full = os.path.join(dirpath, fn)
+        rel = os.path.join(rel_dir, fn) if rel_dir != "." else fn
+        if rel == "DONE":
+            with open(full, "r", encoding="utf-8") as f:
+                done_lines = sorted(line.strip() for line in f if line.strip())
+            h.update(("DONE\n" + "\n".join(done_lines) + "\n").encode("utf-8"))
+            continue
+        if os.path.islink(full):
+            h.update(f"L {rel} -> {os.readlink(full)}\n".encode("utf-8"))
+            symlinks += 1
+        else:
+            fh = hashlib.sha256()
+            with open(full, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    fh.update(chunk)
+            h.update(f"F {rel} {fh.hexdigest()}\n".encode("utf-8"))
+            files += 1
+
+actual_sha = h.hexdigest()
+if actual_sha != expected_sha:
+    sys.exit(
+        f"xwin splat tree sha256 mismatch at {root}: expected {expected_sha}, got {actual_sha} "
+        f"(files={files}, symlinks={symlinks})"
+    )
+print(f"xwin splat tree OK (files={files}, symlinks={symlinks}, sha256={actual_sha})")
+PY
+}
 
 check_no_rio_filenames() {
 	local dir="$1"
@@ -369,10 +606,6 @@ check_no_rio_filenames() {
 }
 
 if [[ "$TARGET" == "x86_64-pc-windows-msvc" ]]; then
-	if ! "$RUSTUP_BIN" target list --installed --toolchain "$RUST_CHANNEL" | grep -qx "$TARGET"; then
-		"$RUSTUP_BIN" target add --toolchain "$RUST_CHANNEL" "$TARGET"
-	fi
-
 	# Fetch and extract pinned cargo-xwin into a version+sha256-keyed cache directory.
 	CARGO_XWIN_ARCHIVE="$DL_DIR/cargo-xwin-${CARGO_XWIN_VERSION}-${CARGO_XWIN_SHA256}.tar.gz"
 	CARGO_XWIN_DIR="$TOOLS_DIR/cargo-xwin-${CARGO_XWIN_VERSION}-${CARGO_XWIN_SHA256}"
@@ -422,8 +655,20 @@ if [[ "$TARGET" == "x86_64-pc-windows-msvc" ]]; then
 	CONPTY_NUPKG="$DL_DIR/Microsoft.Windows.Console.ConPTY.${CONPTY_VERSION}-${CONPTY_SHA256}.nupkg"
 	fetch_verified "$CONPTY_URL" "$CONPTY_NUPKG" "$CONPTY_SHA256"
 
-	export XWIN_CACHE_DIR="$WORK_DIR/xwin-cache/vs${LOCK_XWIN_VERSION}-sdk${LOCK_XWIN_SDK_VERSION}-crt${LOCK_XWIN_CRT_VERSION}"
-	mkdir -p "$XWIN_CACHE_DIR"
+	# Verify pinned Visual Studio package manifest and CRT/SDK payload SHA-256 table.
+	XWIN_VSMAN="$DL_DIR/VisualStudio-${LOCK_XWIN_MANIFEST_SHA256}.vsman"
+	fetch_verified "$LOCK_XWIN_MANIFEST_URL" "$XWIN_VSMAN" "$LOCK_XWIN_MANIFEST_SHA256"
+	verify_xwin_manifest_and_payloads \
+		"$XWIN_VSMAN" \
+		"$LOCK_XWIN_CRT_VERSION" \
+		"$LOCK_XWIN_SDK_VERSION" \
+		"$LOCK_XWIN_PAYLOADS_SHA256"
+
+	# Populate and post-fetch verify the splatted xwin sysroot (cargo-xwin cannot accept
+	# a manifest/payload digest pin directly, so verify channel+manifest before fetch and
+	# the entire splatted xwin/ tree against splat_sha256 after fetch and before every build).
+	export XWIN_CACHE_DIR="$WORK_DIR/xwin-cache/vs${LOCK_XWIN_VERSION}-sdk${LOCK_XWIN_SDK_VERSION}-crt${LOCK_XWIN_CRT_VERSION}-${LOCK_XWIN_SPLAT_SHA256}"
+	mkdir -p "$WORK_DIR/xwin-cache"
 
 	export PATH="$CARGO_XWIN_DIR:$LLVM_DIR/bin:$TOOLCHAIN_BIN:$PATH"
 	export CARGO="$TOOLCHAIN_BIN/cargo"
@@ -434,6 +679,55 @@ if [[ "$TARGET" == "x86_64-pc-windows-msvc" ]]; then
 	export XWIN_CRT_VERSION="$LOCK_XWIN_CRT_VERSION"
 	export XWIN_ARCH="x86_64"
 	export PANTERM_LLVM_RC="$LLVM_DIR/bin/llvm-rc"
+
+	if [[ ! -f "$XWIN_CACHE_DIR/.panterm-ready" || ! -f "$XWIN_CACHE_DIR/xwin/DONE" ]]; then
+		log "verifying live VS channel manifest before cargo-xwin cache xwin"
+		VS_CHANNEL_TMP="$TMPDIR/vs-channel.$$.json"
+		rm -f "$VS_CHANNEL_TMP"
+		curl --fail --location --silent --show-error --retry 3 --retry-delay 2 --output "$VS_CHANNEL_TMP" "$LOCK_XWIN_CHANNEL_URL"
+		if ! ( verify_sha256 "$VS_CHANNEL_TMP" "$LOCK_XWIN_CHANNEL_SHA256" ); then
+			rm -f "$VS_CHANNEL_TMP"
+			exit 1
+		fi
+		if ! python3 - "$VS_CHANNEL_TMP" "$LOCK_XWIN_MANIFEST_URL" <<'PY'
+import json, sys
+
+channel_path, expected_url = sys.argv[1:3]
+with open(channel_path, "r", encoding="utf-8") as f:
+    doc = json.load(f)
+urls = [
+    pl.get("url")
+    for item in doc.get("channelItems", [])
+    if item.get("type") == "Manifest" and item.get("id") == "Microsoft.VisualStudio.Manifests.VisualStudio"
+    for pl in item.get("payloads", [])
+]
+if expected_url not in urls:
+    sys.exit(f"live VS channel manifest URL mismatch: expected {expected_url!r}, got {urls!r}")
+PY
+		then
+			rm -f "$VS_CHANNEL_TMP"
+			die "live VS channel manifest does not point to pinned VisualStudio.vsman"
+		fi
+		rm -f "$VS_CHANNEL_TMP"
+
+		log "pre-caching xwin CRT=${LOCK_XWIN_CRT_VERSION} SDK=${LOCK_XWIN_SDK_VERSION} via cargo-xwin cache xwin"
+		xwin_stage="${XWIN_CACHE_DIR}.stage.$$"
+		rm -rf "$xwin_stage" "$XWIN_CACHE_DIR"
+		mkdir -p "$xwin_stage"
+		if ! XWIN_CACHE_DIR="$xwin_stage" "$CARGO_XWIN_DIR/cargo-xwin" cache xwin; then
+			rm -rf "$xwin_stage"
+			die "cargo-xwin cache xwin failed"
+		fi
+		if ! verify_xwin_splat_tree "$xwin_stage/xwin" "$LOCK_XWIN_SPLAT_SHA256"; then
+			rm -rf "$xwin_stage"
+			die "xwin splat tree digest verification failed after fetch"
+		fi
+		: > "$xwin_stage/.panterm-ready"
+		mv "$xwin_stage" "$XWIN_CACHE_DIR"
+	else
+		verify_xwin_splat_tree "$XWIN_CACHE_DIR/xwin" "$LOCK_XWIN_SPLAT_SHA256"
+	fi
+
 	# Preserve upstream's --cfg windows_slim_errors while enabling static CRT (+crt-static)
 	# so panterm.exe does not depend on MSVCP140.dll / VCRUNTIME140.dll.
 	export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="--cfg windows_slim_errors -C target-feature=+crt-static"
