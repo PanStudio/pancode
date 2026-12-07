@@ -11,6 +11,7 @@
  */
 import { performance } from "node:perf_hooks";
 import { Type } from "typebox";
+import { timeoutAbortReason } from "../../../core/timeout-reason.js";
 import {
 	type HarmonyServerParsing,
 	harmonyServerParsing,
@@ -154,11 +155,11 @@ export async function probeToolCall(opts: ProbeToolCallOptions): Promise<ProbeTo
 	aborted.catch(() => {});
 	const timer = setTimeout(() => {
 		timedOut = true;
-		controller.abort();
+		controller.abort(timeoutAbortReason("tool-call capability probe", opts.timeoutMs));
 		rejectAbort(new Error("timeout"));
 	}, opts.timeoutMs);
 	const onExternalAbort = () => {
-		controller.abort();
+		controller.abort(opts.signal?.reason);
 		rejectAbort(new Error("aborted"));
 	};
 	if (opts.signal) {

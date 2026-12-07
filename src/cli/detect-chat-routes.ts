@@ -9,6 +9,7 @@ import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { presetLeaves } from "../core/session-routing.js";
+import { timeoutAbortReason } from "../core/timeout-reason.js";
 import { isRecord } from "../core/type-guards.js";
 import { explicitAgentHome, interopDisabled } from "../core/xdg.js";
 import type { RuntimeComponentId } from "../domains/install/components.js";
@@ -110,7 +111,7 @@ async function localModels(readJson: typeof readLoopbackJson): Promise<Map<strin
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<void>((resolve) => {
 		timer = setTimeout(() => {
-			controller.abort();
+			controller.abort(timeoutAbortReason("local route discovery", 400));
 			resolve();
 		}, 400);
 	});

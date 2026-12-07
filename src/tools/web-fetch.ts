@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { neutralizeFraming } from "../core/reminder-framing.js";
+import { timeoutAbortReason } from "../core/timeout-reason.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
@@ -990,7 +991,7 @@ export const webFetchTool: ToolSpec = {
 
 		const onExternalAbort = (): void => {
 			externalAborted = true;
-			controller.abort();
+			controller.abort(externalSignal?.reason);
 		};
 
 		if (externalSignal?.aborted) {
@@ -1001,7 +1002,7 @@ export const webFetchTool: ToolSpec = {
 
 		const timer = setTimeout(() => {
 			timedOut = true;
-			controller.abort();
+			controller.abort(timeoutAbortReason("web_fetch", timeoutMs));
 		}, timeoutMs);
 
 		try {

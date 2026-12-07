@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { timeoutAbortReason } from "../core/timeout-reason.js";
 import type { CallJournalOptions } from "../domains/telemetry/call-scope.js";
 /**
  * Pre-warm ownership: when the prefix is sent, what stops it, and what it
@@ -336,9 +337,10 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 			// Wake-up is a tiny separate request; exact-prefix work follows only
 			// after residency is observed. Neither operation gates TUI startup.
 			const release = registerForegroundStream(deployment.endpoint);
+			const wakeTimeoutMs = Math.min(connection.cache.warm.maxDurationMs ?? 30000, 120000);
 			const deadline = setTimeout(
-				() => controller.abort(),
-				Math.min(connection.cache.warm.maxDurationMs ?? 30000, 120000),
+				() => controller.abort(timeoutAbortReason("prewarm wake", wakeTimeoutMs)),
+				wakeTimeoutMs,
 			);
 			try {
 				const wake = await round({
@@ -409,9 +411,10 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		const releaseBackend =
 			runtime.runtimeId === "litellm" && deployment.endpoint ? registerForegroundStream(deployment.endpoint) : null;
 		let result: Awaited<ReturnType<typeof round>>;
+		const roundTimeoutMs = Math.min(connection.cache?.warm?.maxDurationMs ?? 30000, 120000);
 		const deadline = setTimeout(
-			() => controller.abort(),
-			Math.min(connection.cache?.warm?.maxDurationMs ?? 30000, 120000),
+			() => controller.abort(timeoutAbortReason("prewarm round", roundTimeoutMs)),
+			roundTimeoutMs,
 		);
 		try {
 			result = await round({
