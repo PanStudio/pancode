@@ -131,26 +131,27 @@ export class AmbiguousGuiError extends Error {}
 /** Discovery never starts a service or selects the last writer. Ambiguity and failed proof are not absence. */
 export async function discoverApp(forUse: "network-link" | "ssh") {
 	const roots = resolvePancodeDirs();
-	const apps = (await records(await registryFile())).filter(
-		(app) =>
-			(forUse === "ssh" || app.listen !== null) &&
-			roles.every((role) => roots[role] === app.roots[role]) &&
-			ownerState(app) === "alive",
-	);
-	if (apps.length > 1)
-		throw new AmbiguousGuiError("Multiple live GUI servers share this state root. Stop the extra apps and retry.");
-	const app = apps[0];
-	if (
-		!app ||
-		app.pancode !== getVersionInfo().pancode ||
-		app.build !== runningBuildId ||
-		!(await sameInstallation(app.packageRoot, resolvePackageRoot()))
-	)
-		return null;
-	const meta = await remoteServerMeta(app.port, app.port, app.token);
-	if (!meta || meta.pancode !== app.pancode || meta.build !== app.build)
-		throw new Error("The recorded GUI did not prove its identity and build on its recorded port.");
-	return app;
+	let selected: AppRecord | null = null;
+	for (const app of await records(await registryFile())) {
+		if (
+			(forUse === "network-link" && app.listen === null) ||
+			!roles.every((role) => roots[role] === app.roots[role]) ||
+			app.pancode !== getVersionInfo().pancode ||
+			app.build !== runningBuildId ||
+			ownerState(app) !== "alive" ||
+			!(await sameInstallation(app.packageRoot, resolvePackageRoot()))
+		)
+			continue;
+		const meta = await remoteServerMeta(app.port, app.port, app.token);
+		if (!meta || meta.pancode !== app.pancode || meta.build !== app.build)
+			throw new Error("The recorded GUI did not prove its identity and build on its recorded port.");
+		if (selected)
+			throw new AmbiguousGuiError(
+				"Multiple matching GUI servers are running in this PanCode home. Stop the extra apps and retry.",
+			);
+		selected = app;
+	}
+	return selected;
 }
 
 export function appLinks(app: AppRecord, path: string) {

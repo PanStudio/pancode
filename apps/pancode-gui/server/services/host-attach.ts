@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import { createAdaptorServer } from "@hono/node-server";
 import type { HostAttachment } from "../../contracts/hosts.js";
 import type { HostAttachmentsApi, HostRoute } from "../http/routes-hosts.js";
@@ -190,6 +191,7 @@ async function sleep(ms: number) {
 export class HostAttachments implements HostAttachmentsApi {
 	private readonly entries = new Map<string, Entry>();
 	private readonly startedAt = new Date().toISOString();
+	private reading: Promise<HostEndpoint[]> | null = null;
 	private stopped = false;
 	constructor(private readonly deps: HostAttachDeps) {}
 
@@ -235,7 +237,7 @@ export class HostAttachments implements HostAttachmentsApi {
 
 	route(id: string): HostRoute | null {
 		const entry = this.entries.get(id);
-		if (!entry) return null;
+		if (!entry || this.stopped) return null;
 		const state = entry.attachment.state;
 		if (state !== "ready") return { kind: "pending", state };
 		const live = entry.live;
@@ -258,12 +260,21 @@ export class HostAttachments implements HostAttachmentsApi {
 		for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
 	}
 
-	/** The registry as it stands now; an attachment whose host is no longer in it ends here. */
-	private async registry(): Promise<HostEndpoint[]> {
-		const endpoints = await this.deps.endpoints();
-		const registered = new Set(endpoints.map((endpoint) => endpoint.id));
-		for (const id of [...this.entries.keys()]) if (!registered.has(id)) this.forget(id);
-		return endpoints;
+	/** Overlapping reads share the same inventory lookup, never a previously settled result. */
+	private registry(): Promise<HostEndpoint[]> {
+		this.reading ??= this.deps
+			.endpoints()
+			.then((endpoints) => {
+				const registered = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint]));
+				for (const [id, entry] of this.entries) {
+					if (!isDeepStrictEqual(registered.get(id), entry.live?.endpoint)) this.forget(id);
+				}
+				return endpoints;
+			})
+			.finally(() => {
+				this.reading = null;
+			});
+		return this.reading;
 	}
 
 	private detached(endpoint: HostEndpoint): HostAttachment {
@@ -290,7 +301,7 @@ export class HostAttachments implements HostAttachmentsApi {
 				attempt: failures,
 			},
 			live: {
-				endpoint,
+				endpoint: { ...endpoint },
 				// Fresh per attachment, delivered on stdin and kept only here; it never reaches a log or the browser.
 				identity: randomBytes(32).toString("base64url"),
 				command: null,
@@ -442,11 +453,17 @@ export class HostAttachments implements HostAttachmentsApi {
 		};
 		this.publish(entry);
 		if (delay === null) return;
-		const endpoint = entry.live?.endpoint;
-		if (!endpoint) return;
 		entry.timer = setTimeout(() => {
 			entry.timer = null;
-			if (this.current(entry)) this.start(endpoint, failures);
+			if (!this.current(entry)) return;
+			void this.registry()
+				.then((endpoints) => {
+					const endpoint = endpoints.find(({ id }) => id === entry.attachment.id);
+					if (endpoint && this.current(entry)) this.start(endpoint, failures);
+				})
+				.catch(() => {
+					if (this.current(entry)) this.forget(entry.attachment.id);
+				});
 		}, delay);
 		entry.timer.unref();
 	}

@@ -419,6 +419,9 @@ export async function main(args = process.argv.slice(2)) {
 			});
 	};
 	if (remote && address) {
+		remote.on("close", () => {
+			network = [];
+		});
 		remote.on("error", (error: NodeJS.ErrnoException) => {
 			if (closing) return;
 			if (persistent && !remote.listening) {

@@ -71,7 +71,7 @@ export async function freshMeta(client: Client, queries: QueryClient, signal?: A
 
 export function systemQuery(client: Client) {
 	return queryOptions({
-		queryKey: ["system"],
+		queryKey: client.machine ? ["system", client.machine] : ["system"],
 		queryFn: () => client.call(routes.system, emptyInput),
 	});
 }

@@ -88,6 +88,8 @@ export function createClient(
 				try {
 					response = await fetcher(`${prefix}${path}${query.size ? `?${query}` : ""}`, {
 						method: route.method,
+						mode: "same-origin",
+						redirect: "error",
 						headers: {
 							Authorization: `Bearer ${bearer}`,
 							...(route.method !== "GET" ? { "Content-Type": "application/json", "Idempotency-Key": key ?? idempotency } : {}),

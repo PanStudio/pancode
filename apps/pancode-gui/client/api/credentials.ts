@@ -167,6 +167,8 @@ export function createCredentials(
 		try {
 			return await fetcher(path, {
 				method: "POST",
+				mode: "same-origin",
+				redirect: "error",
 				headers: {
 					...(bearer === null ? {} : { Authorization: `Bearer ${bearer}` }),
 					"Content-Type": "application/json",

@@ -8,7 +8,14 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { backgroundCapability } from "../../contracts/launch-capability.js";
-import { findLocalServer, type LocalServerMeta, launchTicket, showPage, waitForLocalServer } from "../local-server.js";
+import {
+	findLocalServer,
+	type LocalServerMeta,
+	launchTicket,
+	networkListenerReady,
+	showPage,
+	waitForLocalServer,
+} from "../local-server.js";
 import { listenAddress, networkOrigin } from "../options.js";
 import {
 	getVersionInfo,
@@ -241,7 +248,19 @@ export async function rotateBackgroundToken(
 	return config;
 }
 /** The launch token the app published last: one it starts rotates it, so a launcher waits on the file's. */
-const currentToken = (files: Files) => async () => (await readBackgroundConfig(files.config)).token;
+const currentToken = (files: Files, expected: BackgroundConfig) => async () => {
+	const current = await readBackgroundConfig(files.config);
+	if (
+		current.port !== expected.port ||
+		current.listen !== expected.listen ||
+		current.packageRoot !== expected.packageRoot ||
+		!sameRoots(current.roots, expected.roots)
+	)
+		throw new Error(
+			"The background setup changed while waiting for the app. Retry from the matching installation and home.",
+		);
+	return current.token;
+};
 async function serviceState(files: Files, control: Control) {
 	const text = await control("show", files.unit, files.unitFile);
 	const values = Object.fromEntries(
@@ -337,11 +356,7 @@ export async function installBackground(
 		if (foreign && !options.handover)
 			throw new Error("Background setup belongs to another installation. Run: pancode gui background install --handover");
 		if (foreign) {
-			if (
-				Object.entries(state.config.roots).some(
-					([key, value]) => proposed.roots[key as keyof typeof proposed.roots] !== value,
-				)
-			)
+			if (!sameRoots(state.config.roots, proposed.roots))
 				throw new Error("Background handover requires the same PanCode data roots. Run: pancode gui background status");
 			if (options.windowsLauncher !== false) {
 				// Handover runs loadInstallManifest next, which repairs an invalid record in place instead of looping.
@@ -424,7 +439,7 @@ export async function installBackground(
 	await control("enable", files.unit, files.unitFile);
 	if (launchMoved) await control("restart", files.unit, files.unitFile);
 	// The app falls back to its second port while another program holds the first; report where it listens.
-	const port = serverReport(await ready(config.port, config.token, currentToken(files))).port ?? config.port;
+	const port = serverReport(await ready(config.port, config.token, currentToken(files, config))).port ?? config.port;
 	let warning: string | undefined;
 	if (platform === "linux" && linuxDesktop !== null)
 		await installLauncher(
@@ -469,6 +484,9 @@ export async function backgroundStatus(
 	const report = serverReport(found);
 	// The app may be listening on its documented fallback port; the address a person should use is the live one.
 	const port = report.port ?? state.config.port;
+	const network = state.config.listen ? new URL(networkOrigin(state.config.listen, port)) : null;
+	const networkReady =
+		network && report.port !== undefined && (await networkListenerReady(report.port, state.config.token, network.host));
 	const windows = await windowsLauncherStatus(directory, platform, wsl);
 	const desktop =
 		platform === "linux"
@@ -489,8 +507,8 @@ export async function backgroundStatus(
 		port,
 		configuredPort: state.config.port,
 		origin: `http://127.0.0.1:${port}`,
-		/** Where browsers on other machines reach it; null for a loopback-only app. */
-		network: state.config.listen ? networkOrigin(state.config.listen, port) : null,
+		configuredListen: state.config.listen ?? null,
+		network: networkReady ? network.origin : null,
 		active: service.ActiveState ?? "unknown",
 		enabled: service.UnitFileState ?? "unknown",
 		pid: Number(service.MainPID) || null,
@@ -665,7 +683,9 @@ async function pinCurrentLaunch(
 async function startOwned(state: Installed, control: Control, ready: Ready, action: "start" | "restart" = "start") {
 	await serviceState(state.files, control);
 	await control(action, state.files.unit, state.files.unitFile);
-	const report = serverReport(await ready(state.config.port, state.config.token, currentToken(state.files)));
+	const report = serverReport(
+		await ready(state.config.port, state.config.token, currentToken(state.files, state.config)),
+	);
 	return {
 		url: `http://127.0.0.1:${report.port ?? state.config.port}/`,
 		...report,
@@ -681,8 +701,10 @@ export async function ticketUrl(
 	mint = launchTicket,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	const state = await owned(directory, true, platform);
+	const state = await ownedForReuse(directory, platform);
 	const next = new URL(url);
+	if (next.protocol !== "http:" || next.hostname !== "127.0.0.1" || next.username || next.password)
+		throw new Error("The local launch link must name the background app's loopback address.");
 	const ticket = state.status === "installed" ? await mint(Number(next.port || 80), state.config.token) : null;
 	if (ticket) next.hash = `ticket=${ticket}`;
 	return next.href;
@@ -692,11 +714,12 @@ export async function ticketUrl(
  * `--listen`; null for a loopback-only app. `url` is the loopback link, whose port and page it keeps.
  */
 export async function networkTicketUrl(directory: string, url: string, platform: NodeJS.Platform = process.platform) {
-	const state = await owned(directory, true, platform);
+	const state = await ownedForReuse(directory, platform);
 	if (state.status !== "installed" || !state.config.listen) return null;
 	const local = new URL(url);
 	const port = Number(local.port || 80);
-	const network = new URL(local.pathname, networkOrigin(state.config.listen, port));
+	const network = new URL(networkOrigin(state.config.listen, port));
+	network.pathname = local.pathname;
 	// Ask over loopback with the network Host: the app admits it only after the network listener binds.
 	const ticket = await launchTicket(port, state.config.token, network.host);
 	return ticket ? `${network.href}#ticket=${ticket}` : null;
@@ -708,7 +731,7 @@ export async function showBackgroundPage(
 	path?: string,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<WindowAnswer> {
-	const state = await owned(directory, true, platform);
+	const state = await ownedForReuse(directory, platform);
 	return state.status === "installed" ? showPage(port, state.config.token, path) : "unknown";
 }
 const publicStart = ({ url, running }: Awaited<ReturnType<typeof startOwned>>) => ({ url, running });
@@ -768,18 +791,15 @@ export async function preferBackground(
 		};
 	}
 	if (state.status === "absent") return { kind: "absent" };
-	const roots = resolvePancodeDirs();
-	const configured = state.config.roots;
-	if (Object.entries(roots).some(([role, root]) => configured[role as keyof typeof roots] !== root))
-		return { kind: "unavailable", reason: "The background app is configured for different PanCode data roots." };
-	if (!(await sameInstallation(state.config.packageRoot, packageRoot)))
-		return {
-			kind: "unavailable",
-			reason: "The background app belongs to another PanCode installation, so this one will not take it over.",
-		};
+	const reason = await reuseRefusal(
+		state.config,
+		packageRoot,
+		"The background app belongs to another PanCode installation, so this one will not take it over.",
+	);
+	if (reason) return { kind: "unavailable", reason };
 	try {
 		if (launch) {
-			const current = await startCurrentBackground(directory, launch, control, ready, platform);
+			const current = await startCurrentOwned(state, directory, launch, control, ready, platform);
 			return {
 				kind: "open",
 				...publicStart(current),
@@ -827,7 +847,32 @@ export async function restartBackgroundIfIdle(
 	return { status: "restarted" as const, running: restarted.running };
 }
 
-/** Navigation may reuse a verified installation, but never silently takes over another package. */
+async function reuseRefusal(
+	config: BackgroundConfig,
+	packageRoot: string,
+	foreign = "Background setup belongs to another installation. Use the matching PanCode installation and home.",
+) {
+	if (!sameRoots(config.roots, resolvePancodeDirs()))
+		return "The background app is configured for different PanCode data roots.";
+	return (await sameInstallation(config.packageRoot, packageRoot)) ? null : foreign;
+}
+
+function sameRoots(left: BackgroundConfig["roots"], right: BackgroundConfig["roots"]) {
+	return (
+		left.config === right.config && left.data === right.data && left.state === right.state && left.cache === right.cache
+	);
+}
+
+async function ownedForReuse(directory: string, platform: NodeJS.Platform, packageRoot = resolvePackageRoot()) {
+	const state = await owned(directory, true, platform);
+	if (state.status === "installed") {
+		const reason = await reuseRefusal(state.config, packageRoot);
+		if (reason) throw new Error(reason);
+	}
+	return state;
+}
+
+/** Navigation may reuse only a verified background app in this PanCode home. */
 export async function tryStartBackground(
 	directory: string,
 	packageRoot: string,
@@ -835,14 +880,10 @@ export async function tryStartBackground(
 	ready: Ready = waitForLocalServer,
 	launch?: LaunchPaths,
 ) {
-	const state = await owned(directory);
+	const state = await ownedForReuse(directory, process.platform, packageRoot);
 	if (state.status === "absent") return undefined;
-	if (!(await sameInstallation(state.config.packageRoot, packageRoot)))
-		throw new Error(
-			"Background setup belongs to another installation. Use that installation or run pancode gui without --reuse-background.",
-		);
-	if (launch) return (await startCurrentBackground(directory, launch, control, ready)).url;
-	return startBackground(directory, control, ready);
+	if (launch) return (await startCurrentOwned(state, directory, launch, control, ready, process.platform)).url;
+	return (await startOwned(state, control, ready)).url;
 }
 export async function stopBackground(
 	directory: string,
@@ -919,9 +960,20 @@ export async function startCurrentBackground(
 	ready: Ready = waitForLocalServer,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<Awaited<ReturnType<typeof startOwned>> & { restartedFrom?: string }> {
-	let state = await owned(directory, true, platform);
+	const state = await owned(directory, true, platform);
 	if (state.status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
+	return startCurrentOwned(state, directory, launch, control, ready, platform);
+}
+
+async function startCurrentOwned(
+	state: Installed,
+	directory: string,
+	launch: LaunchPaths,
+	control: Control,
+	ready: Ready,
+	platform: NodeJS.Platform,
+): Promise<Awaited<ReturnType<typeof startOwned>> & { restartedFrom?: string }> {
 	let started = await startOwned(state, control, ready);
 	// Keep the old target while busy, so a later open still notices same-version rebuilds.
 	if (started.idle !== true) return started;

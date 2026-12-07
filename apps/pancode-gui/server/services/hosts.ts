@@ -69,8 +69,8 @@ export class HostsService {
 						: "Updating the user fleet-host registry.",
 				);
 				const result = await this.ops.call("hosts.mutate", { cwd, mutation }, { progress });
-				// A host that left the registry is no longer a place this app may reach.
-				if (mutation.action === "remove") this.attachments?.forget(mutation.id);
+				// Registration can bind an existing id to another endpoint.
+				if (mutation.action !== "check") this.attachments?.forget(result.id);
 				return result;
 			},
 		});

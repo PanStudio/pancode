@@ -265,6 +265,12 @@ async function appAnswer(
 	return null;
 }
 
+/** A bound network listener admits its authority on the same app; the probe itself stays on loopback. */
+export async function networkListenerReady(port: number, token: string, authority: string) {
+	const meta = await appAnswer(port, port, token, "Launcher", "GET", "/api/meta", undefined, authority);
+	return meta?.apiVersion === 1 && meta.pwa === true;
+}
+
 /** The background app's own report, or null when nothing ready answers as this app with this token. */
 async function localServerMeta(port: number, token: string): Promise<LocalServerMeta | null> {
 	const value = await readMeta(port, token);
@@ -407,7 +413,7 @@ export async function waitForLocalServer(
 ): Promise<LocalServerMeta> {
 	const deadline = performance.now() + 15_000;
 	while (performance.now() < deadline) {
-		const meta = await findLocalServer(port, current ? await current().catch(() => token) : token);
+		const meta = await findLocalServer(port, current ? await current() : token);
 		if (meta) return meta;
 		await setTimeout(200);
 	}

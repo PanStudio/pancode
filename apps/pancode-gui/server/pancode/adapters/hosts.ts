@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { readStrictLayeredSettings } from "../../../../../src/core/settings-layers.js";
 import type { HostMutation } from "../../../contracts/hosts.js";
 import { Host, HostId } from "../../../contracts/hosts.js";
 import { CliRunner } from "../../services/cli-runner.js";
@@ -65,20 +66,19 @@ const Endpoint = Type.Object(
 	{ additionalProperties: false },
 );
 
-/** The SSH destinations of every registered host, for the attach supervisor; readiness is not read here. */
-export async function readHostEndpoints(cwd: string): Promise<HostEndpoint[]> {
-	const raw = object(await runner.run({ kind: "hosts.list" }, cwd));
-	if (!Array.isArray(raw.hosts) || raw.hosts.length > 10_000)
-		throw new AppProblem("unavailable", "PanCode returned an invalid machine inventory.");
-	return raw.hosts.map((entry) => {
-		const host = object(object(entry).host);
+/** Proxy authorization needs the configured endpoints, not a CLI process or a project readiness inspection. */
+export function readHostEndpoints(cwd: string): HostEndpoint[] {
+	const { settings, issues } = readStrictLayeredSettings(cwd);
+	if (issues.length || settings.fleet.hosts.length > 10_000)
+		throw new AppProblem("unavailable", "Cannot verify the registered machine endpoints.");
+	return settings.fleet.hosts.map((host) => {
 		const endpoint = Value.Clean(Endpoint, {
 			id: host.id,
 			host: host.host,
 			user: host.user ?? null,
 			port: host.port ?? null,
 			identityFile: host.identityFile ?? null,
-			connectTimeoutSec: host.connectTimeoutSec ?? null,
+			connectTimeoutSec: null,
 			pancodeEntry: host.pancodeEntry ?? null,
 		});
 		if (!Value.Check(Endpoint, endpoint))

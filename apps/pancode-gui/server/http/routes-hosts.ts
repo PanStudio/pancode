@@ -18,6 +18,7 @@ export type HostRoute =
 
 /** What the attach routes and the proxy need from the per-machine supervisor. */
 export interface HostAttachmentsApi {
+	/** Reconciles live routes against registered endpoints before returning their current states. */
 	list(): Promise<HostAttachment[]>;
 	attach(id: string): Promise<HostAttachment>;
 	/** Null for a host this app has not attached; pending while it is not ready. */
@@ -60,6 +61,11 @@ export function hostsRoutes(app: Hono, hub: EventHub, machines?: HostsService, a
 		if (!attachments) throw new AppProblem("unsupported", "Host attachment is not enabled on this host.");
 		return attachments;
 	};
+	const registeredRoute = async (id: string) => {
+		const supervisor = attached();
+		await supervisor.list();
+		return supervisor.route(id);
+	};
 	register(app, hub, routes.hosts, ({ params }) => service().list(params.id));
 	register(app, hub, routes.hostMutation, async ({ params, body }, context) => ({
 		operationId: await service().mutate(params.id, body, idempotencyKey(context)),
@@ -76,7 +82,7 @@ export function hostsRoutes(app: Hono, hub: EventHub, machines?: HostsService, a
 	// arbitrates its sessions per window exactly as it would for its own windows.
 	app.all("/m/:id/api/*", async (context) => {
 		const id = context.req.param("id");
-		const route = MACHINE_ID.test(id) ? attached().route(id) : null;
+		const route = MACHINE_ID.test(id) ? await registeredRoute(id) : null;
 		if (!route) throw new AppProblem("not_found", `Host ${id} is not attached. Open it from Hosts first.`);
 		if (route.kind === "pending")
 			throw new AppProblem(
@@ -118,7 +124,7 @@ export function hostsRoutes(app: Hono, hub: EventHub, machines?: HostsService, a
 			credential = null;
 		}
 		// An exchange can outlast the attachment that started it. Never send that credential or body on a new route.
-		const current = attached().route(id);
+		const current = await registeredRoute(id);
 		if (
 			credential === null ||
 			current?.kind !== "ready" ||

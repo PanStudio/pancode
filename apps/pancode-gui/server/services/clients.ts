@@ -78,7 +78,7 @@ export class ClientRegistry {
 		this.prune(now);
 		const record: ClientRecord = {
 			clientId: resumable ? resume : randomBytes(9).toString("base64url"),
-			label: this.distinct(label?.trim() || "Client", now),
+			label: this.distinct(label?.trim() || "Client"),
 			lastSeen: now,
 			streams: 0,
 			enders: new Set(),
@@ -266,15 +266,9 @@ export class ClientRegistry {
 		};
 	}
 
-	/**
-	 * Two windows of one browser both call themselves "Browser window"; a take-over must say which. Only a
-	 * window that is here now holds its name: a closed one keeps its credential for days, and counting it
-	 * would number every window a browser ever opened.
-	 */
-	private distinct(label: string, now: number) {
-		const taken = new Set<string>();
-		for (const record of this.clients.values())
-			if (!this.expired(record, now) && this.present(record.clientId)) taken.add(record.label);
+	/** A sleeping window can return under its old credential and must still have its own name. */
+	private distinct(label: string) {
+		const taken = new Set(Array.from(this.clients.values(), (record) => record.label));
 		if (!taken.has(label)) return label;
 		const base = label.slice(0, 74);
 		for (let n = 2; ; n += 1) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;

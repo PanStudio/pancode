@@ -14,7 +14,8 @@ export function Reconnect({ refused }: { refused: boolean }) {
 	const field = useId();
 	const [text, setText] = useState("");
 	const ticket = ticketFromLaunchInput(text);
-	const secret = ticket !== null ? { ticket } : null;
+	const origin = originFromLaunchInput(text);
+	const matches = ticket !== null && origin === location.origin;
 	const reason = refused ? (refusalReason() ?? "credential") : null;
 	const entry = location.host;
 	return (
@@ -37,7 +38,7 @@ export function Reconnect({ refused }: { refused: boolean }) {
 			<form
 				onSubmit={(event) => {
 					event.preventDefault();
-					if (secret) adoptLaunchSecret(secret, originFromLaunchInput(text) ?? location.origin);
+					if (matches) adoptLaunchSecret({ ticket }, origin);
 				}}
 			>
 				<label htmlFor={field}>Launch link</label>
@@ -49,9 +50,15 @@ export function Reconnect({ refused }: { refused: boolean }) {
 					placeholder={`${location.origin}/#ticket=…`}
 					onChange={(event) => setText(event.target.value)}
 				/>
-				{text.trim() !== "" && !secret && <p className="reconnect__problem">That text is not a launch link.</p>}
+				{text.trim() !== "" && !matches && (
+					<p className="reconnect__problem">
+						{ticket
+							? `This link is not for ${location.origin}. Open it directly in a new tab instead.`
+							: "That text is not a launch link."}
+					</p>
+				)}
 				<div className="actions">
-					<button type="submit" className="primary" disabled={!secret}>
+					<button type="submit" className="primary" disabled={!matches}>
 						Connect this browser
 					</button>
 				</div>

@@ -36,22 +36,23 @@ export function useTokenRejected() {
 	);
 }
 
-/** The single-use launch ticket inside a pasted link `pancode gui` printed, or null. */
-export function ticketFromLaunchInput(text: string): string | null {
-	return /[#&]ticket=([\w-]{43})(?:$|[&#\s])/.exec(`${text.trim()} `)?.[1] ?? null;
-}
-
-/**
- * A pasted link for the host this page is on also carries the current port, so the page follows it there
- * instead of attaching its ticket to the old origin. Any other link names this same server by an address this
- * page is not using (the loopback link pasted on another machine, the IP link in a page opened by name), so
- * null: the ticket is spent where the page already is.
- */
-export function originFromLaunchInput(text: string, page = globalThis.location?.hostname): string | null {
+function launchInput(text: string) {
+	const link = text.trim().replace(/^\[pancode:gui\]\s+(?:From another machine:\s+)?/u, "");
+	if (!/^https?:\/\/\S+$/iu.test(link)) return null;
 	try {
-		const url = new URL(text.match(/https?:\/\/[^\s]+/i)?.[0] ?? text.trim());
-		return url.protocol === "http:" && url.hostname === page && !url.username && !url.password ? url.origin : null;
+		const url = new URL(link);
+		return url.username || url.password ? null : url;
 	} catch {
 		return null;
 	}
+}
+
+/** Read only the fragment of the single URL whose origin the form checks. */
+export function ticketFromLaunchInput(text: string): string | null {
+	return /^#ticket=([\w-]{43})$/u.exec(launchInput(text)?.hash ?? "")?.[1] ?? null;
+}
+
+export function originFromLaunchInput(text: string, page = globalThis.location?.hostname): string | null {
+	const url = launchInput(text);
+	return url?.hostname === page ? (url?.origin ?? null) : null;
 }
