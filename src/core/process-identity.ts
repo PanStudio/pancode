@@ -120,10 +120,12 @@ const BOOT_ID = readBootId();
 
 /**
  * The owner fields a durable record carries so another process can adjudicate it. `pidNs` and `bootId` are null where
- * /proc does not expose them.
+ * /proc does not expose them; `env` records `process.platform` so native Windows (`win32`) and WSL2 (`linux`), which
+ * share `hostname()` while occupying separate pid spaces, never adjudicate each other's pids locally.
  */
 export interface OwnerIdentity {
 	host: string;
+	env?: string;
 	pid: number;
 	birthToken: string | null;
 	pidNs: string | null;
@@ -131,7 +133,25 @@ export interface OwnerIdentity {
 }
 
 export function ownerIdentity(): OwnerIdentity {
-	return { host: hostname(), pid: process.pid, birthToken: processBirthToken(), pidNs: PID_NAMESPACE, bootId: BOOT_ID };
+	return {
+		host: hostname(),
+		env: process.platform,
+		pid: process.pid,
+		birthToken: processBirthToken(),
+		pidNs: PID_NAMESPACE,
+		bootId: BOOT_ID,
+	};
+}
+
+/**
+ * Whether `owner` belongs to this machine and OS pid space, so local pid probing is valid.
+ * Returns false across different hosts and across native Windows (`win32`) vs WSL2 (`linux`), which share `hostname()`;
+ * different WSL distros on the same kernel are already separated by `pidNs`.
+ */
+export function ownerInSameEnvironment(owner: OwnerIdentity): boolean {
+	if (owner.host !== hostname()) return false;
+	if (owner.env !== undefined && owner.env !== process.platform) return false;
+	return true;
 }
 
 export type OwnerState = "alive" | "gone" | "unknown";
@@ -214,7 +234,7 @@ function findInNamespace(pidNs: string, pid: number, birthToken: string | null):
  * pid is looked up inside that namespace when the namespace is visible here, and is unknown otherwise.
  */
 export function ownerState(owner: OwnerIdentity): OwnerState {
-	if (owner.host !== hostname()) return "unknown";
+	if (!ownerInSameEnvironment(owner)) return "unknown";
 	if (owner.bootId && BOOT_ID !== null && owner.bootId !== BOOT_ID) return "gone";
 	let pid = owner.pid;
 	if (owner.pidNs && PID_NAMESPACE !== null && owner.pidNs !== PID_NAMESPACE) {
@@ -230,6 +250,6 @@ export function ownerState(owner: OwnerIdentity): OwnerState {
 
 /** Whether a recorded owner is this very process: same host, pid and (when both are known) pid namespace. */
 export function ownerIsThisProcess(owner: OwnerIdentity): boolean {
-	if (owner.pid !== process.pid || owner.host !== hostname()) return false;
+	if (owner.pid !== process.pid || !ownerInSameEnvironment(owner)) return false;
 	return !owner.pidNs || PID_NAMESPACE === null || owner.pidNs === PID_NAMESPACE;
 }

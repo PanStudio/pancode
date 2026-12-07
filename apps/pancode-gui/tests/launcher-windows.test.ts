@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir, userInfo } from "node:os";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,7 @@ import {
 	wslLaunchArguments,
 } from "../server/launcher/windows.js";
 import { windowsAppScript } from "../server/launcher/windows-app.js";
-import { findPanterm, findWindowsPanterm } from "../server/pancode/http-shims.js";
+import { findPanterm, findWindowsPanterm, withStateFileLock } from "../server/pancode/http-shims.js";
 import { isWsl, runWindowsPowerShell } from "../server/process-policy.js";
 
 test("Windows launch wrapper retains literal WSL arguments and reports exit failures with a timeout", () => {
@@ -1007,4 +1007,74 @@ test("0.9.8 upgrade with both PanCode.lnk and PanCode (Windows).lnk removes hash
 	assert.deepEqual(await readdir(programsLocal), ["PanCode.lnk"], "native 0.9.8 upgrade leaves only PanCode.lnk");
 	assert.equal(await windowsLauncherStatus(nativeBgLocal, "win32"), "installed");
 	assert.equal(await windowsLauncherStatus(wslDir, "linux"), "installed");
+});
+
+test("menu-owner lock defers to a live same-hostname lock from the other environment (WSL vs native) until release or lease expiry (I-12)", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-menu-lock-i12-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const programs = join(root, "Programs");
+	const local = join(root, "Local");
+	const bgDir = join(root, "bg");
+	const guiRoot = join(local, "pancode", "gui");
+	for (const d of [programs, guiRoot, bgDir]) await mkdir(d, { recursive: true });
+	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const serverEntry = join(root, "server.js");
+	await writeFile(serverEntry, "");
+	const launch = { node: process.execPath, entry: serverEntry, icon };
+	const menuOwnerTarget = join(guiRoot, "menu-owner.json");
+	const lockPath = `${menuOwnerTarget}.lock`;
+	const otherEnv = process.platform === "win32" ? "linux" : "win32";
+	const deadLocalPid = 999_999_999;
+
+	// Seed a live-looking lock from the other OS on the SAME computer hostname (WSL2 mirrors Windows hostname).
+	const record = `${JSON.stringify({
+		host: hostname(),
+		env: otherEnv,
+		pid: deadLocalPid,
+		birthToken: `pid-${deadLocalPid}`,
+		pidNs: null,
+		bootId: null,
+		at: new Date().toISOString(),
+		note: "updating Start Menu shortcut ownership",
+	})}\n`;
+	await writeFile(lockPath, record);
+	const fresh = new Date(Date.now() - 1_000);
+	await utimes(lockPath, fresh, fresh);
+
+	let psCalls = 0;
+	const runPs = async (_script: string, values: Record<string, string> = {}) => {
+		psCalls += 1;
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		return "";
+	};
+	const env = { SystemRoot: "C:\\Windows", PATH: "" };
+	const pendingInstall = installWindowsLauncher(bgDir, launch, [programs, "", local], "win32", runPs, env);
+
+	// Contend through withStateFileLock on the same menu-owner.json path while installWindowsLauncher waits.
+	const escapedHost = hostname().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	await assert.rejects(
+		withStateFileLock(menuOwnerTarget, async () => "stolen", { timeoutMs: 80, foreignExpiresMs: 30_000 }),
+		new RegExp(`on ${escapedHost} \\(${otherEnv}\\).*cannot be checked from here`),
+	);
+	assert.equal(psCalls, 0, "installWindowsLauncher must wait while cross-environment lock is fresh");
+	assert.equal(
+		await readFile(lockPath, "utf8"),
+		record,
+		"live cross-environment lock stays untouched despite dead local pid",
+	);
+
+	// Releasing the foreign lock lets the waiting installWindowsLauncher finish cleanly.
+	await rm(lockPath);
+	await pendingInstall;
+	assert.equal(psCalls, 1);
+	assert.equal(await windowsLauncherStatus(bgDir, "win32"), "installed");
+	await assert.rejects(stat(lockPath), { code: "ENOENT" });
+
+	// Once the foreign holder stops refreshing past withMenuOwnerLock's 30 s lease, installWindowsLauncher reclaims it.
+	await writeFile(lockPath, record);
+	const expired = new Date(Date.now() - 45_000);
+	await utimes(lockPath, expired, expired);
+	await installWindowsLauncher(bgDir, launch, [programs, "", local], "win32", runPs, env);
+	assert.equal(psCalls, 2);
+	await assert.rejects(stat(lockPath), { code: "ENOENT" });
 });

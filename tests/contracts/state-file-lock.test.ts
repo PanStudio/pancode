@@ -31,7 +31,7 @@ describe("contracts/state-file-lock", () => {
 	});
 
 	// A record from this host with no birth token or pid namespace, so the pid alone decides.
-	function holdLock(pid: number, ageMs = 0, extra: { host?: string; birthToken?: string } = {}): void {
+	function holdLock(pid: number, ageMs = 0, extra: { host?: string; env?: string; birthToken?: string } = {}): void {
 		const owner = { host: hostname(), pid, birthToken: null, pidNs: null, bootId: null, ...extra };
 		writeFileSync(lockPath, `${JSON.stringify({ ...owner, at: new Date().toISOString() })}\n`, "utf8");
 		if (ageMs > 0) {
@@ -57,10 +57,16 @@ describe("contracts/state-file-lock", () => {
 	it("takes and releases the lock around the critical section", () => {
 		const seen = withStateFileLockSync(target, () => {
 			ok(existsSync(lockPath), "the lock exists while the section runs");
-			return JSON.parse(readFileSync(lockPath, "utf8")) as { host: string; pid: number; birthToken: string | null };
+			return JSON.parse(readFileSync(lockPath, "utf8")) as {
+				host: string;
+				env?: string;
+				pid: number;
+				birthToken: string | null;
+			};
 		});
 		strictEqual(seen.pid, process.pid);
 		strictEqual(seen.host, hostname());
+		strictEqual(seen.env, process.platform);
 		strictEqual(seen.birthToken, processBirthToken());
 		strictEqual(existsSync(lockPath), false);
 	});
@@ -80,6 +86,59 @@ describe("contracts/state-file-lock", () => {
 		);
 		holdLock(999999, 120_000, foreign);
 		strictEqual(await withStateFileLock(target, () => "taken", { timeoutMs: 50, foreignExpiresMs: 60_000 }), "taken");
+	});
+
+	it("treats a same-hostname lock from another OS environment as foreign and uses the lease path (I-12)", async () => {
+		const otherEnv = process.platform === "win32" ? "linux" : "win32";
+		const deadLocalPid = 999_999_999;
+		const escapedHost = hostname().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		holdLock(deadLocalPid, 1_000, { host: hostname(), env: otherEnv, birthToken: `pid-${deadLocalPid}` });
+		throws(
+			() => withStateFileLockSync(target, () => "unreachable", { timeoutMs: 50 }),
+			new RegExp(`on ${escapedHost} \\(${otherEnv}\\).*cannot be checked from here`),
+		);
+		await rejects(
+			withStateFileLock(target, () => "unreachable", { timeoutMs: 50, foreignExpiresMs: 60_000 }),
+			new RegExp(`on ${escapedHost} \\(${otherEnv}\\).*cannot be checked from here`),
+		);
+		ok(existsSync(lockPath), "fresh cross-environment lock is never stolen even when pid is dead locally");
+		holdLock(deadLocalPid, 120_000, { host: hostname(), env: otherEnv, birthToken: `pid-${deadLocalPid}` });
+		strictEqual(await withStateFileLock(target, () => "taken", { timeoutMs: 50, foreignExpiresMs: 60_000 }), "taken");
+	});
+
+	it("reclaims a dead holder in the same environment with no lease and keeps plain host in local timeout remedies", async () => {
+		const deadLocalPid = 999_999_999;
+		// Same env, fresh lock, no foreignExpiresMs: reclaimed immediately without waiting on any lease.
+		holdLock(deadLocalPid, 1_000, { host: hostname(), env: process.platform, birthToken: "dead-token" });
+		strictEqual(
+			withStateFileLockSync(target, () => "taken", { timeoutMs: 50 }),
+			"taken",
+		);
+		strictEqual(existsSync(lockPath), false);
+
+		holdLock(deadLocalPid, 1_000, { host: hostname(), env: process.platform });
+		strictEqual(await withStateFileLock(target, () => "taken", { timeoutMs: 50 }), "taken");
+		strictEqual(existsSync(lockPath), false);
+
+		// Missing env field means same environment: dead holder is reclaimed immediately with no lease.
+		holdLock(deadLocalPid, 1_000, { host: hostname(), birthToken: `pid-${deadLocalPid}` });
+		strictEqual(
+			withStateFileLockSync(target, () => "taken", { timeoutMs: 50 }),
+			"taken",
+		);
+		strictEqual(existsSync(lockPath), false);
+
+		// Local live holder timeout remedy shows plain host without an env suffix.
+		holdLock(process.pid, 0, { host: hostname(), env: process.platform });
+		throws(
+			() => withStateFileLockSync(target, () => "unreachable", { timeoutMs: 50 }),
+			(error: unknown) => {
+				ok(error instanceof Error);
+				ok(error.message.includes(`on ${hostname()}`), error.message);
+				strictEqual(error.message.includes(`on ${hostname()} (${process.platform})`), false, error.message);
+				return true;
+			},
+		);
 	});
 
 	it("reclaims a same-host record whose pid was reused by another process", () => {

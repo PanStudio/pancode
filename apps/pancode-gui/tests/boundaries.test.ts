@@ -68,7 +68,14 @@ const httpModules = new Map([
 	// The desktop entry opens PanTerm running the terminal app when PanTerm is installed, with PanCode's PanTerm config.
 	[
 		"src/lib/panterm/config.ts",
-		new Set(["findPanterm", "findWindowsPanterm", "pantermConfigDir", "pantermShell", "writePantermConfig"]),
+		new Set([
+			"deriveWslMountRoot",
+			"findPanterm",
+			"findWindowsPanterm",
+			"pantermConfigDir",
+			"pantermShell",
+			"writePantermConfig",
+		]),
 	],
 ]);
 // The read-model DTO schemas and types cross into the browser contract through wire-shims (#434). dto.ts and its

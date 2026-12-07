@@ -334,3 +334,18 @@ export function findWindowsPanterm(
 ): string | null {
 	return resolveWindowsPantermLocation(env, localAppData, mountRoot)?.path ?? null;
 }
+
+/**
+ * Derive a WSL drive mount root (e.g. `/mnt` or a custom `/etc/wsl.conf` automount root) from a paired Windows path
+ * (`C:\Users\...`) and its local WSL path (`<mountRoot>/c/Users/...`). Falls back to `/mnt` when the paths do not match.
+ */
+export function deriveWslMountRoot(appDirectory: unknown, appLocalDirectory: unknown): string {
+	if (typeof appDirectory !== "string" || typeof appLocalDirectory !== "string") return "/mnt";
+	const parsed = parseWindowsDrivePath(appDirectory);
+	if (parsed === null) return "/mnt";
+	const tail = `/${parsed.drive.toLowerCase()}/${parsed.rest.replaceAll("\\", "/")}`;
+	if (appLocalDirectory.endsWith(tail)) {
+		return appLocalDirectory.slice(0, appLocalDirectory.length - tail.length) || "/";
+	}
+	return "/mnt";
+}
