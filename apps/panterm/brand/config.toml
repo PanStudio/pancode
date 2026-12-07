@@ -55,13 +55,10 @@ content = "{{ TITLE }}"
 placeholder = "PanCode"
 
 [window]
-# Open a normal desktop window while PanCode runs TUI fullscreen inside it
-# (OS fullscreen remains an optional user toggle).
-mode = "Windowed"
-# Default logical window geometry matching the validated measurement rig so
-# transcript, panes, and footer fit without an immediate resize.
-width = 1600
-height = 1000
+# First launch opens maximized in the monitor work area; PanTerm saves and
+# restores unmaximized size, position, and maximized state in
+# `--config-dir/window-state.toml` (Patch 8). Set `mode = "Fullscreen"` or
+# explicit `columns`/`rows` to override.
 # Retain native title bar and borders for drag, resize, snap, and full mouse
 # support; Windows tints the native title bar to `[colors].background`.
 decorations = "Enabled"

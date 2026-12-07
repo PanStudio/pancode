@@ -1,0 +1,936 @@
+From e20268856ff926370e38df08193fa8489181f118 Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Sun, 6 Dec 2026 21:52:38 -0600
+Subject: [PATCH] panterm: open maximized on first launch and persist window
+ geometry
+
+What PanCode gets:
+- First launch (no saved state in --config-dir) opens a normal decorated window
+  maximized in the monitor work area unless window.mode = "Fullscreen" or
+  explicit window.columns/rows are configured.
+- Tracks unmaximized logical size, physical outer position, and maximized state
+  across Resized/Moved/ScaleFactorChanged events (without overwriting normal
+  dimensions while maximized, fullscreen, or minimized) and atomically persists
+  them to <config-dir>/window-state.toml on close.
+- Restores saved geometry on subsequent launches, clamping size to the target
+  monitor and dropping stale off-screen coordinates if a display was detached.
+- Filters window-state.toml writes in watcher.rs so saving geometry never
+  triggers a spurious config reload.
+
+Assisted-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
+Co-authored-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
+---
+ frontends/rioterm/src/application.rs      |  15 +
+ frontends/rioterm/src/main.rs             |   1 +
+ frontends/rioterm/src/panterm_geometry.rs | 660 ++++++++++++++++++++++
+ frontends/rioterm/src/router/mod.rs       |  41 +-
+ frontends/rioterm/src/router/window.rs    |  30 +-
+ frontends/rioterm/src/watcher.rs          |   8 +
+ 6 files changed, 727 insertions(+), 28 deletions(-)
+ create mode 100644 frontends/rioterm/src/panterm_geometry.rs
+
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index 6e8f941..7f8f6de 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -775,6 +775,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     if self.config.confirm_before_quit {
+                         route.confirm_quit();
+                     } else {
++                        for r in self.router.routes.values_mut() {
++                            r.window.save_geometry();
++                        }
+                         event_loop.exit();
+                     }
+                 }
+@@ -864,6 +867,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                             &mut route.window.screen.sugarloaf,
+                         )
+                     {
++                        route.window.save_geometry();
+                         self.router.routes.remove(&window_id);
+ 
+                         // Unschedule pending events.
+@@ -1161,6 +1165,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+             }
+             #[cfg(target_os = "macos")]
+             RioEventType::Rio(RioEvent::CloseWindow) => {
++                if let Some(route) = self.router.routes.get_mut(&window_id) {
++                    route.window.save_geometry();
++                }
+                 self.router.routes.remove(&window_id);
+                 if self.router.routes.is_empty() && !self.config.confirm_before_quit {
+                     event_loop.exit();
+@@ -1307,6 +1314,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 // Either way, by the time we see `CloseRequested`
+                 // the user has already confirmed — just close.
+                 if cfg!(any(target_os = "macos", target_os = "windows")) {
++                    route.window.save_geometry();
+                     self.router.routes.remove(&window_id);
+                     if self.router.routes.is_empty() {
+                         event_loop.exit();
+@@ -1318,6 +1326,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     route.confirm_quit();
+                     return;
+                 } else {
++                    route.window.save_geometry();
+                     self.router.routes.remove(&window_id);
+                 }
+ 
+@@ -2291,6 +2300,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+             }
+ 
+             WindowEvent::Moved(_) => {
++                route.window.note_geometry();
+                 route.window.sync_refresh_rate();
+             }
+ 
+@@ -2300,6 +2310,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 }
+ 
+                 route.window.screen.resize(new_size);
++                route.window.note_geometry();
+                 route.window.sync_refresh_rate();
+                 if self.title_tracks_size {
+                     route.window.screen.refresh_titles();
+@@ -2316,6 +2327,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     .window
+                     .screen
+                     .set_scale(scale, route.window.winit_window.inner_size());
++                route.window.note_geometry();
+                 route.window.update_vblank_interval();
+                 route.window.sync_refresh_rate();
+                 route.request_redraw();
+@@ -2486,6 +2498,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+     // This is irreversible - if this event is emitted, it is guaranteed to be the last event that gets emitted.
+     // You generally want to treat this as an “do on quit” event.
+     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
++        for route in self.router.routes.values_mut() {
++            route.window.save_geometry();
++        }
+         // Ensure that all the windows are dropped, so the destructors for
+         // Renderer and contexts ran.
+         self.router.routes.clear();
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index 35795d2..e92da6f 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -18,6 +18,7 @@ mod mouse;
+ #[cfg(windows)]
+ mod panic;
+ mod panterm_exit;
++mod panterm_geometry;
+ mod panterm_policy;
+ mod panterm_refresh;
+ mod platform;
+diff --git a/frontends/rioterm/src/panterm_geometry.rs b/frontends/rioterm/src/panterm_geometry.rs
+new file mode 100644
+index 0000000..a2e99bd
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_geometry.rs
+@@ -0,0 +1,660 @@
++//! PanTerm window geometry persistence and first-launch maximize policy.
++//!
++//! Product decision (Q2 A, 2026-12-06):
++//! - First launch (no saved state in `--config-dir`) opens maximized in the
++//!   monitor work area (a normal decorated window, not borderless fullscreen).
++//! - PanTerm saves and restores unmaximized size (logical px), outer position
++//!   (physical px), and maximized state in `<config-dir>/window-state.toml`.
++//! - Restored coordinates are validated against live monitors so unplugging an
++//!   external display never strands the window off-screen.
++//! - Explicit `window.mode = "Fullscreen"` or explicit `window.columns`/`rows`
++//!   still take precedence.
++
++use rio_backend::config::window::WindowMode;
++use rio_backend::config::Config;
++use rio_window::dpi::{LogicalSize, PhysicalPosition};
++use rio_window::event_loop::ActiveEventLoop;
++use rio_window::window::{Fullscreen, Window, WindowAttributes};
++use std::path::{Path, PathBuf};
++
++use crate::router::{DEFAULT_MINIMUM_WINDOW_HEIGHT, DEFAULT_MINIMUM_WINDOW_WIDTH};
++
++pub const WINDOW_STATE_FILE_NAME: &str = "window-state.toml";
++const WINDOW_STATE_TMP_PREFIX: &str = ".window-state.toml.tmp.";
++pub const WINDOW_STATE_VERSION: u32 = 1;
++const MAX_REASONABLE_LOGICAL_DIMENSION: u32 = 16_384;
++const TITLEBAR_OVERLAP_MIN_PX: i32 = 64;
++
++/// Returns true when `path` is PanTerm's window-state file (or its atomic temp
++/// file) inside `--config-dir`, so the config watcher ignores geometry writes.
++pub fn is_window_state_path(path: &Path) -> bool {
++    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
++        return false;
++    };
++    name == WINDOW_STATE_FILE_NAME || name.starts_with(WINDOW_STATE_TMP_PREFIX)
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct WindowGeometryState {
++    pub version: u32,
++    pub maximized: bool,
++    /// Unmaximized inner width in logical pixels.
++    pub width: Option<u32>,
++    /// Unmaximized inner height in logical pixels.
++    pub height: Option<u32>,
++    /// Unmaximized outer X position in physical pixels.
++    pub x: Option<i32>,
++    /// Unmaximized outer Y position in physical pixels.
++    pub y: Option<i32>,
++}
++
++impl WindowGeometryState {
++    pub fn first_launch() -> Self {
++        Self {
++            version: WINDOW_STATE_VERSION,
++            maximized: true,
++            width: None,
++            height: None,
++            x: None,
++            y: None,
++        }
++    }
++
++    pub fn serialize_toml(&self) -> String {
++        let mut out = format!(
++            "# Saved PanTerm window geometry (managed by PanTerm).\nversion = {}\nmaximized = {}\n",
++            self.version, self.maximized
++        );
++        if let (Some(w), Some(h)) = (self.width, self.height) {
++            out.push_str(&format!("width = {w}\nheight = {h}\n"));
++        }
++        if let (Some(x), Some(y)) = (self.x, self.y) {
++            out.push_str(&format!("x = {x}\ny = {y}\n"));
++        }
++        out
++    }
++
++    pub fn parse_toml(input: &str) -> Option<Self> {
++        let mut version: Option<u32> = None;
++        let mut maximized: Option<bool> = None;
++        let mut width: Option<u32> = None;
++        let mut height: Option<u32> = None;
++        let mut x: Option<i32> = None;
++        let mut y: Option<i32> = None;
++
++        for raw_line in input.lines() {
++            let line = raw_line.split('#').next().unwrap_or("").trim();
++            if line.is_empty() {
++                continue;
++            }
++            let (key, val) = line.split_once('=')?;
++            let key = key.trim();
++            let val = val.trim();
++            match key {
++                "version" => version = Some(val.parse().ok()?),
++                "maximized" => maximized = Some(val.parse().ok()?),
++                "width" => width = Some(val.parse().ok()?),
++                "height" => height = Some(val.parse().ok()?),
++                "x" => x = Some(val.parse().ok()?),
++                "y" => y = Some(val.parse().ok()?),
++                _ => {}
++            }
++        }
++
++        let version = version.unwrap_or(WINDOW_STATE_VERSION);
++        if version != WINDOW_STATE_VERSION {
++            return None;
++        }
++        let maximized = maximized?;
++        let (width, height) = match (width, height) {
++            (Some(w), Some(h)) if is_valid_logical_size(w, h) => (Some(w), Some(h)),
++            _ => (None, None),
++        };
++        let (x, y) = match (x, y) {
++            (Some(px), Some(py)) => (Some(px), Some(py)),
++            _ => (None, None),
++        };
++
++        Some(Self {
++            version,
++            maximized,
++            width,
++            height,
++            x,
++            y,
++        })
++    }
++}
++
++#[inline]
++fn is_valid_logical_size(width: u32, height: u32) -> bool {
++    width >= DEFAULT_MINIMUM_WINDOW_WIDTH as u32
++        && height >= DEFAULT_MINIMUM_WINDOW_HEIGHT as u32
++        && width <= MAX_REASONABLE_LOGICAL_DIMENSION
++        && height <= MAX_REASONABLE_LOGICAL_DIMENSION
++}
++
++/// Physical bounds and scale factor of one live monitor.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct MonitorRect {
++    pub x: i32,
++    pub y: i32,
++    pub width: u32,
++    pub height: u32,
++    pub scale_factor: f64,
++}
++
++impl MonitorRect {
++    fn logical_size(self) -> (u32, u32) {
++        let scale = if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
++            self.scale_factor
++        } else {
++            1.0
++        };
++        (
++            ((self.width as f64) / scale).round().max(1.0) as u32,
++            ((self.height as f64) / scale).round().max(1.0) as u32,
++        )
++    }
++
++    fn contains_point(self, px: i32, py: i32) -> bool {
++        let right = self.x.saturating_add(self.width as i32);
++        let bottom = self.y.saturating_add(self.height as i32);
++        px >= self.x && px < right && py >= self.y && py < bottom
++    }
++
++    /// True if a window anchored at physical `(px, py)` with physical width
++    /// `phys_w` exposes a grab-able portion of its top bar on this monitor.
++    fn overlaps_top_bar(self, px: i32, py: i32, phys_w: i32) -> bool {
++        let mon_right = self.x.saturating_add(self.width as i32);
++        let mon_bottom = self.y.saturating_add(self.height as i32);
++        let win_right = px.saturating_add(phys_w.max(TITLEBAR_OVERLAP_MIN_PX));
++        let win_top_bottom = py.saturating_add(TITLEBAR_OVERLAP_MIN_PX);
++
++        let overlap_x = mon_right.min(win_right) - self.x.max(px);
++        let overlap_y = mon_bottom.min(win_top_bottom) - self.y.max(py);
++        let min_x = TITLEBAR_OVERLAP_MIN_PX.min(self.width as i32);
++        overlap_x >= min_x && overlap_y > 0
++    }
++}
++
++pub fn collect_monitor_rects(event_loop: &ActiveEventLoop) -> Vec<MonitorRect> {
++    event_loop
++        .available_monitors()
++        .map(|monitor| {
++            let pos = monitor.position();
++            let size = monitor.size();
++            MonitorRect {
++                x: pos.x,
++                y: pos.y,
++                width: size.width,
++                height: size.height,
++                scale_factor: monitor.scale_factor(),
++            }
++        })
++        .collect()
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum StartupGeometry {
++    Fullscreen,
++    ExplicitGrid,
++    Restored {
++        maximized: bool,
++        width: Option<u32>,
++        height: Option<u32>,
++        x: Option<i32>,
++        y: Option<i32>,
++    },
++}
++
++impl StartupGeometry {
++    pub fn is_maximized(&self) -> bool {
++        matches!(
++            self,
++            StartupGeometry::Restored {
++                maximized: true,
++                ..
++            }
++        )
++    }
++}
++
++/// Resolve initial window geometry from config, optional saved state, and live
++/// monitors.
++pub fn resolve_startup_geometry(
++    config: &Config,
++    saved: Option<&WindowGeometryState>,
++    monitors: &[MonitorRect],
++) -> StartupGeometry {
++    if config.window.mode == WindowMode::Fullscreen {
++        return StartupGeometry::Fullscreen;
++    }
++    if config.window.columns.is_some() || config.window.rows.is_some() {
++        return StartupGeometry::ExplicitGrid;
++    }
++
++    let Some(saved) = saved else {
++        // First launch: maximized in the monitor work area.
++        return StartupGeometry::Restored {
++            maximized: true,
++            width: None,
++            height: None,
++            x: None,
++            y: None,
++        };
++    };
++
++    let mut width = saved.width;
++    let mut height = saved.height;
++    let mut pos = match (saved.x, saved.y) {
++        (Some(x), Some(y)) => Some((x, y)),
++        _ => None,
++    };
++
++    let matched_monitor = if let Some((px, py)) = pos {
++        if monitors.is_empty() {
++            pos = None;
++            None
++        } else {
++            let found = monitors.iter().copied().find(|m| {
++                let phys_w = width
++                    .map(|w| ((w as f64) * m.scale_factor.max(1.0)).round() as i32)
++                    .unwrap_or(DEFAULT_MINIMUM_WINDOW_WIDTH);
++                m.overlaps_top_bar(px, py, phys_w)
++            });
++            if found.is_none() {
++                // Saved monitor was disconnected or moved; let the OS place the window.
++                pos = None;
++            }
++            found
++        }
++    } else {
++        None
++    };
++
++    let clamp_monitor = matched_monitor.or_else(|| monitors.first().copied());
++    if let (Some(w), Some(h), Some(mon)) = (width, height, clamp_monitor) {
++        let (max_w, max_h) = mon.logical_size();
++        let min_w = DEFAULT_MINIMUM_WINDOW_WIDTH as u32;
++        let min_h = DEFAULT_MINIMUM_WINDOW_HEIGHT as u32;
++        width = Some(w.clamp(min_w, max_w.max(min_w)));
++        height = Some(h.clamp(min_h, max_h.max(min_h)));
++    }
++
++    StartupGeometry::Restored {
++        maximized: saved.maximized,
++        width,
++        height,
++        x: pos.map(|(x, _)| x),
++        y: pos.map(|(_, y)| y),
++    }
++}
++
++pub fn apply_startup_geometry(
++    mut window_builder: WindowAttributes,
++    config: &Config,
++    startup: &StartupGeometry,
++) -> WindowAttributes {
++    match *startup {
++        StartupGeometry::Fullscreen => {
++            window_builder =
++                window_builder.with_fullscreen(Some(Fullscreen::Borderless(None)));
++        }
++        StartupGeometry::ExplicitGrid => {
++            window_builder = window_builder.with_inner_size(LogicalSize {
++                width: config.window.width,
++                height: config.window.height,
++            });
++        }
++        StartupGeometry::Restored {
++            maximized,
++            width,
++            height,
++            x,
++            y,
++        } => {
++            if let (Some(w), Some(h)) = (width, height) {
++                window_builder =
++                    window_builder.with_inner_size(LogicalSize::new(w, h));
++            }
++            if let (Some(px), Some(py)) = (x, y) {
++                window_builder =
++                    window_builder.with_position(PhysicalPosition::new(px, py));
++            }
++            if maximized {
++                window_builder = window_builder.with_maximized(true);
++            }
++        }
++    }
++    window_builder
++}
++
++pub fn state_file_path(config_dir: &Path) -> PathBuf {
++    config_dir.join(WINDOW_STATE_FILE_NAME)
++}
++
++pub fn load_window_state(config_dir: &Path) -> Option<WindowGeometryState> {
++    let path = state_file_path(config_dir);
++    let content = match std::fs::read_to_string(&path) {
++        Ok(c) => c,
++        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
++        Err(err) => {
++            tracing::warn!("panterm geometry: failed to read {}: {err}", path.display());
++            return None;
++        }
++    };
++    let parsed = WindowGeometryState::parse_toml(&content);
++    if parsed.is_none() {
++        tracing::warn!(
++            "panterm geometry: ignoring malformed state file {}",
++            path.display()
++        );
++    }
++    parsed
++}
++
++pub fn save_window_state(
++    config_dir: &Path,
++    state: &WindowGeometryState,
++) -> std::io::Result<()> {
++    std::fs::create_dir_all(config_dir)?;
++    let path = state_file_path(config_dir);
++    let tmp_name = format!("{WINDOW_STATE_TMP_PREFIX}{}", std::process::id());
++    let tmp_path = config_dir.join(tmp_name);
++    let body = state.serialize_toml();
++    std::fs::write(&tmp_path, body)?;
++    if let Err(err) = std::fs::rename(&tmp_path, &path) {
++        let _ = std::fs::remove_file(&tmp_path);
++        return Err(err);
++    }
++    Ok(())
++}
++
++/// Tracks a live window's normal (unmaximized) geometry and maximized flag and
++/// persists changes atomically to `<config-dir>/window-state.toml` on close.
++#[derive(Debug, Clone)]
++pub struct WindowGeometryTracker {
++    enabled: bool,
++    config_dir: PathBuf,
++    state: WindowGeometryState,
++    last_saved: Option<WindowGeometryState>,
++    seen_live_event: bool,
++}
++
++impl WindowGeometryTracker {
++    pub fn new(
++        config_dir: PathBuf,
++        loaded: Option<WindowGeometryState>,
++        initial_maximized: bool,
++        enabled: bool,
++    ) -> Self {
++        let state = match loaded.clone() {
++            Some(mut s) => {
++                s.maximized = initial_maximized;
++                s
++            }
++            None => WindowGeometryState {
++                maximized: initial_maximized,
++                ..WindowGeometryState::first_launch()
++            },
++        };
++        Self {
++            enabled,
++            config_dir,
++            state,
++            last_saved: loaded,
++            seen_live_event: false,
++        }
++    }
++
++    pub fn note_window_state(&mut self, window: &Window) {
++        if !self.enabled {
++            return;
++        }
++        if window.fullscreen().is_some() || window.is_minimized().unwrap_or(false) {
++            return;
++        }
++
++        self.seen_live_event = true;
++        let is_maximized = window.is_maximized();
++        self.state.maximized = is_maximized;
++
++        if !is_maximized {
++            let size = window.inner_size();
++            let scale = window.scale_factor();
++            let scale = if scale.is_finite() && scale > 0.0 {
++                scale
++            } else {
++                1.0
++            };
++            let logical_w = ((size.width as f64) / scale).round() as u32;
++            let logical_h = ((size.height as f64) / scale).round() as u32;
++            if is_valid_logical_size(logical_w, logical_h) {
++                self.state.width = Some(logical_w);
++                self.state.height = Some(logical_h);
++            }
++            if let Ok(pos) = window.outer_position() {
++                self.state.x = Some(pos.x);
++                self.state.y = Some(pos.y);
++            }
++        } else if let Some(monitor) = window.current_monitor() {
++            // If maximized on a different monitor than the saved restored
++            // position (e.g. Win+Shift+Arrow while maximized), anchor the
++            // restored point inside the current monitor so the next launch
++            // maximizes onto this monitor.
++            let mpos = monitor.position();
++            let msize = monitor.size();
++            let rect = MonitorRect {
++                x: mpos.x,
++                y: mpos.y,
++                width: msize.width,
++                height: msize.height,
++                scale_factor: monitor.scale_factor(),
++            };
++            let on_current = match (self.state.x, self.state.y) {
++                (Some(px), Some(py)) => rect.contains_point(px, py),
++                _ => false,
++            };
++            if !on_current && msize.width > 0 && msize.height > 0 {
++                let inset_x = TITLEBAR_OVERLAP_MIN_PX.min((msize.width / 4) as i32);
++                let inset_y = TITLEBAR_OVERLAP_MIN_PX.min((msize.height / 4) as i32);
++                self.state.x = Some(mpos.x.saturating_add(inset_x));
++                self.state.y = Some(mpos.y.saturating_add(inset_y));
++            }
++        }
++    }
++
++    pub fn save_if_changed(&mut self, window: &Window) {
++        if !self.enabled {
++            return;
++        }
++        if self.seen_live_event {
++            self.note_window_state(window);
++        }
++        if self.last_saved.as_ref() == Some(&self.state) {
++            return;
++        }
++        match save_window_state(&self.config_dir, &self.state) {
++            Ok(()) => {
++                self.last_saved = Some(self.state.clone());
++            }
++            Err(err) => {
++                tracing::warn!(
++                    "panterm geometry: failed to save {}: {err}",
++                    state_file_path(&self.config_dir).display()
++                );
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn monitor(x: i32, y: i32, width: u32, height: u32, scale_factor: f64) -> MonitorRect {
++        MonitorRect {
++            x,
++            y,
++            width,
++            height,
++            scale_factor,
++        }
++    }
++
++    #[test]
++    fn first_launch_opens_maximized_unless_explicitly_overridden() {
++        let cfg = Config::default();
++        let mons = [monitor(0, 0, 1920, 1080, 1.0)];
++        assert_eq!(
++            resolve_startup_geometry(&cfg, None, &mons),
++            StartupGeometry::Restored {
++                maximized: true,
++                width: None,
++                height: None,
++                x: None,
++                y: None,
++            }
++        );
++
++        let mut fs_cfg = Config::default();
++        fs_cfg.window.mode = WindowMode::Fullscreen;
++        assert_eq!(
++            resolve_startup_geometry(&fs_cfg, None, &mons),
++            StartupGeometry::Fullscreen
++        );
++
++        let mut grid_cfg = Config::default();
++        grid_cfg.window.columns = Some(120);
++        assert_eq!(
++            resolve_startup_geometry(&grid_cfg, None, &mons),
++            StartupGeometry::ExplicitGrid
++        );
++    }
++
++    #[test]
++    fn restores_valid_geometry_and_clamps_to_monitor() {
++        let cfg = Config::default();
++        let mons = [monitor(0, 0, 1920, 1080, 1.0), monitor(1920, 0, 2560, 1440, 2.0)];
++
++        let saved = WindowGeometryState {
++            version: WINDOW_STATE_VERSION,
++            maximized: false,
++            width: Some(1100),
++            height: Some(700),
++            x: Some(2000),
++            y: Some(100),
++        };
++        assert_eq!(
++            resolve_startup_geometry(&cfg, Some(&saved), &mons),
++            StartupGeometry::Restored {
++                maximized: false,
++                width: Some(1100),
++                height: Some(700),
++                x: Some(2000),
++                y: Some(100),
++            }
++        );
++
++        // Oversized saved window gets clamped to monitor logical size (1280x720 at 2x).
++        let oversized = WindowGeometryState {
++            version: WINDOW_STATE_VERSION,
++            maximized: false,
++            width: Some(2000),
++            height: Some(1200),
++            x: Some(2000),
++            y: Some(100),
++        };
++        assert_eq!(
++            resolve_startup_geometry(&cfg, Some(&oversized), &mons),
++            StartupGeometry::Restored {
++                maximized: false,
++                width: Some(1280),
++                height: Some(720),
++                x: Some(2000),
++                y: Some(100),
++            }
++        );
++    }
++
++    #[test]
++    fn offscreen_monitor_position_is_dropped_while_keeping_size() {
++        let cfg = Config::default();
++        let mons = [monitor(0, 0, 1920, 1080, 1.0)];
++        let disconnected = WindowGeometryState {
++            version: WINDOW_STATE_VERSION,
++            maximized: false,
++            width: Some(1000),
++            height: Some(700),
++            x: Some(2400),
++            y: Some(120),
++        };
++        assert_eq!(
++            resolve_startup_geometry(&cfg, Some(&disconnected), &mons),
++            StartupGeometry::Restored {
++                maximized: false,
++                width: Some(1000),
++                height: Some(700),
++                x: None,
++                y: None,
++            }
++        );
++    }
++
++    #[test]
++    fn toml_roundtrip_and_malformed_handling() {
++        let state = WindowGeometryState {
++            version: WINDOW_STATE_VERSION,
++            maximized: false,
++            width: Some(1280),
++            height: Some(820),
++            x: Some(-1200),
++            y: Some(40),
++        };
++        let toml = state.serialize_toml();
++        assert_eq!(WindowGeometryState::parse_toml(&toml), Some(state));
++
++        let max_only = WindowGeometryState::first_launch();
++        let max_toml = max_only.serialize_toml();
++        assert_eq!(WindowGeometryState::parse_toml(&max_toml), Some(max_only));
++
++        assert_eq!(WindowGeometryState::parse_toml("not valid toml"), None);
++        assert_eq!(
++            WindowGeometryState::parse_toml("version = 99\nmaximized = true\n"),
++            None
++        );
++    }
++
++    #[test]
++    fn watcher_filter_matches_state_and_temp_files_only() {
++        assert!(is_window_state_path(Path::new("/cfg/window-state.toml")));
++        assert!(is_window_state_path(Path::new(
++            "/cfg/.window-state.toml.tmp.1234"
++        )));
++        assert!(!is_window_state_path(Path::new("/cfg/config.toml")));
++        assert!(!is_window_state_path(Path::new(
++            "/cfg/themes/pancode-dark.toml"
++        )));
++    }
++
++    #[test]
++    fn disk_save_and_load_roundtrip() {
++        let dir = std::env::temp_dir().join(format!(
++            "panterm-geom-test-{}",
++            std::process::id()
++        ));
++        let _ = std::fs::remove_dir_all(&dir);
++        let state = WindowGeometryState {
++            version: WINDOW_STATE_VERSION,
++            maximized: true,
++            width: Some(1200),
++            height: Some(800),
++            x: Some(100),
++            y: Some(60),
++        };
++        save_window_state(&dir, &state).expect("save_window_state");
++        assert_eq!(load_window_state(&dir), Some(state));
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++}
+diff --git a/frontends/rioterm/src/router/mod.rs b/frontends/rioterm/src/router/mod.rs
+index 6d16225..30b582f 100644
+--- a/frontends/rioterm/src/router/mod.rs
++++ b/frontends/rioterm/src/router/mod.rs
+@@ -1,9 +1,9 @@
+ pub mod routes;
+ mod window;
+ use crate::event::EventProxy;
+-use crate::router::window::{
+-    configure_window, create_window_builder, DEFAULT_MINIMUM_WINDOW_HEIGHT,
+-    DEFAULT_MINIMUM_WINDOW_WIDTH,
++use crate::router::window::{configure_window, create_window_builder};
++pub(crate) use crate::router::window::{
++    DEFAULT_MINIMUM_WINDOW_HEIGHT, DEFAULT_MINIMUM_WINDOW_WIDTH,
+ };
+ use crate::screen::{Screen, ScreenWindowProperties};
+ use assistant::Assistant;
+@@ -761,6 +761,7 @@ pub struct RouteWindow<'a> {
+     #[cfg_attr(target_os = "macos", allow(dead_code))]
+     pub vblank_interval: Duration,
+     pub refresh_tracker: crate::panterm_refresh::RefreshRateTracker,
++    pub geometry_tracker: crate::panterm_geometry::WindowGeometryTracker,
+     pub winit_window: Window,
+     pub screen: Screen<'a>,
+ }
+@@ -881,6 +882,14 @@ impl<'a> RouteWindow<'a> {
+         }
+     }
+ 
++    pub fn note_geometry(&mut self) {
++        self.geometry_tracker.note_window_state(&self.winit_window);
++    }
++
++    pub fn save_geometry(&mut self) {
++        self.geometry_tracker.save_if_changed(&self.winit_window);
++    }
++
+     fn broadcast_refresh_rate(
+         &mut self,
+         millihertz: Option<u32>,
+@@ -921,6 +930,26 @@ impl<'a> RouteWindow<'a> {
+         let mut window_builder =
+             create_window_builder(window_name, config, tab_id, app_id, quake);
+ 
++        let config_dir = rio_backend::config::config_dir_path();
++        let (saved_geometry, startup_maximized) = if !quake {
++            let saved = crate::panterm_geometry::load_window_state(&config_dir);
++            let monitors = crate::panterm_geometry::collect_monitor_rects(event_loop);
++            let startup = crate::panterm_geometry::resolve_startup_geometry(
++                config,
++                saved.as_ref(),
++                &monitors,
++            );
++            let is_max = startup.is_maximized();
++            window_builder = crate::panterm_geometry::apply_startup_geometry(
++                window_builder,
++                config,
++                &startup,
++            );
++            (saved, is_max)
++        } else {
++            (None, false)
++        };
++
+         // The quake window starts hidden; the caller anchors it to the
+         // monitor under the cursor and shows it (position changes on
+         // every toggle, not just at creation).
+@@ -1006,6 +1035,12 @@ impl<'a> RouteWindow<'a> {
+             refresh_tracker: crate::panterm_refresh::RefreshRateTracker::new(
+                 initial_refresh_mhz,
+             ),
++            geometry_tracker: crate::panterm_geometry::WindowGeometryTracker::new(
++                config_dir,
++                saved_geometry,
++                startup_maximized,
++                !quake,
++            ),
+             render_timestamp: Instant::now(),
+             is_focused,
+             focus_seen: false,
+diff --git a/frontends/rioterm/src/router/window.rs b/frontends/rioterm/src/router/window.rs
+index 04a2773..5392ee9 100644
+--- a/frontends/rioterm/src/router/window.rs
++++ b/frontends/rioterm/src/router/window.rs
+@@ -1,8 +1,6 @@
+-use rio_backend::config::window::{Decorations, WindowMode};
++use rio_backend::config::window::Decorations;
+ use rio_backend::config::Config;
+-use rio_window::window::{
+-    CursorIcon, Fullscreen, Icon, ImePurpose, Window, WindowAttributes,
+-};
++use rio_window::window::{CursorIcon, Icon, ImePurpose, Window, WindowAttributes};
+ 
+ pub const LOGO_ICON: &[u8] = include_bytes!("./resources/images/panterm-logo.ico");
+ // Terminal W/H constraints
+@@ -150,27 +148,9 @@ pub fn create_window_builder(
+         window_builder = window_builder.with_cloaked(true);
+     }
+ 
+-    // The quake window ignores `window.mode`: a fullscreen or
+-    // maximized mode would defeat the dropdown, and its geometry is
+-    // recomputed from the target monitor on every show anyway.
+-    if !quake {
+-        match config.window.mode {
+-            WindowMode::Fullscreen => {
+-                window_builder =
+-                    window_builder.with_fullscreen(Some(Fullscreen::Borderless(None)));
+-            }
+-            WindowMode::Maximized => {
+-                window_builder = window_builder.with_maximized(true);
+-            }
+-            _ => {
+-                window_builder =
+-                    window_builder.with_inner_size(rio_window::dpi::LogicalSize {
+-                        width: config.window.width,
+-                        height: config.window.height,
+-                    })
+-            }
+-        };
+-    }
++    // Non-quake startup geometry (first-launch maximized + persisted
++    // size/position/maximized restore) is applied in `RouteWindow::from_target`
++    // via `panterm_geometry::apply_startup_geometry`.
+ 
+     window_builder
+ }
+diff --git a/frontends/rioterm/src/watcher.rs b/frontends/rioterm/src/watcher.rs
+index f03d725..cf940f5 100644
+--- a/frontends/rioterm/src/watcher.rs
++++ b/frontends/rioterm/src/watcher.rs
+@@ -37,6 +37,14 @@ pub fn configuration_file_updates<
+                     | EventKind::Create(_)
+                     | EventKind::Modify(_)
+                     | EventKind::Other => {
++                        if !event.paths.is_empty()
++                            && event
++                                .paths
++                                .iter()
++                                .all(|p| crate::panterm_geometry::is_window_state_path(p))
++                        {
++                            continue;
++                        }
+                         tracing::info!(
+                             "config directory has dispatched an event {event:?}"
+                         );
