@@ -1,0 +1,527 @@
+#!/usr/bin/env bash
+# Build PanTerm from pinned upstream Rio sources and the apps/panterm patch queue.
+#
+# All clones, toolchains, caches, and intermediate build artifacts stay inside
+# --work-dir; verified deliverables land in --out-dir. Nothing is written to
+# the repository checkout, ~/.cargo, ~/.rustup, or system /tmp.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
+LOCK_FILE="$SCRIPT_DIR/upstream.lock"
+
+TARGET=""
+WORK_DIR=""
+OUT_DIR=""
+ACCEPT_MS_CRT_SDK_LICENSE=0
+
+usage() {
+	cat <<'EOF'
+Usage: apps/panterm/build.sh --target <triple> --work-dir <dir> --out-dir <dir> [options]
+
+Build PanTerm for a pinned target from apps/panterm/upstream.lock and apps/panterm/patches/.
+
+Supported targets (pinned in apps/panterm/upstream.lock):
+  x86_64-pc-windows-msvc     Cross-compile Windows x64 from Linux x64
+                             (requires --accept-ms-crt-sdk-license)
+  x86_64-unknown-linux-gnu   Build native Linux x64
+
+Required arguments:
+  --target <triple>          Target triple to build (unpinned targets are refused)
+  --work-dir <dir>           Isolated work directory outside the repository
+                             (holds TMPDIR, CARGO_HOME, RUSTUP_HOME, XWIN_CACHE_DIR,
+                              XDG_CACHE_HOME, downloads, patched source, and target/)
+  --out-dir <dir>            Output directory outside the repository for the artifact
+
+Conditional required arguments:
+  --accept-ms-crt-sdk-license
+                             Required for x86_64-pc-windows-msvc. Explicitly accepts the
+                             Microsoft Visual Studio and Windows SDK EULA on the caller's
+                             behalf when cargo-xwin downloads build-time CRT/SDK headers
+                             and import libraries (never redistributed).
+
+Options:
+  -h, --help                 Show this help message
+EOF
+}
+
+die() {
+	printf 'panterm build: error: %s\n' "$*" >&2
+	exit 1
+}
+
+log() {
+	printf 'panterm build: %s\n' "$*"
+}
+
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--target)
+			[[ $# -ge 2 ]] || die "--target requires a value"
+			TARGET="$2"
+			shift 2
+			;;
+		--work-dir)
+			[[ $# -ge 2 ]] || die "--work-dir requires a value"
+			WORK_DIR="$2"
+			shift 2
+			;;
+		--out-dir)
+			[[ $# -ge 2 ]] || die "--out-dir requires a value"
+			OUT_DIR="$2"
+			shift 2
+			;;
+		--accept-ms-crt-sdk-license)
+			ACCEPT_MS_CRT_SDK_LICENSE=1
+			shift
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		*)
+			die "unknown argument: $1 (see --help)"
+			;;
+	esac
+done
+
+[[ -n "$TARGET" ]] || die "missing required --target"
+[[ -n "$WORK_DIR" ]] || die "missing required --work-dir"
+[[ -n "$OUT_DIR" ]] || die "missing required --out-dir"
+[[ -f "$LOCK_FILE" ]] || die "missing lock file: $LOCK_FILE"
+
+case "$TARGET" in
+	x86_64-pc-windows-msvc)
+		if [[ "$ACCEPT_MS_CRT_SDK_LICENSE" -ne 1 ]]; then
+			die "target x86_64-pc-windows-msvc downloads the Microsoft Visual Studio CRT and Windows 11 SDK via cargo-xwin, which accepts Microsoft's EULA on your behalf; re-run with --accept-ms-crt-sdk-license to accept explicitly"
+		fi
+		;;
+	x86_64-unknown-linux-gnu)
+		;;
+	*)
+		die "unsupported or unpinned target '$TARGET'; supported targets are x86_64-pc-windows-msvc and x86_64-unknown-linux-gnu"
+		;;
+esac
+
+HOST_OS="$(uname -s)"
+HOST_ARCH="$(uname -m)"
+if [[ "$HOST_OS" != "Linux" || "$HOST_ARCH" != "x86_64" ]]; then
+	die "pinned toolchain inputs in upstream.lock target a Linux x86_64 build host (found $HOST_OS $HOST_ARCH)"
+fi
+
+for cmd in git curl tar unzip python3 sha256sum; do
+	command -v "$cmd" >/dev/null 2>&1 || die "required host tool not found on PATH: $cmd"
+done
+
+mkdir -p "$WORK_DIR" "$OUT_DIR"
+WORK_DIR="$(cd "$WORK_DIR" && pwd -P)"
+OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
+
+# Guard: never allow clones, toolchains, or artifacts inside the git checkout.
+case "$WORK_DIR" in
+	"$REPO_ROOT"|"$REPO_ROOT"/*)
+		die "--work-dir must be outside the repository ($REPO_ROOT): $WORK_DIR"
+		;;
+esac
+case "$OUT_DIR" in
+	"$REPO_ROOT"|"$REPO_ROOT"/*)
+		die "--out-dir must be outside the repository ($REPO_ROOT): $OUT_DIR"
+		;;
+esac
+
+# Parse upstream.lock into shell variables with zero hardcoded pins.
+eval "$(python3 - "$LOCK_FILE" <<'PY'
+import shlex, sys, tomllib
+
+with open(sys.argv[1], "rb") as f:
+    lock = tomllib.load(f)
+
+pairs = {
+    "PANTERM_VERSION": lock["panterm"]["version"],
+    "PANTERM_PRODUCT_NAME": lock["panterm"]["product_name"],
+    "PANTERM_WINDOW_TITLE": lock["panterm"]["window_title"],
+    "PANTERM_COMPANY_NAME": lock["panterm"]["company_name"],
+    "PANTERM_APP_ID": lock["panterm"]["app_id"],
+    "PANTERM_BUNDLE_IDENTIFIER": lock["panterm"]["bundle_identifier"],
+    "UPSTREAM_REPO": lock["upstream"]["repo"],
+    "UPSTREAM_TAG": lock["upstream"]["tag"],
+    "UPSTREAM_SHA": lock["upstream"]["sha"],
+    "CARGO_XWIN_VERSION": lock["tools"]["cargo_xwin"]["version"],
+    "CARGO_XWIN_URL": lock["tools"]["cargo_xwin"]["url"],
+    "CARGO_XWIN_SHA256": lock["tools"]["cargo_xwin"]["sha256"],
+    "LLVM_VERSION": lock["tools"]["llvm"]["version"],
+    "LLVM_URL": lock["tools"]["llvm"]["url"],
+    "LLVM_SHA256": lock["tools"]["llvm"]["sha256"],
+    "GLSLANG_VERSION": lock["tools"]["glslang"]["version"],
+    "GLSLANG_URL": lock["tools"]["glslang"]["url"],
+    "GLSLANG_SHA256": lock["tools"]["glslang"]["sha256"],
+    "LOCK_XWIN_VERSION": lock["tools"]["xwin"]["version"],
+    "LOCK_XWIN_SDK_VERSION": lock["tools"]["xwin"]["sdk_version"],
+    "LOCK_XWIN_CRT_VERSION": lock["tools"]["xwin"]["crt_version"],
+    "CONPTY_VERSION": lock["packages"]["conpty"]["version"],
+    "CONPTY_URL": lock["packages"]["conpty"]["url"],
+    "CONPTY_SHA256": lock["packages"]["conpty"]["sha256"],
+    "CONPTY_DLL_MEMBER": lock["packages"]["conpty"]["conpty_dll_member"],
+    "CONPTY_DLL_SHA256": lock["packages"]["conpty"]["conpty_dll_sha256"],
+    "OPENCONSOLE_X64_MEMBER": lock["packages"]["conpty"]["openconsole_x64_member"],
+    "OPENCONSOLE_X64_SHA256": lock["packages"]["conpty"]["openconsole_x64_sha256"],
+    "DEJAVU_URL": lock["fonts"]["dejavu"]["url"],
+    "DEJAVU_SHA256": lock["fonts"]["dejavu"]["sha256"],
+    "DEJAVU_MONO_MEMBER": lock["fonts"]["dejavu"]["mono_member"],
+    "DEJAVU_MONO_SHA256": lock["fonts"]["dejavu"]["mono_sha256"],
+    "DEJAVU_SANS_MEMBER": lock["fonts"]["dejavu"]["sans_member"],
+    "DEJAVU_SANS_SHA256": lock["fonts"]["dejavu"]["sans_sha256"],
+    "NF_URL": lock["fonts"]["nerd_symbols"]["url"],
+    "NF_SHA256": lock["fonts"]["nerd_symbols"]["sha256"],
+    "NF_MONO_MEMBER": lock["fonts"]["nerd_symbols"]["mono_member"],
+    "NF_MONO_SHA256": lock["fonts"]["nerd_symbols"]["mono_sha256"],
+}
+for k, v in pairs.items():
+    print(f"{k}={shlex.quote(str(v))}")
+PY
+)"
+
+# Isolate every cache, toolchain, temp dir, and cargo target directory inside WORK_DIR.
+export TMPDIR="$WORK_DIR/tmp"
+export CARGO_HOME="$WORK_DIR/cargo-home"
+export RUSTUP_HOME="$WORK_DIR/rustup-home"
+export XWIN_CACHE_DIR="$WORK_DIR/xwin-cache"
+export XDG_CACHE_HOME="$WORK_DIR/xdg-cache"
+export CARGO_TARGET_DIR="$WORK_DIR/target"
+DL_DIR="$WORK_DIR/dl"
+TOOLS_DIR="$WORK_DIR/tools"
+SRC_DIR="$WORK_DIR/src"
+
+mkdir -p "$TMPDIR" "$CARGO_HOME" "$RUSTUP_HOME" "$XWIN_CACHE_DIR" "$XDG_CACHE_HOME" "$CARGO_TARGET_DIR" "$DL_DIR" "$TOOLS_DIR/bin"
+
+# Unset git-hook / worktree env vars so cloning upstream operates cleanly.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
+# Never set global RUSTFLAGS: upstream's .cargo/config.toml sets target-specific flags.
+unset RUSTFLAGS
+
+verify_sha256() {
+	local file="$1"
+	local expected="$2"
+	local actual
+	actual="$(sha256sum "$file" | awk '{print $1}')"
+	if [[ "$actual" != "$expected" ]]; then
+		die "sha256 mismatch for $file: expected $expected, got $actual"
+	fi
+}
+
+fetch_verified() {
+	local url="$1"
+	local dest="$2"
+	local expected="$3"
+	if [[ -f "$dest" ]]; then
+		verify_sha256 "$dest" "$expected"
+		return 0
+	fi
+	log "fetching $(basename "$dest")"
+	local part="${dest}.part.$$"
+	rm -f "$part"
+	curl --fail --location --silent --show-error --retry 3 --retry-delay 2 --output "$part" "$url"
+	verify_sha256 "$part" "$expected"
+	mv -f "$part" "$dest"
+}
+
+# Locate host rustup binary (read-only); all writes go to RUSTUP_HOME inside WORK_DIR.
+RUSTUP_BIN=""
+if command -v rustup >/dev/null 2>&1; then
+	RUSTUP_BIN="$(command -v rustup)"
+elif [[ -x "${HOME:-}/.cargo/bin/rustup" ]]; then
+	RUSTUP_BIN="$HOME/.cargo/bin/rustup"
+else
+	die "rustup not found on PATH or in ~/.cargo/bin/rustup"
+fi
+
+# 1. Verify committed brand icons match assets/pancode-app-icon-512.png.
+log "verifying brand icons against assets/pancode-app-icon-512.png"
+python3 "$SCRIPT_DIR/scripts/generate-icons.py" --check
+
+# 2. Clone pinned upstream Rio and verify the exact full commit SHA.
+log "cloning $UPSTREAM_REPO @ $UPSTREAM_TAG"
+rm -rf "$SRC_DIR"
+git clone -c advice.detachedHead=false --depth 1 --branch "$UPSTREAM_TAG" --quiet "$UPSTREAM_REPO" "$SRC_DIR"
+ACTUAL_SHA="$(git -C "$SRC_DIR" rev-parse HEAD)"
+if [[ "$ACTUAL_SHA" != "$UPSTREAM_SHA" ]]; then
+	die "upstream SHA mismatch for tag $UPSTREAM_TAG: expected $UPSTREAM_SHA, got $ACTUAL_SHA"
+fi
+log "verified upstream commit $ACTUAL_SHA"
+
+# 3. Apply the patch queue in lexical order.
+PATCH_FILES=()
+while IFS= read -r patch_path; do
+	PATCH_FILES+=("$patch_path")
+done < <(LC_ALL=C find "$SCRIPT_DIR/patches" -maxdepth 1 -type f -name '*.patch' | sort)
+[[ ${#PATCH_FILES[@]} -gt 0 ]] || die "no patches found under $SCRIPT_DIR/patches"
+
+for patch_file in "${PATCH_FILES[@]}"; do
+	log "applying patch $(basename "$patch_file")"
+	git -C "$SRC_DIR" apply --check "$patch_file" || die "patch failed check: $(basename "$patch_file")"
+	git -C "$SRC_DIR" apply "$patch_file" || die "patch failed to apply: $(basename "$patch_file")"
+done
+
+# 4. Stage lock file, brand icon, and pinned embedded fallback fonts into the patched source tree.
+cp "$LOCK_FILE" "$SRC_DIR/panterm.lock"
+cp "$SCRIPT_DIR/brand/panterm.ico" "$SRC_DIR/frontends/rioterm/src/router/resources/images/panterm-logo.ico"
+
+DEJAVU_ARCHIVE="$DL_DIR/dejavu-fonts-ttf.tar.bz2"
+NF_ARCHIVE="$DL_DIR/NerdFontsSymbolsOnly.tar.xz"
+fetch_verified "$DEJAVU_URL" "$DEJAVU_ARCHIVE" "$DEJAVU_SHA256"
+fetch_verified "$NF_URL" "$NF_ARCHIVE" "$NF_SHA256"
+
+FONT_STAGE="$SRC_DIR/sugarloaf/src/font/resources/PanTerm"
+mkdir -p "$FONT_STAGE"
+tar -xjf "$DEJAVU_ARCHIVE" -O "$DEJAVU_MONO_MEMBER" > "$FONT_STAGE/DejaVuSansMono.ttf"
+verify_sha256 "$FONT_STAGE/DejaVuSansMono.ttf" "$DEJAVU_MONO_SHA256"
+tar -xjf "$DEJAVU_ARCHIVE" -O "$DEJAVU_SANS_MEMBER" > "$FONT_STAGE/DejaVuSans.ttf"
+verify_sha256 "$FONT_STAGE/DejaVuSans.ttf" "$DEJAVU_SANS_SHA256"
+tar -xJf "$NF_ARCHIVE" -O "$NF_MONO_MEMBER" > "$FONT_STAGE/SymbolsNerdFontMono-Regular.ttf"
+verify_sha256 "$FONT_STAGE/SymbolsNerdFontMono-Regular.ttf" "$NF_MONO_SHA256"
+
+# 5. Enforce zero gaps against PanCode's derived glyph repertoire.
+log "checking embedded font coverage against PanCode glyph repertoire"
+python3 "$SCRIPT_DIR/scripts/check-glyphs.py" \
+	--repo "$REPO_ROOT" \
+	--font "$SRC_DIR/sugarloaf/src/font/resources/CascadiaCode/CascadiaCodeNF.ttf" \
+	--font "$FONT_STAGE/DejaVuSansMono.ttf" \
+	--font "$FONT_STAGE/DejaVuSans.ttf" \
+	--font "$FONT_STAGE/SymbolsNerdFontMono-Regular.ttf"
+
+# 6. Install the exact Rust toolchain declared by upstream's rust-toolchain.toml into RUSTUP_HOME.
+RUST_CHANNEL="$(python3 - "$SRC_DIR/rust-toolchain.toml" <<'PY'
+import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    print(tomllib.load(f)["toolchain"]["channel"])
+PY
+)"
+[[ -n "$RUST_CHANNEL" ]] || die "could not read toolchain.channel from $SRC_DIR/rust-toolchain.toml"
+log "ensuring Rust toolchain $RUST_CHANNEL in $RUSTUP_HOME"
+if ! "$RUSTUP_BIN" toolchain list | awk '{print $1}' | grep -qx "${RUST_CHANNEL}-x86_64-unknown-linux-gnu"; then
+	"$RUSTUP_BIN" toolchain install "$RUST_CHANNEL" --profile minimal --no-self-update
+fi
+TOOLCHAIN_CARGO="$("$RUSTUP_BIN" which --toolchain "$RUST_CHANNEL" cargo)"
+TOOLCHAIN_BIN="$(dirname "$TOOLCHAIN_CARGO")"
+
+check_no_rio_filenames() {
+	local dir="$1"
+	local hits
+	hits="$(find "$dir" -mindepth 1 -printf '%P\n' | grep -i 'rio' || true)"
+	if [[ -n "$hits" ]]; then
+		die "artifact under $dir contains 'rio' in filename(s): $hits"
+	fi
+}
+
+ARTIFACT_DIR="$OUT_DIR/panterm-$TARGET"
+
+if [[ "$TARGET" == "x86_64-pc-windows-msvc" ]]; then
+	if ! "$RUSTUP_BIN" target list --installed --toolchain "$RUST_CHANNEL" | grep -qx "$TARGET"; then
+		"$RUSTUP_BIN" target add --toolchain "$RUST_CHANNEL" "$TARGET"
+	fi
+
+	# Fetch and extract pinned cargo-xwin.
+	CARGO_XWIN_ARCHIVE="$DL_DIR/cargo-xwin-${CARGO_XWIN_VERSION}.tar.gz"
+	fetch_verified "$CARGO_XWIN_URL" "$CARGO_XWIN_ARCHIVE" "$CARGO_XWIN_SHA256"
+	if [[ ! -x "$TOOLS_DIR/bin/cargo-xwin" ]]; then
+		tar -xzf "$CARGO_XWIN_ARCHIVE" -C "$TOOLS_DIR/bin" cargo-xwin
+		chmod +x "$TOOLS_DIR/bin/cargo-xwin"
+	fi
+
+	# Fetch and extract only the required LLVM tools and lib/clang from the official tarball.
+	LLVM_ARCHIVE="$DL_DIR/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz"
+	LLVM_DIR="$TOOLS_DIR/llvm"
+	LLVM_PREFIX="LLVM-${LLVM_VERSION}-Linux-X64"
+	LLVM_MAJOR="${LLVM_VERSION%%.*}"
+	fetch_verified "$LLVM_URL" "$LLVM_ARCHIVE" "$LLVM_SHA256"
+	if [[ ! -x "$LLVM_DIR/bin/clang-cl" || ! -x "$LLVM_DIR/bin/llvm-rc" || ! -x "$LLVM_DIR/bin/llvm-readobj" ]]; then
+		log "extracting selected LLVM ${LLVM_VERSION} tools and lib/clang"
+		rm -rf "$LLVM_DIR"
+		mkdir -p "$LLVM_DIR"
+		tar -xJf "$LLVM_ARCHIVE" -C "$LLVM_DIR" --strip-components=1 \
+			"$LLVM_PREFIX/bin/clang-${LLVM_MAJOR}" \
+			"$LLVM_PREFIX/bin/clang" \
+			"$LLVM_PREFIX/bin/clang-cl" \
+			"$LLVM_PREFIX/bin/lld" \
+			"$LLVM_PREFIX/bin/lld-link" \
+			"$LLVM_PREFIX/bin/llvm-ar" \
+			"$LLVM_PREFIX/bin/llvm-lib" \
+			"$LLVM_PREFIX/bin/llvm-dlltool" \
+			"$LLVM_PREFIX/bin/llvm-ranlib" \
+			"$LLVM_PREFIX/bin/llvm-rc" \
+			"$LLVM_PREFIX/bin/llvm-mt" \
+			"$LLVM_PREFIX/bin/llvm-readobj" \
+			"$LLVM_PREFIX/bin/llvm-objdump" \
+			"$LLVM_PREFIX/lib/clang"
+	fi
+
+	# Fetch pinned ConPTY NuGet package.
+	CONPTY_NUPKG="$DL_DIR/Microsoft.Windows.Console.ConPTY.${CONPTY_VERSION}.nupkg"
+	fetch_verified "$CONPTY_URL" "$CONPTY_NUPKG" "$CONPTY_SHA256"
+
+	export PATH="$TOOLS_DIR/bin:$LLVM_DIR/bin:$TOOLCHAIN_BIN:$PATH"
+	export CARGO="$TOOLCHAIN_BIN/cargo"
+	export RUSTC="$TOOLCHAIN_BIN/rustc"
+	export RUSTUP_TOOLCHAIN="$RUST_CHANNEL"
+	export XWIN_VERSION="$LOCK_XWIN_VERSION"
+	export XWIN_SDK_VERSION="$LOCK_XWIN_SDK_VERSION"
+	export XWIN_CRT_VERSION="$LOCK_XWIN_CRT_VERSION"
+	export XWIN_ARCH="x86_64"
+	export PANTERM_LLVM_RC="$LLVM_DIR/bin/llvm-rc"
+	# Preserve upstream's --cfg windows_slim_errors while enabling static CRT (+crt-static)
+	# so panterm.exe does not depend on MSVCP140.dll / VCRUNTIME140.dll.
+	export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="--cfg windows_slim_errors -C target-feature=+crt-static"
+
+	log "building $TARGET (Rust $RUST_CHANNEL, XWIN=$XWIN_VERSION CRT=$XWIN_CRT_VERSION SDK=$XWIN_SDK_VERSION)"
+	BUILD_START="$(date +%s)"
+	(
+		cd "$SRC_DIR"
+		"$TOOLS_DIR/bin/cargo-xwin" build --release -p rioterm --features wgpu --locked --target "$TARGET"
+	)
+	BUILD_END="$(date +%s)"
+	log "cargo-xwin build completed in $((BUILD_END - BUILD_START))s"
+
+	EXE="$CARGO_TARGET_DIR/$TARGET/release/panterm.exe"
+	[[ -f "$EXE" ]] || die "expected binary missing: $EXE"
+
+	# Verify PE icon + VERSIONINFO resources and check identity strings.
+	log "verifying Windows PE resources (ICON, GROUP_ICON, VERSIONINFO)"
+	python3 - "$LLVM_DIR/bin/llvm-readobj" "$EXE" "$PANTERM_PRODUCT_NAME" "$PANTERM_VERSION" "$PANTERM_COMPANY_NAME" <<'PY'
+import re, struct, subprocess, sys
+
+readobj, exe_path, product, version, company = sys.argv[1:6]
+dump = subprocess.check_output([readobj, "--coff-resources", exe_path], text=True)
+
+def count_type(type_name: str) -> int:
+    m = re.search(
+        rf"Type:\s+{re.escape(type_name)}\b.*?Number of String Entries:\s+(\d+)\s+Number of ID Entries:\s+(\d+)",
+        dump,
+        re.S,
+    )
+    return (int(m.group(1)) + int(m.group(2))) if m else 0
+
+icons = count_type("ICON")
+group_icons = count_type("GROUP_ICON")
+versions = count_type("VERSIONINFO")
+if icons != 8 or group_icons != 1 or versions != 1:
+    sys.exit(
+        f"PE resource check failed: expected ICON=8 GROUP_ICON=1 VERSIONINFO=1, "
+        f"got ICON={icons} GROUP_ICON={group_icons} VERSIONINFO={versions}"
+    )
+
+# Locate the .rsrc section in the PE file and inspect UTF-16LE strings inside it.
+data = open(exe_path, "rb").read()
+pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+num_sec = struct.unpack_from("<H", data, pe_off + 6)[0]
+opt_size = struct.unpack_from("<H", data, pe_off + 20)[0]
+sec_off = pe_off + 24 + opt_size
+rsrc = b""
+for i in range(num_sec):
+    off = sec_off + i * 40
+    name = data[off:off + 8].rstrip(b"\x00")
+    raw_size, raw_ptr = struct.unpack_from("<II", data, off + 16)
+    if name == b".rsrc":
+        rsrc = data[raw_ptr:raw_ptr + raw_size]
+        break
+if not rsrc:
+    sys.exit("PE .rsrc section not found")
+
+# Extract all UTF-16LE ASCII runs of length >= 3 from .rsrc for VERSIONINFO audit.
+u16_strings = [m.group(0).decode("utf-16le") for m in re.finditer(rb"(?:[\x20-\x7e]\x00){3,}", rsrc)]
+for expected in (product, version, company, "panterm.exe"):
+    if not any(expected in s for s in u16_strings):
+        sys.exit(f"PE VERSIONINFO missing expected string {expected!r}; found: {u16_strings}")
+rio_hits = [s for s in u16_strings if re.search(r"rio", s, re.I)]
+if rio_hits:
+    sys.exit(f"PE VERSIONINFO contains forbidden 'rio' string(s): {rio_hits}")
+print(f"PE resources OK: ICON={icons} GROUP_ICON={group_icons} VERSIONINFO={versions}, strings verified")
+PY
+
+	# Verify static CRT: no MSVCP*, VCRUNTIME*, or CONCRT* DLL imports.
+	log "verifying static CRT (no MSVCP*/VCRUNTIME*/CONCRT* imports)"
+	python3 - "$LLVM_DIR/bin/llvm-readobj" "$EXE" <<'PY'
+import re, subprocess, sys
+
+dump = subprocess.check_output([sys.argv[1], "--coff-imports", sys.argv[2]], text=True)
+dlls = sorted(set(re.findall(r"^\s*Name:\s*(\S+)\s*$", dump, re.M)))
+if not dlls:
+    sys.exit("failed to parse any PE DLL imports")
+forbidden = [d for d in dlls if re.match(r"^(MSVCP|VCRUNTIME|CONCRT)", d, re.I)]
+if forbidden:
+    sys.exit(f"static CRT check failed: forbidden MSVC runtime DLL import(s): {forbidden}")
+print(f"PE imports OK ({len(dlls)} DLLs, zero MSVCP/VCRUNTIME/CONCRT): {', '.join(dlls)}")
+PY
+
+	# Assemble verified Windows artifact directory (never includes .pdb).
+	rm -rf "$ARTIFACT_DIR"
+	mkdir -p "$ARTIFACT_DIR/x64"
+	cp "$EXE" "$ARTIFACT_DIR/panterm.exe"
+	unzip -p "$CONPTY_NUPKG" "$CONPTY_DLL_MEMBER" > "$ARTIFACT_DIR/conpty.dll"
+	verify_sha256 "$ARTIFACT_DIR/conpty.dll" "$CONPTY_DLL_SHA256"
+	unzip -p "$CONPTY_NUPKG" "$OPENCONSOLE_X64_MEMBER" > "$ARTIFACT_DIR/x64/OpenConsole.exe"
+	verify_sha256 "$ARTIFACT_DIR/x64/OpenConsole.exe" "$OPENCONSOLE_X64_SHA256"
+	cp "$SRC_DIR/LICENSE" "$ARTIFACT_DIR/LICENSE"
+	cp "$SRC_DIR/misc/windows/conhost/LICENSE" "$ARTIFACT_DIR/LICENSE-ConPTY.txt"
+	cp "$SCRIPT_DIR/brand/fonts/LICENSE-DejaVu.txt" "$ARTIFACT_DIR/LICENSE-DejaVu.txt"
+	cp "$SCRIPT_DIR/brand/fonts/LICENSE-NerdFonts.txt" "$ARTIFACT_DIR/LICENSE-NerdFonts.txt"
+
+	check_no_rio_filenames "$ARTIFACT_DIR"
+	if find "$ARTIFACT_DIR" -name '*.pdb' | grep -q .; then
+		die "unexpected .pdb file inside artifact $ARTIFACT_DIR"
+	fi
+
+	log "Windows artifact ready: $ARTIFACT_DIR"
+	sha256sum "$ARTIFACT_DIR/panterm.exe" "$ARTIFACT_DIR/conpty.dll" "$ARTIFACT_DIR/x64/OpenConsole.exe"
+else
+	# x86_64-unknown-linux-gnu native build
+	GLSLANG_ARCHIVE="$DL_DIR/glslang-${GLSLANG_VERSION}-linux-x86_64-release.tar.gz"
+	GLSLANG_DIR="$TOOLS_DIR/glslang"
+	fetch_verified "$GLSLANG_URL" "$GLSLANG_ARCHIVE" "$GLSLANG_SHA256"
+	if [[ ! -x "$GLSLANG_DIR/bin/glslangValidator" ]]; then
+		log "extracting pinned glslang ${GLSLANG_VERSION} (GLSL -> SPIR-V shader compiler)"
+		rm -rf "$GLSLANG_DIR"
+		mkdir -p "$GLSLANG_DIR"
+		tar -xzf "$GLSLANG_ARCHIVE" -C "$GLSLANG_DIR" bin/glslang bin/glslangValidator
+	fi
+
+	export PATH="$TOOLCHAIN_BIN:$PATH"
+	export CARGO="$TOOLCHAIN_BIN/cargo"
+	export RUSTC="$TOOLCHAIN_BIN/rustc"
+	export RUSTUP_TOOLCHAIN="$RUST_CHANNEL"
+	export GLSLANG_VALIDATOR="$GLSLANG_DIR/bin/glslangValidator"
+
+	log "building $TARGET (Rust $RUST_CHANNEL)"
+	BUILD_START="$(date +%s)"
+	(
+		cd "$SRC_DIR"
+		cargo build --release -p rioterm --features wgpu --locked --target "$TARGET"
+	)
+	BUILD_END="$(date +%s)"
+	log "cargo build completed in $((BUILD_END - BUILD_START))s"
+
+	BIN="$CARGO_TARGET_DIR/$TARGET/release/panterm"
+	[[ -f "$BIN" ]] || die "expected binary missing: $BIN"
+
+	rm -rf "$ARTIFACT_DIR"
+	mkdir -p "$ARTIFACT_DIR"
+	cp "$BIN" "$ARTIFACT_DIR/panterm"
+	chmod +x "$ARTIFACT_DIR/panterm"
+	cp "$SRC_DIR/LICENSE" "$ARTIFACT_DIR/LICENSE"
+	cp "$SCRIPT_DIR/brand/fonts/LICENSE-DejaVu.txt" "$ARTIFACT_DIR/LICENSE-DejaVu.txt"
+	cp "$SCRIPT_DIR/brand/fonts/LICENSE-NerdFonts.txt" "$ARTIFACT_DIR/LICENSE-NerdFonts.txt"
+
+	check_no_rio_filenames "$ARTIFACT_DIR"
+
+	if command -v objdump >/dev/null 2>&1; then
+		HIGHEST_GLIBC="$(objdump -T "$ARTIFACT_DIR/panterm" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -Vu | tail -n 1 || true)"
+		log "Linux highest GLIBC symbol requirement: ${HIGHEST_GLIBC:-none}"
+	fi
+	if command -v ldd >/dev/null 2>&1; then
+		log "Linux shared library dependencies (ldd):"
+		ldd "$ARTIFACT_DIR/panterm" | sed 's/^/  /'
+	fi
+
+	log "Linux artifact ready: $ARTIFACT_DIR"
+	sha256sum "$ARTIFACT_DIR/panterm"
+fi

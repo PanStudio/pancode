@@ -1,0 +1,205 @@
+From fcf30da9a6082ec41b4f9508ca546da06c5fbda9 Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Sun, 6 Dec 2026 17:57:23 -0600
+Subject: [PATCH] panterm: prefer DX12 first on Windows with Backends::all()
+ fallback
+
+What PanCode gets:
+- Cuts ~140 ms from Windows GPU startup without requiring `WGPU_BACKEND=dx12`
+  in the environment: upstream's `Backends::all()` causes wgpu to probe Vulkan
+  (loading `vulkan-1.dll` and enumerating ICDs), DX12, and GLES sequentially.
+- `sugarloaf/src/context/panterm_backend.rs` tries `wgpu::Backends::DX12`
+  first on Windows and falls back to `Backends::all()` if DX12 fails to produce
+  a surface, adapter, or device. `WGPU_BACKEND` still wins unconditionally when
+  set, and translucent windows retain the alpha-capable adapter path.
+
+---
+ sugarloaf/src/context/mod.rs             |   2 +
+ sugarloaf/src/context/panterm_backend.rs | 103 +++++++++++++++++++++++
+ sugarloaf/src/context/webgpu.rs          |  30 +++++++
+ sugarloaf/src/sugarloaf.rs               |   1 +
+ 4 files changed, 136 insertions(+)
+ create mode 100644 sugarloaf/src/context/panterm_backend.rs
+
+diff --git a/sugarloaf/src/context/mod.rs b/sugarloaf/src/context/mod.rs
+index 408f03d..69af9b9 100644
+--- a/sugarloaf/src/context/mod.rs
++++ b/sugarloaf/src/context/mod.rs
+@@ -4,6 +4,8 @@ pub mod metal;
+ #[cfg(target_os = "linux")]
+ pub mod vulkan;
+ #[cfg(feature = "wgpu")]
++mod panterm_backend;
++#[cfg(feature = "wgpu")]
+ pub mod webgpu;
+ 
+ use crate::sugarloaf::{SugarloafBackend, SugarloafWindow};
+diff --git a/sugarloaf/src/context/panterm_backend.rs b/sugarloaf/src/context/panterm_backend.rs
+new file mode 100644
+index 0000000..5e7e652
+--- /dev/null
++++ b/sugarloaf/src/context/panterm_backend.rs
+@@ -0,0 +1,103 @@
++//! Windows DX12-first wgpu backend selection with fallback to `Backends::all()`.
++//!
++//! `wgpu::Instance::new(Backends::all())` initializes Vulkan, DX12, and GLES
++//! sequentially (`wgpu_core::instance::Instance::new`), loading `vulkan-1.dll`,
++//! scanning Vulkan ICD manifests, and probing WGL/EGL before selecting an
++//! adapter (~140 ms startup cost measured on Windows 11 / Radeon 8060S).
++//!
++//! Requesting `Backends::DX12` alone avoids loading Vulkan/GLES drivers on the
++//! fast path while still honoring `WGPU_BACKEND` when explicitly set and
++//! falling back to `Backends::all()` if no DX12 adapter or device is available.
++
++use crate::sugarloaf::SugarloafWindow;
++
++#[cfg(target_os = "windows")]
++pub(crate) fn request_device(
++    adapter: &wgpu::Adapter,
++) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
++    if let Ok(result) =
++        futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
++    {
++        Ok((result.0, result.1))
++    } else {
++        futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
++            memory_hints: wgpu::MemoryHints::Performance,
++            label: None,
++            required_features: wgpu::Features::empty(),
++            required_limits: wgpu::Limits::downlevel_webgl2_defaults(),
++            ..Default::default()
++        }))
++        .map(|result| (result.0, result.1))
++    }
++}
++
++/// On Windows, try DX12 alone before probing `Backends::all()`.
++/// Returns `None` when `WGPU_BACKEND` is set (caller honors env var), when an
++/// alpha-capable surface is requested (`opacity < 1.0`, since DX12 HWND
++/// swapchains expose only `Opaque`), or when DX12 yields no usable device.
++#[cfg(target_os = "windows")]
++pub(crate) fn try_dx12_first<'a>(
++    window: SugarloafWindow,
++    default_backends: wgpu::Backends,
++    prefer_alpha_capable_adapter: bool,
++) -> Option<(wgpu::Surface<'a>, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
++    if wgpu::Backends::from_env().is_some()
++        || prefer_alpha_capable_adapter
++        || !default_backends.contains(wgpu::Backends::DX12)
++    {
++        return None;
++    }
++
++    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
++    desc.backends = wgpu::Backends::DX12;
++    let instance = wgpu::Instance::new(desc);
++
++    let surface = match instance.create_surface(window) {
++        Ok(surface) => surface,
++        Err(err) => {
++            tracing::warn!(
++                "DX12 surface creation failed ({err}); falling back to {default_backends:?}"
++            );
++            return None;
++        }
++    };
++
++    let adapter = match futures::executor::block_on(instance.request_adapter(
++        &wgpu::RequestAdapterOptions {
++            power_preference: wgpu::PowerPreference::HighPerformance,
++            compatible_surface: Some(&surface),
++            force_fallback_adapter: false,
++            apply_limit_buckets: false,
++        },
++    )) {
++        Ok(adapter) => adapter,
++        Err(err) => {
++            tracing::warn!(
++                "no DX12 adapter available ({err}); falling back to {default_backends:?}"
++            );
++            return None;
++        }
++    };
++
++    match request_device(&adapter) {
++        Ok((device, queue)) => {
++            tracing::info!("selected DX12-first adapter: {:?}", adapter.get_info());
++            Some((surface, adapter, device, queue))
++        }
++        Err(err) => {
++            tracing::warn!(
++                "DX12 device creation failed ({err}); falling back to {default_backends:?}"
++            );
++            None
++        }
++    }
++}
++
++#[cfg(not(target_os = "windows"))]
++pub(crate) fn try_dx12_first<'a>(
++    _window: SugarloafWindow,
++    _default_backends: wgpu::Backends,
++    _prefer_alpha_capable_adapter: bool,
++) -> Option<(wgpu::Surface<'a>, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
++    None
++}
+diff --git a/sugarloaf/src/context/webgpu.rs b/sugarloaf/src/context/webgpu.rs
+index 1e37f44..2e6a6ca 100644
+--- a/sugarloaf/src/context/webgpu.rs
++++ b/sugarloaf/src/context/webgpu.rs
+@@ -25,6 +25,24 @@ impl<'a> WgpuContext<'a> {
+         let size = sugarloaf_window.size;
+         let scale = sugarloaf_window.scale;
+ 
++        if let Some((surface, adapter, device, queue)) =
++            crate::context::panterm_backend::try_dx12_first(
++                sugarloaf_window,
++                wgpu_backend,
++                renderer_config.prefer_alpha_capable_adapter,
++            )
++        {
++            return Self::from_parts(
++                size,
++                scale,
++                renderer_config,
++                surface,
++                adapter,
++                device,
++                queue,
++            );
++        }
++
+         // The backend can be configured using the `WGPU_BACKEND`
+         // environment variable. If the variable is not set, the primary backend
+         // will be used. The following values are allowed:
+@@ -170,6 +188,18 @@ impl<'a> WgpuContext<'a> {
+             }
+         };
+ 
++        Self::from_parts(size, scale, renderer_config, surface, adapter, device, queue)
++    }
++
++    fn from_parts(
++        size: SugarloafWindowSize,
++        scale: f32,
++        renderer_config: SugarloafRenderer,
++        surface: wgpu::Surface<'a>,
++        adapter: wgpu::Adapter,
++        device: wgpu::Device,
++        queue: wgpu::Queue,
++    ) -> WgpuContext<'a> {
+         let adapter_info = adapter.get_info();
+         tracing::info!("Selected adapter: {:?}", adapter_info);
+ 
+diff --git a/sugarloaf/src/sugarloaf.rs b/sugarloaf/src/sugarloaf.rs
+index 4b5a21d..7e8d848 100644
+--- a/sugarloaf/src/sugarloaf.rs
++++ b/sugarloaf/src/sugarloaf.rs
+@@ -92,6 +92,7 @@ pub struct SugarloafWindowSize {
+     pub height: f32,
+ }
+ 
++#[derive(Copy, Clone)]
+ pub struct SugarloafWindow {
+     pub handle: raw_window_handle::RawWindowHandle,
+     pub display: raw_window_handle::RawDisplayHandle,
