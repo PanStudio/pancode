@@ -1248,6 +1248,7 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 				if ("layout" in panes) {
 					const parsed = expectEnum(issues, "interface.panes.layout", panes.layout, [
 						"off",
+						"files",
 						"workers",
 						"board",
 						"cockpit",
@@ -1288,7 +1289,7 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 					if (!isRecord(panes.files)) issues.add("interface.panes.files", `expected a map, got ${describe(panes.files)}`);
 					else {
 						const files = panes.files;
-						issues.unknownKeys("interface.panes.files", files, ["enabled", "mode", "profile", "followCwd", "ratio"]);
+						issues.unknownKeys("interface.panes.files", files, ["enabled", "mode", "profile", "followCwd"]);
 						for (const key of ["enabled", "followCwd"] as const) {
 							if (!(key in files)) continue;
 							const parsed = expectBoolean(issues, `interface.panes.files.${key}`, files[key]);
@@ -1301,10 +1302,6 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 						if ("profile" in files) {
 							const parsed = expectEnum(issues, "interface.panes.files.profile", files.profile, ["managed", "user"] as const);
 							if (parsed !== undefined) settings.interface.panes.files.profile = parsed;
-						}
-						if ("ratio" in files) {
-							const parsed = expectNumber(issues, "interface.panes.files.ratio", files.ratio, { min: 0.05, max: 0.5 });
-							if (parsed !== undefined) settings.interface.panes.files.ratio = parsed;
 						}
 					}
 				}

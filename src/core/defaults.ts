@@ -293,11 +293,11 @@ export const DEFAULT_WORKING_SET_SETTINGS: WorkingSetSettings = {
  */
 export interface PanesSettings {
 	/**
-	 * What composes itself at interactive boot. `off` opens
-	 * nothing (docks still open on demand); `workers` opens the workers dock;
-	 * `board` opens the board dock; `cockpit` opens workers and files both.
+	 * What composes itself at interactive boot. `off` opens nothing (panes still open on demand); `files` opens the
+	 * dedicated full-window files tab; `workers` opens the workers dock; `board` opens the board dock; `cockpit` opens
+	 * workers and the files tab both.
 	 */
-	layout: "off" | "workers" | "board" | "cockpit";
+	layout: "off" | "files" | "workers" | "board" | "cockpit";
 	/** Open PanCode's private pane host even inside an editor's integrated terminal. */
 	inEditorTerminal: boolean;
 	/** Workers dock: the live run viewer split right of the PanCode pane. */
@@ -310,14 +310,12 @@ export interface PanesSettings {
 		/** Share of the width the dock takes, clamped to at most half. */
 		ratio: number;
 	};
-	/** File-pane round-trip settings read live for each explicit open. */
+	/** File-tab round-trip settings read live for each explicit open. */
 	files: {
 		enabled: boolean;
 		mode: "companion" | "chooser";
 		profile: "managed" | "user";
 		followCwd: boolean;
-		/** Share of the height the files dock takes, clamped to at most half. */
-		ratio: number;
 	};
 }
 
@@ -1214,7 +1212,6 @@ export const DEFAULT_SETTINGS = {
 				mode: "companion",
 				profile: "managed",
 				followCwd: true,
-				ratio: 0.3,
 			},
 		} as PanesSettings,
 		keybindings: {} as Record<string, string | string[]>,

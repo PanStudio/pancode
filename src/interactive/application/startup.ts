@@ -214,10 +214,9 @@ export function createAppStartup(scope: ApplicationScope) {
 				// The notice is advisory; a failed scan leaves the transcript as it was.
 				.catch(() => {});
 		});
-		// Docks are prepared hidden only now that the first frame is out: pane
-		// host traffic and a Yazi boot never sit in front of the paint.
-		// A failure stays silent; the key that wants the dock finds it absent and
-		// reports the reason itself.
+		// The files tab is opened or pre-warmed only now that the first frame is out:
+		// pane host traffic and a Yazi boot never sit in front of the paint, and
+		// running once here avoids racing boot composition against hidden prepare.
 		afterPaint(() => {
 			if (startupAbort.signal.aborted) return;
 			const settings = deps.getSettings?.();
@@ -226,8 +225,30 @@ export function createAppStartup(scope: ApplicationScope) {
 				// running beside the pane this session is about to prepare.
 				await mux?.reapParkedOrphans().catch(() => 0);
 				if (startupAbort.signal.aborted) return;
-				if (yaziBridge && mux?.available() && settings?.interface.panes.files.enabled) {
-					void yaziBridge.open({ hidden: true }).catch(() => undefined);
+				if (yaziBridge && mux?.available() && settings?.interface.panes.files.enabled && !yaziBridge.isOpen()) {
+					const layout = settings.interface.panes.layout;
+					const openTab = layout === "files" || layout === "cockpit";
+					void yaziBridge
+						.open(openTab ? { focus: false, ifClosed: true } : { hidden: true, ifClosed: true })
+						.then((result) => {
+							if (!openTab || startupAbort.signal.aborted) return;
+							if (result.status === "missing-binary") {
+								notify("warning", result.detail, "files:boot");
+								tui.requestRender();
+							} else if (result.status === "profile-error") {
+								notify("warning", result.reason, "files:boot");
+								tui.requestRender();
+							} else if (result.status === "unavailable" && result.skipped !== true) {
+								notify("warning", result.reason, "files:boot");
+								tui.requestRender();
+							}
+						})
+						.catch((error: unknown) => {
+							if (!openTab || startupAbort.signal.aborted) return;
+							const reason = error instanceof Error ? error.message : String(error);
+							notify("warning", `files pane could not open at startup: ${reason}`, "files:boot");
+							tui.requestRender();
+						});
 				}
 			})();
 		});

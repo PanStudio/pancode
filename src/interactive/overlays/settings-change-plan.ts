@@ -105,7 +105,7 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 			if (value === "true" || value === "false") settings.fleet.staggerSharedPrefix = value === "true";
 			return;
 		case "interface.panes.layout":
-			if (value === "off" || value === "workers" || value === "board" || value === "cockpit")
+			if (value === "off" || value === "files" || value === "workers" || value === "board" || value === "cockpit")
 				settings.interface.panes.layout = value;
 			return;
 		case "interface.panes.inEditorTerminal":

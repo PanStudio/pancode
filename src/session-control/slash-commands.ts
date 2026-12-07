@@ -384,15 +384,15 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		name: "files",
 		rank: 3,
 		acp: false,
-		description: "Show or hide the files pane; picks land in the composer as @ mentions",
+		description: "Open or switch to the files tab; picks land in the composer as @ mentions",
 		group: "PanCode",
 		kinds: ["files"],
 		args: { subcommands: { open: {}, hide: {}, close: {}, pick: {} } },
 		subcommandDescriptions: {
-			open: "Open or reveal the files pane and move the keyboard into it",
-			hide: "Hide the files pane; Yazi keeps running and keeps its directory",
-			close: "Close the files pane and end Yazi",
-			pick: "Borrow the files pane for one selection, then close it",
+			open: "Open, reveal, or focus the full-window files tab",
+			hide: "Hide the files tab; Yazi keeps running and keeps its directory",
+			close: "Close the files tab and end Yazi",
+			pick: "Borrow the files tab for one selection, then close it",
 		},
 		fromArgs(parsed, trimmed) {
 			const action = parsed.subcommand;
@@ -416,18 +416,15 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				if (result.status === "opened") {
 					// The in-terminal chooser reports through its own composer notice.
 					if (result.paneId !== null) {
-						// A managed files dock splits down from this pane; without the layout tier the
-						// pane host makes a plain split to the right, and the dock report shows it closed.
-						const docked = (await panes.docks()).some((dock) => dock.slot === "files" && dock.state === "visible");
 						ctx.notice(
 							"success",
-							`${result.revealed ? "Files pane shown" : result.existing ? "Files pane focused" : "Files pane opened"} ${docked ? "below" : "beside"} this one. Picks land in the composer as @ mentions; /files hides it.`,
+							`${result.revealed ? "Files tab shown" : result.existing ? "Files tab focused" : "Files tab opened"}. Picks land in the composer as @ mentions; Alt+E returns here, /files hide parks it.`,
 						);
 					}
 				} else if (result.status === "hidden") {
-					ctx.notice("info", "Files pane hidden; /files shows it again in the same directory.");
+					ctx.notice("info", "Files tab hidden; /files shows it again in the same directory.");
 				} else if (result.status === "closed") {
-					ctx.notice("info", "Files pane closed.");
+					ctx.notice("info", "Files tab closed.");
 				} else if (result.status === "missing-binary") {
 					ctx.io.stdout(`${result.detail}\n`);
 					ctx.render?.();

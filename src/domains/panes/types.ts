@@ -100,9 +100,10 @@ export type MuxEventKind = "pane.closed" | "pane.exited" | "pane.moved" | "layou
 
 /**
  * One pushed lifecycle event. A discriminated union because the payloads
- * differ: pane leave events carry the pane, a move carries the id rewrite
- * herdr performs, and a layout update carries the whole tab geometry so a
- * consumer does not have to turn around and fetch what the push already said.
+ * differ: pane leave events carry the pane, a move carries the previous and
+ * replacement pane identity herdr reports, and a layout update carries the
+ * whole tab geometry so a consumer does not have to turn around and fetch what
+ * the push already said.
  */
 export type MuxEvent =
 	| { kind: "pane.closed" | "pane.exited"; paneId: string; workspaceId: string }
@@ -240,12 +241,14 @@ export interface MuxSelfReport {
 }
 
 /**
- * Why PanCode created a pane. `watch` is the workers viewer, `extension` is the
- * host-rendered extension viewer; everything else (presets, operator argv, the yazi companion) is `utility`. The purpose
- * doubles as the pane's `role` metadata token so a restarted session can adopt
- * a surviving viewer pane by scanning one snapshot.
+ * Why PanCode created a pane. `watch` is the workers viewer, `board` is the board
+ * dock, `files` is the dedicated full-window files tab, `extension` is the
+ * host-rendered extension viewer; everything else (presets, operator argv, peers)
+ * is `utility`. The purpose doubles as the pane's `role` metadata token so a
+ * restarted session can adopt surviving viewer panes and reap only parked docks
+ * and files tabs from dead PanCode processes.
  */
-export type MuxPanePurpose = "watch" | "board" | "utility" | "extension";
+export type MuxPanePurpose = "watch" | "board" | "files" | "utility" | "extension";
 
 /** High-level pane category reported by `panes list`. */
 export type MuxPaneKind = "view" | "command" | "peer" | "utility";
@@ -277,7 +280,7 @@ export type MuxResizePaneResult =
 	| { ok: false; reason?: string };
 
 export type MuxWakePaneResult =
-	| { ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason; stacked?: boolean }
+	| { ok: true; ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: PanesShareCapReason; stacked?: boolean }
 	| { ok: false };
 
 /** One tab PanCode created and therefore owns. */
@@ -285,6 +288,8 @@ export interface MuxOwnedTab {
 	tabId: string;
 	workspaceId: string;
 	name: string;
+	/** True for PanCode's dedicated full-window files tab: never renamed or split by unrelated panes. */
+	managedFiles?: boolean;
 }
 
 /** Find an owned tab by name (exact case first, then case-insensitive). */

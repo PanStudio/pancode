@@ -219,7 +219,7 @@ export type MuxPaneOutputWaitOutcome =
 interface MuxTabLayoutOps {
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
 	resizePane(paneId: string, share: number): Promise<MuxResizePaneResult>;
-	parkPane(paneId: string): Promise<boolean>;
+	parkPane(paneId: string): Promise<MuxPaneRef | null>;
 	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<MuxWakePaneResult>;
 	isParked(paneId: string): boolean;
 	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
@@ -260,17 +260,22 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 			return await attempt("resizePane", () => docks.resizePane(paneId, share), { ok: false });
 		},
 
-		async parkPane(paneId: string): Promise<boolean> {
-			if (!registry.owns(paneId) || !docks) return false;
+		async parkPane(paneId: string): Promise<MuxPaneRef | null> {
+			if (!registry.owns(paneId) || !docks) return null;
 			return await attempt(
 				"parkPane",
 				async () => {
-					const ref = await docks.parkPane(paneId);
-					if (ref === null) return false;
+					const previousWorkspaceId = registry.byPaneId(paneId)?.ref.workspaceId ?? "";
+					const moved = await docks.parkPane(paneId);
+					if (moved === null) return null;
+					const ref: MuxPaneRef = {
+						...moved,
+						workspaceId: moved.workspaceId || previousWorkspaceId,
+					};
 					followMove(paneId, ref);
-					return true;
+					return ref;
 				},
-				false,
+				null,
 			);
 		},
 
@@ -279,11 +284,17 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 			return await attempt(
 				"wakePane",
 				async () => {
+					const previousWorkspaceId = registry.byPaneId(paneId)?.ref.workspaceId ?? "";
 					const result = await docks.wakePane(paneId, wakeOptions);
 					if (result === null) return { ok: false };
-					followMove(paneId, result.ref);
+					const ref: MuxPaneRef = {
+						...result.ref,
+						workspaceId: result.ref.workspaceId || previousWorkspaceId,
+					};
+					followMove(paneId, ref);
 					return {
 						ok: true,
+						ref,
 						...(result.share !== undefined ? { share: result.share } : {}),
 						...(result.capped === true ? { capped: true } : {}),
 						...(result.capReason !== undefined ? { capReason: result.capReason } : {}),
@@ -358,7 +369,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 
 		async renameTab(tabId: string, name: string): Promise<boolean> {
 			const owned = ownedTabs.get(tabId);
-			if (!owned) return false;
+			if (!owned || owned.managedFiles === true) return false;
 			return await attempt(
 				"renameTab",
 				async (live) => {

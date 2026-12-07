@@ -30,8 +30,6 @@ interface YaziBridgeSettings {
 	mode: YaziSessionMode;
 	profile: YaziProfileMode;
 	followCwd: boolean;
-	/** Files-dock share of the height; absent leaves the dock spec's default. */
-	ratio?: number;
 }
 
 interface YaziMentionBatch {
@@ -53,16 +51,24 @@ interface YaziBridgeStatus {
 
 type YaziBridgeOpenResult =
 	| { status: "opened"; mode: YaziSessionMode; paneId: string | null; existing: boolean; revealed?: boolean }
-	| Exclude<YaziSessionOpenResult, { status: "opened" }>;
+	| { status: "missing-binary"; binary: "yazi" | "ya"; detail: string }
+	| { status: "profile-error"; reason: string }
+	| { status: "unavailable"; reason: string; skipped?: boolean };
 
 type YaziBridgeHideResult = { status: "hidden" } | { status: "unavailable"; reason: string };
 
 export interface YaziBridge {
 	/**
-	 * Open the files pane, or bring a parked one back, and move the keyboard into
-	 * it. `hidden` starts it parked instead and touches neither layout nor focus.
+	 * Open the full-window files tab, or restore a parked one, and move the keyboard into it unless `focus: false`.
+	 * `hidden` starts it parked instead and touches neither the tab bar nor focus.
+	 * `ifClosed` is for boot preparation: it no-ops once any explicit open, hide, or close has run.
 	 */
-	open(options?: { once?: boolean; hidden?: boolean; share?: number }): Promise<YaziBridgeOpenResult>;
+	open(options?: {
+		once?: boolean;
+		hidden?: boolean;
+		focus?: boolean;
+		ifClosed?: boolean;
+	}): Promise<YaziBridgeOpenResult>;
 	/** Park the files pane out of sight with Yazi still running in its directory. */
 	hide(): Promise<YaziBridgeHideResult>;
 	/** Close the files pane for real, parked or not, and hand focus back to the composer; false when nothing was open. */
@@ -343,6 +349,8 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 	let droppedLines = 0;
 	let disposed = false;
 	let generation = 0;
+	let explicitTouched = false;
+	let explicitlyShown = false;
 	let livenessTimer: NodeJS.Timeout | null = null;
 	let sawLine = false;
 	/** PanCode's cwd when Yazi last learned it, so a plain reveal never drags Yazi back to it. */
@@ -361,6 +369,38 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 	const clearLiveness = (): void => {
 		if (livenessTimer) clearTimeout(livenessTimer);
 		livenessTimer = null;
+	};
+
+	const armLiveness = (ownGeneration: number, profileMode: YaziProfileMode): void => {
+		clearLiveness();
+		livenessTimer = setTimeout(() => {
+			if (disposed || ownGeneration !== generation || sawLine || active === null) return;
+			const stale = active;
+			active = null;
+			if (stale.visibility() === "hidden" || !explicitlyShown) {
+				// Nobody asked to switch into this tab yet (or it was hidden again), so a silent failure
+				// closes it quietly; the next explicit open reports what went wrong.
+				explicitlyShown = false;
+				void stale.close();
+				return;
+			}
+			deps.notice("warning", "the files pane did not report back in time; reopening it in pick mode");
+			void stale.close().finally(() => {
+				if (disposed || ownGeneration !== generation) return;
+				void serial(async () => {
+					if (disposed || ownGeneration !== generation) return;
+					const reopened = await start("chooser", profileMode, false, true);
+					if (reopened.status === "missing-binary") deps.notice("warning", reopened.detail);
+					else if (reopened.status === "profile-error" || reopened.status === "unavailable") {
+						deps.notice("warning", `files pane could not reopen in pick mode: ${reopened.reason}`);
+					}
+				}).catch((error: unknown) => {
+					const reason = error instanceof Error ? error.message : String(error);
+					deps.notice("warning", `files pane could not reopen in pick mode: ${reason}`);
+				});
+			});
+		}, deps.livenessMs ?? YAZI_LIVENESS_MS);
+		livenessTimer.unref();
 	};
 
 	const insert = (paths: ReadonlyArray<string>, cwd: string): void => {
@@ -406,8 +446,8 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 	const start = async (
 		mode: YaziSessionMode,
 		profileMode: YaziProfileMode,
-		dockShare?: number,
 		hidden = false,
+		focus = !hidden,
 	): Promise<YaziBridgeOpenResult> => {
 		const mux = deps.mux;
 		if (!mux?.available()) return { status: "unavailable", reason: "the pane layer is not available" };
@@ -415,6 +455,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		const ownGeneration = generation;
 		const token = (deps.pickToken ?? randomUUID)();
 		sawLine = false;
+		explicitlyShown = !hidden && focus;
 		paneCwd = deps.getCwd();
 		syncedCwd = paneCwd;
 		const result = await openSession({
@@ -422,7 +463,6 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 			mode,
 			profileMode,
 			cwd: deps.getCwd(),
-			...(dockShare === undefined ? {} : { dockShare }),
 			...(hidden ? { hidden: true } : {}),
 			pickToken: token,
 			onEvent: (event: YaziEvent) => {
@@ -452,6 +492,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 			onStopped: () => {
 				if (ownGeneration !== generation) return;
 				clearLiveness();
+				explicitlyShown = false;
 				active = null;
 			},
 		});
@@ -461,32 +502,11 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 			return { status: "unavailable", reason: "the file pane was closed while it was opening" };
 		}
 		active = result.session;
-		// An explicit open is a request to go and pick something, so the keyboard
-		// follows the pane. The dock tier itself never steals focus; this is the
-		// one caller entitled to ask. A pane started parked is not being looked at.
-		if (!hidden) await mux.focusPane(result.session.pane.paneId);
+		// An explicit open moves keyboard focus to the dedicated files tab; a boot-composed
+		// or parked open keeps focus on PanCode's composer.
+		if (!hidden && focus) await mux.focusPane(result.session.pane.paneId);
 		if (mode === "companion") {
-			livenessTimer = setTimeout(() => {
-				if (disposed || ownGeneration !== generation || sawLine || active === null) return;
-				const stale = active;
-				active = null;
-				if (stale.visibility() === "hidden") {
-					// Nobody asked for this pane yet, so its failure stays quiet; the key
-					// that wants it finds nothing open and reports what went wrong.
-					void stale.close();
-					return;
-				}
-				deps.notice("warning", "the files pane did not report back in time; reopening it in pick mode");
-				void stale.close().finally(() => {
-					if (!disposed && ownGeneration === generation) {
-						void start("chooser", profileMode, dockShare).catch((error: unknown) => {
-							const reason = error instanceof Error ? error.message : String(error);
-							deps.notice("warning", `files pane could not reopen in pick mode: ${reason}`);
-						});
-					}
-				});
-			}, deps.livenessMs ?? YAZI_LIVENESS_MS);
-			livenessTimer.unref();
+			armLiveness(ownGeneration, profileMode);
 		}
 		return { status: "opened", mode, paneId: result.session.pane.paneId, existing: false };
 	};
@@ -507,6 +527,8 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 	};
 
 	const closeActive = async (): Promise<boolean> => {
+		explicitTouched = true;
+		explicitlyShown = false;
 		const session = liveSession();
 		if (session === null) return false;
 		generation += 1;
@@ -520,26 +542,46 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 	};
 
 	const openNow = async (
-		options: { once?: boolean; hidden?: boolean; share?: number } = {},
+		options: { once?: boolean; hidden?: boolean; focus?: boolean; ifClosed?: boolean } = {},
 	): Promise<YaziBridgeOpenResult> => {
 		if (disposed) return { status: "unavailable", reason: "the files pane bridge is closed" };
-		const settings = deps.getSettings?.() ?? { mode: "companion", profile: "managed", followCwd: true };
 		const existing = liveSession();
+		if (options.ifClosed && (explicitTouched || existing !== null)) {
+			return existing
+				? { status: "opened", mode: existing.mode, paneId: existing.pane.paneId, existing: true }
+				: { status: "unavailable", reason: "the files tab was already managed by the operator", skipped: true };
+		}
+		if (!options.ifClosed) explicitTouched = true;
+		const settings = deps.getSettings?.() ?? { mode: "companion", profile: "managed", followCwd: true };
+		const focus = options.focus ?? !options.hidden;
 		if (existing) {
 			if (options.hidden) {
+				explicitlyShown = false;
 				if (existing.visibility() === "visible") {
 					const reason = await existing.hide();
 					if (reason !== null) return { status: "unavailable", reason };
 				}
-				if (options.share !== undefined) await deps.mux?.resizePane(existing.pane.paneId, options.share);
 				return { status: "opened", mode: existing.mode, paneId: existing.pane.paneId, existing: true };
 			}
 			const revealed = existing.visibility() === "hidden";
+			const wantsExplicitWatch = !options.ifClosed && focus;
+			const needsLivenessUpgrade = wantsExplicitWatch && !sawLine && existing.mode === "companion" && !explicitlyShown;
+			if (revealed || needsLivenessUpgrade) clearLiveness();
 			if (revealed) {
 				const reason = await existing.show();
-				if (reason !== null) return { status: "unavailable", reason };
+				if (reason !== null) {
+					if (!sawLine && existing.mode === "companion" && active === existing) {
+						armLiveness(generation, settings.profile);
+					}
+					return { status: "unavailable", reason };
+				}
 			}
-			if (options.share !== undefined) await deps.mux?.resizePane(existing.pane.paneId, options.share);
+			if (wantsExplicitWatch) {
+				explicitlyShown = true;
+			}
+			if ((revealed || needsLivenessUpgrade) && !sawLine && existing.mode === "companion" && active === existing) {
+				armLiveness(generation, settings.profile);
+			}
 			const cwd = deps.getCwd();
 			// Follow PanCode's directory only when it moved: a reveal keeps Yazi where
 			// the operator left it.
@@ -547,10 +589,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 				paneCwd = cwd;
 				syncedCwd = cwd;
 			}
-			// Re-opening an open pane means "take me there": leave any zoom that
-			// hides it (a reveal already did) and put the keyboard in it.
-			if (!revealed) await deps.mux?.unzoomSelf();
-			await deps.mux?.focusPane(existing.pane.paneId);
+			if (focus) await deps.mux?.focusPane(existing.pane.paneId);
 			return {
 				status: "opened",
 				mode: existing.mode,
@@ -561,7 +600,11 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		}
 		const mode = options.once || settings.profile === "user" ? "chooser" : settings.mode;
 		if (!deps.mux?.available()) {
-			if (options.hidden) return { status: "unavailable", reason: "a background files pane needs a connected pane host" };
+			// Boot preparation, background opens, and non-focus wakes must never fall through
+			// to a blocking full-screen chooser if the host dropped after scheduling.
+			if (options.hidden || options.ifClosed || options.focus === false) {
+				return { status: "unavailable", reason: "a background or boot files tab needs a connected pane host" };
+			}
 			const result = await runYaziTerminalChooser({
 				cwd: deps.getCwd(),
 				profileMode: settings.profile,
@@ -578,13 +621,14 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 			}
 			return result;
 		}
-		if (!options.hidden) await deps.mux.unzoomSelf();
-		return await start(mode, settings.profile, options.share ?? settings.ratio, options.hidden === true);
+		return await start(mode, settings.profile, options.hidden === true, focus);
 	};
 
 	const hideNow = async (): Promise<YaziBridgeHideResult> => {
+		explicitTouched = true;
+		explicitlyShown = false;
 		const session = liveSession();
-		if (session === null) return { status: "unavailable", reason: "the files pane is not open" };
+		if (session === null) return { status: "unavailable", reason: "the files tab is not open" };
 		const reason = await session.hide();
 		return reason === null ? { status: "hidden" } : { status: "unavailable", reason };
 	};
@@ -615,6 +659,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		dispose(): void {
 			if (disposed) return;
 			disposed = true;
+			explicitlyShown = false;
 			generation += 1;
 			clearLiveness();
 			const closing = active;

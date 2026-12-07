@@ -28,7 +28,6 @@ describe("settings controls HTTP", () => {
 		"interface.fullscreenScrollbar",
 		"interface.terminalProgress",
 		"interface.panes.workers.ratio",
-		"interface.panes.files.ratio",
 		"interface.keybindings",
 		"safety.yoloAccepted",
 		"safety.yoloUnconfinedAccepted",
