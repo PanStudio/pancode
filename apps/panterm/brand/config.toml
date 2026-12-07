@@ -40,6 +40,13 @@ margin = [0]
 # Alt+W) work instead of composing dead-key characters.
 option-as-alt = "both"
 
+# JetBrains Mono bakes 1.32em vertical height directly into its hhea metrics
+# (ascent 1.02em + descent 0.30em, vs Cascadia Code's tight 1.162em), giving
+# symmetric breathing room above capitals and below descenders at 1.0. Values
+# above 1.0 add extra space only at the bottom of the cell in rio-grid
+# (`offset.y = ascent_px - top`), making glyphs sit visibly top-heavy.
+line-height = 1.0
+
 [title]
 # Display the active PanCode session title emitted via OSC 0/2; falls back to
 # `placeholder` before PanCode publishes a title (never the host wrapper like wsl.exe).
@@ -83,11 +90,23 @@ disable-unfocused-render = false
 disable-occluded-render = true
 
 [fonts]
-# Readable default cell size on standard and HiDPI panels; users can still zoom
-# with Ctrl/Cmd + / - / 0.
-size = 14
-# Geometrically draw box-drawing and block characters at exact cell boundaries
-# for crisp PanCode borders, frames, and progress bars.
+# Embedded JetBrainsMono Nerd Font Mono v3.4.0 (Regular, Bold, Italic, BoldItalic)
+# with full 10,410-glyph Nerd Fonts 3.4.0 Mono coverage and native `∀` (U+2200).
+family = "JetBrainsMono Nerd Font Mono"
+# 15 logical px (= 11.25 pt at 96 DPI; Rio scales `font_size * scale_factor`
+# directly without 96/72 pt scaling). On JetBrains Mono's 0.600em advance this
+# lands on an exact integer cell width at 1x (9 px) and 2x (18 px), lifts
+# lowercase x-height to 8.25 px (+14% over old Cascadia @ 14 px), and yields
+# 177x50 cells in the default 1600x1000 window.
+size = 15
+# Keep vertical smooth TrueType hinting enabled for JetBrains Mono's static
+# ttfautohint faces so horizontal stems and baselines stay crisp at 15 px.
+hinting = true
+# Enable JetBrains Mono's contextual programming ligatures (`->`, `=>`, `!=`,
+# `===`, `<=`, `>=`, `::`, etc.).
+features = ["calt", "liga"]
+# Geometrically draw box-drawing, block, braille, and Powerline characters at
+# exact cell boundaries for crisp, seam-free PanCode frames and progress bars.
 use-drawable-chars = true
 
 [cursor]

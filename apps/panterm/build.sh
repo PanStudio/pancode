@@ -227,16 +227,24 @@ pairs = {
     "CONPTY_DLL_SHA256": lock["packages"]["conpty"]["conpty_dll_sha256"],
     "OPENCONSOLE_X64_MEMBER": lock["packages"]["conpty"]["openconsole_x64_member"],
     "OPENCONSOLE_X64_SHA256": lock["packages"]["conpty"]["openconsole_x64_sha256"],
+    "JB_URL": lock["fonts"]["jetbrains_mono"]["url"],
+    "JB_SHA256": lock["fonts"]["jetbrains_mono"]["sha256"],
+    "JB_REGULAR_MEMBER": lock["fonts"]["jetbrains_mono"]["regular_member"],
+    "JB_REGULAR_SHA256": lock["fonts"]["jetbrains_mono"]["regular_sha256"],
+    "JB_BOLD_MEMBER": lock["fonts"]["jetbrains_mono"]["bold_member"],
+    "JB_BOLD_SHA256": lock["fonts"]["jetbrains_mono"]["bold_sha256"],
+    "JB_ITALIC_MEMBER": lock["fonts"]["jetbrains_mono"]["italic_member"],
+    "JB_ITALIC_SHA256": lock["fonts"]["jetbrains_mono"]["italic_sha256"],
+    "JB_BOLD_ITALIC_MEMBER": lock["fonts"]["jetbrains_mono"]["bold_italic_member"],
+    "JB_BOLD_ITALIC_SHA256": lock["fonts"]["jetbrains_mono"]["bold_italic_sha256"],
+    "JB_LICENSE_MEMBER": lock["fonts"]["jetbrains_mono"]["license_member"],
+    "JB_LICENSE_SHA256": lock["fonts"]["jetbrains_mono"]["license_sha256"],
     "DEJAVU_URL": lock["fonts"]["dejavu"]["url"],
     "DEJAVU_SHA256": lock["fonts"]["dejavu"]["sha256"],
     "DEJAVU_MONO_MEMBER": lock["fonts"]["dejavu"]["mono_member"],
     "DEJAVU_MONO_SHA256": lock["fonts"]["dejavu"]["mono_sha256"],
     "DEJAVU_SANS_MEMBER": lock["fonts"]["dejavu"]["sans_member"],
     "DEJAVU_SANS_SHA256": lock["fonts"]["dejavu"]["sans_sha256"],
-    "NF_URL": lock["fonts"]["nerd_symbols"]["url"],
-    "NF_SHA256": lock["fonts"]["nerd_symbols"]["sha256"],
-    "NF_MONO_MEMBER": lock["fonts"]["nerd_symbols"]["mono_member"],
-    "NF_MONO_SHA256": lock["fonts"]["nerd_symbols"]["mono_sha256"],
 }
 for k, v in pairs.items():
     print(f"{k}={shlex.quote(str(v))}")
@@ -322,32 +330,42 @@ for patch_file in "${PATCH_FILES[@]}"; do
 	git -C "$SRC_DIR" apply "$patch_file" || die "patch failed to apply: $(basename "$patch_file")"
 done
 
-# 4. Stage lock file, brand icon, and pinned embedded fallback fonts into the patched source tree.
+# 4. Stage lock file, brand icon, and pinned embedded primary + fallback fonts into the patched source tree.
 cp "$LOCK_FILE" "$SRC_DIR/panterm.lock"
 cp "$SCRIPT_DIR/brand/panterm.ico" "$SRC_DIR/frontends/rioterm/src/router/resources/images/panterm-logo.ico"
 
+JB_ARCHIVE="$DL_DIR/JetBrainsMono-${JB_SHA256}.tar.xz"
 DEJAVU_ARCHIVE="$DL_DIR/dejavu-fonts-ttf-${DEJAVU_SHA256}.tar.bz2"
-NF_ARCHIVE="$DL_DIR/NerdFontsSymbolsOnly-${NF_SHA256}.tar.xz"
+fetch_verified "$JB_URL" "$JB_ARCHIVE" "$JB_SHA256"
 fetch_verified "$DEJAVU_URL" "$DEJAVU_ARCHIVE" "$DEJAVU_SHA256"
-fetch_verified "$NF_URL" "$NF_ARCHIVE" "$NF_SHA256"
 
 FONT_STAGE="$SRC_DIR/sugarloaf/src/font/resources/PanTerm"
 mkdir -p "$FONT_STAGE"
+tar -xJf "$JB_ARCHIVE" -O "$JB_REGULAR_MEMBER" > "$FONT_STAGE/JetBrainsMonoNerdFontMono-Regular.ttf"
+verify_sha256 "$FONT_STAGE/JetBrainsMonoNerdFontMono-Regular.ttf" "$JB_REGULAR_SHA256"
+tar -xJf "$JB_ARCHIVE" -O "$JB_BOLD_MEMBER" > "$FONT_STAGE/JetBrainsMonoNerdFontMono-Bold.ttf"
+verify_sha256 "$FONT_STAGE/JetBrainsMonoNerdFontMono-Bold.ttf" "$JB_BOLD_SHA256"
+tar -xJf "$JB_ARCHIVE" -O "$JB_ITALIC_MEMBER" > "$FONT_STAGE/JetBrainsMonoNerdFontMono-Italic.ttf"
+verify_sha256 "$FONT_STAGE/JetBrainsMonoNerdFontMono-Italic.ttf" "$JB_ITALIC_SHA256"
+tar -xJf "$JB_ARCHIVE" -O "$JB_BOLD_ITALIC_MEMBER" > "$FONT_STAGE/JetBrainsMonoNerdFontMono-BoldItalic.ttf"
+verify_sha256 "$FONT_STAGE/JetBrainsMonoNerdFontMono-BoldItalic.ttf" "$JB_BOLD_ITALIC_SHA256"
+JB_LICENSE_TMP="$TMPDIR/OFL.$$.txt"
+tar -xJf "$JB_ARCHIVE" -O "$JB_LICENSE_MEMBER" > "$JB_LICENSE_TMP"
+verify_sha256 "$JB_LICENSE_TMP" "$JB_LICENSE_SHA256"
+verify_sha256 "$SCRIPT_DIR/brand/fonts/LICENSE-JetBrainsMono.txt" "$JB_LICENSE_SHA256"
+rm -f "$JB_LICENSE_TMP"
 tar -xjf "$DEJAVU_ARCHIVE" -O "$DEJAVU_MONO_MEMBER" > "$FONT_STAGE/DejaVuSansMono.ttf"
 verify_sha256 "$FONT_STAGE/DejaVuSansMono.ttf" "$DEJAVU_MONO_SHA256"
 tar -xjf "$DEJAVU_ARCHIVE" -O "$DEJAVU_SANS_MEMBER" > "$FONT_STAGE/DejaVuSans.ttf"
 verify_sha256 "$FONT_STAGE/DejaVuSans.ttf" "$DEJAVU_SANS_SHA256"
-tar -xJf "$NF_ARCHIVE" -O "$NF_MONO_MEMBER" > "$FONT_STAGE/SymbolsNerdFontMono-Regular.ttf"
-verify_sha256 "$FONT_STAGE/SymbolsNerdFontMono-Regular.ttf" "$NF_MONO_SHA256"
 
 # 5. Enforce zero gaps against PanCode's derived glyph repertoire.
 log "checking embedded font coverage against PanCode glyph repertoire"
-python3 "$SCRIPT_DIR/scripts/check-glyphs.py" \
+python3 -S "$SCRIPT_DIR/scripts/check-glyphs.py" \
 	--repo "$REPO_ROOT" \
-	--font "$SRC_DIR/sugarloaf/src/font/resources/CascadiaCode/CascadiaCodeNF.ttf" \
+	--font "$FONT_STAGE/JetBrainsMonoNerdFontMono-Regular.ttf" \
 	--font "$FONT_STAGE/DejaVuSansMono.ttf" \
-	--font "$FONT_STAGE/DejaVuSans.ttf" \
-	--font "$FONT_STAGE/SymbolsNerdFontMono-Regular.ttf"
+	--font "$FONT_STAGE/DejaVuSans.ttf"
 
 # 6. Install the exact Rust toolchain declared by upstream's rust-toolchain.toml
 # from the SHA-256-pinned Rust dist manifest into a manifest-keyed RUSTUP_HOME.
@@ -822,7 +840,7 @@ PY
 	verify_sha256 "$ARTIFACT_DIR/x64/OpenConsole.exe" "$OPENCONSOLE_X64_SHA256"
 	cp "$SRC_DIR/LICENSE" "$ARTIFACT_DIR/LICENSE"
 	cp "$SRC_DIR/misc/windows/conhost/LICENSE" "$ARTIFACT_DIR/LICENSE-ConPTY.txt"
-	cp "$SRC_DIR/sugarloaf/src/font/resources/CascadiaCode/LICENSE" "$ARTIFACT_DIR/LICENSE-CascadiaCode.txt"
+	cp "$SCRIPT_DIR/brand/fonts/LICENSE-JetBrainsMono.txt" "$ARTIFACT_DIR/LICENSE-JetBrainsMono.txt"
 	cp "$SCRIPT_DIR/brand/fonts/LICENSE-DejaVu.txt" "$ARTIFACT_DIR/LICENSE-DejaVu.txt"
 	cp "$SCRIPT_DIR/brand/fonts/LICENSE-NerdFonts.txt" "$ARTIFACT_DIR/LICENSE-NerdFonts.txt"
 	cp "$SCRIPT_DIR/brand/fonts/NOTICE-NerdFonts-Components.txt" "$ARTIFACT_DIR/NOTICE-NerdFonts-Components.txt"
@@ -954,7 +972,7 @@ PY
 	cp "$BIN" "$ARTIFACT_DIR/panterm"
 	chmod +x "$ARTIFACT_DIR/panterm"
 	cp "$SRC_DIR/LICENSE" "$ARTIFACT_DIR/LICENSE"
-	cp "$SRC_DIR/sugarloaf/src/font/resources/CascadiaCode/LICENSE" "$ARTIFACT_DIR/LICENSE-CascadiaCode.txt"
+	cp "$SCRIPT_DIR/brand/fonts/LICENSE-JetBrainsMono.txt" "$ARTIFACT_DIR/LICENSE-JetBrainsMono.txt"
 	cp "$SCRIPT_DIR/brand/fonts/LICENSE-DejaVu.txt" "$ARTIFACT_DIR/LICENSE-DejaVu.txt"
 	cp "$SCRIPT_DIR/brand/fonts/LICENSE-NerdFonts.txt" "$ARTIFACT_DIR/LICENSE-NerdFonts.txt"
 	cp "$SCRIPT_DIR/brand/fonts/NOTICE-NerdFonts-Components.txt" "$ARTIFACT_DIR/NOTICE-NerdFonts-Components.txt"
