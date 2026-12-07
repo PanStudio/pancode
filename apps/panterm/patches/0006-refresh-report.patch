@@ -1,0 +1,501 @@
+From 2f31f916464b7e14482ef2ff149ca22e3b4fe0bc Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Sun, 6 Dec 2026 21:07:14 -0600
+Subject: [PATCH] panterm: report monitor refresh rate via DEC private mode
+ 7701
+
+What PanCode gets:
+- DEC private mode 7701 (CSI ? 7701 h / l, DECRQM CSI ? 7701 $ p):
+  PanCode enables monitor refresh-rate reporting once it detects PanTerm.
+- On CSI ? 7701 h, PanTerm replies immediately with CSI ? 7701 ; <millihertz> n
+  (0 when the platform does not report a positive refresh rate).
+- Whenever the window's current monitor refresh rate changes (window moved,
+  resized, scale factor changed, focused, un-occluded, or Wayland output
+  enter/leave), PanTerm updates vblank_interval and broadcasts the updated
+  CSI ? 7701 ; <millihertz> n to every tab/context with mode 7701 set.
+
+Assisted-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
+Co-authored-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
+---
+ frontends/rioterm/src/application.rs     |  24 +++++-
+ frontends/rioterm/src/main.rs            |   1 +
+ frontends/rioterm/src/panterm_refresh.rs | 101 +++++++++++++++++++++++
+ frontends/rioterm/src/router/mod.rs      |  64 ++++++++++++++
+ rio-vt/src/ansi/mode.rs                  |   7 ++
+ rio-vt/src/crosswords/mod.rs             |  90 ++++++++++++++++++++
+ rio-vt/src/event/mod.rs                  |   7 ++
+ 7 files changed, 293 insertions(+), 1 deletion(-)
+ create mode 100644 frontends/rioterm/src/panterm_refresh.rs
+
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index 3ba96ec..8190487 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -146,7 +146,6 @@ impl Application<'_> {
+                 | WindowEvent::HoveredFileCancelled
+                 | WindowEvent::Destroyed
+                 | WindowEvent::HoveredFile(_)
+-                | WindowEvent::Moved(_)
+         )
+     }
+ 
+@@ -1090,6 +1089,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     }
+                 }
+             }
++            RioEventType::Rio(RioEvent::RefreshRateReportRequest(route_id)) => {
++                if let Some(route) = self.router.routes.get_mut(&window_id) {
++                    route.window.report_refresh_rate_to_route(route_id);
++                }
++            }
+             RioEventType::Rio(RioEvent::ColorRequest(route_id, index, format)) => {
+                 if let Some(route) = self.router.routes.get_mut(&window_id) {
+                     // Read the originating panel's terminal colors and
+@@ -2214,6 +2218,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     route.request_redraw();
+                 }
+ 
++                if focused {
++                    route.window.sync_refresh_rate();
++                }
++
+                 route.window.screen.on_focus_change(focused);
+             }
+ 
+@@ -2233,6 +2241,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     {
+                         route.window.update_vblank_interval();
+                     }
++                    route.window.sync_refresh_rate();
+                     // An idle terminal produces no PTY traffic to trigger the
+                     // deferred post-occlusion render; request it directly.
+                     route.request_redraw();
+@@ -2262,12 +2271,17 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 route.window.screen.paste(&(path + " "), true);
+             }
+ 
++            WindowEvent::Moved(_) => {
++                route.window.sync_refresh_rate();
++            }
++
+             WindowEvent::Resized(new_size) => {
+                 if new_size.width == 0 || new_size.height == 0 {
+                     return;
+                 }
+ 
+                 route.window.screen.resize(new_size);
++                route.window.sync_refresh_rate();
+                 if self.title_tracks_size {
+                     route.window.screen.refresh_titles();
+                 }
+@@ -2284,6 +2298,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     .screen
+                     .set_scale(scale, route.window.winit_window.inner_size());
+                 route.window.update_vblank_interval();
++                route.window.sync_refresh_rate();
+                 route.request_redraw();
+             }
+ 
+@@ -2397,6 +2412,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+             event_loop.exit();
+             return;
+         }
++        // Wayland delivers monitor changes through wl_surface.enter/leave
++        // without WindowEvent::Moved or ScaleFactorChanged when scale matches;
++        // polling current_monitor() here is an in-memory read on Linux.
++        #[cfg(all(unix, not(target_os = "macos")))]
++        for route in self.router.routes.values_mut() {
++            route.window.sync_refresh_rate();
++        }
+         let control_flow = match self.scheduler.update() {
+             Some(instant) => ControlFlow::WaitUntil(instant),
+             None => ControlFlow::Wait,
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index a49fe67..114b4d9 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -18,6 +18,7 @@ mod mouse;
+ #[cfg(windows)]
+ mod panic;
+ mod panterm_policy;
++mod panterm_refresh;
+ mod platform;
+ mod renderer;
+ mod router;
+diff --git a/frontends/rioterm/src/panterm_refresh.rs b/frontends/rioterm/src/panterm_refresh.rs
+new file mode 100644
+index 0000000..8b2410a
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_refresh.rs
+@@ -0,0 +1,101 @@
++//! PanTerm monitor refresh-rate reporting (DEC private mode 7701).
++//!
++//! Wire contract (agreed with PanCode `src/core/terminal-host.ts`):
++//! - PanCode enables reporting with `CSI ? 7701 h` and disables it with `CSI ? 7701 l`.
++//! - On `CSI ? 7701 h`, PanTerm replies immediately with `CSI ? 7701 ; <millihertz> n`,
++//!   sending `0` when the platform does not report a positive refresh rate.
++//! - Whenever the window's current monitor refresh rate changes (e.g. moving across
++//!   monitors, DPI/display reconfiguration, or Wayland output enter/leave), PanTerm
++//!   sends an updated `CSI ? 7701 ; <millihertz> n` to every tab/context in the window
++//!   that has `Mode::REFRESH_RATE_REPORT` enabled.
++
++pub const REFRESH_RATE_REPORT_MODE: u16 = 7701;
++
++/// Normalize a raw platform refresh rate in millihertz; `0` is treated as unknown (`None`).
++#[inline]
++pub fn normalize_millihertz(raw: Option<u32>) -> Option<u32> {
++    raw.filter(|&mhz| mhz > 0)
++}
++
++/// Format the `CSI ? 7701 ; <millihertz> n` reply (`0` when unknown).
++#[inline]
++pub fn format_refresh_report(millihertz: Option<u32>) -> String {
++    format!(
++        "\x1b[?{};{}n",
++        REFRESH_RATE_REPORT_MODE,
++        normalize_millihertz(millihertz).unwrap_or(0)
++    )
++}
++
++/// Query the current monitor's refresh rate in millihertz from the window handle.
++#[inline]
++pub fn window_refresh_millihertz(window: &rio_window::window::Window) -> Option<u32> {
++    normalize_millihertz(
++        window
++            .current_monitor()
++            .and_then(|monitor| monitor.refresh_rate_millihertz()),
++    )
++}
++
++/// Per-window tracker for the last observed monitor refresh rate so monitor
++/// moves emit a report only when the effective refresh rate changes.
++#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
++pub struct RefreshRateTracker {
++    last_observed: Option<Option<u32>>,
++}
++
++impl RefreshRateTracker {
++    pub fn new(initial: Option<u32>) -> Self {
++        Self {
++            last_observed: Some(normalize_millihertz(initial)),
++        }
++    }
++
++    /// Compare `reading` against the last observed refresh rate.
++    /// Returns `Some(normalized)` only when the effective value changed.
++    pub fn check_change(&mut self, reading: Option<u32>) -> Option<Option<u32>> {
++        let normalized = normalize_millihertz(reading);
++        if self.last_observed == Some(normalized) {
++            None
++        } else {
++            self.last_observed = Some(normalized);
++            Some(normalized)
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn format_refresh_report_matches_wire_contract() {
++        assert_eq!(format_refresh_report(Some(60_000)), "\x1b[?7701;60000n");
++        assert_eq!(format_refresh_report(Some(120_000)), "\x1b[?7701;120000n");
++        assert_eq!(format_refresh_report(Some(59_940)), "\x1b[?7701;59940n");
++        assert_eq!(format_refresh_report(None), "\x1b[?7701;0n");
++        assert_eq!(format_refresh_report(Some(0)), "\x1b[?7701;0n");
++    }
++
++    #[test]
++    fn tracker_emits_only_on_effective_change() {
++        let mut tracker = RefreshRateTracker::new(Some(60_000));
++        assert_eq!(tracker.check_change(Some(60_000)), None);
++        assert_eq!(tracker.check_change(Some(120_000)), Some(Some(120_000)));
++        assert_eq!(tracker.check_change(Some(120_000)), None);
++        assert_eq!(tracker.check_change(None), Some(None));
++        assert_eq!(tracker.check_change(Some(0)), None);
++        assert_eq!(tracker.check_change(Some(144_000)), Some(Some(144_000)));
++    }
++
++    #[test]
++    fn tracker_handles_unknown_initial_monitor() {
++        // Wayland surfaces can be created before wl_surface.enter populates
++        // current_monitor(); once the output arrives, check_change fires.
++        let mut tracker = RefreshRateTracker::new(None);
++        assert_eq!(tracker.check_change(None), None);
++        assert_eq!(tracker.check_change(Some(0)), None);
++        assert_eq!(tracker.check_change(Some(60_000)), Some(Some(60_000)));
++        assert_eq!(tracker.check_change(Some(60_000)), None);
++    }
++}
+diff --git a/frontends/rioterm/src/router/mod.rs b/frontends/rioterm/src/router/mod.rs
+index b5361b0..6d16225 100644
+--- a/frontends/rioterm/src/router/mod.rs
++++ b/frontends/rioterm/src/router/mod.rs
+@@ -760,6 +760,7 @@ pub struct RouteWindow<'a> {
+     pub render_timestamp: Instant,
+     #[cfg_attr(target_os = "macos", allow(dead_code))]
+     pub vblank_interval: Duration,
++    pub refresh_tracker: crate::panterm_refresh::RefreshRateTracker,
+     pub winit_window: Window,
+     pub screen: Screen<'a>,
+ }
+@@ -847,6 +848,63 @@ impl<'a> RouteWindow<'a> {
+         }
+     }
+ 
++    /// Answer an explicit `CSI ? 7701 h` request on `route_id` immediately, and
++    /// if the monitor refresh rate also changed since last observation, update
++    /// `vblank_interval` and notify every other subscribed tab in this window.
++    pub fn report_refresh_rate_to_route(&mut self, route_id: usize) {
++        let current = crate::panterm_refresh::window_refresh_millihertz(&self.winit_window);
++        if let Some(updated) = self.refresh_tracker.check_change(current) {
++            self.update_vblank_interval();
++            self.broadcast_refresh_rate(updated, Some(route_id));
++        }
++        let report = crate::panterm_refresh::format_refresh_report(current);
++        if let Some(item) = self.screen.context_manager.get_by_route_id(route_id) {
++            let subscribed = item
++                .val
++                .terminal
++                .lock()
++                .mode()
++                .contains(rio_backend::crosswords::Mode::REFRESH_RATE_REPORT);
++            if subscribed {
++                item.val.messenger.send_bytes(report.into_bytes());
++            }
++        }
++    }
++
++    /// Check whether this window's current monitor refresh rate changed; if so,
++    /// update `vblank_interval` and notify every subscribed tab/context.
++    pub fn sync_refresh_rate(&mut self) {
++        let current = crate::panterm_refresh::window_refresh_millihertz(&self.winit_window);
++        if let Some(updated) = self.refresh_tracker.check_change(current) {
++            self.update_vblank_interval();
++            self.broadcast_refresh_rate(updated, None);
++        }
++    }
++
++    fn broadcast_refresh_rate(
++        &mut self,
++        millihertz: Option<u32>,
++        exclude_route: Option<usize>,
++    ) {
++        let report = crate::panterm_refresh::format_refresh_report(millihertz);
++        for context_grid in self.screen.context_manager.contexts_mut() {
++            for item in context_grid.contexts_mut().values_mut() {
++                if exclude_route == Some(item.val.route_id) {
++                    continue;
++                }
++                let subscribed = item
++                    .val
++                    .terminal
++                    .lock()
++                    .mode()
++                    .contains(rio_backend::crosswords::Mode::REFRESH_RATE_REPORT);
++                if subscribed {
++                    item.val.messenger.send_bytes(report.as_bytes().to_vec());
++                }
++            }
++        }
++    }
++
+     #[allow(clippy::too_many_arguments)]
+     pub fn from_target<'b>(
+         event_loop: &'b ActiveEventLoop,
+@@ -940,8 +998,14 @@ impl<'a> RouteWindow<'a> {
+         let is_focused = winit_window.has_focus();
+         screen.renderer.is_window_focused = is_focused;
+ 
++        let initial_refresh_mhz =
++            crate::panterm_refresh::window_refresh_millihertz(&winit_window);
++
+         Self {
+             vblank_interval: monitor_vblank_interval,
++            refresh_tracker: crate::panterm_refresh::RefreshRateTracker::new(
++                initial_refresh_mhz,
++            ),
+             render_timestamp: Instant::now(),
+             is_focused,
+             focus_seen: false,
+diff --git a/rio-vt/src/ansi/mode.rs b/rio-vt/src/ansi/mode.rs
+index 0c01d37..5632560 100644
+--- a/rio-vt/src/ansi/mode.rs
++++ b/rio-vt/src/ansi/mode.rs
+@@ -71,6 +71,7 @@ impl PrivateMode {
+             2004 => Self::Named(NamedPrivateMode::BracketedPaste),
+             2026 => Self::Named(NamedPrivateMode::SyncUpdate),
+             2027 => Self::Named(NamedPrivateMode::GraphemeCluster),
++            7701 => Self::Named(NamedPrivateMode::RefreshRateReport),
+             _ => Self::Unknown(mode),
+         }
+     }
+@@ -136,6 +137,12 @@ pub enum NamedPrivateMode {
+     /// width-bearing codepoint. Queryable via DECRQM, which is how
+     /// applications detect support. Default: reset.
+     GraphemeCluster = 2027,
++    /// PanTerm monitor refresh-rate reporting.
++    ///
++    /// When set (`CSI ? 7701 h`), PanTerm replies with `CSI ? 7701 ; <mHz> n`
++    /// immediately and again whenever the window's monitor refresh rate
++    /// changes (`0` if unknown). Reset (`CSI ? 7701 l`) stops reporting.
++    RefreshRateReport = 7701,
+ }
+ 
+ /// Mode for clearing line.
+diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
+index 898d96c..6371c5b 100644
+--- a/rio-vt/src/crosswords/mod.rs
++++ b/rio-vt/src/crosswords/mod.rs
+@@ -110,6 +110,8 @@ bitflags! {
+         /// DEC private mode 2026: synchronized output. While set, bytes
+         /// still reach the grid but the renderer holds the last frame.
+         const SYNC_UPDATE             = 1 << 25;
++        /// PanTerm DEC private mode 7701: monitor refresh-rate reporting.
++        const REFRESH_RATE_REPORT     = 1 << 26;
+         const MOUSE_MODE = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits() | Self::MOUSE_REPORT_X10.bits();
+         const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
+                                       | Self::REPORT_EVENT_TYPES.bits()
+@@ -2978,6 +2980,13 @@ impl<U: EventListener> Handler for Crosswords<U> {
+                 self.mode.insert(Mode::SYNC_UPDATE);
+                 self.sync_update_started = Some(crate::time::Instant::now());
+             }
++            NamedPrivateMode::RefreshRateReport => {
++                self.mode.insert(Mode::REFRESH_RATE_REPORT);
++                self.event_proxy.send_event(
++                    RioEvent::RefreshRateReportRequest(self.route_id),
++                    self.window_id,
++                );
++            }
+         }
+     }
+ 
+@@ -3047,6 +3056,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+             }
+             NamedPrivateMode::GraphemeCluster => self.mode.remove(Mode::GRAPHEME_CLUSTER),
+             NamedPrivateMode::SyncUpdate => self.end_sync_update(),
++            NamedPrivateMode::RefreshRateReport => {
++                self.mode.remove(Mode::REFRESH_RATE_REPORT);
++            }
+         }
+     }
+ 
+@@ -3105,6 +3117,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+                 NamedPrivateMode::SyncUpdate => {
+                     self.mode.contains(Mode::SYNC_UPDATE).into()
+                 }
++                NamedPrivateMode::RefreshRateReport => {
++                    self.mode.contains(Mode::REFRESH_RATE_REPORT).into()
++                }
+                 NamedPrivateMode::ColumnMode => ModeState::NotSupported,
+             },
+             PrivateMode::Unknown(_) => ModeState::NotSupported,
+@@ -9756,6 +9771,81 @@ mod tests {
+         assert!(!cw.mode().contains(Mode::GRAPHEME_CLUSTER));
+     }
+ 
++    #[test]
++    fn mode_7701_refresh_rate_report_plumbing() {
++        use crate::ansi::mode::{NamedPrivateMode, PrivateMode};
++
++        assert!(matches!(
++            PrivateMode::new(7701),
++            PrivateMode::Named(NamedPrivateMode::RefreshRateReport)
++        ));
++
++        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
++        let mut cw = Crosswords::new(
++            CrosswordsSize::new(6, 3),
++            CursorShape::Block,
++            TestListener {
++                events: events.clone(),
++            },
++            crate::event::WindowId::from(0),
++            42,
++            10,
++        );
++        let mut parser = crate::performer::handler::Processor::default();
++
++        // Default: unset; DECRQM reports reset (2).
++        assert!(!cw.mode().contains(Mode::REFRESH_RATE_REPORT));
++        parser.advance(&mut cw, b"\x1b[?7701$p");
++        assert!(events
++            .borrow()
++            .iter()
++            .any(|e| matches!(e, RioEvent::PtyWrite(42, s) if s == "\x1b[?7701;2$y")));
++        events.borrow_mut().clear();
++
++        // CSI ? 7701 h enables mode and requests an immediate report for route 42.
++        parser.advance(&mut cw, b"\x1b[?7701h");
++        assert!(cw.mode().contains(Mode::REFRESH_RATE_REPORT));
++        assert_eq!(
++            events
++                .borrow()
++                .iter()
++                .filter(|e| matches!(e, RioEvent::RefreshRateReportRequest(42)))
++                .count(),
++            1
++        );
++
++        // DECRQM now reports set (1).
++        parser.advance(&mut cw, b"\x1b[?7701$p");
++        assert!(events
++            .borrow()
++            .iter()
++            .any(|e| matches!(e, RioEvent::PtyWrite(42, s) if s == "\x1b[?7701;1$y")));
++
++        // Repeat CSI ? 7701 h still triggers an immediate report.
++        events.borrow_mut().clear();
++        parser.advance(&mut cw, b"\x1b[?7701h");
++        assert_eq!(
++            events
++                .borrow()
++                .iter()
++                .filter(|e| matches!(e, RioEvent::RefreshRateReportRequest(42)))
++                .count(),
++            1
++        );
++
++        // CSI ? 7701 l disables mode without emitting a report request.
++        events.borrow_mut().clear();
++        parser.advance(&mut cw, b"\x1b[?7701l");
++        assert!(!cw.mode().contains(Mode::REFRESH_RATE_REPORT));
++        assert!(events.borrow().is_empty());
++
++        // Full reset (RIS) clears the mode.
++        parser.advance(&mut cw, b"\x1b[?7701h");
++        assert!(cw.mode().contains(Mode::REFRESH_RATE_REPORT));
++        parser.advance(&mut cw, b"\x1bc");
++        assert!(!cw.mode().contains(Mode::REFRESH_RATE_REPORT));
++    }
++
+     /// Identical extras content interns into one slot: the u16 id
+     /// space stops being a per-occurrence budget.
+     #[test]
+diff --git a/rio-vt/src/event/mod.rs b/rio-vt/src/event/mod.rs
+index adee234..bd62901 100644
+--- a/rio-vt/src/event/mod.rs
++++ b/rio-vt/src/event/mod.rs
+@@ -251,6 +251,10 @@ pub enum RioEvent {
+         Arc<dyn Fn(WindowSize) -> String + Sync + Send + 'static>,
+     ),
+ 
++    /// Request to immediately report the current monitor refresh rate
++    /// (`CSI ? 7701 ; <millihertz> n`) to the PTY of `route_id`.
++    RefreshRateReportRequest(usize),
++
+     /// Cursor blinking state has changed.
+     CursorBlinkingChange,
+ 
+@@ -322,6 +326,9 @@ impl Debug for RioEvent {
+             RioEvent::TextAreaSizeRequest(route_id, _) => {
+                 write!(f, "TextAreaSizeRequest(route={route_id})")
+             }
++            RioEvent::RefreshRateReportRequest(route_id) => {
++                write!(f, "RefreshRateReportRequest(route={route_id})")
++            }
+             RioEvent::ColorRequest(route_id, index, _) => {
+                 write!(f, "ColorRequest(route={route_id}, idx={index})")
+             }
