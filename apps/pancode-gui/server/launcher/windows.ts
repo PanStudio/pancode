@@ -678,9 +678,9 @@ export async function windowsLauncherStatus(
 }
 
 /**
- * True when the Start Menu shortcut (`PanCode.lnk`) is currently claimed in `menu-owner.json` by another live
- * PanCode launcher. Uses the valid manifest's recorded paths when available, and falls back on WSL to resolving
- * Windows folders and checking `menu-owner.json` directly when `windows.json` is invalid, unreadable, or absent.
+ * Reports whether the Start Menu shortcut (`PanCode.lnk`) is claimed in `menu-owner.json` by another live PanCode
+ * launcher (`"sibling"`), confirmed not owned by a sibling (`"none"`), or could not be checked (`"unknown"`, for
+ * example when Windows folder lookup fails or the claim/shortcut cannot be read).
  */
 export async function windowsMenuOwnedBySibling(
 	directory: string,
@@ -691,12 +691,19 @@ export async function windowsMenuOwnedBySibling(
 		env?: NodeJS.ProcessEnv;
 		wslOptions?: { mountRoot?: string; wsl?: boolean };
 	} = {},
-): Promise<boolean> {
+): Promise<"sibling" | "none" | "unknown"> {
 	const state = await readManifestState(directory);
-	if (state.kind === "valid") return (await inspectManifest(state.manifest)).menuHandedToSibling;
+	if (state.kind === "valid") {
+		try {
+			return (await inspectManifest(state.manifest)).menuHandedToSibling ? "sibling" : "none";
+		} catch (error) {
+			if (isUnreadableLauncherError(error)) return "unknown";
+			throw error;
+		}
+	}
 	const platform = options.platform ?? process.platform;
 	const env = options.env ?? process.env;
-	if (platform !== "linux" || !(options.wslOptions?.wsl ?? isWsl(env, platform))) return false;
+	if (platform !== "linux" || !(options.wslOptions?.wsl ?? isWsl(env, platform))) return "none";
 	const mountRoot = options.wslOptions?.mountRoot ?? "/mnt";
 	let programs = options.folders?.[0];
 	let local = options.folders?.[2];
@@ -706,25 +713,25 @@ export async function windowsMenuOwnedBySibling(
 			programs ??= parts[0];
 			local ??= parts[2];
 		} catch {
-			return false;
+			return "unknown";
 		}
 	}
-	if (!programs || !local) return false;
+	if (!programs || !local) return "unknown";
 	let guiRoot: string;
 	let menuLocalPath: string;
 	try {
 		guiRoot = join(windowsToWsl(local, mountRoot), "pancode", "gui");
 		menuLocalPath = join(windowsToWsl(programs, mountRoot), menuName);
 	} catch {
-		return false;
+		return "unknown";
 	}
 	const distro = env.WSL_DISTRO_NAME ?? "";
 	const user = userInfo().username;
 	const selfId = sha256Hex(`${distro}\n${user}\n${directory}`).slice(0, 16);
 	try {
-		return await isOwnedBySiblingPancodeLauncher(menuLocalPath, guiRoot, selfId, mountRoot);
+		return (await isOwnedBySiblingPancodeLauncher(menuLocalPath, guiRoot, selfId, mountRoot)) ? "sibling" : "none";
 	} catch (error) {
-		if (isUnreadableLauncherError(error)) return false;
+		if (isUnreadableLauncherError(error)) return "unknown";
 		throw error;
 	}
 }
