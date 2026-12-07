@@ -11,12 +11,17 @@ import {
 	utimesSync,
 	writeSync,
 } from "node:fs";
-import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { makeDirectorySync } from "./make-directory.js";
-import { type OwnerIdentity, ownerIdentity, ownerIsThisProcess, ownerState } from "./process-identity.js";
+import {
+	type OwnerIdentity,
+	ownerIdentity,
+	ownerInSameEnvironment,
+	ownerIsThisProcess,
+	ownerState,
+} from "./process-identity.js";
 
 /**
  * The one cross-process advisory file lock. Every durable lock in the tree runs
@@ -85,13 +90,17 @@ interface StateFileLockHolder {
 	note: string | null;
 }
 
+function ownerHostLabel(owner: LockOwner): string {
+	return owner.env !== undefined ? `${owner.host} (${owner.env})` : owner.host;
+}
+
 function lockHolder(lockPath: string): StateFileLockHolder | null {
 	const owner = readLockOwner(lockPath);
 	if (owner === null) return null;
-	const foreign = owner.host !== hostname();
+	const foreign = !ownerInSameEnvironment(owner);
 	return {
 		pid: owner.pid,
-		host: foreign ? owner.host : null,
+		host: foreign ? ownerHostLabel(owner) : null,
 		self: ownerIsThisProcess(owner),
 		note: owner.note ?? null,
 	};
@@ -100,10 +109,11 @@ function lockHolder(lockPath: string): StateFileLockHolder | null {
 function readLockOwner(lockPath: string): LockOwner | null {
 	try {
 		const record = JSON.parse(readFileSync(lockPath, "utf8")) as Record<string, unknown>;
-		const { host, pid, birthToken, pidNs, bootId, note } = record;
+		const { host, env, pid, birthToken, pidNs, bootId, note } = record;
 		if (typeof host !== "string" || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
 		return {
 			host,
+			...(typeof env === "string" && env.length > 0 ? { env } : {}),
 			pid,
 			birthToken: typeof birthToken === "string" ? birthToken : null,
 			pidNs: typeof pidNs === "string" ? pidNs : null,
@@ -152,14 +162,14 @@ function createLock(lockPath: string, note?: string): boolean {
  */
 export function stateLockIsAbandoned(lockPath: string, foreignExpiresMs?: number): boolean {
 	const owner = readLockOwner(lockPath);
-	if (owner !== null && foreignExpiresMs !== undefined && owner.host !== hostname()) {
+	if (owner !== null && foreignExpiresMs !== undefined && !ownerInSameEnvironment(owner)) {
 		const ageMs = lockfileAgeMs(lockPath);
 		return ageMs !== null && ageMs > foreignExpiresMs;
 	}
 	const state = owner === null ? "unknown" : ownerState(owner);
 	if (state !== "unknown") return state === "gone";
-	// Another host without an opted-in lease is never adjudicated.
-	if (owner !== null && owner.host !== hostname()) return false;
+	// Another host or OS/WSL environment without an opted-in lease is never adjudicated.
+	if (owner !== null && !ownerInSameEnvironment(owner)) return false;
 	// An unreadable record, or this host's record from a pid namespace not visible here (a container that has exited,
 	// or the host seen from inside one): the age backstop, which an async holder's refresh keeps from firing.
 	const ageMs = lockfileAgeMs(lockPath);
@@ -190,7 +200,7 @@ function reclaimAbandonedLock(lockPath: string, foreignExpiresMs?: number): bool
 	// Ends in .lock so a forced release of a dead owner's locks also clears a guard it left (#439).
 	const guardPath = `${lockPath}.reclaim.lock`;
 	if (!createLock(guardPath)) {
-		if (!stateLockIsAbandoned(guardPath)) return false;
+		if (!stateLockIsAbandoned(guardPath, foreignExpiresMs)) return false;
 		removeLockFile(guardPath);
 		if (!createLock(guardPath)) return false;
 	}
@@ -225,7 +235,7 @@ export class StateFileLockTimeoutError extends Error {
 
 /** The holder's command line, read only for a pid this host's /proc can name; null otherwise. */
 function holderCommand(owner: LockOwner): string | null {
-	if (owner.host !== null && owner.host !== hostname()) return null;
+	if (!ownerInSameEnvironment(owner)) return null;
 	if (owner.pidNs !== null && owner.pidNs !== ownerIdentity().pidNs) return null;
 	try {
 		const command = readFileSync(`/proc/${owner.pid}/cmdline`, "utf8").split("\0").filter(Boolean).join(" ");
@@ -243,7 +253,8 @@ function holderCommand(owner: LockOwner): string | null {
 function lockTimeoutRemedy(lockPath: string): string {
 	const owner = readLockOwner(lockPath);
 	if (owner === null) return `its owner record cannot be read; it is reclaimed once it is ${STALE_LOCK_MS / 1000} s old`;
-	const host = owner.host ?? hostname();
+	const foreign = !ownerInSameEnvironment(owner);
+	const host = foreign ? ownerHostLabel(owner) : owner.host;
 	const state = ownerState(owner);
 	if (state === "gone") return `its owner pid ${owner.pid} on ${host} is gone; delete ${lockPath}`;
 	const command = state === "alive" ? holderCommand(owner) : null;

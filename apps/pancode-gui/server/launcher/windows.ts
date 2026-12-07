@@ -5,6 +5,7 @@ import { lstat, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from "
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, sep, win32 } from "node:path";
 import {
+	deriveWslMountRoot,
 	findPanterm,
 	findWindowsPanterm,
 	makeDirectory,
@@ -434,17 +435,6 @@ async function readManifest(directory: string): Promise<Manifest | null> {
 	if (state.kind === "absent") return null;
 	if (state.kind === "valid") return state.manifest;
 	throw invalidManifestError(state.file);
-}
-
-function deriveWslMountRoot(appDirectory: string, appLocalDirectory?: string): string {
-	if (!appLocalDirectory) return "/mnt";
-	const match = /^([A-Za-z]):\\(.*)$/u.exec(appDirectory.trim());
-	if (!match?.[1]) return "/mnt";
-	const tail = `/${match[1].toLowerCase()}/${(match[2] ?? "").replaceAll("\\", "/")}`;
-	if (appLocalDirectory.endsWith(tail)) {
-		return appLocalDirectory.slice(0, appLocalDirectory.length - tail.length) || "/";
-	}
-	return "/mnt";
 }
 
 function manifestLocalAppDir(manifest: Manifest): string {

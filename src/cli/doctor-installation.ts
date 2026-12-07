@@ -11,7 +11,7 @@ import { shellQuote } from "../core/shell-quote.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { inspectInstallation } from "../domains/install/install-method.js";
-import { resolvePantermLocation, resolveWindowsPantermLocation } from "../lib/panterm/config.js";
+import { deriveWslMountRoot, resolvePantermLocation, resolveWindowsPantermLocation } from "../lib/panterm/config.js";
 import { inspectGuiBackground } from "./gui.js";
 
 function pathPresent(path: string): boolean {
@@ -188,17 +188,6 @@ function guiOrphanFindings(
 	return rows;
 }
 
-function deriveWslMountRoot(appDirectory: unknown, appLocalDirectory: unknown): string {
-	if (typeof appDirectory !== "string" || typeof appLocalDirectory !== "string") return "/mnt";
-	const match = /^([A-Za-z]):\\(.*)$/u.exec(appDirectory.trim());
-	if (!match?.[1]) return "/mnt";
-	const tail = `/${match[1].toLowerCase()}/${(match[2] ?? "").replaceAll("\\", "/")}`;
-	if (appLocalDirectory.endsWith(tail)) {
-		return appLocalDirectory.slice(0, appLocalDirectory.length - tail.length) || "/";
-	}
-	return "/mnt";
-}
-
 function windowsDriveToWsl(windowsPath: string, mountRoot = "/mnt"): string | null {
 	const match = /^([A-Za-z]):\\(.*)$/u.exec(windowsPath.trim());
 	if (!match?.[1]) return null;
@@ -225,12 +214,10 @@ function readMenuOwnerSummary(localAppDir: string | null, menuPath: unknown): st
 		}
 		const ownerMode = parsed.mode === "wsl" ? "WSL" : "native Windows";
 		const selfId = basename(localAppDir);
-		const checkMenuPath =
-			typeof menuPath === "string" ? menuPath.replace(/PanCode \(Windows\)\.lnk$/iu, "PanCode.lnk") : null;
-		let verified = checkMenuPath === null;
-		if (checkMenuPath !== null && existsSync(checkMenuPath)) {
+		let verified = typeof menuPath !== "string";
+		if (typeof menuPath === "string" && existsSync(menuPath)) {
 			try {
-				const actualSha = createHash("sha256").update(readFileSync(checkMenuPath)).digest("hex");
+				const actualSha = createHash("sha256").update(readFileSync(menuPath)).digest("hex");
 				verified = actualSha === parsed.menuSha256;
 			} catch {
 				verified = false;

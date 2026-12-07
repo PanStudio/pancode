@@ -47,6 +47,7 @@ export { startDailyUpdates } from "../../../../src/domains/install/update-check.
 export { getVersionInfo } from "../../../../src/domains/install/version.js";
 export { ESCAPE_SCOPE_OPTION_PREFIX } from "../../../../src/domains/safety/escape-scope.js";
 export {
+	deriveWslMountRoot,
 	findPanterm,
 	findWindowsPanterm,
 	pantermConfigDir,
