@@ -116,21 +116,65 @@ for cmd in git curl tar unzip python3 sha256sum; do
 	command -v "$cmd" >/dev/null 2>&1 || die "required host tool not found on PATH: $cmd"
 done
 
+# Canonicalize paths BEFORE mkdir so rejected paths never create directories.
+resolve_path_strict() {
+	python3 - "$1" <<'PY'
+import os, sys
+print(os.path.realpath(os.path.abspath(sys.argv[1])))
+PY
+}
+
+WORK_DIR="$(resolve_path_strict "$WORK_DIR")"
+OUT_DIR="$(resolve_path_strict "$OUT_DIR")"
+ARTIFACT_DIR="$OUT_DIR/panterm-$TARGET"
+
+validate_isolated_paths() {
+	local work="$1"
+	local out="$2"
+	local artifact="$3"
+
+	[[ "$work" != "/" ]] || die "--work-dir must not be /"
+	[[ "$out" != "/" ]] || die "--out-dir must not be /"
+
+	# Guard: never allow clones, toolchains, or artifacts inside the git checkout.
+	case "$work" in
+		"$REPO_ROOT"|"$REPO_ROOT"/*)
+			die "--work-dir must be outside the repository ($REPO_ROOT): $work"
+			;;
+	esac
+	case "$out" in
+		"$REPO_ROOT"|"$REPO_ROOT"/*)
+			die "--out-dir must be outside the repository ($REPO_ROOT): $out"
+			;;
+	esac
+
+	# Guard: never allow the git checkout to sit inside --work-dir (or its staging tree)
+	# or inside --out-dir's artifact directory, so rm -rf can never delete the checkout.
+	case "$REPO_ROOT" in
+		"$work"|"$work"/*)
+			die "repository checkout ($REPO_ROOT) must not be inside --work-dir ($work)"
+			;;
+		"$artifact"|"$artifact"/*)
+			die "repository checkout ($REPO_ROOT) must not be inside artifact directory ($artifact)"
+			;;
+	esac
+	case "$SCRIPT_DIR" in
+		"$work"|"$work"/*)
+			die "script directory ($SCRIPT_DIR) must not be inside --work-dir ($work)"
+			;;
+		"$artifact"|"$artifact"/*)
+			die "script directory ($SCRIPT_DIR) must not be inside artifact directory ($artifact)"
+			;;
+	esac
+}
+
+validate_isolated_paths "$WORK_DIR" "$OUT_DIR" "$ARTIFACT_DIR"
+
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 WORK_DIR="$(cd "$WORK_DIR" && pwd -P)"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
-
-# Guard: never allow clones, toolchains, or artifacts inside the git checkout.
-case "$WORK_DIR" in
-	"$REPO_ROOT"|"$REPO_ROOT"/*)
-		die "--work-dir must be outside the repository ($REPO_ROOT): $WORK_DIR"
-		;;
-esac
-case "$OUT_DIR" in
-	"$REPO_ROOT"|"$REPO_ROOT"/*)
-		die "--out-dir must be outside the repository ($REPO_ROOT): $OUT_DIR"
-		;;
-esac
+ARTIFACT_DIR="$OUT_DIR/panterm-$TARGET"
+validate_isolated_paths "$WORK_DIR" "$OUT_DIR" "$ARTIFACT_DIR"
 
 # Parse upstream.lock into shell variables with zero hardcoded pins.
 eval "$(python3 - "$LOCK_FILE" <<'PY'
@@ -322,8 +366,6 @@ check_no_rio_filenames() {
 		die "artifact under $dir contains 'rio' in filename(s): $hits"
 	fi
 }
-
-ARTIFACT_DIR="$OUT_DIR/panterm-$TARGET"
 
 if [[ "$TARGET" == "x86_64-pc-windows-msvc" ]]; then
 	if ! "$RUSTUP_BIN" target list --installed --toolchain "$RUST_CHANNEL" | grep -qx "$TARGET"; then
