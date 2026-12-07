@@ -51,7 +51,10 @@ const menuShortcutLines = [
 	"$a.Save()",
 ];
 const nativeShortcutScript = menuShortcutLines.join("; ");
-/** The native entry that opens PanTerm also carries the app id PanTerm's windows and notifications use. */
+/**
+ * The native entry that opens PanTerm also carries the app id PanTerm's windows and notifications use. It is written
+ * to a staged path and moved into place only after the app id is set, so a failure leaves no half-made shortcut.
+ */
 const nativePantermShortcutScript = [
 	...menuShortcutLines,
 	"Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE",
@@ -70,6 +73,8 @@ const shortcutScript = [
 	"$b.Save()",
 	"if ($env:PANCODE_WIN_PIN_FOLDER -and (Test-Path -LiteralPath $env:PANCODE_WIN_PIN_FOLDER)) { Get-ChildItem -LiteralPath $env:PANCODE_WIN_PIN_FOLDER -Filter '*.lnk' | ForEach-Object { $c=$s.CreateShortcut($_.FullName); if ($c.TargetPath -eq $env:PANCODE_WIN_TARGET -and $c.Arguments -eq $env:PANCODE_WIN_MENU_ARGS) { $c.IconLocation=$env:PANCODE_WIN_ICON; $c.Save(); [PancodeIdentity]::SetShortcut($_.FullName,$env:PANCODE_WIN_APP_ID) } } }",
 ].join("; ");
+/** A taskbar pin of the previous Start Menu entry is moved to the new one when the entry switches to or from PanTerm. */
+const migratePinsScript = `${shortcutScript}; if ($env:PANCODE_WIN_PIN_FOLDER -and (Test-Path -LiteralPath $env:PANCODE_WIN_PIN_FOLDER)) { Get-ChildItem -LiteralPath $env:PANCODE_WIN_PIN_FOLDER -Filter '*.lnk' | ForEach-Object { $c=$s.CreateShortcut($_.FullName); if ($c.TargetPath -eq $env:PANCODE_WIN_PREVIOUS_TARGET -and $c.Arguments -eq $env:PANCODE_WIN_PREVIOUS_ARGS) { $c.TargetPath=$env:PANCODE_WIN_TARGET; $c.Arguments=$env:PANCODE_WIN_MENU_ARGS; $c.WindowStyle=[int]$env:PANCODE_WIN_MENU_STYLE; $c.IconLocation=$env:PANCODE_WIN_ICON; $c.Save(); [PancodeIdentity]::SetShortcut($_.FullName,$env:PANCODE_WIN_APP_ID) } } }`;
 
 type Owned = { path: string; sha256: string };
 export type WindowsFolders = readonly [string, string, string, string?];
@@ -362,6 +367,44 @@ function unverifiedShortcutError(path: string): Error {
 
 type RepairShortcutMatcher = (actual: { target: string; args: string }) => boolean;
 
+function nativeAppDirectory(
+	existing: Manifest | null,
+	folders: WindowsFolders | undefined,
+	local: string,
+	directory: string,
+) {
+	return existing?.mode === "win32" && !folders?.[2]
+		? existing.appDirectory
+		: join(local, "pancode", "gui", sha256Hex(directory).slice(0, 16));
+}
+
+function nativePantermArguments(pantermDirectory: string) {
+	return `--config-dir ${windowsArgument(pantermDirectory)}`;
+}
+
+/**
+ * A Start Menu entry this installation wrote: the console host opening this background app, or the PanTerm found now
+ * with this installation's own `--config-dir`. Install preflight and repair both use it.
+ */
+function nativeMenuMatcher(
+	directory: string,
+	pantermDirectory: string,
+	panterm: string | null,
+	env: NodeJS.ProcessEnv,
+): RepairShortcutMatcher {
+	const host = nativeWindowsHostTarget(env).toLowerCase();
+	const tail = nativeBackgroundOpenTail(directory);
+	const pantermTarget = panterm?.toLowerCase() ?? null;
+	const pantermArgs = panterm === null ? null : nativePantermArguments(pantermDirectory);
+	return (actual) => {
+		const target = actual.target.toLowerCase();
+		return (
+			(target === host && actual.args.endsWith(tail)) ||
+			(pantermTarget !== null && target === pantermTarget && actual.args === pantermArgs)
+		);
+	};
+}
+
 async function assertRepairableShortcut(
 	localPath: string,
 	windowsPath: string,
@@ -391,7 +434,7 @@ export async function assertWindowsLauncherInstallable(
 	runPs: RunWindowsPowerShell = runWindowsPowerShell,
 ) {
 	const { manifest: existing, repairing } = await loadInstallManifest(directory);
-	const { programs } = nativeWindowsFolders(folders, existing, env);
+	const { programs, local } = nativeWindowsFolders(folders, existing, env);
 	const menu = join(programs, nativeMenuName);
 	if (existing) {
 		if (!existing.files.some((file) => file.path === menu) && (await bytes(menu)) !== null)
@@ -399,14 +442,8 @@ export async function assertWindowsLauncherInstallable(
 		return;
 	}
 	if (repairing) {
-		const target = nativeWindowsHostTarget(env).toLowerCase();
-		const tail = nativeBackgroundOpenTail(directory);
-		await assertRepairableShortcut(
-			menu,
-			menu,
-			(actual) => actual.target.toLowerCase() === target && actual.args.endsWith(tail),
-			runPs,
-		);
+		const pantermDirectory = join(nativeAppDirectory(existing, folders, local, directory), "panterm");
+		await assertRepairableShortcut(menu, menu, nativeMenuMatcher(directory, pantermDirectory, findPanterm(), env), runPs);
 		return;
 	}
 	if ((await bytes(menu)) !== null) throw unverifiedShortcutError(menu);
@@ -427,10 +464,7 @@ async function installNativeWindowsLauncher(
 	if (!ownsMenu && !repairing && (await bytes(menu)) !== null) throw unverifiedShortcutError(menu);
 	const target = nativeWindowsHostTarget(env);
 	const launcher = await resolveStableLauncher(launch.entry);
-	const appDirectory =
-		existing?.mode === "win32" && !folders?.[2]
-			? existing.appDirectory
-			: join(local, "pancode", "gui", sha256Hex(directory).slice(0, 16));
+	const appDirectory = nativeAppDirectory(existing, folders, local, directory);
 	// With PanTerm installed, the Start Menu entry opens PanTerm running PanCode's terminal app under the app id
 	// PanTerm's windows and notifications carry; otherwise a headless console host opens the background app.
 	const panterm = findPanterm();
@@ -441,20 +475,10 @@ async function installNativeWindowsLauncher(
 	const menuArgs =
 		viaPanterm === null
 			? nativeWindowsLaunchArguments(launch, directory, launcher)
-			: `--config-dir ${windowsArgument(pantermDirectory)}`;
+			: nativePantermArguments(pantermDirectory);
 	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
-	if (repairing) {
-		const expectedTarget = menuTarget.toLowerCase();
-		const tail = nativeBackgroundOpenTail(directory);
-		await assertRepairableShortcut(
-			menu,
-			menu,
-			(actual) =>
-				actual.target.toLowerCase() === expectedTarget &&
-				(viaPanterm === null ? actual.args.endsWith(tail) : actual.args === menuArgs),
-			runPs,
-		);
-	}
+	if (repairing)
+		await assertRepairableShortcut(menu, menu, nativeMenuMatcher(directory, pantermDirectory, panterm, env), runPs);
 	const { icon, created } = await writeWindowsIcon(appDirectory, launch.icon);
 	const ownsIcon = existing?.files.some((file) => file.path === icon) ?? false;
 	const identitySource = join(appDirectory, "identity.cs");
@@ -466,16 +490,23 @@ async function installNativeWindowsLauncher(
 					identitySource,
 				];
 	if (viaPanterm !== null) await publish(identitySource, windowsIdentitySource);
+	// WScript.Shell names a shortcut by its .lnk extension, so the staged entry keeps it.
+	const staged = viaPanterm === null ? menu : join(dirname(menu), `PanCode (Windows).${randomUUID()}.lnk`);
 	try {
 		await runPs(viaPanterm === null ? nativeShortcutScript : nativePantermShortcutScript, {
-			PANCODE_WIN_MENU_PATH: menu,
+			PANCODE_WIN_MENU_PATH: staged,
 			PANCODE_WIN_TARGET: menuTarget,
 			PANCODE_WIN_MENU_STYLE: viaPanterm === null ? hiddenHostStyle : "1",
 			PANCODE_WIN_MENU_ARGS: menuArgs,
 			PANCODE_WIN_ICON: `${icon},0`,
 			...(viaPanterm === null ? {} : { PANCODE_WIN_IDENTITY_SOURCE: identitySource, PANCODE_WIN_APP_ID: launcherId }),
 		});
+		if (staged !== menu) await rename(staged, menu);
 	} catch (error) {
+		if (staged !== menu)
+			await rm(staged, { force: true }).catch(() => {
+				/* Best-effort cleanup; keep the original shortcut error. */
+			});
 		for (const file of pantermFiles)
 			if (!existing?.files.some((owned) => owned.path === file))
 				await unlink(file).catch(() => {
@@ -592,7 +623,14 @@ export async function installWindowsLauncher(
 					windowsToWsl(pantermDirectory),
 					pantermShell({ kind: "wsl", distro, user, command: viaPanterm.terminal }),
 				);
-	await runPs(shortcutScript, {
+	// Switching the entry to or from PanTerm moves the user's taskbar pin of the previous entry along with it.
+	const previous =
+		existing?.mode === "wsl" &&
+		(existing.target !== menuTarget || existing.menuArgs !== menuArgs) &&
+		(viaPanterm !== null || existing.target.toLowerCase() !== target.toLowerCase())
+			? { PANCODE_WIN_PREVIOUS_TARGET: existing.target, PANCODE_WIN_PREVIOUS_ARGS: existing.menuArgs }
+			: null;
+	await runPs(previous === null ? shortcutScript : migratePinsScript, {
 		PANCODE_WIN_MENU_PATH: `${programs}\\${wslMenuName}`,
 		PANCODE_WIN_STARTUP_PATH: `${startup}\\${startupName}`,
 		PANCODE_WIN_TARGET: menuTarget,
@@ -605,6 +643,7 @@ export async function installWindowsLauncher(
 		PANCODE_WIN_MENU_ARGS: menuArgs,
 		PANCODE_WIN_STARTUP_ARGS: startupArgs,
 		PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
+		...previous,
 	});
 	const files = await recordOwnedFiles(
 		[menu, boot, icon, openScript, startScript, identitySource, appScript, identityFile, ...pantermFiles],
