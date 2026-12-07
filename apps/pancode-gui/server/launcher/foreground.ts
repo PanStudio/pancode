@@ -28,6 +28,7 @@ const roles = ["config", "data", "state", "cache"] as const;
 const AppRecord = Type.Object(
 	{
 		host: text,
+		env: Type.Optional(text),
 		pid: Type.Integer({ minimum: 1, maximum: 0x7fffffff }),
 		birthToken: nullable,
 		pidNs: nullable,
