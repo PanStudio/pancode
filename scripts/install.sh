@@ -90,11 +90,11 @@ Options:
   --auto-update         Enable background updates (unpinned installs only).
   --rollback            Point the launcher back at the previous installed version.
   --no-post-install     Skip `pancode upgrade --post-install` after installing.
-  --gui                 Set up the background service and graphical launcher
+  --gui                 Set up the background service and the PanCode launcher
                         (macOS: ~/Applications/PanCode.app; Linux: app launcher,
                         plus Windows Start Menu under WSL). Env:
                         PANCODE_INSTALL_GUI=1
-  --no-gui              Skip graphical app setup. Default: set up on an interactive
+  --no-gui              Skip launcher setup. Default: set up on an interactive
                         desktop session, skip otherwise. Env: PANCODE_INSTALL_GUI=0
   --yes, -y             Accept defaults without prompting; print next steps only.
   --force               Replace a pancode launcher this installer did not write.
@@ -455,7 +455,7 @@ is_desktop_session() {
 	esac
 }
 
-graphical_app_location() {
+app_location() {
 	if [ "$gui_windows" = 1 ]; then
 		printf '%s\n' "the Windows Start Menu (PanCode) or your app launcher"
 	elif [ "$(uname -s 2>/dev/null || echo unknown)" = Darwin ]; then
@@ -542,15 +542,15 @@ print_next_steps() {
 	[ "$install_gui" = 0 ] || printf 'Desktop app: pancode gui\n'
 }
 
-# Sets up the graphical app's background service and platform launcher on a desktop
+# Sets up the desktop app's background service and PanCode's platform launcher on a desktop
 # session (or whenever --gui is passed). Truthful per-platform status names where
-# the app lives; macOS uses ~/Applications/PanCode.app.
+# PanCode lives; macOS uses ~/Applications/PanCode.app.
 offer_gui() {
 	[ "$install_gui" != 0 ] || return 0
 	gui_os="$(uname -s 2>/dev/null)"
 	if [ "$gui_os" != Linux ] && [ "$gui_os" != Darwin ]; then
 		# Asked for by name, it gets an answer; the default stays quiet where there is nothing to offer.
-		if [ "$install_gui" = 1 ]; then warn "the graphical background service runs on Linux, macOS and Windows only; start it here with: pancode gui"; fi
+		if [ "$install_gui" = 1 ]; then warn "the background service runs on Linux, macOS and Windows only; start the desktop app here with: pancode gui"; fi
 		return 0
 	fi
 	if [ "$install_gui" = ask ]; then
@@ -569,14 +569,14 @@ offer_gui() {
 		gui_report="$("$node_bin" -e 'try{const w=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).windows;if(w?.status==="installed")process.stdout.write("1");else if(w?.status==="failed")process.stdout.write("0Windows desktop setup failed: "+String(w.reason||"unknown error")+"; run pancode doctor --fix");else process.stdout.write("0")}catch{process.stdout.write("0Could not read the desktop setup report; run pancode doctor")}' "$work/gui.out")"
 		gui_windows="${gui_report%"${gui_report#?}"}"
 		gui_warning="${gui_report#?}"
-		ok "background service ready; open PanCode from $(graphical_app_location), or run: pancode gui"
+		ok "background service ready; PanCode is in $(app_location); desktop app in your browser: pancode gui"
 		[ -z "$gui_warning" ] || warn "$gui_warning"
-		log "the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
+		log "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 	elif grep -q "belongs to another installation" "$work/gui.err" 2>/dev/null; then
 		warn "the desktop app runs from another installation and was left as it is; move it to this one with: $launcher gui background install --handover"
 	else
 		cat "$work/gui.err" >&2
-		warn "the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
+		warn "the background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
 	fi
 }
 
@@ -587,17 +587,18 @@ finish_install() {
 		return 0
 	fi
 	report_path
-	printf '\nHow would you like to start PanCode?\n  1) Graphical app (default)\n  2) Terminal\n  3) Later\nChoice [1]: '
+	printf '\nHow would you like to start PanCode?\n  1) PanCode (default)\n  2) Desktop app in your browser\n  3) Later\nChoice [1]: '
 	choice=""
 	read -r choice </dev/tty || choice=3
 	case "$choice" in
-		"" | 1 | [Gg]*)
-			loc="$(graphical_app_location)"
-			log "open PanCode any time from $loc."
-			"$node_bin" "$entry" gui background open </dev/null ||
-				warn "could not open the graphical app right now; open it from $loc or run: pancode gui"
+		"" | 1 | [Pp]* | [Tt]*)
+			log "next time, open PanCode from $(app_location)."
+			PATH="$bin_dir:$PATH" "$launcher" </dev/tty
 			;;
-		2 | [Tt]*) PATH="$bin_dir:$PATH" "$launcher" </dev/tty ;;
+		2 | [Gg]* | [Dd]*)
+			"$node_bin" "$entry" gui background open </dev/null ||
+				warn "could not open the desktop app right now; run: pancode gui"
+			;;
 		*)
 			if path_contains_dir "$bin_dir" || should_modify_path; then printf 'Run: pancode\n'; else printf 'Run: %s\n' "$launcher"; fi
 			;;
