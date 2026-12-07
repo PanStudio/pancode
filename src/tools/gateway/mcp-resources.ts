@@ -292,7 +292,7 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 			} catch (error) {
 				return { kind: "error", message: await failureText(host, state, client, names.list, error) };
 			}
-			state.resourceList = { listing, atMs: Date.now() };
+			state.resourceList = { listing, atMs: performance.now() };
 			host.publish(state);
 			const visible = visibleResources(listing);
 			const query = typeof args.query === "string" ? args.query : "";
@@ -423,11 +423,11 @@ export async function listResourcesFor(
 	}
 	const cached = state.resourceList;
 	const freshMs = cached?.listing.ttlMs ?? LEGACY_RESOURCE_LIST_FRESH_MS;
-	if (cached !== undefined && Date.now() - cached.atMs < freshMs)
+	if (cached !== undefined && performance.now() - cached.atMs < freshMs)
 		return { ok: true, value: visibleResources(cached.listing) };
 	try {
 		const listing = await client.listResources(options?.signal);
-		state.resourceList = { listing, atMs: Date.now() };
+		state.resourceList = { listing, atMs: performance.now() };
 		host.publish(state);
 		return { ok: true, value: visibleResources(listing) };
 	} catch (error) {
@@ -505,7 +505,7 @@ export function refreshResources(host: McpResourceHost, state: ServerState): Pro
 		try {
 			const listing = await client.listResources();
 			if (state.client !== client || state.resourceList !== undefined) return;
-			state.resourceList = { listing, atMs: Date.now() };
+			state.resourceList = { listing, atMs: performance.now() };
 			host.publish(state);
 		} catch {
 			// A failed listing is reported when the model or the operator asks for one.

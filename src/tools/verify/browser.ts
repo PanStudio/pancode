@@ -139,9 +139,9 @@ export async function runBrowserCheck(
 			kind: "unavailable",
 			message: `assert names axe, but @axe-core/playwright does not resolve from ${path.relative(options.workspaceRoot, cwd) || "."}; add it to the project's dev dependencies`,
 		};
-	const started = Date.now();
+	const started = performance.now();
 	const deadline = started + check.timeoutMs;
-	const remaining = (): number => Math.max(1_000, deadline - Date.now());
+	const remaining = (): number => Math.max(1_000, Math.round(deadline - performance.now()));
 	const call = (): { signal?: AbortSignal; timeoutMs: number } => ({
 		...(options.signal ? { signal: options.signal } : {}),
 		timeoutMs: remaining() + 5_000,
@@ -154,7 +154,7 @@ export async function runBrowserCheck(
 		let worker: Awaited<ReturnType<BrowserSessions["worker"]>>["worker"];
 		try {
 			({ worker } = await sessions.worker({
-				sessionId: `verify-${check.id}-${process.pid}-${started}`,
+				sessionId: `verify-${check.id}-${process.pid}-${Date.now()}`,
 				component,
 				sandbox: options.shellSandbox,
 				workspace: options.workspaceRoot,
@@ -258,7 +258,7 @@ export async function runBrowserCheck(
 			loaded: opened.ok,
 			...(steps !== undefined ? { steps } : {}),
 			assertions: results,
-			durationMs: Date.now() - started,
+			durationMs: Math.max(0, Math.round(performance.now() - started)),
 		};
 		const reach =
 			hermetic === "namespace"

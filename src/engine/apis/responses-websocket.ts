@@ -524,7 +524,11 @@ export function responsesWebSocketFetch(options: ResponsesWebSocketFetchOptions)
 		// One request in flight per socket: an overlapping call of the same session gets a socket of its own.
 		const shared = laneKey !== undefined && lane?.busy !== true;
 		if (lane?.busy) lane = undefined;
-		else if (lane && laneKey && (Date.now() - lane.createdAt > MAX_SOCKET_AGE_MS || lane.socket.readyState !== OPEN)) {
+		else if (
+			lane &&
+			laneKey &&
+			(performance.now() - lane.createdAt > MAX_SOCKET_AGE_MS || lane.socket.readyState !== OPEN)
+		) {
 			retire(laneKey, lane, "connection_age_limit");
 			lane = undefined;
 		}
@@ -543,7 +547,7 @@ export function responsesWebSocketFetch(options: ResponsesWebSocketFetchOptions)
 					if (shared && laneKey !== undefined && healthId !== undefined) {
 						const previous = lanes.get(laneKey);
 						if (previous && !previous.busy) retire(laneKey, previous, "replaced");
-						lane = { socket, health: healthId, busy: false, createdAt: Date.now() };
+						lane = { socket, health: healthId, busy: false, createdAt: performance.now() };
 						lanes.set(laneKey, lane);
 					}
 				}

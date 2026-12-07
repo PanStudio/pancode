@@ -525,8 +525,8 @@ async function takeShot(page: Any, name: string, options: { fullPage?: boolean }
 
 /** Wait briefly for a single-page app to render text after `load`. */
 async function settle(page: Any): Promise<void> {
-	const end = Date.now() + 5_000;
-	while (Date.now() < end) {
+	const end = performance.now() + 5_000;
+	while (performance.now() < end) {
 		const length = await page.evaluate("document.body?.innerText.trim().length ?? 0").catch(() => 0);
 		if (length > 0) return;
 		await new Promise((resolve) => setTimeout(resolve, 200));
@@ -1025,15 +1025,15 @@ async function waitReady(
 	timeoutMs: number,
 	call: { cancelled: boolean },
 ): Promise<"ready" | "exited" | "timeout" | "cancelled"> {
-	const started = Date.now();
-	while (Date.now() - started < timeoutMs) {
+	const started = performance.now();
+	while (performance.now() - started < timeoutMs) {
 		if (call.cancelled) return "cancelled";
 		if (server.state.state === "exited" || server.state.state === "stopped") return "exited";
 		try {
 			const response = await fetch(server.state.ready, { redirect: "manual", signal: AbortSignal.timeout(2_000) });
 			await response.body?.cancel().catch(() => {});
 			server.state.state = "ready";
-			server.state.readyMs = Date.now() - started;
+			server.state.readyMs = Math.max(0, Math.round(performance.now() - started));
 			return "ready";
 		} catch {
 			// Not listening yet.

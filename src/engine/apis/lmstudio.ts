@@ -757,14 +757,14 @@ async function routedLmStudioDeployment(
 	const root = lmStudioRootUrl(model.baseUrl);
 	const cacheKey = `${root}\u0000${model.id}`;
 	const cached = routedDeployments.get(cacheKey);
-	if (cached && Date.now() - cached.at < ROUTED_DEPLOYMENT_TTL_MS) return cached.deployment;
+	if (cached && performance.now() - cached.at < ROUTED_DEPLOYMENT_TTL_MS) return cached.deployment;
 	const headers = new Headers(model.headers);
 	if (options.apiKey?.trim() && !headers.has("authorization"))
 		headers.set("authorization", `Bearer ${options.apiKey.trim()}`);
 	const response = await requestLmStudioJson(`${root}/v1/model/info`, { headers }, 5_000, options.signal);
 	// Detail metadata may be restricted to admin keys; without it the route stays router-owned.
 	const deployment = response.ok ? lmStudioDeploymentFromModelInfo(response.data, model.id) : null;
-	routedDeployments.set(cacheKey, { at: Date.now(), deployment });
+	routedDeployments.set(cacheKey, { at: performance.now(), deployment });
 	return deployment;
 }
 

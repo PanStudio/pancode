@@ -256,7 +256,7 @@ export function createExtensionVerifyService(deps: ExtensionVerifyServiceDeps): 
 			const name = checkId(id);
 			const { cwd, root } = await deps.resolvePlace(place);
 			const signal = scope?.signal;
-			const started = Date.now();
+			const started = performance.now();
 			const resolution = resolveVerifyCall(cwd, { check: name });
 			let result: ToolResult;
 			switch (resolution.kind) {
@@ -305,7 +305,7 @@ export function createExtensionVerifyService(deps: ExtensionVerifyServiceDeps): 
 				validation: judgement.validation,
 				exitCode: exitCodeOf(result),
 				text: resultText(result),
-				durationMs: Date.now() - started,
+				durationMs: Math.max(0, Math.round(performance.now() - started)),
 				receipt,
 			};
 		},

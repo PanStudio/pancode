@@ -133,11 +133,11 @@ export function createTranscriptStream(
 					facts.probedResidency = scope.rt.coldAtProbe.state;
 				}
 				state.modelRequest = facts;
-				let slotsReadAt = 0;
+				let slotsReadAt = Number.NEGATIVE_INFINITY;
 				state.refreshModelRequest = () => {
 					if (state.modelRequest !== facts || facts.firstByteAt !== null || facts.admission) return;
-					if (Date.now() - slotsReadAt < MODEL_SLOTS_SAMPLE_MS) return;
-					slotsReadAt = Date.now();
+					if (performance.now() - slotsReadAt < MODEL_SLOTS_SAMPLE_MS) return;
+					slotsReadAt = performance.now();
 					facts.slots = modelRequestSlots(scope.localRuntime.runtimeResolution, deps.providers);
 				};
 				// #423: fingerprint the control this attempt sends, including a #426 recovery retry.

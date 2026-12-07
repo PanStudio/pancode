@@ -95,8 +95,8 @@ export function createWorkerReceipts(dispatch: ReceiptDispatch | undefined, sess
 			const pending = new Set(
 				runIds.filter((runId) => dispatch.getRun(runId) !== null && readWorkerSettlement(runId, dispatch) === null),
 			);
-			const deadline = Date.now() + WORKER_RECEIPT_SEAL_WAIT_MS;
-			while (pending.size > 0 && Date.now() < deadline) {
+			const deadline = performance.now() + WORKER_RECEIPT_SEAL_WAIT_MS;
+			while (pending.size > 0 && performance.now() < deadline) {
 				await new Promise<void>((resolve) => setTimeout(resolve, WORKER_RECEIPT_SEAL_POLL_MS));
 				for (const runId of [...pending]) if (readWorkerSettlement(runId, dispatch) !== null) pending.delete(runId);
 			}
