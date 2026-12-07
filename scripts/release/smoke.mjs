@@ -188,7 +188,8 @@ const guiSupported =
 const macApp = join(home, "Applications", "PanCode.app");
 const macAgent = (unit) => join(home, "Library", "LaunchAgents", `${unit}.plist`);
 const winStartMenuDir = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs");
-const winShortcuts = ["PanCode.lnk", "PanCode (Windows).lnk"].map((name) => join(winStartMenuDir, name));
+const winShortcut = join(winStartMenuDir, "PanCode.lnk");
+const winLegacyShortcut = join(winStartMenuDir, "PanCode (Windows).lnk");
 const winLocalGui = join(env.LOCALAPPDATA, "pancode", "gui");
 const linuxDesktopFiles = ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.desktop.owner.json"].map((name) =>
 	join(home, ".local", "share", "applications", name),
@@ -283,8 +284,9 @@ function verifyGuiArtifacts(unit) {
 		const printed = launchctlPrint(unit);
 		if (printed.status !== 0) throw new Error(`LaunchAgent ${unit} is not loaded:\n${printed.stderr}`);
 	} else if (windows) {
-		if (!winShortcuts.some((file) => existsSync(file)))
-			throw new Error(`missing Start Menu shortcut (expected one of ${winShortcuts.join(", ")})`);
+		if (!existsSync(winShortcut)) throw new Error(`missing Start Menu shortcut ${winShortcut}`);
+		if (existsSync(winLegacyShortcut))
+			throw new Error(`legacy Start Menu shortcut ${winLegacyShortcut} must not remain after install`);
 		if (!existsSync(join(bgDir, "windows.json"))) throw new Error("missing windows.json ownership manifest");
 		if (!windowsTaskRegistered(unit)) throw new Error(`scheduled task \\PanCode\\${unit} is not registered`);
 	} else if (linux) {
@@ -301,7 +303,7 @@ function verifyGuiArtifacts(unit) {
 function verifyZeroGuiResidue(unit) {
 	const paths = [
 		bgDir,
-		...(macos ? [macApp, macAgent(unit)] : windows ? [...winShortcuts, winLocalGui] : linuxDesktopFiles),
+		...(macos ? [macApp, macAgent(unit)] : windows ? [winShortcut, winLegacyShortcut, winLocalGui] : linuxDesktopFiles),
 	];
 	for (const file of paths) if (existsSync(file)) throw new Error(`uninstall left ${file}`);
 	if (macos && launchctlPrint(unit).status === 0) throw new Error(`LaunchAgent ${unit} remained loaded after uninstall`);

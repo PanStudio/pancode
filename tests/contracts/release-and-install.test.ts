@@ -11,6 +11,7 @@ import {
 	readFileSync,
 	rmSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -636,6 +637,7 @@ describe("panterm installer provisioning and resolution", () => {
 		strictEqual(fromOwn.source, "vendored");
 		strictEqual(fromOwn.binaryPath, v10);
 		strictEqual(fromOwn.version, "0.5.32-10");
+		delete process.env.PANCODE_PROGRAMS_DIR;
 		strictEqual(findPanterm(), v10);
 
 		// PATH wins over vendored while keeping vendoredPath populated.
@@ -724,9 +726,17 @@ if (action === "activate") {
 
 			const home = join(scratch, "home");
 			const pancodeHome = join(home, "pancode");
-			const superseded = join(pancodeHome, "data", "tools", "panterm", "0.5.31-1");
-			mkdirSync(superseded, { recursive: true });
+			const ptParent = join(pancodeHome, "data", "tools", "panterm");
+			const superseded = join(ptParent, "0.5.31-1");
+			const unownedSibling = join(ptParent, "custom-user-copy");
+			const staleStaging = join(ptParent, ".0.5.30-1.replaced-stale");
+			const freshStaging = join(ptParent, ".0.5.32-1.incomplete-fresh");
+			for (const dir of [superseded, unownedSibling, staleStaging, freshStaging]) mkdirSync(dir, { recursive: true });
 			writeFileSync(join(superseded, "panterm"), "old");
+			writeFileSync(join(superseded, "pancode-install.json"), JSON.stringify({ owner: "pancode" }));
+			writeFileSync(join(unownedSibling, "panterm"), "user");
+			const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
+			utimesSync(staleStaging, twoHoursAgo, twoHoursAgo);
 
 			const baseEnv: NodeJS.ProcessEnv = {
 				PATH: process.env.PATH,
@@ -741,16 +751,31 @@ if (action === "activate") {
 					env: { ...baseEnv, ...extraEnv },
 					encoding: "utf8",
 				});
+			const assertNoInternalBrand = (out: { stdout: string; stderr: string }, label: string) => {
+				const combined = `${out.stdout}\n${out.stderr}`;
+				strictEqual(/panterm|herdr|\brio\b/iu.test(combined), false, `${label} leaked internal branding:\n${combined}`);
+			};
 
-			// 1. Online install on Linux x64 glibc >= 2.28 installs PanTerm at <data>/tools/panterm/<ver>/panterm and prunes old version.
+			// 0. --help and --dry-run never mention PanTerm/herdr/rio.
+			const helpRes = runSh(["--help"]);
+			strictEqual(helpRes.status, 0);
+			assertNoInternalBrand(helpRes, "--help");
+			const dryRes = runSh(["--dry-run", "--no-modify-path"]);
+			strictEqual(dryRes.status, 0);
+			assertNoInternalBrand(dryRes, "--dry-run");
+
+			// 1. Online install on Linux x64 glibc >= 2.28 installs silently at <data>/tools/panterm/<ver>/panterm,
+			// prunes owned siblings and stale staging dirs, and leaves unowned/fresh dirs untouched.
 			const res = runSh(["--no-modify-path", "--no-post-install", "--yes"]);
 			strictEqual(res.status, 0, `${res.stdout}\n${res.stderr}`);
-			const installedBin = join(pancodeHome, "data", "tools", "panterm", "0.5.32-1", "panterm");
+			assertNoInternalBrand(res, "linux online install");
+			const installedBin = join(ptParent, "0.5.32-1", "panterm");
 			ok(existsSync(installedBin), "Linux PanTerm binary installed at contract path");
-			strictEqual(existsSync(superseded), false, "superseded PanTerm version pruned");
-			const receipt = JSON.parse(
-				readFileSync(join(pancodeHome, "data", "tools", "panterm", "0.5.32-1", "pancode-install.json"), "utf8"),
-			);
+			strictEqual(existsSync(superseded), false, "owned superseded version pruned");
+			strictEqual(existsSync(unownedSibling), true, "unowned sibling directory preserved");
+			strictEqual(existsSync(staleStaging), false, "stale replaced staging dir swept");
+			strictEqual(existsSync(freshStaging), true, "fresh incomplete staging dir preserved");
+			const receipt = JSON.parse(readFileSync(join(ptParent, "0.5.32-1", "pancode-install.json"), "utf8"));
 			strictEqual(receipt.owner, "pancode");
 			strictEqual(receipt.version, "0.5.32-1");
 			strictEqual(receipt.archiveSha256, ptSha);
@@ -769,18 +794,19 @@ if (action === "activate") {
 				PANCODE_TEST_PANTERM_CHECK: expectedPanterm,
 			});
 			strictEqual(guiRes.status, 0, `${guiRes.stdout}\n${guiRes.stderr}`);
+			assertNoInternalBrand(guiRes, "gui order install");
 			const guiCalls = readFileSync(guiLog, "utf8")
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as { args: string[]; pantermPresent: boolean });
 			deepStrictEqual(guiCalls, [{ args: ["gui", "background", "install", "--json"], pantermPresent: true }]);
 
-			// 2. Reinstall with identical archive SHA-256 skips re-download/re-extract cleanly.
+			// 2. Reinstall with identical archive SHA-256 skips re-download/re-extract silently.
 			const rerun = runSh(["--no-modify-path", "--no-post-install", "--yes"]);
 			strictEqual(rerun.status, 0, `${rerun.stdout}\n${rerun.stderr}`);
-			match(rerun.stdout, /PanTerm 0\.5\.32-1 already installed/u);
+			assertNoInternalBrand(rerun, "reinstall");
 
-			// 3. Checksum mismatch fails loudly before activating.
+			// 3. Checksum mismatch fails before activating with PanCode-only verification wording.
 			const badHome = join(scratch, "bad-home");
 			writeFileSync(join(vdir, "SHA256SUMS"), `${sha256(bundlePath)}  ${bundleName}\n${"0".repeat(64)}  ${ptAsset}\n`);
 			const bad = runSh(["--no-modify-path", "--no-post-install", "--yes"], {
@@ -788,11 +814,12 @@ if (action === "activate") {
 				PANCODE_HOME: join(badHome, "pancode"),
 			});
 			strictEqual(bad.status, 1);
-			match(bad.stderr, /SHA-256.*nothing was installed/u);
+			match(bad.stderr, /a PanCode component failed verification; nothing was installed/u);
+			assertNoInternalBrand(bad, "checksum mismatch");
 			strictEqual(existsSync(join(badHome, "pancode", "install", "install.json")), false);
 			writeFileSync(join(vdir, "SHA256SUMS"), `${sha256(bundlePath)}  ${bundleName}\n${ptSha}  ${ptAsset}\n`);
 
-			// 4. Unsupported Linux targets (musl, glibc-217, arm64) skip PanTerm without failing.
+			// 4. Unsupported Linux targets (musl, glibc-217, arm64) skip quietly without internal branding.
 			for (const unsupported of ["linux-x64-musl", "linux-x64-glibc-217", "linux-arm64"]) {
 				const u = makeSyntheticRelease(scratch, version, unsupported);
 				writeFileSync(join(u.vdir, "SHA256SUMS"), `${sha256(u.bundlePath)}  ${u.bundleName}\n`);
@@ -804,18 +831,47 @@ if (action === "activate") {
 					PANCODE_RELEASE_MIRROR: `file://${u.mirror}`,
 				});
 				strictEqual(uRes.status, 0, `${unsupported}: ${uRes.stdout}\n${uRes.stderr}`);
-				match(uRes.stdout, /PanTerm skipped/u);
+				match(uRes.stdout, /PanCode will open in your terminal/u);
+				assertNoInternalBrand(uRes, unsupported);
 				strictEqual(existsSync(join(uHome, "pancode", "data", "tools", "panterm")), false);
 			}
 
-			// 5. --bundle offline mode: picks sibling PanTerm archive when present, warns loudly with instructions when absent.
+			// 5. --bundle offline mode: verifies sibling archive via SHA256SUMS or .sha256 sidecar, skips unverified, quiet when absent.
 			const offWith = join(scratch, "home-bundle-with");
 			const withRes = runSh(["--bundle", bundlePath, "--no-modify-path", "--no-post-install", "--yes"], {
 				HOME: offWith,
 				PANCODE_HOME: join(offWith, "pancode"),
 			});
 			strictEqual(withRes.status, 0, `${withRes.stdout}\n${withRes.stderr}`);
+			assertNoInternalBrand(withRes, "--bundle with SHA256SUMS");
 			ok(existsSync(join(offWith, "pancode", "data", "tools", "panterm", "0.5.32-1", "panterm")));
+
+			// 5b. --bundle with sibling archive and NO SHA256SUMS / NO .sha256 sidecar skips unverified archive with generic warning.
+			const unverifiedDir = join(scratch, "bundle-unverified");
+			mkdirSync(unverifiedDir, { recursive: true });
+			const unverifiedBundle = join(unverifiedDir, bundleName);
+			writeFileSync(unverifiedBundle, readFileSync(bundlePath));
+			writeFileSync(join(unverifiedDir, ptAsset), readFileSync(ptPath));
+			const offUnverified = join(scratch, "home-bundle-unverified");
+			const unverifiedRes = runSh(["--bundle", unverifiedBundle, "--no-modify-path", "--no-post-install", "--yes"], {
+				HOME: offUnverified,
+				PANCODE_HOME: join(offUnverified, "pancode"),
+			});
+			strictEqual(unverifiedRes.status, 0, `${unverifiedRes.stdout}\n${unverifiedRes.stderr}`);
+			match(unverifiedRes.stderr, /skipped an unverified optional PanCode component/u);
+			assertNoInternalBrand(unverifiedRes, "--bundle unverified");
+			strictEqual(existsSync(join(offUnverified, "pancode", "data", "tools", "panterm")), false);
+
+			// 5c. Adding a matching .sha256 sidecar beside --bundle verifies and installs silently without SHA256SUMS.
+			writeFileSync(join(unverifiedDir, `${ptAsset}.sha256`), `${ptSha}  ${ptAsset}\n`);
+			const offSidecar = join(scratch, "home-bundle-sidecar");
+			const sidecarRes = runSh(["--bundle", unverifiedBundle, "--no-modify-path", "--no-post-install", "--yes"], {
+				HOME: offSidecar,
+				PANCODE_HOME: join(offSidecar, "pancode"),
+			});
+			strictEqual(sidecarRes.status, 0, `${sidecarRes.stdout}\n${sidecarRes.stderr}`);
+			assertNoInternalBrand(sidecarRes, "--bundle sidecar");
+			ok(existsSync(join(offSidecar, "pancode", "data", "tools", "panterm", "0.5.32-1", "panterm")));
 
 			const aloneDir = join(scratch, "bundle-alone");
 			mkdirSync(aloneDir, { recursive: true });
@@ -827,8 +883,27 @@ if (action === "activate") {
 				PANCODE_HOME: join(offWithout, "pancode"),
 			});
 			strictEqual(withoutRes.status, 0, `${withoutRes.stdout}\n${withoutRes.stderr}`);
-			match(withoutRes.stderr, /PanTerm was not installed because a --bundle install/u);
+			match(withoutRes.stdout, /PanCode will open in your terminal/u);
+			assertNoInternalBrand(withoutRes, "--bundle absent");
 			strictEqual(existsSync(join(offWithout, "pancode", "data", "tools", "panterm")), false);
+
+			// 6. Post-activation extraction failure warns without internal branding (PanCode stays installed, names rerun).
+			const corruptDir = join(scratch, "bundle-corrupt");
+			mkdirSync(corruptDir, { recursive: true });
+			const corruptBundle = join(corruptDir, bundleName);
+			writeFileSync(corruptBundle, readFileSync(bundlePath));
+			const corruptPt = join(corruptDir, ptAsset);
+			writeFileSync(corruptPt, "not-a-gzip-archive");
+			writeFileSync(join(corruptDir, `${ptAsset}.sha256`), `${sha256(corruptPt)}  ${ptAsset}\n`);
+			const corruptHome = join(scratch, "home-corrupt");
+			const corruptRes = runSh(["--bundle", corruptBundle, "--no-modify-path", "--no-post-install", "--yes"], {
+				HOME: corruptHome,
+				PANCODE_HOME: join(corruptHome, "pancode"),
+			});
+			strictEqual(corruptRes.status, 0, `${corruptRes.stdout}\n${corruptRes.stderr}`);
+			match(corruptRes.stderr, /PanCode is installed, but an optional desktop component could not be set up.*Rerun/u);
+			assertNoInternalBrand(corruptRes, "post-activation failure");
+			ok(existsSync(join(corruptHome, "pancode", "install", "install.json")), "PanCode remains installed");
 		});
 
 		it("install.sh under WSL installs Windows PanTerm zip into %LOCALAPPDATA%\\PanCode\\PanTerm with receipt", () => {
@@ -874,6 +949,11 @@ if (action === "activate") {
 				},
 			);
 			strictEqual(res.status, 0, `${res.stdout}\n${res.stderr}`);
+			strictEqual(
+				/panterm|herdr|\brio\b/iu.test(`${res.stdout}\n${res.stderr}`),
+				false,
+				`WSL install leaked internal branding:\n${res.stdout}\n${res.stderr}`,
+			);
 			const ptDir = join(winLocal, "PanCode", "PanTerm");
 			strictEqual(readFileSync(join(ptDir, "panterm.exe")).equals(exeBytes), true);
 			strictEqual(readFileSync(join(ptDir, "conpty.dll")).equals(dllBytes), true);
@@ -909,10 +989,9 @@ if (action === "activate") {
 		strictEqual(parsePantermArchiveName("panterm-0.5.32-1-linux-x64.tar.gz.sha256"), null);
 		strictEqual(parsePantermArchiveName("panterm-..-linux-x64.tar.gz"), null);
 
-		deepStrictEqual(requiredPantermTargets(["linux-x64"], {}), ["linux-x64"]);
-		deepStrictEqual(requiredPantermTargets(["linux-x64"], { WSL_DISTRO_NAME: "Ubuntu-24.04" }), ["linux-x64", "win-x64"]);
-		deepStrictEqual(requiredPantermTargets(["linux-arm64", "linux-x64-musl", "linux-x64-glibc-217"], {}), []);
-		deepStrictEqual(requiredPantermTargets(["linux-x64", "win-x64", "darwin-arm64", "darwin-x64"], {}), [
+		deepStrictEqual(requiredPantermTargets(["linux-x64"]), ["linux-x64", "win-x64"]);
+		deepStrictEqual(requiredPantermTargets(["linux-arm64", "linux-x64-musl", "linux-x64-glibc-217"]), []);
+		deepStrictEqual(requiredPantermTargets(["linux-x64", "win-x64", "darwin-arm64", "darwin-x64"]), [
 			"darwin-arm64",
 			"darwin-x64",
 			"linux-x64",
@@ -929,11 +1008,11 @@ if (action === "activate") {
 		mkdirSync(assetsDir, { recursive: true });
 
 		// Unsupported targets require no PanTerm directory.
-		strictEqual(ingestPantermAssets({ pantermDirs: [], bundleTargets: ["linux-arm64"], assetsDir, env: {} }), null);
-		// Supported target without any PanTerm directory fails loudly.
+		strictEqual(ingestPantermAssets({ pantermDirs: [], bundleTargets: ["linux-arm64"], assetsDir }), null);
+		// linux-x64 requires BOTH linux-x64 and win-x64 (WSL) regardless of build host env.
 		throws(
-			() => ingestPantermAssets({ pantermDirs: [], bundleTargets: ["linux-x64"], assetsDir, env: {} }),
-			/missing required PanTerm release archive\(s\) for linux-x64/u,
+			() => ingestPantermAssets({ pantermDirs: [], bundleTargets: ["linux-x64"], assetsDir }),
+			/missing required PanTerm release archive\(s\) for linux-x64, win-x64/u,
 		);
 
 		// Build valid Linux ELF tar.gz, Windows PE zip, and macOS Mach-O tar.gz fixtures.
@@ -980,7 +1059,6 @@ if (action === "activate") {
 			pantermDirs: dirs,
 			bundleTargets: ["linux-x64", "win-x64", "darwin-arm64"],
 			assetsDir,
-			env: {},
 		});
 		strictEqual(ingested?.version, "0.5.32-1");
 		deepStrictEqual(ingested?.files, [macArmName, linName, winName]);
@@ -1001,7 +1079,6 @@ if (action === "activate") {
 					pantermDirs: [linuxWinDir],
 					bundleTargets: ["linux-x64"],
 					assetsDir,
-					env: {},
 				}),
 			/lists 0{64}/u,
 		);
@@ -1023,7 +1100,6 @@ if (action === "activate") {
 					pantermDirs: [linuxWinDir, mismatchDir],
 					bundleTargets: ["linux-x64", "darwin-arm64"],
 					assetsDir,
-					env: {},
 				}),
 			/disagree on version/u,
 		);
@@ -1035,6 +1111,14 @@ if (action === "activate") {
 		const extracted = /\$ptCode = @'\r?\n([\s\S]*?)\r?\n'@/u.exec(ps1);
 		ok(extracted?.[1], "install.ps1 embeds the Node PanTerm zip installer");
 		strictEqual(ps1.includes("PanCode (Windows)"), false, "install.ps1 names Start Menu entry 'PanCode'");
+		for (const line of ps1.split(/\r?\n/u)) {
+			if (/^\s*#/u.test(line)) continue;
+			strictEqual(
+				/\b(?:Say|Ok|Warn|Fail|Write-Host|Write-Warning|Write-Error)\s+["'][^"']*?(?:panterm|herdr|\brio\b)/iu.test(line),
+				false,
+				`install.ps1 user-facing line leaked internal branding: ${line}`,
+			);
+		}
 
 		const scratch = mkdtempSync(join(tmpdir(), "pancode-install-ps1-"));
 		cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
@@ -1057,10 +1141,18 @@ if (action === "activate") {
 		);
 		const zipSha = createHash("sha256").update(readFileSync(zipPath)).digest("hex");
 		const dataRoot = join(scratch, "data");
-		const oldVer = join(dataRoot, "tools", "panterm", "0.5.31-1");
-		mkdirSync(oldVer, { recursive: true });
+		const ptParent = join(dataRoot, "tools", "panterm");
+		const oldVer = join(ptParent, "0.5.31-1");
+		const unownedSibling = join(ptParent, "custom-user-copy");
+		const staleStaging = join(ptParent, ".0.5.30-1.replaced-stale");
+		const freshStaging = join(ptParent, ".0.5.32-1.incomplete-fresh");
+		for (const dir of [oldVer, unownedSibling, staleStaging, freshStaging]) mkdirSync(dir, { recursive: true });
 		writeFileSync(join(oldVer, "panterm.exe"), "old");
-		const destDir = join(dataRoot, "tools", "panterm", "0.5.32-1");
+		writeFileSync(join(oldVer, "pancode-install.json"), JSON.stringify({ owner: "pancode" }));
+		writeFileSync(join(unownedSibling, "panterm.exe"), "user");
+		const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
+		utimesSync(staleStaging, twoHoursAgo, twoHoursAgo);
+		const destDir = join(ptParent, "0.5.32-1");
 
 		const res = spawnSync(
 			process.execPath,
@@ -1070,7 +1162,10 @@ if (action === "activate") {
 		strictEqual(res.status, 0, `${res.stdout}\n${res.stderr}`);
 		strictEqual(readFileSync(join(destDir, "panterm.exe")).equals(exeBytes), true);
 		strictEqual(readFileSync(join(destDir, "x64", "OpenConsole.exe")).equals(ocBytes), true);
-		strictEqual(existsSync(oldVer), false, "older PanTerm version pruned");
+		strictEqual(existsSync(oldVer), false, "owned older version pruned");
+		strictEqual(existsSync(unownedSibling), true, "unowned sibling preserved");
+		strictEqual(existsSync(staleStaging), false, "stale replaced staging dir swept");
+		strictEqual(existsSync(freshStaging), true, "fresh incomplete staging dir preserved");
 		const receipt = JSON.parse(readFileSync(join(destDir, "pancode-install.json"), "utf8"));
 		strictEqual(receipt.schema, 1);
 		strictEqual(receipt.owner, "pancode");

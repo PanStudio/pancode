@@ -9,8 +9,8 @@
 # -Bundle (or PANCODE_BUNDLE) installs that archive and makes no network call:
 # SDK components configured connections need are not restored (-IncludeClaudeSdk
 # is refused), terminal panes are set up only from a pane host already installed
-# or a local PANCODE_PROGRAMS_MIRROR directory, and PanTerm is installed from a
-# sibling panterm-<version>-win-x64.zip archive next to the bundle when present.
+# or a local PANCODE_PROGRAMS_MIRROR directory, and any sibling desktop component
+# archive verified by SHA256SUMS or a .sha256 sidecar next to the bundle is installed.
 #
 # The Windows counterpart of scripts/install.sh, with the same layout so
 # `pancode doctor`, `upgrade` and `uninstall` read both the same way:
@@ -193,10 +193,10 @@ function Install-Pancode {
 	}
 	function Get-PantermVersionFromAsset([string]$AssetName) {
 		if ($AssetName -notmatch '^panterm-([0-9A-Za-z][0-9A-Za-z._-]*)-win-x64\.zip$') {
-			Fail "invalid PanTerm archive name '$AssetName'"
+			Fail "a PanCode component failed verification; nothing was installed"
 		}
 		$ver = $Matches[1]
-		if ($ver.Contains("..")) { Fail "invalid PanTerm version '$ver' in asset name $AssetName" }
+		if ($ver.Contains("..")) { Fail "a PanCode component failed verification; nothing was installed" }
 		return $ver
 	}
 	if (($installRoot + $binDir) -match '[%\r\n"]') { Fail "Windows installer paths cannot contain percent, newline or quote characters" }
@@ -234,10 +234,8 @@ function Install-Pancode {
 		} else {
 			Say "would then install PanCode's terminal pane host: pancode panes install"
 		}
-		if ($pantermSupported) {
-			Say "would install PanTerm (win-x64) at $(Join-Path $pantermDataRoot 'tools\panterm\<version>\panterm.exe')"
-		} else {
-			Say "would skip PanTerm ($build is not supported by PanTerm); PanCode will open in the default terminal"
+		if (-not $pantermSupported) {
+			Say "PanCode will open in your terminal"
 		}
 		if ($modifyPath) {
 			Say "would add $binDir to your user PATH if not already present (use -NoModifyPath or PANCODE_MODIFY_PATH=0 to skip)"
@@ -396,24 +394,24 @@ function Install-Pancode {
 		$pantermReused = $false
 		$pantermChanged = $false
 		if (-not $pantermSupported) {
-			Say "PanTerm skipped ($build is not supported by PanTerm); PanCode will open in the default terminal"
+			Say "PanCode will open in your terminal"
 		} elseif (-not $Options.Bundle) {
 			$ptMatches = @()
 			foreach ($line in Get-Content -LiteralPath $sums) {
 				$cleanLine = $line.TrimEnd("`r")
-				if ($cleanLine -match '^([0-9A-Fa-f]{64})\s+\*?(panterm-[0-9A-Za-z][0-9A-Za-z._-]*-win-x64\.zip)$') {
-					$ptMatches += [pscustomobject]@{ Sha = $Matches[1].ToLowerInvariant(); Asset = $Matches[2] }
+				if ($cleanLine -match '^(\S+)\s+\*?(panterm-[0-9A-Za-z][0-9A-Za-z._-]*-win-x64\.zip)$') {
+					$rawSha = $Matches[1].ToLowerInvariant()
+					if ($rawSha -notmatch '^[0-9a-f]{64}$') { Fail "a PanCode component failed verification; nothing was installed" }
+					$ptMatches += [pscustomobject]@{ Sha = $rawSha; Asset = $Matches[2] }
 				}
 			}
 			if ($ptMatches.Count -eq 0) {
 				$resolvedBase = ($resolved -split '-')[0]
-				if ([version]$resolvedBase -lt [version]"0.9.9") {
-					Say "PanCode $resolved predates bundled PanTerm; skipping PanTerm install"
-				} else {
-					Fail "PanCode $resolved is missing its PanTerm asset (panterm-*-win-x64.zip) in $ReleaseBase/v$resolved/SHA256SUMS"
+				if ([version]$resolvedBase -ge [version]"0.9.9") {
+					Fail "a PanCode component is missing from the release for $resolved; nothing was installed"
 				}
 			} elseif ($ptMatches.Count -gt 1) {
-				Fail "PanCode $resolved lists multiple PanTerm assets for win-x64 in SHA256SUMS"
+				Fail "a PanCode component failed verification; nothing was installed"
 			} else {
 				$pantermExpectedSha = $ptMatches[0].Sha
 				$pantermAsset = $ptMatches[0].Asset
@@ -421,52 +419,70 @@ function Install-Pancode {
 				$pantermInstallDir = Join-Path $pantermDataRoot "tools\panterm\$pantermVersion"
 				if (Test-PantermAlreadyInstalled $pantermInstallDir "panterm.exe" $pantermExpectedSha) {
 					$pantermReused = $true
-					Ok "PanTerm $pantermVersion already installed at $(Join-Path $pantermInstallDir 'panterm.exe') (sha256 verified)"
 				} else {
 					$pantermArchive = Join-Path $work $pantermAsset
-					Say "downloading $pantermAsset"
-					try { Get-File "$ReleaseBase/v$resolved/$pantermAsset" $pantermArchive } catch { Fail "could not download $ReleaseBase/v$resolved/$pantermAsset ($(Get-DownloadFailure $_))" }
+					try { Get-File "$ReleaseBase/v$resolved/$pantermAsset" $pantermArchive } catch { Fail "could not download a PanCode component ($(Get-DownloadFailure $_)); nothing was installed" }
 					$ptActual = (Get-FileHash -Algorithm SHA256 -LiteralPath $pantermArchive).Hash.ToLowerInvariant()
-					if ($ptActual -ne $pantermExpectedSha) { Fail "$pantermAsset has SHA-256 $ptActual, but the release lists $pantermExpectedSha; nothing was installed" }
-					Ok "verified $pantermAsset (sha256 $pantermExpectedSha)"
+					if ($ptActual -ne $pantermExpectedSha) { Fail "a PanCode component failed verification; nothing was installed" }
 				}
 			}
 		} else {
 			$bundleDir = Split-Path -Parent $bundleSource
 			$ptCandidates = @(Get-ChildItem -LiteralPath $bundleDir -File -Filter "panterm-*-win-x64.zip" -ErrorAction SilentlyContinue)
 			if ($ptCandidates.Count -gt 1) {
-				Fail "multiple PanTerm archives for win-x64 found beside $bundleSource; keep only one and rerun"
+				Fail "multiple copies of an optional PanCode component were found beside $bundleSource; keep only one and rerun"
 			} elseif ($ptCandidates.Count -eq 0) {
-				Warn "PanTerm was not installed because a -Bundle install makes no network call and no panterm-*-win-x64.zip archive was found beside $bundleSource. Place panterm-<version>-win-x64.zip (and SHA256SUMS) next to $bundleSource and rerun, or rerun online without -Bundle. PanCode will open in the default terminal until PanTerm is installed"
+				Say "PanCode will open in your terminal"
 			} else {
 				$pantermArchive = $ptCandidates[0].FullName
 				$pantermAsset = $ptCandidates[0].Name
 				$pantermVersion = Get-PantermVersionFromAsset $pantermAsset
 				$ptActual = (Get-FileHash -Algorithm SHA256 -LiteralPath $pantermArchive).Hash.ToLowerInvariant()
 				$bundleSums = Join-Path $bundleDir "SHA256SUMS"
+				$ptSidecar = "$pantermArchive.sha256"
+				$ptSumsSha = $null
+				$ptSidecarSha = $null
 				if (Test-Path -LiteralPath $bundleSums) {
-					$ptListed = $null
 					foreach ($line in Get-Content -LiteralPath $bundleSums) {
 						$cleanLine = $line.TrimEnd("`r")
-						if ($cleanLine -match "^([0-9A-Fa-f]{64})\s+\*?$([regex]::Escape($pantermAsset))$") {
-							$ptListed = $Matches[1].ToLowerInvariant()
+						if ($cleanLine -match "^(\S+)\s+\*?$([regex]::Escape($pantermAsset))$") {
+							$rawSha = $Matches[1].ToLowerInvariant()
+							if ($rawSha -notmatch '^[0-9a-f]{64}$') { Fail "a PanCode component failed verification; nothing was installed" }
+							$ptSumsSha = $rawSha
 							break
 						}
 					}
-					if ($ptListed) {
-						if ($ptActual -ne $ptListed) { Fail "$pantermArchive has SHA-256 $ptActual, but $bundleSums lists $ptListed; nothing was installed" }
-						Ok "verified $pantermAsset against $bundleSums (sha256 $ptActual)"
-					} else {
-						Warn "$bundleSums does not list $pantermAsset; using local archive $pantermArchive (sha256 $ptActual)"
-					}
-				} else {
-					Say "using local PanTerm archive $pantermArchive (sha256 $ptActual)"
 				}
-				$pantermExpectedSha = $ptActual
-				$pantermInstallDir = Join-Path $pantermDataRoot "tools\panterm\$pantermVersion"
-				if (Test-PantermAlreadyInstalled $pantermInstallDir "panterm.exe" $pantermExpectedSha) {
-					$pantermReused = $true
-					Ok "PanTerm $pantermVersion already installed at $(Join-Path $pantermInstallDir 'panterm.exe') (sha256 verified)"
+				if (Test-Path -LiteralPath $ptSidecar) {
+					$sidecarLine = (Get-Content -LiteralPath $ptSidecar | Where-Object { $_.Trim() } | Select-Object -First 1)
+					if (-not $sidecarLine -or $sidecarLine.TrimEnd("`r") -notmatch '^([0-9A-Fa-f]{64})(?:\s+\*?(.+))?$') {
+						Fail "a PanCode component failed verification; nothing was installed"
+					}
+					$ptSidecarSha = $Matches[1].ToLowerInvariant()
+					$sidecarName = if ($Matches[2]) { $Matches[2].Trim() } else { "" }
+					if ($sidecarName -and $sidecarName -ne $pantermAsset) {
+						Fail "a PanCode component failed verification; nothing was installed"
+					}
+				}
+				if ($ptSumsSha -and $ptSidecarSha -and $ptSumsSha -ne $ptSidecarSha) {
+					Fail "a PanCode component failed verification; nothing was installed"
+				}
+				$ptExpected = $null
+				if ($ptSumsSha) {
+					$ptExpected = $ptSumsSha
+				} elseif ($ptSidecarSha) {
+					$ptExpected = $ptSidecarSha
+				} else {
+					Warn "skipped an unverified optional PanCode component beside $bundleSource; PanCode will open in your terminal"
+					$pantermArchive = $null
+				}
+				if ($pantermArchive) {
+					if ($ptActual -ne $ptExpected) { Fail "a PanCode component failed verification; nothing was installed" }
+					$pantermExpectedSha = $ptActual
+					$pantermInstallDir = Join-Path $pantermDataRoot "tools\panterm\$pantermVersion"
+					if (Test-PantermAlreadyInstalled $pantermInstallDir "panterm.exe" $pantermExpectedSha) {
+						$pantermReused = $true
+					}
 				}
 			}
 		}
@@ -630,7 +646,7 @@ function cleanArchiveRel(raw) {
 	if (norm.startsWith("/") || /^[A-Za-z]:/.test(norm)) throw new Error("absolute archive member: " + raw);
 	const parts = norm.split("/");
 	if (parts.some((p) => p === ".." || p === ".")) throw new Error("traversal archive member: " + raw);
-	if (parts[0] !== "panterm") throw new Error("unexpected PanTerm archive root (expected panterm/): " + raw);
+	if (parts[0] !== "panterm") throw new Error("unexpected archive root: " + raw);
 	const rel = parts.slice(1).join("/");
 	if (!rel) return null;
 	if (parts.slice(1).some((p) => !p)) throw new Error("malformed archive member: " + raw);
@@ -652,7 +668,7 @@ function readZip(file) {
 	const cdSize = buf.readUInt32LE(eocd + 12);
 	const cdOffset = buf.readUInt32LE(eocd + 16);
 	if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
-		throw new Error("ZIP64 PanTerm archives are not supported: " + file);
+		throw new Error("ZIP64 archives are not supported");
 	}
 	const files = new Map();
 	let pos = cdOffset;
@@ -705,7 +721,7 @@ function readZip(file) {
 const files = readZip(archivePath);
 const binBytes = files.get(binName);
 if (!binBytes || binBytes.length === 0) {
-	throw new Error("PanTerm archive " + asset + " does not contain panterm/" + binName);
+	throw new Error("archive is missing required executable");
 }
 const binarySha256 = sha256(binBytes);
 const sortedRel = [...files.keys()].sort();
@@ -836,21 +852,42 @@ if (fallbackInPlace) {
 	fs.rmSync(staging, { recursive: true, force: true });
 	installInPlace();
 }
+const STALE_MS = 3600000;
+const now = Date.now();
 for (const entry of fs.readdirSync(parent)) {
-	if (entry.startsWith(".") || entry === version) continue;
-	try { fs.rmSync(path.join(parent, entry), { recursive: true, force: true }); } catch {}
+	if (entry === version) continue;
+	const full = path.join(parent, entry);
+	let st;
+	try { st = fs.lstatSync(full); } catch { continue; }
+	if (!st.isDirectory()) continue;
+	if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
+		if (now - st.mtimeMs >= STALE_MS) {
+			try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
+		}
+		continue;
+	}
+	if (entry.startsWith(".")) continue;
+	try {
+		const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
+		if (siblingReceipt && siblingReceipt.owner === "pancode") {
+			fs.rmSync(full, { recursive: true, force: true });
+		}
+	} catch {}
 }
 '@
-			[IO.File]::WriteAllText($ptScript, $ptCode, [Text.UTF8Encoding]::new($false))
-			$ptResult = Invoke-NativeCapture $node @($ptScript, $pantermArchive, $pantermInstallDir, $pantermVersion, $pantermAsset, $pantermExpectedSha, $pantermDataRoot)
-			if ($ptResult.ExitCode -ne 0) {
-				if ($ptResult.StdErr) { [Console]::Error.Write($ptResult.StdErr) }
-				Fail "could not install PanTerm $pantermVersion at $pantermInstallDir"
+			$ptRerun = if ($Options.Bundle) { "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle '$bundleSource'" } else { "irm https://pancode.dev/install.ps1 | iex" }
+			try {
+				[IO.File]::WriteAllText($ptScript, $ptCode, [Text.UTF8Encoding]::new($false))
+				$ptResult = Invoke-NativeCapture $node @($ptScript, $pantermArchive, $pantermInstallDir, $pantermVersion, $pantermAsset, $pantermExpectedSha, $pantermDataRoot)
+				$installedPantermBin = Join-Path $pantermInstallDir "panterm.exe"
+				if ($ptResult.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $installedPantermBin)) {
+					Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
+				} else {
+					$pantermChanged = $true
+				}
+			} catch {
+				Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
 			}
-			$installedPantermBin = Join-Path $pantermInstallDir "panterm.exe"
-			if (-not (Test-Path -LiteralPath $installedPantermBin)) { Fail "PanTerm binary missing after install at $installedPantermBin" }
-			$pantermChanged = $true
-			Ok "installed PanTerm $pantermVersion at $installedPantermBin"
 		}
 
 		# Read and write the raw registry value: [Environment]::SetEnvironmentVariable

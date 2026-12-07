@@ -68,9 +68,9 @@ Options:
                         restored (--include-claude-sdk is refused), terminal
                         panes are set up only from a pane host already
                         installed or a local PANCODE_PROGRAMS_MIRROR
-                        directory, and PanTerm is installed from a sibling
-                        panterm-<version>-<target>.(tar.gz|zip) archive next
-                        to the bundle when present. Env: PANCODE_BUNDLE
+                        directory, and any sibling desktop component archive
+                        verified by SHA256SUMS or a .sha256 file beside the
+                        bundle is installed automatically. Env: PANCODE_BUNDLE
   --install-dir <dir>   Install root. Env: PANCODE_INSTALL_DIR
                         Default: $XDG_DATA_HOME/pancode-install on Linux
                         (~/.local/share/pancode-install), ~/Library/Application
@@ -700,7 +700,11 @@ resolve_wsl_localappdata() {
 	fi
 	win_ps="$(find_windows_powershell || true)"
 	[ -n "$win_ps" ] || return 1
-	win_local="$("$win_ps" -NoProfile -NonInteractive -Command "[Environment]::GetFolderPath('LocalApplicationData')" </dev/null 2>/dev/null | head -n 1 | tr -d '\r')" || return 1
+	if have timeout; then
+		win_local="$(timeout 15 "$win_ps" -NoProfile -NonInteractive -Command "[Environment]::GetFolderPath('LocalApplicationData')" </dev/null 2>/dev/null | head -n 1 | tr -d '\r')" || return 1
+	else
+		win_local="$("$win_ps" -NoProfile -NonInteractive -Command "[Environment]::GetFolderPath('LocalApplicationData')" </dev/null 2>/dev/null | head -n 1 | tr -d '\r')" || return 1
+	fi
 	[ -n "$win_local" ] || return 1
 	windows_to_wsl_path "$win_local"
 }
@@ -738,8 +742,6 @@ plan_panterm() {
 	panterm_target=""
 	panterm_ext=""
 	panterm_bin_name=""
-	panterm_dest_label=""
-	panterm_skip_reason=""
 	panterm_archive=""
 	panterm_asset=""
 	panterm_version=""
@@ -761,7 +763,6 @@ plan_panterm() {
 				panterm_target=win-x64
 				panterm_ext=zip
 				panterm_bin_name=panterm.exe
-				panterm_dest_label='%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe'
 				return 0
 			fi
 			if [ "$target" = linux-x64 ] && [ "$arch" = x64 ] && [ "$libc" = glibc ] && version_ge "$glibc" 2.28; then
@@ -769,25 +770,8 @@ plan_panterm() {
 				panterm_target=linux-x64
 				panterm_ext=tar.gz
 				panterm_bin_name=panterm
-				panterm_dest_label="$(default_data_dir)/tools/panterm/<version>/panterm"
 				return 0
 			fi
-			case "$target" in
-				linux-x64-glibc-217) panterm_skip_reason="glibc ${glibc:-<2.28} is older than 2.28" ;;
-				linux-*-musl) panterm_skip_reason="musl Linux is not supported by PanTerm" ;;
-				linux-arm64*) panterm_skip_reason="linux-arm64 is not supported by PanTerm" ;;
-				*)
-					if [ "$libc" = musl ]; then
-						panterm_skip_reason="musl Linux is not supported by PanTerm"
-					elif [ "$arch" != x64 ]; then
-						panterm_skip_reason="$os-$arch is not supported by PanTerm"
-					elif [ -n "$glibc" ] && ! version_ge "$glibc" 2.28; then
-						panterm_skip_reason="glibc $glibc is older than 2.28"
-					else
-						panterm_skip_reason="target $target is not supported by PanTerm"
-					fi
-					;;
-			esac
 			;;
 	esac
 }
@@ -797,7 +781,7 @@ parse_panterm_version() {
 	pv="${pv%-"$panterm_target.$panterm_ext"}"
 	case "$pv" in
 		'' | *..* | */* | *\\* | .* | *[!0-9A-Za-z._-]*)
-			fail "invalid PanTerm version '$pv' in asset name $1"
+			fail "a PanCode component failed verification; nothing was installed"
 			;;
 	esac
 	printf '%s\n' "$pv"
@@ -808,7 +792,7 @@ parse_panterm_version() {
 fetch_panterm() {
 	case "$panterm_mode" in
 		none)
-			log "PanTerm skipped ($panterm_skip_reason); PanCode will open in the default terminal"
+			log "PanCode will open in your terminal"
 			return 0
 			;;
 		darwin)
@@ -817,7 +801,11 @@ fetch_panterm() {
 			;;
 		wsl)
 			wsl_localappdata="$(resolve_wsl_localappdata || true)"
-			[ -n "$wsl_localappdata" ] || fail "PanTerm on WSL requires Windows LOCALAPPDATA (Windows interop / powershell.exe), which could not be resolved; fix WSL Windows interop or set LOCALAPPDATA and rerun"
+			if [ -z "$wsl_localappdata" ]; then
+				panterm_mode=none
+				warn "Windows user data folder could not be resolved; PanCode will open in your terminal"
+				return 0
+			fi
 			;;
 	esac
 
@@ -840,18 +828,17 @@ fetch_panterm() {
 		fi
 		if [ "$pt_count" -eq 0 ]; then
 			if ! version_ge "${resolved%%-*}" 0.9.9; then
-				log "PanCode $resolved predates bundled PanTerm; skipping PanTerm install"
 				return 0
 			fi
-			fail "PanCode $resolved is missing its PanTerm asset (panterm-*-$panterm_target.$panterm_ext) in $release_base/v$resolved/SHA256SUMS"
+			fail "a PanCode component is missing from the release for $resolved; nothing was installed"
 		fi
-		[ "$pt_count" -eq 1 ] || fail "PanCode $resolved lists multiple PanTerm assets for $panterm_target in SHA256SUMS"
+		[ "$pt_count" -eq 1 ] || fail "a PanCode component failed verification; nothing was installed"
 		panterm_expected_sha="${pt_matches%% *}"
 		panterm_asset="${pt_matches#* }"
 		case "$panterm_expected_sha" in
-			*[!0-9a-f]*) fail "malformed SHA-256 '$panterm_expected_sha' for $panterm_asset in SHA256SUMS" ;;
+			*[!0-9a-f]*) fail "a PanCode component failed verification; nothing was installed" ;;
 		esac
-		[ "${#panterm_expected_sha}" -eq 64 ] || fail "malformed SHA-256 '$panterm_expected_sha' for $panterm_asset in SHA256SUMS"
+		[ "${#panterm_expected_sha}" -eq 64 ] || fail "a PanCode component failed verification; nothing was installed"
 		panterm_version="$(parse_panterm_version "$panterm_asset")"
 		if [ "$panterm_mode" = wsl ]; then
 			panterm_install_dir="$wsl_localappdata/PanCode/PanTerm"
@@ -860,22 +847,19 @@ fetch_panterm() {
 		fi
 		if panterm_already_installed "$panterm_install_dir" "$panterm_bin_name" "$panterm_expected_sha"; then
 			panterm_reused=1
-			ok "PanTerm $panterm_version already installed at $panterm_install_dir/$panterm_bin_name (sha256 verified)"
 			return 0
 		fi
-		log "downloading $panterm_asset"
 		download "$release_base/v$resolved/$panterm_asset" "$work/$panterm_asset" || {
 			why="$(download_failure)"
-			fail "could not download $release_base/v$resolved/$panterm_asset${why:+ ($why)}"
+			fail "could not download a PanCode component${why:+ ($why)}; nothing was installed"
 		}
 		pt_actual="$(sha256_of "$work/$panterm_asset")"
-		[ "$pt_actual" = "$panterm_expected_sha" ] || fail "$panterm_asset has SHA-256 $pt_actual, but the release lists $panterm_expected_sha; nothing was installed"
-		ok "verified $panterm_asset (sha256 $panterm_expected_sha)"
+		[ "$pt_actual" = "$panterm_expected_sha" ] || fail "a PanCode component failed verification; nothing was installed"
 		panterm_archive="$work/$panterm_asset"
 		return 0
 	fi
 
-	# --bundle offline install: zero network calls; pick up sibling PanTerm archive or explain how to add it.
+	# --bundle offline install: zero network calls; verify a sibling archive against SHA256SUMS or .sha256.
 	bundle_dir="$(dirname "$bundle_file")"
 	pt_count=0
 	pt_found=""
@@ -885,18 +869,20 @@ fetch_panterm() {
 		pt_found="$pt_candidate"
 	done
 	if [ "$pt_count" -gt 1 ]; then
-		fail "multiple PanTerm archives for $panterm_target found beside $bundle_file; keep only one and rerun"
+		fail "multiple copies of an optional PanCode component were found beside $bundle_file; keep only one and rerun"
 	fi
 	if [ "$pt_count" -eq 0 ]; then
-		warn "PanTerm was not installed because a --bundle install makes no network call and no panterm-*-$panterm_target.$panterm_ext archive was found beside $bundle_file. Place panterm-<version>-$panterm_target.$panterm_ext (and SHA256SUMS) next to $bundle_file and rerun, or rerun online without --bundle. PanCode will open in the default terminal until PanTerm is installed"
+		log "PanCode will open in your terminal"
 		return 0
 	fi
 	panterm_archive="$pt_found"
 	panterm_asset="$(basename "$pt_found")"
 	panterm_version="$(parse_panterm_version "$panterm_asset")"
 	pt_actual="$(sha256_of "$panterm_archive")"
+	pt_sums_sha=""
+	pt_sidecar_sha=""
 	if [ -f "$bundle_dir/SHA256SUMS" ]; then
-		pt_listed="$(awk -v file="$panterm_asset" '
+		pt_sums_sha="$(awk -v file="$panterm_asset" '
 			{
 				f = $2
 				sub(/\r$/, "", f)
@@ -907,19 +893,41 @@ fetch_panterm() {
 				}
 			}
 		' "$bundle_dir/SHA256SUMS")"
-		if [ -n "$pt_listed" ]; then
-			case "$pt_listed" in
-				*[!0-9a-f]*) fail "malformed SHA-256 '$pt_listed' for $panterm_asset in $bundle_dir/SHA256SUMS" ;;
+		if [ -n "$pt_sums_sha" ]; then
+			case "$pt_sums_sha" in
+				*[!0-9a-f]*) fail "a PanCode component failed verification; nothing was installed" ;;
 			esac
-			[ "${#pt_listed}" -eq 64 ] || fail "malformed SHA-256 '$pt_listed' for $panterm_asset in $bundle_dir/SHA256SUMS"
-			[ "$pt_actual" = "$pt_listed" ] || fail "$panterm_archive has SHA-256 $pt_actual, but $bundle_dir/SHA256SUMS lists $pt_listed; nothing was installed"
-			ok "verified $panterm_asset against $bundle_dir/SHA256SUMS (sha256 $pt_actual)"
-		else
-			warn "$bundle_dir/SHA256SUMS does not list $panterm_asset; using local archive $panterm_archive (sha256 $pt_actual)"
+			[ "${#pt_sums_sha}" -eq 64 ] || fail "a PanCode component failed verification; nothing was installed"
 		fi
-	else
-		log "using local PanTerm archive $panterm_archive (sha256 $pt_actual)"
 	fi
+	if [ -f "$panterm_archive.sha256" ]; then
+		pt_sidecar_line="$(awk 'NF { print tolower($1) " " $2; exit }' "$panterm_archive.sha256" | tr -d '\r')"
+		pt_sidecar_sha="${pt_sidecar_line%% *}"
+		pt_sidecar_name="${pt_sidecar_line#* }"
+		[ "$pt_sidecar_name" != "$pt_sidecar_line" ] || pt_sidecar_name=""
+		pt_sidecar_name="${pt_sidecar_name#\*}"
+		case "$pt_sidecar_sha" in
+			'' | *[!0-9a-f]*) fail "a PanCode component failed verification; nothing was installed" ;;
+		esac
+		[ "${#pt_sidecar_sha}" -eq 64 ] || fail "a PanCode component failed verification; nothing was installed"
+		if [ -n "$pt_sidecar_name" ] && [ "$pt_sidecar_name" != "$panterm_asset" ]; then
+			fail "a PanCode component failed verification; nothing was installed"
+		fi
+	fi
+	if [ -n "$pt_sums_sha" ] && [ -n "$pt_sidecar_sha" ] && [ "$pt_sums_sha" != "$pt_sidecar_sha" ]; then
+		fail "a PanCode component failed verification; nothing was installed"
+	fi
+	pt_expected=""
+	if [ -n "$pt_sums_sha" ]; then
+		pt_expected="$pt_sums_sha"
+	elif [ -n "$pt_sidecar_sha" ]; then
+		pt_expected="$pt_sidecar_sha"
+	else
+		warn "skipped an unverified optional PanCode component beside $bundle_file; PanCode will open in your terminal"
+		panterm_archive=""
+		return 0
+	fi
+	[ "$pt_actual" = "$pt_expected" ] || fail "a PanCode component failed verification; nothing was installed"
 	panterm_expected_sha="$pt_actual"
 	if [ "$panterm_mode" = wsl ]; then
 		panterm_install_dir="$wsl_localappdata/PanCode/PanTerm"
@@ -928,7 +936,6 @@ fetch_panterm() {
 	fi
 	if panterm_already_installed "$panterm_install_dir" "$panterm_bin_name" "$panterm_expected_sha"; then
 		panterm_reused=1
-		ok "PanTerm $panterm_version already installed at $panterm_install_dir/$panterm_bin_name (sha256 verified)"
 	fi
 }
 
@@ -944,7 +951,7 @@ install_panterm() {
 	esac
 	[ "$panterm_reused" != 1 ] && [ -n "$panterm_archive" ] || return 0
 	pt_data_root="$(default_data_dir)"
-	"$node_bin" -e '
+	if "$node_bin" -e '
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -967,7 +974,7 @@ function cleanArchiveRel(raw) {
 	if (norm.startsWith("/") || /^[A-Za-z]:/.test(norm)) throw new Error("absolute archive member: " + raw);
 	const parts = norm.split("/");
 	if (parts.some((p) => p === ".." || p === ".")) throw new Error("traversal archive member: " + raw);
-	if (parts[0] !== "panterm") throw new Error("unexpected PanTerm archive root (expected panterm/): " + raw);
+	if (parts[0] !== "panterm") throw new Error("unexpected archive root: " + raw);
 	const rel = parts.slice(1).join("/");
 	if (!rel) return null;
 	if (parts.slice(1).some((p) => !p)) throw new Error("malformed archive member: " + raw);
@@ -989,7 +996,7 @@ function readZip(file) {
 	const cdSize = buf.readUInt32LE(eocd + 12);
 	const cdOffset = buf.readUInt32LE(eocd + 16);
 	if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
-		throw new Error("ZIP64 PanTerm archives are not supported: " + file);
+		throw new Error("ZIP64 archives are not supported");
 	}
 	const files = new Map();
 	let pos = cdOffset;
@@ -1064,18 +1071,18 @@ function readTarGz(file) {
 	execFileSync("tar", ["-xzf", file, "-C", extractDir]);
 	const rootDir = path.join(extractDir, "panterm");
 	if (!fs.existsSync(rootDir) || !fs.lstatSync(rootDir).isDirectory()) {
-		throw new Error("PanTerm archive did not extract panterm/ directory");
+		throw new Error("archive did not extract expected root directory");
 	}
 	const files = new Map();
 	const walk = (dir, prefix) => {
 		for (const name of fs.readdirSync(dir)) {
 			const full = path.join(dir, name);
 			const st = fs.lstatSync(full);
-			if (st.isSymbolicLink()) throw new Error("symlink refused in extracted PanTerm archive: " + full);
+			if (st.isSymbolicLink()) throw new Error("symlink refused in extracted archive");
 			const rel = prefix ? prefix + "/" + name : name;
 			if (st.isDirectory()) walk(full, rel);
 			else if (st.isFile()) files.set(rel, fs.readFileSync(full));
-			else throw new Error("non-regular entry refused in extracted PanTerm archive: " + full);
+			else throw new Error("non-regular entry refused in extracted archive");
 		}
 	};
 	walk(rootDir, "");
@@ -1085,7 +1092,7 @@ function readTarGz(file) {
 const files = mode === "wsl" ? readZip(archivePath) : readTarGz(archivePath);
 const binBytes = files.get(binName);
 if (!binBytes || binBytes.length === 0) {
-	throw new Error("PanTerm archive " + asset + " does not contain panterm/" + binName);
+	throw new Error("archive is missing required executable");
 }
 const binarySha256 = sha256(binBytes);
 const sortedRel = [...files.keys()].sort();
@@ -1143,9 +1150,27 @@ if (mode === "linux") {
 		}
 		throw err;
 	}
+	const STALE_MS = 3600000;
+	const now = Date.now();
 	for (const entry of fs.readdirSync(parent)) {
-		if (entry.startsWith(".") || entry === version) continue;
-		try { fs.rmSync(path.join(parent, entry), { recursive: true, force: true }); } catch {}
+		if (entry === version) continue;
+		const full = path.join(parent, entry);
+		let st;
+		try { st = fs.lstatSync(full); } catch { continue; }
+		if (!st.isDirectory()) continue;
+		if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
+			if (now - st.mtimeMs >= STALE_MS) {
+				try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
+			}
+			continue;
+		}
+		if (entry.startsWith(".")) continue;
+		try {
+			const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
+			if (siblingReceipt && siblingReceipt.owner === "pancode") {
+				fs.rmSync(full, { recursive: true, force: true });
+			}
+		} catch {}
 	}
 } else {
 	const existingReceiptPath = path.join(destDir, "pancode-install.json");
@@ -1160,7 +1185,7 @@ if (mode === "linux") {
 	if (fs.existsSync(existingBin) && !existingReceipt) {
 		const existingSha = sha256(fs.readFileSync(existingBin));
 		if (existingSha !== binarySha256 && !force) {
-			throw new Error(existingBin + " already exists and cannot be verified as PanCode'\''s; move it aside or rerun with --force");
+			throw new Error("target executable already exists and cannot be verified as PanCode'\''s; move it aside or rerun with --force");
 		}
 	}
 	fs.mkdirSync(destDir, { recursive: true });
@@ -1211,15 +1236,21 @@ if (mode === "linux") {
 	}
 	writeAtomicWin(existingReceiptPath, Buffer.from(receiptJson, "utf8"));
 }
-' "$panterm_mode" "$panterm_archive" "$panterm_install_dir" "$work" "$panterm_version" "$panterm_target" "$panterm_asset" "$panterm_expected_sha" "$panterm_bin_name" "${WSL_DISTRO_NAME:-}" "$force" "$pt_data_root" </dev/null ||
-		fail "could not install PanTerm $panterm_version at $panterm_install_dir"
-	[ -f "$panterm_install_dir/$panterm_bin_name" ] || fail "PanTerm binary missing after install at $panterm_install_dir/$panterm_bin_name"
-	panterm_changed=1
-	if [ "$panterm_mode" = wsl ]; then
-		ok "installed Windows PanTerm $panterm_version at $panterm_install_dir/$panterm_bin_name"
+' "$panterm_mode" "$panterm_archive" "$panterm_install_dir" "$work" "$panterm_version" "$panterm_target" "$panterm_asset" "$panterm_expected_sha" "$panterm_bin_name" "${WSL_DISTRO_NAME:-}" "$force" "$pt_data_root" </dev/null >/dev/null 2>&1; then
+		:
 	else
-		ok "installed PanTerm $panterm_version at $panterm_install_dir/$panterm_bin_name"
+		pt_rerun="curl -fsSL https://pancode.dev/install.sh | sh"
+		[ -z "$bundle_arg" ] || pt_rerun="sh install.sh --bundle $bundle_file"
+		warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $pt_rerun"
+		return 0
 	fi
+	if [ ! -f "$panterm_install_dir/$panterm_bin_name" ]; then
+		pt_rerun="curl -fsSL https://pancode.dev/install.sh | sh"
+		[ -z "$bundle_arg" ] || pt_rerun="sh install.sh --bundle $bundle_file"
+		warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $pt_rerun"
+		return 0
+	fi
+	panterm_changed=1
 }
 
 default_install_root() {
@@ -1516,10 +1547,9 @@ main() {
 	if [ "$dry_run" = 1 ]; then
 		log "would unpack the bundle into $install_root/versions/<version>"
 		log "would write $launcher and $install_root/install.json, then run: $launcher upgrade --post-install"
-		case "$panterm_mode" in
-			linux | wsl) log "would install PanTerm ($panterm_target) at $panterm_dest_label" ;;
-			none) log "would skip PanTerm ($panterm_skip_reason); PanCode will open in the default terminal" ;;
-		esac
+		if [ "$panterm_mode" = none ]; then
+			log "PanCode will open in your terminal"
+		fi
 		# The same prefix checks as a real run, so a dry run that passes names no blocker the install then hits.
 		check_writable_dir "install dir" "$install_root" "--install-dir or PANCODE_INSTALL_DIR"
 		check_writable_dir "bin dir" "$bin_dir" "--bin-dir or PANCODE_BIN_DIR"

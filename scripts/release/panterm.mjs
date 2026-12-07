@@ -74,16 +74,16 @@ export function resolvePantermDirs({ cliDirs = [], env = process.env } = {}) {
 /**
  * Which PanTerm targets must be present for the requested PanCode bundle targets.
  * Unsupported Linux targets (glibc<2.28, musl, arm64) require no PanTerm asset.
- * Under WSL, a linux-x64 host build also serves the Windows-side WSL installer,
- * so win-x64 is required alongside linux-x64.
+ * A linux-x64 bundle serves both native Linux x64 and WSL2 x64 (which installs
+ * Windows PanTerm), so win-x64 is always required alongside linux-x64 regardless
+ * of what host builds the release.
  */
-export function requiredPantermTargets(bundleTargets, env = process.env) {
+export function requiredPantermTargets(bundleTargets) {
 	const required = new Set();
-	const wsl = Boolean(env.WSL_DISTRO_NAME || env.WSL_INTEROP);
 	for (const target of bundleTargets) {
 		if (target === "linux-x64") {
 			required.add("linux-x64");
-			if (wsl) required.add("win-x64");
+			required.add("win-x64");
 		} else if (Object.hasOwn(PANTERM_ARCHIVE_SPECS, target)) {
 			required.add(target);
 		}
@@ -392,8 +392,8 @@ function validatePantermArchive(bytes, target, archiveLabel) {
  * Ingest verified PanTerm archives from local directories into `assetsDir`.
  * Returns null when no PanTerm targets are required and none were found.
  */
-export function ingestPantermAssets({ pantermDirs, bundleTargets, assetsDir, env = process.env }) {
-	const required = requiredPantermTargets(bundleTargets, env);
+export function ingestPantermAssets({ pantermDirs, bundleTargets, assetsDir }) {
+	const required = requiredPantermTargets(bundleTargets);
 	const found = new Map();
 
 	for (const dir of pantermDirs) {
