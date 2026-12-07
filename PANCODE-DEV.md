@@ -16,7 +16,7 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 8. Owner capabilities such as `MiddlewareRegistrar` go only to the composition that owns the domain, and `getContract(name)` takes its type from `DomainContractMap`, never from a type argument (rule17).
 9. Only the telemetry domain writes under the telemetry root (rule11); the import closure of `src/core/telemetry/producer.ts` does no persistence, no `JSON.stringify` and no synchronous write (rule13).
 10. Outside `src/engine/**` provider usage is never mutated or put on a ledger payload (rule12); money renders only through `src/core/telemetry/render.ts` (rule10); `src/interactive/**`, `src/acp/**` and `src/cli/**` sum no token or cost field (rule14).
-11. Tests and dev runs never touch the operator's real home or the host's `/tmp`: run tests only through the root pnpm test scripts with `TMPDIR` exported to a scratch directory, and make scratch files and temporary PanCode homes with `mktemp -d` under that `TMPDIR`, never at a literal `/tmp/...` path. A bare `node --test` writes the real home.
+11. Tests and dev runs never touch the operator's real home or the host's `/tmp`: export `TMPDIR` to a scratch directory, run tests only through the root pnpm test scripts, and make scratch files and PanCode homes with `mktemp -d` under it. A bare `node --test` writes the real home.
 12. Never commit a path `.gitignore` excludes (lint's tracked-ignored check fails it), never add tracked paths that differ only by case, and never join a gitignored literal onto the checkout root in `scripts/` or `src/`.
 13. Published tags and artifacts are immutable, `npm publish` is never run directly, and nothing is pushed, tagged or released without the maintainer's instruction.
 14. No function under `src/` spans more than 500 lines (rule23): split one that grows past it into functions that each do one job. `FUNCTION_LINE_EXEMPTIONS` held the functions over the ceiling when the rule landed and is empty; never add an entry.
@@ -43,7 +43,9 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - When changing a user-visible name or default, check whether an existing test asserts the old behavior and flag any needed update.
 - A run with skipped tests is missing evidence, and a red test is yours until the same file fails on your base commit.
 - No wall-clock thresholds, and never swap `process.stdout.write` across an `await`.
-- Fixtures isolate PanCode state with `scratchPancodeEnvVars` from `tests/harness/scratch-env.ts` and never create `.git` at the temp root. A headless subprocess uses `runCli` from `tests/harness/headless-run.ts`.
+- Fixtures isolate PanCode state with `scratchPancodeEnvVars` from `tests/harness/scratch-env.ts` and call `resetXdgCache()` after changing those variables; never create `.git` at the temp root (`tests/harness/tmp-git-guard.ts` throws, #205). A headless subprocess uses `runCli` from `tests/harness/headless-run.ts`, and `PANCODE_WORKER_FAUX=1` gives workers a fake model.
+- Numeric comparisons state an explicit relative, absolute or ULP tolerance. No fixture layers, synthetic benchmarks or tests of test infrastructure, and delete a test rather than add one when other evidence already proves the behavior.
+- Tests, smokes and dogfooding never start a sign-in or OAuth flow, a URL opener, a browser or a clipboard write; stub the opener through an existing seam. Every GUI run passes `--no-open`, and GUI tests replace `fetch` with a thrower (`apps/pancode-gui/tests/harness/no-network.ts`), so inject one.
 - Ask before creating or modifying tests (including GUI tests), fixtures, snapshots or harnesses. Name the behavior and the smallest change, then wait; a fix request alone is not permission.
 
 ## Gotchas
@@ -53,6 +55,7 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - "Gateway" is the `gateway` tool (`src/tools/gateway/`), which also reaches MCP servers; a connection that routes models upstream (LiteLLM, OpenRouter) is a model router (`modelRouter`, `src/domains/providers/model-routed-provider.ts`). "Fleet" is a multi-worker run; a saved multi-step workflow is a playbook.
 - Feature behavior such as a startup notice or an environment read goes in the module that owns it (terminal behavior under `src/interactive/`), never in the composition root.
 - Module stems must differ by more than case.
+- Errors render as `err instanceof Error ? err.message : String(err)`, and an empty `catch {}` carries a comment saying why. Comments explain why and cite the issue (`#84`); they never narrate the next line.
 
 ## Conventions
 - Formatting is tabs, double quotes, trailing commas, 120 columns and organized imports (`biome.json`); a formatting-only diff fails `pnpm run lint`. Biome skips the GUI app, which `pnpm run check:gui` covers.
@@ -60,11 +63,17 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - Supported Node is 22.19 and later; landing gates run on Node 22 and Node 24, so code that depends on timer, stream or child-process lifetime is checked on both.
 - PanCode writes only to the XDG directories and the project's `.pancode/`, never another top-level path in a project. The main sandbox binds `.pancode` read-only, so data a sandboxed script produces goes to the state dir through a path the harness hands it, as `PANCODE_BOARD_FACTS` does.
 - A new manifest field, CLI verb, settings key or file convention needs a second consumer that exists today; one consumer earns a skill, a script or a project-local plugin, not an API.
+- No compatibility code: no migration, alias, legacy reader, retired-key table or "was renamed" notice. A rename or removal edits every use and deletes the old one.
+- One namespace: `.pancode/`, `PANCODE_*` variables and `pancode_*` events. Prose says PanCode, never a gendered pronoun; `pancode` is the command, package, binary and paths. Tracked files never name the maintainer's employer, institutions or funders.
+- Durable files are written through `safeResourceWrite` (`src/core/safe-resource-write.ts`) and tool subprocesses run through `src/core/safe-exec.ts`. An authored `.pancode/` entry resolves through `pancodeProjectRoot(cwd, entry)` (`src/core/project-root.ts`), never `join(cwd, ".pancode", ...)`.
+- Clocks are monotonic for in-process spans and ISO or epoch for anything persisted or read by another process.
+- Deliver what was asked, proportionately. No plans, audits, validation matrices or summary files unless asked: findings and limits go in your report, which says what changed and which checks you actually ran.
+- Clean up by stopping your processes and removing only the exact paths you created; never sweep a shared parent directory.
 
 ## Change recipes
 
 - Settings key touches seven places, and missing one fails a check or silently drops the key: `src/core/defaults.ts` (the field on its settings type and its `DEFAULT_SETTINGS` value; a new home's `settings.yaml` is the short `SETTINGS_SCAFFOLD_YAML`, which names no keys); `src/core/settings-validate.ts` (the parse branch in `validateSettings` and the matching `issues.unknownKeys` list; a `connections[]` key's list is in `settings-validate-connection.ts`, and a `systemOne`, `telemetry`, `prompts`, `models`, `report`, `store`, `safety.homeReads`, `safety.egress`, route, external agent, fleet host or keybinding key's in `settings-validate-sections.ts`); `src/core/settings-fields.ts` (leaf name in `SETTINGS_FIELD_NAMES`); `src/core/settings-change-kind.ts` (an effect-timing set; unlisted means restart); `src/core/settings-controls.ts` (label, and `CHOICES` for an enum); `src/core/settings-areas.ts` (placement); `docs/guide/configuration-and-connections.md` (row with default and effect timing under `## Settings inventory`).
-- Removed or renamed settings key: delete it from every place above; PanCode keeps no retired-key tables, migrations or aliases, so a user file that still carries it gets the ordinary unknown-key report.
+- Removed or renamed settings key: delete it from every place above, so a user file that still carries it gets the ordinary unknown-key report.
 - Environment variable: read it as `process.env.PANCODE_X` and add its row to `docs/guide/environment-variables.md`; a row for a variable no code reads also fails lint.
 - State file: a new entry under the state root is named in `docs/architecture/artifact-placement.md`.
 - Tool: name in `src/core/tool-names.ts`; plane in `src/tools/policy.ts` and a matching case in `src/domains/safety/action-classifier.ts` (a mismatch fails at boot); placement in `src/core/tool-surface.ts`; metadata in `src/tools/builtin-tool-catalog.ts`; a row in `src/tools/presentation.ts`; registration in `src/tools/core-bootstrap.ts` or `src/tools/bootstrap.ts`; a heavy implementation loads through `src/tools/lazy-tool.ts`.
@@ -74,17 +83,35 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - GUI contract: after changing `src/core/telemetry/dto.ts`, its `dto-*.ts` leaves or the schema modules they import, `src/acp/types.ts` and its `types-*.ts` modules or `apps/pancode-gui/contracts/*.ts`, run `pnpm --filter pancode-gui run openapi` and commit `apps/pancode-gui/contracts/openapi.json`; only `pnpm run test:gui` catches a stale file.
 - GUI server code imports root `src/` only through the shims in `apps/pancode-gui/server/pancode/`; a new symbol is added to that shim's allow-list in `apps/pancode-gui/tests/boundaries.test.ts`. GUI client code may import `src/core/views/` directly; words both the terminal and the GUI show belong there, and a module there stays pure and imports no Node builtin.
 - Packaged resource: a path resolved from `resolvePackageRoot()` must be covered by `package.json` `files`; `scripts/`, `tests/` and `patches/` do not ship.
-- Hub pack: after changing one under `hub/packs/`, bump its version (`plugin.json`, and also `SKILL.md` for a skill pack; `pancode-extension.yaml` for an extension), run `pnpm run hub:pin` and commit the regenerated `hub/index.yaml`, `hub/packs/skills/registry.yaml` and `.claude-plugin/marketplace.json`; never hand-edit them.
+- Hub pack: after changing one under `hub/packs/`, bump its version (`plugin.json`, and also `SKILL.md` for a skill pack; `pancode-extension.yaml` for an extension), run `pnpm run hub:pin`, `node site/hub-catalog.mjs` and `pnpm run hub:check`, and commit the regenerated `hub/index.yaml`, `hub/packs/skills/registry.yaml` and `.claude-plugin/marketplace.json`; never hand-edit them. Default packs are listed in `hub/defaults.yaml`. First-party packs stay general: course or customer material lives in its own repository and installs at project scope.
 - Keybinding: the key table in `docs/guide/commands-and-modes.md` must equal the registry (`tests/contracts/keyboard-model.test.ts`).
+
+## Area rules
+
+- In `src/worker/` stdout is the NDJSON lane: one stray `console.log` corrupts it, and a worker exits through `exitAfterDrain(code)` (`src/lib/worker-wire/ndjson.ts`).
+- In `src/interactive/`, colors come from `src/interactive/theme/tokens.ts`; lint fails a raw SGR escape or 6-digit hex outside a `theme/` directory.
+- In `apps/pancode-gui/`, decision logic lives in a pure `*-model.ts` with no React, CSS or API client, and components stay declarative. Only `apps/pancode-gui/server/local-server.ts` imports `request` from `node:http`, only `apps/pancode-gui/server/process-policy.ts` spawns processes or starts workers, and adapters load only from `apps/pancode-gui/server/worker/reads-main.ts` and `ops-main.ts`. Visual identity comes from `site/DESIGN.md`, `site/design-system.json` and `apps/pancode-gui/client/design/`.
+- The session's tool schema set never varies with the task: ranked advice goes only into reminder text, so the provider prefix cache and prewarm agree (`src/tools/agent-tools.ts`). The worker entry never evaluates orchestrator-only runners.
+- Prompts compile in two main tiers in `src/domains/prompts/compiler.ts`, attended (TUI, GUI, ACP) and headless `pancode run`, and workers compile through `compileWorker`. Operator-facing guidance goes in attended-only fragments. The unattended finishing rule lives only in `operating.contract-headless` and `src/domains/agents/builtins/coder.md`.
+- `pi-ai`, `pi-agent-core` and `pi-tui` are pinned exactly in `pnpm-workspace.yaml` and move together; the `pi-tui` patch in `patches/` is keyed on that version (`patches/README.md` says why). An upgrade starts with `pnpm run pi:surface-diff` against `docs/pi-surface.json`. Keep the `pi-ai/compat` bridge in `src/engine/api-registry.ts`. PanCode keeps its own locked credential store and OAuth refresh, and login and refresh delegate to Pi through `src/engine/oauth.ts`.
+- `scripts/build/tsup.config.ts` keeps `minifyIdentifiers: false` and `keepNames: true` because field stack traces need real names, and keeps `@anthropic-ai/claude-agent-sdk` external (#258).
+- Maintainer decision: no eager per-round eviction in `src/domains/context/working-set/`; measured, it cost more cached reprocessing than it saved. The one exception is superseded-only aging on routes without prompt caching (`supersededStageApplies`, `src/domains/context/fold/contract.ts`); never widen it to cached routes or age by position.
+- Maintainer decision: pricing is per connection (`connections[].pricing`), never per model, and LiteLLM and other protocol proxies stay `pricedBy: none` until their connection declares pricing (`src/domains/providers/`). Route history is a fold over run journals with no history file, and adaptive routing does not read `settled`.
 
 ## Git and release
 - Work on a branch cut from the current version branch (`v` plus the digits of the `package.json` version, `v090` for 0.9.0); `main` moves only when a release ships.
 - Conventional commits; a tracked-issue fix ends with `fixes #N`, one issue per commit. Never hand-write attribution trailers or set the author: PanCode's commit hook appends its own trailers and authors worker and headless commits.
 - All worktrees share one `.git/config`, stash and object store: never `git stash`, never move a branch by relative ref, never amend a commit you did not just make, and unset `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` and `GIT_PREFIX` for any command a git-driven runner such as `git bisect run` executes.
 - Publication is the maintainer's release flow in `scripts/release/README.md`: only the `publish` job of the CI workflow publishes, after the maintainer approves it.
+- `.github/workflows/ci.yml` is the one pipeline, and its `ci (22)` and `ci (24)` job names are branch-protection names. No `continue-on-error`, no `--ignore-scripts`, no Dependabot or other PR-opening bot; every job's `GITHUB_TOKEN` is `contents: read`, only the `publish` jobs of `ci.yml` and `hub-index.yml` write, and action pins move by hand.
+- Run the full gate with a short `TMPDIR`: Unix sockets fail past 107 characters. Linux CI is no evidence for macOS or Windows behavior, so name the platform limits of what you checked.
 
 ## Docs and prose
 - No `docs/` edits unless the brief includes docs, except the inventory rows lint demands; `CHANGELOG.md` belongs to release work. Put proposed changelog lines and deferred docs in your report.
+- `docs/README.md`, `docs/guide/` and `docs/architecture/` ship in npm as PanCode's self-knowledge corpus; generated `docs/wiki/` is dev reference only. Lint checks their relative links, anchors and backticked repository paths, and `scripts/ci/check-hygiene.ts` checks the `README.md` install block.
+- Describe implemented behavior and label planned work as planned. No performance numbers in docs, the changelog, release notes or the site, and no receipts, transcripts, audits or debug logs in `docs/`.
+- Never write a `[noun] - [clause]` dash interjection in prose, comments or commit messages; write a full sentence.
+- This handbook compiles into worker rules (`src/domains/context/handbook-units.ts`): only `##` starts a section, each bullet is one rule, a backticked path two or more directories deep scopes its rule, and `<!-- pancode: audience=... paths=... -->` after a heading overrides both.
 
 ## Operating PanCode on this repository
 
@@ -93,3 +120,5 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - Choose, scope and triage unassigned PanCode work from the open issues.
 - A dispatched worker receives this handbook's invariants and the sections for its role, cut to 6000 characters and filtered by the paths its task declares; it does not receive your loaded skills. Declare the paths, put any other rule it needs in the task, and write gate commands for a verifier in backticks.
 - Headless `pancode run` denies every permission ask and has no `ask_user`; put decisions in the task text.
+- An edited prompt fragment applies after `/reload prompts` or in a new process; tool descriptions and other TypeScript need a rebuild and a new session.
+- Use `code_nav` before `grep` over `src/`. Per-repository routing lives in `.pancode/settings.local.yaml`, never the user settings file.
