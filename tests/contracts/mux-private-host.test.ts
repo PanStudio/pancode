@@ -1175,7 +1175,7 @@ describe("launcher eligibility", () => {
 		deepStrictEqual(workspaceEligibility(base), { kind: "open" });
 		deepStrictEqual(workspaceEligibility({ ...base, env: { HERDR_ENV: "1" } }), {
 			kind: "plain",
-			reason: "already inside a terminal multiplexer (herdr)",
+			reason: "already inside a terminal multiplexer",
 		});
 		equal(workspaceEligibility({ ...base, env: { HERDR_ENV: "1" }, insidePancodeHost: true }).kind, "plain");
 	});
@@ -1193,10 +1193,7 @@ describe("launcher eligibility", () => {
 		};
 		const outer = panesModeFinding(operatorHerdr, null);
 		equal(outer.ok, true);
-		match(
-			outer.detail,
-			/^plain; bare `pancode` stays in this terminal \(already inside a terminal multiplexer \(herdr\)\)/,
-		);
+		match(outer.detail, /^plain; bare `pancode` stays in this terminal \(already inside a terminal multiplexer\)/);
 		const own = panesModeFinding({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/run/u/pancode/${SESSION}.sock` }, host);
 		match(own.detail, /^active; bare `pancode` stays in this pane \(already inside PanCode's pane host\)/);
 		const outside = panesModeFinding({ TERM: "xterm-256color" }, null);

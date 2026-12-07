@@ -119,7 +119,7 @@ export function programFindings(options: ProgramFindingOptions = {}): DoctorFind
  * never a herdr on PATH. Shared by the toolchain row and doctor's
  * `panes binary` row, so the two cannot disagree about which binary hosts the panes.
  */
-export function paneHostFinding(status: ProgramStatus, name = "external tool herdr"): DoctorFinding {
+export function paneHostFinding(status: ProgramStatus, name = "terminal panes"): DoctorFinding {
 	const vendored = resolveVendoredBinary("herdr");
 	if (vendored !== null) {
 		return {

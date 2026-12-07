@@ -92,7 +92,7 @@ function hasEnv(env: Readonly<Record<string, string | undefined>>, key: string):
 const TERMINAL_PROFILES: Readonly<Record<TerminalEmulatorId, TerminalProfile>> = {
 	// PanTerm answers the Kitty keyboard protocol (`?0u`, then `?9u` after a push, at the fork gate) and its generated
 	// config sets Option as Alt on macOS, so no hint applies.
-	panterm: { name: "PanTerm", csiU: true },
+	panterm: { name: "PanCode window", csiU: true },
 	vscode: {
 		name: "VS Code",
 		takesCtrlG: true,

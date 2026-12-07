@@ -72,7 +72,7 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 		force: rest.includes("--force") || rest.includes("-f"),
 	});
 	const message = !ok
-		? `terminal pane host could not be installed: ${describePaneHostInstallFailure(failureKind)}. Run \`pancode programs install herdr\` for details`
+		? `terminal pane host could not be installed: ${describePaneHostInstallFailure(failureKind)}`
 		: skipped
 			? `terminal pane host ${version} is already installed; nothing downloaded`
 			: `terminal pane host ${version} installed`;
