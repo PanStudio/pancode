@@ -254,7 +254,7 @@ export async function resolveMcpSkillAccess(
 	if (
 		held === undefined ||
 		"failure" in held ||
-		(held === prior && (invokeOptions?.relist === true || Date.now() - held.listedAtMs >= held.listing.ttlMs))
+		(held === prior && (invokeOptions?.relist === true || performance.now() - held.listedAtMs >= held.listing.ttlMs))
 	) {
 		await listSkillsFor(scope, state, invokeOptions?.signal);
 	}
