@@ -321,7 +321,9 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			return;
 		}
 		const workspace = deps.getSessionMeta()?.cwd ?? process.cwd();
-		arenaRunner ??= createArenaRunner(workspace);
+		arenaRunner ??= createArenaRunner(workspace, {
+			...(deps.standingTurnConstraints !== undefined ? { standingTurnConstraints: deps.standingTurnConstraints } : {}),
+		});
 		deps.transitions.state = "arena";
 		deps.transitions.handle = openArenaFactory(deps.tui, {
 			runner: arenaRunner,
@@ -345,7 +347,9 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			return;
 		}
 		const workspace = deps.getSessionMeta()?.cwd ?? process.cwd();
-		campaignRunner ??= createCampaignRunner(workspace);
+		campaignRunner ??= createCampaignRunner(workspace, {
+			...(deps.standingTurnConstraints !== undefined ? { standingTurnConstraints: deps.standingTurnConstraints } : {}),
+		});
 		deps.transitions.state = "campaign";
 		deps.transitions.handle = openCampaignFactory(deps.tui, {
 			runner: campaignRunner,
@@ -363,7 +367,9 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 	const openResearch = (request?: ResearchOpenRequest): void => {
 		if (deps.transitions.state !== "closed") return;
 		const workspace = deps.getSessionMeta()?.cwd ?? process.cwd();
-		researchRunner ??= createResearchRunner(workspace);
+		researchRunner ??= createResearchRunner(workspace, {
+			...(deps.standingTurnConstraints !== undefined ? { standingTurnConstraints: deps.standingTurnConstraints } : {}),
+		});
 		deps.transitions.state = "research";
 		deps.transitions.handle = openResearchFactory(deps.tui, {
 			runner: researchRunner,

@@ -14,6 +14,8 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePackageRoot } from "../core/package-root.js";
+import { applyToolEnvControls } from "../core/tool-env-controls.js";
+import type { TurnConstraints } from "../core/turn-constraints.js";
 import { isResearchCampaignId, researchDataDir } from "../lib/research/store.js";
 import type { ResearchStartRequest } from "../lib/research/types.js";
 
@@ -39,6 +41,25 @@ export interface ResearchRunner {
 	resume(id: string): void;
 	stop(): void;
 	dispose(): void;
+}
+
+export interface ResearchRunnerOptions {
+	standingTurnConstraints?: () => TurnConstraints | undefined;
+}
+
+function researchConstraintRefusal(constraints: TurnConstraints | undefined): string | null {
+	if (constraints === undefined) return null;
+	if (constraints.readOnly === true) return "research: cannot run in a read-only session";
+	if (
+		constraints.delegation === "forbidden" ||
+		constraints.allowedTools !== undefined ||
+		constraints.delegatedTools !== undefined ||
+		(constraints.deniedTools?.length ?? 0) > 0 ||
+		constraints.skills === "disabled"
+	) {
+		return "research: cannot enforce this session's tool constraints (--allow-tools/--delegate-tools/--deny-tools) in the research subprocess";
+	}
+	return null;
 }
 
 function resolveCliEntry(): string {
@@ -81,7 +102,7 @@ function buildStartArgv(request: ResearchStartRequest): string[] {
 	return argv;
 }
 
-export function createResearchRunner(workspace: string): ResearchRunner {
+export function createResearchRunner(workspace: string, options?: ResearchRunnerOptions): ResearchRunner {
 	const dataDir = researchDataDir(workspace);
 	const listeners = new Set<() => void>();
 	const notify = (): void => {
@@ -110,6 +131,8 @@ export function createResearchRunner(workspace: string): ResearchRunner {
 		if (state?.running) {
 			throw new Error("a research campaign is already running in this session; stop it first");
 		}
+		const refusal = researchConstraintRefusal(options?.standingTurnConstraints?.());
+		if (refusal !== null) throw new Error(refusal);
 		const cliEntry = resolveCliEntry();
 		state = {
 			running: true,
@@ -126,7 +149,7 @@ export function createResearchRunner(workspace: string): ResearchRunner {
 			cwd: workspace,
 			shell: false,
 			stdio: ["pipe", "pipe", "pipe"],
-			env: process.env,
+			env: applyToolEnvControls({ ...process.env }),
 		});
 		child = proc;
 		let stdoutBuf = "";
