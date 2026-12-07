@@ -48,6 +48,7 @@ export { getVersionInfo } from "../../../../src/domains/install/version.js";
 export { ESCAPE_SCOPE_OPTION_PREFIX } from "../../../../src/domains/safety/escape-scope.js";
 export {
 	findPanterm,
+	findWindowsPanterm,
 	pantermConfigDir,
 	pantermShell,
 	writePantermConfig,

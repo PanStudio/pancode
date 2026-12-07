@@ -157,7 +157,7 @@ const DESKTOP_NOTIFY_BODY_MAX_BYTES = 128;
 type DesktopNotifyEvent =
 	| { kind: "turn-finished" }
 	| { kind: "batch-settled"; shortId: string }
-	| { kind: "approval-needed" };
+	| { kind: "operator-waiting" };
 
 /**
  * Terminals whose OSC 777 support is absent or unreliable and which understand
@@ -209,7 +209,8 @@ function boundNotifyBytes(text: string, maxBytes: number): string {
 /** The closed-vocabulary body for one event. */
 function desktopNotifyBody(event: DesktopNotifyEvent): string {
 	if (event.kind === "turn-finished") return "turn finished";
-	if (event.kind === "approval-needed") return "approval needed";
+	// One event for a worker permission and an ask_user question alike, so the words fit both.
+	if (event.kind === "operator-waiting") return "waiting for you";
 	const shortId = boundNotifyBytes(sanitizeNotifyText(event.shortId), 32);
 	return shortId.length > 0 ? `batch ${shortId} settled` : "batch settled";
 }
@@ -350,7 +351,7 @@ export function createInteractiveDesktopNotifications(
 			}
 		},
 		approvalParked(): void {
-			notifier.notify({ kind: "approval-needed" });
+			notifier.notify({ kind: "operator-waiting" });
 		},
 	};
 }
