@@ -183,13 +183,21 @@ async function publish(path: string, value: string | Buffer) {
 	}
 }
 
+class UnreadableLauncherFileError extends Error {}
+
+function isUnreadableLauncherError(error: unknown): boolean {
+	if (error instanceof UnreadableLauncherFileError) return true;
+	const code = (error as NodeJS.ErrnoException | null)?.code;
+	return code === "EACCES" || code === "EPERM";
+}
+
 async function bytes(path: string) {
 	try {
 		return await readBoundedFile(
 			path,
 			1_048_576,
 			() => true,
-			() => new Error("A Windows launcher file is not a small regular file."),
+			() => new UnreadableLauncherFileError("A Windows launcher file is not a small regular file."),
 		);
 	} catch (error) {
 		if (missing(error)) return null;
@@ -404,8 +412,7 @@ async function readManifestStateAt(file: string): Promise<ManifestRead> {
 	try {
 		text = await bytes(file);
 	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "EACCES" || code === "EPERM") return { kind: "unreadable", file, error };
+		if (isUnreadableLauncherError(error)) return { kind: "unreadable", file, error };
 		throw error;
 	}
 	if (text === null) return { kind: "absent" };
@@ -528,7 +535,11 @@ function toLocalWindowsPath(value: string, mountRoot: string): string {
 async function isSiblingLive(guiRoot: string, claim: MenuOwnerRecord, mountRoot = "/mnt"): Promise<boolean> {
 	const siblingDir = join(guiRoot, claim.id);
 	if (!(await isDirectoryPresent(siblingDir))) return false;
-	if ((await bytes(join(siblingDir, "open.ps1"))) !== null) return true;
+	try {
+		if ((await bytes(join(siblingDir, "open.ps1"))) !== null) return true;
+	} catch (error) {
+		if (!isUnreadableLauncherError(error)) throw error;
+	}
 	if (claim.manifestPath) {
 		const state = await readManifestStateAt(toLocalWindowsPath(claim.manifestPath, mountRoot));
 		if (state.kind === "valid") return true;
@@ -617,11 +628,56 @@ export async function windowsLauncherStatus(
 	return gone ? "missing" : "installed";
 }
 
-/** True when this installation's Start Menu shortcut has been handed to another live PanCode launcher. */
-export async function windowsMenuOwnedBySibling(directory: string): Promise<boolean> {
+/**
+ * True when the Start Menu shortcut (`PanCode.lnk`) is currently claimed in `menu-owner.json` by another live
+ * PanCode launcher. Uses the valid manifest's recorded paths when available, and falls back on WSL to resolving
+ * Windows folders and checking `menu-owner.json` directly when `windows.json` is invalid, unreadable, or absent.
+ */
+export async function windowsMenuOwnedBySibling(
+	directory: string,
+	options: {
+		platform?: NodeJS.Platform;
+		folders?: WindowsFolders;
+		runPs?: RunWindowsPowerShell;
+		env?: NodeJS.ProcessEnv;
+		wslOptions?: { mountRoot?: string; wsl?: boolean };
+	} = {},
+): Promise<boolean> {
 	const state = await readManifestState(directory);
-	if (state.kind !== "valid") return false;
-	return (await inspectManifest(state.manifest)).menuHandedToSibling;
+	if (state.kind === "valid") return (await inspectManifest(state.manifest)).menuHandedToSibling;
+	const platform = options.platform ?? process.platform;
+	const env = options.env ?? process.env;
+	if (platform !== "linux" || !(options.wslOptions?.wsl ?? isWsl(env, platform))) return false;
+	const mountRoot = options.wslOptions?.mountRoot ?? "/mnt";
+	let programs = options.folders?.[0];
+	let local = options.folders?.[2];
+	if (!programs || !local) {
+		try {
+			const parts = (await (options.runPs ?? runWindowsPowerShell)(foldersScript)).trim().split(/\r?\n/u);
+			programs ??= parts[0];
+			local ??= parts[2];
+		} catch {
+			return false;
+		}
+	}
+	if (!programs || !local) return false;
+	let guiRoot: string;
+	let menuLocalPath: string;
+	try {
+		guiRoot = join(windowsToWsl(local, mountRoot), "pancode", "gui");
+		menuLocalPath = join(windowsToWsl(programs, mountRoot), menuName);
+	} catch {
+		return false;
+	}
+	const distro = env.WSL_DISTRO_NAME ?? "";
+	const user = userInfo().username;
+	const selfId = sha256Hex(`${distro}\n${user}\n${directory}`).slice(0, 16);
+	try {
+		return await isOwnedBySiblingPancodeLauncher(menuLocalPath, guiRoot, selfId, mountRoot);
+	} catch (error) {
+		if (isUnreadableLauncherError(error)) return false;
+		throw error;
+	}
 }
 
 function nativeWindowsFolders(folders: WindowsFolders | undefined, existing: Manifest | null, env: NodeJS.ProcessEnv) {

@@ -493,7 +493,15 @@ export async function inspectBackground(
 	const windowsBlocked = windowsModified || windowsUnreadable;
 	const windowsNeedsRepair = status.windows === "absent" || status.windows === "missing" || status.windows === "invalid";
 	const windowsOwnedBySibling =
-		platform === "linux" && !windowsBlocked ? await windowsMenuOwnedBySibling(directory) : false;
+		platform === "linux" && !windowsBlocked
+			? await windowsMenuOwnedBySibling(directory, {
+					platform,
+					...(options.windowsFolders ? { folders: options.windowsFolders } : {}),
+					...(options.runWindowsPowerShell ? { runPs: options.runWindowsPowerShell } : {}),
+					...(options.env ? { env: options.env } : {}),
+					...(options.wslOptions ? { wslOptions: options.wslOptions } : {}),
+				})
+			: false;
 	const repairWindows =
 		!windowsBlocked &&
 		!windowsOwnedBySibling &&
@@ -529,7 +537,7 @@ export async function inspectBackground(
 	const windowsNotice = windowsModified
 		? "Windows Start Menu launcher files were modified; restore or remove them, then run `pancode doctor --fix`"
 		: windowsUnreadable
-			? "Windows Start Menu launcher record is unreadable; fix permissions on windows.json"
+			? "Windows Start Menu launcher record is unreadable; check permissions or remove windows.json"
 			: null;
 	const detail =
 		windowsNotice !== null

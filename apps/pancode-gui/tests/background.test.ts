@@ -46,7 +46,12 @@ import {
 	taskStatus,
 	windowsArgument,
 } from "../server/launcher/service-model.js";
-import { installWindowsLauncher, windowsToWsl } from "../server/launcher/windows.js";
+import {
+	installWindowsLauncher,
+	windowsLauncherStatus,
+	windowsMenuOwnedBySibling,
+	windowsToWsl,
+} from "../server/launcher/windows.js";
 import { findLocalServer } from "../server/local-server.js";
 import { serverOptions } from "../server/options.js";
 import { ownerIdentity } from "../server/pancode/http-shims.js";
@@ -1386,7 +1391,40 @@ test("doctor --fix (inspectBackground) still repairs Linux config.toml when Wind
 	assert.equal(await readFile(originalOwnerPath, "utf8"), siblingOwner, "menu-owner.json must remain owned by sibling");
 	assert.equal(psCalls, callsBeforeSibling, "installWindowsLauncher must not run when shortcut belongs to live sibling");
 
-	// 3. Unreadable (EACCES) windows.json: doctor reports warning without throwing and never repairs windows.json, while still repairing Linux config.toml.
+	// 2b. Invalid windows.json while live sibling still claims PanCode.lnk: Linux repair skips installWindowsLauncher via direct menu-owner check.
+	const savedValidManifest = await readFile(windowsJsonPath, "utf8");
+	await writeFile(windowsJsonPath, "{corrupt");
+	assert.equal(await windowsLauncherStatus(wslDir, "linux", true), "invalid");
+	await rm(linuxPantermCfg);
+	const callsBeforeInvalidSibling = psCalls;
+	const invalidSiblingRows = await inspectBackground(wslDir, wslLaunch, true, "linux", {
+		control: wslSvc.control,
+		ready,
+		waitReady: ready,
+		runWindowsPowerShell: wslRunPs,
+		windowsFolders: wslFolders,
+		env: wslEnv,
+		wslOptions: { mountRoot, wsl: true },
+	});
+	assert.equal(invalidSiblingRows.find((row) => row.name === "GUI background")?.repaired, true);
+	assert.ok(
+		await stat(linuxPantermCfg),
+		"Linux config.toml should be repaired when windows.json is invalid under sibling",
+	);
+	assert.deepEqual(
+		await readFile(wslMenu),
+		siblingMenuBytes,
+		"sibling PanCode.lnk must stay untouched with invalid windows.json",
+	);
+	assert.equal(await readFile(originalOwnerPath, "utf8"), siblingOwner);
+	assert.equal(
+		psCalls,
+		callsBeforeInvalidSibling,
+		"invalid windows.json must not call installWindowsLauncher under live sibling",
+	);
+	await writeFile(windowsJsonPath, savedValidManifest);
+
+	// 3. Unreadable windows.json (EACCES, symlink, oversized): doctor reports warning without throwing and never repairs windows.json, while still repairing Linux config.toml.
 	if (process.platform !== "win32" && process.getuid?.() !== 0) {
 		await writeFile(wslMenu, originalMenuBytes);
 		await writeFile(originalOwnerPath, originalOwnerBytes);
@@ -1417,4 +1455,62 @@ test("doctor --fix (inspectBackground) still repairs Linux config.toml when Wind
 			"unreadable windows.json must not be modified",
 		);
 	}
+
+	// 3b. Symlinked and oversized (> 1 MiB) windows.json are also classified as unreadable (never crash doctor, never overwrite).
+	const decoyTarget = join(root, "decoy-windows.json");
+	await writeFile(decoyTarget, savedValidManifest);
+	await rm(windowsJsonPath);
+	await symlink(decoyTarget, windowsJsonPath);
+	assert.equal(await windowsLauncherStatus(wslDir, "linux", true), "unreadable");
+	await writeFile(wslMenu, siblingMenuBytes);
+	await writeFile(originalOwnerPath, siblingOwner);
+	assert.equal(
+		await windowsMenuOwnedBySibling(wslDir, {
+			platform: "linux",
+			folders: wslFolders,
+			runPs: wslRunPs,
+			env: wslEnv,
+			wslOptions: { mountRoot, wsl: true },
+		}),
+		true,
+		"direct menu-owner check still sees live sibling when windows.json is unreadable",
+	);
+	await rm(linuxPantermCfg);
+	const callsBeforeSymlink = psCalls;
+	const symlinkRows = await inspectBackground(wslDir, wslLaunch, true, "linux", {
+		control: wslSvc.control,
+		ready,
+		waitReady: ready,
+		runWindowsPowerShell: wslRunPs,
+		windowsFolders: wslFolders,
+		env: wslEnv,
+		wslOptions: { mountRoot, wsl: true },
+	});
+	const symlinkRow = symlinkRows.find((row) => row.name === "GUI background");
+	assert.equal(symlinkRow?.repaired, true);
+	assert.equal(symlinkRow?.level, "warn");
+	assert.match(symlinkRow?.detail ?? "", /unreadable/i);
+	assert.ok(await stat(linuxPantermCfg));
+	assert.equal(psCalls, callsBeforeSymlink);
+
+	await rm(windowsJsonPath);
+	await writeFile(windowsJsonPath, Buffer.alloc(1_048_577, 0x20));
+	assert.equal(await windowsLauncherStatus(wslDir, "linux", true), "unreadable");
+	await rm(linuxPantermCfg);
+	const callsBeforeOversized = psCalls;
+	const oversizedRows = await inspectBackground(wslDir, wslLaunch, true, "linux", {
+		control: wslSvc.control,
+		ready,
+		waitReady: ready,
+		runWindowsPowerShell: wslRunPs,
+		windowsFolders: wslFolders,
+		env: wslEnv,
+		wslOptions: { mountRoot, wsl: true },
+	});
+	const oversizedRow = oversizedRows.find((row) => row.name === "GUI background");
+	assert.equal(oversizedRow?.repaired, true);
+	assert.equal(oversizedRow?.level, "warn");
+	assert.match(oversizedRow?.detail ?? "", /unreadable/i);
+	assert.ok(await stat(linuxPantermCfg));
+	assert.equal(psCalls, callsBeforeOversized);
 });

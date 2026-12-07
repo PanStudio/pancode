@@ -368,6 +368,25 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	match(incompleteRow.detail, /launcher files .* are incomplete/u);
 	match(incompleteRow.detail, /pancode doctor --fix/u);
 	ok(!/panterm|herdr|\brio\b/iu.test(incompleteRow.detail), incompleteRow.detail);
+
+	// Non-regular (symlink, FIFO) or oversized windows.json must never block or crash doctor.
+	const manifestFile = join(bgDir, "windows.json");
+	const decoyManifest = join(home.dir, "decoy-windows.json");
+	writeFileSync(decoyManifest, readFileSync(manifestFile));
+	rmSync(manifestFile);
+	symlinkSync(decoyManifest, manifestFile);
+	strictEqual(await findLinuxRow(), undefined, "symlinked windows.json is ignored by doctor");
+	rmSync(manifestFile);
+	writeFileSync(manifestFile, Buffer.alloc(1_048_577, 0x20));
+	strictEqual(await findLinuxRow(), undefined, "oversized windows.json is ignored by doctor");
+	if (process.platform !== "win32") {
+		const { spawnSync } = await import("node:child_process");
+		rmSync(manifestFile);
+		const fifo = spawnSync("mkfifo", [manifestFile]);
+		if (fifo.status === 0) {
+			strictEqual(await findLinuxRow(), undefined, "FIFO windows.json does not block doctor");
+		}
+	}
 });
 
 test("terminal host probe discovers PanTerm via XTVERSION with forced theme, probes refresh rate, hands over across panes, and doctor renders user-clean terminal row", async (t) => {

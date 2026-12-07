@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import {
@@ -350,4 +350,44 @@ test("probe timeout and raw-mode restore preserve wasRaw=true and typed input", 
 	deepStrictEqual(bgRawTty.rawModeCalls, [true, true, true, true]);
 	strictEqual(bgRawTty.rawStdin.isRaw, true);
 	strictEqual(terminalRefreshMilliHertz({}), 90_000);
+
+	// 5. Throwing stdout.write on ?7701l cleanup or initial ?7701h write must still pause stdin, restore raw mode, and detach listeners.
+	const throwOnCleanup = makeTty((text, stdin) => {
+		if (text === "\u001b[?7701h\u001b[c") stdin.write("\u001b[?7701;120000n\u001b[?62;4c");
+	});
+	const origCleanupWrite = throwOnCleanup.stdout.write.bind(throwOnCleanup.stdout);
+	throwOnCleanup.stdout.write = ((chunk: string | Buffer) => {
+		const text = typeof chunk === "string" ? chunk : chunk.toString("latin1");
+		if (text === "\u001b[?7701l") throw new Error("EPIPE on cleanup");
+		return origCleanupWrite(chunk);
+	}) as NodeJS.WriteStream["write"];
+	await rejects(
+		probeTerminalHost({
+			stdin: throwOnCleanup.stdin,
+			stdout: throwOnCleanup.stdout,
+			env: { TERM_PROGRAM: "PanTerm" },
+			timeoutMs: 60_000,
+		}),
+		/EPIPE on cleanup/u,
+	);
+	strictEqual(throwOnCleanup.rawStdin.isPaused(), true);
+	strictEqual(throwOnCleanup.rawStdin.isRaw, false);
+	strictEqual(throwOnCleanup.rawStdin.listenerCount("data"), 0);
+
+	const throwOnQuery = makeTty(() => {});
+	throwOnQuery.stdout.write = (() => {
+		throw new Error("EPIPE on query");
+	}) as NodeJS.WriteStream["write"];
+	await rejects(
+		probeTerminalHost({
+			stdin: throwOnQuery.stdin,
+			stdout: throwOnQuery.stdout,
+			env: { TERM_PROGRAM: "PanTerm" },
+			timeoutMs: 60_000,
+		}),
+		/EPIPE on query/u,
+	);
+	strictEqual(throwOnQuery.rawStdin.isPaused(), true);
+	strictEqual(throwOnQuery.rawStdin.isRaw, false);
+	strictEqual(throwOnQuery.rawStdin.listenerCount("data"), 0);
 });
