@@ -1,0 +1,676 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Live Campaign runner for the built-in `/campaign` TUI surface.
+ *
+ * Reuses PanCode's existing extension work services (`runs`, `verify`) and
+ * isolated run homes (`PANCODE_DATA_DIR`/`STATE`/`CACHE` under `<entry>/home`,
+ * beside the operator's read-only config and installed components) so every
+ * safety rail holds identically to `extension:campaign`.
+ *
+ * Writes schemaVersion 3 `entry.json`, `run.stdout.log`, `run.stderr.log` and
+ * `campaign.json` under `.pancode/data/campaign/<id>/` (or an explicit `--out`
+ * directory), 1:1 interoperable with `pancode campaign run`.
+ */
+import {
+	closeSync,
+	cpSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	statSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
+import os from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import type { ExtensionRunCommandResult, ExtensionRunEnd, ExtensionWorkPlace } from "@pancode/sdk/extension";
+import { makeDirectorySync } from "../core/make-directory.js";
+import { resolvePackageRoot } from "../core/package-root.js";
+import { canonicalizeRawPath } from "../core/path-canonical.js";
+import { presetLeaves } from "../core/session-routing.js";
+import { readLayeredSettings } from "../core/settings-layers.js";
+import { pancodeConfigDir } from "../core/xdg.js";
+import { type PancodeLaunch, type RunEnvPolicy, selfPancodeLaunch } from "../domains/extensions/services/run-env.js";
+import { createExtensionRunService, type ExtensionRunService } from "../domains/extensions/services/runs.js";
+import {
+	createExtensionCheckReceipts,
+	createExtensionVerifyService,
+	type ExtensionVerifyService,
+} from "../domains/extensions/services/verify.js";
+import { OPERATOR_COMPONENTS_ENV, operatorComponentsDir } from "../domains/install/components.js";
+import { containedYoloRefusal } from "../domains/safety/contained-yolo.js";
+import { loadRunDigest } from "../domains/session/run-digest.js";
+import {
+	campaignDataDir,
+	campaignEntryDirName,
+	emptyCampaignDigest,
+	isValidCampaignLabel,
+	newCampaignId,
+	readCampaignContextFacts,
+	summarizeCampaign,
+	writeCampaignEntry,
+	writeCampaignManifest,
+} from "../lib/campaign/store.js";
+import {
+	CAMPAIGN_SCHEMA_VERSION,
+	type CampaignEntryCompletion,
+	type CampaignEntryResult,
+	type CampaignEntryStatus,
+	type CampaignEntryVerification,
+	type CampaignGrade,
+	type CampaignProbe,
+	type CampaignProbeResult,
+	type CampaignRecord,
+	type CampaignRunRequest,
+	type CampaignScriptedAnswer,
+	type CampaignSummary,
+	type CampaignUnscriptedQuestion,
+} from "../lib/campaign/types.js";
+import { OPERATOR_PROGRAMS_ENV, operatorProgramsRoot } from "../lib/programs/paths.js";
+
+const RUN_END_SCHEMA_VERSION = 3;
+const RUN_TIMEOUT_EXIT = 124;
+const RUN_UNSCRIPTED_EXIT = 5;
+const PROBE_TIMEOUT_SECONDS = 120;
+const PROBE_TEXT_MAX = 4000;
+const ERROR_TAIL_LINES = 3;
+const FRAME_PAGE = 500;
+const FRAME_WAIT_MS = 10_000;
+const MAX_TIMEOUT_SECONDS = 86_400;
+
+export interface ActiveCampaignState {
+	summary: CampaignSummary;
+	progress: string;
+	running: boolean;
+}
+
+export interface CampaignRunner {
+	readonly workspace: string;
+	active(): ActiveCampaignState | null;
+	subscribe(listener: () => void): () => void;
+	start(request: CampaignRunRequest): Promise<CampaignSummary>;
+	cancel(): void;
+	dispose(): Promise<void>;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+function isSameOrInside(child: string, parent: string): boolean {
+	const rel = relative(parent, child);
+	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function processEnv(): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const [key, value] of Object.entries(process.env)) {
+		if (value !== undefined) env[key] = value;
+	}
+	return env;
+}
+
+function resolvePancodeLaunch(): PancodeLaunch {
+	const packaged = join(resolvePackageRoot(), "dist", "cli", "index.js");
+	if (existsSync(packaged)) return selfPancodeLaunch(packaged);
+	const entry = process.argv[1];
+	if (entry !== undefined) return selfPancodeLaunch(entry);
+	throw new Error("cannot locate the pancode CLI entry point to launch campaign entries");
+}
+
+function stderrTail(text: string): string | null {
+	const lines = text
+		.trim()
+		.split("\n")
+		.slice(-ERROR_TAIL_LINES)
+		.map((line) => line.replace(/^error: /u, ""))
+		.join("\n");
+	return lines.length > 0 ? lines : null;
+}
+
+function statusOf(end: ExtensionRunEnd, stopped: boolean): CampaignEntryStatus {
+	if (stopped || end.outcome === "canceled") return "canceled";
+	if (end.exitCode === RUN_TIMEOUT_EXIT || (end.outcome === "timed_out" && end.end === null)) return "timed-out";
+	if (end.exitCode === null) return "error";
+	if (end.exitCode === 0) return "completed";
+	if (end.exitCode === RUN_UNSCRIPTED_EXIT) return "unscripted";
+	return "failed";
+}
+
+const COMPLETION_STATES = new Set(["done", "partly_done", "not_done"]);
+
+function readRunEnd(frame: Readonly<Record<string, unknown>> | null): {
+	completion: CampaignEntryCompletion | null;
+	verification: CampaignEntryVerification | null;
+} {
+	if (frame === null || frame.type !== "run_end" || frame.schemaVersion !== RUN_END_SCHEMA_VERSION) {
+		return { completion: null, verification: null };
+	}
+	const strings = (value: unknown): string[] =>
+		Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+	const raw = frame.completion;
+	const completion: CampaignEntryCompletion | null =
+		isRecord(raw) && typeof raw.assessed === "string"
+			? {
+					claimed:
+						typeof raw.claimed === "string" && COMPLETION_STATES.has(raw.claimed)
+							? (raw.claimed as CampaignEntryCompletion["claimed"])
+							: null,
+					assessed: COMPLETION_STATES.has(raw.assessed) ? (raw.assessed as CampaignEntryCompletion["assessed"]) : "unknown",
+					facts: strings(raw.facts),
+				}
+			: null;
+	const causes = Array.isArray(frame.causes) ? frame.causes : [];
+	const checks = isRecord(frame.verify) && Array.isArray(frame.verify.checks) ? frame.verify.checks : [];
+	return {
+		completion,
+		verification: {
+			outcome: typeof frame.outcome === "string" ? frame.outcome : "unknown",
+			outcomeDetail: typeof frame.outcomeDetail === "string" ? frame.outcomeDetail : null,
+			causes: strings(causes.map((cause) => (isRecord(cause) ? cause.code : undefined))),
+			checks: checks.flatMap((check) =>
+				isRecord(check) && typeof check.command === "string" && typeof check.status === "string"
+					? [{ command: check.command, status: check.status }]
+					: [],
+			),
+		},
+	};
+}
+
+function readScriptedAnswers(frame: Readonly<Record<string, unknown>> | null): CampaignScriptedAnswer[] {
+	if (frame === null || !Array.isArray(frame.scriptedAnswers)) return [];
+	const out: CampaignScriptedAnswer[] = [];
+	for (const item of frame.scriptedAnswers) {
+		if (!isRecord(item) || typeof item.rule !== "string") continue;
+		if (item.unused === true) {
+			out.push({ rule: item.rule, unused: true, ...(typeof item.file === "string" ? { file: item.file } : {}) });
+			continue;
+		}
+		if (typeof item.answer !== "string") continue;
+		out.push({
+			rule: item.rule,
+			answer: item.answer,
+			...(typeof item.header === "string" ? { header: item.header } : {}),
+			...(typeof item.question === "string" ? { question: item.question } : {}),
+			...(typeof item.file === "string" ? { file: item.file } : {}),
+		});
+	}
+	return out;
+}
+
+function parseUnscriptedQuestion(stderr: string): CampaignUnscriptedQuestion | undefined {
+	const match = /pancode run: unscripted question \(([^)]+)\): ([^;\n]+)/u.exec(stderr);
+	if (match === null) return undefined;
+	const descriptor = match[1] ?? "";
+	const reason = (match[2] ?? "").trim();
+	const unquote = (raw: string | undefined): string | undefined => {
+		if (raw === undefined) return undefined;
+		try {
+			const parsed = JSON.parse(raw) as unknown;
+			return typeof parsed === "string" ? parsed : raw;
+		} catch {
+			return raw;
+		}
+	};
+	const header = unquote(/\bheader ("(?:[^"\\]|\\.)*")/u.exec(descriptor)?.[1]);
+	const checkpoint = unquote(/\bid ("(?:[^"\\]|\\.)*")/u.exec(descriptor)?.[1]);
+	const question = unquote(/\bquestion ("(?:[^"\\]|\\.)*")/u.exec(descriptor)?.[1]);
+	return {
+		kind: checkpoint !== undefined ? "extension-interview" : "ask-user",
+		...(header !== undefined ? { header } : {}),
+		...(checkpoint !== undefined ? { checkpoint } : {}),
+		...(question !== undefined ? { question } : {}),
+		reason,
+	};
+}
+
+function readProbe(probe: CampaignProbe, result: ExtensionRunCommandResult): CampaignProbeResult {
+	const base = { extension: probe.extension, command: probe.command };
+	if (result.exitCode !== 0) {
+		return {
+			...base,
+			exitCode: result.exitCode,
+			text: null,
+			data: null,
+			error: result.error ?? stderrTail(result.stderrTail) ?? "probe failed",
+		};
+	}
+	try {
+		const parsed = JSON.parse(result.stdout.trim()) as { output?: { text?: unknown; data?: unknown } };
+		const text = typeof parsed.output?.text === "string" ? parsed.output.text.trim().slice(0, PROBE_TEXT_MAX) : null;
+		return { ...base, exitCode: 0, text, data: parsed.output?.data ?? null, error: null };
+	} catch (error) {
+		return { ...base, exitCode: 0, text: null, data: null, error: `unreadable --json result: ${errorText(error)}` };
+	}
+}
+
+/**
+ * Copy a fixture directory into `project`, skipping the campaign output root itself
+ * (so running against the current workspace never recurses into `.pancode/data/campaign`)
+ * and replacing masked special files with empty files.
+ */
+function copyFixture(fixture: string, project: string, excludeRoot: string): void {
+	const absExclude = resolve(excludeRoot);
+	const masked: string[] = [];
+	cpSync(fixture, project, {
+		recursive: true,
+		filter: (source, destination) => {
+			const absSource = resolve(source);
+			if (isSameOrInside(absSource, absExclude)) return false;
+			if (absSource.endsWith(join(".pancode", "data", "campaign"))) return false;
+			if (absSource.endsWith(join(".pancode", "data", "arena"))) return false;
+			const stat = lstatSync(source);
+			if (stat.isFile() || stat.isDirectory() || stat.isSymbolicLink()) return true;
+			masked.push(destination);
+			return false;
+		},
+	});
+	for (const destination of masked) writeFileSync(destination, "");
+}
+
+function buildRunEnvPolicy(workspace: string): RunEnvPolicy {
+	const current = readLayeredSettings(workspace).settings;
+	return {
+		connections: current.connections,
+		passEnv: current.safety.sandboxPassEnv,
+		defaultConnection: presetLeaves(current).chat.connection,
+	};
+}
+
+async function gradeEntry(
+	verify: ExtensionVerifyService,
+	grader: string,
+	project: string,
+	excludeRoot: string,
+	signal: AbortSignal,
+): Promise<CampaignGrade> {
+	const grade: CampaignGrade = { checks: [], passed: 0, total: 0, error: null };
+	try {
+		copyFixture(grader, project, excludeRoot);
+		const declared = await verify.list({ path: project });
+		grade.total = declared.length;
+		for (const check of declared) {
+			if (signal.aborted) break;
+			const result = await verify.check(check.id, { path: project });
+			const passed = result.validation === "passed" || (result.validation === "exit-code" && result.exitCode === 0);
+			grade.checks.push({
+				id: check.id,
+				execution: result.execution,
+				validation: result.validation,
+				exitCode: result.exitCode,
+				durationMs: result.durationMs,
+				passed,
+			});
+			if (passed) grade.passed++;
+		}
+	} catch (error) {
+		grade.error = errorText(error);
+	}
+	return grade;
+}
+
+async function followRun(
+	runs: ExtensionRunService,
+	id: string,
+	stdoutPath: string,
+	signal: AbortSignal,
+	onFrame: () => void,
+): Promise<ExtensionRunEnd> {
+	const cancel = (): void => void runs.cancel(id).catch(() => undefined);
+	signal.addEventListener("abort", cancel, { once: true });
+	if (signal.aborted) cancel();
+	const fd = openSync(stdoutPath, "w");
+	try {
+		let cursor = 0;
+		for (;;) {
+			const page = await runs.frames(id, { cursor, limit: FRAME_PAGE, waitMs: FRAME_WAIT_MS });
+			if (page.frames.length > 0) {
+				for (const frame of page.frames) writeSync(fd, `${JSON.stringify(frame)}\n`);
+				onFrame();
+			}
+			cursor = page.next;
+			if (page.done) break;
+		}
+	} finally {
+		closeSync(fd);
+		signal.removeEventListener("abort", cancel);
+	}
+	return runs.wait(id);
+}
+
+export function createCampaignRunner(workspace: string): CampaignRunner {
+	const listeners = new Set<() => void>();
+	const notify = (): void => {
+		for (const listener of listeners) listener();
+	};
+
+	let current: {
+		record: CampaignRecord;
+		progress: string;
+		running: boolean;
+		controller: AbortController;
+		runs: ExtensionRunService;
+	} | null = null;
+
+	const validateRequest = (request: CampaignRunRequest): { fixture: string; out: string; id: string } => {
+		if (request.prompt.trim().length === 0) throw new Error("campaign needs a non-empty prompt");
+		if (request.roster.length === 0) throw new Error("campaign needs at least one roster entry");
+		if (!Number.isInteger(request.repeat) || request.repeat < 1) {
+			throw new Error("repeat must be a positive integer");
+		}
+		if (
+			!Number.isInteger(request.timeoutSeconds) ||
+			request.timeoutSeconds < 1 ||
+			request.timeoutSeconds > MAX_TIMEOUT_SECONDS
+		) {
+			throw new Error(`timeout must be between 1 and ${MAX_TIMEOUT_SECONDS} seconds`);
+		}
+		if (request.arm !== null && !isValidCampaignLabel(request.arm)) {
+			throw new Error(`invalid arm label '${request.arm}'`);
+		}
+		const fixture = resolve(workspace, request.fixture);
+		if (statSync(fixture, { throwIfNoEntry: false })?.isDirectory() !== true) {
+			throw new Error(`fixture directory does not exist: ${fixture}`);
+		}
+		if (request.grader !== null) {
+			const grader = resolve(workspace, request.grader);
+			if (statSync(grader, { throwIfNoEntry: false })?.isDirectory() !== true) {
+				throw new Error(`grader directory does not exist: ${grader}`);
+			}
+			if (!existsSync(join(grader, ".pancode", "verifiers.yaml"))) {
+				throw new Error(`grader has no .pancode/verifiers.yaml: ${grader}`);
+			}
+		}
+		if (request.autonomy === "yolo") {
+			const refusal = containedYoloRefusal("campaign entries");
+			if (refusal !== null) throw new Error(refusal);
+		}
+		const id = newCampaignId();
+		const out = request.out !== null ? resolve(workspace, request.out) : join(campaignDataDir(workspace), id);
+		return { fixture, out, id };
+	};
+
+	const executeCampaign = async (
+		request: CampaignRunRequest,
+		fixture: string,
+		out: string,
+		record: CampaignRecord,
+		runs: ExtensionRunService,
+		verify: ExtensionVerifyService,
+		controller: AbortController,
+	): Promise<void> => {
+		const { signal } = controller;
+		const answersText = request.answers.trim().length > 0 ? request.answers : "answers: []\n";
+		const graderDir = request.grader !== null ? resolve(workspace, request.grader) : null;
+
+		try {
+			let slot = 0;
+			for (let repetition = 0; repetition < request.repeat; repetition++) {
+				const pass = request.repeat > 1 ? `pass ${repetition + 1}/${request.repeat} ` : "";
+				for (const [index, rosterEntry] of request.roster.entries()) {
+					const entry = record.entries[slot];
+					slot++;
+					if (!entry) continue;
+					const lead = `${pass}${index + 1}/${request.roster.length} ${rosterEntry.label}`;
+					if (signal.aborted) {
+						entry.status = "canceled";
+						entry.error = "canceled before it started";
+						writeCampaignEntry(entry.dir, entry);
+						writeCampaignManifest(out, record);
+						notify();
+						continue;
+					}
+					entry.status = "running";
+					entry.startedAt = new Date().toISOString();
+					if (current) current.progress = `${lead}: running`;
+					makeDirectorySync(entry.dir);
+					writeCampaignEntry(entry.dir, entry);
+					writeCampaignManifest(out, record);
+					notify();
+
+					const project = join(entry.dir, "project");
+					const home = join(entry.dir, "home");
+					try {
+						copyFixture(fixture, project, out);
+						mkdirSync(home, { mode: 0o700 });
+						const started = performance.now();
+						const { id: runId } = await runs.start({
+							prompt: request.prompt,
+							connection: rosterEntry.connection,
+							model: rosterEntry.model,
+							...(rosterEntry.thinking !== null ? { thinking: rosterEntry.thinking } : {}),
+							cwd: { path: project },
+							home,
+							autonomy: request.autonomy,
+							answers: answersText,
+							timeoutSeconds: request.timeoutSeconds,
+						});
+						const end = await followRun(runs, runId, join(entry.dir, "run.stdout.log"), signal, notify);
+						entry.wallMs = Math.round(performance.now() - started);
+						writeFileSync(join(entry.dir, "run.stderr.log"), end.stderrTail, "utf8");
+						entry.exitCode = end.exitCode;
+						entry.status = statusOf(end, signal.aborted);
+						if (entry.status !== "completed") {
+							entry.error = end.error ?? stderrTail(end.stderrTail);
+						}
+						Object.assign(entry, readRunEnd(end.end));
+						const scripted = readScriptedAnswers(end.end);
+						if (scripted.length > 0) entry.scriptedAnswers = scripted;
+						try {
+							entry.metrics = await runs.digest(runId);
+						} catch (error) {
+							entry.error = entry.error ?? `metrics: ${errorText(error)}`;
+						}
+						if (entry.status === "unscripted") {
+							const unscripted = parseUnscriptedQuestion(end.stderrTail);
+							if (unscripted !== undefined) entry.unscripted = unscripted;
+							if (entry.metrics.gates.unscripted === 0) {
+								entry.metrics = { ...entry.metrics, gates: { ...entry.metrics.gates, unscripted: 1 } };
+							}
+						}
+						if (request.probe !== null && entry.status !== "canceled") {
+							try {
+								const answer = await runs.command({
+									extension: request.probe.extension,
+									command: request.probe.command,
+									cwd: { path: project },
+									home,
+									timeoutSeconds: PROBE_TIMEOUT_SECONDS,
+								});
+								entry.desk = readProbe(request.probe, answer);
+							} catch (error) {
+								entry.desk = { ...request.probe, exitCode: null, text: null, data: null, error: errorText(error) };
+							}
+						}
+						entry.context = readCampaignContextFacts(home);
+						if (graderDir !== null && entry.status !== "canceled") {
+							if (current) current.progress = `${lead}: grading`;
+							notify();
+							entry.grade = await gradeEntry(verify, graderDir, project, out, signal);
+						}
+						if (
+							entry.status === "completed" &&
+							(entry.completion?.claimed === "not_done" || entry.completion?.assessed === "not_done")
+						) {
+							entry.status = "failed";
+							entry.error = entry.error ?? "entry declared not_done";
+						}
+					} catch (error) {
+						entry.status = "error";
+						entry.error = errorText(error);
+					}
+					if (current) current.progress = `${lead}: ${entry.status}`;
+					writeCampaignEntry(entry.dir, entry);
+					writeCampaignManifest(out, record);
+					notify();
+				}
+			}
+		} finally {
+			record.canceled = signal.aborted;
+			record.completedAt = new Date().toISOString();
+			writeCampaignManifest(out, record);
+			if (current && current.record.id === record.id) {
+				current.running = false;
+				current.progress = signal.aborted ? "canceled" : "complete";
+			}
+			await runs.dispose().catch(() => undefined);
+			notify();
+		}
+	};
+
+	return {
+		workspace,
+		active: () =>
+			current
+				? {
+						summary: summarizeCampaign(current.record),
+						progress: current.progress,
+						running: current.running,
+					}
+				: null,
+		subscribe: (listener) => {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		start: async (request) => {
+			if (current?.running) {
+				throw new Error("a campaign is already running; cancel it before starting another");
+			}
+			const { fixture, out, id } = validateRequest(request);
+			makeDirectorySync(out);
+			const outCanonical = canonicalizeRawPath(out, "/") ?? out;
+			const launch = resolvePancodeLaunch();
+			const env = processEnv();
+			const resolveRunPlace = (
+				place: ExtensionWorkPlace,
+			): { cwd: string; workspaceRoot: string; envPolicy?: RunEnvPolicy } => {
+				if (place === "workspace") return { cwd: workspace, workspaceRoot: workspace };
+				if ("path" in place) {
+					const canonical = canonicalizeRawPath(place.path, "/") ?? place.path;
+					return { cwd: canonical, workspaceRoot: canonical, envPolicy: buildRunEnvPolicy(canonical) };
+				}
+				throw new Error("campaign runs use project copies");
+			};
+			const resolveVerifyPlace = async (place: ExtensionWorkPlace): Promise<{ cwd: string; root: string }> => {
+				const resolved = resolveRunPlace(place);
+				return { cwd: resolved.cwd, root: resolved.workspaceRoot };
+			};
+			const runs = createExtensionRunService({
+				ceilings: {
+					maxConcurrent: 1,
+					autonomy: ["default", "yolo"],
+					maxCostUsd: null,
+					maxTimeoutSeconds: MAX_TIMEOUT_SECONDS,
+					commands: true,
+				},
+				launch,
+				sourceEnv: env,
+				envPolicy: buildRunEnvPolicy(workspace),
+				yoloRefusal: () => containedYoloRefusal("campaign entries"),
+				resolvePlace: resolveRunPlace,
+				tempRoot: join(os.tmpdir(), "pancode-tui-campaign"),
+				homes: {
+					writeRoots: [outCanonical],
+					env: (home) => ({
+						PANCODE_CONFIG_DIR: pancodeConfigDir(),
+						PANCODE_DATA_DIR: join(home, "data"),
+						PANCODE_STATE_DIR: join(home, "state"),
+						PANCODE_CACHE_DIR: join(home, "cache"),
+						[OPERATOR_COMPONENTS_ENV]: operatorComponentsDir(),
+						[OPERATOR_PROGRAMS_ENV]: operatorProgramsRoot(),
+					}),
+					digest: loadRunDigest,
+				},
+			});
+			const verify = createExtensionVerifyService({
+				settings: () => readLayeredSettings(workspace).settings,
+				resolvePlace: resolveVerifyPlace,
+				receipts: createExtensionCheckReceipts(64),
+				launch,
+				sourceEnv: env,
+				get envPolicy() {
+					return buildRunEnvPolicy(workspace);
+				},
+			});
+
+			const answersText = request.answers.trim().length > 0 ? request.answers : "answers: []\n";
+			const answersRefusal = await runs.refusal({ answers: answersText });
+			if (answersRefusal !== null) {
+				await runs.dispose().catch(() => undefined);
+				throw new Error(`answers file refused: ${answersRefusal}`);
+			}
+
+			const entries: CampaignEntryResult[] = [];
+			for (let repetition = 0; repetition < request.repeat; repetition++) {
+				for (const [index, entry] of request.roster.entries()) {
+					const dir = join(out, campaignEntryDirName(index, entry.label, repetition, request.repeat));
+					entries.push({
+						schemaVersion: CAMPAIGN_SCHEMA_VERSION,
+						arm: request.arm,
+						index,
+						repetition,
+						label: entry.label,
+						connection: entry.connection,
+						model: entry.model,
+						thinking: entry.thinking,
+						status: "queued",
+						exitCode: null,
+						startedAt: null,
+						wallMs: null,
+						dir,
+						metrics: emptyCampaignDigest(),
+						completion: null,
+						verification: null,
+						grade: null,
+						context: null,
+						desk: null,
+						error: null,
+					});
+				}
+			}
+
+			const record: CampaignRecord = {
+				schemaVersion: CAMPAIGN_SCHEMA_VERSION,
+				id,
+				fixture,
+				answers: request.answersFile,
+				prompt: request.prompt,
+				out,
+				timeoutSeconds: request.timeoutSeconds,
+				repeat: request.repeat,
+				autonomy: request.autonomy,
+				grader: request.grader !== null ? resolve(workspace, request.grader) : null,
+				arm: request.arm,
+				startedAt: new Date().toISOString(),
+				completedAt: null,
+				canceled: false,
+				entries,
+			};
+			writeCampaignManifest(out, record);
+
+			const controller = new AbortController();
+			current = { record, progress: "starting", running: true, controller, runs };
+			notify();
+
+			void executeCampaign(request, fixture, out, record, runs, verify, controller);
+			return summarizeCampaign(record);
+		},
+		cancel: () => {
+			if (!current?.running) return;
+			current.progress = "canceling...";
+			current.controller.abort();
+			notify();
+		},
+		dispose: async () => {
+			if (!current) return;
+			current.controller.abort();
+			await current.runs.dispose().catch(() => undefined);
+			current = null;
+		},
+	};
+}

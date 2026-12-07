@@ -839,6 +839,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		"dispatch-board": "Workers",
 		collectives: "Collectives",
 		arena: "Arena",
+		campaign: "Campaign",
 		auth: "Authentication",
 		usage: "Usage",
 		"context-view": "Context",
