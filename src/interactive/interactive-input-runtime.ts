@@ -476,15 +476,21 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				tree: "pancode.session.tree",
 				"dispatch-board": "pancode.dispatchBoard.toggle",
 				tasks: "pancode.tasks.open",
+				board: "pancode.board.toggle",
 				"queue-navigator": "pancode.queue.open",
 			}) as Partial<Record<OverlayState, PancodeKeybinding>>
 		)[deps.overlay.getState()];
-	const canToggleOwner = () => deps.overlay.getState() === "dispatch-board" || owner().keyboardScope === "browse";
+	const canToggleOwner = () =>
+		deps.overlay.getState() === "dispatch-board" ||
+		deps.overlay.getState() === "board" ||
+		owner().keyboardScope === "browse";
 	/** Runs from every scope, as its direct key does (FX-13). */
 	const surfaceAction = (id: Keybinding | undefined): boolean =>
 		(SURFACE_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "");
 	const panelAction = (id: Keybinding | undefined): boolean =>
-		(PANEL_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "");
+		(PANEL_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "") ||
+		id === "pancode.board.toggle" ||
+		id === "pancode.dispatchBoard.toggle";
 	const canSwitchPanel = (): boolean => deps.actions.canSwitchPanel?.() === true;
 	const targets = (): ReadonlyArray<LeaderTarget> => {
 		// Viewport actions work only in the fullscreen layout, so the default layout does not list them.
@@ -716,6 +722,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					),
 				);
 				deps.requestRender();
+			} else if (state === "dispatch-board" && deps.dispatchBoard.isInlineSteerOpen?.() === true) {
+				deps.handleInlineSteerInput?.("\x1b");
+				deps.requestRender();
 			} else if (focused()?.handleInput) {
 				focused()?.handleInput?.(owner().ownsCtrlC === true ? "\x03" : "\x1b");
 				deps.requestRender();
@@ -738,6 +747,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			const editable =
 				deps.overlay.getState() === "closed" ||
 				deps.overlay.getState() === "permission-confirm" ||
+				(deps.overlay.getState() === "dispatch-board" && deps.dispatchBoard.isInlineSteerOpen?.() === true) ||
 				search() !== null ||
 				owner().keyboardScope === "edit";
 			if (editable && (decodePrintableKey(data) !== undefined || deps.keybindings.matches(data, "tui.input.newLine")))

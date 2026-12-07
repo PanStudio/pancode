@@ -17,9 +17,9 @@ Press `?` on an empty composer to open the key card. Three rules govern every gl
 | `Alt+O` | `o` | Cycle output detail (compact, standard, detailed) | |
 | `Alt+L` | `l` | Toggle the Hub | `/hub` |
 | `Alt+U` | `u` | Open or fold session Details | |
-| `Alt+W` | `w` | Workers dock or Fleet Runs board | `/fleet` |
+| `Alt+W` | `w` | Agents hub (in-process) | `/fleet` |
 | `Alt+E` | `e` | Files pane | `/files` |
-| `Alt+K` | `k` | Board dock | `/board` |
+| `Alt+K` | `k` | Board panel (in-process) | `/board` |
 | `Alt+S` | `s` | Send now (interrupt with draft or flush queue) | |
 | `Alt+Q` | `q` | Queue navigator | |
 | `Alt+G` | `g` | Edit draft in `$VISUAL` or `$EDITOR` | |

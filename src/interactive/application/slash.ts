@@ -233,7 +233,7 @@ export function createAppSlash(scope: ApplicationScope) {
 					panelRouter.select("chat");
 					return { status: "closed" };
 				}
-				return { status: "closed" };
+				return { status: "not-open" };
 			}
 			if (action === "toggle") {
 				if (scope.overlayLifecycle.getState() === "board") {
@@ -251,6 +251,7 @@ export function createAppSlash(scope: ApplicationScope) {
 			return scope.overlayLifecycle.openBoardOverlayState(action.view);
 		},
 		openView: (filter) => {
+			scope.appPresentation.panelRouter.noteViewOpened(filter);
 			scope.overlayLifecycle.openViewOverlayState(filter);
 		},
 		...(deps.panes ? { panes: deps.panes } : {}),

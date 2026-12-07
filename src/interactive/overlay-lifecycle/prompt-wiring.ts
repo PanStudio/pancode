@@ -162,6 +162,7 @@ export function wireAskUserOverlay(ctx: WireAskUserOverlayContext): OverlayAskUs
 		setOverlayHandle: (handle) => {
 			overlayTransitions.handle = handle;
 		},
+		closeOverlay: () => overlayTransitions.close(),
 		replaceInterruptedOverlay: (from, to) => overlayTransitions.replaceInterrupted?.(from, to),
 		onHarnessWaiting: () => {
 			appendNotice(

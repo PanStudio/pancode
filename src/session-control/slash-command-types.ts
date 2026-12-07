@@ -788,5 +788,6 @@ export interface BuiltinSlashCommand {
 export type BoardSlashOutcome =
 	| { status: "opened" }
 	| { status: "closed" }
+	| { status: "not-open" }
 	| { status: "busy" }
 	| { status: "not-found"; view: string; views: ReadonlyArray<string> };

@@ -126,16 +126,16 @@ are.
 
 ## The board
 
-In a terminal with panes, `Alt+K` or `/board` opens the
-[board dock](panes-and-files.md#the-board-dock) to the right of the session.
+In any terminal, with or without panes, `Alt+K`, `Alt+4`, or `/board` opens the
+in-process [Board panel](panes-and-files.md#the-board-dock) directly inside PanCode.
 It shows views: documents of checks, tables, key facts and pictures of the
 figures a turn produced.
 PanCode's own views are Data, Chart and Experiment, built from the
-[board facts](#board-facts) below. `Tab` in the pane cycles views, `Enter`
-opens a row one level down, `r` runs the view again, and the shown view runs
-again by itself after a turn that changed files. Without
-panes, `/view board` lists the same views, previews each one, and lists the
-rows that open below the view you open.
+[board facts](#board-facts) below. `Tab` cycles views, `Enter` opens a row one
+level down, `r` runs the view again, inline images draw via Kitty graphics or
+half-block cells, and the shown view refreshes automatically after a turn that
+changed files or stored new facts. `/view board` also lists the same views in
+`/view`, previews each one, and lists the drill-down rows below the view you open.
 
 In the desktop app the same views are the Board drill-in of a task, and the
 figures a turn produced appear under its answer

@@ -311,7 +311,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "dispatch-board";
 		deps.dispatchBoard.resetSelection();
-		deps.transitions.handle = showOverlayFrameFactory(deps.tui, deps.dispatchBoard, {
+		const handle = showOverlayFrameFactory(deps.tui, deps.dispatchBoard, {
 			markerId: "dispatch-board",
 			canvas: true,
 			title: "Agents",
@@ -319,6 +319,13 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			anchor: "center",
 			width: Math.max(1, deps.terminal.columns - 4),
 		});
+		deps.transitions.handle = {
+			...handle,
+			hide(): void {
+				deps.dispatchBoard.closeInlineSteer();
+				handle.hide();
+			},
+		};
 		deps.startDispatchBoardTicker();
 		deps.requestRender();
 	};

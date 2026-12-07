@@ -471,6 +471,8 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			const result = ctx.openBoard(command.action);
 			if (result.status === "not-found") {
 				ctx.notice("warn", `No board view is called ${result.view}. Views: ${result.views.join(", ")}.`);
+			} else if (result.status === "not-open") {
+				ctx.notice("warn", "The Board panel is not open.");
 			} else if (result.status === "busy") {
 				ctx.notice("info", "Close the active dialog before opening Board.");
 			} else if (result.status === "closed" && (command.action === "hide" || command.action === "close")) {

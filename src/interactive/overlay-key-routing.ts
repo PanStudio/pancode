@@ -449,7 +449,14 @@ export function routeOverlayKey(
 	if (overlayState === "tasks") return false;
 	if (overlayState === "decisions") return false;
 	if (overlayState === "memory") return false;
-	if (overlayState === "board") return false;
+	if (overlayState === "board") {
+		if (deps.startSlashCommand !== undefined && (data === "/" || decodePrintableKey(data) === "/")) {
+			deps.closeOverlay();
+			deps.startSlashCommand(data);
+			return true;
+		}
+		return false;
+	}
 	if (overlayState === "view") return false;
 	if (overlayState === "model") return false;
 	// The scope dialog owns Esc itself: cancelling it must leave the model where
