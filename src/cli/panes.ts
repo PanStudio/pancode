@@ -15,9 +15,10 @@ install  Install PanCode's terminal pane host and its files pane. The
          installer could not fetch them or after a fresh \`npm install -g\`.
          Nothing is downloaded for a component whose pinned copy is already
          installed unless --force is given. Each component's outcome is
-         reported separately; exit status reflects the pane host. --json
-         prints one JSON result document (the pane host's fields plus a
-         \`filesPane\` object) whether or not anything was downloaded.
+         reported separately; exits non-zero when either component could not
+         be installed. --json prints one JSON result document (the pane host's
+         fields plus a \`filesPane\` object) whether or not anything was
+         downloaded.
 `;
 
 const INSTALL_FLAGS: ReadonlySet<string> = new Set(["--force", "-f", "--json"]);
@@ -164,6 +165,7 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 		else if (files.skipped) process.stdout.write(`${filesMessage}\n`);
 		else printOk(filesMessage);
 	}
-	// Preserve the host-only exit contract; the files pane reports its outcome separately.
-	return host.ok ? 0 : 1;
+	// Explicit `panes install` fails when either the pane host or the files pane could not be installed;
+	// installers and bare startup treat both outcomes as non-fatal.
+	return host.ok && files.ok ? 0 : 1;
 }

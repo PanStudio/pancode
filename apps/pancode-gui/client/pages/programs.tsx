@@ -19,6 +19,7 @@ import {
 	toolActionEffect,
 	toolAvailability,
 	toolCandidateNote,
+	toolDisplayName,
 	toolResolution,
 } from "./programs-model.js";
 // .settings-filter rules live in settings.css; import them here so a direct load does not depend on Settings loading first.
@@ -240,14 +241,15 @@ export function ProgramsPage({
 			)}
 			<div className="tools">
 				{visibleTools?.map((tool, index) => {
+					const label = toolDisplayName(tool);
 					const candidate = toolCandidateNote(tool);
 					const ToolContainer = compact ? "details" : "article";
 					return (
-						<ToolContainer className="tool" key={tool.id} aria-label={tool.id}>
+						<ToolContainer className="tool" key={tool.id} aria-label={label}>
 							{compact && (
 								<summary>
 									<span className="tool-compact-identity">
-										<strong>{tool.id}</strong>
+										<strong>{label}</strong>
 										<span>{tool.version}</span>
 									</span>
 									<StatusMark {...toolResolution(tool)} />
@@ -258,7 +260,7 @@ export function ProgramsPage({
 									<span className="tool-number">{String(index + 1).padStart(2, "0")}</span>
 									<div>
 										<h2>
-											{tool.id}
+											{label}
 											<span className="version">{tool.version}</span>
 										</h2>
 										<p>{tool.summary}</p>

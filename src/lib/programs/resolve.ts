@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { programRoots, programVersionDir, statOrNull, vendoredBinaryCandidates } from "./paths.js";
+import { programRoots, programVersionDir, statOrNull } from "./paths.js";
 import {
 	currentProgramPlatform,
 	findPinnedProgram,
@@ -10,7 +10,7 @@ import {
 	normalizeProgramBinaryName,
 	PINNED_PROGRAMS,
 } from "./registry.js";
-import { installedProgramVersions } from "./remove.js";
+import { installedProgramVersions, verifyVendoredEntryBinary } from "./remove.js";
 import type { PinnedProgram, ProgramPathCandidate, ProgramResolution, ProgramStatus } from "./types.js";
 import { probeBinaryVersion, satisfiesMinimum } from "./version.js";
 
@@ -181,12 +181,8 @@ function findReleaseVendoredBinary(name: string): { binaryPath: string; version:
  */
 export function resolveProgramBinary(name: string): ProgramResolution {
 	const normalized = normalizeProgramBinaryName(name);
-	const allowFold = process.platform === "win32" || /\.exe$/iu.test(name);
-	const foldedById = findPinnedProgram(normalized);
-	const entry =
-		findPinnedProgramByBinary(name) ??
-		findPinnedProgram(name) ??
-		(foldedById !== null && (allowFold || foldedById.pinnedOnly === true) ? foldedById : null);
+	const foldedPinned = PINNED_PROGRAMS.find((row) => row.pinnedOnly === true && row.id === normalized) ?? null;
+	const entry = findPinnedProgramByBinary(name) ?? findPinnedProgram(name) ?? foldedPinned;
 	if (entry === null) {
 		const found = findExecutableOnPath(name);
 		const vendored = findReleaseVendoredBinary(name);
@@ -221,20 +217,30 @@ export function resolveProgramBinary(name: string): ProgramResolution {
 	}
 	// An entry asked for by tool id resolves its primary binary; asked for by
 	// binary name it resolves that binary, so `ya` does not silently become `yazi`.
-	const binary = entry.binaries.find((bin) => bin.toLowerCase() === normalized) ?? entry.primaryBinary;
+	const binary =
+		entry.binaries.find((bin) => (entry.pinnedOnly === true ? bin.toLowerCase() === normalized : bin === name)) ??
+		entry.primaryBinary;
 	return resolveEntryBinary(entry, binary);
 }
 
-/** The first vendored copy of `binary` at this pin, this process's own before the operator's; null when none is. */
-function findVendoredBinary(id: string, version: string, binary: string): string | null {
-	return vendoredBinaryCandidates(id, version, binary).find((path) => statOrNull(path)?.isFile() === true) ?? null;
+/**
+ * The first receipt- and digest-verified vendored copy of `binary` at this pin, this process's own
+ * before the operator's; null when none passes containment, receipt, execute-bit, and sha256 checks.
+ */
+function findVendoredBinary(entry: PinnedProgram, binary: string): string | null {
+	const platform = currentProgramPlatform();
+	for (const root of programRoots()) {
+		const verified = verifyVendoredEntryBinary(root, entry, binary, platform);
+		if (verified !== null) return verified;
+	}
+	return null;
 }
 
 /** The ladder for a known registry row and one of its binaries; a `pinnedOnly` row skips PATH entirely. */
 function resolveEntryBinary(entry: PinnedProgram, binary: string): ProgramResolution {
 	if (entry.pinnedOnly === true) return resolvePinnedEntryBinary(entry, binary);
 	const pathCandidate = probePathCandidate(entry, binary);
-	const vendoredPath = findVendoredBinary(entry.id, entry.version, binary);
+	const vendoredPath = findVendoredBinary(entry, binary);
 
 	if (pathCandidate?.satisfiesMinimum) {
 		return {
@@ -265,12 +271,13 @@ function resolveEntryBinary(entry: PinnedProgram, binary: string): ProgramResolu
  * rather than something it borrows from the operator, which is the case for
  * herdr hosting PanCode's own private panes: an operator's herdr is their
  * program, at their version, with their config, and hosting on it would break
- * the isolation the private host exists for. Null when the pin is not installed.
+ * the isolation the private host exists for. Null when the pin is not installed
+ * or fails receipt/digest verification.
  */
 export function resolveVendoredBinary(id: string): { binaryPath: string; version: string } | null {
 	const entry = findPinnedProgram(id);
 	if (entry === null) return null;
-	const path = findVendoredBinary(entry.id, entry.version, entry.primaryBinary);
+	const path = findVendoredBinary(entry, entry.primaryBinary);
 	return path !== null ? { binaryPath: path, version: entry.version } : null;
 }
 
@@ -279,7 +286,7 @@ export function resolveVendoredBinary(id: string): { binaryPath: string; version
  * declares resolves only here, so a same-named program on PATH never runs in place of the bytes the operator approved.
  */
 export function resolvePinnedEntryBinary(entry: PinnedProgram, binary: string): ProgramResolution {
-	const vendoredPath = findVendoredBinary(entry.id, entry.version, binary);
+	const vendoredPath = findVendoredBinary(entry, binary);
 	return {
 		source: vendoredPath === null ? "none" : "vendored",
 		binaryPath: vendoredPath,
@@ -302,7 +309,7 @@ export function pinnedProgramMissing(id: string): boolean {
 export function programStatus(entry: PinnedProgram): ProgramStatus {
 	const platform = currentProgramPlatform();
 	const supported = platform !== null && entry.downloads[platform] !== undefined;
-	const missingVendored = entry.binaries.filter((bin) => findVendoredBinary(entry.id, entry.version, bin) === null);
+	const missingVendored = entry.binaries.filter((bin) => findVendoredBinary(entry, bin) === null);
 	const installed = missingVendored.length === 0;
 	const incomplete =
 		entry.pinnedOnly === true && missingVendored.length > 0 && missingVendored.length < entry.binaries.length;

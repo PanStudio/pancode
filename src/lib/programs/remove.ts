@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
+	accessSync,
 	closeSync,
 	constants,
 	fstatSync,
@@ -15,45 +16,33 @@ import {
 	rmSync,
 	type Stats,
 } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, normalize, relative, resolve } from "node:path";
+import { sha256Hex } from "../../core/hash.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { programsRoot, statOrNull } from "./paths.js";
 import { findPinnedProgram } from "./registry.js";
+import type { PinnedProgram, PinnedProgramDownload, ProgramPlatform } from "./types.js";
 
 /**
- * Deleting vendored installs, and pruning the versions a pin bump superseded.
+ * Deleting vendored installs, pruning superseded versions, and verifying PanCode-owned
+ * program directories under `<data>/tools/<id>/`.
  *
- * Everything here only ever unlinks inside `<data>/tools/<id>/`, a directory
- * PanCode created by downloading it, so nothing an operator wrote is reachable
- * from this file. That is what makes removal safe without a confirmation
- * prompt: the worst outcome is a re-download of bytes the registry pins by
- * checksum anyway.
+ * Every deletion and launch verification resolves the tool root once by realpath under
+ * PanCode's real data directory (or an explicit root), rejects symlinks and junctions,
+ * and requires a regular `pancode-install.json` receipt opened with `O_NOFOLLOW`.
  *
- * Version directories are the only thing considered. A name starting with `.`
- * is an installer's staging or retired directory (`.<version>.incomplete-`,
- * `.<version>.replaced-`), and a prune that raced an install and deleted one
- * would corrupt that install. A full remove is different: it takes the whole
- * `<id>` tree because no install of that tool is meant to survive it.
- *
- * A staging directory old enough to be dead is swept anyway. A killed install
- * used to leave one behind permanently, invisible to every verb and reachable
- * only by an operator who went reading under the data root.
+ * Both explicit `removeProgram` and automatic pruning delete only real version and stale
+ * staging directories carrying PanCode's own receipt, moved into a sibling quarantine
+ * directory and re-verified before recursive deletion. Unowned, malformed, symlinked,
+ * and non-version entries are preserved.
  */
 
 interface ProgramRemoveOptions {
 	/** Vendor root override. Defaults to the data root's `tools` directory. */
 	root?: string;
 	/**
-	 * Delete only version and staging directories PanCode provably owns: a real directory (not a symlink
-	 * or junction) under PanCode's real tool root holding a regular `pancode-install.json` whose `id` and
-	 * `version` match, quarantined and re-verified before deletion. Anything else is preserved. Used for
-	 * automatic pruning of `pinnedOnly` rows; explicit `removeProgram` stays full-root under realpath
-	 * containment.
-	 */
-	ownedOnly?: boolean;
-	/**
-	 * Re-verified immediately before moving or deleting each candidate in `ownedOnly` mode so an automatic
+	 * Re-verified immediately before moving or deleting each candidate so an automatic
 	 * prune never deletes older versions if the kept pin disappeared or stopped verifying mid-sweep.
 	 */
 	verifyKeep?: () => boolean;
@@ -62,20 +51,15 @@ interface ProgramRemoveOptions {
 /**
  * How long a staging directory may sit before a sweep treats it as dead.
  *
- * The window is far shorter than it looks. `installPinnedProgram` downloads every
- * asset and verifies every checksum *before* it creates the staging directory,
- * so that directory's whole life is a handful of local file writes and two
- * renames: sub-second normally, seconds on a struggling disk. An hour is twelve
- * times the installer's own per-asset download timeout and orders of magnitude
- * past the writes, which leaves no plausible live install inside it.
- *
- * The pid in the name is deliberately not consulted. Pids are reused, a pid
- * belonging to another user answers a liveness probe with EPERM rather than an
- * honest yes or no, and a data root shared over a network filesystem makes the
- * number meaningless. Age is the one signal that means the same thing
- * everywhere.
+ * `installPinnedProgram` downloads and verifies every asset before creating the
+ * staging directory, so its whole life is local writes and renames. Age is the
+ * one portable liveness cutoff across shared filesystems and reused pids.
  */
 const STALE_STAGING_MS = 3_600_000;
+const SHA256_HEX = /^[0-9a-f]{64}$/u;
+
+/** `.<version>.incomplete-<pid>-<t>` and `.<version>.replaced-<pid>-<t>`. */
+const STAGING_NAME = /^\.[^/]+\.(?:incomplete|replaced)-\d+-[a-z0-9]+$/;
 
 /** What one sweep of a tool's directory deleted, and what it could not. */
 interface ProgramRemoveResult {
@@ -87,16 +71,16 @@ interface ProgramRemoveResult {
 	removed: string[];
 	/** Entries that survived a delete attempt or blocked safe inspection, with the reason. */
 	failed: ReadonlyArray<{ version: string; error: string }>;
-	/** Version directories kept because they hold no valid PanCode receipt (`ownedOnly` sweeps only). */
+	/** Version directories kept because they hold no valid PanCode receipt. */
 	preserved: string[];
 	/** Abandoned staging directories this sweep collected, by name. */
 	staleStaging: string[];
-	/** True when `verifyKeep` returned false before or during an `ownedOnly` sweep. */
+	/** True when `verifyKeep` returned false before or during a sweep. */
 	keepUnverified?: boolean;
 	message: string;
 }
 
-export type TrustedToolDirResult =
+type TrustedToolDirResult =
 	| { kind: "ok"; realRoot: string; realToolDir: string }
 	| { kind: "missing" }
 	| { kind: "untrusted"; error: string };
@@ -117,9 +101,23 @@ function lstatOrNull(target: string): Stats | null {
 	}
 }
 
+function stringMap(value: unknown): Record<string, string> | null {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const out: Record<string, string> = {};
+	for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+		if (typeof v !== "string") return null;
+		out[k] = v;
+	}
+	return out;
+}
+
+function executableFilename(name: string, platform: ProgramPlatform | NodeJS.Platform): string {
+	return platform.startsWith("win32") ? `${name}.exe` : name;
+}
+
 /**
  * Resolve `<root>/<id>` once by realpath and verify that no component at `<data>`, `<data>/tools`, or
- * `<id>` is a symlink or junction redirecting outside PanCode's real data directory (or an explicit test
+ * `<id>` is a symlink or junction redirecting outside PanCode's real data directory (or an explicit
  * root). Returns `"missing"` only on ENOENT; any symlink, junction, containment escape, or non-ENOENT
  * inspection failure returns `"untrusted"`.
  */
@@ -300,6 +298,133 @@ export function readOwnedProgramReceipt(
 	return readOwnedReceiptInDir(realChild, id, version);
 }
 
+/**
+ * Verify that `relPath` under `realDir` traverses only real directories, resolves to a non-empty regular
+ * non-symlink file opened with `O_NOFOLLOW`, has execute permissions when `requireExecutable` holds on
+ * POSIX, and hashes to `expectedSha256`.
+ */
+function verifyFileSha256NoFollow(
+	realDir: string,
+	relPath: string,
+	expectedSha256: string,
+	requireExecutable: boolean,
+): boolean {
+	if (!SHA256_HEX.test(expectedSha256)) return false;
+	const clean = normalize(relPath);
+	if (relativePathEscapes(clean)) return false;
+	const segments = clean.split(/[\\/]/u).filter((seg) => seg.length > 0 && seg !== ".");
+	if (segments.length === 0 || segments.some((seg) => seg === "..")) return false;
+
+	let current = realDir;
+	for (let i = 0; i < segments.length - 1; i += 1) {
+		const next = join(current, segments[i] as string);
+		try {
+			if (!lstatSync(next).isDirectory()) return false;
+			if (realpathSync(next) !== next) return false;
+		} catch {
+			return false;
+		}
+		current = next;
+	}
+
+	const filePath = join(current, segments[segments.length - 1] as string);
+	let fd: number | null = null;
+	try {
+		if (!lstatSync(filePath).isFile()) return false;
+		if (realpathSync(filePath) !== filePath) return false;
+		fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || stat.size === 0) return false;
+		if (requireExecutable && process.platform !== "win32") {
+			if ((stat.mode & 0o111) === 0) return false;
+			accessSync(filePath, constants.X_OK);
+		}
+		return sha256Hex(readFileSync(fd)) === expectedSha256;
+	} catch {
+		return false;
+	} finally {
+		if (fd !== null) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Best-effort close on an already-read descriptor.
+			}
+		}
+	}
+}
+
+/**
+ * Verify a complete install directory (either a live `<id>/<version>` or a staging directory before swap):
+ * regular PanCode receipt matching id/version/platform/archive sha256, and every binary (with execute
+ * permission) and runtime member verified by sha256 without following symlinks.
+ */
+export function verifyDirectoryInstall(
+	realDir: string,
+	entry: PinnedProgram,
+	platform: ProgramPlatform,
+	download: PinnedProgramDownload,
+): boolean {
+	const receipt = readOwnedReceiptInDir(realDir, entry.id, entry.version);
+	if (receipt === null) return false;
+	if (receipt.sha256 !== download.sha256 || receipt.platform !== platform) return false;
+	const binaryHashes = stringMap(receipt.binarySha256);
+	if (binaryHashes === null) return false;
+	for (const name of Object.keys(download.binaryMembers)) {
+		const execName = executableFilename(name, platform);
+		const expected = binaryHashes[execName];
+		if (expected === undefined || !verifyFileSha256NoFollow(realDir, execName, expected, true)) return false;
+	}
+	const runtimeMembers = download.runtimeMembers ?? [];
+	if (runtimeMembers.length > 0) {
+		const runtimeHashes = stringMap(receipt.runtimeSha256);
+		if (runtimeHashes === null) return false;
+		for (const memberPath of runtimeMembers) {
+			const expected = runtimeHashes[memberPath];
+			if (expected === undefined || !verifyFileSha256NoFollow(realDir, memberPath, expected, false)) return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Verify one vendored executable before launch or resolution: realpath-contained tool and version dir,
+ * valid PanCode receipt matching id/version/platform/archive sha256, runtime members verified when
+ * declared, and the executable itself non-empty, executable, and matching `receipt.binarySha256`.
+ */
+export function verifyVendoredEntryBinary(
+	root: string,
+	entry: PinnedProgram,
+	binary: string,
+	platform: ProgramPlatform | null,
+): string | null {
+	const trusted = resolveTrustedToolDir(entry.id, { root });
+	if (trusted.kind !== "ok") return null;
+	const realVersionDir = resolveTrustedChildDir(trusted.realToolDir, entry.version);
+	if (realVersionDir === null) return null;
+	const receipt = readOwnedReceiptInDir(realVersionDir, entry.id, entry.version);
+	if (receipt === null) return null;
+	const download = platform !== null ? entry.downloads[platform] : undefined;
+	if (platform !== null && download !== undefined) {
+		if (receipt.platform !== platform || receipt.sha256 !== download.sha256) return null;
+		const runtimeMembers = download.runtimeMembers ?? [];
+		if (runtimeMembers.length > 0) {
+			const runtimeHashes = stringMap(receipt.runtimeSha256);
+			if (runtimeHashes === null) return null;
+			for (const memberPath of runtimeMembers) {
+				const expected = runtimeHashes[memberPath];
+				if (expected === undefined || !verifyFileSha256NoFollow(realVersionDir, memberPath, expected, false)) {
+					return null;
+				}
+			}
+		}
+	}
+	const execName = executableFilename(binary, process.platform);
+	const binaryHashes = stringMap(receipt.binarySha256);
+	const expected = binaryHashes?.[execName];
+	if (expected === undefined || !verifyFileSha256NoFollow(realVersionDir, execName, expected, true)) return null;
+	return join(realVersionDir, execName);
+}
+
 /** Version directories currently installed for a tool, sorted. */
 export function installedProgramVersions(id: string, options: ProgramRemoveOptions = {}): string[] {
 	const dir = join(options.root ?? programsRoot(), id);
@@ -328,15 +453,14 @@ function listToolDirEntries(
 }
 
 /**
- * Delete every vendored version of a tool, then the tool's own directory.
+ * Delete every PanCode-owned vendored version of a tool, then the tool's own directory if empty.
  *
  * A tool with nothing installed is a no-op that reports success: the operator
  * asked for a state ("this tool is not vendored") that already holds, and
  * failing them for it would make the verb unusable in a script.
  *
- * Explicit `programs remove` deletes PanCode's tool root as before (still under
- * realpath containment so symlinks/junctions cannot redirect it); receipt
- * ownership filtering (`ownedOnly`) applies to automatic pruning on install/upgrade.
+ * Only real version and stale staging directories holding PanCode's own receipt
+ * are deleted; unowned, malformed, symlinked, and non-version entries are preserved.
  */
 export function removeProgram(id: string, options: ProgramRemoveOptions = {}): ProgramRemoveResult {
 	const entry = findPinnedProgram(id);
@@ -353,16 +477,13 @@ export function removeProgram(id: string, options: ProgramRemoveOptions = {}): P
 			message: `unknown tool: ${id}`,
 		};
 	}
-	return removeVersions(id, null, { ...options, ownedOnly: options.ownedOnly ?? false });
+	return removeVersions(id, null, options);
 }
 
 /**
- * Delete every vendored version of a tool except `keep` (every version when `keep` is null).
- *
- * Called by the installer once a version is in place, so a pin bump leaves one
- * version directory behind rather than one per version the machine ever ran.
- * The kept version is not required to exist: pruning to a version that is not
- * installed empties the tool, which is what `--force` recovery wants.
+ * Delete every PanCode-owned vendored version of a tool except `keep` (every owned version when
+ * `keep` is null), plus PanCode-owned stale staging directories. Unowned, malformed, symlinked,
+ * and unknown non-version entries are always preserved.
  */
 export function removeVersions(id: string, keep: string | null, options: ProgramRemoveOptions): ProgramRemoveResult {
 	const root = options.root ?? programsRoot();
@@ -429,46 +550,7 @@ export function removeVersions(id: string, keep: string | null, options: Program
 		return ls !== null && (ls.isDirectory() || (ls.isSymbolicLink() && isDirectory(full)));
 	});
 
-	if (options.ownedOnly) {
-		return removeOwnedVersions(id, dir, realToolDir, keep, listed.names, candidates, options.verifyKeep);
-	}
-
-	const removed: string[] = [];
-	const failed: { version: string; error: string }[] = [];
-	for (const version of candidates) {
-		const target = join(realToolDir, version);
-		try {
-			// For a symlink entry, rmSync unlinks the link itself without following into its target.
-			rmSync(target, { recursive: true, force: true });
-			removed.push(version);
-		} catch (error) {
-			failed.push({ version, error: errMessage(error) });
-		}
-	}
-	// Before the rmdir below, so an install killed weeks ago cannot keep the tool
-	// directory alive after every version of it is gone.
-	const staleStaging = sweepStaleStaging(realToolDir, STALE_STAGING_MS);
-	if (keep === null && failed.length === 0) {
-		// The tool is gone, so its directory is litter. `rmdir` takes it only when
-		// it is empty, so a staging directory young enough to belong to a running
-		// installer makes this fail instead of destroying that install.
-		try {
-			rmdirSync(realToolDir);
-		} catch {
-			// Either it was never there or something still lives in it. Neither
-			// changes what this call promised: no version of the tool remains.
-		}
-	}
-	return {
-		ok: failed.length === 0,
-		id,
-		dir,
-		removed,
-		failed,
-		preserved: [],
-		staleStaging,
-		message: describeRemoval(id, dir, keep, removed, failed, staleStaging, []),
-	};
+	return removeOwnedVersions(id, dir, realToolDir, keep, listed.names, candidates, options.verifyKeep);
 }
 
 function removeOwnedVersions(
@@ -541,10 +623,13 @@ function removeOwnedVersions(
 							) {
 								try {
 									renameSync(quarantined, src);
-								} catch {
-									// Best-effort restore of a raced candidate; never rm without receipt proof.
+									preserved.push(version);
+								} catch (restoreError) {
+									failed.push({
+										version,
+										error: `raced entry failed receipt re-check and could not be restored: ${errMessage(restoreError)}`,
+									});
 								}
-								preserved.push(version);
 								continue;
 							}
 							rmSync(quarantined, { recursive: true, force: true });
@@ -579,8 +664,11 @@ function removeOwnedVersions(
 								) {
 									try {
 										renameSync(quarantined, src);
-									} catch {
-										// Best-effort restore of a raced staging entry.
+									} catch (restoreError) {
+										failed.push({
+											version: stagingName,
+											error: `raced staging entry failed receipt re-check and could not be restored: ${errMessage(restoreError)}`,
+										});
 									}
 									continue;
 								}
@@ -614,7 +702,7 @@ function removeOwnedVersions(
 		try {
 			rmdirSync(realToolDir);
 		} catch {
-			// Either already gone or something still lives in it.
+			// Either already gone or something still lives in it (e.g. a non-version file).
 		}
 	}
 	return {
@@ -629,42 +717,6 @@ function removeOwnedVersions(
 		message: describeRemoval(id, displayDir, keep, removed, failed, staleStaging, preserved),
 	};
 }
-
-/**
- * Delete the abandoned staging directories under one non-`pinnedOnly` tool.
- *
- * Only names the installer produces are considered, and symlinks are never followed,
- * so an operator who parked something of their own under `<data>/tools/<id>` keeps it.
- */
-function sweepStaleStaging(realToolDir: string, staleMs: number): string[] {
-	let names: string[];
-	try {
-		names = readdirSync(realToolDir);
-	} catch {
-		return [];
-	}
-	const cutoff = Date.now() - staleMs;
-	const swept: string[] = [];
-	for (const name of names.sort((a, b) => a.localeCompare(b))) {
-		if (!STAGING_NAME.test(name)) continue;
-		const full = resolveTrustedChildDir(realToolDir, name);
-		if (full === null) continue;
-		const stat = lstatOrNull(full);
-		if (stat === null || !stat.isDirectory() || stat.mtimeMs > cutoff) continue;
-		try {
-			rmSync(full, { recursive: true, force: true });
-			swept.push(name);
-		} catch {
-			// A staging directory that resists deletion is litter, not a failure:
-			// nothing resolves it, and reporting it would turn a successful install
-			// into a failed one over a directory the ladder never looks at.
-		}
-	}
-	return swept;
-}
-
-/** `.<version>.incomplete-<pid>-<t>` and `.<version>.replaced-<pid>-<t>`. */
-const STAGING_NAME = /^\.[^/]+\.(?:incomplete|replaced)-\d+-[a-z0-9]+$/;
 
 function describeRemoval(
 	id: string,

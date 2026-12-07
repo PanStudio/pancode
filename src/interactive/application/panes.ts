@@ -250,16 +250,42 @@ export function createAppPanes(scope: ApplicationScope) {
 		void watchPane.hide().then(() => mux?.focusSelf());
 	});
 	// Boot composition per `interface.panes.layout`: `workers` opens the workers
-	// dock on its board; `cockpit` adds the files dock. Fire and
-	// forget, and only against a live pane host: a boot must never fall through
-	// to the in-terminal chooser or block the first paint on socket traffic.
+	// dock on its board; `cockpit` adds the files dock. Fire and forget against a
+	// live pane host only, with explicit error handling so an optional dock or
+	// files-pane failure never turns into an unhandled rejection that exits the TUI.
 	{
 		const bootSettings = deps.getSettings?.();
 		const layout = bootSettings?.interface.panes.layout ?? "off";
-		if (layout === "board" && mux?.available()) void boardDock?.ensureOpen();
-		else if (layout !== "off" && mux?.available()) {
-			void watchPane?.ensureOpen();
-			if (layout === "cockpit" && bootSettings?.interface.panes.files.enabled) void yaziBridge?.open();
+		if (layout === "board" && mux?.available()) {
+			void boardDock?.ensureOpen().catch((error: unknown) => {
+				const reason = error instanceof Error ? error.message : String(error);
+				notify("warning", `board dock could not open at startup: ${reason}`, "panes:boot");
+				tui.requestRender();
+			});
+		} else if (layout !== "off" && mux?.available()) {
+			void watchPane?.ensureOpen().catch((error: unknown) => {
+				const reason = error instanceof Error ? error.message : String(error);
+				notify("warning", `workers dock could not open at startup: ${reason}`, "panes:boot");
+				tui.requestRender();
+			});
+			if (layout === "cockpit" && bootSettings?.interface.panes.files.enabled) {
+				void yaziBridge
+					?.open()
+					.then((result) => {
+						if (result.status === "missing-binary") {
+							notify("warning", result.detail, "files:boot");
+							tui.requestRender();
+						} else if (result.status === "profile-error" || result.status === "unavailable") {
+							notify("warning", result.reason, "files:boot");
+							tui.requestRender();
+						}
+					})
+					.catch((error: unknown) => {
+						const reason = error instanceof Error ? error.message : String(error);
+						notify("warning", `files pane could not open at startup: ${reason}`, "files:boot");
+						tui.requestRender();
+					});
+			}
 		}
 	}
 	const selectedWatchableRun = (): { runId: string; agentId: string } | null => {
