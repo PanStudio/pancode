@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { match, ok, strictEqual } from "node:assert/strict";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { installationFindings } from "../../src/cli/doctor-installation.js";
@@ -215,4 +215,61 @@ test("an untrusted project settings file sends the operator to trust review, not
 	const detail = withDoctorCommand(row).detail;
 	match(detail, /Review with pancode config trust settings\.?$/u);
 	ok(!detail.includes("next:"), detail);
+});
+
+test("doctor reports Start Menu launcher target and PanTerm source, and warns when recorded target is missing", async (t) => {
+	const home = await isolatePancodeEnv("pancode-doctor-start-menu-");
+	t.after(() => home.restore());
+	const local = join(home.dir, "Local");
+	const contractPanterm = join(local, "PanCode", "PanTerm", "panterm.exe");
+	mkdirSync(dirname(contractPanterm), { recursive: true });
+	writeFileSync(contractPanterm, "pe-contract");
+	process.env.LOCALAPPDATA = local;
+	const appDir = join(local, "pancode", "gui", "0123456789abcdef");
+	mkdirSync(join(appDir, "panterm"), { recursive: true });
+	writeFileSync(
+		join(appDir, "panterm", "config.toml"),
+		'[shell]\nprogram = "wsl.exe"\nargs = ["-d", "Ubuntu-24.04", "-u", "dev", "--cd", "~", "--exec", "env", "TERM_PROGRAM=PanTerm", "/home/dev/.local/bin/pancode"]\n',
+	);
+	const bgDir = join(resolvePancodeDirs().state, "gui", "background");
+	mkdirSync(bgDir, { recursive: true });
+	writeFileSync(
+		join(bgDir, "windows.json"),
+		JSON.stringify({
+			v: 1,
+			owner: "pancode-gui-windows",
+			mode: "win32",
+			launch: "0".repeat(64),
+			files: [],
+			menuPath: join(home.dir, "Programs", "PanCode.lnk"),
+			target: contractPanterm,
+			menuArgs: `--config-dir ${join(appDir, "panterm")}`,
+			appDirectory: appDir,
+		}),
+	);
+	const findRow = async () => {
+		const original = Object.getOwnPropertyDescriptor(process, "platform");
+		Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+		let pending: ReturnType<typeof installationFindings>;
+		try {
+			pending = installationFindings(false);
+		} finally {
+			if (original) Object.defineProperty(process, "platform", original);
+		}
+		return (await pending).find((row) => row.name === "Start Menu launcher");
+	};
+
+	const present = await findRow();
+	ok(present, "doctor reports Start Menu launcher row");
+	strictEqual(present.level, "info");
+	match(present.detail, /WSL2 \(Ubuntu-24\.04\)/u);
+	match(present.detail, /embedded terminal: contract/u);
+	ok(!/panterm|herdr|\brio\b/iu.test(present.detail), present.detail);
+
+	rmSync(contractPanterm);
+	const missing = await findRow();
+	ok(missing, "doctor warns when recorded Start Menu target is gone");
+	strictEqual(missing.level, "warn");
+	match(missing.detail, /recorded target \(WSL2 \(Ubuntu-24\.04\)\) no longer exists/u);
+	ok(!/panterm|herdr|\brio\b/iu.test(missing.detail), missing.detail);
 });

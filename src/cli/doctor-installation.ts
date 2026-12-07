@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { missingBuildFiles, staleRunningBuilds } from "../core/running-build.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { packageManagerLaunch } from "../core/self-update.js";
@@ -11,6 +11,7 @@ import { shellQuote } from "../core/shell-quote.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { inspectInstallation } from "../domains/install/install-method.js";
+import { resolvePantermLocation, resolveWindowsPantermLocation } from "../lib/panterm/config.js";
 import { inspectGuiBackground } from "./gui.js";
 
 function pathPresent(path: string): boolean {
@@ -175,7 +176,10 @@ function guiOrphanFindings(
 					`orphaned Start Menu shortcut ${shortcut} has no matching background setup; remove it or reinstall with \`pancode gui background install\``,
 				);
 		}
-		const orphanedEntries = listMatching(localGuiDir, (entry) => !isWslGuiLauncherDir(localGuiDir, entry));
+		const orphanedEntries = listMatching(
+			localGuiDir,
+			(entry) => !isWslGuiLauncherDir(localGuiDir, entry) && !(hasLiveWslLauncher && entry === "menu-owner.json"),
+		);
 		if (orphanedEntries.length > 0)
 			warn(
 				`orphaned Windows launcher files in ${localGuiDir} (${orphanedEntries.join(", ")}) have no matching background setup; remove them or reinstall with \`pancode gui background install\``,
@@ -184,7 +188,98 @@ function guiOrphanFindings(
 	return rows;
 }
 
+function windowsDriveToWsl(windowsPath: string): string | null {
+	const match = /^([A-Za-z]):\\(.*)$/u.exec(windowsPath.trim());
+	if (!match?.[1]) return null;
+	return `/mnt/${match[1].toLowerCase()}/${(match[2] ?? "").replaceAll("\\", "/")}`;
+}
+
+function describePantermConfigTarget(configPath: string): string | null {
+	const text = readText(configPath);
+	if (text === null) return null;
+	if (/^\s*program\s*=\s*"wsl\.exe"/mu.test(text)) {
+		const distro = /"-d",\s*"([^"]+)"/u.exec(text)?.[1];
+		return distro ? `WSL2 (${distro})` : "WSL2";
+	}
+	return "native Windows PanCode";
+}
+
+function windowsLauncherDoctorFindings(
+	stateDir: string,
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): DoctorFinding[] {
+	const manifestPath = join(stateDir, "gui/background/windows.json");
+	const raw = readText(manifestPath);
+	if (raw === null) return [];
+	let parsed: {
+		owner?: unknown;
+		mode?: unknown;
+		target?: unknown;
+		distro?: unknown;
+		appDirectory?: unknown;
+		appLocalDirectory?: unknown;
+		folders?: unknown;
+	};
+	try {
+		parsed = JSON.parse(raw) as typeof parsed;
+	} catch {
+		return [];
+	}
+	if (parsed.owner !== "pancode-gui-windows" || typeof parsed.target !== "string") return [];
+	const mode = parsed.mode === "wsl" ? "wsl" : parsed.mode === "win32" ? "win32" : null;
+	if (mode === null) return [];
+	const target = parsed.target;
+	const targetIsPanterm = win32.basename(target).toLowerCase() === "panterm.exe";
+	const localAppDir =
+		typeof parsed.appLocalDirectory === "string"
+			? parsed.appLocalDirectory
+			: typeof parsed.appDirectory === "string"
+				? mode === "wsl"
+					? windowsDriveToWsl(parsed.appDirectory)
+					: parsed.appDirectory
+				: null;
+	const configTarget =
+		targetIsPanterm && localAppDir !== null
+			? describePantermConfigTarget(join(localAppDir, "panterm", "config.toml"))
+			: null;
+	const chosenTarget =
+		configTarget ??
+		(mode === "wsl"
+			? `WSL2 (${typeof parsed.distro === "string" && parsed.distro ? parsed.distro : "default"})`
+			: "native Windows");
+	const localAppData =
+		mode === "wsl" && Array.isArray(parsed.folders) && typeof parsed.folders[2] === "string"
+			? parsed.folders[2]
+			: env.LOCALAPPDATA;
+	const foundPanterm =
+		mode === "wsl"
+			? resolveWindowsPantermLocation(env, localAppData)
+			: resolvePantermLocation({ platform: "win32", env, ...(localAppData ? { localAppData } : {}) });
+	const terminalSource = foundPanterm === null ? "not installed" : foundPanterm.source;
+	const targetCheckPath = mode === "wsl" ? windowsDriveToWsl(target) : platform === "win32" ? target : null;
+	if (targetCheckPath !== null && !existsSync(targetCheckPath)) {
+		return [
+			{
+				ok: true,
+				level: "warn",
+				name: "Start Menu launcher",
+				detail: `PanCode.lnk recorded target (${chosenTarget}) no longer exists (embedded terminal: ${terminalSource}); run \`pancode gui background install\` to refresh`,
+			},
+		];
+	}
+	return [
+		{
+			ok: true,
+			level: "info",
+			name: "Start Menu launcher",
+			detail: `PanCode.lnk -> ${chosenTarget} (${targetIsPanterm ? `embedded terminal: ${terminalSource}` : `GUI; embedded terminal: ${terminalSource}`})`,
+		},
+	];
+}
+
 export async function installationFindings(fix: boolean): Promise<DoctorFinding[]> {
+	const platform = process.platform;
 	const installation = inspectInstallation();
 	const stateDir = resolvePancodeDirs().state;
 	const rows: DoctorFinding[] = [];
@@ -199,7 +294,8 @@ export async function installationFindings(fix: boolean): Promise<DoctorFinding[
 			});
 		}
 	}
-	rows.push(...guiOrphanFindings(stateDir));
+	rows.push(...windowsLauncherDoctorFindings(stateDir, process.env, platform));
+	rows.push(...guiOrphanFindings(stateDir, process.env, platform));
 	// Old release packages have no completion record; source checkouts can always rebuild one.
 	if (installation.kind === "source" || existsSync(join(installation.root, "dist/build.json"))) {
 		let missing = missingBuildFiles(installation.root);
