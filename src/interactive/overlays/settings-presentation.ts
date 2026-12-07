@@ -216,7 +216,7 @@ function originChip(origin: SettingValueOrigin | null | undefined): string | nul
 		case "cli":
 			return "cli";
 		case "panterm":
-			return "PanTerm";
+			return "PanCode window";
 		default:
 			return null;
 	}
@@ -238,7 +238,7 @@ function originPhrase(origin: SettingValueOrigin | null | undefined): string | n
 		case "built-in":
 			return `default ${GLYPH.sep} not set in any file`;
 		case "panterm":
-			return `PanTerm ${GLYPH.sep} not set in any file`;
+			return `PanCode window ${GLYPH.sep} not set in any file`;
 		default:
 			return null;
 	}

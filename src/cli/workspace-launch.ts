@@ -64,7 +64,7 @@ export function workspaceEligibility(input: WorkspaceEligibilityInput): Workspac
 	}
 	if (input.env.HERDR_ENV === "1") {
 		return plain(
-			input.insidePancodeHost ? "already inside PanCode's pane host" : "already inside a terminal multiplexer (herdr)",
+			input.insidePancodeHost ? "already inside PanCode's pane host" : "already inside a terminal multiplexer",
 		);
 	}
 	if (!input.allowEditorTerminal) {
@@ -149,7 +149,7 @@ async function vendoredHerdr(): Promise<{ binaryPath: string; version: string } 
 	if (resolved === null) {
 		const cause = describePaneHostInstallFailure(installed.failureKind);
 		process.stderr.write(
-			`PanCode: terminal panes unavailable (${cause}). Continuing in this terminal; run \`pancode programs install herdr\` for details.\n`,
+			`PanCode: terminal panes unavailable (${cause}). Continuing in this terminal; run \`pancode doctor\` for details.\n`,
 		);
 		writeStamp(stamp, entry.version);
 	} else {

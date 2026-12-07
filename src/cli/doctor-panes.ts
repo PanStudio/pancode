@@ -137,7 +137,7 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 			name: "panes socket",
 			...(detection.server === null
 				? { level: "warn", detail: `no socket answered; tried ${env.HERDR_SOCKET_PATH}` }
-				: { level: "ok", detail: `${env.HERDR_SOCKET_PATH} answered a ping (herdr ${detection.server.version})` }),
+				: { level: "ok", detail: `${env.HERDR_SOCKET_PATH} answered a ping (pane host ${detection.server.version})` }),
 		},
 	];
 
@@ -148,7 +148,7 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 					ok: true,
 					level: "warn",
 					name: "panes binary",
-					detail: `${PANE_HOST_TOOL_ID} is not in the pinned tool registry`,
+					detail: "pane host is not in the pinned tool registry",
 				}
 			: samePaneHostRow(paneHostFinding(programStatus(entry), "panes binary")),
 	);
@@ -160,7 +160,5 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 
 /** The toolchain section reports the same missing pin; a warning points at that row rather than reading as a second problem. */
 function samePaneHostRow(finding: DoctorFinding): DoctorFinding {
-	return finding.level === "warn"
-		? { ...finding, detail: `${finding.detail} (same as \`external tool herdr\`)` }
-		: finding;
+	return finding.level === "warn" ? { ...finding, detail: `${finding.detail} (same as \`terminal panes\`)` } : finding;
 }
