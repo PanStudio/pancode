@@ -23,6 +23,7 @@ import type { createInteractiveSubscriptions } from "../interactive-subscription
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
 import type { createSessionFileRecorder } from "../session-file.js";
 import type { SessionTranscript } from "../session-transcript.js";
+import type { SidebarNavController } from "../sidebar-nav.js";
 import type { TerminalLease } from "../terminal-lease.js";
 import type { WorkspaceFacts } from "../workspace-facts.js";
 import type { createAppEditor } from "./editor.js";
@@ -106,6 +107,8 @@ export interface ApplicationScope {
 	readonly showMachineTurn: (text: string, origin: string) => void;
 	readonly startNewSession: () => Promise<void>;
 	readonly watchPane: PanesWatchController | null;
+	/** Layout-independent Sidebar C controller shared by future rail/drawer views and keyboard/menu paths. */
+	readonly sidebarNav: SidebarNavController;
 
 	readonly appExtensions: ReturnType<typeof createAppExtensions>;
 	readonly appPresentation: ReturnType<typeof createAppPresentation>;

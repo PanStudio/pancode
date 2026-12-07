@@ -27,6 +27,7 @@ import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
+import { createSidebarNavController } from "./sidebar-nav.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
 
@@ -258,6 +259,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get watchPane() {
 			return watchPane;
 		},
+		get sidebarNav() {
+			return sidebarNav;
+		},
 		get appExtensions() {
 			return appExtensions;
 		},
@@ -316,6 +320,27 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const { editorSubmit } = appEditor;
 	const appOverlays = createAppOverlays(scope);
 	const { startNewSession } = appOverlays;
+	const sidebarNav = createSidebarNavController({
+		getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
+		getRows: () => appPresentation.dispatchBoardStore.rows(),
+		getSelectedRunId: () => appPresentation.dispatchBoard.selectedRow()?.runId ?? null,
+		getOverlayState: () => scope.overlayLifecycle.getState(),
+		hasPendingModalInput: () =>
+			scope.overlayLifecycle.isAskUserWaiting() ||
+			scope.overlayLifecycle.permissionCards().cardOnScreen() !== null ||
+			deps.toolRegistry?.hasParkedCalls() === true,
+		isOverlaySafeToLeave: (state) => {
+			if (state === "dispatch-board") return !appPresentation.dispatchBoard.cancelArmed();
+			return state === "collectives" || state === "context-view" || state === "usage";
+		},
+		closeOverlay: () => scope.overlayLifecycle.closeOverlay(),
+		openFleetRuns: () => scope.overlayLifecycle.toggleDispatchBoardOverlay(),
+		openSettings: (area) => scope.overlayLifecycle.openSettingsOverlayState(area),
+		canOpenSettings: () => deps.getSettings !== undefined && deps.writeSettings !== undefined,
+		...(deps.panes ? { panes: { handoff: deps.panes.handoff } } : {}),
+		...(deps.mux ? { mux: deps.mux } : {}),
+		requestRender: () => tui.requestRender(),
+	});
 	sessionFileCleanups.push(
 		scope.overlayLifecycle.permissionCards().onCardShown((view) => sessionFile.observeApprovalCardShown(view)),
 	);

@@ -6,16 +6,22 @@
  *
  * Sessions are listed from each `meta.json` only; a transcript is never read for a label, because that costs boot time.
  */
-import { existsSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
 import { isInsidePancodePaneHost } from "../core/pane-host-socket.js";
 import { isLauncherWindow } from "../core/terminal-host.js";
+import { workspaceConcern } from "../core/workspace-concern.js";
 import type { SessionMeta } from "../domains/session/contract.js";
-import { listRecentSessionWorkspaces, listSessionMetasForCwd } from "../domains/session/history.js";
+import { listSessionMetasForCwd } from "../domains/session/history.js";
+import {
+	collectRecentProjects,
+	displayProjectPath,
+	existingProjectDir,
+	type RecentProjectRecord,
+	type RecentProjectWorkspaceSummary,
+} from "../domains/session/recent-projects.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { discoverProjectFolders } from "./workspace-check.js";
-import { workspaceConcern } from "./workspace-concern.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -95,16 +101,8 @@ export interface HomeSection {
 	entries: HomeEntry[];
 }
 
-interface HomeWorkspaceSummary {
-	cwd: string;
-	sessions: number;
-	lastActivityAt: string;
-	/** Optional newest sessions already collected during workspace discovery (avoids a second bucket read). */
-	recentSessions?: SessionMeta[];
-}
-
 interface HomeEntrySources {
-	workspaces: () => HomeWorkspaceSummary[];
+	workspaces: () => RecentProjectWorkspaceSummary[];
 	sessionsForCwd: (cwd: string) => SessionMeta[];
 	discover: (canonicalHome: string) => Array<{ dir: string; label: string; hint: string }>;
 	/** The canonical path of an existing folder, or null when it is gone or not a folder. */
@@ -119,70 +117,22 @@ export interface HomeEntriesInput {
 	sources?: Partial<HomeEntrySources>;
 }
 
-function existingFolder(dir: string): string | null {
-	try {
-		if (!existsSync(dir) || !statSync(dir).isDirectory()) return null;
-		return realpathSync(dir);
-	} catch {
-		return null;
-	}
+function toProjectEntry(record: RecentProjectRecord): HomeEntry & { kind: "project" } {
+	return {
+		kind: "project",
+		dir: record.dir,
+		label: record.label,
+		display: record.display,
+		sessions: record.sessions,
+		lastActivityAt: record.lastActivityAt,
+	};
 }
 
-function displayPath(dir: string, home: string): string {
-	const rel = path.relative(home, dir);
-	if (rel.length === 0) return "~";
-	return !rel.startsWith("..") && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join("/")}` : dir;
-}
-
-interface RecentProjectRecord {
-	entry: HomeEntry & { kind: "project" };
-	/** Recorded cwd spellings that resolved to `entry.dir`; session buckets are keyed by `path.resolve` of these. */
-	recordedCwds: string[];
-	recentSessions?: SessionMeta[];
-}
-
-function recentProjects(sources: HomeEntrySources, home: string): RecentProjectRecord[] {
-	const projects: RecentProjectRecord[] = [];
-	const byDir = new Map<string, RecentProjectRecord>();
-	for (const workspace of sources.workspaces()) {
-		const dir = sources.folder(workspace.cwd);
-		if (dir === null || workspaceConcern(dir, home) !== null) continue;
-		const existing = byDir.get(dir);
-		if (existing !== undefined) {
-			if (!existing.recordedCwds.includes(workspace.cwd)) existing.recordedCwds.push(workspace.cwd);
-			existing.entry.sessions = (existing.entry.sessions ?? 0) + workspace.sessions;
-			if (existing.entry.lastActivityAt === null || workspace.lastActivityAt > existing.entry.lastActivityAt) {
-				existing.entry.lastActivityAt = workspace.lastActivityAt;
-			}
-			if (existing.recentSessions !== undefined && workspace.recentSessions !== undefined) {
-				existing.recentSessions.push(...workspace.recentSessions);
-			} else {
-				delete existing.recentSessions;
-			}
-			continue;
-		}
-		if (projects.length >= MAX_RECENT_PROJECTS) continue;
-		const record: RecentProjectRecord = {
-			entry: {
-				kind: "project",
-				dir,
-				label: path.basename(dir),
-				display: displayPath(dir, home),
-				sessions: workspace.sessions,
-				lastActivityAt: workspace.lastActivityAt,
-			},
-			recordedCwds: [workspace.cwd],
-			...(workspace.recentSessions !== undefined ? { recentSessions: [...workspace.recentSessions] } : {}),
-		};
-		byDir.set(dir, record);
-		projects.push(record);
-	}
-	return projects;
-}
-
-function discoveredProjects(sources: HomeEntrySources, home: string): Array<HomeEntry & { kind: "project" }> {
-	return sources
-		.discover(home)
+function discoveredProjects(
+	discover: HomeEntrySources["discover"],
+	home: string,
+): Array<HomeEntry & { kind: "project" }> {
+	return discover(home)
 		.slice(0, MAX_RECENT_PROJECTS)
 		.map((item) => ({
 			kind: "project",
@@ -200,7 +150,7 @@ function sessionActivityKey(meta: SessionMeta): string {
 }
 
 function resumeEntries(
-	sources: HomeEntrySources,
+	sessionsForCwd: HomeEntrySources["sessionsForCwd"],
 	projects: ReadonlyArray<RecentProjectRecord>,
 	usePrereadSessions: boolean,
 ): HomeEntry[] {
@@ -213,7 +163,7 @@ function resumeEntries(
 			sessions = [];
 			for (const recordedCwd of project.recordedCwds) {
 				try {
-					sessions.push(...sources.sessionsForCwd(recordedCwd));
+					sessions.push(...sessionsForCwd(recordedCwd));
 				} catch {
 					// Skip unreadable bucket lookups so other recorded spellings still populate.
 				}
@@ -240,10 +190,10 @@ function resumeEntries(
 			entries.push({
 				kind: "resume",
 				id: meta.id,
-				dir: project.entry.dir,
+				dir: project.dir,
 				...(typeof meta.cwd === "string" && meta.cwd.length > 0 ? { recordedCwd: meta.cwd } : {}),
 				label: name.length > 0 ? name : meta.id.slice(0, SHORT_ID_LENGTH),
-				project: project.entry.label,
+				project: project.label,
 				lastActivityAt: meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? null,
 			});
 		}
@@ -253,7 +203,8 @@ function resumeEntries(
 
 function startEntries(cwd: string, home: string): HomeEntry[] {
 	const concern = workspaceConcern(cwd, home);
-	const where = concern === "home" && cwd === home ? "your home folder" : sanitizeCallTargetText(displayPath(cwd, home));
+	const where =
+		concern === "home" && cwd === home ? "your home folder" : sanitizeCallTargetText(displayProjectPath(cwd, home));
 	return [
 		{ kind: "open-folder", label: `Open a folder${GLYPH.ellipsis}`, hint: "pick a folder and start a new session there" },
 		{ kind: "new-project", label: `New project${GLYPH.ellipsis}`, hint: "create a folder and start there" },
@@ -272,31 +223,24 @@ function startEntries(cwd: string, home: string): HomeEntry[] {
  * first three recent projects, and the start actions. Empty sections are left out.
  */
 export function buildHomeEntries(input: HomeEntriesInput): HomeSection[] {
-	const folder = input.sources?.folder ?? existingFolder;
+	const folder = input.sources?.folder ?? existingProjectDir;
 	const hasCustomWorkspaces = input.sources?.workspaces !== undefined;
 	const hasCustomSessions = input.sources?.sessionsForCwd !== undefined;
-	const sources: HomeEntrySources = {
-		workspaces: () =>
-			listRecentSessionWorkspaces({
-				limit: MAX_RECENT_PROJECTS,
-				accept: (cwd) => {
-					const real = folder(cwd);
-					return real !== null && workspaceConcern(real, input.home) === null ? real : null;
-				},
-				sessionsPerWorkspace: hasCustomSessions ? 0 : RESUME_PER_PROJECT,
-			}),
-		sessionsForCwd: listSessionMetasForCwd,
-		discover: discoverProjectFolders,
+	const recent = collectRecentProjects({
+		home: input.home,
+		limit: MAX_RECENT_PROJECTS,
+		sessionsPerWorkspace: hasCustomSessions ? 0 : RESUME_PER_PROJECT,
 		folder,
-		...input.sources,
-	};
-	const recent = recentProjects(sources, input.home);
-	const projects = recent.length > 0 ? recent.map((item) => item.entry) : discoveredProjects(sources, input.home);
+		...(input.sources?.workspaces !== undefined ? { workspaces: input.sources.workspaces } : {}),
+	});
+	const sessionsForCwd = input.sources?.sessionsForCwd ?? listSessionMetasForCwd;
+	const discover = input.sources?.discover ?? discoverProjectFolders;
+	const projects = recent.length > 0 ? recent.map(toProjectEntry) : discoveredProjects(discover, input.home);
 	const sections: HomeSection[] = [];
 	if (projects.length > 0) {
 		sections.push({ id: "projects", title: recent.length > 0 ? "Recent projects" : "Projects", entries: projects });
 	}
-	const resume = resumeEntries(sources, recent, !hasCustomSessions && !hasCustomWorkspaces);
+	const resume = resumeEntries(sessionsForCwd, recent, !hasCustomSessions && !hasCustomWorkspaces);
 	if (resume.length > 0) sections.push({ id: "resume", title: "Resume a session", entries: resume });
 	sections.push({ id: "start", title: "Start", entries: startEntries(input.cwd, input.home) });
 	return sections;
