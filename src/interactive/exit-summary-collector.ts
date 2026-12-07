@@ -40,6 +40,7 @@ import type { TelemetryContract } from "../domains/telemetry/index.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { COUNCIL_SEALED_REPORT_AGENT_ID } from "../session-control/council.js";
 import type { WorkerRunResultFacts } from "../session-control/worker-stream.js";
+import { TURN_TIMING_ENTRY } from "./command-output.js";
 import { contributed, sessionTokenQuantity } from "./turn-spend.js";
 import {
 	neverSentCallCount,
@@ -54,6 +55,8 @@ export interface ExitSummarySnapshot {
 	sessionId: string;
 	sessionName: string | null;
 	wallMs: number;
+	/** Time spent waiting on operator approvals or interviews this visit; absent when under 1s. */
+	humanWaitMs?: number;
 	turns: number;
 	models: ReadonlyArray<{ connection: string; model: string }>;
 	/** Whole-session spend across every branch, read from the telemetry read model at exit (#434 §11.3). */
@@ -147,6 +150,21 @@ function autoResolvedQuestions(toolName: string, result: unknown): number {
 		return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
 	};
 	return count(result) + gatewayChainReceipts(toolName, result).reduce((sum, child) => sum + count(child.result), 0);
+}
+
+/** Operator wait time accumulated across turns settled during this visit, deduped per turn. */
+function visitHumanWaitMs(entries: ReadonlyArray<SessionEntry>, visitFrom: string): number {
+	const byTurn = new Map<string, number>();
+	for (const entry of entries) {
+		if (entry.kind !== "custom" || entry.customType !== TURN_TIMING_ENTRY || entry.timestamp < visitFrom) continue;
+		const data = entry.data as { turnId?: unknown; humanWaitMs?: unknown } | undefined;
+		const waited = data?.humanWaitMs;
+		if (typeof waited !== "number" || !Number.isFinite(waited) || waited <= 0) continue;
+		byTurn.set(typeof data?.turnId === "string" ? data.turnId : entry.turnId, waited);
+	}
+	let total = 0;
+	for (const waited of byTurn.values()) total += waited;
+	return Math.round(total);
 }
 
 interface CollectorDeps {
@@ -934,10 +952,12 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			const autonomy = deps.autonomy?.() ?? null;
 			const sessions = new Set([...visitSessions, session.id]).size;
 			const turns = visitTurns.count(session.id);
+			const humanWaitMs = visitHumanWaitMs(entries, visitFrom);
 			return {
 				sessionId: session.id,
 				sessionName: session.name ?? null,
 				wallMs: Math.max(0, now() - startedAt),
+				...(humanWaitMs >= 1000 ? { humanWaitMs } : {}),
 				turns: turns.visit,
 				models: [...models.values()],
 				spend,

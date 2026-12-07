@@ -8,6 +8,8 @@ export interface LiveExecution {
 	id: string;
 	generation: number;
 	started: boolean;
+	/** Monotonic `spanNow()` captured when `startExecution` acknowledged the run or delivery. */
+	startedMono?: number;
 	timeoutAt: number;
 	forced: JobEvidence["outcome"] | null;
 	/** The running turn was stopped by this execution's clock; a deadline or a race with settlement does not count. */

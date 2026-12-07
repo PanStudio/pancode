@@ -109,6 +109,9 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 	)
 		evidence.outcome = "noop";
 	const resuming = continuationCause(rt, job, execution, evidence, result);
+	const rawDurationMs = execution.startedMono !== undefined ? Math.round(spanNow() - execution.startedMono) : undefined;
+	const durationMs =
+		rawDurationMs !== undefined && Number.isSafeInteger(rawDurationMs) ? Math.max(0, rawDurationMs) : undefined;
 	commit(job, (draft) => {
 		if (!evidence.cleanupUnresolved) draft.cancelRequested = false;
 		draft.costUsd = draft.costUsd === null || evidence.costUsd === null ? null : draft.costUsd + evidence.costUsd;
@@ -116,6 +119,7 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 			if (!draft.delivery || draft.delivery.id !== execution.id) throw new Error("job: mismatched delivery settlement");
 			draft.delivery.evidence = evidence;
 			draft.delivery.endedAt = now();
+			if (durationMs !== undefined) draft.delivery.durationMs = durationMs;
 			draft.delivery.state = evidence.cleanupUnresolved
 				? "failed"
 				: execution.forced !== null
@@ -131,7 +135,13 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 			return;
 		}
 		if (!draft.active || draft.active.id !== execution.id) throw new Error("job: mismatched occurrence settlement");
-		const occurrence = { ...draft.active, state: "terminal" as const, endedAt: now(), evidence };
+		const occurrence = {
+			...draft.active,
+			state: "terminal" as const,
+			endedAt: now(),
+			...(durationMs !== undefined ? { durationMs } : {}),
+			evidence,
+		};
 		draft.history = [...draft.history, occurrence].slice(-JOB_HISTORY_LIMIT);
 		draft.active = null;
 		// Evidence and counters cross one durable commit barrier (#411).

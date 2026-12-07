@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { formatElapsed } from "../core/format-time.js";
 import type { JobRecord } from "../core/job-types.js";
 import { jobIsComplete } from "../domains/scheduling/index.js";
 import type { JobOperations } from "./job-types.js";
@@ -8,7 +9,8 @@ import { OPERATOR_MAIL_YIELD_TEXT, type ToolInvokeOptions } from "./registry/con
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
 function jobLine(job: JobRecord): string {
-	return `job ${job.id}: ${job.state}${job.reason ? ` (${job.reason})` : ""}; runner=${job.spec.runner.kind}; allow=${job.spec.constraints?.allowedTools === undefined ? "inherited" : JSON.stringify(job.spec.constraints.allowedTools)}; starts=${job.starts}/${job.spec.count ?? "deadline"}; settled=${job.settled}; every=${job.spec.intervalMs}ms; timeout=${job.spec.timeoutMs}ms; next=${job.nextDueAt === null ? "none" : new Date(job.nextDueAt).toISOString()}; active=${job.active?.id ?? "none"}; pending=${job.pending?.id ?? "none"}${job.pendingReason ? ` (${job.pendingReason})` : ""}; delivery=${job.delivery?.state ?? "none"}; complete=${jobIsComplete(job)}; costUsd=${job.costUsd ?? "not measured"}${job.persistenceError ? `; persistence=${job.persistenceError}` : ""}`;
+	const deliveryDuration = job.delivery?.durationMs !== undefined ? ` (${formatElapsed(job.delivery.durationMs)})` : "";
+	return `job ${job.id}: ${job.state}${job.reason ? ` (${job.reason})` : ""}; runner=${job.spec.runner.kind}; allow=${job.spec.constraints?.allowedTools === undefined ? "inherited" : JSON.stringify(job.spec.constraints.allowedTools)}; starts=${job.starts}/${job.spec.count ?? "deadline"}; settled=${job.settled}; every=${job.spec.intervalMs}ms; timeout=${job.spec.timeoutMs}ms; next=${job.nextDueAt === null ? "none" : new Date(job.nextDueAt).toISOString()}; active=${job.active?.id ?? "none"}; pending=${job.pending?.id ?? "none"}${job.pendingReason ? ` (${job.pendingReason})` : ""}; delivery=${job.delivery?.state ?? "none"}${deliveryDuration}; complete=${jobIsComplete(job)}; costUsd=${job.costUsd ?? "not measured"}${job.persistenceError ? `; persistence=${job.persistenceError}` : ""}`;
 }
 
 export function listJobMonitor(jobs: JobOperations): ToolResult {
@@ -130,10 +132,13 @@ export async function runJobMonitor(
 			details: { job, complete: false, timedOut: false, canceled: false, operatorMailPending: true, waitedMs },
 		};
 	}
-	const last = job.history.at(-1)?.evidence;
+	const lastOccurrence = job.history.at(-1);
+	const last = lastOccurrence?.evidence;
+	const lastDuration =
+		lastOccurrence?.durationMs !== undefined ? `; duration=${formatElapsed(lastOccurrence.durationMs)}` : "";
 	return {
 		kind: "ok",
-		output: `${jobLine(job)}\nsession=${job.owner.sessionId}; cwd=${job.owner.cwd}${mode === "wait" ? `\nwait: ${canceled ? "observation cancelled" : timedOut ? "timed out" : "settled"}` : ""}${last ? `\nlast occurrence: ${last.outcome}; displayTruncated=${last.truncated}; jsonComplete=${last.jsonComplete}\n${last.summary}` : ""}`,
+		output: `${jobLine(job)}\nsession=${job.owner.sessionId}; cwd=${job.owner.cwd}${mode === "wait" ? `\nwait: ${canceled ? "observation cancelled" : timedOut ? "timed out" : "settled"}` : ""}${last ? `\nlast occurrence: ${last.outcome}${lastDuration}; displayTruncated=${last.truncated}; jsonComplete=${last.jsonComplete}\n${last.summary}` : ""}`,
 		details: { job, complete, timedOut, canceled },
 	};
 }
