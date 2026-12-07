@@ -325,11 +325,19 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getRows: () => appPresentation.dispatchBoardStore.rows(),
 		getSelectedRunId: () => appPresentation.dispatchBoard.selectedRow()?.runId ?? null,
 		getOverlayState: () => scope.overlayLifecycle.getState(),
+		hasPendingModalInput: () =>
+			scope.overlayLifecycle.isAskUserWaiting() ||
+			scope.overlayLifecycle.permissionCards().cardOnScreen() !== null ||
+			deps.toolRegistry?.hasParkedCalls() === true,
+		isOverlaySafeToLeave: (state) => {
+			if (state === "dispatch-board") return !appPresentation.dispatchBoard.cancelArmed();
+			return state === "collectives" || state === "context-view" || state === "usage";
+		},
 		closeOverlay: () => scope.overlayLifecycle.closeOverlay(),
 		openFleetRuns: () => scope.overlayLifecycle.toggleDispatchBoardOverlay(),
 		openSettings: (area) => scope.overlayLifecycle.openSettingsOverlayState(area),
 		canOpenSettings: () => deps.getSettings !== undefined && deps.writeSettings !== undefined,
-		...(deps.panes ? { panes: deps.panes } : {}),
+		...(deps.panes ? { panes: { handoff: deps.panes.handoff } } : {}),
 		...(deps.mux ? { mux: deps.mux } : {}),
 		requestRender: () => tui.requestRender(),
 	});

@@ -32,11 +32,11 @@ const SIDEBAR_OPEN_PROJECT_TAB_LABEL = "Open in new tab";
 const SIDEBAR_FOCUS_PROJECT_TAB_LABEL = "Switch to tab";
 const SIDEBAR_INSPECT_RUN_LABEL = "Inspect run";
 
-/** One live PanCode-owned tab in the bound private pane host matched to a canonical directory. */
+/** One live PanCode-owned peer pane in the bound private pane host matched to a canonical directory. */
 export interface SidebarLiveProjectTab {
 	dir: string;
 	tabId: string;
-	paneId: string | null;
+	paneId: string;
 	name: string;
 	focused: boolean;
 	isSelf: boolean;
@@ -69,7 +69,7 @@ export interface SidebarProjectItem {
 	openTab: SidebarLiveProjectTab | null;
 	sessions: number | null;
 	lastActivityAt: string | null;
-	/** Default activation (Enter / primary click): focus open tab if live, else open in new tab. */
+	/** Default activation (Enter / primary click): focus open pane if live, else open in new tab. */
 	primaryAction: SidebarMenuAction;
 	/** Explicit row actions for menus and keyboard action pickers. */
 	menu: ReadonlyArray<SidebarMenuItem>;
@@ -107,6 +107,8 @@ export interface SidebarNavSnapshotInput {
 	panesAvailable: boolean;
 	/** Whether PanCode's Settings overlay can open in this session. */
 	settingsAvailable: boolean;
+	/** Whether the Fleet Runs board supports exact run selection by run id. */
+	runSelectionAvailable: boolean;
 	/** Metadata-only recent projects collected from session history. */
 	recentProjects: ReadonlyArray<RecentProjectRecord>;
 	/** Live tabs in the bound pane host matched to canonical project directories. */
@@ -127,15 +129,20 @@ const RUN_GROUP_ORDER: Readonly<Record<SidebarRunGroup, number>> = {
 
 const NO_PANE_HOST_REASON = "No pane host is active in this session";
 const NO_SETTINGS_REASON = "Settings is unavailable in this session";
+const NO_RUN_SELECTION_REASON = "Direct run selection is unavailable on the Fleet Runs board";
 
 function projectLabel(dir: string): string {
 	return sanitizeCallTargetText(path.basename(dir) || dir);
 }
 
+/**
+ * True only when a running worker is parked on an operator-owned approval/input
+ * request (never a worker's quiet `waiting` model/inter-tool phase) or explicitly
+ * flagged in `needsInputRunIds`.
+ */
 function rowNeedsInput(row: DispatchBoardRow, needsInputRunIds?: ReadonlySet<string>): boolean {
 	if (needsInputRunIds?.has(row.runId) === true) return true;
 	if (row.status !== "running") return false;
-	if (row.progress?.phase === "waiting") return true;
 	if (row.progress?.awaitingApproval !== true) return false;
 	const window = row.progress.approvalWindow;
 	return window === undefined || (window.decider === "operator" && window.owner === undefined);
@@ -283,7 +290,8 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 				{
 					id: "inspect-run",
 					label: SIDEBAR_INSPECT_RUN_LABEL,
-					enabled: true,
+					enabled: input.runSelectionAvailable,
+					...(input.runSelectionAvailable ? {} : { disabledReason: NO_RUN_SELECTION_REASON }),
 					action: inspectAction,
 				},
 			],

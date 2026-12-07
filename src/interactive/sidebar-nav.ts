@@ -30,14 +30,14 @@ import {
 	type SidebarNavSnapshot,
 } from "./sidebar-nav-model.js";
 
-/** Non-modal inspection surfaces that may yield cleanly without bypassing any confirmation prompt. */
-const SWITCHABLE_PANEL_STATES: ReadonlySet<string> = new Set([
-	"dispatch-board",
+/**
+ * Overlays that hold read-only inspection state with no hidden text-input or
+ * confirmation sub-prompts. Overlays that can hold active edits or armed prompts
+ * (`tasks`, `memory`, `view`, `settings`, and all modal prompts) are never left
+ * unless the caller explicitly certifies them safe via `isOverlaySafeToLeave`.
+ */
+const DEFAULT_SAFE_READONLY_OVERLAYS: ReadonlySet<OverlayState> = new Set<OverlayState>([
 	"collectives",
-	"tasks",
-	"board",
-	"view",
-	"memory",
 	"context-view",
 	"usage",
 ]);
@@ -47,19 +47,22 @@ const DEFAULT_PROJECT_LIMIT = 8;
 
 export type SidebarProjectActionResult =
 	| { status: "opened"; dir: string; paneId: string | null; tab?: string; name?: string; focused: boolean }
-	| { status: "focused"; kind: "self" | "tab"; dir: string; tabId?: string; name?: string }
+	| { status: "focused"; kind: "self" | "pane"; dir: string; tabId?: string; paneId?: string; name?: string }
+	| { status: "closed"; dir: string; tabId: string; paneId: string; reason: string }
+	| { status: "stale"; reason: string }
+	| { status: "blocked"; reason: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
 
 export type SidebarInspectRunResult =
-	| { status: "opened"; runId: string; selected: boolean }
+	| { status: "inspected"; runId: string }
 	| { status: "not-found"; runId: string }
 	| { status: "blocked"; reason: string }
 	| { status: "unavailable"; reason: string };
 
 export type SidebarSettingsActionResult =
 	| { status: "opened"; area?: SettingsSectionId }
-	| { status: "already-open"; area?: SettingsSectionId }
+	| { status: "already-open" }
 	| { status: "blocked"; reason: string }
 	| { status: "unavailable"; reason: string };
 
@@ -74,26 +77,33 @@ export interface SidebarNavControllerDeps {
 	getRows: () => ReadonlyArray<DispatchBoardRow>;
 	getNeedsInputRunIds?: () => ReadonlySet<string>;
 	getOverlayState: () => OverlayState;
+	/**
+	 * True when an active or parked modal input/approval (for example an ask_user
+	 * round or parked tool-permission call) requires the operator's attention.
+	 */
+	hasPendingModalInput?: () => boolean;
+	/**
+	 * Certifies whether a currently open non-closed overlay holds no active prompt,
+	 * draft, or armed confirmation (such as task add/remove or cancel/steer input).
+	 * Omitted states outside {@link DEFAULT_SAFE_READONLY_OVERLAYS} fail closed.
+	 */
+	isOverlaySafeToLeave?: (state: OverlayState) => boolean;
 	closeOverlay: () => void;
 	openFleetRuns: () => void;
-	/** Optional direct-run focus hook once the Fleet/Agents panel exposes `selectRun`. */
+	/**
+	 * Board-owned exact run selection seam (coordinated with `panels`). Must select
+	 * the exact `runId` and return true only when `runId` is actually selected;
+	 * when absent, `inspectRun` fails closed instead of exposing another run.
+	 */
 	selectRun?: (runId: string, options?: { expandDetail?: boolean }) => boolean;
 	/** Selected run id currently highlighted in the Fleet Runs view, if any. */
 	getSelectedRunId?: () => string | null;
 	openSettings: (area?: SettingsSectionId) => void;
 	canOpenSettings: () => boolean;
-	panes?: Pick<PanesOperations, "handoff" | "focus">;
+	panes?: Pick<PanesOperations, "handoff">;
 	mux?: Pick<
 		MuxContract,
-		| "available"
-		| "detection"
-		| "ownedTabs"
-		| "list"
-		| "isParked"
-		| "liveSnapshot"
-		| "focusPane"
-		| "focusTab"
-		| "focusSelf"
+		"available" | "detection" | "ownedTabs" | "list" | "isParked" | "liveSnapshot" | "focusPane" | "focusSelf"
 	>;
 	/** Injectable metadata-only recent-projects reader for callers or focused verification. */
 	listRecentProjects?: (options: { home: string; limit: number }) => ReadonlyArray<RecentProjectRecord>;
@@ -105,11 +115,11 @@ export interface SidebarNavControllerDeps {
 export interface SidebarNavController {
 	/** Read a fresh Projects/Fleet/Settings snapshot on demand (zero work at startup). */
 	readSnapshot(): Promise<SidebarNavSnapshot>;
-	/** Open a sibling PanCode tab for `dir` in the bound pane host without replacing this session. */
-	openProjectInNewTab(dir: string, options?: { focus?: boolean }): Promise<SidebarProjectActionResult>;
-	/** Focus the current/open tab for `dir` when already open in this window, else open a new tab. */
+	/** Open a foreground sibling PanCode tab for `dir` in the bound pane host without replacing this session. */
+	openProjectInNewTab(dir: string): Promise<SidebarProjectActionResult>;
+	/** Focus a verified live PanCode pane for `dir`, or open a new tab only when a fresh snapshot confirms none is open. */
 	focusOrOpenProject(dir: string): Promise<SidebarProjectActionResult>;
-	/** Open or focus PanCode's Fleet Runs view for `runId` without bypassing active confirmation modals. */
+	/** Select and inspect exact `runId` in PanCode's Fleet Runs view, failing closed if exact selection is unavailable. */
 	inspectRun(runId: string): SidebarInspectRunResult;
 	/** Open PanCode's existing Settings overlay without duplicating settings or bypassing active prompts. */
 	openSettings(area?: SettingsSectionId): SidebarSettingsActionResult;
@@ -117,18 +127,19 @@ export interface SidebarNavController {
 	runAction(action: SidebarMenuAction): Promise<SidebarActionResult>;
 }
 
+/** Expand leading `~` without trimming path bytes (POSIX directories may differ by leading/trailing spaces). */
 function expandHomePath(raw: string, home: string, platform: NodeJS.Platform = process.platform): string {
-	const trimmed = raw.trim();
-	if (trimmed === "~") return home;
-	if (trimmed.startsWith("~/") || (platform === "win32" && trimmed.startsWith("~\\"))) {
-		const rest = trimmed.slice(2).replace(platform === "win32" ? /^[/\\]+/u : /^\/+/u, "");
+	if (raw === "~") return home;
+	if (raw.startsWith("~/") || (platform === "win32" && raw.startsWith("~\\"))) {
+		const rest = raw.slice(2).replace(platform === "win32" ? /^[/\\]+/u : /^\/+/u, "");
 		return rest.length > 0 ? path.resolve(home, rest) : home;
 	}
-	return trimmed;
+	return raw;
 }
 
+/** Strict peer identity check: only PanCode-owned `pancode handoff` peer panes match. */
 function isPancodePeerRecord(record: MuxPaneRecord): boolean {
-	return record.label === PANCODE_HANDOFF_LABEL || (record.kind === "peer" && record.label.startsWith("pancode"));
+	return record.label === PANCODE_HANDOFF_LABEL && (record.kind === undefined || record.kind === "peer");
 }
 
 function canonicalOrResolved(dir: string): string {
@@ -140,54 +151,85 @@ function noHostProjectReason(dir: string, home: string): string {
 	return `No pane host is active in this session. Open another terminal in ${shown} and run \`pancode\`.`;
 }
 
+type LiveTabsReadResult = { status: "ok"; tabs: SidebarLiveProjectTab[] } | { status: "unreachable" };
+
 /** Create the shared, layout-independent Sidebar C controller for one interactive session. */
 export function createSidebarNavController(deps: SidebarNavControllerDeps): SidebarNavController {
-	// Remembers canonical dirs for PanCode tabs created via this controller when the host has not yet reported pane.cwd.
+	// Remembers canonical dirs for PanCode tabs created via this controller only while the host reports pane.cwd === null.
 	const rememberedTabCwds = new Map<string, string>();
 	const projectLimit = Math.max(1, Math.floor(deps.projectLimit ?? DEFAULT_PROJECT_LIMIT));
 
 	const currentHome = (): string => canonicalOrResolved(deps.getHome?.() ?? homedir());
 	const currentCwd = (): string => canonicalOrResolved(deps.getCwd());
 
+	const isOverlaySafe = (state: OverlayState): boolean => {
+		if (state === "closed") return true;
+		if (deps.isOverlaySafeToLeave !== undefined) return deps.isOverlaySafeToLeave(state);
+		return DEFAULT_SAFE_READONLY_OVERLAYS.has(state);
+	};
+
+	const modalInputBlocker = (actionWords: string): string | null => {
+		if (deps.hasPendingModalInput?.() === true) {
+			return `Finish the active or pending prompt before ${actionWords}.`;
+		}
+		const state = deps.getOverlayState();
+		if (state !== "closed" && !isOverlaySafe(state)) {
+			return `Finish the active prompt before ${actionWords}.`;
+		}
+		return null;
+	};
+
 	const resolveTargetDir = (rawDir: string): { ok: true; dir: string } | { ok: false; reason: string } => {
-		const trimmed = rawDir.trim();
-		if (trimmed.length === 0) return { ok: false, reason: "Folder path cannot be empty." };
-		const expanded = expandHomePath(trimmed, currentHome());
+		if (rawDir.length === 0 || rawDir.includes("\0")) {
+			return { ok: false, reason: "Folder path cannot be empty." };
+		}
+		const expanded = expandHomePath(rawDir, currentHome());
 		const candidate = path.isAbsolute(expanded) ? expanded : path.resolve(currentCwd(), expanded);
 		const canonical = existingProjectDir(candidate);
 		if (canonical === null) {
 			return {
 				ok: false,
-				reason: `Folder does not exist or is not a directory: ${sanitizeCallTargetText(trimmed)}`,
+				reason: `Folder does not exist or is not a directory: ${sanitizeCallTargetText(rawDir)}`,
 			};
 		}
 		return { ok: true, dir: canonical };
 	};
 
-	const readLiveProjectTabs = async (activeDir: string): Promise<SidebarLiveProjectTab[]> => {
+	const livePaneCanonicalDir = (paneId: string, liveCwd: string | null): string | null => {
+		if (liveCwd !== null) {
+			rememberedTabCwds.delete(paneId);
+			return existingProjectDir(liveCwd);
+		}
+		const remembered = rememberedTabCwds.get(paneId);
+		return remembered === undefined ? null : existingProjectDir(remembered);
+	};
+
+	const readLiveProjectTabs = async (activeDir: string): Promise<LiveTabsReadResult> => {
 		const mux = deps.mux;
 		if (!mux?.available()) {
 			rememberedTabCwds.clear();
-			return [];
+			return { status: "unreachable" };
 		}
+		const snapshot = await mux.liveSnapshot();
+		if (snapshot === null) return { status: "unreachable" };
 		const liveOwnedRecords = mux.list();
 		const liveIds = new Set(liveOwnedRecords.map((record) => record.ref.paneId));
 		for (const paneId of rememberedTabCwds.keys()) {
 			if (!liveIds.has(paneId)) rememberedTabCwds.delete(paneId);
 		}
-		const snapshot = await mux.liveSnapshot();
 		const self = mux.detection().self;
 		const tabs: SidebarLiveProjectTab[] = [];
-		const snapshotTabs = new Map(snapshot?.tabs.map((tab) => [tab.tabId, tab]) ?? []);
-		const snapshotPanes = new Map(snapshot?.panes.map((pane) => [pane.paneId, pane]) ?? []);
-		if (self.tabId !== null) {
+		const snapshotTabs = new Map(snapshot.tabs.map((tab) => [tab.tabId, tab]));
+		const snapshotPanes = new Map(snapshot.panes.map((pane) => [pane.paneId, pane]));
+		const selfPane = self.paneId !== null ? snapshotPanes.get(self.paneId) : undefined;
+		if (self.tabId !== null && self.paneId !== null && selfPane !== undefined && selfPane.tabId === self.tabId) {
 			const selfTab = snapshotTabs.get(self.tabId);
 			tabs.push({
 				dir: activeDir,
 				tabId: self.tabId,
 				paneId: self.paneId,
 				name: selfTab?.label || path.basename(activeDir) || activeDir,
-				focused: selfTab?.focused ?? snapshot?.focusedTabId === self.tabId,
+				focused: selfTab?.focused ?? snapshot.focusedTabId === self.tabId,
 				isSelf: true,
 			});
 		}
@@ -197,13 +239,12 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 			const paneId = record.ref.paneId;
 			if (mux.isParked(paneId)) continue;
 			const livePane = snapshotPanes.get(paneId);
-			const tabId = livePane?.tabId ?? record.ref.tabId;
+			if (livePane === undefined) continue;
+			const tabId = livePane.tabId;
 			if (tabId === self.tabId) continue;
 			const ownedTab = ownedTabsById.get(tabId);
 			if (ownedTab === undefined) continue;
-			const rawCwd = livePane?.cwd ?? rememberedTabCwds.get(paneId) ?? null;
-			if (rawCwd === null) continue;
-			const canonical = existingProjectDir(rawCwd);
+			const canonical = livePaneCanonicalDir(paneId, livePane.cwd);
 			if (canonical === null) continue;
 			const liveTab = snapshotTabs.get(tabId);
 			tabs.push({
@@ -211,17 +252,57 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 				tabId,
 				paneId,
 				name: ownedTab.name || liveTab?.label || path.basename(canonical) || canonical,
-				focused: liveTab?.focused ?? snapshot?.focusedTabId === tabId,
+				focused: liveTab?.focused ?? snapshot.focusedTabId === tabId,
 				isSelf: false,
 			});
 		}
-		return tabs;
+		return { status: "ok", tabs };
 	};
 
-	const openProjectInNewTab = async (
+	const focusSelfVerified = async (
 		dir: string,
-		options?: { focus?: boolean },
+		expected?: { tabId: string; paneId: string | null },
 	): Promise<SidebarProjectActionResult> => {
+		const mux = deps.mux;
+		if (!mux?.available()) {
+			if (expected !== undefined && expected.tabId !== "self") {
+				return { status: "unavailable", reason: "The pane host is no longer reachable." };
+			}
+			return { status: "focused", kind: "self", dir };
+		}
+		const snapshot = await mux.liveSnapshot();
+		if (snapshot === null) {
+			return { status: "unavailable", reason: "Could not reach the pane host to verify the current PanCode pane." };
+		}
+		const self = mux.detection().self;
+		const selfPane = self.paneId !== null ? snapshot.panes.find((pane) => pane.paneId === self.paneId) : undefined;
+		if (self.paneId === null || selfPane === undefined || (self.tabId !== null && selfPane.tabId !== self.tabId)) {
+			return { status: "stale", reason: "Current PanCode pane is not present in its expected tab." };
+		}
+		if (
+			expected !== undefined &&
+			((expected.tabId !== "self" && self.tabId !== expected.tabId) ||
+				(expected.paneId !== null && self.paneId !== expected.paneId))
+		) {
+			return { status: "stale", reason: "Current PanCode pane identity changed." };
+		}
+		const postAwaitBlocked = modalInputBlocker("focusing the current PanCode pane");
+		if (postAwaitBlocked !== null) return { status: "blocked", reason: postAwaitBlocked };
+		const focused = await mux.focusSelf();
+		return focused
+			? {
+					status: "focused",
+					kind: "self",
+					dir,
+					...(self.tabId !== null ? { tabId: self.tabId } : {}),
+					paneId: self.paneId,
+				}
+			: { status: "unavailable", reason: "Could not focus the current PanCode pane." };
+	};
+
+	const openProjectInNewTab = async (dir: string): Promise<SidebarProjectActionResult> => {
+		const blocked = modalInputBlocker("opening a project tab");
+		if (blocked !== null) return { status: "blocked", reason: blocked };
 		const resolved = resolveTargetDir(dir);
 		if (!resolved.ok) return { status: "refused", reason: resolved.reason };
 		const mux = deps.mux;
@@ -240,14 +321,9 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 			return { status: "unavailable", reason: result.detail };
 		}
 		if (result.paneId !== null) rememberedTabCwds.set(result.paneId, resolved.dir);
-		let focused = false;
-		if (options?.focus !== false) {
-			if (result.paneId !== null) {
-				focused = await mux.focusPane(result.paneId);
-			} else if (result.tab !== undefined) {
-				focused = (await panes.focus(result.tab)).status === "focused";
-			}
-		}
+		// Focus only the owned PanCode pane id we created, never a whole tab by name, and never steal focus from a modal that arrived mid-handoff.
+		const canFocusNow = result.paneId !== null && modalInputBlocker("focusing the new project tab") === null;
+		const focused = canFocusNow && result.paneId !== null ? await mux.focusPane(result.paneId) : false;
 		return {
 			status: "opened",
 			dir: resolved.dir,
@@ -261,87 +337,176 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 	const focusProjectTab = async (
 		target: Extract<SidebarMenuAction, { kind: "focus-project-tab" }>,
 	): Promise<SidebarProjectActionResult> => {
+		const blocked = modalInputBlocker("switching tabs");
+		if (blocked !== null) return { status: "blocked", reason: blocked };
 		const resolved = resolveTargetDir(target.dir);
 		if (!resolved.ok) return { status: "refused", reason: resolved.reason };
-		const mux = deps.mux;
-		if (target.isSelf || resolved.dir === currentCwd()) {
-			if (mux?.available()) await mux.focusSelf();
-			return { status: "focused", kind: "self", dir: resolved.dir };
+		if (target.isSelf) {
+			if (resolved.dir !== currentCwd()) {
+				return { status: "stale", reason: "Current session workspace changed." };
+			}
+			return focusSelfVerified(resolved.dir, { tabId: target.tabId, paneId: target.paneId });
 		}
+		const mux = deps.mux;
 		if (!mux?.available()) {
 			return { status: "unavailable", reason: noHostProjectReason(resolved.dir, currentHome()) };
 		}
-		const focused = target.paneId !== null ? await mux.focusPane(target.paneId) : await mux.focusTab(target.tabId);
-		if (focused) {
-			const owned = mux.ownedTabs().find((tab) => tab.tabId === target.tabId);
+		if (target.paneId === null) {
+			return { status: "stale", reason: "Target project tab has no owned PanCode pane id to focus." };
+		}
+		const snapshot = await mux.liveSnapshot();
+		if (snapshot === null) {
+			return { status: "unavailable", reason: "Could not reach the pane host to verify the target pane." };
+		}
+		const record = mux.list().find((entry) => entry.ref.paneId === target.paneId);
+		if (record === undefined) {
+			rememberedTabCwds.delete(target.paneId);
 			return {
-				status: "focused",
-				kind: "tab",
+				status: "closed",
 				dir: resolved.dir,
 				tabId: target.tabId,
-				...(owned !== undefined ? { name: owned.name } : {}),
+				paneId: target.paneId,
+				reason: "Target project pane is no longer open.",
 			};
 		}
-		// The previously seen tab closed concurrently; open a fresh sibling tab for the project.
-		return openProjectInNewTab(resolved.dir);
+		if (!isPancodePeerRecord(record)) {
+			return { status: "stale", reason: "Target pane is not an owned PanCode peer pane." };
+		}
+		const livePane = snapshot.panes.find((pane) => pane.paneId === target.paneId);
+		if (livePane === undefined) {
+			rememberedTabCwds.delete(target.paneId);
+			return {
+				status: "closed",
+				dir: resolved.dir,
+				tabId: target.tabId,
+				paneId: target.paneId,
+				reason: "Target project pane is no longer live.",
+			};
+		}
+		if (mux.isParked(target.paneId)) {
+			return { status: "stale", reason: "Target PanCode pane is parked." };
+		}
+		const selfTabId = mux.detection().self.tabId;
+		const ownedTab = mux.ownedTabs().find((tab) => tab.tabId === livePane.tabId);
+		if (ownedTab === undefined || livePane.tabId !== target.tabId || livePane.tabId === selfTabId) {
+			return { status: "stale", reason: "Target PanCode pane moved out of its owned project tab." };
+		}
+		const liveDir = livePaneCanonicalDir(target.paneId, livePane.cwd);
+		if (liveDir !== resolved.dir) {
+			return { status: "stale", reason: "Target PanCode pane workspace changed." };
+		}
+		const postAwaitBlocked = modalInputBlocker("switching tabs");
+		if (postAwaitBlocked !== null) return { status: "blocked", reason: postAwaitBlocked };
+		// Focus only the verified matching PanCode pane; never focus a whole mixed tab or spawn a duplicate on failure.
+		const focused = await mux.focusPane(target.paneId);
+		return focused
+			? {
+					status: "focused",
+					kind: "pane",
+					dir: resolved.dir,
+					tabId: ownedTab.tabId,
+					paneId: target.paneId,
+					name: ownedTab.name,
+				}
+			: { status: "unavailable", reason: `Could not focus the PanCode pane in tab '${ownedTab.name}'.` };
 	};
 
 	const focusOrOpenProject = async (dir: string): Promise<SidebarProjectActionResult> => {
+		const blocked = modalInputBlocker("opening or switching project tabs");
+		if (blocked !== null) return { status: "blocked", reason: blocked };
 		const resolved = resolveTargetDir(dir);
 		if (!resolved.ok) return { status: "refused", reason: resolved.reason };
 		const activeDir = currentCwd();
 		if (resolved.dir === activeDir) {
-			if (deps.mux?.available()) await deps.mux.focusSelf();
-			return { status: "focused", kind: "self", dir: resolved.dir };
+			return focusSelfVerified(resolved.dir);
 		}
-		if (deps.mux?.available()) {
-			const liveTabs = await readLiveProjectTabs(activeDir);
-			const match = liveTabs.find((tab) => !tab.isSelf && tab.dir === resolved.dir);
-			if (match !== undefined) {
-				return focusProjectTab({
-					kind: "focus-project-tab",
-					dir: resolved.dir,
-					tabId: match.tabId,
-					paneId: match.paneId,
-					isSelf: false,
-				});
-			}
+		const mux = deps.mux;
+		if (!mux?.available()) {
+			return { status: "unavailable", reason: noHostProjectReason(resolved.dir, currentHome()) };
+		}
+		const live = await readLiveProjectTabs(activeDir);
+		if (live.status === "unreachable") {
+			// Never spawn a duplicate tab when the host did not answer whether one is already open.
+			return { status: "unavailable", reason: "Could not reach the pane host to check open project tabs." };
+		}
+		const postAwaitBlocked = modalInputBlocker("opening or switching project tabs");
+		if (postAwaitBlocked !== null) return { status: "blocked", reason: postAwaitBlocked };
+		const matches = live.tabs.filter((tab) => !tab.isSelf && tab.dir === resolved.dir);
+		const match = matches.find((tab) => tab.focused) ?? matches[0];
+		if (match !== undefined) {
+			const focused = await mux.focusPane(match.paneId);
+			return focused
+				? {
+						status: "focused",
+						kind: "pane",
+						dir: resolved.dir,
+						tabId: match.tabId,
+						paneId: match.paneId,
+						name: match.name,
+					}
+				: { status: "unavailable", reason: `Could not focus the PanCode pane in tab '${match.name}'.` };
 		}
 		return openProjectInNewTab(resolved.dir);
 	};
 
-	const yieldSwitchablePanel = (keepState?: string): boolean => {
+	const yieldSafeOverlay = (keepState?: OverlayState): boolean => {
 		const state = deps.getOverlayState();
 		if (state === "closed" || (keepState !== undefined && state === keepState)) return true;
-		if (!SWITCHABLE_PANEL_STATES.has(state)) return false;
+		if (!isOverlaySafe(state)) return false;
 		deps.closeOverlay();
-		// Closing a panel retries any parked approval/ask_user card; never clobber a modal that surfaced.
-		return deps.getOverlayState() === "closed";
+		// Closing an overlay retries any parked approval/ask_user card; never clobber a modal that surfaced.
+		return deps.getOverlayState() === "closed" && deps.hasPendingModalInput?.() !== true;
 	};
 
 	const inspectRun = (runId: string): SidebarInspectRunResult => {
+		const blocked = modalInputBlocker("inspecting a run");
+		if (blocked !== null) return { status: "blocked", reason: blocked };
 		const exists = deps.getRows().some((row) => row.runId === runId);
 		if (!exists) return { status: "not-found", runId };
-		if (!yieldSwitchablePanel("dispatch-board")) {
+		if (deps.selectRun === undefined) {
+			return { status: "unavailable", reason: "Direct run selection is unavailable on the Fleet Runs board." };
+		}
+		if (!yieldSafeOverlay("dispatch-board")) {
 			return { status: "blocked", reason: "Finish the active prompt before inspecting a run." };
 		}
+		let openedNow = false;
 		if (deps.getOverlayState() === "closed") {
 			deps.openFleetRuns();
+			const afterOpen = deps.getOverlayState();
+			if (afterOpen !== "dispatch-board") {
+				return afterOpen === "closed"
+					? { status: "unavailable", reason: "Fleet Runs could not be opened." }
+					: { status: "blocked", reason: "Finish the active prompt before inspecting a run." };
+			}
+			openedNow = true;
 		}
-		if (deps.getOverlayState() !== "dispatch-board") {
-			return { status: "unavailable", reason: "Fleet Runs could not be opened." };
+		const selected = deps.selectRun(runId, { expandDetail: true });
+		const exactMatch = selected && (deps.getSelectedRunId === undefined || deps.getSelectedRunId() === runId);
+		if (!exactMatch) {
+			// Never leave a freshly opened board exposing a different run to steering or cancel.
+			if (openedNow && deps.getOverlayState() === "dispatch-board") deps.closeOverlay();
+			return { status: "not-found", runId };
 		}
-		const selected =
-			deps.selectRun !== undefined ? deps.selectRun(runId, { expandDetail: true }) : deps.getSelectedRunId?.() === runId;
 		deps.requestRender?.();
-		return { status: "opened", runId, selected };
+		return { status: "inspected", runId };
 	};
 
 	const openSettings = (area?: SettingsSectionId): SidebarSettingsActionResult => {
-		if (deps.getOverlayState() === "settings") {
-			return { status: "already-open", ...(area !== undefined ? { area } : {}) };
+		if (!deps.canOpenSettings()) {
+			return { status: "unavailable", reason: "Settings is unavailable in this session." };
 		}
-		if (!yieldSwitchablePanel()) {
+		if (deps.getOverlayState() === "settings") {
+			if (area !== undefined) {
+				return {
+					status: "blocked",
+					reason: "Settings is already open; close it before navigating to a specific Settings section.",
+				};
+			}
+			return { status: "already-open" };
+		}
+		const blocked = modalInputBlocker("opening Settings");
+		if (blocked !== null) return { status: "blocked", reason: blocked };
+		if (!yieldSafeOverlay()) {
 			return { status: "blocked", reason: "Finish the active prompt before opening Settings." };
 		}
 		deps.openSettings(area);
@@ -359,15 +524,16 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 			deps.listRecentProjects !== undefined
 				? deps.listRecentProjects({ home, limit: projectLimit })
 				: collectRecentProjects({ home, limit: projectLimit, sessionsPerWorkspace: 0 });
-		const liveTabs = panesAvailable ? await readLiveProjectTabs(activeDir) : [];
+		const live = panesAvailable ? await readLiveProjectTabs(activeDir) : null;
 		const needsInputRunIds = deps.getNeedsInputRunIds?.();
 		return buildSidebarNavSnapshot({
 			currentCwd: activeDir,
 			home,
 			panesAvailable,
 			settingsAvailable: deps.canOpenSettings(),
+			runSelectionAvailable: deps.selectRun !== undefined,
 			recentProjects,
-			liveTabs,
+			liveTabs: live?.status === "ok" ? live.tabs : [],
 			rows: deps.getRows(),
 			...(needsInputRunIds !== undefined ? { needsInputRunIds } : {}),
 			projectLimit,

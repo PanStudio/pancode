@@ -128,9 +128,11 @@ function toProjectEntry(record: RecentProjectRecord): HomeEntry & { kind: "proje
 	};
 }
 
-function discoveredProjects(sources: HomeEntrySources, home: string): Array<HomeEntry & { kind: "project" }> {
-	return sources
-		.discover(home)
+function discoveredProjects(
+	discover: HomeEntrySources["discover"],
+	home: string,
+): Array<HomeEntry & { kind: "project" }> {
+	return discover(home)
 		.slice(0, MAX_RECENT_PROJECTS)
 		.map((item) => ({
 			kind: "project",
@@ -148,7 +150,7 @@ function sessionActivityKey(meta: SessionMeta): string {
 }
 
 function resumeEntries(
-	sources: HomeEntrySources,
+	sessionsForCwd: HomeEntrySources["sessionsForCwd"],
 	projects: ReadonlyArray<RecentProjectRecord>,
 	usePrereadSessions: boolean,
 ): HomeEntry[] {
@@ -161,7 +163,7 @@ function resumeEntries(
 			sessions = [];
 			for (const recordedCwd of project.recordedCwds) {
 				try {
-					sessions.push(...sources.sessionsForCwd(recordedCwd));
+					sessions.push(...sessionsForCwd(recordedCwd));
 				} catch {
 					// Skip unreadable bucket lookups so other recorded spellings still populate.
 				}
@@ -231,19 +233,14 @@ export function buildHomeEntries(input: HomeEntriesInput): HomeSection[] {
 		folder,
 		...(input.sources?.workspaces !== undefined ? { workspaces: input.sources.workspaces } : {}),
 	});
-	const sources: HomeEntrySources = {
-		workspaces: () => [],
-		sessionsForCwd: listSessionMetasForCwd,
-		discover: discoverProjectFolders,
-		folder,
-		...input.sources,
-	};
-	const projects = recent.length > 0 ? recent.map(toProjectEntry) : discoveredProjects(sources, input.home);
+	const sessionsForCwd = input.sources?.sessionsForCwd ?? listSessionMetasForCwd;
+	const discover = input.sources?.discover ?? discoverProjectFolders;
+	const projects = recent.length > 0 ? recent.map(toProjectEntry) : discoveredProjects(discover, input.home);
 	const sections: HomeSection[] = [];
 	if (projects.length > 0) {
 		sections.push({ id: "projects", title: recent.length > 0 ? "Recent projects" : "Projects", entries: projects });
 	}
-	const resume = resumeEntries(sources, recent, !hasCustomSessions && !hasCustomWorkspaces);
+	const resume = resumeEntries(sessionsForCwd, recent, !hasCustomSessions && !hasCustomWorkspaces);
 	if (resume.length > 0) sections.push({ id: "resume", title: "Resume a session", entries: resume });
 	sections.push({ id: "start", title: "Start", entries: startEntries(input.cwd, input.home) });
 	return sections;
