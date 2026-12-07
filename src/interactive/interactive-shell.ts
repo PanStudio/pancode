@@ -3,12 +3,8 @@
 import { join } from "node:path";
 import { detectEditorTerminal } from "../core/editor-terminal.js";
 import { makeDirectorySync } from "../core/make-directory.js";
-import {
-	herdrOuterTerminalSupportsKitty,
-	isInsideHerdr,
-	recognizedImageProtocolOverride,
-	terminalSupportsSixel,
-} from "../core/terminal-background.js";
+import { recognizedImageProtocolOverride, terminalSupportsSixel } from "../core/terminal-background.js";
+import { hostHyperlinks, hostImageProtocol, isInsideHerdr } from "../core/terminal-host.js";
 import { setShutdownTextWrapper } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
@@ -233,31 +229,37 @@ export function applyEscapeTimeoutDefault(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
- * Reconcile pi-tui's environment-detected image capabilities with what actually reaches
- * the screen before `TUI.start()` queries cell pixel dimensions with `CSI 16 t`:
- *   - A `PI_IMAGE_PROTOCOL` value pi-tui recognizes always wins.
- *   - Inside herdr, pi-tui unconditionally reports `"kitty"` because herdr's embedded
- *     `libghostty` answers Kitty queries itself, even when the outer terminal (such as
- *     Windows Terminal on WSL2) cannot render Kitty placements and leaves blank rows.
- *     Demote to `null` unless the outer terminal advertises a Kitty-capable host.
- *   - Inside VS Code's integrated terminal (outside herdr), promote to `"iterm2"` when
- *     the startup DA1 probe observed Sixel parameter `4` (`@xterm/addon-image` active,
- *     meaning `terminal.integrated.enableImages` and WebGL are both on).
+ * Reconcile pi-tui's environment-detected capabilities with what reaches the screen before `TUI.start()` queries
+ * cell pixel dimensions with `CSI 16 t`:
+ *   - A `PI_IMAGE_PROTOCOL` or `PI_HYPERLINKS` value pi-tui recognizes always wins.
+ *   - The host decides where pi-tui cannot tell (terminal-host.ts): inside herdr a picture needs a terminal around
+ *     herdr that draws Kitty placements, since herdr's embedded `libghostty` answers Kitty queries itself even when
+ *     the outer terminal (such as Windows Terminal on WSL2) leaves blank rows; PanTerm draws Kitty graphics and OSC 8
+ *     links.
+ *   - Inside VS Code's integrated terminal (outside herdr), promote to `"iterm2"` when the startup DA1 probe observed
+ *     Sixel parameter `4` (`@xterm/addon-image` active, meaning `terminal.integrated.enableImages` and WebGL are both on).
  */
-function applyTerminalImagePolicy(
+function applyTerminalHostPolicy(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 	sixelSupported: boolean | null = terminalSupportsSixel(),
 ): void {
-	if (recognizedImageProtocolOverride(env) !== null) return;
 	const current = getCapabilities();
-	if (isInsideHerdr(env)) {
-		if (current.images !== null && !herdrOuterTerminalSupportsKitty(env)) {
-			setCapabilities({ ...current, images: null });
-		}
-		return;
+	const imagesForced = recognizedImageProtocolOverride(env) !== null;
+	// pi-tui reads PI_HYPERLINKS as exactly "1" or "0".
+	const linksForced = env.PI_HYPERLINKS === "1" || env.PI_HYPERLINKS === "0";
+	let images = imagesForced ? current.images : hostImageProtocol(current.images, env);
+	if (
+		!imagesForced &&
+		images === null &&
+		sixelSupported === true &&
+		!isInsideHerdr(env) &&
+		detectEditorTerminal(env)?.id === "vscode"
+	) {
+		images = "iterm2";
 	}
-	if (detectEditorTerminal(env)?.id !== "vscode" || sixelSupported !== true) return;
-	if (current.images === null) setCapabilities({ ...current, images: "iterm2" });
+	const hyperlinks = linksForced ? current.hyperlinks : hostHyperlinks(current.hyperlinks, env);
+	if (images !== current.images || hyperlinks !== current.hyperlinks)
+		setCapabilities({ ...current, images, hyperlinks });
 }
 
 /** Fullscreen engine options for the process terminal. */
@@ -435,7 +437,7 @@ export function createProcessInteractiveShell(
 				(() => {
 					applyEscapeTimeoutDefault();
 					applyProgramStatusPolicy();
-					applyTerminalImagePolicy();
+					applyTerminalHostPolicy();
 					return new ProcessTerminal();
 				}),
 			createTui: (terminal) => {

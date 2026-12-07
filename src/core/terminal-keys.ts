@@ -10,8 +10,10 @@
  */
 
 import { detectEditorTerminal } from "./editor-terminal.js";
+import { terminalHost } from "./terminal-host.js";
 
 export type TerminalKeyLayerId =
+	| "panterm"
 	| "vscode"
 	| "jetbrains"
 	| "zed"
@@ -88,6 +90,9 @@ function hasEnv(env: Readonly<Record<string, string | undefined>>, key: string):
 }
 
 const TERMINAL_PROFILES: Readonly<Record<TerminalEmulatorId, TerminalProfile>> = {
+	// PanTerm answers the Kitty keyboard protocol (`?0u`, then `?9u` after a push, at the fork gate) and its generated
+	// config sets Option as Alt on macOS, so no hint applies.
+	panterm: { name: "PanTerm", csiU: true },
 	vscode: {
 		name: "VS Code",
 		takesCtrlG: true,
@@ -137,6 +142,8 @@ function matchTerminal(
 	env: Readonly<Record<string, string | undefined>>,
 	platform: NodeJS.Platform,
 ): readonly [TerminalEmulatorId, string] | null {
+	const panterm = terminalHost(env).panterm;
+	if (panterm !== null) return ["panterm", panterm];
 	const editor = detectEditorTerminal(env);
 	if (editor !== null) return [editor.id, editor.signal];
 
@@ -193,7 +200,6 @@ function detectMultiplexerLayers(env: Readonly<Record<string, string | undefined
 	const specs: LayerSpec[] = [];
 	const term = envVal(env, "TERM");
 	const termLower = term.toLowerCase();
-	const termProgramLower = envVal(env, "TERM_PROGRAM").toLowerCase();
 
 	if (hasEnv(env, "TMUX") || (!hasEnv(env, "STY") && termLower.startsWith("tmux"))) {
 		specs.push({
@@ -215,15 +221,8 @@ function detectMultiplexerLayers(env: Readonly<Record<string, string | undefined
 			hint: "Ctrl+\\ opens the menu, or choose zellij's Unlock-First preset",
 		});
 	}
-	if (hasEnv(env, "HERDR_ENV") || termProgramLower === "herdr") {
-		specs.push({
-			layer: {
-				id: "panes",
-				name: "terminal panes",
-				signal: hasEnv(env, "HERDR_ENV") ? "HERDR_ENV" : "TERM_PROGRAM=herdr",
-			},
-		});
-	}
+	const herdr = terminalHost(env).herdr;
+	if (herdr !== null) specs.push({ layer: { id: "panes", name: "terminal panes", signal: herdr } });
 	return specs;
 }
 

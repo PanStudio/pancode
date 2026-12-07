@@ -198,7 +198,11 @@ export async function maybeLaunchWorkspace(
 	// terminal paints behind it or how large it is. This process still owns the real terminal, so it asks and
 	// hands both on.
 	const { probeTerminalBackground, terminalHandover } = await import("../core/terminal-background.js");
+	const { outerTerminalHandover } = await import("../core/terminal-host.js");
 	await probeTerminalBackground();
+	// herdr overwrites TERM_PROGRAM and answers XTVERSION in its panes, so the host's server, and with it every pane
+	// and the session, learns from this process whether the window around them is PanTerm.
+	Object.assign(process.env, outerTerminalHandover());
 	const result = await launchWorkspace({
 		herdrPath: herdr.binaryPath,
 		herdrVersion: herdr.version,
