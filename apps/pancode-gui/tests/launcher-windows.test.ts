@@ -1,24 +1,28 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+	detectWslPancodeScript,
 	installWindowsLauncher,
 	nativeWindowsLaunchArguments,
 	uninstallWindowsLauncher,
 	visibleWslArguments,
 	visibleWslScript,
+	WSL_PANCODE_PROBE_SH,
 	windowsArgument,
 	windowsLauncherStatus,
 	windowsToWsl,
 	wslLaunchArguments,
 } from "../server/launcher/windows.js";
 import { windowsAppScript } from "../server/launcher/windows-app.js";
+import { findPanterm, findWindowsPanterm } from "../server/pancode/http-shims.js";
 import { isWsl, runWindowsPowerShell } from "../server/process-policy.js";
 
 test("Windows launch wrapper retains literal WSL arguments and reports exit failures with a timeout", () => {
@@ -182,7 +186,7 @@ test("native Windows launcher creates hash-verified Start Menu entry, rotates ic
 	await installWindowsLauncher(directory, { ...launch, icon: icon2 }, [programs, "", local], "win32", runPs);
 	await assert.rejects(readFile(firstIcon.path), { code: "ENOENT" });
 	// Modifying any owned file is detected strictly and blocks both refresh and uninstall.
-	const menuPath = join(programs, "PanCode (Windows).lnk");
+	const menuPath = join(programs, "PanCode.lnk");
 	const menuBytes = await readFile(menuPath);
 	await writeFile(menuPath, "edited by hand");
 	assert.equal(await windowsLauncherStatus(directory, "win32"), "modified");
@@ -303,7 +307,7 @@ test("native Windows fresh install failure removes the new icon and empty pancod
 	assert.equal(await f.exists(join(f.local, "pancode", "gui")), false, "empty gui folder must be removed");
 	assert.equal(await f.exists(join(f.local, "pancode")), false, "empty pancode folder must be removed");
 	assert.equal(await f.exists(join(f.directory, "windows.json")), false, "no record may be written");
-	assert.equal(await f.exists(join(f.programs, "PanCode (Windows).lnk")), false);
+	assert.equal(await f.exists(join(f.programs, "PanCode.lnk")), false);
 	assert.equal(await windowsLauncherStatus(f.directory, "win32"), "absent");
 });
 
@@ -353,4 +357,250 @@ test("native Windows refresh failure with the same icon preserves the owned icon
 	assert.deepEqual(await readdir(f.appDirectory), [ownedIcon]);
 	assert.deepEqual(await readFile(join(f.appDirectory, ownedIcon)), ownedBytes);
 	assert.equal(await windowsLauncherStatus(f.directory, "win32"), "installed");
+});
+
+test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else native), resolves contract before PATH, and migrates 0.9.8 PanCode (Windows).lnk + pins", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-win-panterm-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const directory = join(root, "background");
+	const programs = join(root, "Programs");
+	const local = join(root, "Local");
+	const pinFolder = join(root, "TaskBar");
+	const pathBin = join(root, "PathBin");
+	const installRoot = join(root, "install");
+	const versionDir = join(installRoot, "versions/0.9.9");
+	const serverEntry = join(versionDir, "lib/node_modules/pancode/dist/gui/server.js");
+	const versionNode = join(versionDir, "node.exe");
+	const stableLauncher = join(root, "bin/pancode.exe");
+	await mkdir(directory, { recursive: true });
+	await mkdir(programs, { recursive: true });
+	await mkdir(pinFolder, { recursive: true });
+	await mkdir(pathBin, { recursive: true });
+	await mkdir(join(versionDir, "lib/node_modules/pancode/dist/gui"), { recursive: true });
+	await mkdir(join(root, "bin"), { recursive: true });
+	await writeFile(serverEntry, "");
+	await writeFile(versionNode, "");
+	await writeFile(stableLauncher, "exe");
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({
+			schema: 3,
+			kind: "pancode-installer",
+			current: versionDir,
+			node: versionNode,
+			launcher: stableLauncher,
+		}),
+	);
+	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const launch = { node: versionNode, entry: serverEntry, icon };
+	const folders = [programs, "", local, pinFolder] as const;
+
+	// Seed a 0.9.8 native shortcut ("PanCode (Windows).lnk") with an invalid manifest to exercise repair + migration.
+	const legacyMenu = join(programs, "PanCode (Windows).lnk");
+	const legacyTarget = "C:\\Windows\\System32\\conhost.exe";
+	const legacyArgs = nativeWindowsLaunchArguments(launch, directory, stableLauncher);
+	await writeFile(legacyMenu, "legacy-lnk");
+	await writeFile(join(directory, "windows.json"), "corrupt-098-manifest");
+
+	// PATH PanTerm is used as fallback when the contract binary is absent; WSL2 distro probe returns null -> native PanCode.
+	const pathPanterm = join(pathBin, "panterm.exe");
+	await writeFile(pathPanterm, "pe-path");
+	const env: NodeJS.ProcessEnv = { SystemRoot: "C:\\Windows", PATH: pathBin, PATHEXT: ".EXE" };
+	let wslProbeReply = "";
+	const pinCalls: Array<{ menuExisted: boolean; values: Record<string, string> }> = [];
+	const wslProbeCalls: Array<{ script: string; values: Record<string, string> }> = [];
+	const runPs = async (script: string, values: Record<string, string> = {}) => {
+		if (values.PANCODE_WIN_SHORTCUT_PATH === legacyMenu)
+			return JSON.stringify({ target: legacyTarget, args: legacyArgs });
+		if (script.includes("--list --verbose")) {
+			wslProbeCalls.push({ script, values });
+			return wslProbeReply;
+		}
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		else if (values.PANCODE_WIN_PIN_FOLDER) {
+			const menuExisted = await stat(join(programs, "PanCode.lnk"))
+				.then(() => true)
+				.catch(() => false);
+			pinCalls.push({ menuExisted, values });
+		}
+		return "";
+	};
+
+	await installWindowsLauncher(directory, launch, folders, "win32", runPs, env);
+	const menuPath = join(programs, "PanCode.lnk");
+	assert.deepEqual(await readdir(programs), ["PanCode.lnk"], "0.9.8 PanCode (Windows).lnk is removed with no duplicate");
+	const shortcut1 = JSON.parse(await readFile(menuPath, "utf8")) as Record<string, string>;
+	assert.equal(shortcut1.PANCODE_WIN_TARGET, pathPanterm);
+	assert.equal(shortcut1.PANCODE_WIN_APP_ID, "dev.pancode.PanCode");
+	assert.equal(shortcut1.PANCODE_WIN_PIN_FOLDER, undefined, "shortcut creation does not rewrite pins before rename");
+	assert.equal(pinCalls.length, 1);
+	assert.equal(pinCalls[0]?.menuExisted, true, "pin rewrite runs after staged rename places PanCode.lnk");
+	assert.equal(pinCalls[0]?.values.PANCODE_WIN_PIN_FOLDER, pinFolder);
+	assert.equal(pinCalls[0]?.values.PANCODE_WIN_PREVIOUS_TARGET, legacyTarget);
+	assert.equal(pinCalls[0]?.values.PANCODE_WIN_PREVIOUS_ARGS, legacyArgs);
+	const manifest1 = JSON.parse(await readFile(join(directory, "windows.json"), "utf8")) as { appDirectory: string };
+	const cfg1 = await readFile(join(manifest1.appDirectory, "panterm", "config.toml"), "utf8");
+	assert.ok(cfg1.includes(stableLauncher.replaceAll("\\", "\\\\")), "native fallback runs native PanCode");
+
+	// Assert the WSL2 probe uses `wsl.exe -d <distro> --exec /bin/sh -s` with probe script on stdin (never `-- /bin/sh -c`).
+	assert.ok(wslProbeCalls.length >= 1);
+	assert.equal(wslProbeCalls[0]?.script, detectWslPancodeScript);
+	assert.equal(wslProbeCalls[0]?.values.PANCODE_WSL_PROBE_SH, WSL_PANCODE_PROBE_SH);
+	assert.ok(detectWslPancodeScript.includes('$psi.Arguments="-d $($d.name) --exec /bin/sh -s"'));
+	assert.ok(detectWslPancodeScript.includes("$p.StandardInput.Write($probe)"));
+	assert.ok(detectWslPancodeScript.includes("$p.WaitForExit(5000)"));
+	assert.ok(!detectWslPancodeScript.includes("/bin/sh -c"));
+	// Verify WSL_PANCODE_PROBE_SH executes cleanly under real POSIX `/bin/sh -s` on stdin.
+	const fakeWslHome = join(root, "fake-wsl-home");
+	await mkdir(join(fakeWslHome, ".local", "bin"), { recursive: true });
+	const fakeWslPancode = join(fakeWslHome, ".local", "bin", "pancode");
+	await writeFile(fakeWslPancode, "#!/bin/sh\nexit 0\n");
+	await chmod(fakeWslPancode, 0o755);
+	const probeRun = spawnSync("/bin/sh", ["-s"], {
+		input: WSL_PANCODE_PROBE_SH,
+		encoding: "utf8",
+		env: { HOME: fakeWslHome, PATH: "/usr/bin:/bin" },
+	});
+	assert.equal(probeRun.status, 0, probeRun.stderr);
+	assert.equal(probeRun.stdout.trim(), `__PANCODE_WSL__=${userInfo().username}\t${fakeWslPancode}`);
+
+	// Place PanTerm at the install-location contract and report a WSL2 distro with PanCode installed.
+	const contractPanterm = join(local, "PanCode", "PanTerm", "panterm.exe");
+	await mkdir(join(local, "PanCode", "PanTerm"), { recursive: true });
+	await writeFile(contractPanterm, "pe-contract");
+	wslProbeReply = JSON.stringify({ distro: "Ubuntu-24.04", user: "dev", command: "/home/dev/.local/bin/pancode" });
+
+	await installWindowsLauncher(directory, launch, folders, "win32", runPs, env);
+	assert.deepEqual(await readdir(programs), ["PanCode.lnk"]);
+	const shortcut2 = JSON.parse(await readFile(menuPath, "utf8")) as Record<string, string>;
+	assert.equal(shortcut2.PANCODE_WIN_TARGET, contractPanterm, "contract PanTerm wins over PATH fallback");
+	assert.equal(pinCalls.length, 2);
+	assert.equal(
+		pinCalls[1]?.values.PANCODE_WIN_PREVIOUS_TARGET,
+		pathPanterm,
+		"pin migration tracks target change to contract",
+	);
+	const cfg2 = await readFile(join(manifest1.appDirectory, "panterm", "config.toml"), "utf8");
+	assert.match(cfg2, /program = "wsl\.exe"/);
+	assert.ok(cfg2.includes('"-d", "Ubuntu-24.04", "-u", "dev"'));
+	assert.ok(cfg2.includes('"/home/dev/.local/bin/pancode"'));
+
+	// Explicit PANCODE_PROGRAMS_DIR ladder override ranks ahead of the %LOCALAPPDATA% contract.
+	const overrideRoot = join(root, "programs-override");
+	const overridePanterm = join(overrideRoot, "panterm", "0.5.32-1", "panterm.exe");
+	await mkdir(join(overrideRoot, "panterm", "0.5.32-1"), { recursive: true });
+	await writeFile(overridePanterm, "pe-override");
+	assert.equal(
+		findPanterm({ platform: "win32", env: { ...env, PANCODE_PROGRAMS_DIR: overrideRoot }, localAppData: local }),
+		overridePanterm,
+	);
+	assert.equal(findPanterm({ platform: "win32", env, localAppData: local }), contractPanterm);
+});
+
+test("native and WSL launchers share one PanCode.lnk owner in both install orders without duplicates or false tamper", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-win-single-owner-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const mountRoot = join(root, "mnt");
+	const winDrive = join(mountRoot, "c");
+	const programsLocal = join(winDrive, "Users", "dev", "Programs");
+	const startupLocal = join(winDrive, "Users", "dev", "Startup");
+	const localLocal = join(winDrive, "Users", "dev", "Local");
+	const pinLocal = join(winDrive, "Users", "dev", "TaskBar");
+	const programsWin = "C:\\Users\\dev\\Programs";
+	const startupWin = "C:\\Users\\dev\\Startup";
+	const localWin = "C:\\Users\\dev\\Local";
+	const pinWin = "C:\\Users\\dev\\TaskBar";
+	for (const d of [programsLocal, startupLocal, localLocal, pinLocal]) await mkdir(d, { recursive: true });
+	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const serverEntry = join(root, "server.js");
+	await writeFile(serverEntry, "");
+	const launch = { node: process.execPath, entry: serverEntry, icon };
+
+	const resolvePath = (p: string) => (/^[A-Za-z]:\\/u.test(p) ? windowsToWsl(p, mountRoot) : p);
+	const makePs =
+		() =>
+		async (script: string, values: Record<string, string> = {}) => {
+			if (values.PANCODE_WIN_SHORTCUT_PATH) {
+				const data = JSON.parse(await readFile(resolvePath(values.PANCODE_WIN_SHORTCUT_PATH), "utf8")) as {
+					target: string;
+					args: string;
+				};
+				return JSON.stringify(data);
+			}
+			if (script.includes("--list --verbose")) return "";
+			if (values.PANCODE_WIN_MENU_PATH) {
+				await writeFile(
+					resolvePath(values.PANCODE_WIN_MENU_PATH),
+					JSON.stringify({ target: values.PANCODE_WIN_TARGET, args: values.PANCODE_WIN_MENU_ARGS }),
+				);
+			}
+			if (values.PANCODE_WIN_STARTUP_PATH) {
+				await writeFile(resolvePath(values.PANCODE_WIN_STARTUP_PATH), "startup-lnk");
+			}
+			return "";
+		};
+	const runPs = makePs();
+	const wslEnv = { WSL_DISTRO_NAME: "Ubuntu-24.04", PATH: "" };
+	const winEnv = { SystemRoot: "C:\\Windows", PATH: "" };
+
+	// Order 1: WSL installs first, then native Windows adopts PanCode.lnk cleanly (1 entry, both healthy).
+	const wslDir1 = join(root, "bg-wsl-1");
+	const winDir1 = join(root, "bg-win-1");
+	await mkdir(wslDir1, { recursive: true });
+	await mkdir(winDir1, { recursive: true });
+	await installWindowsLauncher(wslDir1, launch, [programsWin, startupWin, localWin, pinWin], "linux", runPs, wslEnv, {
+		mountRoot,
+		wsl: true,
+	});
+	await installWindowsLauncher(winDir1, launch, [programsLocal, "", localLocal, pinLocal], "win32", runPs, winEnv);
+	assert.deepEqual(await readdir(programsLocal), ["PanCode.lnk"]);
+	assert.equal(await windowsLauncherStatus(winDir1, "win32"), "installed");
+	assert.equal(await windowsLauncherStatus(wslDir1, "linux"), "installed");
+	// Uninstalling WSL preserves native's adopted PanCode.lnk.
+	assert.equal(await uninstallWindowsLauncher(wslDir1, runPs), "absent");
+	assert.deepEqual(await readdir(programsLocal), ["PanCode.lnk"]);
+	assert.equal(await windowsLauncherStatus(winDir1, "win32"), "installed");
+	assert.equal(await uninstallWindowsLauncher(winDir1, runPs), "absent");
+	assert.deepEqual(await readdir(programsLocal), []);
+
+	// Order 2: Native Windows installs first, then WSL adopts PanCode.lnk cleanly (1 entry, no unverifiedShortcutError).
+	const winDir2 = join(root, "bg-win-2");
+	const wslDir2 = join(root, "bg-wsl-2");
+	await mkdir(winDir2, { recursive: true });
+	await mkdir(wslDir2, { recursive: true });
+	await installWindowsLauncher(winDir2, launch, [programsLocal, "", localLocal, pinLocal], "win32", runPs, winEnv);
+	await installWindowsLauncher(wslDir2, launch, [programsWin, startupWin, localWin, pinWin], "linux", runPs, wslEnv, {
+		mountRoot,
+		wsl: true,
+	});
+	assert.deepEqual(await readdir(programsLocal), ["PanCode.lnk"]);
+	assert.equal(await windowsLauncherStatus(wslDir2, "linux"), "installed");
+	assert.equal(await windowsLauncherStatus(winDir2, "win32"), "installed");
+	// Uninstalling native preserves WSL's adopted PanCode.lnk.
+	assert.equal(await uninstallWindowsLauncher(winDir2, runPs), "absent");
+	assert.deepEqual(await readdir(programsLocal), ["PanCode.lnk"]);
+	assert.equal(await windowsLauncherStatus(wslDir2, "linux"), "installed");
+	assert.equal(await uninstallWindowsLauncher(wslDir2, runPs), "absent");
+	assert.deepEqual(await readdir(programsLocal), []);
+});
+
+test("findWindowsPanterm checks %LOCALAPPDATA%\\PanCode\\PanTerm\\panterm.exe before Windows PATH fallback", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-wsl-panterm-find-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const mountRoot = join(root, "mnt");
+	const pathDir = join(mountRoot, "c", "tools");
+	const contractDir = join(mountRoot, "c", "Users", "alice", "AppData", "Local", "PanCode", "PanTerm");
+	await mkdir(pathDir, { recursive: true });
+	await writeFile(join(pathDir, "panterm.exe"), "pe-path");
+	await chmod(join(pathDir, "panterm.exe"), 0o755);
+	const env = { PATH: pathDir };
+	const localAppData = "C:\\Users\\alice\\AppData\\Local";
+	assert.equal(findWindowsPanterm(env, localAppData, mountRoot), "C:\\tools\\panterm.exe");
+	await mkdir(contractDir, { recursive: true });
+	await writeFile(join(contractDir, "panterm.exe"), "pe-contract");
+	assert.equal(
+		findWindowsPanterm(env, localAppData, mountRoot),
+		"C:\\Users\\alice\\AppData\\Local\\PanCode\\PanTerm\\panterm.exe",
+	);
+	assert.equal(findWindowsPanterm({ PATH: "" }, undefined, mountRoot), null);
 });
