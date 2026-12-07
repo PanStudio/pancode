@@ -52,6 +52,7 @@ export {
 	findPanterm,
 	findWindowsPanterm,
 	pantermConfigDir,
+	pantermConfigFiles,
 	pantermShell,
 	writePantermConfig,
 } from "../../../../src/lib/panterm/config.js";

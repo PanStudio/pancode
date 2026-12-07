@@ -3,12 +3,13 @@
 import { randomUUID } from "node:crypto";
 import { lstat, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, join, sep, win32 } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import {
 	deriveWslMountRoot,
 	findPanterm,
 	findWindowsPanterm,
 	makeDirectory,
+	pantermConfigFiles,
 	pantermShell,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
@@ -181,6 +182,53 @@ async function publish(path: string, value: string | Buffer) {
 	} finally {
 		await rm(temp, { force: true });
 	}
+}
+
+interface FileRollback {
+	snapshot(path: string): Promise<void>;
+	snapshotAll(paths: readonly string[]): Promise<void>;
+	trackCreated(path: string): void;
+	publish(path: string, value: string | Buffer): Promise<void>;
+	restore(emptyDirs?: readonly string[]): Promise<void>;
+}
+
+function createFileRollback(): FileRollback {
+	const priorBytes = new Map<string, Buffer | null>();
+	const snapshot = async (path: string) => {
+		if (priorBytes.has(path)) return;
+		priorBytes.set(path, await bytes(path));
+	};
+	return {
+		snapshot,
+		async snapshotAll(paths) {
+			for (const path of paths) await snapshot(path);
+		},
+		trackCreated(path) {
+			if (!priorBytes.has(path)) priorBytes.set(path, null);
+		},
+		async publish(path, value) {
+			await snapshot(path);
+			await publish(path, value);
+		},
+		async restore(emptyDirs = []) {
+			for (const [path, prior] of [...priorBytes.entries()].reverse()) {
+				if (prior !== null) {
+					await publish(path, prior).catch(() => {
+						/* Best-effort rollback; keep the original install error. */
+					});
+				} else {
+					await unlink(path).catch(() => {
+						/* Best-effort cleanup; keep the original install error. */
+					});
+				}
+			}
+			for (const folder of emptyDirs) {
+				await rmdir(folder).catch(() => {
+					/* Best-effort cleanup; non-empty and missing directories stay untouched. */
+				});
+			}
+		},
+	};
 }
 
 class UnreadableLauncherFileError extends Error {}
@@ -581,9 +629,10 @@ async function writeMenuOwner(
 	mode: "win32" | "wsl",
 	menuSha256: string,
 	manifestPath: string,
+	rollback: FileRollback,
 ): Promise<void> {
 	const record: MenuOwnerRecord = { v: 1, owner, id, mode, menuSha256, manifestPath };
-	await publish(join(guiRoot, menuOwnerFileName), `${JSON.stringify(record, null, 2)}\n`);
+	await rollback.publish(join(guiRoot, menuOwnerFileName), `${JSON.stringify(record, null, 2)}\n`);
 }
 
 async function clearMenuOwnerIfSelf(guiRoot: string, selfId: string): Promise<void> {
@@ -709,19 +758,23 @@ async function loadInstallManifest(directory: string): Promise<InstallManifest> 
 	return { manifest: state.manifest, repairing: false };
 }
 
-async function writeWindowsIcon(iconDir: string, iconPath: string | undefined) {
+async function writeWindowsIcon(iconDir: string, iconPath: string | undefined, rollback: FileRollback) {
 	if (!iconPath) throw new Error("The app icon path is required for the Windows launcher.");
 	const icoBytes = icoFromPng(await readFile(iconPath));
 	// Content-hashed icon name busts Windows Start Menu and Explorer icon caches on icon updates.
 	const iconName = `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico`;
 	const icon = join(iconDir, iconName);
-	const created = (await bytes(icon)) === null;
+	await rollback.snapshot(icon);
 	await makeDirectory(iconDir);
 	await publish(icon, icoBytes);
-	return { icon, iconName, created };
+	return { icon, iconName };
 }
 
-async function recordOwnedFiles(paths: readonly string[], existing: Manifest | null): Promise<Owned[]> {
+async function recordOwnedFiles(
+	paths: readonly string[],
+	existing: Manifest | null,
+	rollback: FileRollback,
+): Promise<Owned[]> {
 	const files: Owned[] = [];
 	for (const path of paths) {
 		const written = await bytes(path);
@@ -729,10 +782,12 @@ async function recordOwnedFiles(paths: readonly string[], existing: Manifest | n
 		files.push({ path, sha256: sha256Hex(written) });
 	}
 	for (const old of existing?.files ?? []) {
-		if (!files.some((file) => file.path === old.path))
+		if (!files.some((file) => file.path === old.path)) {
+			await rollback.snapshot(old.path);
 			await unlink(old.path).catch((error) => {
 				if (!missing(error)) throw error;
 			});
+		}
 	}
 	return files;
 }
@@ -1086,7 +1141,8 @@ async function installNativeWindowsLauncher(
 	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	const matcher = nativeMenuMatcher(directory, appDirectory, pantermDirectory, panterm, env);
 	const manifestFile = join(directory, manifestName);
-	let cleanEmptyRoots = false;
+	const appDirectoryExisted = await isDirectoryPresent(appDirectory);
+	let committed = false;
 	try {
 		return await withMenuOwnerLock(guiRoot, async () => {
 			await makeDirectory(dirname(menu));
@@ -1108,60 +1164,48 @@ async function installNativeWindowsLauncher(
 			const supersededLegacy = existing?.files.some((file) => file.path === legacyMenu)
 				? null
 				: await findHashVerifiedLegacyNativeMenu(legacyMenu, legacyMenu, local, "/mnt", runPs);
-			const { icon, created } = await writeWindowsIcon(appDirectory, launch.icon);
-			const ownsIcon = existing?.files.some((file) => file.path === icon) ?? false;
-			const identitySource = join(appDirectory, "identity.cs");
-			const dataToolsDir = env.PANCODE_DATA_DIR?.trim()
-				? join(env.PANCODE_DATA_DIR.trim(), "tools")
-				: join(resolvePancodeDirs().data, "tools");
-			const previousPantermBytes = new Map<string, Buffer>();
-			if (viaPanterm !== null && existing !== null) {
-				for (const owned of existing.files) {
-					if (
-						owned.path === identitySource ||
-						owned.path === launchScript ||
-						owned.path.startsWith(`${pantermDirectory}${sep}`)
-					) {
-						const prior = await bytes(owned.path);
-						if (prior !== null) previousPantermBytes.set(owned.path, prior);
-					}
-				}
-			}
-			const pantermFiles =
-				viaPanterm === null
-					? []
-					: [...writePantermConfig(pantermDirectory, viaPanterm.shell), identitySource, launchScript];
-			if (viaPanterm !== null) {
-				await publish(identitySource, windowsIdentitySource);
-				await publish(
-					launchScript,
-					windowsEmbeddedLaunchScript({
-						mode: "win32",
-						pantermDir: pantermDirectory,
-						localAppData: local,
-						dataToolsDir,
-						systemRoot,
-						fallbackCommand: viaPanterm.fallbackCommand,
-					}),
-				);
-			}
-			const existingPrevious =
-				existing?.mode === "win32" && (existing.target !== menuTarget || existing.menuArgs !== menuArgs)
-					? { target: existing.target, args: existing.menuArgs }
-					: null;
-			const previousTarget = existingPrevious ?? adoptedSibling ?? supersededLegacy;
-			const altCandidates = [adoptedSibling, supersededLegacy].filter(
-				(candidate): candidate is { target: string; args: string } =>
-					candidate !== null &&
-					previousTarget !== null &&
-					(candidate.target !== previousTarget.target || candidate.args !== previousTarget.args),
-			);
-			const altPreviousTarget = altCandidates[0] ?? null;
-			// WScript.Shell names a shortcut by its .lnk extension, so the staged entry keeps it.
-			const staged = join(dirname(menu), `${basename(menu, ".lnk")}.${randomUUID()}.lnk`);
-			const priorOwnerBytes = await bytes(join(guiRoot, menuOwnerFileName));
-			let wroteOwner = false;
+			const rollback = createFileRollback();
 			try {
+				const { icon } = await writeWindowsIcon(appDirectory, launch.icon, rollback);
+				const ownsIcon = existing?.files.some((file) => file.path === icon) ?? false;
+				const identitySource = join(appDirectory, "identity.cs");
+				const dataToolsDir = env.PANCODE_DATA_DIR?.trim()
+					? join(env.PANCODE_DATA_DIR.trim(), "tools")
+					: join(resolvePancodeDirs().data, "tools");
+				let pantermFiles: string[] = [];
+				if (viaPanterm !== null) {
+					await rollback.snapshotAll(
+						Object.keys(pantermConfigFiles(viaPanterm.shell)).map((relative) => join(pantermDirectory, relative)),
+					);
+					pantermFiles = [...writePantermConfig(pantermDirectory, viaPanterm.shell), identitySource, launchScript];
+					await rollback.publish(identitySource, windowsIdentitySource);
+					await rollback.publish(
+						launchScript,
+						windowsEmbeddedLaunchScript({
+							mode: "win32",
+							pantermDir: pantermDirectory,
+							localAppData: local,
+							dataToolsDir,
+							systemRoot,
+							fallbackCommand: viaPanterm.fallbackCommand,
+						}),
+					);
+				}
+				const existingPrevious =
+					existing?.mode === "win32" && (existing.target !== menuTarget || existing.menuArgs !== menuArgs)
+						? { target: existing.target, args: existing.menuArgs }
+						: null;
+				const previousTarget = existingPrevious ?? adoptedSibling ?? supersededLegacy;
+				const altCandidates = [adoptedSibling, supersededLegacy].filter(
+					(candidate): candidate is { target: string; args: string } =>
+						candidate !== null &&
+						previousTarget !== null &&
+						(candidate.target !== previousTarget.target || candidate.args !== previousTarget.args),
+				);
+				const altPreviousTarget = altCandidates[0] ?? null;
+				// WScript.Shell names a shortcut by its .lnk extension, so the staged entry keeps it.
+				const staged = join(dirname(menu), `${basename(menu, ".lnk")}.${randomUUID()}.lnk`);
+				rollback.trackCreated(staged);
 				await runPs(viaPanterm === null ? nativeShortcutScript : nativePantermShortcutScript, {
 					PANCODE_WIN_MENU_PATH: staged,
 					PANCODE_WIN_TARGET: menuTarget,
@@ -1172,103 +1216,77 @@ async function installNativeWindowsLauncher(
 				});
 				const stagedBytes = await bytes(staged);
 				if (stagedBytes === null) throw new Error("Windows did not create the launcher shortcut.");
-				await writeMenuOwner(guiRoot, selfId, "win32", sha256Hex(stagedBytes), manifestFile);
-				wroteOwner = true;
+				await writeMenuOwner(guiRoot, selfId, "win32", sha256Hex(stagedBytes), manifestFile, rollback);
+				await rollback.snapshot(menu);
 				await rename(staged, menu);
-			} catch (error) {
-				if (wroteOwner) {
-					if (priorOwnerBytes !== null) {
-						await publish(join(guiRoot, menuOwnerFileName), priorOwnerBytes).catch(() => {});
-					} else {
-						await unlink(join(guiRoot, menuOwnerFileName)).catch(() => {});
-					}
-				}
-				await rm(staged, { force: true }).catch(() => {
-					/* Best-effort cleanup; keep the original shortcut error. */
-				});
-				for (const file of pantermFiles) {
-					const prior = previousPantermBytes.get(file);
-					if (prior !== undefined) {
-						await publish(file, prior).catch(() => {
-							/* Best-effort rollback; keep the original shortcut error. */
-						});
-					} else if (!existing?.files.some((owned) => owned.path === file)) {
-						await unlink(file).catch(() => {
-							/* Best-effort cleanup; keep the original shortcut error. */
-						});
-					}
-				}
-				for (const folder of [join(pantermDirectory, "themes"), pantermDirectory])
-					await rmdir(folder).catch(() => {
-						/* Best-effort cleanup; a directory PanTerm keeps state in stays. */
+				// Rewrite owned taskbar pins only after the staged Start Menu shortcut is atomically in place and only when needed.
+				const needsPinUpdate =
+					Boolean(pinFolder) &&
+					(existing === null ||
+						existing.mode !== "win32" ||
+						existing.target !== menuTarget ||
+						existing.menuArgs !== menuArgs ||
+						!ownsIcon ||
+						previousTarget !== null ||
+						altPreviousTarget !== null);
+				if (needsPinUpdate) {
+					await runPs(pinUpdateScript, {
+						PANCODE_WIN_TARGET: menuTarget,
+						PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
+						PANCODE_WIN_MENU_ARGS: menuArgs,
+						PANCODE_WIN_ICON: `${icon},0`,
+						PANCODE_WIN_PIN_FOLDER: pinFolder,
+						...(previousTarget
+							? { PANCODE_WIN_PREVIOUS_TARGET: previousTarget.target, PANCODE_WIN_PREVIOUS_ARGS: previousTarget.args }
+							: {}),
+						...(altPreviousTarget
+							? {
+									PANCODE_WIN_ALT_PREVIOUS_TARGET: altPreviousTarget.target,
+									PANCODE_WIN_ALT_PREVIOUS_ARGS: altPreviousTarget.args,
+								}
+							: {}),
+						...(viaPanterm === null ? {} : { PANCODE_WIN_IDENTITY_SOURCE: identitySource, PANCODE_WIN_APP_ID: launcherId }),
 					});
-				if (created && !ownsIcon) {
-					await unlink(icon).catch(() => {
-						/* Best-effort cleanup; keep the original shortcut error. */
-					});
-					cleanEmptyRoots = true;
 				}
-				throw error;
+				if (supersededLegacy !== null) {
+					await rollback.snapshot(supersededLegacy.path);
+					await unlink(supersededLegacy.path).catch((error) => {
+						if (!missing(error)) throw error;
+					});
+				}
+				const files = await recordOwnedFiles([menu, icon, ...pantermFiles], existing, rollback);
+				const record: NativeManifest = {
+					v: 1,
+					owner,
+					mode: "win32",
+					launch: sha256Hex(`${menuTarget}\n${menuArgs}`),
+					files,
+					menuPath: menu,
+					...(pinFolder ? { pinFolder } : {}),
+					target: menuTarget,
+					menuArgs,
+					appDirectory,
+				};
+				await publish(manifestFile, `${JSON.stringify(record, null, 2)}\n`);
+				committed = true;
+				return { status: "installed" as const, files: files.map((file) => file.path) };
+			} finally {
+				if (!committed) {
+					await rollback.restore([
+						...(viaPanterm === null ? [] : [join(pantermDirectory, "themes"), pantermDirectory]),
+						...(appDirectoryExisted ? [] : [appDirectory]),
+					]);
+				}
 			}
-			// Rewrite owned taskbar pins only after the staged Start Menu shortcut is atomically in place and only when needed.
-			const needsPinUpdate =
-				Boolean(pinFolder) &&
-				(existing === null ||
-					existing.mode !== "win32" ||
-					existing.target !== menuTarget ||
-					existing.menuArgs !== menuArgs ||
-					!ownsIcon ||
-					previousTarget !== null ||
-					altPreviousTarget !== null);
-			if (needsPinUpdate) {
-				await runPs(pinUpdateScript, {
-					PANCODE_WIN_TARGET: menuTarget,
-					PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
-					PANCODE_WIN_MENU_ARGS: menuArgs,
-					PANCODE_WIN_ICON: `${icon},0`,
-					PANCODE_WIN_PIN_FOLDER: pinFolder,
-					...(previousTarget
-						? { PANCODE_WIN_PREVIOUS_TARGET: previousTarget.target, PANCODE_WIN_PREVIOUS_ARGS: previousTarget.args }
-						: {}),
-					...(altPreviousTarget
-						? {
-								PANCODE_WIN_ALT_PREVIOUS_TARGET: altPreviousTarget.target,
-								PANCODE_WIN_ALT_PREVIOUS_ARGS: altPreviousTarget.args,
-							}
-						: {}),
-					...(viaPanterm === null ? {} : { PANCODE_WIN_IDENTITY_SOURCE: identitySource, PANCODE_WIN_APP_ID: launcherId }),
-				});
-			}
-			if (supersededLegacy !== null) {
-				await unlink(supersededLegacy.path).catch((error) => {
-					if (!missing(error)) throw error;
-				});
-			}
-			const files = await recordOwnedFiles([menu, icon, ...pantermFiles], existing);
-			const record: NativeManifest = {
-				v: 1,
-				owner,
-				mode: "win32",
-				launch: sha256Hex(`${menuTarget}\n${menuArgs}`),
-				files,
-				menuPath: menu,
-				...(pinFolder ? { pinFolder } : {}),
-				target: menuTarget,
-				menuArgs,
-				appDirectory,
-			};
-			await publish(manifestFile, `${JSON.stringify(record, null, 2)}\n`);
-			return { status: "installed" as const, files: files.map((file) => file.path) };
 		});
-	} catch (error) {
-		if (cleanEmptyRoots || !guiRootExisted) {
-			for (const folder of [appDirectory, guiRoot, dirname(guiRoot)]) {
+	} finally {
+		if (!committed && !guiRootExisted) {
+			for (const folder of [guiRoot, dirname(guiRoot)]) {
 				await rmdir(folder).catch(() => {
 					/* Best-effort cleanup; non-empty and missing parent directories stay untouched. */
 				});
 			}
 		}
-		throw error;
 	}
 }
 
@@ -1326,6 +1344,9 @@ export async function installWindowsLauncher(
 	const localBase = windowsToWsl(local, mountRoot);
 	const manifestFile = join(directory, manifestName);
 	const guiRootExisted = await isDirectoryPresent(guiRoot);
+	const localAppDirectoryExisted = await isDirectoryPresent(localAppDirectory);
+	const localPantermDirectory = windowsToWsl(pantermDirectory, mountRoot);
+	let committed = false;
 	try {
 		return await withMenuOwnerLock(guiRoot, async () => {
 			await makeDirectory(dirname(menu));
@@ -1366,68 +1387,65 @@ export async function installWindowsLauncher(
 				mountRoot,
 				runPs,
 			);
-			const { icon, iconName } = await writeWindowsIcon(localAppDirectory, launch.icon);
-			const openScript = join(dirname(icon), "open.ps1"),
-				startScript = join(dirname(icon), "start.ps1"),
-				launchScript = join(dirname(icon), "launch.ps1");
-			await publish(openScript, visibleWslScript(rawMenuArgs));
-			await publish(startScript, visibleWslScript(rawStartupArgs));
-			const identitySource = join(dirname(icon), "identity.cs"),
-				appScript = join(dirname(icon), "app.ps1"),
-				identityFile = join(dirname(icon), "app-id");
-			const appId = `dev.pancode.PanCode.${selfId}`;
-			await publish(identitySource, windowsIdentitySource);
-			await publish(appScript, `\uFEFF${windowsAppScript}`);
-			await publish(identityFile, appId);
-			const pantermFiles =
-				viaPanterm === null
-					? []
-					: [
-							...writePantermConfig(
-								windowsToWsl(pantermDirectory, mountRoot),
-								pantermShell({ kind: "wsl", distro, user, command: viaPanterm.terminal }),
-							),
-							launchScript,
-						];
-			if (viaPanterm !== null) {
-				await publish(
-					launchScript,
-					windowsEmbeddedLaunchScript({
-						mode: "wsl",
-						pantermDir: pantermDirectory,
-						localAppData: local,
-						fallbackCommand: [
-							"C:\\Windows\\System32\\wsl.exe",
-							"-d",
-							distro,
-							"-u",
-							user,
-							"--cd",
-							"~",
-							"--exec",
-							...viaPanterm.terminal,
-						],
-					}),
-				);
-			}
-			const existingPrevious =
-				existing?.mode === "wsl" && (existing.target !== menuTarget || existing.menuArgs !== menuArgs)
-					? { target: existing.target, args: existing.menuArgs }
-					: null;
-			const previousTarget = existingPrevious ?? adoptedSibling ?? supersededLegacy;
-			const altCandidates = [adoptedSibling, supersededLegacy].filter(
-				(candidate): candidate is { target: string; args: string } =>
-					candidate !== null &&
-					previousTarget !== null &&
-					(candidate.target !== previousTarget.target || candidate.args !== previousTarget.args),
-			);
-			const altPreviousTarget = altCandidates[0] ?? null;
-			const stagedName = `${basename(menuName, ".lnk")}.${randomUUID()}.lnk`;
-			const stagedWin = `${programs}\\${stagedName}`;
-			const stagedLocal = join(dirname(menu), stagedName);
-			const priorOwnerBytes = await bytes(join(guiRoot, menuOwnerFileName));
-			let wroteOwner = false;
+			const rollback = createFileRollback();
 			try {
+				const { icon, iconName } = await writeWindowsIcon(localAppDirectory, launch.icon, rollback);
+				const openScript = join(dirname(icon), "open.ps1"),
+					startScript = join(dirname(icon), "start.ps1"),
+					launchScript = join(dirname(icon), "launch.ps1");
+				await rollback.publish(openScript, visibleWslScript(rawMenuArgs));
+				await rollback.publish(startScript, visibleWslScript(rawStartupArgs));
+				const identitySource = join(dirname(icon), "identity.cs"),
+					appScript = join(dirname(icon), "app.ps1"),
+					identityFile = join(dirname(icon), "app-id");
+				const appId = `dev.pancode.PanCode.${selfId}`;
+				await rollback.publish(identitySource, windowsIdentitySource);
+				await rollback.publish(appScript, `\uFEFF${windowsAppScript}`);
+				await rollback.publish(identityFile, appId);
+				let pantermFiles: string[] = [];
+				if (viaPanterm !== null) {
+					const wslPantermShell = pantermShell({ kind: "wsl", distro, user, command: viaPanterm.terminal });
+					await rollback.snapshotAll(
+						Object.keys(pantermConfigFiles(wslPantermShell)).map((relative) => join(localPantermDirectory, relative)),
+					);
+					pantermFiles = [...writePantermConfig(localPantermDirectory, wslPantermShell), launchScript];
+					await rollback.publish(
+						launchScript,
+						windowsEmbeddedLaunchScript({
+							mode: "wsl",
+							pantermDir: pantermDirectory,
+							localAppData: local,
+							fallbackCommand: [
+								"C:\\Windows\\System32\\wsl.exe",
+								"-d",
+								distro,
+								"-u",
+								user,
+								"--cd",
+								"~",
+								"--exec",
+								...viaPanterm.terminal,
+							],
+						}),
+					);
+				}
+				const existingPrevious =
+					existing?.mode === "wsl" && (existing.target !== menuTarget || existing.menuArgs !== menuArgs)
+						? { target: existing.target, args: existing.menuArgs }
+						: null;
+				const previousTarget = existingPrevious ?? adoptedSibling ?? supersededLegacy;
+				const altCandidates = [adoptedSibling, supersededLegacy].filter(
+					(candidate): candidate is { target: string; args: string } =>
+						candidate !== null &&
+						previousTarget !== null &&
+						(candidate.target !== previousTarget.target || candidate.args !== previousTarget.args),
+				);
+				const altPreviousTarget = altCandidates[0] ?? null;
+				const stagedName = `${basename(menuName, ".lnk")}.${randomUUID()}.lnk`;
+				const stagedWin = `${programs}\\${stagedName}`;
+				const stagedLocal = join(dirname(menu), stagedName);
+				rollback.trackCreated(stagedLocal);
+				await rollback.snapshot(boot);
 				await runPs(wslShortcutScript, {
 					PANCODE_WIN_MENU_PATH: stagedWin,
 					PANCODE_WIN_STARTUP_PATH: `${startup}\\${startupName}`,
@@ -1442,75 +1460,76 @@ export async function installWindowsLauncher(
 				});
 				const stagedBytes = await bytes(stagedLocal);
 				if (stagedBytes === null) throw new Error("Windows did not create the launcher shortcut.");
-				await writeMenuOwner(guiRoot, selfId, "wsl", sha256Hex(stagedBytes), manifestFile);
-				wroteOwner = true;
+				await writeMenuOwner(guiRoot, selfId, "wsl", sha256Hex(stagedBytes), manifestFile, rollback);
+				await rollback.snapshot(menu);
 				await rename(stagedLocal, menu);
-			} catch (error) {
-				if (wroteOwner) {
-					if (priorOwnerBytes !== null) {
-						await publish(join(guiRoot, menuOwnerFileName), priorOwnerBytes).catch(() => {});
-					} else {
-						await unlink(join(guiRoot, menuOwnerFileName)).catch(() => {});
-					}
+				if (pinFolder) {
+					await runPs(pinUpdateScript, {
+						PANCODE_WIN_TARGET: menuTarget,
+						PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
+						PANCODE_WIN_MENU_ARGS: menuArgs,
+						PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
+						PANCODE_WIN_PIN_FOLDER: pinFolder,
+						PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
+						PANCODE_WIN_APP_ID: viaPanterm === null ? appId : launcherId,
+						...(previousTarget
+							? { PANCODE_WIN_PREVIOUS_TARGET: previousTarget.target, PANCODE_WIN_PREVIOUS_ARGS: previousTarget.args }
+							: {}),
+						...(altPreviousTarget
+							? {
+									PANCODE_WIN_ALT_PREVIOUS_TARGET: altPreviousTarget.target,
+									PANCODE_WIN_ALT_PREVIOUS_ARGS: altPreviousTarget.args,
+								}
+							: {}),
+					});
 				}
-				await rm(stagedLocal, { force: true }).catch(() => {});
-				throw error;
+				if (supersededLegacy !== null) {
+					await rollback.snapshot(supersededLegacy.path);
+					await unlink(supersededLegacy.path).catch((error) => {
+						if (!missing(error)) throw error;
+					});
+				}
+				const files = await recordOwnedFiles(
+					[menu, boot, icon, openScript, startScript, identitySource, appScript, identityFile, ...pantermFiles],
+					existing,
+					rollback,
+				);
+				const record: WslManifest = {
+					v: 1,
+					owner,
+					mode: "wsl",
+					distro,
+					launch: launchKey,
+					files,
+					menuPath: menu,
+					pinFolder: pinFolder ?? "",
+					target: menuTarget,
+					menuArgs,
+					appDirectory: windowsDirectory,
+					appLocalDirectory: localAppDirectory,
+					appId,
+					folders: [programs, startup, local, pinFolder ?? ""],
+				};
+				await publish(manifestFile, `${JSON.stringify(record, null, 2)}\n`);
+				committed = true;
+				return { status: "installed" as const, files: files.map((file) => file.path) };
+			} finally {
+				if (!committed) {
+					await rollback.restore([
+						...(viaPanterm === null ? [] : [join(localPantermDirectory, "themes"), localPantermDirectory]),
+						...(localAppDirectoryExisted ? [] : [localAppDirectory]),
+					]);
+				}
 			}
-			if (pinFolder) {
-				await runPs(pinUpdateScript, {
-					PANCODE_WIN_TARGET: menuTarget,
-					PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
-					PANCODE_WIN_MENU_ARGS: menuArgs,
-					PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
-					PANCODE_WIN_PIN_FOLDER: pinFolder,
-					PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
-					PANCODE_WIN_APP_ID: viaPanterm === null ? appId : launcherId,
-					...(previousTarget
-						? { PANCODE_WIN_PREVIOUS_TARGET: previousTarget.target, PANCODE_WIN_PREVIOUS_ARGS: previousTarget.args }
-						: {}),
-					...(altPreviousTarget
-						? {
-								PANCODE_WIN_ALT_PREVIOUS_TARGET: altPreviousTarget.target,
-								PANCODE_WIN_ALT_PREVIOUS_ARGS: altPreviousTarget.args,
-							}
-						: {}),
-				});
-			}
-			if (supersededLegacy !== null) {
-				await unlink(supersededLegacy.path).catch((error) => {
-					if (!missing(error)) throw error;
-				});
-			}
-			const files = await recordOwnedFiles(
-				[menu, boot, icon, openScript, startScript, identitySource, appScript, identityFile, ...pantermFiles],
-				existing,
-			);
-			const record: WslManifest = {
-				v: 1,
-				owner,
-				mode: "wsl",
-				distro,
-				launch: launchKey,
-				files,
-				menuPath: menu,
-				pinFolder: pinFolder ?? "",
-				target: menuTarget,
-				menuArgs,
-				appDirectory: windowsDirectory,
-				appLocalDirectory: localAppDirectory,
-				appId,
-				folders: [programs, startup, local, pinFolder ?? ""],
-			};
-			await publish(manifestFile, `${JSON.stringify(record, null, 2)}\n`);
-			return { status: "installed" as const, files: files.map((file) => file.path) };
 		});
-	} catch (error) {
-		if (!guiRootExisted) {
-			for (const folder of [localAppDirectory, guiRoot, dirname(guiRoot)]) {
-				await rmdir(folder).catch(() => {});
+	} finally {
+		if (!committed && !guiRootExisted) {
+			for (const folder of [guiRoot, dirname(guiRoot)]) {
+				await rmdir(folder).catch(() => {
+					/* Best-effort cleanup; non-empty and missing parent directories stay untouched. */
+				});
 			}
 		}
-		throw error;
 	}
 }
 
