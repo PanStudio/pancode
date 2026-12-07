@@ -166,8 +166,10 @@ export interface InteractivePresentationDeps {
 	canSelectPanel?: () => boolean;
 	/** Interactive coding-peer pane rows projected into the Agents hub; empty when panes are off. */
 	getPeerRows?: () => ReadonlyArray<import("./dispatch-row-model.js").DispatchBoardRow>;
-	/** Count of live coding-peer panes currently blocked on operator input. */
-	getPeerNeedsInputCount?: () => number;
+	/** Lightweight running/needs-input peer counts for top-bar badges without building full rows. */
+	getPeerBadgeCounts?: () => { running: number; needsInput: number };
+	/** Monotonic version incremented when live peer membership or agent state changes. */
+	getPeerVersion?: () => number;
 	/** True while the Herdr Watch pane is visible; collapses the transient Fleet band to one summary rule. */
 	isWatchPaneVisible?: () => boolean;
 	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */

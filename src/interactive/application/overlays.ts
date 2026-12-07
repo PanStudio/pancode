@@ -138,30 +138,23 @@ export function createAppOverlays(scope: ApplicationScope) {
 		scope.appPresentation.agentsPeers.refresh();
 		scope.overlayLifecycle.toggleDispatchBoardOverlay();
 	};
-	dispatchBoard.setNewDispatchKey(() => true);
 
 	const { cancelSelectedDispatch, steerSelectedDispatch } = createDispatchSteering({
 		getSelectedRow: () => dispatchBoard.selectedRow(),
 		notify,
 		abortDispatch: (runId) => deps.dispatch.abort(runId),
 		cancelPlan: (rootId) => dispatchBoardStore.plans.cancel(rootId),
-		closePeer: (target, label) => {
-			const panes = deps.panes;
-			if (!panes) return;
-			void panes.close(target).then((res) => {
-				if (res.status === "closed") notify("info", `closed peer ${label}`, `dispatch-board:peer:${target}`);
-				else if (res.status === "not-found")
-					notify("info", `peer ${label} is already closed`, `dispatch-board:peer:${target}`);
-				else notify("warning", res.reason, `dispatch-board:peer:${target}`);
-				tui.requestRender();
-			});
-		},
 		editor,
 		closeOverlay,
 		requestRender: () => tui.requestRender(),
 	});
 
 	const openInlineSteer = (): void => {
+		if (dispatchBoard.isTooShortForInlineSteer()) {
+			notify("info", "Enlarge the terminal to steer inline", "dispatch-board:steer:short");
+			tui.requestRender();
+			return;
+		}
 		const target = dispatchBoard.openInlineSteer();
 		if (target !== null) {
 			tui.requestRender();
@@ -190,7 +183,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 				if (!panes) {
 					notify("info", `pane peer ${peer.label} is unavailable`, `dispatch-board:peer:${peer.paneId}`);
 				} else {
-					void panes.send({ target: peer.target, text }).then((res) => {
+					void panes.send({ target: peer.label, paneId: peer.paneId, text }).then((res) => {
 						if (res.status === "sent") {
 							notify(
 								"info",
@@ -223,13 +216,6 @@ export function createAppOverlays(scope: ApplicationScope) {
 		if (peer === undefined || !deps.mux?.available()) return false;
 		void deps.mux.focusPane(peer.paneId);
 		return true;
-	};
-
-	const startNewDispatch = (): void => {
-		closeOverlay();
-		if (editor.getText().trim().length === 0) editor.setText("/run ");
-		editor.focused = true;
-		tui.requestRender();
 	};
 
 	const cancelActiveRun = (): void => {
@@ -331,7 +317,6 @@ export function createAppOverlays(scope: ApplicationScope) {
 		openInlineSteer,
 		handleInlineSteerInput,
 		focusSelectedPeer,
-		startNewDispatch,
 		cancelActiveRun,
 		startNewSession,
 		pendingNewSession: () => newSessionInFlight,

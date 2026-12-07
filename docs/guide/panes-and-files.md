@@ -250,7 +250,7 @@ path.
 
 ### Showing, hiding and closing docks
 
-The files dock (`Alt+E`) and the workers dock (`Alt+W`, covered in [Fleet Dispatch](fleet-dispatch.md)) share one key model. A dock is in one of three states:
+The files dock (`Alt+E`) uses one tap model, while `Alt+W` toggles the in-process Agents hub ([Fleet Dispatch](fleet-dispatch.md)) and `Alt+K` toggles the in-process Board panel. A dock is in one of three states:
 
 | State | Meaning |
 | --- | --- |

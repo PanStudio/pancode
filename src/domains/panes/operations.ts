@@ -508,6 +508,8 @@ export interface PanesOperations {
 	read(target: string, lines?: number): Promise<PanesReadResult>;
 	send(request: {
 		target: string;
+		/** Exact host pane id for UI callers that already selected one live peer row; skips fuzzy name resolution. */
+		paneId?: string;
 		text?: string;
 		interrupt?: PaneInterruptKey;
 		signal?: AbortSignal;

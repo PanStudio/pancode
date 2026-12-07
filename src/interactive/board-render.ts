@@ -111,11 +111,23 @@ export function createBoardPanelImages(options: { cwd: () => string; depth: Colo
 		void (async () => {
 			try {
 				const key = await keyFor(file, image, width);
-				if (!drawn.has(key)) {
+				const wasPresent = drawn.has(key);
+				if (wasPresent) {
+					const existing = drawn.get(key) ?? null;
+					drawn.delete(key);
+					drawn.set(key, existing);
+				} else {
 					drawn.set(key, await draw(file, image, width).catch(() => null));
-					if (drawn.size > IMAGE_CACHE_LIMIT) drawn.delete(drawn.keys().next().value as string);
+					while (drawn.size > IMAGE_CACHE_LIMIT) {
+						const evicted = drawn.keys().next().value;
+						if (evicted === undefined) break;
+						drawn.delete(evicted);
+						for (const [askKey, mappedKey] of lastKey) {
+							if (mappedKey === evicted) lastKey.delete(askKey);
+						}
+					}
 				}
-				if (lastKey.get(ask) !== key) {
+				if (!wasPresent || lastKey.get(ask) !== key) {
 					lastKey.set(ask, key);
 					version += 1;
 					options.onReady();
@@ -151,7 +163,7 @@ export function createBoardPanelImages(options: { cwd: () => string; depth: Colo
 				const ask = `${resolve(options.cwd(), image.path)}|${image.output?.cell}|${image.output?.index}|${width}`;
 				const key = lastKey.get(ask);
 				const lines = key === undefined ? undefined : drawn.get(key);
-				if (key === undefined) request(image, width);
+				if (key === undefined || !drawn.has(key)) request(image, width);
 				if (lines === undefined || lines === null) out.push(row);
 				else {
 					for (const line of lines) out.push({ painted: line });

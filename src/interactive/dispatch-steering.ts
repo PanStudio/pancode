@@ -27,8 +27,6 @@ export interface DispatchSteeringDeps {
 	abortDispatch: (runId: string) => void;
 	/** Stop a fleet plan this session runs; the answer says whether a stop was sent and, when not, why. */
 	cancelPlan?: (rootId: string) => "stopping" | "already-stopping" | "settled" | "not-owned" | "unknown";
-	/** Close a coding-peer pane selected in the Agents hub. */
-	closePeer?: (target: string, label: string) => void;
 	editor: {
 		getText(): string;
 		setText(text: string): void;
@@ -92,7 +90,11 @@ export function createDispatchSteering(deps: DispatchSteeringDeps): DispatchStee
 			return;
 		}
 		if (row.peer !== undefined) {
-			deps.closePeer?.(row.peer.target, row.peer.label);
+			deps.notify(
+				"info",
+				`${row.peer.label} is a peer pane; press f to focus it or close it with /panes close`,
+				`dispatch-board:cancel:${row.runId}`,
+			);
 			return;
 		}
 		if (row.plan !== undefined) {

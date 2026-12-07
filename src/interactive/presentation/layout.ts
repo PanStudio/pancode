@@ -8,7 +8,7 @@
 
 import type { Component } from "../../engine/tui.js";
 import { rowNeedsInput } from "../dispatch-board-items.js";
-import { dockTop } from "../dock.js";
+import { dockTop, setDockHeaderRows } from "../dock.js";
 import { createPanelBar } from "../panel-bar.js";
 import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
 import { animationStep } from "../theme/index.js";
@@ -89,29 +89,40 @@ export function createPresentationLayout(
 				},
 			}
 		: followUpQueuePanel;
+	let cachedBadges: {
+		factsRev: number;
+		peerVer: number;
+		agentsRunning: number;
+		agentsNeedsInput: number;
+		tasksOpen: number;
+	} | null = null;
 	const readPanelBadges = (): { agentsRunning: number; agentsNeedsInput: number; tasksOpen: number } => {
+		const factsRev = harnessFacts.currentRevision;
+		const peerVer = deps.getPeerVersion?.() ?? 0;
+		if (cachedBadges !== null && cachedBadges.factsRev === factsRev && cachedBadges.peerVer === peerVer) {
+			return cachedBadges;
+		}
 		const liveRows = harnessFacts.liveDispatchRows();
-		const peerRows = deps.getPeerRows?.() ?? [];
-		let agentsRunning = 0;
-		let agentsNeedsInput = deps.getPeerNeedsInputCount?.() ?? 0;
+		const peerCounts = deps.getPeerBadgeCounts?.() ?? { running: 0, needsInput: 0 };
+		let agentsRunning = peerCounts.running;
+		let agentsNeedsInput = peerCounts.needsInput;
 		for (const row of liveRows) {
 			if (rowNeedsInput(row)) agentsNeedsInput += 1;
 			else agentsRunning += 1;
 		}
-		for (const peer of peerRows) {
-			if (!rowNeedsInput(peer)) agentsRunning += 1;
-		}
 		const board = harnessFacts.taskBoard();
-		let tasksOpen = 0;
+		let tasksOpen = harnessFacts.operatorInboxWaiting();
 		if (board) {
 			for (const task of board.tasks) {
 				if (task.status === "pending" || task.status === "active" || task.status === "blocked") tasksOpen += 1;
 			}
 		}
-		tasksOpen += harnessFacts.snapshot().work.operatorInboxWaiting ?? 0;
-		return { agentsRunning, agentsNeedsInput, tasksOpen };
+		cachedBadges = { factsRev, peerVer, agentsRunning, agentsNeedsInput, tasksOpen };
+		return cachedBadges;
 	};
+	const layoutMode = settings.interface?.mode ?? "regular";
 	const headerStrip = createPanelBar({
+		interactive: layoutMode === "fullscreen",
 		snapshot: () => {
 			const badges = readPanelBadges();
 			const workspace = deps.workspaceFacts.getLiveWorkspaceSnapshot();
@@ -139,7 +150,7 @@ export function createPresentationLayout(
 			footer: scope.footer.view,
 		},
 		{
-			mode: settings.interface?.mode ?? "regular",
+			mode: layoutMode,
 			fullscreenScrollbar: settings.interface?.fullscreenScrollbar ?? "auto",
 			getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
 			getFactsRevision: () => harnessFacts.currentRevision,
@@ -150,6 +161,9 @@ export function createPresentationLayout(
 				const badges = readPanelBadges();
 				const branch = deps.workspaceFacts.getLiveWorkspaceSnapshot().branch ?? "";
 				return `${scope.footer.isExpanded() ? 1 : 0}|${dockFlag}|${deps.getOverlayState?.() ?? "closed"}|${deps.getActivePanel?.() ?? "chat"}|${badges.agentsRunning}:${badges.agentsNeedsInput}:${badges.tasksOpen}|${branch}|${deps.chat.isStreaming() ? 1 : 0}|${liveCtxTick}`;
+			},
+			onHeaderRows: (rows) => {
+				if (setDockHeaderRows(deps.tui, rows)) requestRender();
 			},
 			onTranscript: (view) => {
 				scope.transcriptView = view;

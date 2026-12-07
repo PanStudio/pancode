@@ -17,7 +17,7 @@ import {
 	VIEW_ARTIFACT_CATEGORIES,
 	viewArtifactDisplayText,
 } from "../../session-control/view-artifacts.js";
-import { dockCanvasRows } from "../dock.js";
+import { dockBodyRows } from "../dock.js";
 import { clockLocal, relative } from "../format-time.js";
 import { localKey } from "../keyboard-owner.js";
 import { buildHint, fitRows, selectionMark, showPancodeOverlayFrame } from "../overlay-frame.js";
@@ -1212,7 +1212,7 @@ export class ViewOverlayView implements Component {
 }
 
 function viewBodyHeight(tui: TUI): number {
-	return dockCanvasRows(tui);
+	return dockBodyRows(tui);
 }
 
 export function openViewOverlay(
@@ -1232,7 +1232,6 @@ export function openViewOverlay(
 		markerId: "view",
 		title: "View",
 		footerHint: (innerWidth) => view.getHint(innerWidth),
-		canvas: true,
 	});
 	view.refresh();
 	return {

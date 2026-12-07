@@ -11,7 +11,7 @@ import { getTerminationCoordinator } from "../../core/termination.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
-import { createAgentProgress } from "../../engine/tui.js";
+import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createDockKeyGate } from "../../lib/panes/dock-keys.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
 import { createAgentsPeerRowsSource } from "../agents-peers.js";
@@ -135,9 +135,14 @@ export function createAppPresentation(scope: ApplicationScope) {
 		onSelectPanel: (panel) => {
 			panelRouter.select(panel);
 		},
-		canSelectPanel: () => !scope.leaderArmed && scope.arcade === null && panelRouter.canSwitch(),
+		canSelectPanel: () =>
+			!scope.leaderArmed &&
+			!(scope.arcade?.isOpen() === true) &&
+			!(tui instanceof TuiAltScreen && tui.isSearchFocused) &&
+			panelRouter.canSwitch(),
 		getPeerRows: () => agentsPeers.rows(),
-		getPeerNeedsInputCount: () => agentsPeers.needsInputCount(),
+		getPeerBadgeCounts: () => agentsPeers.badgeCounts(),
+		getPeerVersion: () => agentsPeers.version(),
 		isWatchPaneVisible: () => scope.watchPaneRef?.visibility() === "visible",
 		getPermissionInspection: () => {
 			if (scope.overlayLifecycle === undefined || scope.overlayLifecycle === null) return "none";

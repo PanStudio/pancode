@@ -34,7 +34,7 @@ export interface OverlayAskUserLifecycleDeps {
 	setOverlayState(state: OverlayState): void;
 	getOverlayHandle(): unknown;
 	setOverlayHandle(handle: AskUserOverlaySession | null): void;
-	/** Close a passive panel (such as the in-process Board) before mounting an ask card. */
+	/** Close a passive panel (such as the in-process Board or Agents hub) before mounting an ask card. */
 	closeOverlay?(): void;
 	/**
 	 * A permission prompt on top of an interview restores that interview when it
@@ -158,9 +158,10 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		closeSession();
 	};
 
-	/** The in-process Board panel is a passive view; incoming ask cards take the screen cleanly. */
-	const yieldBoardPanel = (): void => {
-		if (deps.getOverlayState() !== "board") return;
+	/** Passive panels (in-process Board and Agents hub) yield the screen cleanly to incoming ask cards. */
+	const yieldPassivePanel = (): void => {
+		const state = deps.getOverlayState();
+		if (state !== "board" && state !== "dispatch-board") return;
 		if (deps.closeOverlay) {
 			deps.closeOverlay();
 			return;
@@ -172,7 +173,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 	};
 
 	const ensureSession = (): AskUserOverlaySession | null => {
-		yieldBoardPanel();
+		yieldPassivePanel();
 		if (deps.getOverlayState() !== "closed" && deps.getOverlayState() !== "ask-user") return null;
 		if (session) return session;
 		deps.setOverlayState("ask-user");
@@ -261,10 +262,10 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		if (!continuing) {
 			// Another card is on screen, or the model is mid-round: the caller retries.
 			if (harnessHold !== null || (session !== null && !session.isWaiting())) return unavailableAskUserResult();
-			yieldBoardPanel();
+			yieldPassivePanel();
 			const state = deps.getOverlayState();
 			if (state !== "closed" && state !== "ask-user") {
-				// A dispatch board or settings overlay hides the card. Say so once, or
+				// A settings or picker overlay hides the card. Say so once, or
 				// it times out unseen. A permission prompt is already asking.
 				const card = hold ?? UNHELD_CARD;
 				if (state !== "permission-confirm" && noticedFor !== card) {

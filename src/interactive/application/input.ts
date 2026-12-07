@@ -12,7 +12,7 @@ import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { holdExitSummaryForLauncher } from "../../domains/panes/workspace/exit-summary-handoff.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
-import { TuiAltScreen } from "../../engine/tui.js";
+import { matchesKey, TuiAltScreen } from "../../engine/tui.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { pressFilesKey } from "../interactive-dock-keys.js";
@@ -64,7 +64,6 @@ export function createAppInput(scope: ApplicationScope) {
 		openInlineSteer,
 		handleInlineSteerInput,
 		focusSelectedPeer,
-		startNewDispatch,
 		cancelActiveRun,
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
@@ -239,7 +238,7 @@ export function createAppInput(scope: ApplicationScope) {
 				else panelRouter.select("board");
 			},
 			selectPanel: (panel) => panelRouter.select(panel),
-			canSwitchPanel: () => panelRouter.canSwitch(),
+			canSwitchPanel: () => !(scope.arcade?.isOpen() === true) && panelRouter.canSwitch(),
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),
@@ -286,7 +285,9 @@ export function createAppInput(scope: ApplicationScope) {
 		openInlineSteer,
 		handleInlineSteerInput,
 		focusSelectedPeer,
-		startNewDispatch,
+		onSlashCommandFromOverlay: (from) => {
+			scope.slashOriginOverlay = from;
+		},
 		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
 		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
 		isStreaming: () =>
@@ -433,7 +434,15 @@ export function createAppInput(scope: ApplicationScope) {
 				scope.reportOffers?.poke();
 				const overlayState = scope.overlayLifecycle.getState();
 				try {
-					return listener(data);
+					const result = listener(data);
+					if (
+						scope.slashOriginOverlay != null &&
+						(scope.overlayLifecycle.getState() !== "closed" ||
+							(!matchesKey(data, "enter") && !editor.getText().startsWith("/")))
+					) {
+						scope.slashOriginOverlay = null;
+					}
+					return result;
 				} catch (error) {
 					if (overlayState === "closed") throw error;
 					scope.overlayLifecycle.closeOverlay();

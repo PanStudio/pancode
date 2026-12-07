@@ -47,7 +47,6 @@ interface DispatchWriteRecordDowngrade {
 
 export interface DispatchPeerView {
 	readonly paneId: string;
-	readonly target: string;
 	readonly label: string;
 	readonly agent?: string | null;
 	readonly state: "running" | "blocked" | "idle" | "unknown";
@@ -240,9 +239,9 @@ export function isDispatchBoardRowSteerable(row: DispatchBoardRow): boolean {
 	);
 }
 
-/** Dispatch abort owns active workers and retry timers, and `x` closes an active peer pane. */
+/** Dispatch abort owns active workers and retry timers; peer panes are never closed from the Agents hub. */
 export function isDispatchBoardRowCancellable(row: DispatchBoardRow): boolean {
-	if (row.peer !== undefined) return true;
+	if (row.peer !== undefined) return false;
 	// A plan stops through the stop its runner holds, which only the process that started it has.
 	if (row.plan !== undefined) return row.plan.state === "running" && row.plan.stoppable === true;
 	return row.status === "running" || row.status === "stale" || row.status === "enqueued" || row.status === "retrying";

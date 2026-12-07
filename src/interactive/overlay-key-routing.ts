@@ -115,8 +115,6 @@ interface DispatchBoardOverlayKeyDeps {
 	handleInlineSteerInput?: (data: string) => void;
 	/** `f` focuses the selected coding-peer pane when a peer row is selected. */
 	focusSelectedPeer?: () => boolean;
-	/** `n` closes Agents hub and opens a fresh `/run ` draft in the composer. */
-	startNewDispatch?: () => void;
 	/**
 	 * Open or retarget the watch pane for the selected run. True when the pane
 	 * layer took the key; false hands Enter back to the inline detail toggle,
@@ -126,10 +124,10 @@ interface DispatchBoardOverlayKeyDeps {
 	/** `c` swaps the board for the Collectives view beside it; absent, the key does nothing here. */
 	openCollectives?: () => void;
 	/**
-	 * `/` closes the board and hands the key to the composer, so a typed command
-	 * runs instead of its Enter opening a row behind a stale steer notice.
+	 * `/` closes the panel and hands the key to the composer, so a typed command
+	 * runs against the panel that was open instead of a stale overlay state.
 	 */
-	startSlashCommand?: (data: string) => void;
+	startSlashCommand?: (data: string, fromOverlay?: OverlayState) => void;
 }
 
 interface CloseOverlayKeyDeps {
@@ -330,10 +328,6 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 		return true;
 	}
 	if (matchesKey(data, "f") && deps.focusSelectedPeer?.() === true) return true;
-	if (matchesKey(data, "n") && deps.startNewDispatch !== undefined) {
-		deps.startNewDispatch();
-		return true;
-	}
 	// Enter opens the detail in place everywhere. The watch pane is a separate,
 	// named choice on `w`, because opening it splits the terminal and an operator
 	// who pressed Enter to read a row did not ask for the layout to change (LA06).
@@ -352,7 +346,7 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	}
 	if (deps.startSlashCommand !== undefined && (data === "/" || decodePrintableKey(data) === "/")) {
 		deps.closeOverlay();
-		deps.startSlashCommand(data);
+		deps.startSlashCommand(data, "dispatch-board");
 		return true;
 	}
 	return false;
@@ -452,7 +446,7 @@ export function routeOverlayKey(
 	if (overlayState === "board") {
 		if (deps.startSlashCommand !== undefined && (data === "/" || decodePrintableKey(data) === "/")) {
 			deps.closeOverlay();
-			deps.startSlashCommand(data);
+			deps.startSlashCommand(data, "board");
 			return true;
 		}
 		return false;

@@ -34,11 +34,6 @@ import { skinEpoch } from "./theme/tokens.js";
 /** Two cells on the left of every body row: the cursor glyph and a separating space. */
 const MARGIN = 2;
 const BOARD_OVERLAY_MARGIN = { top: 0, right: 0, bottom: 0, left: 0 } as const;
-/**
- * Coalesce `turn.settled` with the async `board.facts_stored` pass that follows right behind it,
- * so a write turn that also records datasets/figures triggers one view reload instead of two.
- */
-const TURN_RELOAD_COALESCE_MS = 60;
 
 interface ViewState {
 	arg?: string;
@@ -49,11 +44,11 @@ interface ViewState {
 	stale: boolean;
 }
 
-export type BoardOpenOutcome =
+type BoardOpenOutcome =
 	| { status: "opened"; handle: OverlayHandle; viewId: string | null }
 	| { status: "not-found"; view: string; views: ReadonlyArray<string> };
 
-export interface BoardPanelControllerDeps {
+interface BoardPanelControllerDeps {
 	tui: TUI;
 	bus: TelemetryHub;
 	getCwd: () => string;
@@ -63,7 +58,7 @@ export interface BoardPanelControllerDeps {
 	requestRender: () => void;
 }
 
-export interface BoardPanelController {
+interface BoardPanelController {
 	open(requestedView?: string): BoardOpenOutcome;
 	selectView(
 		view: string,
@@ -438,7 +433,7 @@ export function createBoardPanelController(deps: BoardPanelControllerDeps): Boar
 	let sourcesVersion = 0;
 	let currentId: string | null = null;
 	let activeView: BoardPanelBody | null = null;
-	let pendingReload: ReturnType<typeof setTimeout> | null = null;
+	let reloadQueued = false;
 	const states = new Map<string, ViewState>();
 	const images = createBoardPanelImages({
 		cwd: deps.getCwd,
@@ -447,13 +442,6 @@ export function createBoardPanelController(deps: BoardPanelControllerDeps): Boar
 			if (!disposed && activeView !== null) deps.requestRender();
 		},
 	});
-
-	const cancelPendingReload = (): void => {
-		if (pendingReload !== null) {
-			clearTimeout(pendingReload);
-			pendingReload = null;
-		}
-	};
 
 	const refreshSources = (): void => {
 		sources = deps.sources();
@@ -514,28 +502,30 @@ export function createBoardPanelController(deps: BoardPanelControllerDeps): Boar
 		if (changed) activeView?.resetScroll();
 		if (viewId === null) return;
 		const state = stateFor(viewId);
-		if (force) cancelPendingReload();
 		if (force || state.stale || (state.document === undefined && state.running === null)) load(viewId);
 		if (activeView !== null) deps.requestRender();
 	};
 
-	const scheduleInvalidate = (delayMs: number): void => {
+	const scheduleInvalidate = (reloadSourceList = false): void => {
 		if (disposed) return;
+		if (reloadSourceList) {
+			refreshSources();
+			ensureCurrent();
+		}
 		for (const state of states.values()) state.stale = true;
-		if (activeView === null || currentId === null) return;
-		cancelPendingReload();
-		pendingReload = setTimeout(() => {
-			pendingReload = null;
+		if (activeView === null || currentId === null || reloadQueued) return;
+		reloadQueued = true;
+		queueMicrotask(() => {
+			reloadQueued = false;
 			if (disposed || activeView === null || currentId === null) return;
 			const state = stateFor(currentId);
 			if (state.stale || state.document === undefined) load(currentId);
-		}, delayMs);
-		pendingReload.unref?.();
+		});
 	};
 
 	const resetSessionViews = (): void => {
 		if (disposed) return;
-		cancelPendingReload();
+		reloadQueued = false;
 		states.clear();
 		refreshSources();
 		ensureCurrent();
@@ -553,9 +543,12 @@ export function createBoardPanelController(deps: BoardPanelControllerDeps): Boar
 		deps.bus.subscribe("turn.settled", (_payload, context) => {
 			if (context?.agent.role !== "main" || !turnMayHaveWritten) return;
 			turnMayHaveWritten = false;
-			scheduleInvalidate(TURN_RELOAD_COALESCE_MS);
+			scheduleInvalidate(false);
 		}),
-		deps.bus.subscribe("board.facts_stored", () => scheduleInvalidate(0)),
+		deps.bus.subscribe("board.facts_stored", () => {
+			turnMayHaveWritten = false;
+			scheduleInvalidate(true);
+		}),
 		...(["session.started", "session.reattached", "session.parked"] as const).map((channel) =>
 			deps.bus.subscribe(channel, () => {
 				turnMayHaveWritten = false;
@@ -625,7 +618,6 @@ export function createBoardPanelController(deps: BoardPanelControllerDeps): Boar
 					...handle,
 					hide(): void {
 						if (activeView === body) activeView = null;
-						cancelPendingReload();
 						handle.hide();
 					},
 				},
@@ -635,7 +627,6 @@ export function createBoardPanelController(deps: BoardPanelControllerDeps): Boar
 			if (disposed) return;
 			disposed = true;
 			activeView = null;
-			cancelPendingReload();
 			for (const stop of unsubscribes) stop();
 			unsubscribes.length = 0;
 		},

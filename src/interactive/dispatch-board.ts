@@ -346,8 +346,7 @@ function peerDetailLines(theme: PancodeTheme, row: DispatchBoardRow, width: numb
 			: peer.state === "idle"
 				? theme.fg("annotation", "idle")
 				: theme.fg("action", "running");
-	const actions =
-		peer.state === "blocked" ? `[f] focus pane${SEP}[x] close` : `[Space] prompt${SEP}[f] focus pane${SEP}[x] close`;
+	const actions = peer.state === "blocked" ? "[f] focus pane" : `[Space] prompt${SEP}[f] focus pane`;
 	return [
 		cardUnitsLine(
 			theme,
@@ -580,7 +579,7 @@ function formatDispatchBoardBody(
  * selected run id, kept stable across lifecycle-driven reorders, and whether
  * its detail is expanded.
  */
-export type InlineSteerInputOutcome =
+type InlineSteerInputOutcome =
 	| { kind: "typing" }
 	| { kind: "cancel" }
 	| { kind: "submit"; text: string; row: DispatchBoardRow };
@@ -596,6 +595,8 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, GrowableB
 	detailExpanded(): boolean;
 	/** Whether the inline steer/reply input bar inside the Agents hub is open. */
 	isInlineSteerOpen(): boolean;
+	/** True when the granted body height (1-2 rows) cannot display the inline steer input. */
+	isTooShortForInlineSteer(): boolean;
 	/** Open inline steer/reply on the selected row; returns the targeted row or null if unavailable. */
 	openInlineSteer(): DispatchBoardRow | null;
 	/** Dismiss the inline steer/reply bar without closing the Agents hub. */
@@ -614,14 +615,10 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, GrowableB
 	offersCollectives(): boolean;
 	/** Say when `c` opens something: this host wired the Collectives view and the session has a collective in it. */
 	setCollectivesKey(available: () => boolean): void;
-	/** Whether `n` opens a new dispatch/peer draft in the composer. */
-	offersNewDispatch(): boolean;
-	setNewDispatchKey(available: () => boolean): void;
 }
 
 /** Collectives sit beside Fleet Runs; the key leads the list, so a narrow rail drops it to the body before a run key. */
 const COLLECTIVES_KEY: HintEntry = { key: "c", verb: "collectives" };
-const NEW_DISPATCH_KEY: HintEntry = { key: "n", verb: "new" };
 
 /**
  * The keys Agents hub offers for the selected row, without the way out the frame adds. The rail and the board's own
@@ -629,21 +626,19 @@ const NEW_DISPATCH_KEY: HintEntry = { key: "n", verb: "new" };
  */
 export function dispatchBoardHintEntries(
 	board: Pick<DispatchBoardView, "selectedRow" | "detailExpanded" | "canWatch"> &
-		Partial<Pick<DispatchBoardView, "cancelArmed" | "offersCollectives" | "offersNewDispatch" | "isInlineSteerOpen">>,
+		Partial<Pick<DispatchBoardView, "cancelArmed" | "offersCollectives" | "isInlineSteerOpen">>,
 ): HintEntry[] {
 	if (board.isInlineSteerOpen?.() === true) return [{ key: "Enter", verb: "send", critical: true }];
 	const row = board.selectedRow();
 	const collectives = board.offersCollectives?.() === true ? [COLLECTIVES_KEY] : [];
-	const newKey = board.offersNewDispatch?.() === true ? [NEW_DISPATCH_KEY] : [];
-	if (row === null) return [...collectives, ...newKey];
+	if (row === null) return collectives;
 	if (board.cancelArmed?.() === true && isDispatchBoardRowCancellable(row))
-		return confirmOnceRail("x", row.peer !== undefined ? "close" : "cancel", row.peer?.label ?? row.agentId);
-	const entries: HintEntry[] = [...collectives, ...newKey, { key: GLYPH.upDown, verb: "select" }];
+		return confirmOnceRail("x", "cancel", row.agentId);
+	const entries: HintEntry[] = [...collectives, { key: GLYPH.upDown, verb: "select" }];
 	const steerable = isDispatchBoardRowSteerable(row);
 	if (row.peer !== undefined) {
 		entries.push({ key: "f", verb: "focus pane", short: "focus", critical: row.peer.state === "blocked" });
 		if (steerable) entries.push({ key: "Space", verb: "prompt", critical: true });
-		entries.push({ key: "x", verb: "close", critical: true });
 		return entries;
 	}
 	if (board.detailExpanded()) entries.push({ key: "PgUp/PgDn", verb: "detail", critical: true });
@@ -720,11 +715,23 @@ export function createDispatchBoardView(
 	const detailExpanded = (): boolean => expanded && rows().length > 0;
 	let watchable: (row: DispatchBoardRow) => boolean = () => false;
 	let collectivesKey: () => boolean = () => false;
-	let newDispatchKey: () => boolean = () => false;
 	let inlineSteerTarget: { row: DispatchBoardRow; label: string; kind: "worker" | "peer" } | null = null;
 	const inlineInput = new Input();
 	let bodyRows = 0;
 	let memo: { key: string; lines: string[] } | null = null;
+
+	const isTooShortForInlineSteer = (): boolean => bodyRows > 0 && bodyRows <= 2;
+
+	const renderShortFallback = (currentRows: ReadonlyArray<DispatchBoardRow>, width: number): string[] => {
+		const theme = pancodeTheme();
+		if (inlineSteerTarget !== null) {
+			const note = `Enlarge terminal to send ${inlineSteerTarget.kind === "peer" ? "prompt" : "steer"}${SEP}[Esc] cancel`;
+			return [truncateToWidth(` ${theme.fg("warning", note)}`, width, GLYPH.ellipsis, false)];
+		}
+		const count = `${currentRows.length} ${currentRows.length === 1 ? "agent" : "agents"}`;
+		const note = `${count}${SEP}enlarge terminal to view agents`;
+		return [truncateToWidth(` ${theme.fg("annotation", note)}`, width, GLYPH.ellipsis, false)];
+	};
 
 	const renderInlineSteerBar = (width: number): string[] => {
 		if (inlineSteerTarget === null) return [];
@@ -750,10 +757,8 @@ export function createDispatchBoardView(
 		}
 		const previous = currentRows.find((row) => row.runId === selectedRunId);
 		const held = visibleRows.find((row) => row.runId === selectedRunId);
-		const live =
-			chosen || (held !== undefined && isDispatchBoardRowCancellable(held))
-				? undefined
-				: visibleRows.find(isDispatchBoardRowCancellable);
+		const isLive = (row: DispatchBoardRow): boolean => row.peer !== undefined || isDispatchBoardRowCancellable(row);
+		const live = chosen || (held !== undefined && isLive(held)) ? undefined : visibleRows.find(isLive);
 		const selected =
 			live ??
 			held ??
@@ -789,6 +794,14 @@ export function createDispatchBoardView(
 			const snapshot = telemetry();
 			const safeWidth = Math.max(1, width);
 			const budget = bodyRows > 0 ? bodyRows : DOCK_BODY_ROWS_MAX;
+			// At 1-2 body rows, table + inline steer would be sliced off-screen; render a single-line fallback.
+			if (isTooShortForInlineSteer()) {
+				const fallbackKey = `short|${safeWidth}|${budget}|${skinEpoch()}|${currentRows.length}|${inlineSteerTarget?.row.runId ?? ""}`;
+				if (memo?.key === fallbackKey) return memo.lines;
+				const lines = renderShortFallback(currentRows, safeWidth);
+				memo = { key: fallbackKey, lines };
+				return lines;
+			}
 			// A waiting retry counts down by the second, so its row is keyed on the second.
 			const clock = currentRows.some((row) => row.retry !== undefined) ? Math.floor(Date.now() / 1000) : 0;
 			const evidence =
@@ -830,7 +843,17 @@ export function createDispatchBoardView(
 					body = roomier;
 				}
 			}
-			const lines = currentRows.length === 0 ? body : [...body, ...inlineRows, ...keyRows];
+			let lines: string[];
+			if (currentRows.length === 0) {
+				lines = body;
+			} else if (inlineRows.length > 0 && bodyRows > 0) {
+				// Keep the inline steer bar inside the visible row budget so it can never be clipped off-screen.
+				const visibleKeyRows = budget - inlineRows.length - keyRows.length >= 1 ? keyRows : [];
+				const bodyCap = Math.max(0, budget - inlineRows.length - visibleKeyRows.length);
+				lines = [...body.slice(0, bodyCap), ...inlineRows, ...visibleKeyRows];
+			} else {
+				lines = [...body, ...inlineRows, ...keyRows];
+			}
 			memo = { key, lines };
 			return lines;
 		},
@@ -868,7 +891,9 @@ export function createDispatchBoardView(
 		isInlineSteerOpen(): boolean {
 			return inlineSteerTarget !== null;
 		},
+		isTooShortForInlineSteer,
 		openInlineSteer(): DispatchBoardRow | null {
+			if (isTooShortForInlineSteer()) return null;
 			const row = normalizeSelection(rows());
 			if (row === null || !isDispatchBoardRowSteerable(row)) return null;
 			inlineSteerTarget = {
@@ -897,6 +922,8 @@ export function createDispatchBoardView(
 				memo = null;
 				return { kind: "cancel" };
 			}
+			// Never submit hidden steer input when the terminal shrunk below the minimum row height.
+			if (isTooShortForInlineSteer()) return { kind: "typing" };
 			if (matchesKey(data, "enter")) {
 				const text = inlineInput.getValue().trim();
 				const row = inlineSteerTarget.row;
@@ -935,11 +962,6 @@ export function createDispatchBoardView(
 		offersCollectives: () => collectivesKey(),
 		setCollectivesKey(available: () => boolean): void {
 			collectivesKey = available;
-			memo = null;
-		},
-		offersNewDispatch: () => newDispatchKey(),
-		setNewDispatchKey(available: () => boolean): void {
-			newDispatchKey = available;
 			memo = null;
 		},
 		invalidate(): void {

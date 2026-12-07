@@ -85,6 +85,7 @@ const DEFAULT_TERMINAL_ROWS = 24;
 
 const registries = new WeakMap<object, DockEntry[]>();
 const footerHeights = new WeakMap<object, number>();
+const headerHeights = new WeakMap<object, number>();
 let orderCounter = 0;
 
 function entriesFor(tui: object): DockEntry[] {
@@ -152,7 +153,10 @@ function terminalRows(tui: object): number {
 
 /** A page fills the remaining space, down to one body row on a short terminal. */
 export function dockCanvasRows(tui: object): number {
-	return Math.max(1, terminalRows(tui) - DOCK_RESERVED_ROWS - (footerHeights.get(tui) ?? 2));
+	return Math.max(
+		1,
+		terminalRows(tui) - DOCK_RESERVED_ROWS - (footerHeights.get(tui) ?? 2) - (headerHeights.get(tui) ?? 0),
+	);
 }
 
 /** Body rows the dock draws on this terminal. */
@@ -196,6 +200,13 @@ export function setDockFooterRows(tui: object, rows: number): boolean {
 	const height = Math.max(0, Math.floor(rows));
 	if (footerHeights.get(tui) === height) return false;
 	footerHeights.set(tui, height);
+	return true;
+}
+
+export function setDockHeaderRows(tui: object, rows: number): boolean {
+	const height = Math.max(0, Math.floor(rows));
+	if (headerHeights.get(tui) === height) return false;
+	headerHeights.set(tui, height);
 	return true;
 }
 

@@ -13,7 +13,7 @@ import { PANEL_TABS, type PanelId } from "./panel-router.js";
 import { collapseHomePath, fitPathLabel, GLYPH, pancodeTheme } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
-export interface PanelBarSnapshot {
+interface PanelBarSnapshot {
 	readonly active: PanelId;
 	readonly agentsRunning?: number;
 	readonly agentsNeedsInput?: number;
@@ -22,8 +22,10 @@ export interface PanelBarSnapshot {
 	readonly branch?: string | null;
 }
 
-export interface PanelBarOptions {
+interface PanelBarOptions {
 	snapshot: () => PanelBarSnapshot;
+	/** Fullscreen mode wires mouse clicks; regular mode renders a keyboard-only strip without mouse capture. */
+	interactive?: boolean;
 	onSelect?: (panel: PanelId) => void;
 	canSelect?: () => boolean;
 }
@@ -73,6 +75,7 @@ function formatRightContext(cwd: string | undefined, branch: string | null | und
 }
 
 export function createPanelBar(options: PanelBarOptions): Component {
+	const interactive = options.interactive !== false;
 	let hitRegions: TabHitRegion[] = [];
 	let cached: { key: string; lines: string[]; hits: TabHitRegion[] } | null = null;
 
@@ -84,7 +87,7 @@ export function createPanelBar(options: PanelBarOptions): Component {
 		const tasksOpen = Math.max(0, Math.floor(snap.tasksOpen ?? 0));
 		const cwd = snap.cwd ?? "";
 		const branch = snap.branch ?? "";
-		const key = `${safeWidth}|${skinEpoch()}|${snap.active}|${running}|${needsInput}|${tasksOpen}|${cwd}|${branch}`;
+		const key = `${safeWidth}|${interactive ? 1 : 0}|${skinEpoch()}|${snap.active}|${running}|${needsInput}|${tasksOpen}|${cwd}|${branch}`;
 		if (cached !== null && cached.key === key) {
 			hitRegions = cached.hits;
 			return cached.lines;
@@ -95,27 +98,41 @@ export function createPanelBar(options: PanelBarOptions): Component {
 			agents: formatAgentsBadge(running, needsInput),
 			tasks: formatTasksBadge(tasksOpen),
 		};
-		const renderedTabs = PANEL_TABS.map((tab) => {
-			const isActive = tab.id === snap.active;
-			const label = isActive
-				? theme.style("selectedOption", `[${tab.label}]`, { bg: "selectionBackground" })
-				: theme.fg("annotation", tab.label);
-			const badge = badges[tab.id] ?? "";
-			const text = `${label}${badge}`;
-			return { id: tab.id, text, width: visibleWidth(text) };
-		});
+		const buildTabs = (includeBadges: boolean) =>
+			PANEL_TABS.map((tab) => {
+				const isActive = tab.id === snap.active;
+				const base = interactive ? tab.label : `${tab.index}:${tab.label}`;
+				const label = isActive
+					? theme.style("selectedOption", `[${tab.label}]`, { bg: "selectionBackground" })
+					: theme.fg("annotation", base);
+				const badge = includeBadges ? (badges[tab.id] ?? "") : "";
+				const text = `${label}${badge}`;
+				return { id: tab.id, text, width: visibleWidth(text) };
+			});
 
-		const brandWidth = visibleWidth(GLYPH.brand);
-		const wideTabsWidth = renderedTabs.reduce((sum, tab) => sum + tab.width, 0) + (renderedTabs.length - 1) * 2;
-		const showBrand = 1 + brandWidth + 1 + wideTabsWidth <= safeWidth;
-		const gap = (showBrand ? 1 + brandWidth + 1 : 1) + wideTabsWidth <= safeWidth ? "  " : " ";
+		const measureTabs = (tabs: ReadonlyArray<{ width: number }>, gapWidth: number): number =>
+			tabs.reduce((sum, tab) => sum + tab.width, 0) + Math.max(0, tabs.length - 1) * gapWidth;
 
-		const hits: TabHitRegion[] = [];
+		const tabsWithBadges = buildTabs(true);
+		const tabsPlain = buildTabs(false);
+		// Drop right context, wordmark/prefix, and badges before clipping any tab label.
+		const useBadges = 1 + measureTabs(tabsWithBadges, 1) <= safeWidth;
+		const renderedTabs = useBadges ? tabsWithBadges : tabsPlain;
+		const wideTabsWidth = measureTabs(renderedTabs, 2);
+		const tightTabsWidth = measureTabs(renderedTabs, 1);
+
+		const prefixText = interactive ? GLYPH.brand : "Alt+1-5";
+		const prefixWidth = visibleWidth(prefixText);
+		const showPrefix = 1 + prefixWidth + 2 + tightTabsWidth <= safeWidth;
+		const prefixLead = showPrefix ? 1 + prefixWidth + 2 : 1;
+		const gap = prefixLead + wideTabsWidth <= safeWidth ? "  " : " ";
+
+		const rawHits: TabHitRegion[] = [];
 		let left = " ";
 		let cursorX = 1;
-		if (showBrand) {
-			left += `${theme.fg("wordmark", GLYPH.brand)} `;
-			cursorX += brandWidth + 1;
+		if (showPrefix) {
+			left += `${theme.fg(interactive ? "wordmark" : "keyboardHint", prefixText)}  `;
+			cursorX += prefixWidth + 2;
 		}
 		for (let index = 0; index < renderedTabs.length; index += 1) {
 			const tab = renderedTabs[index];
@@ -127,8 +144,8 @@ export function createPanelBar(options: PanelBarOptions): Component {
 			const startX = cursorX;
 			left += tab.text;
 			cursorX += tab.width;
-			if (startX < safeWidth) {
-				hits.push({ id: tab.id, startX, endX: Math.min(safeWidth, cursorX) });
+			if (interactive && startX < safeWidth) {
+				rawHits.push({ id: tab.id, startX, endX: Math.min(safeWidth, cursorX) });
 			}
 		}
 
@@ -142,8 +159,14 @@ export function createPanelBar(options: PanelBarOptions): Component {
 		} else {
 			line = left;
 		}
+		let hits = rawHits;
 		if (visibleWidth(line) > safeWidth) {
 			line = truncateToWidth(line, safeWidth, GLYPH.ellipsis, false);
+			// The truncation ellipsis is never a clickable target.
+			const maxClickableX = Math.max(0, safeWidth - visibleWidth(GLYPH.ellipsis));
+			hits = rawHits
+				.map((region) => ({ ...region, endX: Math.min(region.endX, maxClickableX) }))
+				.filter((region) => region.endX > region.startX);
 		}
 		const lines = [line];
 		hitRegions = hits;
@@ -157,6 +180,8 @@ export function createPanelBar(options: PanelBarOptions): Component {
 			cached = null;
 		},
 	};
+
+	if (!interactive) return inner;
 
 	return new MouseRegion(inner, (event) => {
 		if (event.y !== 0 || event.button !== "left" || event.shift || event.ctrl || event.alt) return undefined;

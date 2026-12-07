@@ -243,7 +243,13 @@ export function createAppProjection(scope: ApplicationScope) {
 				});
 			return true;
 		}
-		scope.arcade = openArcadeOverlay(tui, { needsOperator: arcadeNeedsOperator, onPause: noticeArcadePaused });
+		scope.arcade = openArcadeOverlay(tui, {
+			needsOperator: arcadeNeedsOperator,
+			onPause: noticeArcadePaused,
+			onClose: () => {
+				scope.arcade = null;
+			},
+		});
 		return true;
 	};
 

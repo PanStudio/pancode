@@ -157,7 +157,7 @@ export interface InteractiveInputRuntimeDeps {
 	openInlineSteer?: () => void;
 	handleInlineSteerInput?: (data: string) => void;
 	focusSelectedPeer?: () => boolean;
-	startNewDispatch?: () => void;
+	onSlashCommandFromOverlay?: (from: OverlayState) => void;
 	cancelActiveEditorBash: () => boolean;
 	isStreaming: () => boolean;
 	cancelActiveRun: () => void;
@@ -332,7 +332,10 @@ function buildOverlayKeyDeps(
 		...(deps.overlay.openCollectivesOverlayState
 			? { openCollectives: () => deps.overlay.openCollectivesOverlayState?.() }
 			: {}),
-		startSlashCommand: typeIntoEditor,
+		startSlashCommand: (data, fromOverlay) => {
+			if (fromOverlay !== undefined) deps.onSlashCommandFromOverlay?.(fromOverlay);
+			typeIntoEditor(data);
+		},
 		steerSelectedDispatch: deps.steerSelectedDispatch,
 		cancelSelectedDispatch: deps.cancelSelectedDispatch,
 		...(deps.dispatchBoard.isInlineSteerOpen
@@ -341,7 +344,6 @@ function buildOverlayKeyDeps(
 		...(deps.openInlineSteer ? { openInlineSteer: deps.openInlineSteer } : {}),
 		...(deps.handleInlineSteerInput ? { handleInlineSteerInput: deps.handleInlineSteerInput } : {}),
 		...(deps.focusSelectedPeer ? { focusSelectedPeer: deps.focusSelectedPeer } : {}),
-		...(deps.startNewDispatch ? { startNewDispatch: deps.startNewDispatch } : {}),
 		confirmCancelSelectedDispatch: () => {
 			const board = deps.dispatchBoard;
 			if (board.armCancel === undefined || board.cancelArmed === undefined) return true;

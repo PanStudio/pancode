@@ -40,7 +40,9 @@ const PANEL_OVERLAY_STATES: ReadonlySet<OverlayState> = new Set<OverlayState>([
 
 function isBoardFilter(initialFilter: string | undefined): boolean {
 	const trimmed = (initialFilter ?? "").trim().toLowerCase();
-	return trimmed === "board" || trimmed.startsWith("board:");
+	if (trimmed === "board") return true;
+	const colon = trimmed.indexOf(":");
+	return colon >= 0 && trimmed.slice(0, colon).trim() === "board";
 }
 
 export interface PanelRouterDeps {

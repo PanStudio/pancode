@@ -228,16 +228,19 @@ export function createAppSlash(scope: ApplicationScope) {
 		...(deps.seedTaskMemory ? { seedTaskMemory: deps.seedTaskMemory } : {}),
 		openBoard: (action) => {
 			const panelRouter = scope.appPresentation.panelRouter;
+			const origin = scope.slashOriginOverlay ?? null;
+			scope.slashOriginOverlay = null;
+			const boardWasOpen = scope.overlayLifecycle.getState() === "board" || origin === "board";
 			if (action === "hide" || action === "close") {
-				if (scope.overlayLifecycle.getState() === "board") {
-					panelRouter.select("chat");
+				if (boardWasOpen) {
+					if (scope.overlayLifecycle.getState() === "board") panelRouter.select("chat");
 					return { status: "closed" };
 				}
 				return { status: "not-open" };
 			}
 			if (action === "toggle") {
-				if (scope.overlayLifecycle.getState() === "board") {
-					panelRouter.select("chat");
+				if (boardWasOpen) {
+					if (scope.overlayLifecycle.getState() === "board") panelRouter.select("chat");
 					return { status: "closed" };
 				}
 				if (!panelRouter.canSwitch()) return { status: "busy" };

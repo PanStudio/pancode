@@ -181,8 +181,8 @@ as failed. See
 PanCode runs in the integrated terminal of VS Code and its family (Cursor,
 Windsurf, VSCodium, including Remote and WSL terminals), JetBrains IDEs and
 Zed as the plain terminal interface, with no pane host, so it does not fight
-the editor's own panels. The board's views stay reachable through `/view
-board`, and `/board`, `Alt+K`, `/files` and `/panes` say why panes are off.
+the editor's own panels. `/board` (`Alt+K`) and `/view board` open the board's views in-process without
+a pane host, while `/files` and `/panes` say why panes are off.
 `interface.panes.inEditorTerminal: true` opens PanCode's pane host there anyway
 from the next start ([Turn panes on](panes-and-files.md#turn-panes-on)).
 

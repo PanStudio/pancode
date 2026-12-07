@@ -40,10 +40,12 @@ function mapPeerState(state: PeerAgentState): DispatchPeerView["state"] {
 	return "unknown";
 }
 
-export interface AgentsPeerRowsSource {
+interface AgentsPeerRowsSource {
 	rows(): DispatchBoardRow[];
 	refresh(): void;
-	needsInputCount(): number;
+	hasLivePeers(): boolean;
+	badgeCounts(): { running: number; needsInput: number };
+	version(): number;
 }
 
 export function createAgentsPeerRowsSource(options: {
@@ -52,6 +54,8 @@ export function createAgentsPeerRowsSource(options: {
 }): AgentsPeerRowsSource {
 	const cache = new Map<string, CachedPeerState>();
 	const inFlight = new Set<string>();
+	let changeVersion = 0;
+	let lastPeerIdKey = "";
 
 	const livePeers = (): ReadonlyArray<MuxPaneRecord> => {
 		const mux = options.mux;
@@ -59,14 +63,31 @@ export function createAgentsPeerRowsSource(options: {
 		return mux.list().filter(isPeerPane);
 	};
 
+	const syncPeerKey = (peers: ReadonlyArray<MuxPaneRecord>): void => {
+		const key = peers.map((record) => record.ref.paneId).join(",");
+		if (key !== lastPeerIdKey) {
+			lastPeerIdKey = key;
+			changeVersion += 1;
+		}
+	};
+
 	const refresh = (): void => {
 		const mux = options.mux;
 		if (!mux?.available()) return;
 		const now = Date.now();
 		const peers = livePeers();
+		syncPeerKey(peers);
 		const liveIds = new Set(peers.map((record) => record.ref.paneId));
+		let pruned = false;
 		for (const id of cache.keys()) {
-			if (!liveIds.has(id)) cache.delete(id);
+			if (!liveIds.has(id)) {
+				cache.delete(id);
+				pruned = true;
+			}
+		}
+		if (pruned) {
+			changeVersion += 1;
+			options.requestRender();
 		}
 		for (const record of peers) {
 			const paneId = record.ref.paneId;
@@ -83,7 +104,10 @@ export function createAgentsPeerRowsSource(options: {
 					};
 					const changed = previous?.state !== next.state || previous?.agent !== next.agent;
 					cache.set(paneId, next);
-					if (changed) options.requestRender();
+					if (changed) {
+						changeVersion += 1;
+						options.requestRender();
+					}
 				})
 				.catch(() => {
 					// Pane closed or host busy while polling; leave last known state until next tick.
@@ -96,17 +120,24 @@ export function createAgentsPeerRowsSource(options: {
 
 	const rows = (): DispatchBoardRow[] => {
 		const peers = livePeers();
+		syncPeerKey(peers);
 		if (peers.length === 0) return [];
 		const now = Date.now();
+		const labelCounts = new Map<string, number>();
+		for (const record of peers) {
+			const label = peerShortLabel(record);
+			labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+		}
 		return peers.map((record): DispatchBoardRow => {
 			const paneId = record.ref.paneId;
 			const cached = cache.get(paneId);
 			const state = cached?.state ?? "running";
 			const label = peerShortLabel(record);
-			const target = record.name ?? record.label;
+			const duplicate = (labelCounts.get(label) ?? 0) > 1;
+			const displayLabel = duplicate ? `${label} [${paneId}]` : label;
 			return {
 				runId: `peer:${paneId}`,
-				agentId: `peer ${label}`,
+				agentId: `peer ${displayLabel}`,
 				runtimeKind: "subprocess",
 				runtimeId: "pane-peer",
 				connectionId: "pane",
@@ -119,8 +150,7 @@ export function createAgentsPeerRowsSource(options: {
 				taskSummary: state === "blocked" ? "waiting on operator input in peer pane" : "interactive peer pane",
 				peer: {
 					paneId,
-					target,
-					label,
+					label: displayLabel,
 					agent: cached?.agent ?? null,
 					state,
 				},
@@ -128,13 +158,24 @@ export function createAgentsPeerRowsSource(options: {
 		});
 	};
 
-	const needsInputCount = (): number => {
-		let count = 0;
-		for (const record of livePeers()) {
-			if (cache.get(record.ref.paneId)?.state === "blocked") count += 1;
+	const hasLivePeers = (): boolean => livePeers().length > 0;
+
+	const badgeCounts = (): { running: number; needsInput: number } => {
+		const peers = livePeers();
+		syncPeerKey(peers);
+		let running = 0;
+		let needsInput = 0;
+		for (const record of peers) {
+			if (cache.get(record.ref.paneId)?.state === "blocked") needsInput += 1;
+			else running += 1;
 		}
-		return count;
+		return { running, needsInput };
 	};
 
-	return { rows, refresh, needsInputCount };
+	const version = (): number => {
+		syncPeerKey(livePeers());
+		return changeVersion;
+	};
+
+	return { rows, refresh, hasLivePeers, badgeCounts, version };
 }

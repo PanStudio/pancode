@@ -20,6 +20,7 @@ import type { InteractivePresentation } from "../interactive-presentation.js";
 import type { createProcessInteractiveShell, getActiveRenderTrace } from "../interactive-shell.js";
 import type { InteractiveSlashRuntime } from "../interactive-slash-runtime.js";
 import type { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
+import type { OverlayState } from "../overlay-key-routing.js";
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
 import type { createSessionFileRecorder } from "../session-file.js";
 import type { SessionTranscript } from "../session-transcript.js";
@@ -78,6 +79,8 @@ export interface ApplicationScope {
 	operatorTimer: ReturnType<typeof setTimeout> | undefined;
 	finishExtensionStartup: () => void;
 	lastSlashCommand: string | null;
+	/** Panel closed by pressing `/` inside it, so the resulting slash command resolves against that panel. */
+	slashOriginOverlay?: OverlayState | null;
 	// The worker fold is built with the subscriptions below; a replay before then has no live run to adopt.
 	adoptLiveWorker: (runId: string) => WorkerEntryState | undefined;
 	watchPaneRef: PanesWatchController | null;

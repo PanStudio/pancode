@@ -39,7 +39,6 @@ import {
 } from "./keybinding-manager.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
-import { createPanelBar } from "./panel-bar.js";
 import { terminalReportKind } from "./terminal-reports.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
 import { createBootWelcome } from "./welcome-dashboard.js";
@@ -235,19 +234,11 @@ function stageZeroRoot(
 	pending: Component,
 	shutdownArmed: () => boolean,
 	keybindings: PancodeKeybindingManager,
-	getTerminalRows: () => number,
 ): Component {
 	const theme = pancodeTheme();
 	const heading = createBootWelcome(settings, submitKeyLabel, (action) =>
 		keybindings.isDisabled(action) ? null : actionKeyLabel(action),
 	);
-	const rawHeader = createPanelBar({
-		snapshot: () => ({ active: "chat", cwd: process.cwd() }),
-	});
-	const headerStrip: Component = {
-		render: (width) => (getTerminalRows() < 20 || width < 44 ? [] : rawHeader.render(width)),
-		invalidate: () => rawHeader.invalidate(),
-	};
 	const footer: Component = {
 		render: (width) =>
 			shutdownArmed()
@@ -270,14 +261,12 @@ function stageZeroRoot(
 		dock.addChild(editor, { shrink: 1, minSize: 3 });
 		dock.addChild(footer, { shrink: 1, minSize: 1 });
 		const root = new VStack();
-		root.addChild(headerStrip, { basis: "auto", grow: 0, shrink: 0, minSize: 0 });
 		root.addChild(transcript, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
 		root.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
 		return root;
 	}
 	const root = new Container();
 	root.addChild(heading);
-	root.addChild(headerStrip);
 	root.addChild(pending);
 	root.addChild(editor);
 	root.addChild(footer);
@@ -366,7 +355,6 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		pendingPanel,
 		() => shutdownArmed,
 		keybindings,
-		() => tui.terminal.rows ?? process.stdout.rows ?? 40,
 	);
 	const host: RootHost =
 		settings.interface.mode === "fullscreen" ? new FlexRootHost(stage0) : new DirectRootHost(stage0);
