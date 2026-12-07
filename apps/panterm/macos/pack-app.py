@@ -69,15 +69,39 @@ def _resolve_mtime(explicit: int | None) -> int:
     return DEFAULT_MTIME
 
 
-def _validate_symlink_target(arcname: str, linkname: str) -> None:
-    if not linkname:
-        raise ValueError(f"empty symlink target on {arcname}")
-    if linkname.startswith("/") or linkname.startswith("\\"):
-        raise ValueError(f"absolute symlink target refused on {arcname}: {linkname!r}")
-    parent = posixpath.dirname(arcname)
-    resolved = posixpath.normpath(posixpath.join(parent, linkname))
-    if not (resolved == "PanTerm.app" or resolved.startswith("PanTerm.app/")):
-        raise ValueError(f"escaping symlink target refused on {arcname}: {linkname!r} -> {resolved!r}")
+def _validate_symlinks(symlinks: dict[str, str], max_hops: int = 40) -> None:
+    """Validate every symlink resolves strictly inside PanTerm.app/ even through chained symlinks."""
+    for arcname, linkname in symlinks.items():
+        if not linkname or "\x00" in linkname:
+            raise ValueError(f"empty or NUL symlink target on {arcname}")
+        if linkname.startswith("/") or linkname.startswith("\\") or "\\" in linkname:
+            raise ValueError(f"absolute or backslash symlink target refused on {arcname}: {linkname!r}")
+        parts = posixpath.dirname(arcname).split("/")
+        queue = [seg for seg in linkname.split("/") if seg and seg != "."]
+        hops = 0
+        while queue:
+            seg = queue.pop(0)
+            if seg == "..":
+                if len(parts) <= 1:
+                    raise ValueError(f"escaping symlink target refused on {arcname}: {linkname!r}")
+                parts.pop()
+                continue
+            parts.append(seg)
+            cur = "/".join(parts)
+            if cur in symlinks:
+                hops += 1
+                if hops > max_hops:
+                    raise ValueError(f"symlink loop detected from {arcname}: {linkname!r}")
+                target = symlinks[cur]
+                if not target or "\x00" in target or target.startswith("/") or target.startswith("\\") or "\\" in target:
+                    raise ValueError(f"unsafe chained symlink target on {cur}: {target!r}")
+                parts.pop()
+                queue = [s for s in target.split("/") if s and s != "."] + queue
+        resolved = "/".join(parts)
+        if not resolved.startswith("PanTerm.app/"):
+            raise ValueError(
+                f"symlink target must stay strictly inside PanTerm.app/: {arcname} -> {linkname!r} (resolved {resolved!r})"
+            )
 
 
 def _collect_entries(app_dir: Path) -> list[tuple[str, Path]]:
@@ -114,6 +138,12 @@ def _collect_entries(app_dir: Path) -> list[tuple[str, Path]]:
 
 def pack_app(app_dir: Path, output_path: Path, mtime: int) -> None:
     entries = _collect_entries(app_dir)
+    symlinks: dict[str, str] = {}
+    for arcname, host_path in entries:
+        st = os.lstat(host_path)
+        if stat.S_ISLNK(st.st_mode):
+            symlinks[arcname] = os.readlink(host_path)
+    _validate_symlinks(symlinks)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output_path.parent / f".{output_path.name}.tmp.{os.getpid()}"
     try:
@@ -129,10 +159,8 @@ def pack_app(app_dir: Path, output_path: Path, mtime: int) -> None:
                         ti.gname = ""
                         ti.mtime = mtime
                         if stat.S_ISLNK(st.st_mode):
-                            linkname = os.readlink(host_path)
-                            _validate_symlink_target(arcname, linkname)
                             ti.type = tarfile.SYMTYPE
-                            ti.linkname = linkname
+                            ti.linkname = symlinks[arcname]
                             ti.mode = 0o777
                             ti.size = 0
                             tf.addfile(ti)
@@ -176,6 +204,7 @@ def verify_archive(archive_path: Path, source_app: Path, expected_mtime: int) ->
 
         names = [m.name for m in members]
         by_name: dict[str, tarfile.TarInfo] = {}
+        archive_symlinks: dict[str, str] = {}
         for m in members:
             if not (m.name == "PanTerm.app" or m.name.startswith("PanTerm.app/")):
                 raise ValueError(f"{archive_path}: entry outside PanTerm.app/: {m.name}")
@@ -193,12 +222,14 @@ def verify_archive(archive_path: Path, source_app: Path, expected_mtime: int) ->
             if m.islnk():
                 raise ValueError(f"{archive_path}: unexpected hard link in archive: {m.name} -> {m.linkname!r}")
             if m.issym():
-                _validate_symlink_target(m.name, m.linkname)
+                archive_symlinks[m.name] = m.linkname
             if m.isdir() and m.mode != 0o755:
                 raise ValueError(f"{archive_path}: unexpected dir mode {oct(m.mode)} on {m.name}")
             if m.isfile() and m.mode not in (0o644, 0o755):
                 raise ValueError(f"{archive_path}: unexpected file mode {oct(m.mode)} on {m.name}")
             by_name[m.name] = m
+
+        _validate_symlinks(archive_symlinks)
 
         missing = sorted(REQUIRED_MEMBERS - set(names))
         if missing:

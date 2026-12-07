@@ -690,7 +690,7 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 		appsDir = join(root, "Applications"),
 		appPath = join(appsDir, "PanCode.app");
 	const files = backgroundPaths(directory, "darwin");
-	const config = await newBackgroundConfig(4317, { node: process.execPath, entry: launch.entry }, appsDir, {
+	const config = await newBackgroundConfig(4317, launch, appsDir, {
 		PATH: "/usr/bin",
 	});
 	const svc = fakeService(files.unitFile);
@@ -707,7 +707,10 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 		"icns",
 	);
 	const macExec = await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8");
-	assert.ok(macExec.includes("PanTerm.app/Contents/MacOS/panterm") || macExec.includes("background"), macExec);
+	assert.ok(macExec.includes("bundle.noindex/PanTerm.app/Contents/MacOS/panterm"), macExec);
+	assert.ok(macExec.includes("--config-dir"), macExec);
+	assert.ok(macExec.includes('-a Terminal "$cmd_file"'), macExec);
+	assert.ok(!macExec.includes("/Applications/PanTerm.app"), "PanCode.app must not look in Applications for PanTerm.app");
 	assert.ok(await readFile(join(directory, "macos-app.json"), "utf8"));
 	const status = await backgroundStatus(directory, svc.control, ready, "darwin");
 	assert.equal(status.status, "installed");
@@ -734,7 +737,7 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 				svc.control,
 				ready,
 				ready,
-				{ node: process.execPath, entry: upgradedEntry },
+				{ node: process.execPath, loader: launch.loader, entry: upgradedEntry },
 				"darwin",
 			)
 		).status,
