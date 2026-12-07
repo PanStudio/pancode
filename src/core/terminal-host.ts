@@ -159,6 +159,19 @@ export function isInsideHerdr(env: Env = process.env): boolean {
 }
 
 /**
+ * Whether this PanCode is the program PanCode's own window started: `TERM_PROGRAM=PanTerm`, outside any pane host,
+ * editor integrated terminal (VS Code, JetBrains, Zed), or SSH session. The XTVERSION route does not count, because it
+ * also answers over SSH. `env` is always the caller's, so a test run from a PanCode window cannot leak its own
+ * variables in.
+ */
+export function isLauncherWindow(env: Env): boolean {
+	if (herdrSignal(env) !== null) return false;
+	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return false;
+	if (detectEditorTerminal(env) !== null) return false;
+	return isPanTerm(env.TERM_PROGRAM);
+}
+
+/**
  * What PanCode's pane launcher hands the session it starts in herdr about the window herdr runs in. Empty unless that
  * window is PanTerm, which herdr's panes cannot see for themselves; carries the probed monitor refresh rate when known.
  */

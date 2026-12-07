@@ -431,6 +431,7 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `interface.desktopNotifications` | `false` | next turn |
 | `interface.autoUpdate` | `true` | immediately; `false` asks instead of installing: the update notice offers `/upgrade`, which shows its plan and asks first, in place of the native background install and the after-quit npm, pnpm, Bun or Volta update |
 | `interface.guiTurnCapacity` | `4` | next desktop app turn when changed in the app's settings; a change made elsewhere applies when the desktop app's server restarts. Range 1 to 16 |
+| `interface.home` | `auto` | restart (next window); `auto` \| `off`; `auto` shows the home screen in new PanCode windows and when starting in a home or system folder, `off` keeps the startup folder prompt |
 | `interface.panes.layout` | `off` | restart |
 | `interface.panes.inEditorTerminal` | `false` | restart; `true` opens PanCode's private pane host inside VS Code, JetBrains and Zed integrated terminals |
 | `interface.panes.workers.ratio` | `0.34` | immediately on the next workers dock open |

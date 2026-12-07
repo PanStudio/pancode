@@ -25,11 +25,12 @@ import { after, before, describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { panesFindings, panesModeFinding } from "../../src/cli/doctor-panes.js";
 import { programFindings } from "../../src/cli/doctor-programs.js";
-import { workspaceEligibility, workspaceExitNotice } from "../../src/cli/workspace-launch.js";
+import { pancodeArgv, workspaceEligibility, workspaceExitNotice } from "../../src/cli/workspace-launch.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { detectEditorTerminal, EDITOR_TERMINAL_PANES_SETTING } from "../../src/core/editor-terminal.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import {
+	APPROVED_WORKSPACE_ENV,
 	disabledToolHerdrSocket,
 	isInsidePancodePaneHost,
 	isLaunchedInPancodePaneHost,
@@ -39,6 +40,7 @@ import {
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
+import { pancodePaneEnv } from "../../src/domains/panes/child-env.js";
 import { createMuxRuntime } from "../../src/domains/panes/contract.js";
 import { loadOuterHerdrReporter } from "../../src/domains/panes/index.js";
 import type { MuxClient } from "../../src/domains/panes/socket-client.js";
@@ -1905,6 +1907,136 @@ describe("toolchain mirror", () => {
 			deepStrictEqual(filesErr.pruneFailed, ["26.8.14"]);
 			match(String(filesErr.message), /could not remove older files pane version 26\.8\.14/);
 		}
+	});
+
+	it("pancodeArgv inserts --resume before -- and resolves relative path flags against launchCwd", () => {
+		const launchCwd = "/tmp/original-launch";
+		deepStrictEqual(
+			pancodeArgv(
+				{ resume: { kind: "id", id: "sess-123" } },
+				["--session-file", "./lane.json", "--skill", "skills/demo", "--", "--resume", "ignored"],
+				launchCwd,
+				"/usr/bin/node",
+				null,
+			),
+			[
+				"/usr/bin/node",
+				"--session-file",
+				resolve(launchCwd, "./lane.json"),
+				"--skill",
+				resolve(launchCwd, "skills/demo"),
+				"--resume",
+				"sess-123",
+				"--",
+				"--resume",
+				"ignored",
+			],
+		);
+		// Existing --resume before -- is preserved without duplicating.
+		deepStrictEqual(
+			pancodeArgv(
+				{ resume: { kind: "id", id: "sess-123" } },
+				["--resume", "sess-existing", "--"],
+				launchCwd,
+				"/usr/bin/node",
+				null,
+			),
+			["/usr/bin/node", "--resume", "sess-existing", "--"],
+		);
+		// Handover env cleanup: shell shim unsets PANCODE_APPROVED_WORKSPACE and pancodePaneEnv never forwards it.
+		ok(renderPosixShellShim("linux").includes(APPROVED_WORKSPACE_ENV));
+		const forwarded = pancodePaneEnv(
+			{
+				[APPROVED_WORKSPACE_ENV]: "11111111-1111-1111-1111-111111111111",
+				PANCODE_TERMINAL_SIZE: "100x30",
+				PANCODE_HOME: "/tmp/h",
+			},
+			[],
+		);
+		equal(forwarded[APPROVED_WORKSPACE_ENV], undefined);
+		equal(forwarded.PANCODE_TERMINAL_SIZE, undefined);
+		equal(forwarded.PANCODE_HOME, "/tmp/h");
+	});
+
+	it("launchWorkspace with reattach=false skips a live detached PanCode pane instead of reattaching to it", async (t) => {
+		const scratch = scratchDir(t, "pancode-mux-no-reattach-");
+		const sockDir = makeShortSocketDir("m-", Buffer.byteLength("/s0.sock"));
+		t.after(() => rmSync(sockDir, { recursive: true, force: true }));
+		const socket0 = join(sockDir, "s0.sock");
+		const socket1 = join(sockDir, "s1.sock");
+		const detachedPane = fakePane(scratch, "w0", { pancode_workspace: "11111111-1111-1111-1111-111111111111" });
+		const host0 = attachedHost(t, scratchDir(t, "pancode-mux-nr0-"), socket0, (request, reply) => {
+			if (request.method === "ping") return reply(ping);
+			if (request.method === "workspace.list") return reply({ workspaces: [{ workspace_id: "w0" }] });
+			if (request.method === "pane.list") return reply({ panes: [detachedPane] });
+			return reply({});
+		});
+		await host0.listen();
+
+		// 1. When every slot holds a detached PanCode pane, reattach=false never focuses it and falls back cleanly.
+		const fallbackResult = await host0.launch({
+			...hostOptions(scratch, socket0, join(scratch, "never-run")),
+			reattach: false,
+			pancodeArgv: [process.execPath, "pancode.js", "--resume", "session-b"],
+		});
+		equal(fallbackResult.status, "fallback");
+		equal(host0.methods.includes("workspace.focus"), false, "must never reattach to a different detached session");
+		equal(host0.methods.includes("pane.report_metadata"), false, "must not re-tag the detached workspace");
+
+		// 2. When slot 0 holds a detached PanCode pane and slot 1 is free, reattach=false skips slot 0 and launches in slot 1.
+		let slot1Created = false;
+		let slot1EnvArgv: string[] = [];
+		const slot1Pane = fakePane(scratch, "w1", {});
+		const host1 = attachedHost(t, scratchDir(t, "pancode-mux-nr1-"), socket1, (request, reply) => {
+			if (request.method === "ping") return reply(ping);
+			if (request.method === "workspace.list") {
+				return reply({ workspaces: slot1Created ? [{ workspace_id: "w1" }] : [] });
+			}
+			if (request.method === "pane.list") return reply({ panes: slot1Created ? [slot1Pane] : [] });
+			if (request.method === "workspace.create") {
+				slot1Created = true;
+				const params = request.params as Record<string, unknown>;
+				const env = (params.env ?? {}) as Record<string, string>;
+				slot1EnvArgv = JSON.parse(env.TEST_ARGV ?? "[]") as string[];
+				return reply({ workspace: { workspace_id: "w1" }, root_pane: slot1Pane });
+			}
+			if (request.method === "pane.report_metadata") {
+				slot1Pane.tokens = { ...slot1Pane.tokens, ...(request.params.tokens as Record<string, string>) };
+				return reply({});
+			}
+			if (request.method === "server.stop") {
+				slot1Created = false;
+				return reply({});
+			}
+			return reply({});
+		});
+		await host1.listen();
+		const slot0Session = workspaceSessionFor(scratch, 0).session;
+		const exitZeroBin = join(scratch, "exit-zero");
+		writeNodeProgram(exitZeroBin, "process.exit(0);\n");
+		const base1 = hostOptions(scratch, socket1, exitZeroBin);
+		const basePlatform = base1.platform;
+		ok(basePlatform);
+		const multiSlotResult = await host1.launch({
+			...base1,
+			reattach: false,
+			pancodeArgv: [process.execPath, "pancode.js", "--resume", "session-b"],
+			platform: {
+				...basePlatform,
+				hostLayout(input) {
+					const socketPath = input.session === slot0Session ? socket0 : socket1;
+					const layout = basePlatform.hostLayout(input);
+					return { ...layout, socketPath, hostEnv: { ...layout.hostEnv, HERDR_SOCKET_PATH: socketPath } };
+				},
+				paneLaunch(argv) {
+					return { env: { TEST_ARGV: JSON.stringify(argv) }, line: null };
+				},
+			},
+		});
+		equal(multiSlotResult.status, "closed", JSON.stringify(multiSlotResult));
+		equal(host0.methods.includes("workspace.focus"), false, "slot 0 detached session must remain untouched");
+		equal(host1.methods.includes("workspace.create"), true, "slot 1 must create a fresh workspace");
+		deepStrictEqual(slot1EnvArgv, [process.execPath, "pancode.js", "--resume", "session-b"]);
 	});
 });
 

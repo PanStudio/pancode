@@ -126,6 +126,7 @@ export const SETTINGS_FIELD_NAMES = [
 	"guiTurnCapacity",
 	"headers",
 	"history",
+	"home",
 	"homeReads",
 	"host",
 	"hosts",

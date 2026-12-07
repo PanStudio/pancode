@@ -396,6 +396,12 @@ interface InterfaceSettings {
 	 * Open tasks are not limited.
 	 */
 	guiTurnCapacity: number;
+	/**
+	 * The home screen a new window opens on (recent projects, sessions to resume, start actions). Auto shows it in
+	 * PanCode's own window and when PanCode starts in the home or a system folder; off keeps the folder question.
+	 * Read at launch.
+	 */
+	home: "auto" | "off";
 	panes: PanesSettings;
 	keybindings: Record<string, string | string[]>;
 }
@@ -1197,6 +1203,7 @@ export const DEFAULT_SETTINGS = {
 		desktopNotifications: false,
 		autoUpdate: true,
 		guiTurnCapacity: 4,
+		home: "auto",
 		panes: {
 			layout: "off",
 			inEditorTerminal: false,

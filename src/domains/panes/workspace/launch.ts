@@ -121,6 +121,11 @@ export interface WorkspaceLaunchOptions {
 	 */
 	pancodeEnv?: Readonly<Record<string, string>>;
 	env?: NodeJS.ProcessEnv;
+	/**
+	 * Whether to reattach to a live detached PanCode pane in the same folder. Defaults to true; set to false when
+	 * launching an explicit `--resume` or `--continue` target so a different detached session is never shown instead.
+	 */
+	reattach?: boolean;
 	/** One line for the operator's terminal, written before herdr takes it over. */
 	notice?: (line: string) => void;
 }
@@ -493,8 +498,11 @@ type Opened =
 			startedServer: boolean;
 			workspaceNonce: string;
 	  }
-	/** `heldBy` is set only when another live terminal shows this host's PanCode, so the next slot may be tried. */
-	| { refused: string; heldBy?: number }
+	/**
+	 * `heldBy` is set when another live terminal shows this host's PanCode; `skipSlot` is set when a detached session
+	 * occupies this slot and the launch asked not to reattach (e.g. resuming a specific session). Either tries the next slot.
+	 */
+	| { refused: string; heldBy?: number; skipSlot?: true }
 	/** A detachable launcher holds this pane and this launch is over SSH; caller detaches it outside the lock and retries once. */
 	| { detachHolder: LauncherHolder };
 
@@ -566,6 +574,13 @@ async function openWorkspace(host: Host): Promise<Opened> {
 		// under the lock every workspace creator takes, holds no PanCode to find.
 		const running = startedServer ? null : await findRunningPancode(host, client);
 		if (running) {
+			if (host.options.reattach === false) {
+				await client.close();
+				return {
+					refused: "this folder's pane host already holds another PanCode session; starting this session in its own panes",
+					skipSlot: true,
+				};
+			}
 			// Another terminal still shows that PanCode. Joining it would share one
 			// conversation and steering queue between two terminals (#420).
 			const holder = heldByLauncher(running);
@@ -791,12 +806,18 @@ async function launchWorkspaceSlots(
 		}
 		const { host, opened } = attempt;
 		if ("refused" in opened) {
-			if (opened.heldBy === undefined) return { status: "fallback", reason: opened.refused };
+			if (opened.heldBy === undefined && opened.skipSlot !== true) return { status: "fallback", reason: opened.refused };
 			refusal = opened.refused;
 			continue;
 		}
 		if (host === null) return { status: "fallback", reason: refusal };
-		if (slot > 0) options.notice?.("this folder already has a PanCode in another terminal; this one has its own panes");
+		if (slot > 0) {
+			options.notice?.(
+				options.reattach === false
+					? "this folder already has a running PanCode session; this one has its own panes"
+					: "this folder already has a PanCode in another terminal; this one has its own panes",
+			);
+		}
 		return attachWorkspace(host, opened, lockTarget, takeover);
 	}
 	return { status: "fallback", reason: refusal };

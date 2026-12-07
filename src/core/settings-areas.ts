@@ -79,7 +79,7 @@ export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly stri
 	workers: ["Default worker", "Automatic routing", "Hosts", "Limits & retries", "Run history", "Loops"],
 	context: ["Compaction", "Context cleanup", "Proactive memory", "Semantic search"],
 	safety: ["Autonomy", "Safety judge", "Worker approvals", "Sandbox", "Review", "Spending & tool limits"],
-	workspace: ["Files pane", "Panes", "Git", "Task copies", "Store", "Hub", "External agents", "Plugins"],
+	workspace: ["New windows", "Files pane", "Panes", "Git", "Task copies", "Store", "Hub", "External agents", "Plugins"],
 	advanced: [
 		"Maintenance",
 		"Retry timing",
@@ -161,6 +161,8 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 			return place("chat", "Keyboard");
 		case "interface.autoUpdate":
 			return place("chat", "Updates");
+		case "interface.home":
+			return place("workspace", "New windows");
 		case "interface.guiTurnCapacity":
 			return place("chat", "Graphical app");
 		case "fleet.worktrees.root":

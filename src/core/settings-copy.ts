@@ -38,6 +38,7 @@ export const SETTINGS_LABELS_BY_ID = {
 	"fleet.adaptiveRouting.postures": "Automatic routing priorities",
 	"fleet.adaptiveRouting.agentRoles": "Agents using automatic routing",
 	"interface.panes.layout": "Startup layout",
+	"interface.home": "Home screen",
 	"interface.panes.inEditorTerminal": "Panes in editor terminals",
 	"interface.panes.workers.ratio": "Workers dock share",
 	"interface.panes.board.ratio": "Board dock share",
@@ -144,6 +145,8 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"fleet.adaptiveRouting.postures": "Priorities that automatic model selection may use for workers.",
 	"fleet.adaptiveRouting.agentRoles": "Specific agents allowed to use automatic model selection.",
 	"interface.panes.layout": "Choose which companion panes open when PanCode starts.",
+	"interface.home":
+		"Show the home screen (recent projects, sessions to resume, start actions) when a new window opens or when PanCode starts in a home or system folder.",
 	"interface.panes.inEditorTerminal":
 		"Open PanCode's private pane host even inside VS Code, JetBrains, or Zed integrated terminals.",
 	"interface.panes.workers.ratio": "Share of the width the workers dock takes, at most half.",
@@ -368,6 +371,10 @@ export const SETTINGS_VALUE_HELP_BY_ID: Partial<Record<string, Record<string, st
 	"interface.exitSummary": {
 		on: "print the session summary on exit, sized by output detail",
 		off: "print only the command that resumes the session",
+	},
+	"interface.home": {
+		auto: "show the home screen in new PanCode windows and when starting in a home or system folder",
+		off: "skip the home screen and keep the startup folder confirmation prompt",
 	},
 	"chat.retry.enabled": {
 		true: "retry transient provider errors automatically",

@@ -1200,6 +1200,7 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			"desktopNotifications",
 			"autoUpdate",
 			"guiTurnCapacity",
+			"home",
 			"panes",
 			"keybindings",
 		]);
@@ -1233,6 +1234,7 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			["smoothStreaming", ["off", "auto", "on"]],
 			["mode", ["regular", "fullscreen"]],
 			["fullscreenScrollbar", ["hidden", "auto", "always"]],
+			["home", ["auto", "off"]],
 		] as const) {
 			if (!(key in ui)) continue;
 			const parsed = expectEnum(issues, `interface.${key}`, ui[key], allowed);

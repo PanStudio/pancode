@@ -49,7 +49,7 @@ const MAX_SCAN_ENTRIES = 200;
 const MAX_SUGGESTED_PROJECTS = 8;
 
 /** Inputs are canonical paths so a symlink cannot hide a broad workspace. */
-function workspaceConcern(cwd: string, home: string): WorkspaceConcern {
+export function workspaceConcern(cwd: string, home: string): WorkspaceConcern {
 	if (cwd === home || ["/home", "/Users"].includes(path.dirname(cwd)) || cwd === "/root") return "home";
 	// macOS keeps /etc, /tmp and /var in /private behind links from the root, so
 	// their canonical paths start there. Judge them by the names the lists use.
@@ -78,7 +78,7 @@ function workspaceConcern(cwd: string, home: string): WorkspaceConcern {
 		: null;
 }
 
-function expandFolderInput(raw: string, base: string, canonicalHome: string): string {
+export function expandFolderInput(raw: string, base: string, canonicalHome: string): string {
 	const trimmed = raw.trim();
 	if (trimmed === "~") return canonicalHome;
 	if (trimmed.startsWith("~/") || trimmed.startsWith(`~${path.sep}`)) {
@@ -104,7 +104,12 @@ function canonicalizeCandidate(target: string): string {
 	}
 }
 
-function validateFolderPath(raw: string, canonical: string, canonicalHome: string, mustExist: boolean): string | null {
+export function validateFolderPath(
+	raw: string,
+	canonical: string,
+	canonicalHome: string,
+	mustExist: boolean,
+): string | null {
 	if (raw.trim().length === 0) return mustExist ? "Enter a folder path." : "Enter a folder path to create.";
 	const resolved = expandFolderInput(raw, canonical, canonicalHome);
 	const exists = existsSync(resolved);
@@ -153,7 +158,7 @@ function workspaceHeading(
 	];
 }
 
-function discoverProjectFolders(canonicalHome: string): Array<{ dir: string; label: string; hint: string }> {
+export function discoverProjectFolders(canonicalHome: string): Array<{ dir: string; label: string; hint: string }> {
 	const candidates: Array<{ dir: string; label: string; hint: string }> = [];
 	const seen = new Set<string>();
 	const containers: string[] = [];

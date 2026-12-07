@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { basename, dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { makeDirectorySync } from "./make-directory.js";
+import { pancodeStateDir } from "./xdg.js";
 
 const HOST_HASH = /^pancode-[0-9a-f]{12}$/u;
+const APPROVAL_TOKEN_RE = /^[0-9a-f-]{36}$/u;
 
 /**
  * Env marker set by PanCode's own private-host launcher so child-command socket
@@ -22,6 +27,87 @@ export function isPancodeHostSocket(socketPath: string | undefined): socketPath 
 	const name = basename(normalized);
 	if (name.endsWith(".sock") && HOST_HASH.test(name.slice(0, -".sock".length))) return true;
 	return name === "herdr.sock" && HOST_HASH.test(basename(dirname(normalized)));
+}
+
+/**
+ * One-shot handover variable carrying a single-use token for a broad workspace the outer launcher explicitly
+ * approved (on the home screen or workspace prompt) for the PanCode pane it just started. Always deleted on read.
+ */
+export const APPROVED_WORKSPACE_ENV = "PANCODE_APPROVED_WORKSPACE";
+
+function approvalTokenPath(token: string, stateDir: string): string {
+	return join(stateDir, "mux", `approved-${token}.json`);
+}
+
+/**
+ * Issue a one-shot workspace approval token in `<state>/mux/` bound to `canonicalCwd`.
+ * Callers pass `token` through `PANCODE_APPROVED_WORKSPACE` to the pane they launch and call `cleanup()` once
+ * the launch settles so an unconsumed token never lingers.
+ */
+export function issueApprovedWorkspaceToken(
+	canonicalCwd: string,
+	stateDir: string = pancodeStateDir(),
+): { token: string; cleanup: () => void } {
+	const token = randomUUID();
+	const dir = join(stateDir, "mux");
+	makeDirectorySync(dir, 0o700);
+	const file = approvalTokenPath(token, stateDir);
+	writeFileSync(file, `${JSON.stringify({ cwd: canonicalCwd })}\n`, { mode: 0o600, flag: "wx" });
+	return {
+		token,
+		cleanup: () => {
+			try {
+				rmSync(file, { force: true });
+			} catch {
+				// Already consumed by the child or removed.
+			}
+		},
+	};
+}
+
+/**
+ * Consume the one-shot workspace approval handed by the outer launcher. Always deletes `PANCODE_APPROVED_WORKSPACE`
+ * from `env` so neither child processes nor later launches inherit it, and atomically claims and deletes the backing
+ * token file so it cannot be forged or replayed (including across persistent pane shells on Windows). Returns true
+ * only when inside PanCode's own pane host with an interactive terminal lease and the token matches `canonicalCwd`.
+ */
+export function consumeApprovedWorkspaceToken(
+	canonicalCwd: string | null,
+	options: { insidePaneHost: boolean; terminalLease: boolean; stateDir?: string },
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	const token = env[APPROVED_WORKSPACE_ENV];
+	Reflect.deleteProperty(env, APPROVED_WORKSPACE_ENV);
+	if (
+		canonicalCwd === null ||
+		!token ||
+		!APPROVAL_TOKEN_RE.test(token) ||
+		!options.insidePaneHost ||
+		!options.terminalLease
+	) {
+		return false;
+	}
+	const stateDir = options.stateDir ?? pancodeStateDir();
+	const file = approvalTokenPath(token, stateDir);
+	// Atomic rename before read guarantees at most one process ever consumes the token.
+	const claimed = `${file}.claimed-${process.pid}`;
+	try {
+		renameSync(file, claimed);
+	} catch {
+		return false;
+	}
+	try {
+		const parsed = JSON.parse(readFileSync(claimed, "utf8")) as { cwd?: unknown };
+		return parsed.cwd === canonicalCwd;
+	} catch {
+		return false;
+	} finally {
+		try {
+			rmSync(claimed, { force: true });
+		} catch {
+			// Best-effort cleanup of claimed token file.
+		}
+	}
 }
 
 /** True when this process sits in a pane of PanCode's own pane host. */

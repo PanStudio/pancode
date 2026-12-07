@@ -25,11 +25,11 @@
  */
 
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
 import { detectEditorTerminal, type EditorTerminal } from "../core/editor-terminal.js";
 import { makeDirectorySync } from "../core/make-directory.js";
-import { isPancodeHostSocket } from "../core/pane-host-socket.js";
+import { APPROVED_WORKSPACE_ENV, isPancodeHostSocket, issueApprovedWorkspaceToken } from "../core/pane-host-socket.js";
 import { relaunchScript } from "../core/relaunch-script.js";
 import type { BootOptions } from "../entry/boot-options.js";
 
@@ -74,11 +74,81 @@ export function workspaceEligibility(input: WorkspaceEligibilityInput): Workspac
 	return { kind: "open" };
 }
 
-/** The command line that starts this same PanCode inside the pane. */
-function pancodeArgv(): string[] {
-	const script = process.argv[1];
-	const args = process.argv.slice(2);
-	return script === undefined ? [process.execPath, ...args] : [process.execPath, relaunchScript(script), ...args];
+/** Global CLI flags that consume the next argv token as their value (src/cli/argv.ts). */
+const GLOBAL_VALUE_FLAGS = new Set([
+	"--autonomy",
+	"--allow-tools",
+	"--delegate-tools",
+	"--deny-tools",
+	"--max-context-tokens",
+	"--connection",
+	"--model",
+	"--preset",
+	"--api-key",
+]);
+
+/** Global CLI flags whose value is a filesystem path resolved relative to the original launch directory. */
+const GLOBAL_PATH_FLAGS = new Set(["--session-file", "--skill"]);
+
+/**
+ * The command line that starts this same PanCode inside the pane.
+ *
+ * Resolves path-taking flags (`--session-file`, `--skill`) against `launchCwd` so a folder pick on the home screen
+ * never redirects relative paths to the new directory, and inserts `--resume <id>` before any `--` separator so
+ * `argv.ts` parses it as a global option rather than a subcommand.
+ */
+export function pancodeArgv(
+	options: Pick<BootOptions, "resume">,
+	existing: ReadonlyArray<string> = process.argv.slice(2),
+	launchCwd: string = process.cwd(),
+	execPath: string = process.execPath,
+	script: string | null = process.argv[1] ?? null,
+): string[] {
+	const beforeSep: string[] = [];
+	let afterSep: string[] = [];
+	let hasResumeFlag = false;
+	for (let i = 0; i < existing.length; i += 1) {
+		const arg = existing[i];
+		if (arg === undefined) continue;
+		if (arg === "--") {
+			afterSep = existing.slice(i);
+			break;
+		}
+		if (arg === "--resume" || arg === "-r" || arg.startsWith("--resume=") || arg === "--continue" || arg === "-c") {
+			hasResumeFlag = true;
+			beforeSep.push(arg);
+			if (arg === "--resume" || arg === "-r") {
+				const next = existing[i + 1];
+				if (next !== undefined && !next.startsWith("-")) {
+					beforeSep.push(next);
+					i += 1;
+				}
+			}
+			continue;
+		}
+		if (GLOBAL_PATH_FLAGS.has(arg)) {
+			beforeSep.push(arg);
+			const next = existing[i + 1];
+			if (next !== undefined) {
+				beforeSep.push(resolve(launchCwd, next));
+				i += 1;
+			}
+			continue;
+		}
+		if (GLOBAL_VALUE_FLAGS.has(arg)) {
+			beforeSep.push(arg);
+			const next = existing[i + 1];
+			if (next !== undefined) {
+				beforeSep.push(next);
+				i += 1;
+			}
+			continue;
+		}
+		beforeSep.push(arg);
+	}
+	const extra = options.resume?.kind === "id" && !hasResumeFlag ? ["--resume", options.resume.id] : [];
+	const args = [...beforeSep, ...extra, ...afterSep];
+	return script === null ? [execPath, ...args] : [execPath, relaunchScript(script), ...args];
 }
 
 /** A launch waits this long for the download; the installers and `programs install` keep the full timeout. */
@@ -170,15 +240,36 @@ export function workspaceExitNotice(exitCode: number, failure: string | undefine
 	return `${head}. Its output closed with the pane.\n`;
 }
 
+interface WorkspaceHandoverOptions {
+	/** Original directory the outer CLI started in, used to resolve relative path flags before chdir. */
+	launchCwd?: string;
+	/** Canonical broad workspace path explicitly approved in the outer launcher; handed via one-shot token. */
+	approvedWorkspace?: string;
+}
+
+let activeHandover: WorkspaceHandoverOptions = {};
+
+/** Scope per-launch handover context (`launchCwd`, one-shot broad-workspace approval) around `maybeLaunchWorkspace`. */
+export async function withWorkspaceHandover<T>(handover: WorkspaceHandoverOptions, run: () => Promise<T>): Promise<T> {
+	const previous = activeHandover;
+	activeHandover = handover;
+	try {
+		return await run();
+	} finally {
+		activeHandover = previous;
+	}
+}
+
 /**
  * Open the private pane host when this boot is eligible. Returns the process
  * exit code when the terminal was handed over and has come back, or null when
  * the caller should boot PanCode here.
  */
 export async function maybeLaunchWorkspace(
-	options: Pick<BootOptions, "headless" | "acp">,
+	options: Pick<BootOptions, "headless" | "acp" | "resume">,
 	settings: PancodeSettings,
 ): Promise<number | null> {
+	const handover = activeHandover;
 	const eligibility = workspaceEligibility({
 		options,
 		env: process.env,
@@ -203,17 +294,32 @@ export async function maybeLaunchWorkspace(
 	// herdr overwrites TERM_PROGRAM and answers XTVERSION in its panes, so the host's server, and with it every pane
 	// and the session, learns from this process whether the window around them is PanTerm.
 	Object.assign(process.env, outerTerminalHandover());
-	const result = await launchWorkspace({
-		herdrPath: herdr.binaryPath,
-		herdrVersion: herdr.version,
-		// OpenSSH exports these; note SSH_CONNECTION can linger inside tmux started over SSH.
-		ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY),
-		outputStyle: settings.interface.outputDetail,
-		cwd: process.cwd(),
-		pancodeArgv: pancodeArgv(),
-		pancodeEnv: { ...pancodePaneEnv(process.env, settings.connections), ...terminalHandover() },
-		notice: (line) => process.stderr.write(`PanCode: ${line}.\n`),
-	});
+	const launchCwd = handover.launchCwd ?? process.cwd();
+	const approval =
+		handover.approvedWorkspace !== undefined ? issueApprovedWorkspaceToken(handover.approvedWorkspace) : null;
+	let result: Awaited<ReturnType<typeof launchWorkspace>>;
+	try {
+		result = await launchWorkspace({
+			herdrPath: herdr.binaryPath,
+			herdrVersion: herdr.version,
+			// OpenSSH exports these; note SSH_CONNECTION can linger inside tmux started over SSH.
+			ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY),
+			outputStyle: settings.interface.outputDetail,
+			cwd: process.cwd(),
+			pancodeArgv: pancodeArgv(options, process.argv.slice(2), launchCwd),
+			pancodeEnv: {
+				...pancodePaneEnv(process.env, settings.connections),
+				...terminalHandover(),
+				...(approval !== null ? { [APPROVED_WORKSPACE_ENV]: approval.token } : {}),
+			},
+			// Explicit resume/continue launches must honour the requested session id rather than reattaching to a different
+			// live detached pane in the same folder.
+			reattach: options.resume === undefined,
+			notice: (line) => process.stderr.write(`PanCode: ${line}.\n`),
+		});
+	} finally {
+		approval?.cleanup();
+	}
 	if (result.status === "refused") {
 		process.stderr.write(`PanCode: ${result.reason}.\n`);
 		return 1;

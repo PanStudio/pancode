@@ -504,6 +504,9 @@ function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): Sett
 		settingItem("interface.desktopNotifications", String(terminal.desktopNotifications), {
 			values: ["false", "true"],
 		}),
+		settingItem("interface.home", terminal.home, {
+			values: ["auto", "off"],
+		}),
 		settingItem("interface.panes.files.enabled", String(panes.files.enabled), { values: ["true", "false"] }),
 		settingItem("interface.panes.files.mode", panes.files.mode, { values: ["companion", "chooser"] }),
 		settingItem("interface.panes.files.profile", panes.files.profile, { values: ["managed", "user"] }),
