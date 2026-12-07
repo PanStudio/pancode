@@ -87,7 +87,8 @@ export interface PinnedProgram {
 	displayName?: string;
 	/**
 	 * True when the tool is part of PanCode rather than borrowed from the operator: every lookup
-	 * resolves only PanCode's vendored pin, never a PATH copy.
+	 * resolves only PanCode's vendored pin, never a PATH copy, and a pin bump deletes only the
+	 * version directories that hold PanCode's own install receipt for that version.
 	 */
 	pinnedOnly?: true;
 }

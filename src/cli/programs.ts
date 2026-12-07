@@ -32,7 +32,7 @@ import {
 	programStatuses,
 	removeProgram,
 } from "../lib/programs/index.js";
-import { formatColumns, printError, printOk } from "./argv.js";
+import { formatColumns, printError, printNote, printOk } from "./argv.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
@@ -374,7 +374,11 @@ function statusTool(id: string | undefined, json: boolean): number {
 }
 
 function finishProgramMutation(
-	result: { ok: boolean; message: string },
+	result: {
+		ok: boolean;
+		message: string;
+		pruneFailed?: ReadonlyArray<{ version: string; error: string }>;
+	},
 	json: boolean,
 	onSuccess?: () => void,
 ): number {
@@ -387,6 +391,10 @@ function finishProgramMutation(
 		return 1;
 	}
 	printOk(result.message);
+	if (result.pruneFailed && result.pruneFailed.length > 0) {
+		const trouble = result.pruneFailed.map((item) => `${item.version} (${item.error})`).join(", ");
+		printNote(`cleanup warning: could not remove superseded ${trouble}`);
+	}
 	onSuccess?.();
 	return 0;
 }

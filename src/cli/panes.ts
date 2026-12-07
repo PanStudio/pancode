@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { printError, printOk } from "./argv.js";
+import { printError, printNote, printOk } from "./argv.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
@@ -68,19 +68,37 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 		);
 	}
 	const { describePaneHostInstallFailure, installProgram } = await import("../lib/programs/index.js");
-	const { ok, version, skipped, pruned, failureKind } = await installProgram("herdr", {
+	const { ok, version, skipped, pruned, pruneFailed, failureKind } = await installProgram("herdr", {
 		force: rest.includes("--force") || rest.includes("-f"),
 	});
+	const hostPruneFailed = pruneFailed.map((item) => item.version);
+	const cleanup =
+		hostPruneFailed.length === 0
+			? ""
+			: `; could not remove older terminal pane host ${hostPruneFailed.length === 1 ? "version" : "versions"} ${hostPruneFailed.join(", ")}`;
 	const message = !ok
 		? `terminal pane host could not be installed: ${describePaneHostInstallFailure(failureKind)}`
 		: skipped
-			? `terminal pane host ${version} is already installed; nothing downloaded`
-			: `terminal pane host ${version} installed`;
+			? `terminal pane host ${version} is already installed; nothing downloaded${cleanup}`
+			: `terminal pane host ${version} installed${cleanup}`;
 	if (json) {
 		process.stdout.write(
-			`${JSON.stringify({ ok, version, skipped, pruned, ...(failureKind ? { failureKind } : {}), message }, null, 2)}\n`,
+			`${JSON.stringify(
+				{
+					ok,
+					version,
+					skipped,
+					pruned,
+					pruneFailed: hostPruneFailed,
+					...(failureKind ? { failureKind } : {}),
+					message,
+				},
+				null,
+				2,
+			)}\n`,
 		);
 	} else if (!ok) printError(message);
+	else if (hostPruneFailed.length > 0) printNote(message);
 	else if (skipped) process.stdout.write(`${message}\n`);
 	else printOk(message);
 	return ok ? 0 : 1;

@@ -85,6 +85,8 @@ export function scratchPancodeEnvVars(dir: string, options: ScratchPancodeEnvOpt
 	const env: NodeJS.ProcessEnv = {
 		PANCODE_HOME: dir,
 		PANCODE_DATA_DIR: join(dir, "data"),
+		// Empty clears any inherited operator toolchain root so scratch tests resolve only their own data dir.
+		PANCODE_PROGRAMS_DIR: "",
 		PANCODE_CONFIG_DIR: join(dir, "config"),
 		PANCODE_STATE_DIR: join(dir, "state"),
 		PANCODE_CACHE_DIR: join(dir, "cache"),
@@ -144,6 +146,7 @@ export async function newScratchPancodeHome(prefix = "pancode-scratch-"): Promis
 	const dir = mkdtempSync(join(tmpdir(), prefix));
 	openScratchHomeReleases.set(dir, release);
 	Object.assign(process.env, scratchPancodeEnvVars(dir));
+	Reflect.deleteProperty(process.env, "PANCODE_PROGRAMS_DIR");
 	resetXdgCache();
 	return dir;
 }
@@ -179,6 +182,7 @@ export async function isolatePancodeEnv(prefix = "pancode-scratch-"): Promise<Is
 	const envBackup: NodeJS.ProcessEnv = { ...process.env };
 	const dir = mkdtempSync(join(tmpdir(), prefix));
 	Object.assign(process.env, scratchPancodeEnvVars(dir));
+	Reflect.deleteProperty(process.env, "PANCODE_PROGRAMS_DIR");
 	dropGeneratedToolEnv(process.env);
 	resetXdgCache();
 	return {
