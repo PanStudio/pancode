@@ -49,6 +49,8 @@ import {
 	type UnknownSettingsKeyEntry,
 	type UnknownSettingsKeyRepairResult,
 } from "../core/settings-repair.js";
+import { probeTerminalHost } from "../core/terminal-background.js";
+import { hostInterfaceValues, terminalHost, terminalRefreshMilliHertz } from "../core/terminal-host.js";
 import { detectTerminalKeyHost } from "../core/terminal-keys.js";
 import { withFrontmatterCacheReadOnly } from "../domains/agents/frontmatter-cache.js";
 import { reportInvalidInstallRecordsAsRows } from "../domains/extensions/index.js";
@@ -571,7 +573,11 @@ function fixOutcomeLine(findings: ReadonlyArray<DoctorFinding>, remainingAttenti
 function attentionReport(findings: ReadonlyArray<DoctorFinding>, fix = false): string {
 	const shown = findings.filter(
 		(row) =>
-			row.name === "chat" || row.name === "PanCode version" || isAttentionFinding(row) || (fix && row.repaired === true),
+			row.name === "chat" ||
+			row.name === "PanCode version" ||
+			row.name === "terminal" ||
+			isAttentionFinding(row) ||
+			(fix && row.repaired === true),
 	);
 	const passed = findings.filter((row) => row.ok && (row.level === undefined || row.level === "ok")).length;
 	const notes = findings.filter((row) => row.ok && row.level === "info").length;
@@ -586,6 +592,52 @@ function attentionReport(findings: ReadonlyArray<DoctorFinding>, fix = false): s
 		: "";
 	const fixSummary = fix ? `${fixOutcomeLine(findings, needs)}\n` : "";
 	return `${formatDoctorReport([...shown])}\n${fixSummary}${setup}${summary}; \`pancode doctor --verbose\` prints every row\n`;
+}
+
+function terminalHostFinding(workspaceRoot: string, userSettings: PancodeSettings | null): DoctorFinding | null {
+	const host = terminalHost();
+	if (host.panterm === null) return null;
+	let sources: Record<string, unknown> = {};
+	let settings = userSettings ?? DEFAULT_SETTINGS;
+	try {
+		const layered = readLayeredSettings(workspaceRoot);
+		settings = layered.settings;
+		sources = layered.sources;
+	} catch {
+		// An unreadable settings file has its own doctor row; report defaults with PanTerm overrides.
+	}
+	const hostValues = hostInterfaceValues((key) => sources[key] !== undefined);
+	const effectiveMode = hostValues["interface.mode"] ?? settings.interface.mode;
+	const effectiveFrameRate = hostValues["interface.frameRate"] ?? settings.interface.frameRate;
+	const modeOrigin =
+		hostValues["interface.mode"] !== undefined
+			? "terminal"
+			: sources["interface.mode"] !== undefined
+				? "settings"
+				: "default";
+	const rateOrigin =
+		hostValues["interface.frameRate"] !== undefined
+			? "terminal"
+			: sources["interface.frameRate"] !== undefined
+				? "settings"
+				: "default";
+	const refreshMhz = terminalRefreshMilliHertz();
+	const refreshLabel =
+		refreshMhz === null
+			? "monitor refresh not reported"
+			: `monitor ${(refreshMhz / 1000).toFixed(refreshMhz % 1000 === 0 ? 0 : 2)} Hz`;
+	const hostLabel = host.herdr !== null ? "embedded terminal (managed panes)" : "embedded terminal";
+	return {
+		ok: true,
+		level: "info",
+		name: "terminal",
+		detail: [
+			hostLabel,
+			refreshLabel,
+			`interface.mode=${effectiveMode} (${modeOrigin})`,
+			`interface.frameRate=${effectiveFrameRate} fps (${rateOrigin})`,
+		].join(` ${GLYPH.sep} `),
+	};
 }
 
 function keysFinding(): DoctorFinding {
@@ -818,7 +870,8 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// configured. It reads statfs and placement.json and creates nothing, so it
 	// runs on an untouched home too.
 	const storeChecks = storeFindings(workspaceRoot);
-	const keyChecks = [keysFinding()];
+	const terminalCheck = terminalHostFinding(workspaceRoot, userSettings);
+	const keyChecks = [...(terminalCheck === null ? [] : [terminalCheck]), keysFinding()];
 	// The pane sweep pings a socket and reads PATH; it creates nothing except the
 	// journal directory it is asked about, which is inside the state root doctor
 	// has already agreed not to build on an untouched home.
@@ -942,6 +995,9 @@ export async function runDoctorCommand(args: ReadonlyArray<string> = []): Promis
 		return 2;
 	}
 	const { fix, json } = parsed;
+	if (!json && process.stdin.isTTY && process.stdout.isTTY) {
+		await probeTerminalHost();
+	}
 	// --yes applies the repairs that need a confirmation (model-id corrections)
 	// without asking (C8). A terminal run asks; under --json the question goes to
 	// stderr, because --json never changes whether a command acts. Without a

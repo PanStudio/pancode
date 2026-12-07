@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { detectEditorTerminal } from "./editor-terminal.js";
-import { reportTerminalVersion } from "./terminal-host.js";
+import { PANTERM_REFRESH_MODE, reportRefreshRate, reportTerminalVersion, terminalHost } from "./terminal-host.js";
 import { colorDisabled } from "./terminal-preferences.js";
 import { type Rgb, relativeLuminance, type ThemeBackground, xtermRgb } from "./theme-token-hex.js";
 
@@ -195,6 +194,7 @@ function colorFromOsc11(reply: string): Rgb | null {
 const DA1_REPLY = /\u001b\[\?([\d;]*)c/gu;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
 const XTVERSION_REPLY = /\u001bP>\|([^\u001b]*)\u001b\\/gu;
+const REFRESH_REPORT_REPLY = new RegExp(`\\u001b\\[\\?${PANTERM_REFRESH_MODE};(\\d+)n`, "gu");
 
 /**
  * Whether a Primary Device Attributes (DA1) reply advertises Sixel graphics (parameter `4`),
@@ -231,12 +231,115 @@ export function recognizedImageProtocolOverride(
 	return null;
 }
 
+async function probeTerminalRefreshRate(
+	options: { stdin?: NodeJS.ReadStream; stdout?: NodeJS.WriteStream; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
+): Promise<number | null> {
+	const stdin = options.stdin ?? process.stdin;
+	const stdout = options.stdout ?? process.stdout;
+	const env = options.env ?? process.env;
+	if (!stdin.isTTY || !stdout.isTTY) return null;
+	const host = terminalHost(env);
+	if (host.panterm === null || host.herdr !== null) return null;
+	const wasRaw = stdin.isRaw;
+	let buffer = "";
+	let reply = "";
+	try {
+		reply = await new Promise<string>((resolve) => {
+			const finish = (): void => {
+				clearTimeout(timer);
+				stdin.off("data", onData);
+				resolve(buffer);
+			};
+			const onData = (chunk: Buffer | string): void => {
+				buffer += (typeof chunk === "string" ? Buffer.from(chunk) : chunk).toString("latin1");
+				DA1_REPLY.lastIndex = 0;
+				if (DA1_REPLY.test(buffer)) finish();
+				DA1_REPLY.lastIndex = 0;
+			};
+			const timer = setTimeout(finish, options.timeoutMs ?? 200);
+			stdin.setRawMode(true);
+			stdin.on("data", onData);
+			stdin.resume();
+			// Follow CSI ? 7701 h with DA1, which every terminal answers, so a PanTerm build or SSH hop
+			// that ignores 7701 costs one round trip instead of waiting for the timeout.
+			stdout.write(`\u001b[?${PANTERM_REFRESH_MODE}h\u001b[c`);
+		});
+	} finally {
+		stdout.write(`\u001b[?${PANTERM_REFRESH_MODE}l`);
+		stdin.pause();
+		stdin.setRawMode(wasRaw);
+	}
+	REFRESH_REPORT_REPLY.lastIndex = 0;
+	let lastMilliHertz: number | null = null;
+	for (const [, raw = ""] of reply.matchAll(REFRESH_REPORT_REPLY)) {
+		const parsed = Number(raw);
+		if (Number.isFinite(parsed)) lastMilliHertz = parsed;
+	}
+	const rest = reply.replace(REFRESH_REPORT_REPLY, "").replace(DA1_REPLY, "");
+	if (rest.length > 0) stdin.unshift(Buffer.from(rest, "latin1"));
+	if (lastMilliHertz !== null) reportRefreshRate(lastMilliHertz);
+	return lastMilliHertz !== null && lastMilliHertz > 0 ? lastMilliHertz : null;
+}
+
+/**
+ * Lightweight terminal host and refresh probe for CLI diagnostics (`pancode doctor`) without touching OSC 11 colors:
+ * asks XTVERSION + DA1 when the environment does not already name PanTerm, then asks PanTerm for its monitor refresh
+ * rate (`CSI ? 7701`). No-op outside a TTY or inside herdr (where `PANCODE_OUTER_TERMINAL` / `PANCODE_OUTER_REFRESH_MHZ`
+ * already carry the outer PanTerm facts).
+ */
+export async function probeTerminalHost(
+	options: { stdin?: NodeJS.ReadStream; stdout?: NodeJS.WriteStream; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
+): Promise<void> {
+	const stdin = options.stdin ?? process.stdin;
+	const stdout = options.stdout ?? process.stdout;
+	const env = options.env ?? process.env;
+	if (!stdin.isTTY || !stdout.isTTY) return;
+	const initial = terminalHost(env);
+	if (initial.herdr !== null) return;
+	if (initial.panterm === null) {
+		const wasRaw = stdin.isRaw;
+		let buffer = "";
+		let reply = "";
+		try {
+			reply = await new Promise<string>((resolve) => {
+				const finish = (): void => {
+					clearTimeout(timer);
+					stdin.off("data", onData);
+					resolve(buffer);
+				};
+				const onData = (chunk: Buffer | string): void => {
+					buffer += (typeof chunk === "string" ? Buffer.from(chunk) : chunk).toString("latin1");
+					DA1_REPLY.lastIndex = 0;
+					if (DA1_REPLY.test(buffer)) finish();
+					DA1_REPLY.lastIndex = 0;
+				};
+				const timer = setTimeout(finish, options.timeoutMs ?? 200);
+				stdin.setRawMode(true);
+				stdin.on("data", onData);
+				stdin.resume();
+				stdout.write("\u001b[>0q\u001b[c");
+			});
+		} finally {
+			stdin.pause();
+			stdin.setRawMode(wasRaw);
+		}
+		for (const [, version = ""] of reply.matchAll(XTVERSION_REPLY)) reportTerminalVersion(version);
+		const rest = reply.replace(XTVERSION_REPLY, "").replace(DA1_REPLY, "");
+		if (rest.length > 0) stdin.unshift(Buffer.from(rest, "latin1"));
+	}
+	if (terminalHost(env).panterm !== null) {
+		await probeTerminalRefreshRate(options);
+	}
+}
+
 /**
  * Ask the terminal for its background before anything else owns stdin. The
  * OSC 11 query is followed by XTVERSION, whose reply names the terminal to
  * terminal-host.ts, and DA1, which every terminal answers, so a terminal that
- * ignores either query costs one round trip rather than the timeout. Bytes that
- * are not one of the three replies, such as keys typed during the probe, are
+ * ignores either query costs one round trip rather than the timeout. When the
+ * terminal identifies as PanTerm, also queries its monitor refresh rate so
+ * Stage 0 and herdr launches receive it before the first frame. Bytes that
+ * are not one of the replies, such as keys typed during the probe, are
  * handed back to stdin for the editor.
  */
 export async function probeTerminalBackground(
@@ -251,8 +354,6 @@ export async function probeTerminalBackground(
 	// Read once: a restarted session and every child asks the terminal for itself.
 	Reflect.deleteProperty(env, "PANCODE_TERMINAL_BACKGROUND");
 	const themeForced = terminalThemeForced(env);
-	const vscode = detectEditorTerminal(env)?.id === "vscode";
-	if (themeForced && !vscode) return terminalBackground(env);
 	if (colorDisabled(env) || !stdin.isTTY || !stdout.isTTY) return themeForced ? terminalBackground(env) : null;
 	if (handed !== undefined) {
 		if (!themeForced && handed !== NO_REPORTED_BACKGROUND) {
@@ -279,7 +380,7 @@ export async function probeTerminalBackground(
 		stdin.setRawMode(true);
 		stdin.on("data", onData);
 		stdin.resume();
-		// With a forced theme in VS Code, skip OSC 11 and ask XTVERSION and DA1 alone for image support.
+		// With a forced theme, skip OSC 11 and ask XTVERSION and DA1 alone for PanTerm identity and image support.
 		stdout.write(themeForced ? "\u001b[>0q\u001b[c" : "\u001b]11;?\u0007\u001b[>0q\u001b[c");
 	});
 	stdin.pause();
@@ -292,6 +393,9 @@ export async function probeTerminalBackground(
 	if (!themeForced) {
 		const color = colorFromOsc11(reply);
 		if (color !== null) reportTerminalColors({ background: color });
+	}
+	if (terminalHost(env).panterm !== null && terminalHost(env).herdr === null) {
+		await probeTerminalRefreshRate(options);
 	}
 	return terminalBackground(env);
 }

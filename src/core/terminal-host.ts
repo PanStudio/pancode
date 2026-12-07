@@ -6,9 +6,9 @@
  *
  * PanTerm is recognized by `TERM_PROGRAM=PanTerm`, or by its XTVERSION reply (`PanTerm <version>`), which the startup
  * probe asks for and which reaches PanCode where the variable does not, across `wsl.exe` or SSH. herdr overwrites
- * `TERM_PROGRAM` in its panes and answers XTVERSION itself, so inside herdr PanTerm is known only from
- * `PANCODE_OUTER_TERMINAL`, which PanCode's pane launcher hands to the session it starts when it opens herdr in a
- * PanTerm window, and which every PanCode that session opens in a pane inherits.
+ * `TERM_PROGRAM` in its panes and answers XTVERSION and private modes itself, so inside herdr PanTerm and its monitor
+ * refresh rate are known from `PANCODE_OUTER_TERMINAL` and `PANCODE_OUTER_REFRESH_MHZ`, which PanCode's pane launcher
+ * hands to the session it starts when it opens herdr in a PanTerm window, and which every PanCode in that session inherits.
  *
  * A leaf with no I/O: the probe in terminal-background.ts reports the XTVERSION reply here.
  */
@@ -22,6 +22,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 /** PanTerm's product name: its `TERM_PROGRAM` and the first word of its XTVERSION reply. */
 const PANTERM = "PanTerm";
 const OUTER_TERMINAL_VAR = "PANCODE_OUTER_TERMINAL";
+const OUTER_REFRESH_VAR = "PANCODE_OUTER_REFRESH_MHZ";
 
 export interface TerminalHost {
 	/** How PanTerm was recognized, or null when PanCode does not draw into PanTerm. */
@@ -72,18 +73,39 @@ export function onHostInterfaceChange(listener: () => void): () => void {
 	};
 }
 
+function parseRefreshMilliHertz(value: string | undefined): number | null {
+	const trimmed = value?.trim();
+	if (trimmed === undefined || !/^\d+$/u.test(trimmed)) return null;
+	const parsed = Number(trimmed);
+	return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * The monitor refresh rate PanTerm reported for this host, in millihertz, or null when unavailable or outside PanTerm.
+ * Directly under PanTerm this comes from PanTerm's `CSI ? 7701` report (live or startup probe); inside herdr it comes
+ * from `PANCODE_OUTER_REFRESH_MHZ` handed over by the outer launcher before herdr took the terminal.
+ */
+export function terminalRefreshMilliHertz(env: Env = process.env): number | null {
+	const host = terminalHost(env);
+	if (host.panterm === null) return null;
+	if (host.herdr !== null) return parseRefreshMilliHertz(env[OUTER_REFRESH_VAR]);
+	return reportedRefreshMilliHertz ?? parseRefreshMilliHertz(env[OUTER_REFRESH_VAR]);
+}
+
 /**
  * What PanTerm supplies for interface settings no layer sets: the fullscreen transcript wherever PanCode draws into
- * PanTerm, and, where PanTerm's refresh report reaches PanCode (not through herdr, which answers for itself), one
- * frame per refresh of its monitor, within the frame clock's range. `isSet` says whether a settings layer sets a path.
+ * PanTerm, and one frame per refresh of PanTerm's monitor (from live `CSI ? 7701` reports directly in PanTerm, or
+ * handed over via `PANCODE_OUTER_REFRESH_MHZ` into herdr), within the frame clock's range. `isSet` says whether a
+ * settings layer sets a path.
  */
 export function hostInterfaceValues(isSet: (path: string) => boolean, env: Env = process.env): HostInterfaceValues {
 	const host = terminalHost(env);
 	if (host.panterm === null) return {};
 	const values: HostInterfaceValues = {};
 	if (!isSet("interface.mode")) values["interface.mode"] = "fullscreen";
-	if (!isSet("interface.frameRate") && host.herdr === null && reportedRefreshMilliHertz !== null) {
-		const perSecond = Math.round(reportedRefreshMilliHertz / 1000);
+	const refreshMilliHertz = terminalRefreshMilliHertz(env);
+	if (!isSet("interface.frameRate") && refreshMilliHertz !== null) {
+		const perSecond = Math.round(refreshMilliHertz / 1000);
 		values["interface.frameRate"] = Math.min(MAX_FRAME_RATE, Math.max(MIN_FRAME_RATE, perSecond));
 	}
 	return values;
@@ -138,10 +160,15 @@ export function isInsideHerdr(env: Env = process.env): boolean {
 
 /**
  * What PanCode's pane launcher hands the session it starts in herdr about the window herdr runs in. Empty unless that
- * window is PanTerm, which herdr's panes cannot see for themselves.
+ * window is PanTerm, which herdr's panes cannot see for themselves; carries the probed monitor refresh rate when known.
  */
 export function outerTerminalHandover(env: Env = process.env): Record<string, string> {
-	return terminalHost(env).panterm !== null ? { [OUTER_TERMINAL_VAR]: PANTERM } : {};
+	if (terminalHost(env).panterm === null) return {};
+	const refreshMilliHertz = terminalRefreshMilliHertz(env);
+	return {
+		[OUTER_TERMINAL_VAR]: PANTERM,
+		...(refreshMilliHertz !== null ? { [OUTER_REFRESH_VAR]: String(refreshMilliHertz) } : {}),
+	};
 }
 
 function hasEnvValue(value: string | undefined): boolean {
