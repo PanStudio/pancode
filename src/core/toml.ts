@@ -15,6 +15,11 @@ function parser(): SmolTomlModule["parse"] {
 	return parse;
 }
 
+/** Serialize one TOML document; tables are written after the plain keys of their parent. */
+export function stringifyTomlDocument(document: Readonly<Record<string, unknown>>): string {
+	return (require("smol-toml") as SmolTomlModule).stringify(document);
+}
+
 /** Parse one TOML document, returning no structure when the input is malformed. */
 export function parseTomlDocument(raw: string): TomlTable | null {
 	try {
