@@ -104,6 +104,7 @@ window_title = "PanCode: {workspace}"
 prompt_new_tab_name = false
 hide_tab_bar_when_single_tab = true
 sidebar_start_collapsed = true
+sidebar_collapsed_mode = "hidden"
 pane_borders = ${toml(chrome.borders)}
 pane_outer_borders = ${chrome.outer}
 pane_gaps = ${chrome.gaps}
