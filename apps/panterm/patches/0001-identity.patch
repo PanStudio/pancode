@@ -268,7 +268,7 @@ index 0000000..99525bb
 +        company = escape_rc_string(&id.company_name),
 +        title = escape_rc_string(&id.window_title),
 +        version = escape_rc_string(&id.version),
-+        product = escape_rc_string(&id.product_name),
++        product = escape_rc_string(&id.window_title),
 +        icon = icon_rc,
 +    );
 +
@@ -397,7 +397,7 @@ index ca222dc..1755cde 100644
                  std::ptr::null_mut(),
                  win32_string(&msg).as_ptr(),
 -                win32_string("Rio: Runtime Error").as_ptr(),
-+                win32_string("PanTerm: Runtime Error").as_ptr(),
++                win32_string("PanCode: Runtime Error").as_ptr(),
                  MB_ICONERROR | MB_OK | MB_SETFOREGROUND | MB_TASKMODAL,
              );
          }
@@ -518,7 +518,7 @@ index 7ac50ad..672679f 100644
 -    String::from(
 -        "# See the full configuration reference: https://rioterm.com/docs/config\n",
 -    )
-+    String::from("# PanTerm configuration\n")
++    String::from("# PanCode terminal configuration\n")
  }
 diff --git a/rio-notifier/build.rs b/rio-notifier/build.rs
 new file mode 100644

@@ -84,7 +84,7 @@ export interface ProgramInstallResult {
 	message: string;
 }
 
-/** Path-free wording for a failed pane-host installation, paired with the command that shows full detail. */
+/** Path-free wording for a failed pane-host installation. */
 export function describePaneHostInstallFailure(kind: ProgramInstallFailureKind | undefined): string {
 	switch (kind) {
 		case "offline":
