@@ -30,10 +30,10 @@ Configuration stays in `brand/config.toml` rather than patches (`navigation.mode
 
 ## Embedded fonts and licences
 
-Upstream Rio bundles `CascadiaCodeNF.ttf` (SIL OFL 1.1). Against PanCode's source-derived glyph repertoire, `CascadiaCodeNF.ttf` has 18 missing visible code points (including `∀` U+2200, `⟳` U+27F3, and `nf-fa-brain` U+EE9C). PanTerm fetches and embeds three redistributable fallback faces at build time (verified by SHA-256 in `upstream.lock`; binaries are not committed to git):
+Upstream Rio bundles `CascadiaCodeNF.ttf` / `CascadiaCodeNFItalic.ttf` (Microsoft Corporation, SIL OFL 1.1; copyright and full SIL OFL 1.1 text copied from upstream into every artifact as `LICENSE-CascadiaCode.txt`). Against PanCode's source-derived glyph repertoire, `CascadiaCodeNF.ttf` has 18 missing visible code points (including `∀` U+2200, `⟳` U+27F3, and `nf-fa-brain` U+EE9C). PanTerm fetches and embeds three redistributable fallback faces at build time (verified by SHA-256 in `upstream.lock`; binaries are not committed to git):
 
 - **DejaVu Fonts 2.37** (`DejaVuSansMono.ttf`, `DejaVuSans.ttf`) — Bitstream Vera / Arev / DejaVu public-domain licence. Full text in `brand/fonts/LICENSE-DejaVu.txt`, shipped alongside every artifact. Covers all 17 standard Unicode gaps in PanCode's repertoire.
-- **Nerd Fonts Symbols Only 3.4.0** (`SymbolsNerdFontMono-Regular.ttf`) — MIT licence. Full text in `brand/fonts/LICENSE-NerdFonts.txt`, shipped alongside every artifact. Covers PanCode's opt-in Nerd Font symbols (including U+EE9C).
+- **Nerd Fonts Symbols Only 3.4.0** (`SymbolsNerdFontMono-Regular.ttf`) — MIT licence (`brand/fonts/LICENSE-NerdFonts.txt`) plus third-party glyph-set component notices (`brand/fonts/NOTICE-NerdFonts-Components.txt`, covering Font Awesome, Codicons, Material Design Icons, Octicons, Devicons, Pomicons, Powerline, Weather Icons, Seti-UI, IEC Power Symbols, Font Awesome Extension, and Font Logos), both shipped alongside every artifact. Covers PanCode's opt-in Nerd Font symbols (including U+EE9C).
 
 ## Building
 
@@ -53,7 +53,7 @@ apps/panterm/build.sh \
 
 - `--accept-ms-crt-sdk-license` is mandatory for Windows builds: `cargo-xwin` accepts the Microsoft Visual Studio CRT and Windows SDK EULA on the caller's behalf to fetch build-time headers and import libraries (which are never redistributed).
 - The binary links the MSVC CRT statically (`+crt-static`) while preserving upstream's `--cfg windows_slim_errors`. `build.sh` fails if `llvm-readobj --coff-imports` finds any `MSVCP*`, `VCRUNTIME*`, or `CONCRT*` import, or if `llvm-readobj --coff-resources` does not confirm 8 `ICON`, 1 `GROUP_ICON`, and 1 `VERSIONINFO` resource with PanTerm's identity strings.
-- Output lands in `<out-dir>/panterm-x86_64-pc-windows-msvc/` containing `panterm.exe`, pinned `conpty.dll`, `x64/OpenConsole.exe`, and licence files (`LICENSE`, `LICENSE-ConPTY.txt`, `LICENSE-DejaVu.txt`, `LICENSE-NerdFonts.txt`). `.pdb` debug symbols remain in `--work-dir/target` and are never copied into the artifact.
+- Output lands in `<out-dir>/panterm-x86_64-pc-windows-msvc/` containing `panterm.exe`, pinned `conpty.dll`, `x64/OpenConsole.exe`, and licence/notice files (`LICENSE`, `LICENSE-ConPTY.txt`, `LICENSE-CascadiaCode.txt`, `LICENSE-DejaVu.txt`, `LICENSE-NerdFonts.txt`, `NOTICE-NerdFonts-Components.txt`). `.pdb` debug symbols remain in `--work-dir/target` and are never copied into the artifact.
 
 ### Linux x64 (glibc 2.28 floor via `cargo-zigbuild` + Zig)
 

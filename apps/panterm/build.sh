@@ -514,8 +514,10 @@ PY
 	verify_sha256 "$ARTIFACT_DIR/x64/OpenConsole.exe" "$OPENCONSOLE_X64_SHA256"
 	cp "$SRC_DIR/LICENSE" "$ARTIFACT_DIR/LICENSE"
 	cp "$SRC_DIR/misc/windows/conhost/LICENSE" "$ARTIFACT_DIR/LICENSE-ConPTY.txt"
+	cp "$SRC_DIR/sugarloaf/src/font/resources/CascadiaCode/LICENSE" "$ARTIFACT_DIR/LICENSE-CascadiaCode.txt"
 	cp "$SCRIPT_DIR/brand/fonts/LICENSE-DejaVu.txt" "$ARTIFACT_DIR/LICENSE-DejaVu.txt"
 	cp "$SCRIPT_DIR/brand/fonts/LICENSE-NerdFonts.txt" "$ARTIFACT_DIR/LICENSE-NerdFonts.txt"
+	cp "$SCRIPT_DIR/brand/fonts/NOTICE-NerdFonts-Components.txt" "$ARTIFACT_DIR/NOTICE-NerdFonts-Components.txt"
 
 	check_no_rio_filenames "$ARTIFACT_DIR"
 	if find "$ARTIFACT_DIR" -name '*.pdb' | grep -q .; then
@@ -634,8 +636,10 @@ PY
 	cp "$BIN" "$ARTIFACT_DIR/panterm"
 	chmod +x "$ARTIFACT_DIR/panterm"
 	cp "$SRC_DIR/LICENSE" "$ARTIFACT_DIR/LICENSE"
+	cp "$SRC_DIR/sugarloaf/src/font/resources/CascadiaCode/LICENSE" "$ARTIFACT_DIR/LICENSE-CascadiaCode.txt"
 	cp "$SCRIPT_DIR/brand/fonts/LICENSE-DejaVu.txt" "$ARTIFACT_DIR/LICENSE-DejaVu.txt"
 	cp "$SCRIPT_DIR/brand/fonts/LICENSE-NerdFonts.txt" "$ARTIFACT_DIR/LICENSE-NerdFonts.txt"
+	cp "$SCRIPT_DIR/brand/fonts/NOTICE-NerdFonts-Components.txt" "$ARTIFACT_DIR/NOTICE-NerdFonts-Components.txt"
 
 	check_no_rio_filenames "$ARTIFACT_DIR"
 
