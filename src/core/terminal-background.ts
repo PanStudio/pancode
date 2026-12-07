@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { detectEditorTerminal } from "./editor-terminal.js";
 import { PANTERM_REFRESH_MODE, reportRefreshRate, reportTerminalVersion, terminalHost } from "./terminal-host.js";
 import { colorDisabled } from "./terminal-preferences.js";
 import { type Rgb, relativeLuminance, type ThemeBackground, xtermRgb } from "./theme-token-hex.js";
@@ -354,6 +355,7 @@ export async function probeTerminalBackground(
 	// Read once: a restarted session and every child asks the terminal for itself.
 	Reflect.deleteProperty(env, "PANCODE_TERMINAL_BACKGROUND");
 	const themeForced = terminalThemeForced(env);
+	const vscode = detectEditorTerminal(env)?.id === "vscode";
 	if (colorDisabled(env) || !stdin.isTTY || !stdout.isTTY) return themeForced ? terminalBackground(env) : null;
 	if (handed !== undefined) {
 		if (!themeForced && handed !== NO_REPORTED_BACKGROUND) {
@@ -364,29 +366,36 @@ export async function probeTerminalBackground(
 	}
 	const wasRaw = stdin.isRaw;
 	let buffer = "";
-	const reply = await new Promise<string>((resolve) => {
-		const finish = (): void => {
-			clearTimeout(timer);
-			stdin.off("data", onData);
-			resolve(buffer);
-		};
-		const onData = (chunk: Buffer | string): void => {
-			// Replies are ASCII. A one-byte view keeps a multibyte key split across reads intact for handback.
-			buffer += (typeof chunk === "string" ? Buffer.from(chunk) : chunk).toString("latin1");
-			if (DA1_REPLY.test(buffer)) finish();
-			DA1_REPLY.lastIndex = 0;
-		};
-		const timer = setTimeout(finish, options.timeoutMs ?? 200);
-		stdin.setRawMode(true);
-		stdin.on("data", onData);
-		stdin.resume();
-		// With a forced theme, skip OSC 11 and ask XTVERSION and DA1 alone for PanTerm identity and image support.
-		stdout.write(themeForced ? "\u001b[>0q\u001b[c" : "\u001b]11;?\u0007\u001b[>0q\u001b[c");
-	});
-	stdin.pause();
-	stdin.setRawMode(wasRaw);
-	const sixel = da1SupportsSixel(reply);
-	if (sixel !== null) reportedSixel = sixel;
+	let reply = "";
+	try {
+		reply = await new Promise<string>((resolve) => {
+			const finish = (): void => {
+				clearTimeout(timer);
+				stdin.off("data", onData);
+				resolve(buffer);
+			};
+			const onData = (chunk: Buffer | string): void => {
+				// Replies are ASCII. A one-byte view keeps a multibyte key split across reads intact for handback.
+				buffer += (typeof chunk === "string" ? Buffer.from(chunk) : chunk).toString("latin1");
+				DA1_REPLY.lastIndex = 0;
+				if (DA1_REPLY.test(buffer)) finish();
+				DA1_REPLY.lastIndex = 0;
+			};
+			const timer = setTimeout(finish, options.timeoutMs ?? 200);
+			stdin.setRawMode(true);
+			stdin.on("data", onData);
+			stdin.resume();
+			// With a forced theme, skip OSC 11 and ask XTVERSION and DA1 alone for PanTerm identity (and VS Code image support).
+			stdout.write(themeForced ? "\u001b[>0q\u001b[c" : "\u001b]11;?\u0007\u001b[>0q\u001b[c");
+		});
+	} finally {
+		stdin.pause();
+		stdin.setRawMode(wasRaw);
+	}
+	if (!themeForced || vscode) {
+		const sixel = da1SupportsSixel(reply);
+		if (sixel !== null) reportedSixel = sixel;
+	}
 	for (const [, version = ""] of reply.matchAll(XTVERSION_REPLY)) reportTerminalVersion(version);
 	const rest = reply.replace(OSC11_REPLY, "").replace(XTVERSION_REPLY, "").replace(DA1_REPLY, "");
 	if (rest.length > 0) stdin.unshift(Buffer.from(rest, "latin1"));
