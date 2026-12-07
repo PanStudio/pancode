@@ -735,7 +735,7 @@ panterm_already_installed() {
 # Decides whether and where PanTerm is provisioned on this host:
 #   - Linux x64 (glibc >= 2.28): <data>/tools/panterm/<version>/panterm
 #   - WSL x64: %LOCALAPPDATA%\PanCode\PanTerm\panterm.exe (Windows side)
-#   - macOS: handled by pt-mac's branch
+#   - macOS (arm64, x64): <data>/tools/panterm/<version>/bundle.noindex/PanTerm.app
 #   - Linux glibc < 2.28, musl, arm64 (and WSL arm64): skipped; default terminal fallback
 plan_panterm() {
 	panterm_mode=none
@@ -751,12 +751,17 @@ plan_panterm() {
 	panterm_changed=0
 	wsl_localappdata=""
 
-	case "$os" in
-		darwin)
-			# macOS PanTerm provisioning lives in pt-mac's branch hunk.
+	case "$target" in
+		darwin-arm64 | darwin-x64)
 			panterm_mode=darwin
+			panterm_target="$target"
+			panterm_ext=tar.gz
+			panterm_bin_name="bundle.noindex/PanTerm.app/Contents/MacOS/panterm"
 			return 0
 			;;
+	esac
+
+	case "$os" in
 		linux)
 			if is_wsl_host && [ "$arch" = x64 ] && { [ -z "${PANCODE_TARGET:-}" ] || [ "$target" = linux-x64 ]; }; then
 				panterm_mode=wsl
@@ -784,6 +789,10 @@ parse_panterm_version() {
 			fail "a PanCode component failed verification; nothing was installed"
 			;;
 	esac
+	if [ "$panterm_mode" = darwin ]; then
+		printf '%s\n' "$pv" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' ||
+			fail "a PanCode component failed verification; nothing was installed"
+	fi
 	printf '%s\n' "$pv"
 }
 
@@ -793,10 +802,6 @@ fetch_panterm() {
 	case "$panterm_mode" in
 		none)
 			log "PanCode will open in your terminal"
-			return 0
-			;;
-		darwin)
-			# macOS PanTerm fetch/verify lives in pt-mac's branch hunk.
 			return 0
 			;;
 		wsl)
@@ -944,10 +949,6 @@ fetch_panterm() {
 install_panterm() {
 	case "$panterm_mode" in
 		none) return 0 ;;
-		darwin)
-			# macOS PanTerm install lives in pt-mac's branch hunk.
-			return 0
-			;;
 	esac
 	[ "$panterm_reused" != 1 ] && [ -n "$panterm_archive" ] || return 0
 	pt_data_root="$(default_data_dir)"
@@ -1087,6 +1088,277 @@ function readTarGz(file) {
 	};
 	walk(rootDir, "");
 	return files;
+}
+
+function parseTarNumber(buf, start, len) {
+	if ((buf[start] & 0x80) !== 0) {
+		let n = 0;
+		for (let i = start + 1; i < start + len; i++) n = n * 256 + buf[i];
+		return n;
+	}
+	const text = buf.subarray(start, start + len).toString("ascii").replace(/\0.*$/, "").trim();
+	if (!text) return 0;
+	if (!/^[0-7]+$/.test(text)) throw new Error("invalid tar octal field: " + text);
+	return parseInt(text, 8);
+}
+
+function parsePaxRecords(payload) {
+	const out = {};
+	let pos = 0;
+	while (pos < payload.length) {
+		const sp = payload.indexOf(0x20, pos);
+		if (sp < 0) break;
+		const recLen = parseInt(payload.subarray(pos, sp).toString("ascii"), 10);
+		if (!Number.isFinite(recLen) || recLen <= sp - pos + 1 || pos + recLen > payload.length) {
+			throw new Error("corrupt PAX header record");
+		}
+		const body = payload.subarray(sp + 1, pos + recLen).toString("utf8").replace(/\n$/, "");
+		const eq = body.indexOf("=");
+		if (eq > 0) out[body.slice(0, eq)] = body.slice(eq + 1);
+		pos += recLen;
+	}
+	return out;
+}
+
+function isMachO(buf) {
+	if (!buf || buf.length < 4) return false;
+	const magic = buf.readUInt32BE(0);
+	return [0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca].includes(magic);
+}
+
+function validateDarwinTarGz(file) {
+	const raw = zlib.gunzipSync(fs.readFileSync(file));
+	const dirs = new Set();
+	const regFiles = new Map();
+	const symlinks = new Map();
+	let pendingLongName = null;
+	let pendingLongLink = null;
+	let pendingPax = null;
+	let offset = 0;
+	while (offset + 512 <= raw.length) {
+		const header = raw.subarray(offset, offset + 512);
+		let allZero = true;
+		for (let i = 0; i < 512; i++) {
+			if (header[i] !== 0) { allZero = false; break; }
+		}
+		if (allZero) break;
+		const recordedSum = parseTarNumber(header, 148, 8);
+		let computedSum = 0;
+		for (let i = 0; i < 512; i++) computedSum += i >= 148 && i < 156 ? 32 : header[i];
+		if (computedSum !== recordedSum) throw new Error("corrupt tar header checksum");
+		const rawName = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+		const prefix = header.subarray(345, 500).toString("utf8").replace(/\0.*$/, "");
+		const linkName = header.subarray(157, 257).toString("utf8").replace(/\0.*$/, "");
+		const mode = parseTarNumber(header, 100, 8);
+		const typeflag = String.fromCharCode(header[156]);
+		const isMeta = typeflag === "L" || typeflag === "K" || typeflag === "x" || typeflag === "g";
+		if (!isMeta && (mode & 0o6000) !== 0) throw new Error("special mode bit refused in macOS archive");
+		const headerSize = parseTarNumber(header, 124, 12);
+		const size = !isMeta && pendingPax && pendingPax.size !== undefined ? parseInt(pendingPax.size, 10) : headerSize;
+		if (!Number.isFinite(size) || size < 0) throw new Error("invalid tar entry size");
+		const dataStart = offset + 512;
+		const fullBlocks = Math.ceil(size / 512) * 512;
+		if (dataStart + size > raw.length) throw new Error("truncated tar entry");
+		const payload = raw.subarray(dataStart, dataStart + size);
+		offset = dataStart + fullBlocks;
+		if (typeflag === "L") { pendingLongName = payload.toString("utf8").replace(/\0.*$/, ""); continue; }
+		if (typeflag === "K") { pendingLongLink = payload.toString("utf8").replace(/\0.*$/, ""); continue; }
+		if (typeflag === "x") { pendingPax = parsePaxRecords(payload); continue; }
+		if (typeflag === "g") continue;
+		const fullName = (pendingPax && pendingPax.path !== undefined) ? pendingPax.path : (pendingLongName !== null ? pendingLongName : (prefix ? prefix + "/" + rawName : rawName));
+		const fullLink = (pendingPax && pendingPax.linkpath !== undefined) ? pendingPax.linkpath : (pendingLongLink !== null ? pendingLongLink : linkName);
+		pendingLongName = null;
+		pendingLongLink = null;
+		pendingPax = null;
+		if (!fullName || fullName.includes("\0") || fullName.includes("\\")) throw new Error("unsafe archive member");
+		const isDir = typeflag === "5";
+		let norm = fullName.replace(/^\.\//, "");
+		if (isDir) norm = norm.replace(/\/+$/, "");
+		if (isDir && (norm === "" || norm === ".")) continue;
+		if (norm.startsWith("/") || /^[A-Za-z]:/.test(norm) || norm.endsWith("/")) throw new Error("unsafe archive member path");
+		const parts = norm.split("/");
+		if (parts[0] !== "PanTerm.app") throw new Error("unexpected macOS archive root");
+		if (parts.some((p) => !p || p === "." || p === ".." || p.startsWith("._") || p === ".DS_Store")) {
+			throw new Error("unsafe macOS archive component");
+		}
+		const rel = parts.slice(1).join("/");
+		if (isDir) {
+			if (regFiles.has(rel) || symlinks.has(rel)) throw new Error("duplicate macOS archive member");
+			dirs.add(rel);
+			continue;
+		}
+		if (!rel) throw new Error("bundle root must be a directory");
+		if (dirs.has(rel) || regFiles.has(rel) || symlinks.has(rel)) throw new Error("duplicate macOS archive member");
+		if (typeflag === "2") {
+			if (!fullLink || fullLink.startsWith("/") || fullLink.includes("\0") || fullLink.includes("\\")) {
+				throw new Error("unsafe macOS bundle symlink");
+			}
+			symlinks.set(rel, fullLink);
+			continue;
+		}
+		if (typeflag !== "0" && typeflag !== "\0") throw new Error("unsupported tar entry type in macOS archive");
+		regFiles.set(rel, payload);
+	}
+	const allRel = [...dirs, ...regFiles.keys(), ...symlinks.keys()];
+	for (const rel of allRel) {
+		if (!rel) continue;
+		const parts = rel.split("/");
+		for (let i = 1; i < parts.length; i++) {
+			if (symlinks.has(parts.slice(0, i).join("/"))) throw new Error("archive member traverses symlink");
+		}
+	}
+	for (const [linkRel, target] of symlinks.entries()) {
+		const parentParts = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
+		const cur = [...parentParts];
+		const pending = target.split("/");
+		let hops = 0;
+		while (pending.length > 0) {
+			const seg = pending.shift();
+			if (!seg || seg === ".") continue;
+			if (seg === "..") {
+				if (cur.length === 0) throw new Error("macOS bundle symlink escapes app");
+				cur.pop();
+				continue;
+			}
+			cur.push(seg);
+			const joined = cur.join("/");
+			if (symlinks.has(joined)) {
+				hops += 1;
+				if (hops > 40) throw new Error("macOS bundle symlink loop");
+				cur.pop();
+				const next = symlinks.get(joined).split("/");
+				for (let k = next.length - 1; k >= 0; k--) pending.unshift(next[k]);
+			}
+		}
+		if (cur.length === 0) throw new Error("macOS bundle symlink targets app root");
+	}
+	if (!regFiles.has("Contents/Info.plist")) throw new Error("macOS archive missing Info.plist");
+	const binPayload = regFiles.get("Contents/MacOS/panterm");
+	if (!isMachO(binPayload)) throw new Error("macOS archive missing valid Mach-O executable");
+	return { symlinks };
+}
+
+function swapAndPruneVersionDir(staging, destDir, parent, version, dataRoot) {
+	if (!fs.existsSync(dataRoot)) {
+		fs.mkdirSync(dataRoot, { recursive: true, mode: 0o700 });
+		try { fs.writeFileSync(path.join(dataRoot, ".pancode-root"), "data\n", { flag: "wx" }); } catch {}
+	}
+	const stamp = process.pid + "-" + Date.now().toString(36);
+	const retired = path.join(parent, "." + version + ".replaced-" + stamp);
+	let retiredOld = false;
+	try {
+		if (fs.existsSync(destDir)) {
+			fs.renameSync(destDir, retired);
+			retiredOld = true;
+		}
+		fs.renameSync(staging, destDir);
+		if (retiredOld) {
+			fs.rmSync(retired, { recursive: true, force: true });
+			retiredOld = false;
+		}
+	} catch (err) {
+		fs.rmSync(staging, { recursive: true, force: true });
+		if (retiredOld && !fs.existsSync(destDir)) {
+			try { fs.renameSync(retired, destDir); } catch {}
+		}
+		throw err;
+	}
+	const STALE_MS = 3600000;
+	const now = Date.now();
+	for (const entry of fs.readdirSync(parent)) {
+		if (entry === version) continue;
+		const full = path.join(parent, entry);
+		let st;
+		try { st = fs.lstatSync(full); } catch { continue; }
+		if (!st.isDirectory()) continue;
+		if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
+			if (now - st.mtimeMs >= STALE_MS) {
+				try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
+			}
+			continue;
+		}
+		if (entry.startsWith(".")) continue;
+		try {
+			const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
+			if (siblingReceipt && siblingReceipt.owner === "pancode") {
+				fs.rmSync(full, { recursive: true, force: true });
+			}
+		} catch {}
+	}
+}
+
+if (mode === "darwin") {
+	if (!/^\d+\.\d+\.\d+(?:-\d+)?$/.test(version)) throw new Error("invalid macOS version directory");
+	const { symlinks } = validateDarwinTarGz(archivePath);
+	if (!fs.existsSync(dataRoot)) {
+		fs.mkdirSync(dataRoot, { recursive: true, mode: 0o700 });
+		try { fs.writeFileSync(path.join(dataRoot, ".pancode-root"), "data\n", { flag: "wx" }); } catch {}
+	}
+	const parent = path.dirname(destDir);
+	fs.mkdirSync(parent, { recursive: true });
+	const stamp = process.pid + "-" + Date.now().toString(36);
+	const staging = path.join(parent, "." + version + ".incomplete-" + stamp);
+	try {
+		const bundleParent = path.join(staging, "bundle.noindex");
+		fs.mkdirSync(bundleParent, { recursive: true, mode: 0o755 });
+		execFileSync("tar", ["-xzf", archivePath, "-C", bundleParent]);
+		const appRoot = path.join(bundleParent, "PanTerm.app");
+		const appStat = fs.lstatSync(appRoot);
+		if (!appStat.isDirectory() || appStat.isSymbolicLink()) {
+			throw new Error("extracted macOS archive missing PanTerm.app directory");
+		}
+		const fileHashes = new Map();
+		const walkApp = (dir, prefix) => {
+			for (const name of fs.readdirSync(dir)) {
+				const full = path.join(dir, name);
+				const st = fs.lstatSync(full);
+				const rel = prefix ? prefix + "/" + name : name;
+				if (st.isSymbolicLink()) {
+					if (symlinks.get(rel) !== fs.readlinkSync(full)) {
+						throw new Error("unexpected symlink after macOS extract");
+					}
+					continue;
+				}
+				if (st.isDirectory()) {
+					walkApp(full, rel);
+				} else if (st.isFile()) {
+					fileHashes.set("bundle.noindex/PanTerm.app/" + rel, sha256(fs.readFileSync(full)));
+				} else {
+					throw new Error("non-regular entry in extracted macOS bundle");
+				}
+			}
+		};
+		walkApp(appRoot, "");
+		const extractedBin = path.join(staging, ...binName.split("/"));
+		const binStat = fs.lstatSync(extractedBin);
+		if (!binStat.isFile() || binStat.isSymbolicLink()) throw new Error("extracted macOS executable missing");
+		const binBuf = fs.readFileSync(extractedBin);
+		if (!isMachO(binBuf)) throw new Error("extracted macOS executable invalid");
+		if ((binStat.mode & 0o111) === 0) fs.chmodSync(extractedBin, 0o755);
+		const binarySha256 = sha256(binBuf);
+		const sortedRel = [...fileHashes.keys()].sort();
+		const fileSha256 = Object.fromEntries(sortedRel.map((rel) => [rel, fileHashes.get(rel)]));
+		const receipt = {
+			schema: 1,
+			owner: "pancode",
+			id: "panterm",
+			version,
+			target,
+			archive: asset,
+			archiveSha256,
+			binary: binName,
+			binarySha256,
+			files: sortedRel,
+			fileSha256,
+			installedAt: new Date().toISOString(),
+		};
+		fs.writeFileSync(path.join(staging, "pancode-install.json"), JSON.stringify(receipt, null, 2) + "\n", { mode: 0o644 });
+	} catch (err) {
+		fs.rmSync(staging, { recursive: true, force: true });
+		throw err;
+	}
+	swapAndPruneVersionDir(staging, destDir, parent, version, dataRoot);
+	process.exit(0);
 }
 
 const files = mode === "wsl" ? readZip(archivePath) : readTarGz(archivePath);
