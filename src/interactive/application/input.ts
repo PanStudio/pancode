@@ -230,7 +230,7 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 			backgroundActiveDispatch,
 			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
-			...(scope.sidebarRail ? { toggleSidebar: () => scope.sidebarRail?.toggle() ?? false } : {}),
+			...(scope.sidebarRail ? { toggleSidebar: (options) => scope.sidebarRail?.toggle(options) ?? false } : {}),
 			toggleWorkersDock: () => {
 				if (panelRouter.activePanel() === "agents") panelRouter.select("chat");
 				else panelRouter.select("agents");

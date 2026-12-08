@@ -79,8 +79,14 @@ export interface SidebarRailOptions {
 	/** Required initial visibility: caller supplies true or false without an invented startup default. */
 	readonly initialExpanded: boolean;
 	readonly getNav: () => SidebarNavController;
-	/** True while the rail may accept mouse clicks or expand/collapse toggles (never over blocking modals or search). */
+	/** True while the rail may accept mouse clicks or direct expand/collapse toggles (never over modals, search, or open leader menu). */
 	readonly canInteract: () => boolean;
+	/**
+	 * True while committing the rail toggle from an active `Ctrl+G` leader selection is allowed.
+	 * Retains all modal/search/overlay/arcade guards while permitting the in-flight leader commit
+	 * before `leaderKeys` clears `pending`. Defaults to `canInteract`.
+	 */
+	readonly canToggleFromLeader?: () => boolean;
 	/** Discoverable keyboard label (e.g. "Alt+H" or "Ctrl+G H"), or null when unbound. */
 	readonly getToggleKeyLabel?: () => string | null;
 	/** Lightweight count of fleet runs needing operator attention while collapsed, avoiding disk/IPC work. */
@@ -98,7 +104,7 @@ export interface SidebarRail {
 	readonly component: Component;
 	isExpanded(): boolean;
 	setExpanded(expanded: boolean): void;
-	toggle(): boolean;
+	toggle(options?: { readonly fromLeader?: boolean }): boolean;
 	openMenu(): SidebarRailMenuTarget | null;
 	closeMenu(): void;
 	snapshot(): SidebarNavSnapshot | null;
@@ -556,8 +562,13 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		}
 	};
 
-	const toggle = (): boolean => {
-		if (disposed || !options.canInteract()) return false;
+	const toggle = (toggleOptions?: { readonly fromLeader?: boolean }): boolean => {
+		if (disposed) return false;
+		const allowed =
+			toggleOptions?.fromLeader === true && options.canToggleFromLeader !== undefined
+				? options.canToggleFromLeader()
+				: options.canInteract();
+		if (!allowed) return false;
 		setExpanded(!expanded);
 		return true;
 	};

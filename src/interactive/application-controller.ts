@@ -553,7 +553,10 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		}
 		for (const id of GLOBAL_ACTION_ORDER) {
 			if (!deps.matchesAction(data, id)) continue;
-			return deps.dispatchAction(id) ? { consume: true } : undefined;
+			if (deps.dispatchAction(id)) return { consume: true };
+			// An unmounted sidebar toggle must fall through to extension keys and composer routing.
+			if (id === "pancode.sidebar.toggle") continue;
+			return undefined;
 		}
 		if (!isKeyRelease(data) && deps.extensionKey?.(data)) return { consume: true };
 		if (deps.routeComposerKey?.(data)) return { consume: true };

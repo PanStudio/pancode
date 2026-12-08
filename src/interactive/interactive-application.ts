@@ -316,6 +316,13 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	};
 	const appExtensions = createAppExtensions(scope);
 	const { updateAbort } = appExtensions;
+	const isSidebarSurfaceFree = (): boolean =>
+		!(scope.arcade?.isOpen() === true) &&
+		!(tui instanceof TuiAltScreen && tui.isSearchFocused) &&
+		scope.overlayLifecycle?.getState() === "closed" &&
+		!scope.overlayLifecycle.isAskUserWaiting() &&
+		scope.overlayLifecycle.permissionCards().cardOnScreen() === null &&
+		deps.toolRegistry?.hasParkedCalls() !== true;
 	const sidebarRail: SidebarRail | null =
 		deps.initialSidebarRailExpanded !== undefined &&
 		tui instanceof TuiAltScreen &&
@@ -326,14 +333,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			? createSidebarRail({
 					initialExpanded: deps.initialSidebarRailExpanded,
 					getNav: () => scope.sidebarNav,
-					canInteract: () =>
-						!scope.leaderArmed &&
-						!(scope.arcade?.isOpen() === true) &&
-						!(tui instanceof TuiAltScreen && tui.isSearchFocused) &&
-						scope.overlayLifecycle?.getState() === "closed" &&
-						!scope.overlayLifecycle.isAskUserWaiting() &&
-						scope.overlayLifecycle.permissionCards().cardOnScreen() === null &&
-						deps.toolRegistry?.hasParkedCalls() !== true,
+					canInteract: () => !scope.leaderArmed && isSidebarSurfaceFree(),
+					canToggleFromLeader: isSidebarSurfaceFree,
 					getToggleKeyLabel: () => scope.keybindings.actionLabel("pancode.sidebar.toggle") || null,
 					getAttentionCount: () =>
 						appPresentation.dispatchBoardStore

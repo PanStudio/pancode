@@ -91,7 +91,7 @@ export interface InteractiveInputRuntimeDeps {
 		/** Toggle the files pane; the application decides what "inactive" says. */
 		toggleFilesPane(): void;
 		/** Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. */
-		toggleSidebar?(): boolean;
+		toggleSidebar?(options?: { readonly fromLeader?: boolean }): boolean;
 		/** The workers key: the workers dock with a pane host, the Fleet Runs board without one. */
 		toggleWorkersDock?(): void;
 		toggleBoard?(): void;
@@ -396,6 +396,7 @@ function createHeaderPointerGate(
 function buildKeyActionDeps(
 	deps: InteractiveInputRuntimeDeps,
 	getController: () => ApplicationController,
+	fromLeader = false,
 ): InteractiveInputKeyActionDeps {
 	return {
 		matches: (input, id) => deps.keybindings.matches(input, id),
@@ -410,7 +411,9 @@ function buildKeyActionDeps(
 		requestShutdown: () => void getController().shutdown(),
 		...(deps.actions.suspendProcess ? { suspendProcess: deps.actions.suspendProcess } : {}),
 		toggleStatus: deps.overlay.toggleFooterDashboardState,
-		...(deps.actions.toggleSidebar ? { toggleSidebar: deps.actions.toggleSidebar } : {}),
+		...(deps.actions.toggleSidebar
+			? { toggleSidebar: () => deps.actions.toggleSidebar?.(fromLeader ? { fromLeader: true } : undefined) ?? false }
+			: {}),
 		toggleDispatchBoard: deps.actions.toggleWorkersDock ?? deps.overlay.toggleDispatchBoardOverlay,
 		openTasks: deps.overlay.openTasksOverlayState,
 		openDecisions: deps.overlay.openDecisionsOverlayState,
@@ -476,7 +479,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			else localSteerFocused = focused && deps.overlay.getState() === "permission-confirm";
 		},
 	};
-	const keyActionDeps = (): InteractiveInputKeyActionDeps => buildKeyActionDeps(deps, () => controller);
+	const keyActionDeps = (fromLeader = false): InteractiveInputKeyActionDeps =>
+		buildKeyActionDeps(deps, () => controller, fromLeader);
 	const focused = () => (deps.tui ? focusedComponent(deps.tui) : null);
 	const search = () => (deps.tui instanceof TuiAltScreen && deps.tui.isSearchFocused ? deps.tui : null);
 	const owner = () => keyboardOwner(focused());
@@ -633,7 +637,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			if (id === ownerAction() && canToggleOwner()) deps.overlay.closeOverlay();
 			return true;
 		}
-		return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
+		return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps(true));
 	};
 	const leaderKeys = createLeaderKeyController({
 		matchesLeader: (input) => deps.keybindings.matches(input, "pancode.leader"),
@@ -754,7 +758,14 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		},
 		matchesRepeatableInput: (data) => {
 			// Safety takes precedence over hostile user collisions.
-			if (PANCODE_APP_KEYBINDING_IDS.some((id) => id !== "pancode.exit" && deps.keybindings.matches(data, id)))
+			if (
+				PANCODE_APP_KEYBINDING_IDS.some(
+					(id) =>
+						id !== "pancode.exit" &&
+						(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
+						deps.keybindings.matches(data, id),
+				)
+			)
 				return false;
 			if (deps.keybindings.matches(data, "pancode.exit"))
 				return matchesKey(data, "ctrl+d") && deps.editor.getText().length > 0 && deps.overlay.getState() === "closed";
@@ -839,7 +850,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		matchesEditorHistory: (data) =>
 			deps.keybindings.matches(data, "tui.editor.historyPrevious") ||
 			deps.keybindings.matches(data, "tui.editor.historyNext"),
-		matchesAction: (data, id) => deps.keybindings.matches(data, id),
+		matchesAction: (data, id) =>
+			(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) && deps.keybindings.matches(data, id),
 		dispatchAction: (id) => deps.dispatchAction(id, keyActionDeps()),
 		cancelActiveEditorBash: deps.cancelActiveEditorBash,
 		isStreaming: deps.isStreaming,
