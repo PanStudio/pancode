@@ -10,6 +10,14 @@ export class AdmissionCanceledError extends Error {
 	}
 }
 
+/** The shared plan returned this member's still-held slot before its worker started. */
+export class ReservationRolledBackError extends AdmissionCanceledError {
+	constructor(ownerId: string, memberId: string) {
+		super(`dispatch: reservation '${ownerId}' was rolled back before member '${memberId}' started`);
+		this.name = "ReservationRolledBackError";
+	}
+}
+
 /**
  * A queued assignment's caller deadline passed before it acquired capacity,
  * including a deadline that had already passed when it reached the queue.

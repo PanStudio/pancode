@@ -142,8 +142,8 @@ const PLAIN_FAILURES: ReadonlyArray<readonly [RegExp, (match: RegExpExecArray) =
 		/^(?:dispatch: )?connection '([^']+)' unavailable: health (?:down|degraded|unknown)\b/iu,
 		(match) => `its connection ${match[1]} is not reachable, so nothing ran there`,
 	],
-	// The slot a run was admitted under was released before it started, because the work around it already stopped.
-	[/^(?:dispatch: )?reservation '[^']+' is not active\b/iu, () => NEVER_STARTED_WORDS],
+	// Only the reservation store can confirm that rollback returned this member's still-held slot.
+	[/^(?:dispatch: )?reservation '[^']+' was rolled back before member '[^']+' started$/u, () => NEVER_STARTED_WORDS],
 	[
 		/^permission denied by policy: (\S+) raised an operator-authority ask and no operator can answer worker asks/iu,
 		(match) => `its ${match[1]} call needed your approval, and this run had no way to ask you, so the call did not run`,

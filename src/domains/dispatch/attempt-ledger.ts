@@ -29,7 +29,7 @@ import {
 	visibleEntries,
 } from "../agentives/index.js";
 import { type AgentLedgerPostView, recordAgentLedgerDispute } from "../claims/index.js";
-import { AdmissionTimedOutError } from "./admission-error.js";
+import { AdmissionTimedOutError, ReservationRolledBackError } from "./admission-error.js";
 import type { DispatchRequest, DispatchSelectRule } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
@@ -364,9 +364,10 @@ export function failAttemptSeat(
 ): void {
 	if (seat === null || seat === undefined) return;
 	const detail = error instanceof Error ? error.message : String(error);
+	const stopped = canceled === true || error instanceof ReservationRolledBackError;
 	if (error instanceof AdmissionTimedOutError)
 		endAttemptSeat(seat, { outcome: "timed_out", outcomeDetail: detail }, true, "queue-timeout");
-	else endAttemptSeat(seat, { outcome: canceled === true ? "canceled" : "failed", outcomeDetail: detail }, true);
+	else endAttemptSeat(seat, { outcome: stopped ? "canceled" : "failed", outcomeDetail: detail }, true);
 }
 
 export const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;

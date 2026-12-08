@@ -9,6 +9,7 @@ import {
 	withStateFileLockSync,
 } from "../../core/state-file-lock.js";
 import { endpointLabel } from "../providers/endpoint-capacity.js";
+import { ReservationRolledBackError } from "./admission-error.js";
 import type { AcquireCapacityLeaseInput } from "./capacity-lease.js";
 import {
 	acquireCapacityLeaseUnsafe,
@@ -74,6 +75,8 @@ export interface ReservationMember extends ReservationPlanTask {
 	status: ReservationMemberStatus;
 	consumedAt: string | null;
 	releasedAt: string | null;
+	/** Rollback, not a prior member release, returned this still-unconsumed slot. */
+	rolledBackBeforeStart?: true;
 }
 
 export interface DispatchReservationRecord {
@@ -364,6 +367,18 @@ export function transferDispatchReservationToLeaseUnsafe(input: ReservationTrans
 	return acquireCapacityLeaseUnsafe(reservationTransferLease(input));
 }
 
+function activeReservationForMember(
+	records: DispatchReservationRecord[],
+	{ ownerId, memberId }: { ownerId: string; memberId: string },
+): DispatchReservationRecord {
+	const record = records.find((entry) => entry.ownerId === ownerId);
+	if (record?.status === "active") return record;
+	// Only a rollback sets the mark, so it needs no status check beside it.
+	if (record?.members.some((member) => member.memberId === memberId && member.rolledBackBeforeStart))
+		throw new ReservationRolledBackError(ownerId, memberId);
+	throw new Error(`dispatch: reservation '${ownerId}' is not active`);
+}
+
 function reservationTransferLease(input: ReservationTransferInput): AcquireCapacityLeaseInput {
 	const nowMs = input.nowMs ?? Date.now();
 	return {
@@ -377,8 +392,7 @@ function reservationTransferLease(input: ReservationTransferInput): AcquireCapac
 		reservation: { ownerId: input.ownerId, memberId: input.memberId },
 		onAcquiredUnderLock: (state) => {
 			const records = expireRecords(parseReservations(state.reservations), nowMs, false);
-			const record = records.find((entry) => entry.ownerId === input.ownerId);
-			if (record?.status !== "active") throw new Error(`dispatch: reservation '${input.ownerId}' is not active`);
+			const record = activeReservationForMember(records, input);
 			const member = record.members.find((entry) => entry.memberId === input.memberId);
 			if (member?.status !== "held") throw new Error(`dispatch: reservation member '${input.memberId}' is not held`);
 			member.status = "consumed";
@@ -486,8 +500,7 @@ export function rebindDispatchReservationMember(input: {
 	return withStateFileLockSection(capacityStateLockPath(), () => {
 		const nowMs = input.nowMs ?? Date.now();
 		const records = expireRecords(readStore(), nowMs, false);
-		const record = records.find((entry) => entry.ownerId === input.ownerId);
-		if (record?.status !== "active") throw new Error(`dispatch: reservation '${input.ownerId}' is not active`);
+		const record = activeReservationForMember(records, input);
 		const member = record.members.find((entry) => entry.memberId === input.memberId);
 		if (!member) throw new Error(`dispatch: reservation '${input.ownerId}' has no member '${input.memberId}'`);
 		if (member.status === "released") {
@@ -589,6 +602,7 @@ function settleDispatchReservation(
 		const settledAt = leaseInstant(nowMs);
 		for (const member of record.members) {
 			if (member.status === "released") continue;
+			if (status === "rolled_back" && member.status === "held") member.rolledBackBeforeStart = true;
 			member.status = "released";
 			member.releasedAt = settledAt;
 		}

@@ -15,6 +15,8 @@ import { setAutonomousCommitProcess } from "../../src/core/git-commit-attributio
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { closeCollective, hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
 import type { AgentSpec } from "../../src/domains/agents/spec.js";
 import { routeValidationProjection } from "../../src/domains/dispatch/active-route-planner.js";
@@ -27,6 +29,7 @@ import { AdmissionCanceledError, AdmissionTimedOutError } from "../../src/domain
 import type { AdmissionQueueRequest } from "../../src/domains/dispatch/admission-queue.js";
 import { createAdmissionQueue, orderAdmissionRequests } from "../../src/domains/dispatch/admission-queue.js";
 import { admissionWriteBoundaries } from "../../src/domains/dispatch/admission-scope.js";
+import { failAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
 import { assessCapabilityMismatch } from "../../src/domains/dispatch/capability-match.js";
 import type { CapacityLease, LeaseOwnerProbe } from "../../src/domains/dispatch/capacity-lease.js";
 import {
@@ -40,6 +43,7 @@ import {
 } from "../../src/domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { type AgentRoleFacts, agentRoleFactsResolver } from "../../src/domains/dispatch/execution-role.js";
+import { NEVER_STARTED_WORDS, workerFailureHeadline } from "../../src/domains/dispatch/failure-headline.js";
 import type { FleetRunLauncher, FleetRunLaunchInput } from "../../src/domains/dispatch/fleet-run-launcher.js";
 import { compileFleetRunPreview, fleetRouteResolver } from "../../src/domains/dispatch/fleet-run-preview.js";
 import {
@@ -57,6 +61,13 @@ import {
 	inferredScopeParentTokenNotice,
 	resolveDispatchPathScope,
 } from "../../src/domains/dispatch/path-scope.js";
+import {
+	createDispatchReservation,
+	rebindDispatchReservationMember,
+	releaseDispatchReservationMemberAsync,
+	sweepDispatchReservationsAtStartup,
+} from "../../src/domains/dispatch/reservation-store.js";
+import { flushRunFeed, readRunFeed } from "../../src/domains/dispatch/run-feed.js";
 import {
 	DISPATCH_BRIEFING_MAX_BYTES,
 	INTERNAL_DISPATCH_BRIEFING_MAX_BYTES,
@@ -3255,6 +3266,126 @@ describe("dispatch admission boundary", () => {
 		} finally {
 			failRename.restore();
 			await controller.stop();
+		}
+	});
+
+	it("cancels only the queued member whose held slot the plan rolled back", async (t) => {
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		// The fixture has no worker process. Its admission must not depend on the machine's sandbox probe.
+		settings.safety.sandbox = "off";
+		const bus = createTelemetryHub();
+		const settledAt = Date.now();
+		const stub = dispatchStubContext({ settings });
+		const scheduling = { ...stub.getContract("scheduling"), maxWorkers: () => 1 };
+		const bundle = makeDispatchBundle(
+			{
+				bus,
+				getContract: ((name: DomainName) =>
+					name === "scheduling" ? scheduling : stub.getContract(name)) as typeof stub.getContract,
+			},
+			{
+				now: () => settledAt,
+				journalRunEvents: true,
+				spawnWorker: (): never => {
+					throw new Error("a rolled-back sibling must not spawn");
+				},
+			},
+		);
+		await bundle.extension.start();
+		const controller = createCapacityAdmissionController({ limits: () => ({ global: 1, hosts: {}, endpoints: {} }) });
+		try {
+			const capacity = {
+				global: { active: 0, limit: 1 },
+				hosts: {},
+				endpoints: {},
+				budget: { currentUsd: 0, ceilingUsd: 0 },
+			};
+			const { ownerId } = createDispatchReservation({
+				topology: "parallel",
+				capacity,
+				tasks: ["running", "queued", "origin", "released"].map((memberId) => ({
+					memberId,
+					wave: 0,
+					hostId: "local",
+					costUpperBoundUsd: 0,
+				})),
+			});
+			const reservation = (memberId: string) => ({ ownerId, memberId });
+			const rebind = (memberId: string, plan = ownerId) =>
+				rebindDispatchReservationMember({ ownerId: plan, memberId, hostId: "local", costUpperBoundUsd: 0, capacity });
+			await controller.admit({ assignmentId: "running", hostId: "local", reservation: reservation("running") });
+			await releaseDispatchReservationMemberAsync(ownerId, "released", settledAt);
+			const enqueued = new Promise<string>((resolve) => bus.subscribe("run.enqueued", ({ runId }) => resolve(runId)));
+			const req: DispatchRequest = {
+				agentId: "scout",
+				task: "Inspect the fixture.",
+				executionRole: "explorer",
+				readOnly: true,
+			};
+			const peers = await openPeerCollective({
+				ledger: "rollback",
+				origin: "dispatch",
+				tasks: [{ title: "queued", brief: req.task }],
+			});
+			t.after(() => closeCollective(peers.ledger, peers.collective));
+			const task = peers.tasks[0];
+			ok(task);
+			const queued = bundle.contract.dispatch({
+				...req,
+				reservation: reservation("queued"),
+				seat: { id: peers.ledger, collective: peers.collective, task },
+			});
+			const runId = await Promise.race([
+				enqueued,
+				queued.then((): never => {
+					throw new Error("sibling ran before rollback");
+				}),
+			]);
+			// This origin is refused on its own merits. Its rollback returns the sibling's slot, not its own failure.
+			await rejects(
+				bundle.contract.dispatch({ ...req, agentId: "missing-agent", reservation: reservation("origin") }),
+				/unknown agent recipe: missing-agent/u,
+			);
+			controller.releaseAssignment("running");
+			const collateral = (error: unknown) => {
+				ok(error instanceof AdmissionCanceledError, String(error));
+				ok(error.message.includes(ownerId));
+				match(error.message, /rolled back/u);
+				strictEqual(workerFailureHeadline(error.message), NEVER_STARTED_WORDS);
+				return true;
+			};
+			await rejects(queued, collateral);
+			const ledger = await hostLedger(peers.ledger);
+			strictEqual(ledger.collective(peers.collective)?.attempts[0]?.end?.outcome, "canceled");
+			await flushRunFeed(runId);
+			const terminal = readRunFeed(runId).terminal;
+			strictEqual(terminal?.outcome, "canceled");
+			strictEqual(workerFailureHeadline(terminal.detail), NEVER_STARTED_WORDS);
+			strictEqual(workerFailureHeadline(terminal.detail?.replace(/^dispatch:\s*/u, "")), NEVER_STARTED_WORDS);
+			const queueAbort = await seatAttempt({ id: peers.ledger, collective: peers.collective, task });
+			ok(queueAbort);
+			failAttemptSeat(queueAbort, new AdmissionCanceledError(), false);
+			strictEqual(ledger.collective(peers.collective)?.attempts.at(-1)?.end?.outcome, "failed");
+			await rejects(rebind("queued"), collateral);
+			const notCollateral = (error: unknown) => {
+				ok(error instanceof Error && !(error instanceof AdmissionCanceledError));
+				ok(workerFailureHeadline(error.message) !== NEVER_STARTED_WORDS);
+				return true;
+			};
+			for (const memberId of ["running", "released", "unknown"]) await rejects(rebind(memberId), notCollateral);
+			await rejects(rebind("queued", "missing-plan"), notCollateral);
+			const expired = createDispatchReservation({
+				topology: "parallel",
+				capacity,
+				tasks: [{ memberId: "queued", wave: 0, hostId: "local", costUpperBoundUsd: 0 }],
+			});
+			strictEqual(sweepDispatchReservationsAtStartup(), "swept");
+			await rejects(rebind("queued", expired.ownerId), notCollateral);
+			deepStrictEqual(storedLeaseIds(), []);
+		} finally {
+			controller.releaseAssignment("running");
+			await controller.stop();
+			await bundle.extension.stop?.();
 		}
 	});
 
