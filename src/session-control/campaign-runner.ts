@@ -34,7 +34,7 @@ import type { ExtensionRunCommandResult, ExtensionRunEnd, ExtensionWorkPlace } f
 import { makeDirectorySync } from "../core/make-directory.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
-import { isReservedPresetName } from "../core/presets.js";
+import { isValidPresetName } from "../core/presets.js";
 import { presetLeaves } from "../core/session-routing.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
@@ -452,10 +452,7 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 		if (request.arm !== null && !isValidCampaignLabel(request.arm)) {
 			throw new Error(`invalid arm label '${request.arm}'`);
 		}
-		if (
-			request.preset !== undefined &&
-			(!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u.test(request.preset) || isReservedPresetName(request.preset))
-		) {
+		if (request.preset !== undefined && !isValidPresetName(request.preset)) {
 			throw new Error(`invalid preset name '${request.preset}'`);
 		}
 		const fixture = resolve(workspace, request.fixture);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
+import { isValidPresetName } from "../../core/presets.js";
 import { bindPlaybookTask } from "../../domains/agents/playbook-task.js";
 import { acceptanceFromTaskFlags } from "../../domains/dispatch/task-acceptance.js";
 import { formatUserTaskHandoff } from "../../domains/user-tasks/handoff.js";
@@ -587,15 +588,7 @@ function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
 		return usageError("campaign", `--arm '${arm}' is not a valid campaign label`, "run");
 	}
 	const preset = parsed.flagValues.get("--preset")?.[0]?.trim();
-	if (
-		preset !== undefined &&
-		(preset.length === 0 ||
-			!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u.test(preset) ||
-			preset === "use" ||
-			preset === "__proto__" ||
-			preset === "constructor" ||
-			preset === "prototype")
-	) {
+	if (preset !== undefined && !isValidPresetName(preset)) {
 		return usageError("campaign", `--preset '${preset}' is not a valid preset name`, "run");
 	}
 	const probeRaw = parsed.flagValues.get("--probe")?.[0];

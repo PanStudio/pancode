@@ -20,7 +20,7 @@ import type {
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { canonicalizeRawPath } from "../../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
-import { isReservedPresetName } from "../../../core/presets.js";
+import { isValidPresetName } from "../../../core/presets.js";
 import { runAnswersRefusal } from "../../../core/run-answers-file.js";
 import { runCommandVector, type SafeCommandResult } from "../../../core/safe-exec.js";
 import {
@@ -31,7 +31,7 @@ import {
 import { toolLimitListMatches } from "../../../core/tool-limit-flags.js";
 import { type TurnConstraints, workerTurnConstraints } from "../../../core/turn-constraints.js";
 import { withContainedYoloPin } from "../../../lib/autonomy/autonomy.js";
-import { type PancodeLaunch, type RunEnvPolicy, runEnv } from "./run-env.js";
+import { type PancodeLaunch, type PresetEnvConnections, type RunEnvPolicy, runEnv } from "./run-env.js";
 import type { ExtensionRequestScope } from "./scope.js";
 
 export interface ExtensionRunCeilings {
@@ -209,9 +209,9 @@ function clampRequest(request: ExtensionRunRequest, ceilings: ExtensionRunCeilin
 	const model = routed ? routeWord("model", request.model) : null;
 	let preset: string | null = null;
 	if (request.preset !== undefined) {
-		preset = routeWord("preset", request.preset);
-		if (isReservedPresetName(preset))
-			throw new ExtensionRunError("invalid", `runs.start: preset '${preset}' is a reserved preset name`);
+		if (typeof request.preset !== "string" || !isValidPresetName(request.preset))
+			throw new ExtensionRunError("invalid", `runs.start: preset '${String(request.preset)}' is not a valid preset name`);
+		preset = request.preset;
 	}
 	if (request.delegate !== undefined && request.delegate !== false)
 		throw new ExtensionRunError("invalid", "runs.start: delegate may only be false");
@@ -424,7 +424,28 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 				if (refusal !== null) throw new ExtensionRunError("refused", refusal);
 			}
 			if (signal?.aborted === true) throw new ExtensionRunError("refused", "runs.start: the request has ended");
+			const policy = place.envPolicy ?? deps.envPolicy;
+			let presetEntry: PresetEnvConnections | null = null;
+			if (run.preset !== null && policy.presetConnections !== undefined) {
+				if (!Object.hasOwn(policy.presetConnections, run.preset))
+					throw new ExtensionRunError("invalid", `runs.start: preset '${run.preset}' is not defined`);
+				presetEntry = policy.presetConnections[run.preset] as PresetEnvConnections;
+			}
+			const envConnectionIds: string | ReadonlyArray<string> | null =
+				run.preset === null || presetEntry === null
+					? (run.connection ?? policy.defaultConnection ?? null)
+					: run.connection !== null
+						? [run.connection, ...presetEntry.other]
+						: [...(presetEntry.chat !== null ? [presetEntry.chat] : []), ...presetEntry.other];
 			const home = request.home !== undefined ? prepareHome(request.home, "runs.start") : null;
+			const env = {
+				...runEnv(deps.sourceEnv, policy, envConnectionIds),
+				...deps.launch.env,
+				...home?.env,
+				[EXTENSION_RUN_DEPTH_ENV]: childDepth(),
+			};
+			// An isolated run home puts data, state and cache under `home`, intentionally outside the parent's PANCODE_HOME.
+			if (home !== null) Reflect.deleteProperty(env, "PANCODE_REQUIRE_HOME_PREFIX");
 			const id = randomUUID();
 			let answersDir: string | null = null;
 			let answersPath: string | null = null;
@@ -455,19 +476,6 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 				"--",
 				run.prompt,
 			];
-			const policy = place.envPolicy ?? deps.envPolicy;
-			const envConnectionIds: string | ReadonlyArray<string> | null =
-				run.preset === null
-					? (run.connection ?? policy.defaultConnection ?? null)
-					: [...(run.connection !== null ? [run.connection] : []), ...(policy.presetConnections?.[run.preset] ?? [])];
-			const env = {
-				...runEnv(deps.sourceEnv, policy, envConnectionIds),
-				...deps.launch.env,
-				...home?.env,
-				[EXTENSION_RUN_DEPTH_ENV]: childDepth(),
-			};
-			// An isolated run home puts data, state and cache under `home`, intentionally outside the parent's PANCODE_HOME.
-			if (home !== null) Reflect.deleteProperty(env, "PANCODE_REQUIRE_HOME_PREFIX");
 			const controller = new AbortController();
 			const stop = (): void => controller.abort();
 			signal?.addEventListener("abort", stop, { once: true });

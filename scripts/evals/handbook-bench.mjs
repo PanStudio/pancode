@@ -491,6 +491,39 @@ function runOne({ arm, task, round, options, scratch }) {
 	const end = frames.findLast((frame) => frame.type === "run_end" && frame.schemaVersion === 3) ?? {};
 	const answer =
 		options.tier === "worker" ? String(end.dispatch?.runs?.[0]?.output?.text ?? "") : String(end.result?.text ?? "");
+	const dispatchedRuns = Array.isArray(end.dispatch?.runs)
+		? end.dispatch.runs
+				.filter((run) => run !== null && typeof run === "object")
+				.map((run) => {
+					const route =
+						run.route !== null &&
+						typeof run.route === "object" &&
+						typeof run.route.connectionId === "string" &&
+						typeof run.route.wireModelId === "string" &&
+						typeof run.route.runtimeId === "string"
+							? {
+									connectionId: run.route.connectionId,
+									wireModelId: run.route.wireModelId,
+									runtimeId: run.route.runtimeId,
+								}
+							: typeof run.connectionId === "string" &&
+									typeof run.wireModelId === "string" &&
+									typeof run.runtimeId === "string"
+								? {
+										connectionId: run.connectionId,
+										wireModelId: run.wireModelId,
+										runtimeId: run.runtimeId,
+									}
+								: undefined;
+					const routeWarning = typeof run.routeWarning === "string" ? run.routeWarning : undefined;
+					return {
+						runId: typeof run.runId === "string" ? run.runId : null,
+						agentId: typeof run.agentId === "string" ? run.agentId : null,
+						...(route !== undefined ? { route } : {}),
+						...(routeWarning !== undefined ? { routeWarning } : {}),
+					};
+				})
+		: [];
 	const toolCalls =
 		options.tier === "worker"
 			? frames.filter((frame) => frame.type === "tool_execution_start").length
@@ -519,6 +552,7 @@ function runOne({ arm, task, round, options, scratch }) {
 		toolCalls,
 		tokens: frames.reduce((sum, frame) => sum + tokenTotals(frame), 0),
 		seconds: Math.round((Date.now() - started) / 1000),
+		...(dispatchedRuns.length > 0 ? { dispatchedRuns } : {}),
 		...(listErrors.length > 0 ? { listErrors } : {}),
 	};
 }

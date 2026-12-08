@@ -22,7 +22,7 @@ import {
 import { basename, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { isReservedPresetName } from "../../core/presets.js";
+import { isValidPresetName } from "../../core/presets.js";
 import {
 	CAMPAIGN_SCHEMA_VERSION,
 	CAMPAIGN_THINKING_LEVELS,
@@ -41,7 +41,6 @@ import {
 const CAMPAIGN_DATA_REL = join(".pancode", "data", "campaign");
 const ROSTER_MAX_BYTES = 64 * 1024;
 const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@/:+-]{0,79}$/u;
-const PRESET_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
 const ENTRY_KEYS = new Set(["connection", "model", "thinking", "preset", "label"]);
 const SKIP_SCAN_DIRS = new Set([".git", "node_modules", "dist", "build", ".pancode", ".next", "target"]);
 const STREAM_TEXT_MAX_CHARS = 32_000;
@@ -230,7 +229,7 @@ export function parseCampaignRosterYaml(source: string): CampaignRosterEntry[] {
 		let preset: string | undefined;
 		if (raw.preset !== undefined) {
 			preset = typeof raw.preset === "string" ? raw.preset.trim() : "";
-			if (!PRESET_PATTERN.test(preset) || isReservedPresetName(preset)) {
+			if (!isValidPresetName(preset)) {
 				throw new Error(`${where}.preset: invalid preset '${preset}'`);
 			}
 		}

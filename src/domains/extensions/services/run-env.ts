@@ -25,6 +25,13 @@ import { referencedOpenCodeCredentials } from "../../../core/runtimes/external-c
 import { presetLeaves } from "../../../core/session-routing.js";
 import { findEngineEnvKeys } from "../../../engine/env-api-keys.js";
 
+export interface PresetEnvConnections {
+	/** Connection the preset's `chat` slot routes to, or the chat default when unset; used only when the run does not pin `connection`. */
+	chat: string | null;
+	/** Connections named by all non-`chat` preset slots (workers, harness, critical, architect, memory, compaction, judge, triage, vision). */
+	other: ReadonlyArray<string>;
+}
+
 export interface RunEnvPolicy {
 	connections: ReadonlyArray<{
 		id: string;
@@ -35,31 +42,38 @@ export interface RunEnvPolicy {
 	passEnv: ReadonlyArray<string>;
 	/** The connection a run that names none resolves to (`chat.connection`), whose credentials it then needs. */
 	defaultConnection?: string | null;
-	/** Connections named by each preset's slots, so `--preset` forwards credentials for every route the preset uses. */
-	presetConnections?: Readonly<Record<string, ReadonlyArray<string>>>;
+	/** Connections named by each preset's slots, split into `chat` vs non-`chat` so pinned chat does not leak preset chat keys. */
+	presetConnections?: Readonly<Record<string, PresetEnvConnections>>;
 }
 
 /**
- * The connection ids each defined preset routes to across its slots (plus the chat default when a preset leaves `chat`
- * unset), so `runEnv` forwards credentials for every connection `--preset <name>` needs without leaking unrelated keys.
+ * The connection ids each defined preset routes to across its slots (with `chat` separated from non-`chat` slots, and
+ * falling back to the chat default when a preset leaves `chat` unset), in a null-prototype map so `Object.prototype`
+ * names never match as presets.
  */
-export function presetConnectionsFromSettings(settings: Readonly<PancodeSettings>): Record<string, string[]> {
+export function presetConnectionsFromSettings(
+	settings: Readonly<PancodeSettings>,
+): Record<string, PresetEnvConnections> {
 	const fallbackChat = presetLeaves(settings).chat.connection;
-	const out: Record<string, string[]> = {};
+	const out: Record<string, PresetEnvConnections> = Object.create(null);
 	for (const name of presetNames(settings)) {
 		const body = settings.presets[name] as PresetBody;
-		const ids = new Set<string>();
+		let chat: string | null = null;
 		let hasChat = false;
+		const other = new Set<string>();
 		for (const slot of PRESET_SLOTS) {
 			const raw = body[slot];
 			if (typeof raw !== "string") continue;
 			const parsed = parseSlotRoute(raw);
 			if (parsed === null) continue;
-			ids.add(parsed.connection);
-			if (slot === "chat") hasChat = true;
+			if (slot === "chat") {
+				chat = parsed.connection;
+				hasChat = true;
+			} else {
+				other.add(parsed.connection);
+			}
 		}
-		if (!hasChat && fallbackChat !== null) ids.add(fallbackChat);
-		out[name] = [...ids];
+		out[name] = { chat: hasChat ? chat : fallbackChat, other: [...other] };
 	}
 	return out;
 }
