@@ -41,7 +41,7 @@ export interface TaskBoardTask {
 }
 
 /** A run of the task has not ended yet; a refold marks every run of an old entry ended. */
-function hasRunInFlight(task: TaskBoardTask): boolean {
+export function hasRunInFlight(task: TaskBoardTask): boolean {
 	return task.runs?.some((run) => !run.outcome) === true;
 }
 
@@ -208,8 +208,7 @@ export interface TaskBoardStore {
 	takeOperatorEdits(): string[];
 	/**
 	 * Link an in-flight dispatch run to the board and to a task: the row the first run of the same dispatch `call`
-	 * linked to, which becomes active again if a start parked it, else the row started last while it is active. A
-	 * no-op without a board or such a row.
+	 * linked to, else the row started last while it is active. A no-op without a board or such a row.
 	 */
 	attachRun(runId: string, agent?: string, call?: string): void;
 	/** Unlink a finished dispatch run and record its outcome on its task; a no-op when it was never attached. */
@@ -536,26 +535,14 @@ function applyMutation(
 		};
 	}
 	const notes: string[] = [];
-	// A pending row may have been parked by another start. Describe its state at close, not its history.
 	if (mutation.op === "done" && target.status !== "active" && target.status !== "completed") {
 		notes.push(`${target.id} was closed from ${target.status}, not active: start a step before working it.`);
 	}
-	const tasks = board.tasks.map((task): TaskBoardTask => {
-		if (task.id !== target.id) {
-			// Starting a task parks any other active one so the board names the current focus, except a row whose
-			// dispatched run is still in flight: parking it hid parallel work behind a pending row (319).
-			if (mutation.op === "start" && task.status === "active") {
-				if (hasRunInFlight(task)) {
-					notes.push(`${task.id} stays active while its run is in flight`);
-					return task;
-				}
-				notes.push(`parked ${task.id} back to pending (no run of it is in flight)`);
-				return { ...task, status: "pending" };
-			}
-			return task;
-		}
-		return applyStatusMutation(task, mutation, observed);
-	});
+	// A start leaves every other active row active: a lane, another session or a worker may still be on it, and
+	// PanCode sees only its own dispatched runs, so active means started and not yet closed (319).
+	const tasks = board.tasks.map(
+		(task): TaskBoardTask => (task.id === target.id ? applyStatusMutation(task, mutation, observed) : task),
+	);
 	return { board: { ...board, tasks }, notes };
 }
 
@@ -736,10 +723,8 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 					? board.tasks.find((task) => task.status === "active" && (focusId === null || task.id === focusId))
 					: board.tasks.find((task) => task.runs?.some((run) => run.id === first));
 			if (!row) return;
-			// A start between two runs of one call, such as between playbook steps, parked the row its work returns to.
-			const status = row.status === "pending" ? "active" : row.status;
 			const tasks = board.tasks.map((task) =>
-				task === row ? { ...task, status, runs: [...(task.runs ?? []), { id: runId, agent }] } : task,
+				task === row ? { ...task, runs: [...(task.runs ?? []), { id: runId, agent }] } : task,
 			);
 			board = { ...board, tasks, activeRunIds: [...board.activeRunIds, runId] };
 			persist(board);
