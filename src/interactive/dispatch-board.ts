@@ -1240,12 +1240,12 @@ export function createDispatchBoardView(
 						: inlineSteer.status === "target-gone"
 							? `gone:${inlineSteer.row.runId}:${inlineSteer.message}`
 							: `active:${inlineSteer.row.runId}:${inlineSteer.kind}`;
-				const unread = review.unreadNote();
-				const fallbackKey = `short|${safeWidth}|${budget}|${skinEpoch()}|${currentRows.length}|${unread}|${inlineShortKey}`;
+				const fallbackKey = `short|${safeWidth}|${budget}|${skinEpoch()}|${inlineShortKey}|${currentRows.map(rowSignature).join(";")}`;
 				renderedSelectedLine = null;
 				renderedInlineEndRow = null;
 				if (memo?.key === fallbackKey) return memo.lines;
-				const lines = renderShortBoardFallback(currentRows, inlineSteer, safeWidth, unread);
+				// A row that fails changes its signature, so the count is taken only when the line is built, as below.
+				const lines = renderShortBoardFallback(currentRows, inlineSteer, safeWidth, review.unreadNote());
 				memo = { key: fallbackKey, lines, selectedLineIndex: -1, inlineEndRow: null };
 				return lines;
 			}

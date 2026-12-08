@@ -468,8 +468,14 @@ const EMPTY_BAND_LINES: string[] = [];
 export function createFleetBand(deps: FleetBandDeps): FleetBand {
 	const acknowledged = new Set<string>();
 	let memo: FleetBandMemo | null = null;
+	let feed: { key: string | null; runs: DispatchBoardRow[]; foldedUnread: number } | null = null;
 
+	// One feed per facts revision and second serves isVisible and render in a frame; the second is in the key because a
+	// live plan row's elapsed time is read from the clock, which no revision follows.
 	const currentFeed = () => {
+		const revision = deps.facts?.currentRevision;
+		const key = revision === undefined ? null : `${revision}|${Math.floor((deps.now?.() ?? Date.now()) / 1000)}`;
+		if (key !== null && feed?.key === key) return feed;
 		const work = deps.facts?.work();
 		const live = (deps.getRows?.() ?? work?.liveRows ?? []).filter(isOwnBandRow);
 		const settled = (work?.settledWorkerRows ?? live).filter((row) => isOwnBandRow(row) && !acknowledged.has(row.runId));
@@ -482,7 +488,8 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		const listed = live.filter((row) => !settledFailure(row));
 		const listedIds = new Set(listed.map((row) => row.runId));
 		const kept = unresolved.filter((row) => !listedIds.has(row.runId));
-		return { runs: bandRuns(kept.length === 0 ? listed : [...listed, ...kept]), foldedUnread: earlierFailureCount };
+		feed = { key, runs: bandRuns(kept.length === 0 ? listed : [...listed, ...kept]), foldedUnread: earlierFailureCount };
+		return feed;
 	};
 
 	const isVisible = (): boolean => {
@@ -506,6 +513,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 			if (isOwnBandRow(row) && settledFailure(row)) {
 				acknowledged.add(row.runId);
 				memo = null;
+				feed = null;
 			}
 		},
 		render(width) {
