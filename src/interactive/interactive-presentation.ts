@@ -142,6 +142,8 @@ export interface InteractivePresentationDeps {
 	getSessionId?: () => string | null;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
 	getLocalCapacity?: () => LocalCapacity | null;
+	/** PanCode state directory, used to read live run display feeds (`runs/<runId>/feed.jsonl`). */
+	stateDir?: string;
 	userTasks?: Pick<UserTasksStore, "snapshot">;
 	/** The live operator inbox cache, counted for the footer. */
 	userTasksInbox?: Pick<UserTasksInboxWatcher, "current">;

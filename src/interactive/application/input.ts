@@ -287,6 +287,18 @@ export function createAppInput(scope: ApplicationScope) {
 			scrollDetail: (direction) => dispatchBoard.scrollDetail(direction),
 			// Without this the Esc router read every detail as closed, so the rail's `[Esc] hide` closed the whole board.
 			detailExpanded: () => dispatchBoard.detailExpanded(),
+			takeoverActive: () => dispatchBoard.takeoverActive(),
+			openTakeover: () => {
+				const opened = dispatchBoard.openTakeover();
+				if (opened) scope.appEditor.interactiveTickers.syncDispatchFeedTicker();
+				return opened;
+			},
+			closeTakeover: () => {
+				dispatchBoard.closeTakeover();
+				scope.appEditor.interactiveTickers.syncDispatchFeedTicker();
+			},
+			scrollTakeover: (action) => dispatchBoard.scrollTakeover(action),
+			toggleTakeoverTask: () => dispatchBoard.toggleTakeoverTask(),
 			cancelArmed: () => dispatchBoard.cancelArmed(),
 			armCancel: (on) => dispatchBoard.armCancel(on),
 			isInlineSteerOpen: () => dispatchBoard.isInlineSteerOpen(),

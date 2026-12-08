@@ -75,6 +75,8 @@ export interface DispatchBoardRow {
 	/** Immutable budget admission provenance for this run. */
 	budget?: RunToolBudgetEnvelope;
 	status: DispatchBoardStatus;
+	/** Wall-clock start epoch (ms), used for `+m:ss` offsets in the chronological feed stream. */
+	startedAtMs?: number;
 	elapsedMs: number;
 	telemetry?: RunTelemetryV1 | null;
 	/** Tokens and cost from the telemetry read model; never the projection's own tally (#434 §11.3). */

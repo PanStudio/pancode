@@ -3,6 +3,7 @@
 import { optionAliasInput } from "../core/terminal-keys.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { decodePrintableKey, isKeyRelease, isKeyRepeat, type KeyId, matchesKey } from "../engine/tui.js";
+import type { DispatchTakeoverScroll } from "./dispatch-feed-stream.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import { SCROLL_PAGE } from "./overlay-frame.js";
 import {
@@ -113,6 +114,12 @@ interface DispatchBoardOverlayKeyDeps {
 	/** Whether the selected run's detail is open, so Esc folds it before it closes the board. */
 	isSelectedDispatchDetailOpen?: () => boolean;
 	scrollSelectedDispatchDetail?: (direction: -1 | 1) => void;
+	/** Full-panel chronological `feed.jsonl` takeover inside Agents (`l`/`Right` opens, `Esc`/`Left`/`h`/`Backspace` returns). */
+	isDispatchTakeoverOpen?: () => boolean;
+	openDispatchTakeover?: () => boolean;
+	closeDispatchTakeover?: () => void;
+	scrollDispatchTakeover?: (action: DispatchTakeoverScroll) => void;
+	toggleDispatchTakeoverTask?: () => void;
 	/** Inline steer/reply input bar inside the Agents hub (`Space`). */
 	isInlineSteerOpen?: () => boolean;
 	openInlineSteer?: () => void;
@@ -323,11 +330,65 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	}
 	if (!isKeyRelease(data) && !matchesKey(data, "x")) deps.disarmCancelSelectedDispatch?.();
 	if (isEscapeKey(data)) {
-		if (deps.isSelectedDispatchDetailOpen?.() === true) deps.toggleSelectedDispatchDetail();
+		if (deps.isDispatchTakeoverOpen?.() === true) deps.closeDispatchTakeover?.();
+		else if (deps.isSelectedDispatchDetailOpen?.() === true) deps.toggleSelectedDispatchDetail();
 		else deps.closeOverlay();
 		return true;
 	}
 	if (isKeyRelease(data)) return false;
+	if (deps.isDispatchTakeoverOpen?.() === true) {
+		if (matchesKey(data, "left") || matchesKey(data, "backspace") || data === "h") {
+			deps.closeDispatchTakeover?.();
+			return true;
+		}
+		if (matchesKey(data, "up") || matchesKey(data, "k")) {
+			deps.scrollDispatchTakeover?.(-1);
+			return true;
+		}
+		if (matchesKey(data, "down") || matchesKey(data, "j")) {
+			deps.scrollDispatchTakeover?.(1);
+			return true;
+		}
+		if (matchesKey(data, "pageUp") || matchesKey(data, "ctrl+u")) {
+			deps.scrollDispatchTakeover?.("pageUp");
+			return true;
+		}
+		if (matchesKey(data, "pageDown") || matchesKey(data, "ctrl+d")) {
+			deps.scrollDispatchTakeover?.("pageDown");
+			return true;
+		}
+		if (data === "g") {
+			deps.scrollDispatchTakeover?.("top");
+			return true;
+		}
+		if (data === "G") {
+			deps.scrollDispatchTakeover?.("bottom");
+			return true;
+		}
+		if (data === "t") {
+			deps.toggleDispatchTakeoverTask?.();
+			return true;
+		}
+		if ((data === " " || matchesKey(data, "space")) && deps.openInlineSteer !== undefined) {
+			deps.openInlineSteer();
+			return true;
+		}
+		if (matchesKey(data, "m")) {
+			deps.steerSelectedDispatch();
+			return true;
+		}
+		if (matchesKey(data, "x")) {
+			if (deps.confirmCancelSelectedDispatch?.() === false) return true;
+			deps.cancelSelectedDispatch();
+			return true;
+		}
+		if (deps.startSlashCommand !== undefined && (data === "/" || decodePrintableKey(data) === "/")) {
+			deps.closeOverlay();
+			deps.startSlashCommand(data, "dispatch-board");
+			return true;
+		}
+		return false;
+	}
 	if (deps.isSelectedDispatchDetailOpen?.() && (matchesKey(data, "pageUp") || matchesKey(data, "pageDown"))) {
 		deps.scrollSelectedDispatchDetail?.(matchesKey(data, "pageUp") ? -1 : 1);
 		return true;
@@ -354,6 +415,7 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 		return true;
 	}
 	if (matchesKey(data, "f") && deps.focusSelectedPeer?.() === true) return true;
+	if ((matchesKey(data, "right") || data === "l") && deps.openDispatchTakeover?.() === true) return true;
 	// Enter opens the detail in place everywhere. The watch pane is a separate,
 	// named choice on `w`, because opening it splits the terminal and an operator
 	// who pressed Enter to read a row did not ask for the layout to change (LA06).

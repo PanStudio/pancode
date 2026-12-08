@@ -41,6 +41,7 @@ import {
 import { renderCalls } from "../core/telemetry/render.js";
 import type { ColorDepth } from "../core/terminal-preferences.js";
 import { plainOutcomeLabel } from "../domains/dispatch/failure-headline.js";
+import { formatStreamCallText, formatStreamOffset } from "../domains/dispatch/index.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui-primitives.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
@@ -141,35 +142,7 @@ const UP_DOWN = `${GLYPH.up}${GLYPH.down}`;
 // Run facts
 // ---------------------------------------------------------------------------
 
-/** The descriptor vocabulary's progressive verbs in the past tense; the TUI's worker card uses the same table. */
-const FINISHED_VERBS: Readonly<Record<string, string>> = {
-	reading: "read",
-	editing: "edited",
-	writing: "wrote",
-	listing: "listed",
-	running: "ran",
-	searching: "searched",
-	finding: "found",
-	fetching: "fetched",
-	verifying: "checked",
-	navigating: "navigated",
-	inspecting: "inspected",
-	monitoring: "monitored",
-	steering: "steered",
-	dispatching: "dispatched",
-	deleting: "deleted",
-	moving: "moved",
-	thinking: "thought",
-	calling: "called",
-};
-
-/** A call as `verb object`, present tense while it runs and past once it finished. */
-function callText(row: StreamRow): string {
-	const verb =
-		row.verb === undefined ? (row.tool ?? "tool") : row.pending ? row.verb : (FINISHED_VERBS[row.verb] ?? row.verb);
-	const object = clean(row.text);
-	return object.length > 0 ? `${clean(verb)} ${object}` : clean(verb);
-}
+const callText = formatStreamCallText;
 
 /** What a live run is doing now, in the phase words the run row leads with. */
 function phaseText(card: WorkerCard): string {
@@ -547,13 +520,7 @@ function detailTaskRows(policy: TierPolicy): number {
 	return policy.paneCardRows >= 3 ? Number.POSITIVE_INFINITY : (policy.paneCardRows - 1) * 2;
 }
 
-/** `+m:ss` from the run's start, the stream's time column. */
-function formatOffset(ms: number): string {
-	const seconds = Math.max(0, Math.floor(ms / 1000));
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return `+${minutes}:${String(seconds % 60).padStart(2, "0")}`;
-	return `+${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}`;
-}
+const formatOffset = formatStreamOffset;
 
 function wrapPrefixed(prefix: string, text: string, width: number, indent: number): string[] {
 	const room = Math.max(1, width - indent);

@@ -170,6 +170,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		hasObservedBackpressure: () => shell.hasObservedBackpressure(),
 		onSmoothStreamingMode: (_mode, pacingActive) => shell.setStreamPacingActive(pacingActive),
 		providers: deps.providers,
+		stateDir: deps.stateDir,
 		dispatch: deps.dispatch,
 		telemetry: deps.telemetry,
 		...(deps.telemetryRunReaders ? { telemetryRunReaders: deps.telemetryRunReaders } : {}),

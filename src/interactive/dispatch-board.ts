@@ -22,6 +22,12 @@ import {
 	selectableBoardRows,
 } from "./dispatch-board-items.js";
 import {
+	createDispatchTakeoverController,
+	type DispatchTakeoverControllerOptions,
+	type DispatchTakeoverScroll,
+	renderDispatchTakeoverView,
+} from "./dispatch-feed-stream.js";
+import {
 	actionPhrase,
 	boundMark,
 	cardUnitsLine,
@@ -772,6 +778,20 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, Displayed
 	toggleDetail(): void;
 	scrollDetail(direction: -1 | 1): void;
 	detailExpanded(): boolean;
+	/** Whether full-panel chronological live-feed takeover is active for a run. */
+	takeoverActive(): boolean;
+	/** Whether the selected worker row can enter full-panel live-feed takeover (`l` / `Right`). */
+	canTakeover(): boolean;
+	/** Enter full-panel live-feed takeover for the selected worker run. */
+	openTakeover(): boolean;
+	/** Return from full-panel live-feed takeover to the Agents run list. */
+	closeTakeover(): void;
+	/** Scroll the active takeover stream (`1`/`-1`, `"pageUp"`, `"pageDown"`, `"top"`, `"bottom"`). */
+	scrollTakeover(action: DispatchTakeoverScroll): void;
+	/** Toggle full task text expansion (`t`) inside takeover. */
+	toggleTakeoverTask(): void;
+	/** Advance incremental `feed.jsonl` fold and follow retry / fleet successors; returns true when state changed. */
+	pollLiveFeed(): boolean;
 	/** Whether the inline steer/reply input bar (or its undismissed target-gone lock) owns keyboard input. */
 	isInlineSteerOpen(): boolean;
 	/** True while an open inline draft's addressed row disappeared and awaits deliberate Esc dismissal. */
@@ -822,11 +842,26 @@ export function dispatchBoardHintEntries(
 				| "hasVisibleTarget"
 				| "canOpenInlineSteer"
 				| "canSubmitInlineSteer"
+				| "takeoverActive"
+				| "canTakeover"
 			>
 		>,
 ): HintEntry[] {
 	if (board.isInlineSteerOpen?.() === true) {
 		return board.canSubmitInlineSteer?.() === false ? [] : [{ key: "Enter", verb: "send", critical: true }];
+	}
+	if (board.takeoverActive?.() === true) {
+		const row = board.selectedRow();
+		if (row !== null && board.cancelArmed?.() === true && isDispatchBoardRowCancellable(row))
+			return confirmOnceRail("x", "cancel", row.agentId);
+		const entries: HintEntry[] = [
+			{ key: GLYPH.upDown, verb: "scroll" },
+			{ key: "t", verb: "task" },
+		];
+		if (row !== null && isDispatchBoardRowSteerable(row) && board.canOpenInlineSteer?.() !== false)
+			entries.push({ key: "Space", verb: "steer", critical: true });
+		if (row !== null && isDispatchBoardRowCancellable(row)) entries.push({ key: "x", verb: "cancel", critical: true });
+		return entries;
 	}
 	const collectives = board.offersCollectives?.() === true ? [COLLECTIVES_KEY] : [];
 	if (board.hasVisibleTarget?.() === false) return collectives;
@@ -846,6 +881,8 @@ export function dispatchBoardHintEntries(
 	if (row.plan === undefined) {
 		// A run that can take a message leads with steer and cancel; otherwise detail is what is left to read. A
 		// council's detail is its members' answers, which want the rows the table holds.
+		if (row.council === undefined && board.canTakeover?.() === true)
+			entries.push({ key: "l", verb: "live stream", short: "stream" });
 		if (row.council === undefined && board.canWatch())
 			entries.push({ key: "w", verb: "watch in a pane", short: "watch" });
 		entries.push({ key: "Enter", verb: board.detailExpanded() ? "hide detail" : "detail", critical: !steerable });
@@ -861,6 +898,7 @@ export function dispatchBoardHintEntries(
  */
 export function dispatchBoardEscapeEntry(board: {
 	detailExpanded(): boolean;
+	takeoverActive?: () => boolean;
 	isInlineSteerOpen?: () => boolean;
 	isInlineSteerTargetGone?: () => boolean;
 }): HintEntry {
@@ -869,6 +907,7 @@ export function dispatchBoardEscapeEntry(board: {
 			? { key: "Esc", verb: "dismiss", short: "dismiss" }
 			: { key: "Esc", verb: "cancel reply", short: "cancel" };
 	}
+	if (board.takeoverActive?.() === true) return { key: "Esc", verb: "back to runs", short: "back" };
 	// Enter already says `hide detail`; Esc names where it lands, so the two keys never read as one verb.
 	return board.detailExpanded() ? { key: "Esc", verb: "back to runs", short: "back" } : { key: "Esc", verb: "close" };
 }
@@ -905,10 +944,63 @@ function droppedKeyRows(entries: ReadonlyArray<HintEntry>, width: number, esc: H
 	});
 }
 
+type InlineSteerState =
+	| { status: "active"; row: DispatchBoardRow; label: string; kind: "worker" | "peer" }
+	| {
+			status: "target-gone";
+			row: DispatchBoardRow;
+			label: string;
+			kind: "worker" | "peer";
+			message: string;
+			notified: boolean;
+	  }
+	| null;
+
+function renderShortBoardFallback(
+	currentRows: ReadonlyArray<DispatchBoardRow>,
+	inlineSteer: InlineSteerState,
+	width: number,
+): string[] {
+	const theme = pancodeTheme();
+	if (inlineSteer !== null) {
+		const note =
+			inlineSteer.status === "target-gone"
+				? `${inlineSteer.message}${SEP}[Esc] dismiss`
+				: `Enlarge terminal to send ${inlineSteer.kind === "peer" ? "prompt" : "steer"}${SEP}[Esc] cancel`;
+		return [truncateToWidth(` ${theme.fg("warning", note)}`, width, GLYPH.ellipsis, false)];
+	}
+	const count = `${currentRows.length} ${currentRows.length === 1 ? "agent" : "agents"}`;
+	const note = `${count}${SEP}enlarge terminal to view agents`;
+	return [truncateToWidth(` ${theme.fg("annotation", note)}`, width, GLYPH.ellipsis, false)];
+}
+
+function renderInlineSteerBarLines(inlineSteer: InlineSteerState, inlineInput: Input, width: number): string[] {
+	if (inlineSteer === null) return [];
+	const theme = pancodeTheme();
+	if (inlineSteer.status === "target-gone") {
+		const note = `${inlineSteer.message}${SEP}[Esc] dismiss`;
+		return [
+			theme.fg("divider", GLYPH.innerDivider.repeat(Math.max(1, width))),
+			truncateToWidth(` ${theme.fg("warning", note)}`, width, GLYPH.ellipsis, false),
+		];
+	}
+	const verb = inlineSteer.kind === "peer" ? "Prompt" : "Steer";
+	const lead = `${verb} ${sanitizeCallTargetText(inlineSteer.label)} ${GLYPH.crumb} `;
+	const paintedLead = theme.fg("selectedOption", lead);
+	const inputWidth = Math.max(8, width - visibleWidth(lead));
+	const inputLine = inlineInput.render(inputWidth)[0] ?? "";
+	return [
+		theme.fg("divider", GLYPH.innerDivider.repeat(Math.max(1, width))),
+		truncateToWidth(`${paintedLead}${inputLine}`, width, GLYPH.ellipsis, false),
+	];
+}
+
 export function createDispatchBoardView(
 	rows: () => ReadonlyArray<DispatchBoardRow>,
 	telemetry: () => TelemetrySnapshot | undefined,
+	options?: DispatchTakeoverControllerOptions,
 ): DispatchBoardView {
+	const takeover = createDispatchTakeoverController(options);
 	let armedCancelRunId: string | null = null;
 	let selectedRunId: string | null = null;
 	// Until the operator moves the cursor, the pick is the board's own, so a live run that registers after the board
@@ -920,17 +1012,7 @@ export function createDispatchBoardView(
 	const detailWindow = { offset: 0, pageRows: 0 };
 	let watchable: (row: DispatchBoardRow) => boolean = () => false;
 	let collectivesKey: () => boolean = () => false;
-	let inlineSteer:
-		| { status: "active"; row: DispatchBoardRow; label: string; kind: "worker" | "peer" }
-		| {
-				status: "target-gone";
-				row: DispatchBoardRow;
-				label: string;
-				kind: "worker" | "peer";
-				message: string;
-				notified: boolean;
-		  }
-		| null = null;
+	let inlineSteer: InlineSteerState = null;
 	const inlineInput = new Input();
 	let bodyRows = 0;
 	let displayedBodyRows = 0;
@@ -1028,40 +1110,10 @@ export function createDispatchBoardView(
 		memo = null;
 	};
 
-	const renderShortFallback = (currentRows: ReadonlyArray<DispatchBoardRow>, width: number): string[] => {
-		const theme = pancodeTheme();
-		if (inlineSteer !== null) {
-			const note =
-				inlineSteer.status === "target-gone"
-					? `${inlineSteer.message}${SEP}[Esc] dismiss`
-					: `Enlarge terminal to send ${inlineSteer.kind === "peer" ? "prompt" : "steer"}${SEP}[Esc] cancel`;
-			return [truncateToWidth(` ${theme.fg("warning", note)}`, width, GLYPH.ellipsis, false)];
-		}
-		const count = `${currentRows.length} ${currentRows.length === 1 ? "agent" : "agents"}`;
-		const note = `${count}${SEP}enlarge terminal to view agents`;
-		return [truncateToWidth(` ${theme.fg("annotation", note)}`, width, GLYPH.ellipsis, false)];
-	};
+	const renderShortFallback = (currentRows: ReadonlyArray<DispatchBoardRow>, width: number): string[] =>
+		renderShortBoardFallback(currentRows, inlineSteer, width);
 
-	const renderInlineSteerBar = (width: number): string[] => {
-		if (inlineSteer === null) return [];
-		const theme = pancodeTheme();
-		if (inlineSteer.status === "target-gone") {
-			const note = `${inlineSteer.message}${SEP}[Esc] dismiss`;
-			return [
-				theme.fg("divider", GLYPH.innerDivider.repeat(Math.max(1, width))),
-				truncateToWidth(` ${theme.fg("warning", note)}`, width, GLYPH.ellipsis, false),
-			];
-		}
-		const verb = inlineSteer.kind === "peer" ? "Prompt" : "Steer";
-		const lead = `${verb} ${sanitizeCallTargetText(inlineSteer.label)} ${GLYPH.crumb} `;
-		const paintedLead = theme.fg("selectedOption", lead);
-		const inputWidth = Math.max(8, width - visibleWidth(lead));
-		const inputLine = inlineInput.render(inputWidth)[0] ?? "";
-		return [
-			theme.fg("divider", GLYPH.innerDivider.repeat(Math.max(1, width))),
-			truncateToWidth(`${paintedLead}${inputLine}`, width, GLYPH.ellipsis, false),
-		];
-	};
+	const renderInlineSteerBar = (width: number): string[] => renderInlineSteerBarLines(inlineSteer, inlineInput, width);
 
 	const normalizeSelection = (
 		currentRows: ReadonlyArray<DispatchBoardRow>,
@@ -1107,10 +1159,33 @@ export function createDispatchBoardView(
 		render(width: number): string[] {
 			const currentRows = rows();
 			reconcileInlineTarget(currentRows);
+			const pollResult = takeover.poll(currentRows);
+			if (pollResult.followedRunId !== null) selectedRunId = pollResult.followedRunId;
 			normalizeSelection(currentRows);
 			const snapshot = telemetry();
 			const safeWidth = Math.max(1, width);
 			const budget = bodyRows > 0 ? bodyRows : DOCK_BODY_ROWS_MAX;
+			const activeTakeover = takeover.state();
+			if (activeTakeover !== null) {
+				const inlineRows = renderInlineSteerBar(safeWidth);
+				const targetRow = currentRows.find((entry) => entry.runId === activeTakeover.runId) ?? null;
+				const bodyBudget = Math.max(3, budget - inlineRows.length);
+				const lines = renderDispatchTakeoverView({
+					theme: pancodeTheme(),
+					row: targetRow,
+					fold: takeover.fold(activeTakeover.runId),
+					fleet: takeover.fleetContext(targetRow),
+					evidence: targetRow ? deriveRunEvidenceState(snapshot, targetRow.runId) : undefined,
+					view: activeTakeover,
+					width: safeWidth,
+					budget: bodyBudget,
+					nowMs: Date.now(),
+				});
+				const combined = [...lines.slice(0, bodyBudget), ...inlineRows];
+				renderedSelectedLine = targetRow !== null ? { runId: targetRow.runId, lineIndex: 0 } : null;
+				renderedInlineEndRow = inlineRows.length > 0 ? combined.length : null;
+				return combined;
+			}
 			// At 1-2 granted target body rows, table + inline steer would be sliced off-screen; render a single-line fallback.
 			// During canvas spring expansion on a taller terminal, keep laying out the full target page so the reveal does not flash this fallback.
 			if (isTargetHeightTooShort()) {
@@ -1250,6 +1325,7 @@ export function createDispatchBoardView(
 			selectedRunId = null;
 			chosen = false;
 			expanded = false;
+			takeover.reset();
 			inlineSteer = null;
 			displayedBodyRows = 0;
 			renderedSelectedLine = null;
@@ -1271,6 +1347,33 @@ export function createDispatchBoardView(
 			if (detailExpanded()) detailWindow.offset = Math.max(0, detailWindow.offset + direction * detailWindow.pageRows);
 		},
 		detailExpanded,
+		takeoverActive: () => takeover.active(),
+		canTakeover: () => hasVisibleTarget() && takeover.canOpen(normalizeSelection(rows())),
+		openTakeover(): boolean {
+			if (!hasVisibleTarget()) return false;
+			const opened = takeover.open(normalizeSelection(rows()));
+			if (opened) memo = null;
+			return opened;
+		},
+		closeTakeover(): void {
+			const followed = takeover.close();
+			if (followed !== null) selectedRunId = followed;
+			memo = null;
+		},
+		scrollTakeover(action): void {
+			takeover.scroll(action);
+			memo = null;
+		},
+		toggleTakeoverTask(): void {
+			takeover.toggleTask();
+			memo = null;
+		},
+		pollLiveFeed(): boolean {
+			const result = takeover.poll(rows());
+			if (result.followedRunId !== null) selectedRunId = result.followedRunId;
+			if (result.changed) memo = null;
+			return result.changed;
+		},
 		isInlineSteerOpen(): boolean {
 			return inlineSteer !== null;
 		},
@@ -1361,7 +1464,7 @@ export function createDispatchBoardView(
 			memo = null;
 		},
 		wantsGrowth(): boolean {
-			return detailExpanded() || tierPolicy().boardFacts === "all";
+			return takeover.active() || detailExpanded() || tierPolicy().boardFacts === "all";
 		},
 		canWatch(): boolean {
 			const row = normalizeSelection(rows());

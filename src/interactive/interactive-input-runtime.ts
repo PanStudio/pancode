@@ -22,6 +22,7 @@ import type {
 	ApplicationSignalCoordinator,
 } from "./application-controller.js";
 import { createApplicationController, PANEL_ACTION_ORDER, SURFACE_ACTION_ORDER } from "./application-controller.js";
+import type { DispatchTakeoverScroll } from "./dispatch-feed-stream.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import type { KeyBindingDeps } from "./interactive-key-actions.js";
@@ -156,6 +157,11 @@ export interface InteractiveInputRuntimeDeps {
 		toggleDetail(): void;
 		detailExpanded?(): boolean;
 		scrollDetail?(direction: -1 | 1): void;
+		takeoverActive?(): boolean;
+		openTakeover?(): boolean;
+		closeTakeover?(): void;
+		scrollTakeover?(action: DispatchTakeoverScroll): void;
+		toggleTakeoverTask?(): void;
 		cancelArmed?(): boolean;
 		armCancel?(on: boolean): void;
 		isInlineSteerOpen?(): boolean;
@@ -340,6 +346,28 @@ function buildOverlayKeyDeps(
 			deps.dispatchBoard.scrollDetail?.(direction);
 			deps.requestRender();
 		},
+		...(deps.dispatchBoard.takeoverActive
+			? {
+					isDispatchTakeoverOpen: () => deps.dispatchBoard.takeoverActive?.() === true,
+					openDispatchTakeover: () => {
+						const opened = deps.dispatchBoard.openTakeover?.() === true;
+						if (opened) deps.requestRender();
+						return opened;
+					},
+					closeDispatchTakeover: () => {
+						deps.dispatchBoard.closeTakeover?.();
+						deps.requestRender();
+					},
+					scrollDispatchTakeover: (action) => {
+						deps.dispatchBoard.scrollTakeover?.(action);
+						deps.requestRender();
+					},
+					toggleDispatchTakeoverTask: () => {
+						deps.dispatchBoard.toggleTakeoverTask?.();
+						deps.requestRender();
+					},
+				}
+			: {}),
 		watchSelectedDispatch: () => {
 			const handled = deps.watchSelectedDispatch();
 			if (handled) deps.requestRender();
@@ -807,6 +835,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				deps.requestRender();
 			} else if (state === "dispatch-board" && deps.dispatchBoard.isInlineSteerOpen?.() === true) {
 				deps.handleInlineSteerInput?.("\x1b");
+				deps.requestRender();
+			} else if (state === "dispatch-board" && deps.dispatchBoard.takeoverActive?.() === true) {
+				deps.dispatchBoard.closeTakeover?.();
 				deps.requestRender();
 			} else if (focused()?.handleInput) {
 				focused()?.handleInput?.(owner().ownsCtrlC === true ? "\x03" : "\x1b");

@@ -47,6 +47,7 @@ function toRow(
 		...(entry.taskSummary !== undefined ? { taskSummary: fleetNodeTaskBrief(entry.taskSummary) } : {}),
 		...(entry.budget !== undefined ? { budget: entry.budget } : {}),
 		status: entry.status,
+		startedAtMs: entry.startedAtMs,
 		elapsedMs: entry.durationMs ?? Math.max(0, (entry.finishedAtMs ?? now) - entry.startedAtMs),
 		settledAtMs: entry.finishedAtMs ?? entry.startedAtMs,
 		usage,

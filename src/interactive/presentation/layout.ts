@@ -40,6 +40,7 @@ export function createPresentationLayout(
 			return peerRows.length === 0 ? runRows : [...runRows, ...peerRows];
 		},
 		() => scope.telemetrySnapshot,
+		...(deps.stateDir ? [{ stateDir: deps.stateDir }] : []),
 	);
 	let lastPacingMode: string | undefined;
 	let lastPacingActive: boolean | undefined;

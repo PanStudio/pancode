@@ -33,6 +33,10 @@ export interface InteractiveTickersDeps {
 	getTaskBoard?: TaskBoardStore["cachedSnapshot"];
 	/** Periodic refresh hook while the Agents hub is open (polls coding-peer states). */
 	onDispatchBoardTick?: () => void;
+	/** Fast feed.jsonl poll while full-panel takeover is active; returns true when the stream advanced. */
+	pollDispatchFeed?: () => boolean;
+	/** True while the Agents panel is showing a live-feed takeover so feed polling runs at 250ms cadence. */
+	isDispatchTakeoverActive?: () => boolean;
 	/** True while at least one coding-peer pane is open so background badge polling stays active only when needed. */
 	hasLivePeers?: () => boolean;
 	/** Refresh coding-peer pane states for top-bar Needs-input badges while peers exist. */
@@ -46,6 +50,7 @@ export interface InteractiveTickers {
 	renderContextIsland(): void;
 	startDispatchBoardTicker(): void;
 	stopDispatchBoardTicker(): void;
+	syncDispatchFeedTicker(): void;
 	startContextIslandTicker(): void;
 	stopContextIslandTicker(): void;
 	dispose(): void;
@@ -57,6 +62,7 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 		deps.clearScheduledInterval ??
 		((handle: InteractiveTickerHandle) => clearInterval(handle as ReturnType<typeof setInterval>));
 	let dispatchBoardTicker: InteractiveTickerHandle | null = null;
+	let dispatchFeedTicker: InteractiveTickerHandle | null = null;
 	let contextIslandTicker: InteractiveTickerHandle | null = null;
 	let contextIslandVisible = false;
 	let disposed = false;
@@ -80,7 +86,35 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 		contextIslandVisible = deps.contextActivityStore.active();
 	};
 
+	const stopDispatchFeedTicker = (): void => {
+		if (!dispatchFeedTicker) return;
+		clearScheduledInterval(dispatchFeedTicker);
+		dispatchFeedTicker = null;
+	};
+
+	const ensureDispatchFeedTicker = (): void => {
+		if (dispatchFeedTicker !== null || disposed || deps.pollDispatchFeed === undefined) return;
+		if (deps.getOverlayState() !== "dispatch-board" || deps.isDispatchTakeoverActive?.() !== true) return;
+		dispatchFeedTicker = scheduleInterval(() => {
+			if (deps.getOverlayState() !== "dispatch-board" || deps.isDispatchTakeoverActive?.() !== true) {
+				stopDispatchFeedTicker();
+				return;
+			}
+			if (deps.pollDispatchFeed?.() === true) deps.tui.requestRender();
+		}, 250);
+		dispatchFeedTicker.unref?.();
+	};
+
+	const syncDispatchFeedTicker = (): void => {
+		if (deps.getOverlayState() === "dispatch-board" && deps.isDispatchTakeoverActive?.() === true) {
+			ensureDispatchFeedTicker();
+		} else {
+			stopDispatchFeedTicker();
+		}
+	};
+
 	const stopDispatchBoardTicker = (): void => {
+		stopDispatchFeedTicker();
 		if (!dispatchBoardTicker) return;
 		clearScheduledInterval(dispatchBoardTicker);
 		dispatchBoardTicker = null;
@@ -88,12 +122,19 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 
 	const startDispatchBoardTicker = (): void => {
 		stopDispatchBoardTicker();
-		// The board renders statelessly; update its elapsed times and peer states once a second.
+		// The board renders statelessly; update its elapsed times and peer states once a second,
+		// and run a 250ms feed.jsonl poller while full-panel takeover is active.
 		dispatchBoardTicker = scheduleInterval(() => {
 			// Opening the board starts this ticker again, so a closed board needs none.
 			if (deps.getOverlayState() !== "dispatch-board") {
 				stopDispatchBoardTicker();
 				return;
+			}
+			if (deps.isDispatchTakeoverActive?.() === true) {
+				ensureDispatchFeedTicker();
+				deps.pollDispatchFeed?.();
+			} else {
+				stopDispatchFeedTicker();
 			}
 			deps.onDispatchBoardTick?.();
 			deps.tui.requestRender();
@@ -140,6 +181,7 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 		renderContextIsland,
 		startDispatchBoardTicker,
 		stopDispatchBoardTicker,
+		syncDispatchFeedTicker,
 		startContextIslandTicker,
 		stopContextIslandTicker,
 		dispose: () => {

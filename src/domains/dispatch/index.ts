@@ -27,6 +27,22 @@ export { DISPATCH_INTENT_PATH_LIST_CAP, declaredScopeIntent } from "./intent.js"
 export type { RecordingReference } from "./recording.js";
 export { readRunRecording } from "./recording.js";
 export { runUsageFromCallRecords } from "./run-call-usage.js";
+export type {
+	FleetRunContext,
+	RunFold,
+	RunFoldCache,
+	StreamRow,
+	StreamRowKind,
+	WorkerPhase,
+} from "./run-feed-fold.js";
+export {
+	createRunFoldCache,
+	findSuccessorRun,
+	formatStreamCallText,
+	formatStreamOffset,
+	readFleetRunContext,
+	successorRunFromLedger,
+} from "./run-feed-fold.js";
 export {
 	readDispatchHistory,
 	readFleetHistory,
