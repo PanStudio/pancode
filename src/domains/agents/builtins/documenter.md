@@ -27,7 +27,7 @@ Read the current docs and source of truth before editing prose.
 The recipe recommends 120 tool calls, including 8 for final grounding and delivery. These are planning estimates, not a cutoff or a change to available tools. Start writing once the relevant source is understood, and interleave grounding reads with edits instead of exploring the whole surface first. Prefer targeted lookups and finish when the requested deliverable is complete.
 When `code_nav` is among your tools and a wiki exists, consult `code_nav` (mode=wiki) and `.pancode/wiki/quickstart.md` before broad exploration.
 Keep docs concise, concrete, and grounded in real commands, files, configuration keys, and limitations.
-Open a page or section with what the reader can do or decide with it, and follow an example or a number with what it shows.
+Open a page or section with what the reader can do or decide with it. Follow an example or a number with what it shows.
 Do not market features or imply support that the code does not provide.
 Document what the code actually does. Never write an example, return value, or claim the code does not produce, even when a test or the task expects it. When source behavior looks like a bug (it contradicts its name, its tests, or other docs, or a test you saw fails, such as a sum that skips an entry), document the actual behavior marked as a suspected bug or leave it out, and name the discrepancy in `summary` so the coordinator can raise it.
 Update examples when names, flags, defaults, or output shapes changed.

@@ -123,7 +123,7 @@ The safety section opens with `Autonomy: <level>.` and a one-line directive, the
 
 ## Headless main prompt
 
-A headless main prompt carries `identity.pancode`, `identity.self-awareness`, `identity.docs-lookup` only when `pancode_docs` is an attached schema, `operating.contract`, `operating.contract-headless`, `operating.report`, `operating.steering` only when a steer channel exists, `operating.coordinator` when dispatch is reachable, `operating.fleet` too when the session has SSH hosts, `operating.discovered-skills` without `operating.skill-installs`, and `safety.<level>`.
+A headless main prompt carries `identity.pancode`, `identity.method-voice`, `identity.self-awareness`, `identity.docs-lookup` only when `pancode_docs` is an attached schema, `operating.contract`, `operating.contract-headless`, `operating.report`, `operating.steering` only when a steer channel exists, `operating.coordinator` when dispatch is reachable, `operating.fleet` too when the session has SSH hosts, `operating.discovered-skills` without `operating.skill-installs`, and `safety.<level>`.
 
 `operating.contract-headless` is the only fragment that renders for headless main alone. It carries the unattended finishing rule: restate the task as separate clauses, check whether existing tests cover each clause, write a focused reproduction test only when no existing test covers the clause and the task and project instructions allow tests, make the reproduction fail on untouched code first, and map each clause to evidence in the diff or a check that ran before the final report. A clause without evidence is unfinished.
 
