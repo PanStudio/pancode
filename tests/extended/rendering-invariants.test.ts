@@ -3460,6 +3460,24 @@ describe("transcript block grammar", () => {
 		match(failed, /OLD_PAYLOAD/u, "a failed mutation keeps the text that did not match");
 	});
 
+	it("names each write phase while its argument preview grows before execution", () => {
+		const panel = createChatPanel({ getOutputStyle: () => "standard", now: () => 1_000 });
+		const args = (content: string) => ({ path: "example.txt", content });
+		const update = (type: "toolcall_delta" | "toolcall_end", content: string) => {
+			const block = { type: "toolCall", id: "w", name: "write", arguments: args(content) };
+			panel.applyEvent({
+				type: "message_update",
+				assistantMessageEvent: { type, contentIndex: 0, partial: { content: [block] } },
+			} as never);
+			return plainRender(panel);
+		};
+		match(update("toolcall_delta", "alpha"), /receiving arguments[^\n]*1 line[\s\S]*alpha/u);
+		match(update("toolcall_delta", "alpha\nbeta"), /receiving arguments[^\n]*2 lines[\s\S]*beta/u);
+		match(update("toolcall_end", "alpha\nbeta"), /arguments ready/u);
+		panel.applyEvent({ type: "tool_execution_start", toolCallId: "w", toolName: "write", args: args("alpha\nbeta") });
+		match(plainRender(panel), /writing example\.txt/u);
+	});
+
 	it("hangs a wrapped action row and nests its body in the content column", () => {
 		const rows = renderToolPreview(
 			{

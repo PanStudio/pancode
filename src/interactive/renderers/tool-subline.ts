@@ -211,8 +211,8 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
 	if (status === undefined) return "";
 	const budget = meta.policy?.toolDurations;
 	const live = meta.live === undefined ? "" : toolMeta(`${SEP}${meta.live}`);
-	if (status === "forming") return ` ${toolMeta(GLYPH.queued)}${toolMeta(" preparing")}${live}`;
-	if (status === "ready") return ` ${toolMeta(GLYPH.queued)}${toolMeta(" queued")}${live}`;
+	if (status === "forming") return ` ${toolMeta(GLYPH.queued)}${toolMeta(" receiving arguments")}${live}`;
+	if (status === "ready") return ` ${toolMeta(GLYPH.queued)}${toolMeta(" arguments ready")}${live}`;
 	if (status === "running") {
 		// The progressive verb already says the call is running; the tail adds
 		// only the live mark and the elapsed time.
