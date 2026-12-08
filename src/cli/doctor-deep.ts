@@ -6,6 +6,12 @@ import { ToolNames } from "../core/tool-names.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { resolveOnPath } from "../domains/interop/detect.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
+import {
+	LOCAL_API_KEY_FALLBACK,
+	probeCapabilitiesForModel,
+	probeOpenAICompatReasoningControl,
+	resolveSideCallAuth,
+} from "../domains/providers/index.js";
 import { SCRATCH_DISPOSABLE_REASON_CODE, SNAPSHOT_RECOVERABLE_REASON_CODE } from "../domains/safety/containment.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import { loadValidationContract } from "../domains/safety/validation-contract.js";
@@ -58,6 +64,73 @@ export async function deepToolProbeFindings(
 		...(options.toolsTimeoutMs !== undefined ? { toolsTimeoutMs: options.toolsTimeoutMs } : {}),
 	});
 	return providers.list().map(toolProbeFinding);
+}
+
+const DEFAULT_REASONING_PROBE_TIMEOUT_MS = 30_000;
+
+/**
+ * Explicit doctor-style paired `max_tokens: 1` reasoning probes on configured
+ * OpenAI-compatible routes, cached per route/version. Never runs on the hot
+ * chat path. Prompt-token deltas report prompt sensitivity only, never proving
+ * reasoning off; equal prompt-token counts are reported as inconclusive.
+ */
+export async function deepReasoningProbeFindings(
+	providers: ProvidersContract,
+	options: { timeoutMs?: number; forceRefresh?: boolean } = {},
+): Promise<DoctorFinding[]> {
+	if (typeof providers.auth?.resolveForConnection !== "function") return [];
+	const rows: DoctorFinding[] = [];
+	const timeoutMs = options.timeoutMs ?? DEFAULT_REASONING_PROBE_TIMEOUT_MS;
+	for (const status of providers.list()) {
+		const runtime = status.runtime;
+		const modelId = status.connection.defaultModel?.trim();
+		const baseUrl = status.connection.url?.trim();
+		if (!status.available || !runtime || runtime.apiFamily !== "openai-completions" || !modelId || !baseUrl) {
+			continue;
+		}
+		const name = `reasoning ${status.connection.id}`;
+		try {
+			const auth = await resolveSideCallAuth(providers.auth, status.connection, runtime, LOCAL_API_KEY_FALLBACK);
+			const modelCaps = probeCapabilitiesForModel(status, modelId);
+			const controlRuntime = modelCaps?.thinkingControlRuntime ?? runtime.id;
+			const { record, fromCache } = await probeOpenAICompatReasoningControl({
+				connectionId: status.connection.id,
+				baseUrl,
+				modelId,
+				runtimeId: runtime.id,
+				controlRuntime,
+				contextWindow: modelCaps?.contextWindow ?? status.capabilities.contextWindow,
+				maxTokens: modelCaps?.maxTokens ?? status.capabilities.maxTokens,
+				timeoutMs,
+				...(auth.apiKey ? { apiKey: auth.apiKey } : {}),
+				...(status.connection.auth?.headers ? { headers: status.connection.auth.headers } : {}),
+				...(options.forceRefresh ? { forceRefresh: true } : {}),
+			});
+			const deltaText =
+				record.promptTokenDelta === null
+					? "prompt delta unavailable (inconclusive)"
+					: record.promptTokenDelta === 0
+						? "prompt delta 0 (inconclusive)"
+						: `prompt delta ${record.promptTokenDelta > 0 ? `+${record.promptTokenDelta}` : record.promptTokenDelta} (prompt sensitivity only, not reasoning off)`;
+			const fieldText = record.reasoningField ?? "none";
+			const controlText = record.workingOffControl ? ` via ${record.workingOffControl}` : "";
+			const sourceTag = fromCache ? "cached" : "live";
+			rows.push({
+				ok: true,
+				name,
+				level: record.offReachable === "unattainable" ? "info" : "ok",
+				detail: `${modelId} (${sourceTag}, control=${record.controlRuntime}): off=${record.offReachable}${controlText}, field=${fieldText}, ${deltaText}`,
+			});
+		} catch (err) {
+			rows.push({
+				ok: true,
+				name,
+				level: "warn",
+				detail: `probe failed (${modelId}): ${err instanceof Error ? err.message : String(err)}`,
+			});
+		}
+	}
+	return rows;
 }
 
 /** The program a validator command runs: its first word after any `NAME=value` assignments. */

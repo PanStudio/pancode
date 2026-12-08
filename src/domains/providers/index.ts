@@ -85,6 +85,21 @@ export {
 	thinkingLevelDisplayWord,
 	thinkingLevelFromChoiceLabel,
 } from "./model-runtime-capabilities.js";
+export {
+	type PairedReasoningProbeOptions,
+	type PairedReasoningProbeResult,
+	probeOpenAICompatReasoningControl,
+} from "./probe/reasoning.js";
+export {
+	type CachedReasoningProbeRecord,
+	type PairedProbeLegObservation,
+	type ProbePromptSensitivity,
+	probeEvidenceFromCachedRecord,
+	REASONING_PROBE_CACHE_TTL_MS,
+	readCachedReasoningProbe,
+	routeProbeVersionKey,
+	writeCachedReasoningProbe,
+} from "./probe/reasoning-cache.js";
 export { getRuntimeRegistry } from "./registry.js";
 export {
 	type ResolvedModelRef,

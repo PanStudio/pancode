@@ -415,11 +415,15 @@ async function deepFindings(
 ): Promise<DoctorFinding[]> {
 	// Loaded on demand, as the model sweep loads the runtimes: plain doctor
 	// never pays for the providers domain or the policy engine.
-	const { contractDryRunFindings, deepToolProbeFindings } = await import("./doctor-deep.js");
+	const { contractDryRunFindings, deepReasoningProbeFindings, deepToolProbeFindings } = await import("./doctor-deep.js");
 	const probeOptions = deep.toolsTimeoutMs !== undefined ? { toolsTimeoutMs: deep.toolsTimeoutMs } : {};
 	let toolRows: DoctorFinding[] = [];
+	let reasoningRows: DoctorFinding[] = [];
 	if (deep.providers) {
 		toolRows = await deepToolProbeFindings(deep.providers, probeOptions);
+		reasoningRows = await deepReasoningProbeFindings(deep.providers, {
+			...(deep.toolsTimeoutMs !== undefined ? { timeoutMs: deep.toolsTimeoutMs } : {}),
+		});
 	} else if (!untouched) {
 		// The providers domain is loaded only when there is a connection to probe:
 		// loading it on a home with no connections would cost a domain boot for
@@ -439,7 +443,12 @@ async function deepFindings(
 			const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);
 			try {
 				const providers = loaded.getContract("providers");
-				if (providers) toolRows = await deepToolProbeFindings(providers, probeOptions);
+				if (providers) {
+					toolRows = await deepToolProbeFindings(providers, probeOptions);
+					reasoningRows = await deepReasoningProbeFindings(providers, {
+						...(deep.toolsTimeoutMs !== undefined ? { timeoutMs: deep.toolsTimeoutMs } : {}),
+					});
+				}
 			} finally {
 				await loaded.stop();
 			}
@@ -454,7 +463,7 @@ async function deepFindings(
 			snapshots: safety.snapshots !== "off" && workspaceSnapshotRepositoryPresent(workspaceRoot),
 		},
 	});
-	return [...toolRows, ...contractRows];
+	return [...toolRows, ...reasoningRows, ...contractRows];
 }
 
 const SETUP_COMMAND = "run `pancode configure` to choose one";

@@ -6,6 +6,11 @@ import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { resolveModelCapabilities } from "./model-capabilities.js";
 import { inferLocalModelFamily, isHarmonyModelId } from "./model-family.js";
 import {
+	probeEvidenceFromCachedRecord,
+	readCachedReasoningProbe,
+	routeProbeVersionKey,
+} from "./probe/reasoning-cache.js";
+import {
 	buildRouteReasoningCapabilityRecord,
 	needsReasoningAnswerHeadroom,
 	type RouteProbeEvidence,
@@ -796,6 +801,29 @@ export function resolveModelRuntimeCapabilities(
 	return result;
 }
 
+function cachedRouteProbeEvidence(
+	connection: Pick<ConnectionDescriptor, "id" | "url">,
+	runtimeId: string,
+	modelId: string,
+	capabilities: CapabilityFlags,
+): RouteProbeEvidence | undefined {
+	if (!connection.url || modelId.length === 0) return undefined;
+	const routeVersion = routeProbeVersionKey({
+		runtimeId,
+		controlRuntime: capabilities.thinkingControlRuntime ?? runtimeId,
+		contextWindow: capabilities.contextWindow,
+		maxTokens: capabilities.maxTokens,
+	});
+	return probeEvidenceFromCachedRecord(
+		readCachedReasoningProbe({
+			connectionId: connection.id,
+			baseUrl: connection.url,
+			modelId,
+			routeVersion,
+		}),
+	);
+}
+
 function resolveModelRuntimeCapabilitiesForStatus(
 	status: Pick<ConnectionStatus, "connection" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelId">,
 	wireModelId: string | null | undefined,
@@ -810,6 +838,7 @@ function resolveModelRuntimeCapabilitiesForStatus(
 		detectedReasoning: options?.detectedReasoning ?? null,
 	});
 	const runtimeId = status.runtime?.id ?? status.connection.runtime;
+	const probeEvidence = cachedRouteProbeEvidence(status.connection, runtimeId, modelId, capabilities);
 	return resolveModelRuntimeCapabilities({
 		connectionId: status.connection.id,
 		runtimeId,
@@ -818,6 +847,7 @@ function resolveModelRuntimeCapabilitiesForStatus(
 		capabilities,
 		kbHit,
 		...thinkingHintsForCatalogModel(runtimeId, modelId),
+		...(probeEvidence ? { probeEvidence } : {}),
 		...(options?.configuredThinkingLevel ? { configuredThinkingLevel: options.configuredThinkingLevel } : {}),
 	});
 }
@@ -980,6 +1010,7 @@ export function resolveConnectionRuntimeCapabilities(
 	configuredThinkingLevel?: ThinkingLevel,
 ): ResolvedModelRuntimeCapabilities {
 	const kbHit = knowledgeBase?.lookup(wireModelId, runtime.id) ?? null;
+	const probeEvidence = cachedRouteProbeEvidence(connection, runtime.id, wireModelId, capabilities);
 	return resolveModelRuntimeCapabilities({
 		connectionId: connection.id,
 		runtimeId: runtime.id,
@@ -988,6 +1019,7 @@ export function resolveConnectionRuntimeCapabilities(
 		capabilities,
 		kbHit,
 		...thinkingHintsForCatalogModel(runtime.id, wireModelId),
+		...(probeEvidence ? { probeEvidence } : {}),
 		...(configuredThinkingLevel ? { configuredThinkingLevel } : {}),
 	});
 }
