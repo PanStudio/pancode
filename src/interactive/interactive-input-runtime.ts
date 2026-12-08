@@ -95,8 +95,8 @@ export interface InteractiveInputRuntimeDeps {
 		toggleSidebar?(options?: { readonly fromLeader?: boolean }): boolean;
 		/** Currently rendered column width of the pinned side rail (`0` when hidden or unmounted). */
 		getSideRailWidth?(): number;
-		/** The workers key: the workers dock with a pane host, the Fleet Runs board without one. */
-		toggleWorkersDock?(): void;
+		/** Toggle the in-process Agents hub panel (Alt+W). */
+		toggleAgentsPanel?(): void;
 		toggleBoard?(): void;
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
@@ -477,7 +477,7 @@ function buildKeyActionDeps(
 		...(deps.actions.toggleSidebar
 			? { toggleSidebar: () => deps.actions.toggleSidebar?.(fromLeader ? { fromLeader: true } : undefined) ?? false }
 			: {}),
-		toggleDispatchBoard: deps.actions.toggleWorkersDock ?? deps.overlay.toggleDispatchBoardOverlay,
+		toggleDispatchBoard: deps.actions.toggleAgentsPanel ?? deps.overlay.toggleDispatchBoardOverlay,
 		openTasks: deps.overlay.openTasksOverlayState,
 		openDecisions: deps.overlay.openDecisionsOverlayState,
 		backgroundDispatch: deps.actions.backgroundActiveDispatch,

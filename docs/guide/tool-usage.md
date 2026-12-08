@@ -1316,26 +1316,24 @@ absent tool means the current session has no model-facing pane layer.
 
 Arguments:
 
-- `action` (required). `list`, `open`, `focus`, `rename`, `resize`, `zoom`, `park`, `wake`, `arrange`, `close`, `show`, `handoff`, `send`, `wait` or `read`.
-- `target`. Layout actions take the exact pane name; `focus`, `rename` and `close` also take an owned tab name. Use `self` to focus or zoom PanCode, or `all` to close all owned panes. `show` takes an agent id or run-id prefix; `send`, `wait` and `read` take a handoff peer name.
-- `view` (open). One of `files`, `workers`, `board`, `logs` or `shell`. The first three are singleton docks. `name` gives a logs or shell pane a name, or supplies the new name for `rename`.
-- `where` (open). `beside`, `below`, `tab` or `background`. With `where="tab"`, supply `tab` to create or reuse a named tab. Background panes start parked. Singleton docks keep their own split direction.
+- `action` (required). `list`, `open`, `focus`, `rename`, `resize`, `zoom`, `park`, `wake`, `arrange`, `close`, `handoff`, `send`, `wait` or `read`.
+- `target`. Layout actions take the exact pane name; `focus`, `rename` and `close` also take an owned tab name. Use `self` to focus or zoom PanCode, or `all` to close all owned panes. `send`, `wait` and `read` take a handoff peer name.
+- `view` (open). One of `files`, `logs` or `shell`. `name` gives a logs or shell pane a name, or supplies the new name for `rename`.
+- `where` (open). `beside`, `below`, `tab` or `background`. With `where="tab"`, supply `tab` to create or reuse a named tab. Background panes start parked.
 - `share` (open or resize). Fraction of the split axis, greater than 0.05 and less than 0.95. `zoom` takes `on` or `off`. `arrange` takes a `layout` (`columns`, `rows`, `grid`, `main-left` or `main-top`) and an optional `tab`.
 - `peer` (handoff, required). One of `pancode`, `claude-code`, `codex`, `opencode`, `antigravity`, or `pi`.
 - `brief` (handoff). Optional initial prompt, at most 8192 bytes.
-- `cwd` (open or handoff). Working directory. Singleton docks use the session workspace.
+- `cwd` (open or handoff). Working directory. The `files` tab uses the session workspace.
 - `text` or `interrupt` (send). A prompt for the peer, at most 8192 bytes, or one interrupt key, `esc` or `ctrl+c`; not both.
 - `timeout_ms` (wait). Default 120000, maximum 600000.
 - `lines` (read). Recent terminal lines, default 120, maximum 400.
 
-`show` takes the workers dock over for a live dispatched run without moving the keyboard.
 Arbitrary argv is operator-only through `/panes open` and is
 rejected by the model tool. `handoff` opens the named coding CLI interactively in a PanCode-owned pane. It produces no managed run and no run record. `send`, `wait` and `read` work with a handoff pane only, never a utility pane. `send` delivers a prompt or an interrupt key and nothing else; no field types raw text or presses a key that could accept an approval, a prompt is subject to the same information-flow check as a handoff brief, and a peer that is blocked on its own operator is refused. A `pancode` peer is a second PanCode that queues the prompt as a turn labelled as coming from the sender. `wait` reports when the peer settles, is blocked asking its operator, or is still running after the budget. `read` returns the peer's recent terminal under an untrusted-content banner, with credentials masked as bash output is; treat it as the peer's unverified claim. `close` can remove only panes PanCode owns, and it ends a dock's process whether the dock is visible or hidden. `list`
 reports availability, dock states, tabs and owned panes by name. Each pane has a kind, tab, visibility, process status and focus state. A dock reads `visible`, `hidden` (parked and still running) or `closed`. Use `park` to hide a running pane and `wake` to show it again.
 
 ```text
 panes(action="list")
-panes(action="show", target="tester")
 panes(action="open", view="logs")
 panes(action="close", target="all")
 ```

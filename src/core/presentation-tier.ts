@@ -64,8 +64,6 @@ export interface TierPolicy {
 	boardColumns: readonly BoardColumn[];
 	/** Facts of the selected Fleet Runs run; `all` shows every fact the run has. */
 	boardFacts: readonly BoardFact[] | "all";
-	/** Physical rows per run card in the workers dock pane. */
-	paneCardRows: number;
 	statusRows: number;
 	hintRow: boolean;
 	tips: boolean;
@@ -121,7 +119,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		dockRuns: 0,
 		boardColumns: BASE_COLUMNS,
 		boardFacts: ["doing", "task"],
-		paneCardRows: 1,
 		statusRows: 1,
 		hintRow: false,
 		tips: false,
@@ -164,7 +161,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		dockRuns: 3,
 		boardColumns: TOKEN_COLUMNS,
 		boardFacts: ["doing", "task", "slots", "started"],
-		paneCardRows: 2,
 		statusRows: 1,
 		hintRow: true,
 		tips: true,
@@ -207,7 +203,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		dockRuns: 5,
 		boardColumns: [...TOKEN_COLUMNS, "cost", "host", "account"],
 		boardFacts: "all",
-		paneCardRows: 3,
 		statusRows: 2,
 		hintRow: true,
 		tips: true,

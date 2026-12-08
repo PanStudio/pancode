@@ -47,7 +47,7 @@ export interface ViewArtifactLoadResult {
 	render?: (width: number) => string[];
 	/**
 	 * What this artifact opens one level down, known only once it loaded: a board view's rows that drill down. A surface
-	 * lists them under it, so a terminal without the board dock still reaches every level.
+	 * lists them under it, so `/view` also reaches every level.
 	 */
 	children?: ViewArtifact[];
 }

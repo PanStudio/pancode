@@ -13,7 +13,7 @@ In the terminal, `/run <agent-id> <task>` starts a worker. The same command with
 
 ## Follow the work
 
-Alt+W opens the **Fleet Runs** board to inspect active runs. Select a running worker and use the displayed steer or cancel action. In a session with panes, Alt+W opens the workers dock instead, a live dashboard beside the conversation. You can also send an addressed message:
+Alt+W opens the in-process **Agents** hub to inspect active runs in any terminal, with or without panes. Select a running worker and use the displayed steer or cancel action, or press `l`/Right to follow its live stream full-panel. You can also send an addressed message:
 
 ```text
 @<agentId-or-runId-prefix> Focus on empty input and report the existing tests.

@@ -38,7 +38,7 @@ Inside its pane host, PanCode can open panes beside the session pane. On
   This is an interactive handoff; PanCode can close the owned pane but does not
   capture a managed run or run record from its contents. See [Coding Agent
   Interoperability](interop.md).
-- **The Agents hub and Board panel.** `Alt+W` (`Alt+2`, `/fleet`) toggles the in-process Agents hub (workers, collectives, and live coding-peer panes grouped by Needs input, Running, and Completed), and `Alt+K` (`Alt+4`, `/board`) toggles the in-process Board panel (Data, Chart, and Experiment views). Both run directly inside PanCode in any terminal, with or without panes. See [The board dock](#the-board-dock).
+- **The Agents hub and Board panel.** `Alt+W` (`Alt+2`, `/fleet`) toggles the in-process Agents hub (workers, collectives, and live coding-peer panes grouped by Needs input, Running, and Completed), and `Alt+K` (`Alt+4`, `/board`) toggles the in-process Board panel (Data, Chart, and Experiment views). Both run directly inside PanCode in any terminal, with or without panes. See [The Board panel](#the-board-panel).
 - **Extension panes.** An installed extension can run its own program in a pane in the `extension` dock slot below the session. The [music pack](../../hub/packs/extensions/music/README.md) uses it for focus radio.
 - **Status.** PanCode reports session state on its pane as agent `pancode`: `working`, `blocked` while a tool call waits on an approval, and `idle`. A failed dispatch leaves a transcript notice.
 
@@ -226,13 +226,12 @@ regeneration succeeds or the operator resets the profile.
 | `/panes open files\|logs\|shell` | Open a preset pane; a second open focuses the pane that is already there instead of splitting again. |
 | `/panes open files --once` | The same one-shot pick as `/files pick`. |
 | `/panes open <command…>` | Open an arbitrary command in a pane labelled with its first word. The model's `panes` tool cannot pass an argv; it opens a command pane through `command` instead, under bash's policy and the sandbox. |
-| `/panes show <run-or-agent>` | Take the workers dock over for a live (running or retrying) run, matched by agent id substring first and run id prefix second, newest first. The dock behavior is in [Fleet Dispatch](fleet-dispatch.md). |
-| `/panes zoom [target]` | Toggle zoom on a PanCode-owned pane (default: the watch pane). |
+| `/panes zoom [target]` | Toggle zoom on a PanCode-owned pane (default: the hosting pane). |
 | `/panes close [target\|all]` | Close an owned pane or tab by its exact name (case-insensitive). With no target, close all PanCode-owned panes. Closing a tab leaves any panes PanCode does not own in place. |
 | `/panes peer [--cwd <workspace>] <peer> [brief]` | Open `pancode`, `claude-code`, `codex`, `opencode`, `antigravity` or `pi` (binaries `pancode`, `claude`, `codex`, `opencode`, `agy`, `pi`) in an owned pane. `pancode` refuses a brief. |
 
-In a session with a pane host, the model's `panes` tool addresses panes and tabs by name. `open` takes either a `view` (`files`, `workers`, `board`, `logs` or `shell`) or a shell `command` with a `name`. For example, `panes(action="open", view="shell", name="build", where="tab", tab="work")` opens a shell in the named tab. A command pane runs under the same policy and OS sandbox as a `bash` call, reaching only egress origins already granted: an ungranted origin is denied without a card. A raw `argv` stays operator-only through `/panes open`.
-The model can `focus`, `rename`, `resize`, `zoom`, `park`, `wake`, `arrange` and `close`. `focus` and `zoom` move your keyboard, so each asks one confirmation card first. `park` keeps the process running out of sight. `show` follows a run in the workers dock. `handoff` opens a peer. `send` works only on a handoff pane; `wait` and `read` work on a handoff pane or a command pane, and they replace driving the pane host's CLI through `bash`. A shell or logs pane cannot be driven. `send` delivers a prompt of at most 8,192 bytes, or one interrupt key (`esc` or `ctrl+c`), and nothing else, so no field types raw text or presses a key that could accept an approval; a prompt to a second PanCode session becomes a turn on that session's own queue, labelled as coming from this one, and it refuses a peer that is blocked on its operator. On a peer, `wait` waits up to 120 seconds by default (at most 600) for the peer to settle and reports `blocked` when the peer is asking its operator. On a command pane, `wait` takes a literal `match` or a `regex`, waits 30 seconds by default (at most 600), and on a match returns the matched line and the last 200 lines by default (at most 400); after a timeout, read or wait again. `read` returns the last 120 lines by default (at most 400) under the untrusted-content banner, because what a peer or command prints is unverified, with secrets masked as in `bash` output. Once a command pane's process has exited, `read` reports how it ended. A brief or a prompt leaving the session passes the same information-flow check as a handoff brief. Its `list` action reports the `workers`, `board`, and `extension` docks as `visible`, `hidden`, or `closed`, and lists `files` as an owned tab and pane. Opening the `files` view reveals or focuses the `files` tab; `park` hides it again. See
+In a session with a pane host, the model's `panes` tool addresses panes and tabs by name. `open` takes either a `view` (`files`, `logs` or `shell`) or a shell `command` with a `name`. For example, `panes(action="open", view="shell", name="build", where="tab", tab="work")` opens a shell in the named tab. A command pane runs under the same policy and OS sandbox as a `bash` call, reaching only egress origins already granted: an ungranted origin is denied without a card. A raw `argv` stays operator-only through `/panes open`.
+The model can `focus`, `rename`, `resize`, `zoom`, `park`, `wake`, `arrange` and `close`. `focus` and `zoom` move your keyboard, so each asks one confirmation card first. `park` keeps the process running out of sight. `handoff` opens a peer. `send` works only on a handoff pane; `wait` and `read` work on a handoff pane or a command pane, and they replace driving the pane host's CLI through `bash`. A shell or logs pane cannot be driven. `send` delivers a prompt of at most 8,192 bytes, or one interrupt key (`esc` or `ctrl+c`), and nothing else, so no field types raw text or presses a key that could accept an approval; a prompt to a second PanCode session becomes a turn on that session's own queue, labelled as coming from this one, and it refuses a peer that is blocked on its operator. On a peer, `wait` waits up to 120 seconds by default (at most 600) for the peer to settle and reports `blocked` when the peer is asking its operator. On a command pane, `wait` takes a literal `match` or a `regex`, waits 30 seconds by default (at most 600), and on a match returns the matched line and the last 200 lines by default (at most 400); after a timeout, read or wait again. `read` returns the last 120 lines by default (at most 400) under the untrusted-content banner, because what a peer or command prints is unverified, with secrets masked as in `bash` output. Once a command pane's process has exited, `read` reports how it ended. A brief or a prompt leaving the session passes the same information-flow check as a handoff brief. Its `list` action reports the `extension` dock as `visible`, `hidden`, or `closed`, and lists `files` as an owned tab and pane. Opening the `files` view reveals or focuses the `files` tab; `park` hides it again. See
 [Tool Usage](tool-usage.md).
 
 ### Picking a file
@@ -280,7 +279,7 @@ When Herdr declines a move, the notice names the reason (`the files tab did not 
 
 - Alt+E inside Yazi: the managed profile binds `<A-e>` to a `pancode-dock` event published with `ya pub-to`. The event carries the session's pick token, and PanCode ignores a line with another token (counted in the `dropped` figure of `/panes`). This applies to the companion pane on `interface.panes.files.profile: managed`. The `user` profile has no PanCode keymap.
 
-**Boot preparation.** After the first frame is committed, PanCode opens or pre-warms the `files` tab when `interface.panes.files.enabled` is `true` and a pane host is live, so boot never blocks the first paint. Under `interface.panes.layout: files` (the default in PanCode windows) or `cockpit`, it opens the full-window `files` tab while leaving keyboard focus in PanCode. Under other layouts (`off`, `workers`, `board`), it prepares the `files` tab parked in `pancode parked` without changing the tab bar or focus; a silent pre-warm failure closes quietly until an explicit open runs. A companion `files` tab that never reports back while still hidden or unrequested is closed without a notice; once explicitly revealed or focused, a timeout warns and reopens in pick mode.
+**Boot preparation.** After the first frame is committed, PanCode opens the dedicated full-window `files` tab when `interface.panes.files.enabled` is `true` and a pane host is live, while leaving keyboard focus in PanCode, so boot never blocks the first paint. A companion `files` tab that never reports back while still hidden or unrequested is closed without a notice; once explicitly revealed or focused, a timeout warns and reopens in pick mode.
 
 **Crash safety.** Parked docks and parked `files` tabs are out of sight, so a crash could leave a hidden extension pane or Yazi process running with nothing on screen. Docks carry `dock` and `pid` tokens, and the managed `files` tab carries `role: files` and `pid`. Before preparing its own surfaces, a new session closes every pane in the `pancode parked` tab of its workspace that carries PanCode's ownership token, either a `dock` token or `role: files`, and the `pid` of a process that no longer exists. Panes owned by a live process, visible docks, and surviving unrelated parked utility or terminal panes are never touched.
 
@@ -296,7 +295,7 @@ When Herdr declines a move, the notice names the reason (`the files tab did not 
   panes included, then stops the host, so nothing outlives the session and the next launch
   starts from a single session pane. The host never restores an earlier layout.
 
-## The board dock
+## The Board panel
 
 The Board panel runs directly inside PanCode in any terminal (with or without panes) and shows titled documents of status rows, key and value rows, tables, image references, and text. It has three built-in views: Data (the datasets the session read, wrote, or queried, with their shape and grain), Chart (the figures its turns produced), and Experiment (the project's model runs against their baselines), built from the [board facts](analytics.md#board-facts) PanCode records and analysis code writes. Each view is a [`pancode.board.view/v1`](../architecture/board-views.md) document.
 
@@ -324,21 +323,19 @@ Keys inside the Board panel:
 
 Board views load in-process when first shown and on `r`. After a turn in which the main agent ran a tool that can change files or when new board facts are stored, reloads coalesce and refresh the active view while marking other views stale until visited. A new or resumed session refreshes the list of views. An image section draws inline up to 18 rows using Kitty graphics where the terminal draws them, half-block cells otherwise, and text captions for SVG or 16-color terminals. At narrow widths the active tab stays visible with previous/next markers, and at 1-2 body rows the panel shows a single-line resize fallback rather than clipped headers.
 
-`/view board` continues to list the same views inside `/view` (highlighting the Board tab in the top bar), previewing each view with the same layout and listing drill-down rows below it. The standalone `pancode board view --watch` CLI remains available for external inspection of written board files, though opening Board from Chat no longer spawns an external dock pane.
+`/view board` continues to list the same views inside `/view` (highlighting the Board tab in the top bar), previewing each view with the same layout and listing drill-down rows below it.
 
 ## Dock geometry
 
-The workers dock and the board (right of the session, sharing that column) and the extension pane (below) are docks. The files view opens as its own full-window `files` tab instead of splitting the session pane. Each dock has a fixed side, a default share of the session pane's width or height, and a floor in cells:
+The extension pane below the session is a dock. The files view opens as its own full-window `files` tab instead of splitting the session pane, and the Agents hub (`Alt+W`) and Board panel (`Alt+K`) run in-process inside PanCode. Each dock has a fixed side, a default share of the session pane's height, and a floor in cells:
 
 | Dock | Side | Default share | Floor | Session pane needs at least |
 | --- | --- | --- | --- | --- |
-| workers | right | `0.34` | 40 columns | 80 columns |
-| board | right | `0.34` | 40 columns | 80 columns |
 | extension | below | `0.3` | 12 rows | 24 rows |
 
-The workers floor lets the dock open in an 80-column terminal. An extension pane may ask for its own share and a higher floor of up to 24 rows when it opens. A share is capped at half the axis, and the floor wins over a smaller share. A dock whose floor exceeds half of the session pane's axis is refused with `the <slot> dock needs <n> columns and at most half of <m> is available; enlarge the anchor pane before trying again` (`rows` for a dock below). Showing a hidden dock plans the same way, with the share the dock held when it was hidden, and a refusal leaves it hidden.
+An extension pane may ask for its own share and a higher floor of up to 24 rows when it opens. A share is capped at half the axis, and the floor wins over a smaller share. A dock whose floor exceeds half of the session pane's axis is refused with `the <slot> dock needs <n> rows and at most half of <m> is available; enlarge the anchor pane before trying again`. Showing a hidden dock plans the same way, with the share the dock held when it was hidden, and a refusal leaves it hidden.
 
-A divider you drag in herdr becomes the dock's new target share, and a dock you close stays closed. Opening or showing a dock or boot-opening the `files` tab (`interface.panes.layout: files` or `cockpit`) never steals focus by itself. The explicit actions that move the keyboard into a pane are the ones that open, reveal, or focus the `files` tab (`/files`, `Alt+E`, `/files open`, `/panes open files`, and the model's `panes` open of `files`) and repeating `/panes open logs` or `shell`. Opening or showing the workers dock with `Alt+W`, the board with `Alt+K` or `/board`, and an extension pane leave the keyboard in PanCode.
+A divider you drag in herdr becomes the dock's new target share, and a dock you close stays closed. Opening or showing a dock or boot-opening the `files` tab never steals focus by itself. The explicit actions that move the keyboard into a pane are the ones that open, reveal, or focus the `files` tab (`/files`, `Alt+E`, `/files open`, `/panes open files`, and the model's `panes` open of `files`) and repeating `/panes open logs` or `shell`. Opening or showing an extension pane leaves the keyboard in PanCode.
 
 ## Settings
 
@@ -348,15 +345,12 @@ A divider you drag in herdr becomes the dock's new target share, and a dock you 
 | `interface.panes.files.mode` | `companion` | `companion` keeps the tab open across picks; `chooser` closes it after one selection. |
 | `interface.panes.files.profile` | `managed` | `managed` runs the engine on PanCode's generated, themed profile; `user` runs it on the operator's own configuration, in which case picks use the one-shot chooser. |
 | `interface.panes.files.followCwd` | `true` | Reopening an open or hidden tab pushes the conversation's working directory into it when that directory changed since Yazi last learned it. Showing a hidden tab otherwise leaves Yazi where it was. |
-| `interface.panes.layout` | `off` | `files` opens the full-window `files` tab at boot without stealing focus (PanCode windows default to `files`); `workers` opens the workers dock; `board` opens the board; `cockpit` opens the workers dock and, when `interface.panes.files.enabled` is `true`, the `files` tab. All close on `/quit`. Takes effect at the next start. |
-| `interface.panes.workers.ratio` | `0.34` | Share of the terminal width the workers dock takes, `0.05` through `0.5`, floored at 40 columns. Read when the pane opens. |
-| `interface.panes.board.ratio` | `0.34` | Share of the terminal width the board takes, `0.05` through `0.5`, floored at 40 columns. Read when the pane opens. |
 | `interface.panes.inEditorTerminal` | `false` | `true` opens PanCode's private pane host inside VS Code, JetBrains and Zed integrated terminals. Takes effect at the next start. |
 | `interface.keybindings."pancode.board.toggle"` | `alt+k` | Rebind the board key. The leader entry `Ctrl+G` then `k` is fixed. |
-| `fleet.history.journal` | `true` | Whether dispatched runs write their display feed to `<stateDir>/runs/<runId>/feed.jsonl`, which the logs pane, the workers dashboard and `fleet view` follow, and its structural projection to the run's telemetry journal. `/panes` prints it as `journal`. |
+| `fleet.history.journal` | `true` | Whether dispatched runs write their display feed to `<stateDir>/runs/<runId>/feed.jsonl`, which the Agents panel's live stream, the logs pane, and `fleet view` follow, and its structural projection to the run's telemetry journal. `/panes` prints it as `journal`. |
 | `interface.keybindings."pancode.files.toggle"` | `alt+e` | Rebind the files key. The leader entry `Ctrl+G` then `e` is fixed. |
 
-Every `interface.panes.*` key except `layout` and `inEditorTerminal` applies without a restart. In `/settings`, the files keys are under Workspace, group Files pane,
+Every `interface.panes.*` key except `inEditorTerminal` applies without a restart. In `/settings`, the files keys are under Workspace, group Files pane,
 and the other pane keys are in the same area, group Panes (`/settings workspace`). The keys are also in the
 [Configuration Reference](configuration-reference.md).
 
@@ -403,7 +397,7 @@ engine and ignores any copy on `PATH`. Run the command in the message (with
 `/panes open logs`: the logs pane follows a run's display feed and no run has
 started in this state root, or `fleet.history.journal` is `false`. Dispatch something first.
 
-**`the <slot> dock needs <n> rows …`** (or `columns` for the workers dock): the session pane is too small for the dock. Enlarge it and open again.
+**`the <slot> dock needs <n> rows …`**: the session pane is too small for the dock. Enlarge it and open again.
 
 **The pane opened but nothing arrived after `Ctrl+Y`**: within five seconds
 of opening, PanCode expects the pane to report its directory; if that never
@@ -428,8 +422,7 @@ open regenerates it. `programs reset-profile yazi` forces it.
 | `<data>/tools/<id>/<version>/` | Vendored programs with their license files and an install marker. |
 | `<cache>/yazi/profile/` | PanCode's generated engine profile: `yazi.toml`, `keymap.toml`, `theme.toml`, `init.lua`, a git-status plugin, and a stamp of the inputs. |
 | `<cache>/yazi/sessions/` | Per-pane transport files and `.owner.json` receipts (host, PID and process birth token), removed when the pane closes. An open sweeps receipts older than a day only when the recorded local owner is demonstrably dead. Live, unknown, foreign-host and unowned transports are retained. The plain-terminal chooser removes its files after every invocation. |
-| `<state>/runs/<runId>/feed.jsonl` | The run's display feed, which the logs pane follows. |
+| `<state>/runs/<runId>/feed.jsonl` | The run's display feed, which the Agents panel's live stream and the logs pane follow. |
 | `<state>/telemetry/runs/<runId>/journal.jsonl` | The run's telemetry journal. |
-| `<state>/watch-selection`, `<state>/watch-dock-taps` | The request and tap files shared with the workers dashboard. See [Fleet Dispatch](fleet-dispatch.md). |
 
 Resolve `<data>`, `<cache>`, and `<state>` with `pancode paths`.

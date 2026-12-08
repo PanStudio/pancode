@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * A session's board in the desktop app: the views the terminal's board dock and `/view` list, each loaded as one
+ * A session's board in the desktop app: the views the terminal's Board panel and `/view` list, each loaded as one
  * `pancode.board.view/v1` document, plus the pictures and dataset previews the terminal cannot draw. The document
  * schema restates `src/core/views/board-view.ts`; the server and the client both run its validator as well.
  */

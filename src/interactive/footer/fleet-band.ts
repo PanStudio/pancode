@@ -56,7 +56,7 @@ export interface FleetBandDeps {
 	/** Shared harness facts source; when supplied, work rows and loops read from it. */
 	facts?: Pick<HarnessFactsSource, "work" | "currentRevision">;
 	getRows?: () => ReadonlyArray<DispatchBoardRow>;
-	/** Settled runs this session; unacknowledged failures stay visible until `/fleet` or the workers dock shows them. */
+	/** Settled runs this session; unacknowledged failures stay visible until `/fleet` shows them. */
 	getSettledRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getLoops?: () => ReadonlyArray<JobRecord>;
 	/** True while the Alt+U deck drawer is open. Kept for callers; loops no longer ride the band. */

@@ -13,9 +13,8 @@
  *   throttle: an operator turn passes through several phases inside one window,
  *   of which only the last is worth a wire call.
  *
- * The bridge does not open panes. The operator opens the shared watch pane
- * (`watch-pane.ts`) to inspect runs already shown by the native fleet
- * surfaces. Pane ownership policy lives in `pane-policy.ts`.
+ * The bridge does not open panes; runs are inspected in the in-process Agents
+ * panel or through `/panes open logs`.
  */
 
 import { selfStateFor } from "../core/agent-self-state.js";

@@ -481,7 +481,7 @@ it("Alt+O and Ctrl+G O reach the tier from every surface family and leave the su
 		surface("picker", "skills-hub", () => f.terminal.send("\x1bl")),
 		surface("Fleet Runs board", "dispatch-board"),
 		surface("/usage", "usage"),
-		// The in-TUI workers dock never takes the keyboard: the composer keeps it, so the key routes as from the composer.
+		// The in-TUI fleet band under the composer never takes the keyboard: the composer keeps it, so the key routes as from the composer.
 		{ family: "dock under the composer", state: "closed", open: () => noop },
 	];
 	f.editor.setText("draft");

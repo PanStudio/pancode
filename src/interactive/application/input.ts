@@ -222,7 +222,7 @@ export function createAppInput(scope: ApplicationScope) {
 						getSideRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
 					}
 				: {}),
-			toggleWorkersDock: () => {
+			toggleAgentsPanel: () => {
 				if (panelRouter.activePanel() === "agents") panelRouter.select("chat");
 				else panelRouter.select("agents");
 			},

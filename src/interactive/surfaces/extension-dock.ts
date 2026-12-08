@@ -246,7 +246,7 @@ export function createExtensionDockHost(deps: {
 			listeners.clear();
 			await queue;
 			await adoption;
-			// Leave the pane for mux parking and restart adoption, as watch-pane does.
+			// Leave the pane for mux parking and restart adoption.
 		},
 	};
 }

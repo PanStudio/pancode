@@ -26,7 +26,7 @@ import "./pane-inspection.css";
 import { boardTurnEpoch } from "./pane-model.js";
 
 /**
- * The board beside the conversation: the views the terminal's board dock shows (Data, Chart, Experiment), drawn
+ * The board beside the conversation: the views the terminal's Board panel shows (Data, Chart, Experiment), drawn
  * with real tables and pictures. A view reruns when a settled turn may have changed files and when the session's
  * board facts are rewritten.
  */

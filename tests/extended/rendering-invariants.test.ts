@@ -3844,7 +3844,7 @@ describe("tool classes", () => {
 				{ interpreter: "python3", script: "probe.py", args: ["--n", "5"] },
 				`${GLYPH.classExecute} ran \`python3 probe.py --n 5\` ✓`,
 			],
-			["panes", { action: "show", target: "r1" }, `${GLYPH.classExecute} ran panes show r1 ✓`],
+			["panes", { action: "close", target: "logs" }, `${GLYPH.classExecute} ran panes close logs ✓`],
 			[
 				"ledger",
 				{ action: "post", kind: "finding", path: "src/a.ts", line: 12 },

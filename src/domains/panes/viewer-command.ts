@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What the workers-view watch pane runs.
+ * Self-invocation commands for PanCode-owned viewer panes.
  *
- * The argv is `node <this install's dist CLI> fleet view --watch <file>`
- * rather than the `pancode` bin name. Resolving through PATH would run
- * whatever copy of PanCode the operator's PATH points at, which in a worktree or a
- * multi-install machine is routinely not the one that opened the pane, and the
- * viewer would then read a different install's state root. This is the same
- * self-invocation shape `worker-spawn.ts:589` uses for the same reason.
+ * The argv runs `node <this install's dist CLI> ...` rather than the `pancode`
+ * bin name. Resolving through PATH would run whatever copy of PanCode the
+ * operator's PATH points at, which in a worktree or a multi-install machine is
+ * routinely not the one that opened the pane, and the viewer would then read a
+ * different install's state root. This is the same self-invocation shape
+ * `worker-spawn.ts` uses for the same reason.
  *
- * The workers dock follows a selection file so the TUI can retarget it without
- * respawning anything. The logs pane follows one run's feed through the same
- * self-invocation (`fleet view <runId> --follow --pane`) on every platform.
+ * The logs pane follows one run's feed through `fleet view <runId> --follow --pane`
+ * on every platform, and extension panes run `extensions view --watch <frame>`.
  */
 
 import { lstatSync, readdirSync, rmSync } from "node:fs";

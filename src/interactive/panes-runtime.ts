@@ -11,11 +11,6 @@
  * instead of an install hint. Every
  * mutation is scoped to panes PanCode created, because the contract's registry
  * refuses anything else.
- *
- * `show` targets running dispatches, not panes: it resolves a fuzzy agent id
- * or run-id prefix against the live dispatch snapshot and points the shared
- * watch pane at the match, under the one policy decision in
- * `pane-policy.ts`. There is no per-run pane inventory to search any more.
  */
 
 import type { PancodeSettings } from "../core/config.js";

@@ -127,7 +127,7 @@ are.
 ## The board
 
 In any terminal, with or without panes, `Alt+K`, `Alt+4`, or `/board` opens the
-in-process [Board panel](panes-and-files.md#the-board-dock) directly inside PanCode.
+in-process [Board panel](panes-and-files.md#the-board-panel) directly inside PanCode.
 It shows views: documents of checks, tables, key facts and pictures of the
 figures a turn produced.
 PanCode's own views are Data, Chart and Experiment, built from the

@@ -64,7 +64,7 @@ Alt+letter runs a PanCode action, and **Ctrl+G** then the same letter runs it in
 | Alt+M | Open the model picker |
 | Alt+L | Open PanHub |
 | Alt+O | Cycle the output detail level |
-| Alt+W | Open Workers: the Fleet Runs board, or the workers dock in a session with panes |
+| Alt+W | Toggle the in-process Agents hub (workers, collectives, and live coding peers) |
 | Alt+U | Open or close the one-page dashboard |
 
 Ctrl+C closes an active overlay or cancels a running turn. When idle with no queued messages, two presses within 3 seconds exit; the first press keeps your draft.

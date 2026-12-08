@@ -23,7 +23,7 @@ export interface KeyBindingDeps {
 	toggleDispatchBoard: () => void;
 	/** `/files` as a key: open the files pane when closed, close it when open. */
 	toggleFilesPane: () => void;
-	/** `/board` as a key: show or hide the board dock. */
+	/** `/board` as a key: toggle the in-process Board panel. */
 	toggleBoard?: () => void;
 	openTasks: () => void;
 	openDecisions: () => void;

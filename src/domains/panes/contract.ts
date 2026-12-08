@@ -12,11 +12,6 @@
  * Two ownership rules run through the whole file. PanCode acts only on panes it
  * created, tracked in `pane-registry.ts` and tagged with the `pancode_owner`
  * metadata token so `pancode doctor` can find orphans. PanCode can also focus, zoom or report its own hosting pane.
- *
- * Runs are viewed through the workers-view watch pane
- * (src/interactive/watch-pane.ts). This single utility pane follows a selection
- * file, opens on operator demand, and is retargeted by file writes that never
- * touch this socket. Dispatch does not create per-run viewer panes.
  */
 
 import type { DomainContract } from "../../core/domain-loader.js";

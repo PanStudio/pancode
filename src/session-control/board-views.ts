@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Every board view a session offers, and the `/view` provider that lists them. The board dock, `/view` and the GUI
+ * Every board view a session offers, and the `/view` provider that lists them. The in-process Board panel, `/view` and the GUI
  * read this one list, so a view shows the same document on every surface.
  */
 

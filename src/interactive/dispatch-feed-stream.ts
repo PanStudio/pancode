@@ -3,8 +3,8 @@
 
 /**
  * Chronological `feed.jsonl` stream and full-panel takeover rendering for the
- * in-process Agents panel, reusing the incremental feed fold and formatting
- * helpers moved out of the workers dock (`src/domains/dispatch/run-feed-fold.ts`).
+ * in-process Agents panel, backed by the incremental feed fold and formatting
+ * helpers in `src/domains/dispatch/run-feed-fold.ts`.
  */
 
 import { formatElapsed } from "../core/format-time.js";

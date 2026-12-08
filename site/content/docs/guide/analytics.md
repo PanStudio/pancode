@@ -29,7 +29,7 @@ The pack's skills and agents query tables with the `data` tool first, then use p
 
 ## Follow outputs on the board
 
-Press `Alt+K` or run `/board` in a terminal with panes to open the board dock (or `/view board` without panes, and the Board drill-in in [the desktop app](/docs/guide/gui.html)). Data lists touched datasets with their shape and grain, Chart shows figures, and Experiment compares model runs against baselines.
+Press `Alt+K` or run `/board` in any terminal (with or without panes) to open the in-process Board panel (or `/view board`, and the Board drill-in in [the desktop app](/docs/guide/gui.html)). Data lists touched datasets with their shape and grain, Chart shows figures, and Experiment compares model runs against baselines.
 
 In VS Code, Cursor, Windsurf and VSCodium integrated terminals, PanCode stays in the plain terminal by default. Enabling `terminal.integrated.enableImages` with the WebGL renderer draws figures inline, and pressing `o` in `/view` opens an artifact in the running editor window.
 

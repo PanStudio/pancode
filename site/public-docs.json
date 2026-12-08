@@ -84,7 +84,7 @@
 		"title": "Files and terminal panes",
 		"group": "Everyday use",
 		"excerpt": "Attach files and open companion terminal panes.",
-		"description": "Attach files and open companion terminal panes: a files pane, a live workers dashboard, logs, a shell, or another coding agent.",
+		"description": "Attach files and open companion terminal panes: a dedicated files tab, logs, a shell, extensions, or another coding agent.",
 		"summary": "panes.md"
 	},
 	{

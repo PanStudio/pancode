@@ -153,12 +153,12 @@
     "title": "Files and terminal panes",
     "group": "Everyday use",
     "excerpt": "Attach files and open companion terminal panes.",
-    "description": "Attach files and open companion terminal panes: a files pane, a live workers dashboard, logs, a shell, or another coding agent.",
+    "description": "Attach files and open companion terminal panes: a dedicated files tab, logs, a shell, extensions, or another coding agent.",
     "summary": "panes.md",
     "headings": [
       "Add a file browser or companion shell",
       "Use the files pane",
-      "Docks hide instead of closing"
+      "Files tab and extension dock"
     ]
   },
   {
