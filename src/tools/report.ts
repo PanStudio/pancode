@@ -13,6 +13,7 @@ import {
 	type LocalIdentity,
 	localIdentity,
 	mayOffer,
+	normalizeReportTitle,
 	observeSession,
 	type ReportArea,
 	type ReportDraft,
@@ -30,6 +31,7 @@ import {
 	scrubText,
 	stripHiddenText,
 	updateOutbox,
+	validateReportTitle,
 } from "../domains/report/index.js";
 import { isOneOf, REPORT_AREAS, REPORT_KINDS } from "../domains/report/vocabulary.js";
 import type { AskUserHandler, AskUserQuestion } from "./ask-user.js";
@@ -67,7 +69,7 @@ export interface ReportToolDeps {
 	askUser?: AskUserHandler;
 	/** The operator is there to answer now: attended, and not away at yolo. */
 	attended: () => boolean;
-	/** Tells the operator a draft was saved, without opening anything; null when no surface can show a notice. */
+	/** Opens or queues the operator's review for a saved draft; null when no surface can present it. */
 	openReview: () => ((draftId: string) => void) | null;
 	identitySettings?: () => IdentitySettings;
 	identity?: (cwd: string) => Promise<LocalIdentity>;
@@ -91,14 +93,24 @@ function text(value: unknown): string {
 	return typeof value === "string" ? stripHiddenText(value).trim() : "";
 }
 
+function formatTitleFailure(failures: ReadonlyArray<string>, length: number, afterRedaction = false): string {
+	const context = afterRedaction ? `after redaction, ${length} characters` : `${length} characters`;
+	return `${failures.join(" ")} (${context}; adjust title and retry)`;
+}
+
 function parseArgs(args: Record<string, unknown>): ReportArgs | string {
 	const action = args.action;
 	if (action !== "offer" && action !== "draft") return 'action must be "offer" or "draft"';
 	if (!isOneOf(REPORT_KINDS, args.kind)) return `kind must be one of ${REPORT_KINDS.join(", ")}`;
-	const title = text(args.title);
+	const title =
+		action === "draft" && typeof args.title === "string" ? normalizeReportTitle(args.title) : text(args.title);
 	const happened = text(args.happened);
 	if (title.length === 0) return "title is required";
-	if (action === "draft" && happened.length === 0) return "happened is required";
+	if (action === "draft") {
+		const titleFailures = validateReportTitle(title);
+		if (titleFailures.length > 0) return formatTitleFailure(titleFailures, title.length);
+		if (happened.length === 0) return "happened is required";
+	}
 	if (!Array.isArray(args.not_known)) return "not_known is required; pass [] when everything was verified";
 	return {
 		action,
@@ -202,10 +214,14 @@ export function createReportTool(deps: ReportToolDeps): ToolSpec {
 			((dir: string) => localIdentity(dir, deps.identitySettings?.() ?? {}, { env: deps.env ?? process.env }))
 		)(cwd).catch((): LocalIdentity => ({ packageRoot: null, paths: [], remotes: [], names: [] }));
 		const scrub = (value: string): string => (value.length === 0 ? value : scrubText(value, identity).text);
+		const scrubbedTitle = normalizeReportTitle(scrub(args.title));
+		const titleFailures = validateReportTitle(scrubbedTitle);
+		if (titleFailures.length > 0)
+			return { kind: "error", message: `report: ${formatTitleFailure(titleFailures, scrubbedTitle.length, true)}` };
 		const composed = composeReportDraft({
 			kind: args.kind,
 			surface: deps.surface === "acp" ? "acp" : deps.surface,
-			title: scrub(args.title),
+			title: scrubbedTitle,
 			happened: scrub(args.happened),
 			session:
 				sessionId === null

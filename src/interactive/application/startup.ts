@@ -15,6 +15,7 @@ import { subscribeExtensionObservations } from "../../tools/extension-observatio
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
 import { projectShadowNotice } from "../project-shadow-notice.js";
+import { registerReportDraftReview } from "../report-draft-review.js";
 import { REPORT_OFFER_AWAY_MS, REPORT_OFFER_NOTICE_KEY, REPORT_OFFER_TTL_MS } from "./overlays.js";
 import type { ApplicationScope } from "./scope.js";
 
@@ -79,10 +80,7 @@ export function createAppStartup(scope: ApplicationScope) {
 		});
 	}
 
-	const unregisterReportReview = deps.registerReportReviewOpener?.((draftId) => {
-		notifications.add({ level: "info", text: `PanCode drafted a report; /report send ${draftId} reviews it` });
-		tui.requestRender();
-	});
+	const unregisterReportReview = registerReportDraftReview(scope);
 	if (unregisterReportReview) getTerminationCoordinator().onDrain(unregisterReportReview);
 	startReportOffers(scope);
 

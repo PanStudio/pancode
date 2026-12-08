@@ -8,6 +8,10 @@
 /** The one repository reports go to. No function takes a destination from a caller's text. */
 export const REPORT_REPOSITORY = "PanStudio/pancode";
 
+/** Character bounds enforced on a report's canonical title before saving or sending. */
+export const REPORT_TITLE_MIN = 10;
+export const REPORT_TITLE_MAX = 120;
+
 /**
  * What every path that would upload a share, or read or publish shared metrics, prints instead. Sharing stays off
  * until launch; local reports and bundles still work.

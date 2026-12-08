@@ -25,7 +25,14 @@ export {
 export { type CanaryHit, canaryRefusal, canaryScan, issueCanaryHits } from "./canary.js";
 export { type ReportCommandRunner, runReportCommand } from "./command.js";
 export { applyVerdict, findRelated, type RelatedIssue, type RelatedVerdict, titleTokens } from "./dedup.js";
-export { newReportId, REPORT_ID, type ReportDraft, stripHiddenText } from "./draft.js";
+export {
+	newReportId,
+	normalizeReportTitle,
+	REPORT_ID,
+	type ReportDraft,
+	stripHiddenText,
+	validateReportTitle,
+} from "./draft.js";
 export type { ReportSessionFacts } from "./environment.js";
 export { reportFingerprint } from "./fingerprint.js";
 export {

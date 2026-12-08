@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
-import { REPORT_AREAS, REPORT_KINDS } from "../domains/report/vocabulary.js";
+import { REPORT_AREAS, REPORT_KINDS, REPORT_TITLE_MAX, REPORT_TITLE_MIN } from "../domains/report/vocabulary.js";
 import { StringEnum } from "../engine/ai.js";
 import type { ToolSurface } from "./lazy-tool.js";
 
@@ -13,7 +13,9 @@ export const reportToolSurface = {
 	parameters: Type.Object({
 		action: StringEnum(["offer", "draft"], { description: "offer asks the operator once; draft writes the report." }),
 		kind: StringEnum([...REPORT_KINDS], { description: "What kind of report." }),
-		title: Type.String({ description: "One line naming the problem." }),
+		title: Type.String({
+			description: `One line naming the problem (for draft, ${REPORT_TITLE_MIN} to ${REPORT_TITLE_MAX} characters).`,
+		}),
 		happened: Type.String({ description: "What happened, plainly, in your words." }),
 		operator_words: Type.Optional(Type.String({ description: "The operator's own sentence about it, verbatim." })),
 		expected: Type.Optional(Type.String({ description: "What should have happened." })),
