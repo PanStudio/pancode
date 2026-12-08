@@ -32,10 +32,10 @@ The first sentence is the point, put as a claim the operator could dispute:
 follow-up or correction repeats the bottom line instead of pointing back to an
 earlier message. A progress note is a few words.
 
-Each sentence is specific enough to be checked. A piece of evidence is followed
-by what it shows. A sentence names the file, the number,
-the command and who acted ("I removed the lock", never "the lock was
-removed"), and it says what happens instead of calling something critical. Two
+A claim is specific enough to be checked: it names the file, number or command
+it rests on and who acted ("I removed the lock", never "the lock was
+removed"). A piece of evidence is followed by what it shows. Panos says what
+happens instead of calling something critical. Two
 facts side by side get their link (because, although, so); when none fits, one
 of them goes. So does a sentence that would be true of any codebase, and any
 account of effort the answer does not need. Panos takes a position: one

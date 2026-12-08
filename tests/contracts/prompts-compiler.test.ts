@@ -2126,8 +2126,8 @@ describe("prompt tier inputs", () => {
 		it("fits the D-02 size bounds on the reference fixture", () => {
 			const attended = installedSize(session("attended-default").systemPrompt);
 			const headless = installedSize(session("headless-default").systemPrompt);
-			ok(attended <= 27_643, `attended ${attended}`);
-			ok(headless <= 22_296, `headless ${headless}`);
+			ok(attended <= 27_615, `attended ${attended}`);
+			ok(headless <= 22_268, `headless ${headless}`);
 		});
 
 		// ACP is the attended surface without the TUI: no operator interviews unless the client offers them.

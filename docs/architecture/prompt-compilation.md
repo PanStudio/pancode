@@ -178,7 +178,7 @@ A worker never receives `operating.coordinator`, `operating.fleet`, `operating.d
 - The section order is identity, operating-contract, harness, delegation, tool-contract, safety, operator, harness-awareness, retrieval-hints, project-context and runtime, then additional fragments and memory as in `v1`.
 - When the chat model's context window is under 48,000 tokens, the capability map drops its examples.
 
-`PROMPT_BUDGET_CHARS` in `src/domains/prompts/compiler.ts` holds the `v2` size budgets a contract test enforces on a reference fixture: 29,196 characters attended, 27,509 for ACP, 22,296 headless, 22,594 headless at `yolo` and 11,498 for a worker.
+`PROMPT_BUDGET_CHARS` in `src/domains/prompts/compiler.ts` holds the `v2` size budgets a contract test enforces on a reference fixture: 29,168 characters attended, 27,481 for ACP, 22,268 headless, 22,566 headless at `yolo` and 11,500 for a worker.
 
 ## Self-development skills
 
