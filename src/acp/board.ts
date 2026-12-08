@@ -69,6 +69,7 @@ export function projectSessionBoard(source: AcpBoardSource): AcpSessionBoard {
 			title: bounded(task.title),
 			status: task.status,
 			blockedReason: optional(task.blockedReason),
+			evidence: optional(task.evidence),
 			expectedOutputs: (task.acceptance?.expectedOutputs ?? []).slice(0, MAX_EXPECTED_OUTPUTS).map(bounded),
 			verificationChecks: task.acceptance?.verification.length ?? 0,
 		})),

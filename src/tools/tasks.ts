@@ -193,6 +193,7 @@ function completeLinkedRow(
 	row: { id: string; userTaskId: string },
 	sessionId: string | null | undefined,
 	reconciled: ReadonlyArray<UserTask>,
+	evidence: string,
 	apply: () => BoardApplyResult,
 ): LinkedCompletion {
 	if (!sessionId) {
@@ -206,7 +207,7 @@ function completeLinkedRow(
 	}
 	const applied: { result?: BoardApplyResult } = {};
 	try {
-		const completion = store.recordDone(row.userTaskId, sessionId, row.id, () => {
+		const completion = store.recordDone(row.userTaskId, sessionId, row.id, evidence, () => {
 			applied.result = apply();
 			return applied.result.ok;
 		});
@@ -637,7 +638,8 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 			const linkedBlockedUserTaskId = blockedUserTask?.userTaskId;
 			if (completedUserTask && linkedUserTaskId && deps.userTasks) {
 				const row = { id: completedUserTask.id, userTaskId: linkedUserTaskId };
-				const completion = completeLinkedRow(deps.userTasks, row, deps.getSessionId?.(), userTasks, () =>
+				const evidence = mutation.op === "done" ? mutation.evidence : "";
+				const completion = completeLinkedRow(deps.userTasks, row, deps.getSessionId?.(), userTasks, evidence, () =>
 					deps.board.apply(mutation),
 				);
 				if ("error" in completion) return completion.error;

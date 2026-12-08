@@ -34,13 +34,14 @@ block, unblock, done and remove print the task record, and add prints {"version"
 
 const TASK_ID = /^u[1-9]\d*$/u;
 
-/** One task as `pancode tasks` lists it: id, state, title, links, and any blocked reason. */
+/** One task as `pancode tasks` lists it: id, state, title, links, and any blocked reason or completion claim. */
 function taskLine(task: UserTask): string {
 	const links = [
 		...(task.boardTaskId !== undefined ? [`board ${task.boardTaskId}`] : []),
 		...(task.handedSessionId !== undefined ? [`session ${task.handedSessionId}`] : []),
 	];
-	const reason = task.status === "blocked" && task.blockedReason ? ` — ${task.blockedReason}` : "";
+	const said = task.status === "blocked" ? task.blockedReason : task.status === "done" ? task.evidence : undefined;
+	const reason = said ? ` — ${said}` : "";
 	return `${task.id}  ${task.status}  ${task.title}${links.length > 0 ? `  (${links.join(", ")})` : ""}${reason}`;
 }
 

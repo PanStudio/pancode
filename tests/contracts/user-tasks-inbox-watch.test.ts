@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
+import { projectSessionBoard } from "../../src/acp/board.js";
 import { createTaskBoardStore } from "../../src/domains/session/task-board.js";
 import { formatUserTaskHandoff } from "../../src/domains/user-tasks/handoff.js";
 import {
@@ -415,6 +416,34 @@ describe("operator task blocked status and tasks tool sync", () => {
 				() => store.block(added.id, "after done"),
 				(error: unknown) => error instanceof UserTasksStoreError && error.code === "invalid_state",
 			);
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
+
+	it("tasks tool action=done writes its note onto the linked operator task as evidence", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "pancode-task-done-evidence-"));
+		try {
+			const store = createUserTasksStore({ cwd });
+			const ledger: unknown[] = [];
+			const board = createTaskBoardStore({
+				getSessionId: () => "sess-1",
+				readEntries: () => ledger,
+				appendEntry: (entry) => ledger.push(entry),
+			});
+			const tool = createTasksTool({ board, userTasks: store, getSessionId: () => "sess-1" });
+			const added = store.add("Ship the slice");
+			const picked = await tool.run({ action: "pick", id: added.id });
+			assert.equal(picked.kind, "ok", picked.kind === "error" ? picked.message : undefined);
+
+			const done = await tool.run({ action: "done", id: "t1", note: "READY-LAND abc123; check and lint pass" });
+			assert.equal(done.kind, "ok", done.kind === "error" ? done.message : undefined);
+
+			const durable = createUserTasksStore({ cwd }).get(added.id);
+			assert.equal(durable?.status, "done");
+			assert.equal(durable?.evidence, "READY-LAND abc123; check and lint pass");
+			const projected = projectSessionBoard({ operatorTasks: store.snapshot(), plan: null, decisions: [], memory: null });
+			assert.equal(projected.operatorTasks[0]?.evidence, "READY-LAND abc123; check and lint pass");
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });
 		}

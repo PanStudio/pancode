@@ -75,6 +75,8 @@ export interface AcpSessionBoard {
 		title: string;
 		status: UserTask["status"];
 		blockedReason?: string | null;
+		/** The completing session's done note: a claim, not a verification result. */
+		evidence?: string | null;
 		expectedOutputs: string[];
 		verificationChecks: number;
 	}>;
@@ -390,6 +392,7 @@ export const AcpSessionBoardSchema = Type.Object(
 						Type.Literal("dropped"),
 					]),
 					blockedReason: Type.Optional(wireBoardNullableText),
+					evidence: Type.Optional(wireBoardNullableText),
 					expectedOutputs: Type.Array(wireBoardText, { maxItems: 8 }),
 					verificationChecks: Type.Integer({ minimum: 0 }),
 				},

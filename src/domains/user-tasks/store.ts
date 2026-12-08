@@ -21,6 +21,8 @@ export interface UserTask {
 	acceptance?: UserTaskAcceptance;
 	status: UserTaskStatus;
 	blockedReason?: string;
+	/** The completing session's done note from its linked board row: a claim, not a verification result. */
+	evidence?: string;
 	createdAt: string;
 	updatedAt: string;
 	handedSessionId?: string;
@@ -79,11 +81,18 @@ export interface UserTasksStore {
 	/**
 	 * Record this session's completion of a linked board row. On the freshly
 	 * loaded file, under the same lock, it refuses a dropped task or one owned by
-	 * another session before `close` runs, and saves the task as done only when
-	 * `close` (the board mutation) succeeds. A task the operator already marked
-	 * done runs `close` and is returned unchanged with `alreadyDone`.
+	 * another session before `close` runs, and saves the task as done with the
+	 * row's done note as its evidence only when `close` (the board mutation)
+	 * succeeds. A task the operator already marked done runs `close` and is
+	 * returned unchanged with `alreadyDone`.
 	 */
-	recordDone(id: string, sessionId: string, boardTaskId: string, close?: () => boolean): UserTaskCompletion;
+	recordDone(
+		id: string,
+		sessionId: string,
+		boardTaskId: string,
+		evidence: string,
+		close?: () => boolean,
+	): UserTaskCompletion;
 	reconcile(links: ReadonlyArray<UserTaskBoardLink>, sessionId: string): ReadonlyArray<UserTask>;
 }
 
@@ -135,6 +144,7 @@ const TASK_KEYS = new Set([
 	"acceptance",
 	"status",
 	"blockedReason",
+	"evidence",
 	"createdAt",
 	"updatedAt",
 	"handedSessionId",
@@ -169,6 +179,7 @@ function isUserTask(value: unknown): value is UserTask {
 		typeof value.updatedAt === "string" &&
 		isOptionalString(value.note) &&
 		isOptionalString(value.blockedReason) &&
+		isOptionalString(value.evidence) &&
 		isOptionalString(value.handedSessionId) &&
 		isOptionalString(value.boardTaskId)
 	);
@@ -340,6 +351,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		id: string,
 		sessionId: string,
 		boardTaskId: string,
+		evidence: string,
 		close: (() => boolean) | undefined,
 	): UserTaskCompletion {
 		const file = load();
@@ -363,7 +375,14 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			return { task: copyTask(current), alreadyDone: true };
 		}
 		if (close && !close()) return { task: copyTask(current), alreadyDone: false };
-		const updated: UserTask = { ...current, status: "done", updatedAt: now(), handedSessionId: sessionId, boardTaskId };
+		const updated: UserTask = {
+			...current,
+			status: "done",
+			updatedAt: now(),
+			handedSessionId: sessionId,
+			boardTaskId,
+			...(evidence.length > 0 ? { evidence } : {}),
+		};
 		delete updated.blockedReason;
 		file.tasks[index] = updated;
 		save(file);
@@ -663,8 +682,14 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			if (normalized.length === 0) throw new UserTasksStoreError("validation", "blocked reason cannot be empty");
 			return locked(() => recordBlockedUnlocked(id, sessionId, boardTaskId, normalized, blockBoard), notFound(id));
 		},
-		recordDone(id: string, sessionId: string, boardTaskId: string, close?: () => boolean): UserTaskCompletion {
-			return locked(() => recordDoneUnlocked(id, sessionId, boardTaskId, close), notFound(id));
+		recordDone(
+			id: string,
+			sessionId: string,
+			boardTaskId: string,
+			evidence: string,
+			close?: () => boolean,
+		): UserTaskCompletion {
+			return locked(() => recordDoneUnlocked(id, sessionId, boardTaskId, evidence.trim(), close), notFound(id));
 		},
 		reconcile(links: ReadonlyArray<UserTaskBoardLink>, sessionId: string): ReadonlyArray<UserTask> {
 			// A no-op reconcile is a read: it takes no lock, so a readable inbox in a

@@ -15,6 +15,8 @@ export interface OperatorTaskRow {
 	tone: StatusTone;
 	word: string;
 	blockedReason: string | null;
+	/** A done task's completion claim from the session that finished it; a claim, not a check. */
+	evidence: string | null;
 	/** Expected outputs and declared checks, in words; empty when the task declared none. */
 	acceptance: string;
 	actions: OperatorTaskAction[];
@@ -121,6 +123,7 @@ export function boardView(board: SessionBoard): BoardView {
 				tone,
 				word,
 				blockedReason: task.blockedReason ?? null,
+				evidence: task.evidence ?? null,
 				acceptance: acceptance(task),
 				// Settled tasks take no action; a live one can be finished or dropped by its owner.
 				actions:

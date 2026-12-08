@@ -18288,6 +18288,17 @@
 															}
 														]
 													},
+													"evidence": {
+														"anyOf": [
+															{
+																"type": "string",
+																"maxLength": 1100
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
 													"expectedOutputs": {
 														"type": "array",
 														"items": {
