@@ -37,6 +37,8 @@ interface PeerHandbookOptions {
 
 interface PeerHandbook {
 	text: string;
+	/** Rendered `<project-handbook>` blocks in original handbook order. */
+	blocks: Array<{ path: string; text: string }>;
 	/** Rules of the peer's files the compile carries, in its own block or as the handbook's identical rule. */
 	carried: number;
 	/** Rules of the peer's files the tree no longer supports; never emitted. */
@@ -200,6 +202,7 @@ export function compilePeerHandbook(
 	const notCarried = ownNotCarried + new Set(selection.droppedIds.filter((id) => !duplicateUnitIds.has(id))).size;
 	return {
 		text: join(renderBlock(lines)),
+		blocks: selection.blocks,
 		carried: ownCarried + carriedDuplicates,
 		stale,
 		facts: lines.filter((line) => replacements.includes(line)).length,

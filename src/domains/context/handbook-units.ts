@@ -280,6 +280,8 @@ export interface OmittedHandbookUnit {
 
 interface WorkerHandbookSelection {
 	text: string;
+	/** Rendered `<project-handbook>` blocks in document order, empty when the selection did not fit. */
+	blocks: Array<{ path: string; text: string }>;
 	selected: number;
 	total: number;
 	/** Ids of the rendered units, in document order. */
@@ -366,8 +368,8 @@ export function selectWorkerHandbook(
 	}
 
 	const chosen = new Set<HandbookUnit>();
-	const render = (): string => {
-		const blocks: string[] = [];
+	const renderBlocks = (): Array<{ path: string; text: string }> => {
+		const blocks: Array<{ path: string; text: string }> = [];
 		for (const handbook of handbooks) {
 			const kept = handbook.units.filter((unit) => chosen.has(unit));
 			const omitted = [...new Set(handbook.units.filter((unit) => !chosen.has(unit)).map((unit) => unit.section))];
@@ -389,10 +391,17 @@ export function selectWorkerHandbook(
 				);
 			}
 			const [open, ...body] = lines;
-			blocks.push([open, demoteHandbookHeadings(body.join("\n")), "</project-handbook>"].join("\n"));
+			blocks.push({
+				path: handbook.path,
+				text: [open, demoteHandbookHeadings(body.join("\n")), "</project-handbook>"].join("\n"),
+			});
 		}
-		return blocks.join("\n\n");
+		return blocks;
 	};
+	const render = (): string =>
+		renderBlocks()
+			.map((block) => block.text)
+			.join("\n\n");
 
 	const maxBytes = options.maxBytes;
 	const within = (candidate: string, charLimit: number, byteLimit?: number): boolean =>
@@ -470,5 +479,13 @@ export function selectWorkerHandbook(
 			});
 		}
 	}
-	return { text: fits ? text : "", selected: chosen.size, total, unitIds, droppedIds, omittedScopedUnits };
+	return {
+		text: fits ? text : "",
+		blocks: fits ? renderBlocks() : [],
+		selected: chosen.size,
+		total,
+		unitIds,
+		droppedIds,
+		omittedScopedUnits,
+	};
 }

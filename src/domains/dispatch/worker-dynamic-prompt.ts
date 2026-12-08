@@ -234,11 +234,47 @@ export function pancodeOnlyNames(recipeIds: ReadonlyArray<string>): string[] {
 }
 
 /**
- * Project already-approved schematized project handbooks into the portable peer
- * rule set (role and path filtered, PanCode-only and orchestrator rules stripped,
- * bounded in chars and UTF-8 bytes) without discovering extra peer files on disk.
- * Returns undefined when there are no sources or any source is ordinary prose
- * without routable sections, so the caller preserves the authored prose fallback.
+ * Render one ordinary prose handbook source inside both char and UTF-8 byte
+ * ceilings using the authored preload wrapper. Returns null when the remaining
+ * budget cannot even hold the bounded preload metadata header.
+ */
+function renderBoundedPeerProse(
+	entry: { source: string; path: string },
+	maxChars: number,
+	maxBytes: number,
+	cwd: string,
+): string | null {
+	if (maxChars <= 0 || maxBytes <= 0) return null;
+	const fragment = renderProjectContextFragment(entry.source, entry.path);
+	try {
+		const selected = selectProjectPreload(
+			{
+				text: fragment,
+				pancodeMd: null,
+				warnings: [],
+				handbookFiles: [entry.path],
+				handbookSources: [entry],
+				supportFragments: [],
+			},
+			null,
+			{ maxChars, maxBytes, externalReadTools: true, cwd },
+		).text;
+		return selected.length > 0 ? selected : null;
+	} catch {
+		// Remaining budget is smaller than the `<project-preload>` metadata notice; omit cleanly rather than overflow.
+		return null;
+	}
+}
+
+/**
+ * Project already-approved project handbooks into the portable peer rule set
+ * (role and path filtered, PanCode-only and orchestrator rules stripped, bounded
+ * in chars and UTF-8 bytes) without discovering extra peer files on disk.
+ * Returns undefined when there are no sources or every source is ordinary prose
+ * without routable sections, preserving the existing authored prose fallback.
+ * Mixed source lists keep every ordinary prose sibling bounded while projecting
+ * all structured siblings through `compilePeerHandbook`, preserving deterministic
+ * original ordering under one combined char and UTF-8 byte cap including wrappers.
  */
 export function projectPortablePeerHandbook(input: {
 	handbookSources: ReadonlyArray<{ source: string; path: string }>;
@@ -251,21 +287,89 @@ export function projectPortablePeerHandbook(input: {
 	maxBytes?: number;
 }): string | undefined {
 	if (input.handbookSources.length === 0) return undefined;
-	const compiled = input.handbookSources.map(({ source, path }) => compileHandbook(source, path));
-	const handbooks = compiled.filter((handbook) => handbook !== null);
-	if (handbooks.length !== compiled.length) return undefined;
+	const structuredEntries: Array<{ index: number; handbook: NonNullable<ReturnType<typeof compileHandbook>> }> = [];
+	const proseEntries: Array<{ index: number; source: string; path: string }> = [];
+	for (const [index, entry] of input.handbookSources.entries()) {
+		const compiled = compileHandbook(entry.source, entry.path);
+		if (compiled !== null) structuredEntries.push({ index, handbook: compiled });
+		else proseEntries.push({ index, source: entry.source, path: entry.path });
+	}
+	if (structuredEntries.length === 0) return undefined;
 	const maxChars = input.maxChars ?? WORKER_HANDBOOK_MAX_CHARS;
 	const maxBytes = input.maxBytes ?? maxChars;
-	return compilePeerHandbook(handbooks, {
-		audience: workerHandbookAudience(input.handbook, input.capabilityClass),
-		cwd: input.cwd,
-		workingPaths: input.workingPaths,
-		maxChars,
-		maxBytes,
-		peerRules: [],
-		facts: [],
-		pancodeNames: pancodeOnlyNames(input.recipeIds),
-	}).text;
+	const audience = workerHandbookAudience(input.handbook, input.capabilityClass);
+	const pancodeNames = pancodeOnlyNames(input.recipeIds);
+	if (proseEntries.length === 0) {
+		return compilePeerHandbook(
+			structuredEntries.map((entry) => entry.handbook),
+			{
+				audience,
+				cwd: input.cwd,
+				workingPaths: input.workingPaths,
+				maxChars,
+				maxBytes,
+				peerRules: [],
+				facts: [],
+				pancodeNames,
+			},
+		).text;
+	}
+	// Mixed sources: cap ordinary prose to a bounded share (nearest first), then
+	// give the remaining combined budget (accounting for `\n\n` join separators)
+	// to the grouped structured handbooks so every structured sibling is filtered
+	// portably and the final output keeps deterministic original ordering.
+	const proseCapChars = Math.min(WORKER_PROJECT_CONTEXT_MAX_CHARS, Math.floor(0.4 * maxChars));
+	const proseCapBytes = Math.min(WORKER_PROJECT_CONTEXT_MAX_CHARS, Math.floor(0.4 * maxBytes));
+	const renderedByIndex = new Map<number, string>();
+	let proseChars = 0;
+	let proseBytes = 0;
+	let proseCount = 0;
+	for (let i = proseEntries.length - 1; i >= 0; i--) {
+		const entry = proseEntries[i];
+		if (entry === undefined) continue;
+		// Include separators already owed between prior prose blocks plus the one this block adds.
+		const sepCost = 2 * proseCount;
+		const availChars = proseCapChars - proseChars - sepCost;
+		const availBytes = proseCapBytes - proseBytes - sepCost;
+		const rendered = renderBoundedPeerProse(entry, availChars, availBytes, input.cwd);
+		if (rendered === null) continue;
+		renderedByIndex.set(entry.index, rendered);
+		proseChars += rendered.length;
+		proseBytes += Buffer.byteLength(rendered, "utf8");
+		proseCount += 1;
+	}
+	// Each surviving prose block adds one `\n\n` separator beside the structured
+	// blocks (whose internal separators `selectWorkerHandbook` already counts).
+	const structuredMaxChars = Math.max(0, maxChars - (proseChars + 2 * proseCount));
+	const structuredMaxBytes = Math.max(0, maxBytes - (proseBytes + 2 * proseCount));
+	const peer = compilePeerHandbook(
+		structuredEntries.map((entry) => entry.handbook),
+		{
+			audience,
+			cwd: input.cwd,
+			workingPaths: input.workingPaths,
+			maxChars: structuredMaxChars,
+			maxBytes: structuredMaxBytes,
+			peerRules: [],
+			facts: [],
+			pancodeNames,
+		},
+	);
+	let cursor = 0;
+	for (const block of peer.blocks) {
+		while (cursor < structuredEntries.length && structuredEntries[cursor]?.handbook.path !== block.path) {
+			cursor += 1;
+		}
+		const match = structuredEntries[cursor];
+		if (match !== undefined) {
+			renderedByIndex.set(match.index, block.text);
+			cursor += 1;
+		}
+	}
+	return input.handbookSources
+		.map((_entry, index) => renderedByIndex.get(index))
+		.filter((block): block is string => block !== undefined && block.length > 0)
+		.join("\n\n");
 }
 
 /**

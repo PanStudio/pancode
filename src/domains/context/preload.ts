@@ -68,11 +68,13 @@ function coverage(path: string, source: string, included: string): ProjectPreloa
 export function selectProjectPreload(
 	context: ProjectPromptContext,
 	providerSupportsTools: boolean | null = null,
-	options: { maxChars?: number; externalReadTools?: boolean; cwd?: string } = {},
+	options: { maxChars?: number; maxBytes?: number; externalReadTools?: boolean; cwd?: string } = {},
 ): { text: string; classification: ProjectPreloadClass } {
 	const maxChars = options.maxChars ?? FULL_PROJECT_CONTEXT_MAX_CHARS;
-	const fits = (text: string): boolean =>
-		text.length <= maxChars && renderedLines(text) <= FULL_PROJECT_CONTEXT_MAX_LINES;
+	const maxBytes = options.maxBytes;
+	const exceedsSize = (text: string): boolean =>
+		text.length > maxChars || (maxBytes !== undefined && Buffer.byteLength(text, "utf8") > maxBytes);
+	const fits = (text: string): boolean => !exceedsSize(text) && renderedLines(text) <= FULL_PROJECT_CONTEXT_MAX_LINES;
 	const chars = context.text.length;
 	const lines = renderedLines(context.text);
 	let bindingReason: ProjectPreloadReason | null = null;
@@ -90,7 +92,7 @@ export function selectProjectPreload(
 				? "no-pancode-md"
 				: mode !== "partial"
 					? null
-					: (bindingReason ?? (chars > maxChars ? "size" : "lines"));
+					: (bindingReason ?? (exceedsSize(context.text) ? "size" : "lines"));
 		const coverageLabel = omittedFiles
 			.map((source) => {
 				const path = relative(options.cwd ?? process.cwd(), source.path) || "PANCODE.md";
@@ -164,7 +166,7 @@ export function selectProjectPreload(
 			const previous = fragments[index] ?? "";
 			fragments[index] = renderProjectContextFragment(source.slice(0, offset), path);
 			if (!fits(assemble(reservedNotice))) {
-				bindingReason ??= assemble(reservedNotice).length > maxChars ? "size" : "lines";
+				bindingReason ??= exceedsSize(assemble(reservedNotice)) ? "size" : "lines";
 				fragments[index] = previous;
 				break;
 			}
