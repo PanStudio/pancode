@@ -501,7 +501,7 @@ Each tool call rechecks the effective installed package, enabled state, canonica
 
 If extension state is corrupt or absent, a normal reinstall refuses it. `extensions install <valid-source> --force` backs up corrupt state, preserves the previous package bytes in a hidden backup directory beside the package, then installs and records the verified replacement. With valid state, a forced replacement discards the previous tree without a backup. `extensions remove <id>` can also remove an unverifiable package from the load path while preserving its bytes and any corrupt state in the paths the command prints. These recovery backups are not treated as installed packages.
 
-Every hub lifecycle (install, update, enable, disable, remove, import) leaves a bounded receipt with the operation, package, digests, scope, source and actor and journals a `hub.*` record such as `hub.installed` in the process journal, and extension activity is appended to the session ledger. `/extensions`, `/hub` and the transcript show them; see [lifecycle receipts](panhub.md#lifecycle-receipts).
+Every hub lifecycle (install, update, enable, disable, remove, import) leaves a bounded receipt with the operation, package, digests, scope, source and actor, and extension activity is appended to the session ledger. `/extensions`, `/hub` and the transcript show them; see [lifecycle receipts](panhub.md#lifecycle-receipts).
 
 ## Hook declarations
 

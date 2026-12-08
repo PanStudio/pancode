@@ -442,7 +442,7 @@ pancode hub components --source core --all
 
 ## Lifecycle receipts
 
-Every committed install, update, enable, disable, remove, register and import writes a lifecycle receipt: the operation, the pack kind and id, the content digest, the envelope digest for an extension, the scope, the source and the actor (`operator`, `model-confirmed` or `upgrade`). PanCode keeps the most recent 512 receipts in `hub-receipts.json` under its state directory (`recordLifecycleReceipt` in [hub-receipts.ts](../../src/core/hub-receipts.ts)), and journals each operation as a `hub.*` record such as `hub.installed`. The hub detail pane and `/extensions` show a pack's last lifecycle line.
+Every committed install, update, enable, disable, remove, register and import writes a lifecycle receipt: the operation, the pack kind and id, the content digest, the envelope digest for an extension, the scope, the source and the actor (`operator`, `model-confirmed` or `upgrade`). PanCode keeps the most recent 512 receipts in `hub-receipts.json` under its state directory (`recordLifecycleReceipt` in [hub-receipts.ts](../../src/core/hub-receipts.ts)). The hub detail pane and `/extensions` show a pack's last lifecycle line.
 
 ## Authoring a pack
 
