@@ -40,6 +40,7 @@ import {
 	personaOverrideFor,
 	pipelineProvenanceFor,
 	projectContextProvenanceFor,
+	projectPortablePeerHandbook,
 	promptCompositionHash,
 	promptHash,
 	readWorkspaceRootFacts,
@@ -254,19 +255,33 @@ export function resolveAcpDelegationLifecycle(
 	const pathScope = resolveDispatchPathScope(req);
 	// A role routed to a peer carries its own persona; a peer dispatched as itself has no recipe to send.
 	const roleRecipe = req.agentId !== agentId ? (agents.get(req.agentId) ?? null) : null;
+	const roleSpec = req.agentId !== agentId ? spec : null;
 	const personaBody = workerPersonaBody(req, roleRecipe, false);
 	// ACP owns an unknown external tool inventory, so it receives the raw
 	// bounded persona rather than a native PanCode schema-harness claim.
 	const systemPrompt = personaBody;
 	// ACP delegation defaults to no project context: repo conventions and
 	// invariants never leave the machine unless this agent's config opts in
-	// with projectContext: "bounded". No recipe means no capability class,
-	// so no derived verification supplement is added. Authored test guidance
-	// stays intact within the opted-in source budget. The safety posture
-	// line still rides along for every worker run.
+	// with projectContext: "bounded". Schematized handbooks use the portable
+	// peer handbook projection over already-approved project sources only
+	// (role/path filtered, PanCode-only and orchestrator rules stripped,
+	// bounded in chars and UTF-8 bytes); ordinary prose preserves the bounded
+	// authored preload fallback. No derived verification supplement is added,
+	// rulesApplied stays empty, and the safety posture line still rides along.
 	const tier: AgentProjectContextTier = configured.projectContext ?? "none";
 	const projectPrompt =
 		projectContext && tier === "bounded" ? workerProjectPrompt(projectContext, cwd, req.protectedArtifactRemap) : null;
+	const peerHandbook =
+		projectPrompt !== null
+			? projectPortablePeerHandbook({
+					handbookSources: projectPrompt.handbookSources,
+					handbook: roleSpec?.handbook ?? null,
+					capabilityClass: roleSpec?.capabilityClass ?? null,
+					cwd,
+					workingPaths: pathScope.workingContextPaths,
+					recipeIds: agents.listSpecs().map((entry) => entry.id),
+				})
+			: undefined;
 	const dynamicPromptMessages = buildDynamicPromptMessages(req, {
 		ledgerAssignments: ledgerAssignmentsFor(req, pathScope),
 		agentId,
@@ -275,6 +290,7 @@ export function resolveAcpDelegationLifecycle(
 		projectContextTier: tier,
 		autonomy,
 		projectPrompt,
+		...(peerHandbook !== undefined ? { peerHandbook } : {}),
 		projectReadTools: null,
 		projectExternalReadTools: true,
 		workspace: readWorkspaceRootFacts(cwd, req.taskWorktree?.root),

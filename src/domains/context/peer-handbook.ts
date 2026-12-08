@@ -26,6 +26,8 @@ interface PeerHandbookOptions {
 	cwd: string;
 	workingPaths: ReadonlyArray<string>;
 	maxChars: number;
+	/** Optional UTF-8 byte ceiling; when set, rendered output stays within both `maxChars` and `maxBytes`. */
+	maxBytes?: number;
 	/** The judged units of the peer's own instruction files, in file order. */
 	peerRules: ReadonlyArray<PeerRuleVerdict>;
 	facts: ReadonlyArray<TreeFact>;
@@ -169,11 +171,15 @@ export function compilePeerHandbook(
 		cwd: options.cwd,
 		workingPaths: options.workingPaths,
 		maxChars: options.maxChars,
+		...(options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}),
 		holdBack: reserved,
 	});
+	const fits = (candidate: string): boolean =>
+		candidate.length <= options.maxChars &&
+		(options.maxBytes === undefined || Buffer.byteLength(candidate, "utf8") <= options.maxBytes);
 	const join = (block: string): string => [selection.text, block].filter((part) => part.length > 0).join("\n\n");
 	let kept = own.length;
-	while (kept > 0 && join(renderBlock(own.slice(0, kept))).length > options.maxChars) kept -= 1;
+	while (kept > 0 && !fits(join(renderBlock(own.slice(0, kept))))) kept -= 1;
 	const lines = own.slice(0, kept);
 	const ownCarried = lines.filter((line) => !replacements.includes(line)).length;
 	let ownNotCarried = verified.length + unverifiable.length - ownCarried;
@@ -184,7 +190,7 @@ export function compilePeerHandbook(
 			carriedDuplicates += 1;
 			continue;
 		}
-		if (join(renderBlock([...lines, duplicate.text])).length <= options.maxChars) {
+		if (fits(join(renderBlock([...lines, duplicate.text])))) {
 			lines.push(duplicate.text);
 			carriedDuplicates += 1;
 		} else ownNotCarried += 1;

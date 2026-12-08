@@ -325,6 +325,8 @@ export function selectWorkerHandbook(
 		cwd: string;
 		workingPaths: ReadonlyArray<string>;
 		maxChars: number;
+		/** Optional UTF-8 byte ceiling; when set, rendered output stays within both `maxChars` and `maxBytes`. */
+		maxBytes?: number;
 		/**
 		 * Room the caller keeps after the handbook for its own text. It comes out of the audience rules' room only:
 		 * the invariants are the ones the selection without it carries.
@@ -392,6 +394,9 @@ export function selectWorkerHandbook(
 		return blocks.join("\n\n");
 	};
 
+	const maxBytes = options.maxBytes;
+	const within = (candidate: string, charLimit: number, byteLimit?: number): boolean =>
+		candidate.length <= charLimit && (byteLimit === undefined || Buffer.byteLength(candidate, "utf8") <= byteLimit);
 	// Invariants pack first. When they all fit they are a strict prefix, as
 	// before. When they overflow, the worker's own rules keep a reserve of
 	// min(40% of the budget, their rendered size); an invariant that does not
@@ -399,21 +404,27 @@ export function selectWorkerHandbook(
 	// last. Render keeps document order, so insertion order never reorders.
 	const invariants = tiers[0] ?? [];
 	for (const unit of invariants) chosen.add(unit);
-	const invariantsFit = render().length <= options.maxChars;
+	const invariantsFit = within(render(), options.maxChars, maxBytes);
 	chosen.clear();
 	let reserve = 0;
+	let byteReserve = 0;
 	if (!invariantsFit) {
-		const audienceSize = tiers
-			.slice(1)
-			.flat()
-			.reduce((sum, unit) => sum + unit.text.length + unit.section.length + 5, 0);
+		const audienceUnits = tiers.slice(1).flat();
+		const audienceSize = audienceUnits.reduce((sum, unit) => sum + unit.text.length + unit.section.length + 5, 0);
 		reserve = Math.min(Math.floor(0.4 * options.maxChars), audienceSize);
+		if (maxBytes !== undefined) {
+			const audienceByteSize = audienceUnits.reduce(
+				(sum, unit) => sum + Buffer.byteLength(unit.text, "utf8") + Buffer.byteLength(unit.section, "utf8") + 5,
+				0,
+			);
+			byteReserve = Math.min(Math.floor(0.4 * maxBytes), audienceByteSize);
+		}
 	}
 	let text = render();
-	const tryAdd = (unit: HandbookUnit, limit: number): boolean => {
+	const tryAdd = (unit: HandbookUnit, charLimit: number, byteLimit?: number): boolean => {
 		chosen.add(unit);
 		const next = render();
-		if (next.length <= limit) {
+		if (within(next, charLimit, byteLimit)) {
 			text = next;
 			return true;
 		}
@@ -421,21 +432,23 @@ export function selectWorkerHandbook(
 		return false;
 	};
 	const skipped: HandbookUnit[] = [];
-	for (const unit of invariants) if (!tryAdd(unit, options.maxChars - reserve)) skipped.push(unit);
-	for (const tier of tiers.slice(1)) for (const unit of tier) tryAdd(unit, options.maxChars);
-	for (const unit of skipped) tryAdd(unit, options.maxChars);
+	const invariantByteLimit = maxBytes === undefined ? undefined : maxBytes - byteReserve;
+	for (const unit of invariants) if (!tryAdd(unit, options.maxChars - reserve, invariantByteLimit)) skipped.push(unit);
+	for (const tier of tiers.slice(1)) for (const unit of tier) tryAdd(unit, options.maxChars, maxBytes);
+	for (const unit of skipped) tryAdd(unit, options.maxChars, maxBytes);
 	const holdBack = options.holdBack ?? 0;
-	if (holdBack > 0 && text.length <= options.maxChars) {
+	if (holdBack > 0 && within(text, options.maxChars, maxBytes)) {
 		const kept = invariants.filter((unit) => chosen.has(unit));
 		chosen.clear();
 		for (const unit of kept) chosen.add(unit);
 		text = render();
 		const limit = options.maxChars - holdBack;
-		for (const tier of tiers.slice(1)) for (const unit of tier) tryAdd(unit, limit);
-		for (const unit of invariants) if (!chosen.has(unit)) tryAdd(unit, limit);
+		const byteLimit = maxBytes === undefined ? undefined : maxBytes - holdBack;
+		for (const tier of tiers.slice(1)) for (const unit of tier) tryAdd(unit, limit, byteLimit);
+		for (const unit of invariants) if (!chosen.has(unit)) tryAdd(unit, limit, byteLimit);
 	}
 	const total = handbooks.reduce((sum, handbook) => sum + handbook.units.length, 0);
-	const fits = text.length <= options.maxChars;
+	const fits = within(text, options.maxChars, maxBytes);
 	const unitIds = fits
 		? handbooks.flatMap((handbook) => handbook.units.filter((unit) => chosen.has(unit))).map((unit) => unit.id)
 		: [];

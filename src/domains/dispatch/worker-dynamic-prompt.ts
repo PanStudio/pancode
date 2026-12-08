@@ -36,7 +36,12 @@ import {
 	selectWorkerHandbook,
 	workerHandbookAudience,
 } from "../context/handbook-units.js";
-import { formatScopedRulePointer, type ProjectRule, selectProjectPreload } from "../context/index.js";
+import {
+	compilePeerHandbook,
+	formatScopedRulePointer,
+	type ProjectRule,
+	selectProjectPreload,
+} from "../context/index.js";
 import { renderProjectContextFragment } from "../context/pancode-md.js";
 import type { SisterRepositoryRules } from "../context/sister-repository.js";
 import { WORKER_CONTEXT_PREAMBLE } from "../context/worker/select.js";
@@ -226,6 +231,41 @@ const SHARED_TOOL_NAMES: ReadonlySet<string> = new Set([
 /** PanCode's tool and recipe names; a handbook rule citing one is left out of a delegated harness's rules. */
 export function pancodeOnlyNames(recipeIds: ReadonlyArray<string>): string[] {
 	return [...Object.values(ToolNames).filter((name) => !SHARED_TOOL_NAMES.has(name)), ...recipeIds];
+}
+
+/**
+ * Project already-approved schematized project handbooks into the portable peer
+ * rule set (role and path filtered, PanCode-only and orchestrator rules stripped,
+ * bounded in chars and UTF-8 bytes) without discovering extra peer files on disk.
+ * Returns undefined when there are no sources or any source is ordinary prose
+ * without routable sections, so the caller preserves the authored prose fallback.
+ */
+export function projectPortablePeerHandbook(input: {
+	handbookSources: ReadonlyArray<{ source: string; path: string }>;
+	handbook?: ReadonlyArray<AgentHandbookAudience> | null;
+	capabilityClass?: AgentCapabilityClass | null;
+	cwd: string;
+	workingPaths: ReadonlyArray<string>;
+	recipeIds: ReadonlyArray<string>;
+	maxChars?: number;
+	maxBytes?: number;
+}): string | undefined {
+	if (input.handbookSources.length === 0) return undefined;
+	const compiled = input.handbookSources.map(({ source, path }) => compileHandbook(source, path));
+	const handbooks = compiled.filter((handbook) => handbook !== null);
+	if (handbooks.length !== compiled.length) return undefined;
+	const maxChars = input.maxChars ?? WORKER_HANDBOOK_MAX_CHARS;
+	const maxBytes = input.maxBytes ?? maxChars;
+	return compilePeerHandbook(handbooks, {
+		audience: workerHandbookAudience(input.handbook, input.capabilityClass),
+		cwd: input.cwd,
+		workingPaths: input.workingPaths,
+		maxChars,
+		maxBytes,
+		peerRules: [],
+		facts: [],
+		pancodeNames: pancodeOnlyNames(input.recipeIds),
+	}).text;
 }
 
 /**
@@ -748,14 +788,14 @@ export function buildDynamicPromptWithHandbook(
 		}
 		// Authored instructions remain verbatim, including test guidance. Never
 		// duplicate them with a second projection of conventions or verification.
-		const compiled = authored?.handbookSources.map(({ source, path }) => compileHandbook(source, path)) ?? [];
-		const handbooks = compiled.filter((handbook) => handbook !== null);
 		// A handbook with routable sections ships the rules this worker's role and
 		// paths need; prose with no sections keeps the verbatim bounded prefix.
 		let body = "";
 		if (dynamicContext.peerHandbook !== undefined) {
 			body = dynamicContext.peerHandbook;
 		} else if (authored) {
+			const compiled = authored.handbookSources.map(({ source, path }) => compileHandbook(source, path));
+			const handbooks = compiled.filter((handbook) => handbook !== null);
 			if (handbooks.length > 0 && handbooks.length === compiled.length) {
 				const selection = selectWorkerHandbook(handbooks, {
 					audience: workerHandbookAudience(dynamicContext.handbook, dynamicContext.capabilityClass),
