@@ -755,10 +755,12 @@ export function resolveModelRuntimeCapabilities(
 		harmony: parser === "harmony",
 		...(input.capabilities.thinkingFormat ? { thinkingFormat: input.capabilities.thinkingFormat } : {}),
 	});
-	// When route metadata or probe evidence proves `off` cannot disable reasoning,
-	// never present `off` as obeyed: reflect the actual active thinking state.
+	// When route metadata or probe evidence proves `off` cannot disable reasoning
+	// and base resolution thought `off` succeeded, never present `off` as obeyed:
+	// reflect the actual active thinking state.
 	const thinking: ResolvedThinkingCapability =
 		baseThinking.configuredLevel === "off" &&
+		!baseThinking.thinkingActive &&
 		routeControl.offReachable === "unattainable" &&
 		baseThinking.mechanism !== "none" &&
 		baseThinking.mechanism !== "always-on" &&
@@ -770,7 +772,7 @@ export function resolveModelRuntimeCapabilities(
 					supportedLevels: routeControl.effortEnum,
 					display: thinkingLevelDisplayWord(baseThinking.mechanism, wireTranslation.effectiveLevel),
 					noticeKind: "always-on",
-					notice: wireTranslation.notice || baseThinking.notice,
+					notice: baseThinking.notice || wireTranslation.notice,
 				}
 			: baseThinking;
 	const result: ResolvedModelRuntimeCapabilities = {
