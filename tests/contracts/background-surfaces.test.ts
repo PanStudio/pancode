@@ -256,7 +256,15 @@ test("r on the Agents board marks every listed failure read, and the rail offers
 	const fixture = footerState().dispatchRows[0];
 	ok(fixture);
 	const settled: DispatchBoardRow[] = ["one", "two"].map((runId) => ({ ...fixture, runId, status: "failed" }));
-	const band = createFleetBand({ getRows: () => settled, getTerminalRows: () => 40 });
+	let reads = 0;
+	const facts = createHarnessFactsSource({
+		providers: {} as ProvidersContract,
+		getSettledWorkerRows: () => {
+			reads += 1;
+			return settled;
+		},
+	});
+	const band = createFleetBand({ facts, getTerminalRows: () => 40, now: () => 0 });
 	const board = createDispatchBoardView(
 		() => settled,
 		() => undefined,
@@ -264,6 +272,12 @@ test("r on the Agents board marks every listed failure read, and the rail offers
 	);
 	board.setBodyRows(16);
 	match(plain(board.render(120)), /2 unread failures/);
+	band.render(120);
+	const read = reads;
+	board.render(120);
+	band.isVisible();
+	band.render(120);
+	strictEqual(reads, read, "memo-hit frames of the board and the band project no rows");
 	ok(dispatchBoardHintEntries(board).some((entry) => entry.key === "r"));
 	board.markFailuresRead();
 	strictEqual(band.unreadFailureCount(), 0);
