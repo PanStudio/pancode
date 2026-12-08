@@ -688,7 +688,9 @@ function resolveRequestCapability(
 	thinking: ResolvedThinkingCapability,
 	parser: ResponseParserKind,
 	runtimeId: string,
-	quirks?: LocalModelQuirks,
+	quirks: LocalModelQuirks | undefined,
+	routeControl: RouteReasoningCapabilityRecord,
+	wireTranslation: TranslatedReasoningIntent,
 ): ResolvedRequestCapability {
 	const request: ResolvedRequestCapability = { budgetEnforcement: thinking.budgetEnforcement };
 	const effortOnly = REASONING_EFFORT_ONLY_RUNTIMES.has(runtimeId);
@@ -726,6 +728,24 @@ function resolveRequestCapability(
 		if (!thinking.thinkingActive) request.reasoningEffort = onOffReasoningEffort(false);
 		else if (thinking.mechanism === "on-off") request.reasoningEffort = onOffReasoningEffort(true);
 	}
+	const rejectedEfforts = new Set(routeControl.probeEvidence?.rejectedEfforts ?? []);
+	if (request.reasoningEffort !== undefined && rejectedEfforts.has(request.reasoningEffort)) {
+		delete request.reasoningEffort;
+	}
+	if (request.chatTemplateKwargs) {
+		if (
+			typeof request.chatTemplateKwargs.reasoning_effort === "string" &&
+			rejectedEfforts.has(request.chatTemplateKwargs.reasoning_effort)
+		) {
+			delete request.chatTemplateKwargs.reasoning_effort;
+		}
+		if (wireTranslation.omittedParameters.includes("chat_template_kwargs.enable_thinking")) {
+			delete request.chatTemplateKwargs.enable_thinking;
+		}
+		if (Object.keys(request.chatTemplateKwargs).length === 0) {
+			delete request.chatTemplateKwargs;
+		}
+	}
 	return request;
 }
 
@@ -758,25 +778,21 @@ export function resolveModelRuntimeCapabilities(
 			chatTemplateKwargs: _staleKwargs,
 			...cleanRaw
 		} = rawThinking;
+		const soleLevel = LEVELS_ALWAYS_ON[0] ?? "high";
 		const alwaysOnNotice =
-			rawThinking.configuredLevel === "off"
+			rawThinking.configuredLevel !== soleLevel
 				? {
 						noticeKind: "always-on" as const,
-						notice: "Thinking off is unattainable on this route; model always reasons.",
+						notice: `${rawThinking.configuredLevel} was ignored because thinking is always on`,
 					}
-				: rawThinking.configuredLevel !== "low"
-					? {
-							noticeKind: "always-on" as const,
-							notice: `${rawThinking.configuredLevel} was ignored because thinking is always on`,
-						}
-					: { noticeKind: "applied" as const, notice: "" };
+				: { noticeKind: "applied" as const, notice: "" };
 		return {
 			...cleanRaw,
 			mechanism: "always-on",
 			thinkingActive: true,
-			effectiveLevel: "low",
-			supportedLevels: ["low"],
-			display: thinkingLevelDisplayWord("always-on", "low"),
+			effectiveLevel: soleLevel,
+			supportedLevels: LEVELS_ALWAYS_ON,
+			display: thinkingLevelDisplayWord("always-on", soleLevel),
 			...alwaysOnNotice,
 		};
 	})();
@@ -858,6 +874,8 @@ export function resolveModelRuntimeCapabilities(
 				? (effectiveCapabilities.thinkingControlRuntime ?? effectiveInput.runtimeId)
 				: effectiveInput.runtimeId,
 			quirks,
+			routeControl,
+			wireTranslation,
 		),
 		response: {
 			parser,

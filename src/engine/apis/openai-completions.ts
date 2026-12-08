@@ -897,22 +897,30 @@ function runtimeBodyFields(
 	const lmstudio = isLmStudioModel(model);
 	const routeControl = resolved.routeControl;
 	const translated = resolved.wireTranslation;
+	const rejected = new Set(routeControl.probeEvidence?.rejectedEfforts ?? []);
 	const { mechanism } = resolved.thinking;
 	const controlled = mechanism !== "none" && mechanism !== "always-on";
-	const effort = controlled
+	const rawEffort = controlled
 		? lmstudio
 			? lmStudioWireEffort(model, resolved)
 			: translated.wire.reasoningEffort
 		: undefined;
-	if (effort !== undefined && routeControl.reasoningEffortAllowed) {
-		fields.reasoning_effort = effort;
-	} else if (
+	const effort = rawEffort !== undefined && !rejected.has(rawEffort) ? rawEffort : undefined;
+	const effortOmitted =
 		!routeControl.reasoningEffortAllowed ||
 		translated.omittedParameters.includes("reasoning_effort") ||
-		translated.omittedParameters.includes("reasoning_effort:none")
-	) {
-		// Explicit undefined removes any compat-emitted reasoning_effort Pi added.
+		translated.omittedParameters.includes("reasoning_effort:none") ||
+		(rawEffort !== undefined && effort === undefined) ||
+		(lmstudio && controlled && effort === undefined);
+	if (effort !== undefined && routeControl.reasoningEffortAllowed) {
+		fields.reasoning_effort = effort;
+	} else if (effortOmitted) {
+		// Explicit undefined removes any compat-emitted effort field Pi added.
 		fields.reasoning_effort = undefined;
+		const compatFormat = (model.compat as { thinkingFormat?: string } | undefined)?.thinkingFormat;
+		if (compatFormat === "openrouter") fields.reasoning = undefined;
+		else if (compatFormat === "string-thinking") fields.thinking = undefined;
+		else if (compatFormat === "baseten" && rejected.size > 0) fields.chat_template_args = undefined;
 	}
 	// LiteLLM generic openai/<local model> routes otherwise drop this standard
 	// parameter. Allow only the effort this route actually resolved and allows.
@@ -928,11 +936,22 @@ function runtimeBodyFields(
 		const kwargs: Record<string, boolean | string | number> = {
 			...(translated.wire.chatTemplateKwargs ?? {}),
 		};
+		let strippedKwarg = false;
+		if (typeof kwargs.reasoning_effort === "string" && rejected.has(kwargs.reasoning_effort)) {
+			delete kwargs.reasoning_effort;
+			strippedKwarg = true;
+		}
+		if (translated.omittedParameters.includes("chat_template_kwargs.enable_thinking")) {
+			delete kwargs.enable_thinking;
+			strippedKwarg = true;
+		}
 		if (routeControl.preserveThinking && translated.thinkingActive && kwargs.preserve_thinking === undefined) {
 			kwargs.preserve_thinking = true;
 		}
 		if (Object.keys(kwargs).length > 0) fields.chat_template_kwargs = kwargs;
 		else if (
+			strippedKwarg ||
+			(effortOmitted && rejected.size > 0) ||
 			translated.omittedParameters.includes("chat_template_kwargs.enable_thinking") ||
 			translated.omittedParameters.includes("chat_template_kwargs.reasoning_effort")
 		) {
