@@ -92,6 +92,7 @@ import { runPackBinary, servePackPane } from "../../src/domains/extensions/servi
 import { resolveExtensionKeys } from "../../src/domains/extensions/services/keys.js";
 import type { ExtensionPaneOwner } from "../../src/domains/extensions/services/pane.js";
 import { createExtensionPaneHost } from "../../src/domains/extensions/services/pane.js";
+import { presetConnectionsFromSettings } from "../../src/domains/extensions/services/run-env.js";
 import type {
 	ExtensionRunCeilings,
 	ExtensionRunError,
@@ -2893,6 +2894,102 @@ describe("extension run service: routes a run may leave to the operator", () => 
 			runError("invalid", /delegate may only be false/u),
 		);
 		assert.equal(h.calls.length, 0);
+	});
+
+	it("scopes preset credentials by slot and fails closed on unknown or Object.prototype preset names", async (t) => {
+		const env = await isolatePancodeEnvForTest(t, "run-preset-creds-");
+		const root = realpathSync(env.dir);
+		const homesRoot = join(root, "homes");
+		mkdirSync(homesRoot);
+		const connections = [
+			{ id: "preset-chat", runtime: "anthropic", auth: { apiKeyEnvVar: "PRESET_CHAT_KEY" } },
+			{ id: "pin-chat", runtime: "openai", auth: { apiKeyEnvVar: "PIN_CHAT_KEY" } },
+			{ id: "worker-gw", runtime: "litellm", auth: { apiKeyEnvVar: "WORKER_KEY" } },
+			{ id: "unrelated", runtime: "openai", auth: { apiKeyEnvVar: "UNRELATED_KEY" } },
+		];
+		const settings = {
+			...DEFAULT_SETTINGS,
+			connections,
+			chat: { ...DEFAULT_SETTINGS.chat, connection: "unrelated", model: "fallback-model" },
+			presets: {
+				use: null,
+				hybrid: { chat: "preset-chat/opus", workers: "worker-gw/qwen" },
+				"shared-chat": { chat: "preset-chat/opus", harness: "preset-chat/haiku", workers: "worker-gw/qwen" },
+			},
+		};
+		const fromSettings = presetConnectionsFromSettings(settings);
+		const startEnv = {
+			PATH: "/bin",
+			PRESET_CHAT_KEY: "pc",
+			PIN_CHAT_KEY: "pin",
+			WORKER_KEY: "wk",
+			UNRELATED_KEY: "un",
+		};
+		const makeHarness = (presetConnections: typeof fromSettings) =>
+			harness(t, {
+				ceilings: { maxCostUsd: null },
+				launch: { file: "node", args: ["/pancode.js"] },
+				sourceEnv: startEnv,
+				envPolicy: { connections, passEnv: [], defaultConnection: "unrelated", presetConnections },
+				resolvePlace: () => ({ cwd: root, workspaceRoot: root }),
+				homes: {
+					writeRoots: [homesRoot],
+					env: () => ({}),
+					digest: () => {
+						throw new Error("unused");
+					},
+				},
+				spawn: async (_file, _args, options = {}) => {
+					options.output?.onStdout?.(Buffer.from('{"type":"run_end","outcome":"succeeded","exitCode":0}\n'));
+					return result({});
+				},
+			});
+
+		const h = makeHarness(fromSettings);
+
+		// Unpinned preset forwards preset chat + non-chat slot keys, never pinned or unrelated keys.
+		await h.service.wait((await h.service.start({ ...go, preset: "hybrid" })).id);
+		const unpinned = h.calls[0] as Call;
+		assert.deepEqual(unpinned.args.slice(4, 6), ["--preset", "hybrid"]);
+		assert.equal(unpinned.options.env?.PRESET_CHAT_KEY, "pc");
+		assert.equal(unpinned.options.env?.WORKER_KEY, "wk");
+		assert.equal(unpinned.options.env?.PIN_CHAT_KEY, undefined);
+		assert.equal(unpinned.options.env?.UNRELATED_KEY, undefined);
+
+		// Pinned --connection overrides preset chat: chat-only preset connection key is withheld, non-chat slots stay.
+		await h.service.wait((await h.service.start({ ...go, connection: "pin-chat", model: "m", preset: "hybrid" })).id);
+		const pinned = h.calls[1] as Call;
+		assert.deepEqual(pinned.args.slice(4, 10), ["--preset", "hybrid", "--connection", "pin-chat", "--model", "m"]);
+		assert.equal(pinned.options.env?.PIN_CHAT_KEY, "pin");
+		assert.equal(pinned.options.env?.WORKER_KEY, "wk");
+		assert.equal(pinned.options.env?.PRESET_CHAT_KEY, undefined);
+		assert.equal(pinned.options.env?.UNRELATED_KEY, undefined);
+
+		// When a non-chat slot also names the preset chat connection, pinned chat still forwards it for that slot.
+		await h.service.wait(
+			(await h.service.start({ ...go, connection: "pin-chat", model: "m", preset: "shared-chat" })).id,
+		);
+		const shared = h.calls[2] as Call;
+		assert.equal(shared.options.env?.PIN_CHAT_KEY, "pin");
+		assert.equal(shared.options.env?.WORKER_KEY, "wk");
+		assert.equal(shared.options.env?.PRESET_CHAT_KEY, "pc");
+		assert.equal(shared.options.env?.UNRELATED_KEY, undefined);
+
+		// Unknown and Object.prototype names fail closed without creating home or leaving answers files behind,
+		// both for the null-prototype map and for a plain object literal map.
+		const plainMap = { hybrid: { chat: "preset-chat", other: ["worker-gw"] } };
+		for (const candidate of [h, makeHarness(plainMap)]) {
+			for (const name of ["missing-preset", "toString", "valueOf", "hasOwnProperty"]) {
+				const home = join(homesRoot, `rejected-${name}`);
+				await assert.rejects(
+					candidate.service.start({ ...go, preset: name, answers: "answers: []\n", home }),
+					runError("invalid", /is not defined/u),
+				);
+				assert.equal(existsSync(home), false);
+				assert.deepEqual(readdirSync(candidate.tempRoot), []);
+			}
+		}
+		assert.equal(h.calls.length, 3);
 	});
 });
 
