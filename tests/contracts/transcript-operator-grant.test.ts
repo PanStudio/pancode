@@ -124,7 +124,7 @@ test("a YOLO receipt survives session replay in inspection without reinterpretin
 	match((await artifact.load()).lines.map(stripTerminalSequences).join("\n"), /YOLO auto-approved · no prompt/);
 });
 
-test("Compact names both YOLO chain targets and shows the receipt only at a boundary", async () => {
+test("Compact names both YOLO chain targets and shows the receipt only when steps were left unrun", async () => {
 	const planned = [
 		{ id: "a", capability: "write", args: { path: "trace-a.txt" } },
 		{ id: "b", capability: "write", args: { path: "trace-b.txt" } },
@@ -162,7 +162,7 @@ test("Compact names both YOLO chain targets and shows the receipt only at a boun
 		if (ending === "cancel") match(output, /trace-b\.txt · not run/);
 		match(output, /write trace-a\.txt/);
 		match(output, /write trace-b\.txt/);
-		strictEqual(output.includes("YOLO auto-approved · no prompt"), ending !== "clean", output);
+		strictEqual(output.includes("YOLO auto-approved · no prompt"), ending === "cancel", output);
 	}
 });
 
