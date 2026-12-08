@@ -620,20 +620,31 @@ interface TaskSectionInfo {
 }
 
 /**
- * An operator task and the rows under it: its receipt (the blocked reason and the whole note) by the tier's scope,
- * else one line of its latest word, at compact only while it is live.
+ * An operator task and the rows under it: its receipt (the blocked reason, a done task's completion claim and the whole
+ * note) by the tier's scope, else one line of its claim or latest word, at compact only while it is live.
  */
 function userTaskRows(task: UserTask, width: number, selected: boolean, scope: ReceiptScope): string[] {
 	const presentation = USER_TASK_PRESENTATION[task.status];
 	const settled = userTaskIsSettled(task);
 	const glyph = pancodeTheme().fg(presentation.token, presentation.glyph);
 	const row = taskRow({ glyph, id: task.id, title: task.title, clause: task.status, selected, settled }, width);
+	// The session's own words, so the row says claimed: the GUI board labels the same field the same way.
+	const claimed = task.status === "done" && task.evidence ? { text: task.evidence, blocked: false } : null;
 	if (scope === "all" || (scope === "selected" && selected)) {
 		const blocked = task.status === "blocked" && task.blockedReason ? { text: task.blockedReason, blocked: true } : null;
 		const note = task.note ? { text: task.note, blocked: false } : null;
-		return [...row, ...noteRows(blocked, width, true), ...noteRows(note, width, true, "note")];
+		return [
+			...row,
+			...noteRows(blocked, width, true),
+			...noteRows(claimed, width, true, "claimed"),
+			...noteRows(note, width, true, "note"),
+		];
 	}
-	return [...row, ...(scope !== "adverse" || !settled ? noteRows(userTaskNote(task), width, false) : [])];
+	if (scope === "adverse" && settled) return row;
+	return [
+		...row,
+		...(claimed ? noteRows(claimed, width, false, "claimed") : noteRows(userTaskNote(task), width, false)),
+	];
 }
 
 /** The folded done and dropped operator tasks: how many, and the key that lists them. */
