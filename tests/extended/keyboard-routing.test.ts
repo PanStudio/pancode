@@ -22,6 +22,7 @@ import {
 	VStack,
 	visibleWidth,
 } from "../../src/engine/tui.js";
+import { createCommandClipboard, extractApprovalCommand } from "../../src/interactive/command-clipboard.js";
 import { dockBodyRows, dockTop } from "../../src/interactive/dock.js";
 import { createEditorSubmitController } from "../../src/interactive/editor-submit.js";
 import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js";
@@ -42,6 +43,8 @@ import { ModelOverlayView } from "../../src/interactive/overlays/model-selector.
 import { openSessionOverlay } from "../../src/interactive/overlays/session-selector.js";
 import { SettingsCenter } from "../../src/interactive/overlays/settings.js";
 import { PancodeEditor } from "../../src/interactive/pancode-editor.js";
+import { permissionCopyKeyLabel } from "../../src/interactive/permission-hint.js";
+import { createPermissionOverlayBody } from "../../src/interactive/permission-overlay.js";
 import { createProcessTerminalLease } from "../../src/interactive/terminal-lease.js";
 import { ViewOverlayView } from "../../src/interactive/view/view-overlay.js";
 import { createAskUserToolPolicy } from "../../src/session-control/chat-loop/messages.js";
@@ -1257,4 +1260,247 @@ it("drops a screen selection when the wheel scrolls the transcript under a modal
 	f.terminal.send(`\x1b[<64;${x};${y}M`);
 	assert.equal(f.tui.hasActiveSelection(), false, "the screen rows under the selection no longer hold what it selected");
 	assert.equal(list.getSelectedItem()?.value, "a", "the wheel does not move the choice");
+});
+
+it("extracts literal redacted approval commands and routes pancode.command.copy through a stubbed clipboard seam", async () => {
+	const previousKeys = getKeybindings();
+	const keys = createKeybindingManager(structuredClone(DEFAULT_SETTINGS), {});
+	cleanups.push(() => setKeybindings(previousKeys));
+
+	const bashView = {
+		requestId: "req-copy-1",
+		tool: "bash",
+		actionClass: "execute" as const,
+		axis: { kind: "autonomy" as const, level: "default" },
+		origin: { kind: "main" as const },
+		reason: "run shell",
+		target: "git status \u23ce git diff \u00b7 cwd=/tmp",
+	};
+	const fakeToken = `ghp_${"a".repeat(36)}`;
+	assert.equal(
+		extractApprovalCommand(bashView, () => ({ command: "echo one\necho two" })),
+		"echo one\necho two",
+	);
+	assert.equal(extractApprovalCommand(bashView), "git status\ngit diff");
+	assert.equal(
+		extractApprovalCommand({ ...bashView, target: "echo cut \u2026 +200 more characters, Alt+V shows all" }),
+		null,
+	);
+	const redactedBash = extractApprovalCommand(bashView, () => ({
+		command: `curl -H "Authorization: Bearer ${fakeToken}" https://example.com`,
+	}));
+	assert.ok(redactedBash !== null && !redactedBash.includes(fakeToken), "literal secrets stay redacted in bash");
+	assert.equal(
+		extractApprovalCommand({ ...bashView, tool: "verify", target: "test \u00b7 runs pnpm run test \u00b7 cwd=app" }),
+		"pnpm run test",
+	);
+	const redactedVerify = extractApprovalCommand({
+		...bashView,
+		tool: "verify",
+		target: `test \u00b7 runs curl -H "Authorization: Bearer ${fakeToken}" https://example.com`,
+	});
+	assert.ok(redactedVerify !== null && !redactedVerify.includes(fakeToken), "literal secrets stay redacted in verify");
+	assert.equal(
+		extractApprovalCommand({ ...bashView, tool: "run_script" }, () => ({
+			interpreter: "python3",
+			interpreter_args: ["-B"],
+			script: "run me.py",
+			args: ["--flag", "a b"],
+		})),
+		"python3 -B 'run me.py' --flag 'a b'",
+	);
+	const redactedScript = extractApprovalCommand({ ...bashView, tool: "run_script" }, () => ({
+		interpreter: "python3",
+		script: "deploy.py",
+		args: ["--token", fakeToken],
+	}));
+	assert.ok(
+		redactedScript !== null && !redactedScript.includes(fakeToken),
+		"literal secrets stay redacted in run_script",
+	);
+	assert.equal(
+		extractApprovalCommand({ ...bashView, tool: "write", actionClass: "write" as const, target: "a.ts" }),
+		null,
+	);
+
+	const copied: string[] = [];
+	const notices: Array<{ level: string; text: string; key?: string }> = [];
+	const clipboard = createCommandClipboard({
+		copyText: async (text) => {
+			copied.push(text);
+			return true;
+		},
+		notify: (level, text, key) => {
+			notices.push({ level, text, ...(key ? { key } : {}) });
+		},
+	});
+
+	const bashBody = createPermissionOverlayBody(bashView, undefined, () => ({ command: "git status && git diff" }));
+	const writeBody = createPermissionOverlayBody({
+		...bashView,
+		tool: "write",
+		actionClass: "write" as const,
+		target: "a.ts",
+	});
+	assert.equal(bashBody.canCopyCommand(), true);
+	assert.equal(writeBody.canCopyCommand(), false);
+	assert.match(stripTerminalSequences(bashBody.render(100).join("\n")), /Alt\+C.*copy/i);
+	assert.doesNotMatch(stripTerminalSequences(writeBody.render(100).join("\n")), /\bcopy\b/i);
+
+	// Passive recording remembers the approval command without writing the clipboard.
+	assert.equal(clipboard.recordApproval(bashBody.copyableCommand() ?? ""), "git status && git diff");
+	assert.equal(copied.length, 0);
+
+	const terminal = new KeyboardTerminal();
+	const tui = new ApplicationInputTuiAltScreen(terminal);
+	const editor = new PancodeEditor(tui, {});
+	let overlayState: OverlayState = "permission-confirm";
+	let allowCount = 0;
+	let cancelCount = 0;
+	let stopCount = 0;
+	const controller = createInteractiveInputRuntime({
+		tui,
+		keybindings: keys,
+		dispatchAction: dispatchInteractiveAction,
+		actions: {
+			canExit: () => true,
+			cycleOutputStyle: noop,
+			availableThinkingLevels: () => ["off"],
+			onCycleThinking: noop,
+			cycleScopedModelForward: noop,
+			cycleScopedModelBackward: noop,
+			backgroundActiveDispatch: noop,
+			toggleFilesPane: noop,
+			openQueueNavigator: noop,
+			hasApprovalCommand: () => clipboard.latest() !== null,
+			copyCommand: () => {
+				void clipboard.copyLatest();
+			},
+		},
+		overlay: {
+			getState: () => overlayState,
+			closeOverlay: () => {
+				overlayState = "closed";
+			},
+			cancelPermission: () => {
+				cancelCount += 1;
+				overlayState = "closed";
+			},
+			confirmPermission: () => {
+				allowCount += 1;
+			},
+			stopTurnFromPermission: () => {
+				stopCount += 1;
+			},
+			canInspectMutation: () => false,
+			isInspectingMutation: () => false,
+			toggleMutationInspection: noop,
+			scrollMutationInspection: noop,
+			togglePermissionTerms: noop,
+			scrollPermissionCard: () => false,
+			canCopyPermissionCommand: () => bashBody.canCopyCommand(),
+			copyPermissionCommand: () => {
+				const cmd = bashBody.copyableCommand();
+				if (cmd !== null) {
+					void clipboard.copy(cmd, { onStatus: (message) => bashBody.setCopyStatus(message) });
+				}
+			},
+			cancelAskUser: noop,
+			toggleFooterDashboardState: noop,
+			toggleDispatchBoardOverlay: noop,
+			openModelOverlayState: noop,
+			openSkillsHubState: noop,
+			openTreeOverlayState: noop,
+			openTasksOverlayState: noop,
+			openDecisionsOverlayState: noop,
+		},
+		refreshFooter: noop,
+		dispatchBoard: { selectPrevious: noop, selectNext: noop, toggleDetail: noop },
+		watchSelectedDispatch: () => false,
+		steerSelectedDispatch: noop,
+		cancelSelectedDispatch: noop,
+		cancelActiveEditorBash: () => false,
+		isStreaming: () => false,
+		cancelActiveRun: noop,
+		editor,
+		editorSubmit: {
+			openExternalEditorForInput: noop,
+			interruptFromEditor: noop,
+			restoreQueuedFollowUpsToEditor: noop,
+		},
+		requestRender: () => tui.requestRender(),
+		notifications: { list: () => [], dismiss: noop, dismissAll: noop },
+		shutdown: {
+			stopTickers: noop,
+			disposeInteractiveTickers: noop,
+			disposeBeforeStatus: noop,
+			disposeProjectionPrimary: noop,
+			disposeStatus: noop,
+			disposeProjectionRemaining: noop,
+			disposeOverlay: noop,
+			stopAgentProgress: noop,
+			disposeChat: noop,
+			disposeSubscriptions: noop,
+		},
+		stopUi: noop,
+		cancelParkedCalls: noop,
+		onShutdown: async () => {},
+		registerInputListener: (listener) => tui.addInputListener(listener),
+		registerTerminalTeardown: noop,
+		signals: { takeInterruptOwnership: () => noop, on: noop, off: noop },
+		intervals: { setInterval: () => 0 as never, clearInterval: noop },
+	});
+	cleanups.push(() => controller.shutdown());
+	tui.addChild(editor);
+	tui.setFocus(editor);
+	tui.start();
+
+	// Default Alt+C on the approval card copies through the stub without allowing, denying, or stopping.
+	terminal.send("\x1bc");
+	await nextTurn();
+	assert.deepStrictEqual(copied, ["git status && git diff"]);
+	assert.equal(allowCount, 0);
+	assert.equal(cancelCount, 0);
+	assert.equal(stopCount, 0);
+	assert.equal(overlayState, "permission-confirm");
+	assert.match(stripTerminalSequences(bashBody.render(100).join("\n")), /Command copied to clipboard/);
+	assert.equal(notices.at(-1)?.key, "clipboard:copy");
+
+	// Leader Ctrl+G then c copies from the approval card.
+	terminal.send(ctrlG, "c");
+	await nextTurn();
+	assert.equal(copied.length, 2);
+	assert.equal(allowCount, 0);
+
+	// Rebinding pancode.command.copy updates card hint and active key; old default stops firing.
+	keys.reload({ "pancode.command.copy": "alt+y" });
+	assert.equal(permissionCopyKeyLabel({}), "Alt+Y");
+	assert.match(stripTerminalSequences(bashBody.render(100).join("\n")), /Alt\+Y.*copy/i);
+	terminal.send("\x1bc");
+	await nextTurn();
+	assert.equal(copied.length, 2);
+	terminal.send("\x1by");
+	await nextTurn();
+	assert.equal(copied.length, 3);
+
+	// Disabling pancode.command.copy hides the hint and disables direct + leader routes.
+	keys.reload({ "pancode.command.copy": [] });
+	assert.equal(permissionCopyKeyLabel({}), null);
+	assert.doesNotMatch(stripTerminalSequences(bashBody.render(100).join("\n")), /\bcopy\b/i);
+	terminal.send("\x1by", ctrlG, "c");
+	await nextTurn();
+	assert.equal(copied.length, 3);
+
+	// Back at the composer with default bindings, Alt+C and Ctrl+G c copy the recorded approval command.
+	keys.reload({});
+	overlayState = "closed";
+	terminal.send("\x1bc");
+	await nextTurn();
+	assert.equal(copied.length, 4);
+	terminal.send(ctrlG, "c");
+	await nextTurn();
+	assert.equal(copied.length, 5);
+
+	// The stubbed seam intercepted every copy; no OSC 52 sequence was written to the terminal.
+	assert.equal(terminal.output.includes("\x1b]52;"), false);
 });

@@ -11,7 +11,8 @@
 import { GLYPH } from "../core/glyphs.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import { stripTerminalSequences } from "../engine/tui.js";
-import { redactToolArgs } from "../lib/secrets/redaction.js";
+import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";
+import { redactSecretString, redactToolArgs } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 
 /** Write-only clipboard writer matching `src/engine/clipboard.ts` (`true` or a user-facing fallback). */
@@ -61,7 +62,7 @@ function normalizeCommandText(raw: string): string | null {
 	if (start >= end) return null;
 	const trimmed = lines.slice(start, end).join("\n");
 	if (hasDisallowedControlChars(trimmed)) return null;
-	return trimmed;
+	return redactCommandOutputSecrets(redactSecretString(trimmed));
 }
 
 function shellQuoteIfNeeded(arg: string): string {
@@ -113,7 +114,13 @@ export function extractApprovalCommand(view: ApprovalRequestView, invocation?: (
 				typeof record.script === "string" &&
 				record.script.trim().length > 0
 			) {
-				const argv = [record.interpreter.trim(), record.script.trim()];
+				const argv = [record.interpreter.trim()];
+				if (Array.isArray(record.interpreter_args)) {
+					for (const item of record.interpreter_args) {
+						if (typeof item === "string") argv.push(item);
+					}
+				}
+				argv.push(record.script.trim());
 				if (Array.isArray(record.args)) {
 					for (const item of record.args) {
 						if (typeof item === "string") argv.push(item);
