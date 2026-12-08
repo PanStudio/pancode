@@ -798,19 +798,8 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		this.bodyRows = Math.max(0, Math.floor(rows));
 	}
 
-	get keyboardScope(): "edit" | "browse" {
-		return this.addInput !== null ? "edit" : "browse";
-	}
-
 	get hasPendingInput(): boolean {
 		return this.addInput !== null || this.armedDrop !== undefined;
-	}
-
-	undoInput(): boolean {
-		if (!this.addInput) return false;
-		this.addInput.applyEdit("undo");
-		this.requestRender();
-		return true;
 	}
 
 	render(width: number): string[] {

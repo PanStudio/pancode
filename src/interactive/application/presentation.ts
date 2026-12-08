@@ -85,11 +85,9 @@ export function createAppPresentation(scope: ApplicationScope) {
 			if (!overlays) return false;
 			if (scope.arcade?.isOpen() === true) return false;
 			if (tui instanceof TuiAltScreen && tui.isSearchFocused) return false;
-			if (
-				overlays.isAskUserWaiting() ||
-				overlays.permissionCards().cardOnScreen() !== null ||
-				deps.toolRegistry?.hasParkedCalls() === true
-			) {
+			// Do not check toolRegistry.hasParkedCalls() here: calls park while a panel is open
+			// and re-surface when panelRouter.select() calls closeOverlay().
+			if (overlays.isAskUserWaiting() || overlays.permissionCards().cardOnScreen() !== null) {
 				return false;
 			}
 			if (state === "dispatch-board") {
