@@ -11,6 +11,12 @@
  * below the floor is reported once per turn, along with what is resident on the
  * connection so the cause is visible in the same line.
  *
+ * Token accounting uses provider-reported completion and reasoning counts
+ * whenever the stream supplies them, never double-counting reported totals and
+ * delta estimates. When only streamed delta characters are available, counts
+ * are explicitly labeled as estimated. No hidden stream logs are written, and
+ * cancellation stops the timer and suppresses any pending notice.
+ *
  * The watchdog observes; it never cancels a turn. A slow model is still a
  * working model, and the operator decides whether to abort.
  */
@@ -33,10 +39,15 @@ const DEGRADED_FLOOR_TOKENS_PER_SECOND = 2;
 
 const emitDegradedNotice = declareRuntimeNoticeProducer("degraded-inference", ["degraded"]);
 
+export type WatchdogTokenSource = "reported" | "estimated";
+
 interface DegradedInferenceReport {
 	elapsedMs: number;
 	tokens: number;
 	tokensPerSecond: number;
+	tokenSource: WatchdogTokenSource;
+	reasoningTokens: number;
+	reasoningSource: WatchdogTokenSource | "none";
 }
 
 interface DegradedInferenceTiming {
@@ -58,9 +69,22 @@ interface DegradedInferenceOptions extends DegradedInferenceTiming {
 	onDegraded: (report: DegradedInferenceReport) => void;
 }
 
+interface WatchdogAccountingSnapshot {
+	tokens: number;
+	tokenSource: WatchdogTokenSource;
+	reasoningTokens: number;
+	reasoningSource: WatchdogTokenSource | "none";
+}
+
+interface WatchdogAccounting {
+	/** Record streamed text/tool/reasoning delta characters for fallback estimation and staleness tracking. */
+	recordDelta: (chars: number, isReasoning: boolean) => void;
+	/** Record cumulative provider-reported completion/reasoning counts (replaces estimates without double-counting). */
+	setReportedUsage: (usage: { completionTokens?: number; reasoningTokens?: number }) => void;
+	snapshot: () => WatchdogAccountingSnapshot;
+}
+
 interface DegradedInferenceWatchdog {
-	/** Record generated tokens (output plus reasoning; both are work the server did). */
-	addTokens: (count: number) => void;
 	stop: () => void;
 }
 
@@ -70,18 +94,196 @@ function defaultTimer(fn: () => void, ms: number): { cancel: () => void } {
 	return { cancel: () => clearInterval(handle) };
 }
 
+function finiteNonNegative(value: number | undefined): number {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function finiteNonNegativeOrUndefined(value: number | undefined): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
+}
+
 /**
- * Start watching a prediction's token rate. Call {@link
- * DegradedInferenceWatchdog.addTokens} as fragments arrive and `stop()` when the
- * turn ends, in a `finally`, so a failed turn never leaves a timer behind.
+ * In OpenAI-compatible SSE streaming, `onProviderStreamEvent` observes a chunk's
+ * usage right before that same chunk's small delta pushes onto the stream. A
+ * single small trailing delta belongs to that reported chunk; multiple deltas or
+ * a large burst without a usage increase means the reported count has gone stale.
  */
-function startDegradedInferenceWatchdog(options: DegradedInferenceOptions): DegradedInferenceWatchdog {
+const SINGLE_CHUNK_PAIRED_DELTA_MAX_CHARS = 64;
+
+function staleCharsAfterReport(deltas: number, totalCharsAfter: number, pairedDeltaChars: number): number {
+	if (deltas >= 2) return Math.max(0, totalCharsAfter - pairedDeltaChars);
+	if (deltas === 1 && totalCharsAfter > SINGLE_CHUNK_PAIRED_DELTA_MAX_CHARS) return totalCharsAfter;
+	return 0;
+}
+
+/**
+ * Strictly O(1)-memory token accounting shared across pre-start and active
+ * streaming so interleaved pre-start deltas and usage updates keep exact
+ * causal order and multi-delta staleness without buffering unbounded events.
+ */
+function createWatchdogAccounting(): WatchdogAccounting {
+	let totalChars = 0;
+	let reasoningChars = 0;
+	let nonReasoningChars = 0;
+	let reportedCompletionTokens = 0;
+	let reportedReasoningTokens = 0;
+	let hasReportedCompletion = false;
+	let hasReportedReasoning = false;
+	let completionDeltasSinceIncrease = 0;
+	let charsAfterCompletionIncrease = 0;
+	let completionPairedDeltaChars = 0;
+	let reasoningDeltasSinceIncrease = 0;
+	let reasoningCharsAfterIncrease = 0;
+	let reasoningPairedDeltaChars = 0;
+
+	const currentReasoning = (): {
+		tokens: number;
+		source: WatchdogTokenSource | "none";
+	} => {
+		if (reportedReasoningTokens > 0) {
+			const stale = staleCharsAfterReport(
+				reasoningDeltasSinceIncrease,
+				reasoningCharsAfterIncrease,
+				reasoningPairedDeltaChars,
+			);
+			if (stale > 0) {
+				return {
+					tokens: reportedReasoningTokens + ceilChars(stale),
+					source: "estimated",
+				};
+			}
+			return { tokens: reportedReasoningTokens, source: "reported" };
+		}
+		if (reasoningChars > 0) {
+			return { tokens: ceilChars(reasoningChars), source: "estimated" };
+		}
+		return { tokens: 0, source: "none" };
+	};
+
+	const snapshot = (): WatchdogAccountingSnapshot => {
+		const reasoning = currentReasoning();
+		if (reportedCompletionTokens > 0) {
+			const staleCompletion = staleCharsAfterReport(
+				completionDeltasSinceIncrease,
+				charsAfterCompletionIncrease,
+				completionPairedDeltaChars,
+			);
+			const baseTotal =
+				staleCompletion > 0 ? reportedCompletionTokens + ceilChars(staleCompletion) : reportedCompletionTokens;
+			// Only a fresh provider-reported reasoning count may raise total above
+			// completion (to preserve part <= whole on a provider anomaly). Stale or
+			// estimated reasoning is always clamped so a chars/4 estimate can never
+			// override a fresh provider-reported completion total.
+			if (reasoning.source === "reported") {
+				const tokens = Math.max(baseTotal, reasoning.tokens);
+				return {
+					tokens,
+					tokenSource: staleCompletion > 0 && baseTotal > reasoning.tokens ? "estimated" : "reported",
+					reasoningTokens: reasoning.tokens,
+					reasoningSource: "reported",
+				};
+			}
+			const clampedReasoning = Math.min(reasoning.tokens, baseTotal);
+			return {
+				tokens: baseTotal,
+				tokenSource: staleCompletion > 0 ? "estimated" : "reported",
+				reasoningTokens: clampedReasoning,
+				reasoningSource: clampedReasoning > 0 ? reasoning.source : "none",
+			};
+		}
+		if (reportedReasoningTokens > 0) {
+			const nonReasoningTokens = ceilChars(nonReasoningChars);
+			const tokens = reasoning.tokens + nonReasoningTokens;
+			return {
+				tokens,
+				tokenSource: reasoning.source === "reported" && nonReasoningTokens === 0 ? "reported" : "estimated",
+				reasoningTokens: reasoning.tokens,
+				reasoningSource: reasoning.source,
+			};
+		}
+		if (totalChars > 0) {
+			const estimatedTotal = ceilChars(totalChars);
+			const clampedReasoning = Math.min(ceilChars(reasoningChars), estimatedTotal);
+			return {
+				tokens: estimatedTotal,
+				tokenSource: "estimated",
+				reasoningTokens: clampedReasoning,
+				reasoningSource: clampedReasoning > 0 ? "estimated" : "none",
+			};
+		}
+		return {
+			tokens: 0,
+			tokenSource: hasReportedCompletion || hasReportedReasoning ? "reported" : "estimated",
+			reasoningTokens: 0,
+			reasoningSource: "none",
+		};
+	};
+
+	return {
+		recordDelta: (chars, isReasoning) => {
+			const n = finiteNonNegative(chars);
+			if (n === 0) return;
+			totalChars += n;
+			if (isReasoning) {
+				reasoningChars += n;
+				if (reportedReasoningTokens > 0) {
+					reasoningDeltasSinceIncrease += 1;
+					reasoningCharsAfterIncrease += n;
+					if (reasoningDeltasSinceIncrease === 1 && n <= SINGLE_CHUNK_PAIRED_DELTA_MAX_CHARS) {
+						reasoningPairedDeltaChars = n;
+					}
+				}
+			} else {
+				nonReasoningChars += n;
+			}
+			if (reportedCompletionTokens > 0) {
+				completionDeltasSinceIncrease += 1;
+				charsAfterCompletionIncrease += n;
+				if (completionDeltasSinceIncrease === 1 && n <= SINGLE_CHUNK_PAIRED_DELTA_MAX_CHARS) {
+					completionPairedDeltaChars = n;
+				}
+			}
+		},
+		setReportedUsage: (usage) => {
+			const completion = finiteNonNegativeOrUndefined(usage.completionTokens);
+			if (completion !== undefined) {
+				hasReportedCompletion = true;
+				if (completion > reportedCompletionTokens) {
+					reportedCompletionTokens = completion;
+					completionDeltasSinceIncrease = 0;
+					charsAfterCompletionIncrease = 0;
+					completionPairedDeltaChars = 0;
+				}
+			}
+			const reasoning = finiteNonNegativeOrUndefined(usage.reasoningTokens);
+			if (reasoning !== undefined) {
+				hasReportedReasoning = true;
+				if (reasoning > reportedReasoningTokens) {
+					reportedReasoningTokens = reasoning;
+					reasoningDeltasSinceIncrease = 0;
+					reasoningCharsAfterIncrease = 0;
+					reasoningPairedDeltaChars = 0;
+				}
+			}
+		},
+		snapshot,
+	};
+}
+
+/**
+ * Start watching a prediction's token rate against `accounting`. Call `stop()`
+ * when the turn ends, in a `finally`, so a failed turn never leaves a timer
+ * behind.
+ */
+function startDegradedInferenceWatchdog(
+	accounting: WatchdogAccounting,
+	options: DegradedInferenceOptions,
+): DegradedInferenceWatchdog {
 	const monotonicNow = options.monotonicNow ?? (() => performance.now());
 	const graceMs = options.graceMs ?? DEGRADED_GRACE_MS;
 	const floor = options.floorTokensPerSecond ?? DEGRADED_FLOOR_TOKENS_PER_SECOND;
 	const pollMs = options.pollMs ?? 5_000;
 	const startedAt = monotonicNow();
-	let tokens = 0;
 	let reported = false;
 	let stopped = false;
 
@@ -89,12 +291,20 @@ function startDegradedInferenceWatchdog(options: DegradedInferenceOptions): Degr
 		if (reported || stopped) return;
 		const elapsedMs = rawDurationMs(startedAt, monotonicNow());
 		if (elapsedMs < graceMs) return;
-		const tokensPerSecond = tokens / (elapsedMs / 1000);
+		const snapshot = accounting.snapshot();
+		const tokensPerSecond = snapshot.tokens / (elapsedMs / 1000);
 		if (tokensPerSecond >= floor) return;
 		reported = true;
 		timer.cancel();
 		try {
-			options.onDegraded({ elapsedMs, tokens, tokensPerSecond });
+			options.onDegraded({
+				elapsedMs,
+				tokens: snapshot.tokens,
+				tokensPerSecond,
+				tokenSource: snapshot.tokenSource,
+				reasoningTokens: snapshot.reasoningTokens,
+				reasoningSource: snapshot.reasoningSource,
+			});
 		} catch {
 			// A notice sink failure must never escape into the turn it describes.
 		}
@@ -103,9 +313,6 @@ function startDegradedInferenceWatchdog(options: DegradedInferenceOptions): Degr
 	const timer = (options.setTimer ?? defaultTimer)(check, pollMs);
 
 	return {
-		addTokens: (count) => {
-			if (Number.isFinite(count) && count > 0) tokens += count;
-		},
 		stop: () => {
 			if (stopped) return;
 			stopped = true;
@@ -123,6 +330,11 @@ export interface WatchDegradedInferenceOptions {
 	listResident?: () => Promise<ResidentModelInfo[]>;
 	timing?: DegradedInferenceTiming;
 }
+
+export type DegradedInferenceStream = AssistantMessageEventStream & {
+	/** Feed cumulative provider-reported completion/reasoning token counts without double-counting delta estimates. */
+	reportReportedUsage: (usage: { completionTokens?: number; reasoningTokens?: number }) => void;
+};
 
 function describeResident(entry: ResidentModelInfo): string {
 	const { sizeBytes, sizeVramBytes } = entry;
@@ -156,13 +368,6 @@ async function residentSummary(options: WatchDegradedInferenceOptions): Promise<
 	}
 }
 
-function generatedChars(event: AssistantMessageEvent): number {
-	if (event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta") {
-		return event.delta.length;
-	}
-	return 0;
-}
-
 const runningWatchdogs = new Set<DegradedInferenceWatchdog>();
 
 /**
@@ -173,17 +378,18 @@ const runningWatchdogs = new Set<DegradedInferenceWatchdog>();
  *
  * The clock starts at the `start` event, which both local paths push once the
  * server has answered the request, so a model load is never judged as slow
- * generation. Text, reasoning, and tool-call fragments all count. The watch
- * ends at `done`, `error`, `end()`, or abort, and an abort also suppresses a
- * notice still waiting on its resident listing.
+ * generation. Text, reasoning, and tool-call fragments all count, with actual
+ * provider-reported reasoning/completion counts preferred over character-based
+ * estimates and estimates labeled explicitly. The watch ends at `done`,
+ * `error`, `end()`, or abort, and an abort suppresses any pending notice.
  */
-export function createDegradedInferenceStream(options: WatchDegradedInferenceOptions): AssistantMessageEventStream {
-	const stream = createAssistantMessageEventStream();
+export function createDegradedInferenceStream(options: WatchDegradedInferenceOptions): DegradedInferenceStream {
+	const stream = createAssistantMessageEventStream() as DegradedInferenceStream;
 	const push = stream.push.bind(stream);
 	const end = stream.end.bind(stream);
+	const accounting = createWatchdogAccounting();
 	let watchdog: DegradedInferenceWatchdog | null = null;
 	let stopped = false;
-	let generated = 0;
 	const aborted = (): boolean => options.signal?.aborted === true;
 	const stop = (): void => {
 		stopped = true;
@@ -202,15 +408,27 @@ export function createDegradedInferenceStream(options: WatchDegradedInferenceOpt
 				residents === undefined
 					? "The resident models on the connection could not be listed."
 					: `Resident there: ${residents}.`;
+			const countText =
+				report.tokenSource === "reported" ? `${report.tokens} reported tokens` : `~${report.tokens} estimated tokens`;
+			const rateText = report.tokenSource === "reported" ? `${rate} tok/s` : `~${rate} est. tok/s`;
+			const reasoningNote =
+				report.reasoningTokens > 0 && report.reasoningSource === "reported"
+					? `, including ${report.reasoningTokens} reported reasoning tokens`
+					: report.reasoningTokens > 0 && report.reasoningSource === "estimated"
+						? `, including ~${report.reasoningTokens} estimated reasoning tokens`
+						: "";
 			emitDegradedNotice({
 				kind: "degraded",
 				level: "warning",
 				connectionId: options.connectionId,
 				runtimeId: options.runtimeId,
 				model: options.model,
-				message: `'${options.model}' on '${options.connectionId}' has generated ${report.tokens} tokens in ${seconds}s (${rate} tok/s); inference is running far below GPU speed, which is what a spill to CPU looks like. ${residentLine} Unload a co-resident model or lower the context window.`,
+				message: `'${options.model}' on '${options.connectionId}' has generated ${countText}${reasoningNote} in ${seconds}s (${rateText}); inference is running far below GPU speed, which is what a spill to CPU looks like. ${residentLine} Unload a co-resident model or lower the context window.`,
 				detail: {
 					tokens: report.tokens,
+					tokenSource: report.tokenSource,
+					reasoningTokens: report.reasoningTokens,
+					reasoningSource: report.reasoningSource,
 					elapsedMs: report.elapsedMs,
 					tokensPerSecond: Number(rate),
 					...(residents !== undefined ? { residents } : {}),
@@ -218,16 +436,21 @@ export function createDegradedInferenceStream(options: WatchDegradedInferenceOpt
 			});
 		});
 	};
+	stream.reportReportedUsage = (usage) => {
+		if (stopped || aborted()) return;
+		accounting.setReportedUsage(usage);
+	};
 	stream.push = (event: AssistantMessageEvent): void => {
 		if (event.type === "start" && watchdog === null && !stopped && !aborted()) {
-			watchdog = startDegradedInferenceWatchdog({ ...options.timing, onDegraded });
+			watchdog = startDegradedInferenceWatchdog(accounting, { ...options.timing, onDegraded });
 			runningWatchdogs.add(watchdog);
 		}
-		const chars = generatedChars(event);
-		if (chars > 0) {
-			const before = ceilChars(generated);
-			generated += chars;
-			watchdog?.addTokens(ceilChars(generated) - before);
+		if (!stopped && !aborted()) {
+			if (event.type === "text_delta" || event.type === "toolcall_delta") {
+				accounting.recordDelta(event.delta.length, false);
+			} else if (event.type === "thinking_delta") {
+				accounting.recordDelta(event.delta.length, true);
+			}
 		}
 		if (event.type === "done" || event.type === "error") stop();
 		push(event);

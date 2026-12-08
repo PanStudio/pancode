@@ -6,6 +6,19 @@ import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { resolveModelCapabilities } from "./model-capabilities.js";
 import { inferLocalModelFamily, isHarmonyModelId } from "./model-family.js";
 import {
+	probeEvidenceFromCachedRecord,
+	readCachedReasoningProbe,
+	routeProbeVersionKey,
+} from "./probe/reasoning-cache.js";
+import {
+	buildRouteReasoningCapabilityRecord,
+	needsReasoningAnswerHeadroom,
+	type RouteProbeEvidence,
+	type RouteReasoningCapabilityRecord,
+	type TranslatedReasoningIntent,
+	translateReasoningIntent,
+} from "./route-reasoning-control.js";
+import {
 	defaultAnthropicBudgetForLevel,
 	defaultAnthropicEffortForLevel,
 	type ThinkingEffortByLevel,
@@ -101,6 +114,10 @@ export interface ResolvedModelRuntimeCapabilities {
 	thinking: ResolvedThinkingCapability;
 	request: ResolvedRequestCapability;
 	response: ResolvedResponseCapability;
+	/** Per-route intersected capability record (transport + model_info + family + cached probe). */
+	routeControl: RouteReasoningCapabilityRecord;
+	/** Translated wire intent derived purely from `routeControl` without emitting ignored knobs. */
+	wireTranslation: TranslatedReasoningIntent;
 }
 
 interface ResolveRuntimeCapabilitiesInput {
@@ -114,6 +131,8 @@ interface ResolveRuntimeCapabilitiesInput {
 	configuredThinkingLevel?: ThinkingLevel;
 	adaptiveThinking?: boolean;
 	thinkingLevelMap?: ThinkingEffortByLevel;
+	chatTemplateKwargsUnsupported?: boolean;
+	probeEvidence?: RouteProbeEvidence;
 }
 
 interface CapabilityHints {
@@ -150,6 +169,18 @@ interface PancodeRuntimeMetadata {
 		thinkingControlRuntime?: CapabilityFlags["thinkingControlRuntime"];
 		reasoningLevels?: CapabilityFlags["reasoningLevels"];
 		reasoningDefaultLevel?: CapabilityFlags["reasoningDefaultLevel"];
+		reasoningOffReachable?: CapabilityFlags["reasoningOffReachable"];
+		reasoningNumericEffort?: CapabilityFlags["reasoningNumericEffort"];
+		reasoningBudgetCap?: CapabilityFlags["reasoningBudgetCap"];
+		allowedOpenAIParams?: CapabilityFlags["allowedOpenAIParams"];
+		chatTemplateKwargsAllowed?: CapabilityFlags["chatTemplateKwargsAllowed"];
+		chatTemplateKwargsUnsupported?: boolean;
+		preserveThinking?: CapabilityFlags["preserveThinking"];
+		toolCallArgumentsFormat?: CapabilityFlags["toolCallArgumentsFormat"];
+		outputLimitSource?: CapabilityFlags["outputLimitSource"];
+		servedSamplingDefaults?: CapabilityFlags["servedSamplingDefaults"];
+		recommendedSampling?: CapabilityFlags["recommendedSampling"];
+		probeEvidence?: RouteProbeEvidence;
 		quirks?: LocalModelQuirks;
 	};
 	compat?: {
@@ -223,14 +254,18 @@ const MEMORY_ALWAYS_ON_MODEL_MIN_OUTPUT_TOKENS = 4_000;
 export function memoryInterventionModelMaxTokens(input: {
 	configuredMaxTokens: number;
 	thinkingMechanism: ThinkingMechanism;
+	offReachable?: CapabilityFlags["reasoningOffReachable"];
 	modelMaxTokens?: number;
 }): number {
 	const configured =
 		Number.isSafeInteger(input.configuredMaxTokens) && input.configuredMaxTokens > 0 ? input.configuredMaxTokens : 1;
-	const requested =
-		input.thinkingMechanism === "always-on"
-			? Math.max(configured * 2, MEMORY_ALWAYS_ON_MODEL_MIN_OUTPUT_TOKENS)
-			: configured;
+	const needsHeadroom = needsReasoningAnswerHeadroom({
+		reasoning: input.thinkingMechanism !== "none",
+		thinkingLevel: "off",
+		mechanism: input.thinkingMechanism,
+		...(input.offReachable ? { offReachable: input.offReachable } : {}),
+	});
+	const requested = needsHeadroom ? Math.max(configured * 2, MEMORY_ALWAYS_ON_MODEL_MIN_OUTPUT_TOKENS) : configured;
 	const modelCap = input.modelMaxTokens;
 	return typeof modelCap === "number" && Number.isSafeInteger(modelCap) && modelCap > 0
 		? Math.min(requested, modelCap)
@@ -624,7 +659,6 @@ function onOffReasoningEffort(thinkingActive: boolean): string {
 function resolveFamilyChatTemplateKwargs(
 	quirks: LocalModelQuirks | undefined,
 	effectiveLevel: ThinkingLevel,
-	configuredLevel: ThinkingLevel,
 ): Record<string, boolean | string | number> | undefined {
 	const block = quirks?.chatTemplateKwargs ?? quirks?.thinking?.chatTemplateKwargs;
 	if (!block) return undefined;
@@ -636,7 +670,7 @@ function resolveFamilyChatTemplateKwargs(
 	}
 	if (block.byLevel) {
 		const byLevel = block.byLevel;
-		const val = byLevel.values[effectiveLevel] ?? byLevel.values[configuredLevel];
+		const val = byLevel.values[effectiveLevel];
 		if (val !== undefined) {
 			out[byLevel.key] = val;
 		}
@@ -654,11 +688,13 @@ function resolveRequestCapability(
 	thinking: ResolvedThinkingCapability,
 	parser: ResponseParserKind,
 	runtimeId: string,
-	quirks?: LocalModelQuirks,
+	quirks: LocalModelQuirks | undefined,
+	routeControl: RouteReasoningCapabilityRecord,
+	wireTranslation: TranslatedReasoningIntent,
 ): ResolvedRequestCapability {
 	const request: ResolvedRequestCapability = { budgetEnforcement: thinking.budgetEnforcement };
 	const effortOnly = REASONING_EFFORT_ONLY_RUNTIMES.has(runtimeId);
-	const familyKwargs = resolveFamilyChatTemplateKwargs(quirks, thinking.effectiveLevel, thinking.configuredLevel);
+	const familyKwargs = resolveFamilyChatTemplateKwargs(quirks, thinking.effectiveLevel);
 	if (familyKwargs && effortOnly) {
 		request.undeliverableChatTemplateKwargs = {
 			keys: Object.keys(familyKwargs),
@@ -692,40 +728,190 @@ function resolveRequestCapability(
 		if (!thinking.thinkingActive) request.reasoningEffort = onOffReasoningEffort(false);
 		else if (thinking.mechanism === "on-off") request.reasoningEffort = onOffReasoningEffort(true);
 	}
+	const rejectedEfforts = new Set(routeControl.probeEvidence?.rejectedEfforts ?? []);
+	if (request.reasoningEffort !== undefined && rejectedEfforts.has(request.reasoningEffort)) {
+		delete request.reasoningEffort;
+	}
+	if (request.chatTemplateKwargs) {
+		if (
+			typeof request.chatTemplateKwargs.reasoning_effort === "string" &&
+			rejectedEfforts.has(request.chatTemplateKwargs.reasoning_effort)
+		) {
+			delete request.chatTemplateKwargs.reasoning_effort;
+		}
+		if (wireTranslation.omittedParameters.includes("chat_template_kwargs.enable_thinking")) {
+			delete request.chatTemplateKwargs.enable_thinking;
+		}
+		if (Object.keys(request.chatTemplateKwargs).length === 0) {
+			delete request.chatTemplateKwargs;
+		}
+	}
 	return request;
 }
 
 export function resolveModelRuntimeCapabilities(
 	input: ResolveRuntimeCapabilitiesInput,
 ): ResolvedModelRuntimeCapabilities {
-	const family = capabilityFamily(input);
-	const quirks = resolveQuirks(input);
-	const parser = resolveResponseParser(input, family);
-	const thinking = resolveThinkingCapability(input, quirks, parser);
+	const effectiveCapabilities: CapabilityFlags =
+		input.probeEvidence?.reasoningObserved === true && !input.capabilities.reasoning
+			? { ...input.capabilities, reasoning: true }
+			: input.capabilities;
+	const effectiveInput: ResolveRuntimeCapabilitiesInput =
+		effectiveCapabilities === input.capabilities ? input : { ...input, capabilities: effectiveCapabilities };
+	const family = capabilityFamily(effectiveInput);
+	const quirks = resolveQuirks(effectiveInput);
+	const parser = resolveResponseParser(effectiveInput, family);
+	const rawThinking = resolveThinkingCapability(effectiveInput, quirks, parser);
+	// If an on-off route with no discrete effort levels is proven by explicit
+	// route/probe evidence to ignore `off`, classify it honestly as `always-on`
+	// and strip stale off-control kwargs/effort/budget so no ignored knobs survive.
+	const provenAlwaysOn =
+		rawThinking.mechanism === "on-off" &&
+		parser !== "harmony" &&
+		(effectiveInput.probeEvidence?.offReachable === "unattainable" ||
+			effectiveCapabilities.reasoningOffReachable === "unattainable");
+	const baseThinking: ResolvedThinkingCapability = (() => {
+		if (!provenAlwaysOn) return rawThinking;
+		const {
+			effort: _staleEffort,
+			budgetTokens: _staleBudget,
+			chatTemplateKwargs: _staleKwargs,
+			...cleanRaw
+		} = rawThinking;
+		const soleLevel = LEVELS_ALWAYS_ON[0] ?? "high";
+		const alwaysOnNotice =
+			rawThinking.configuredLevel !== soleLevel
+				? {
+						noticeKind: "always-on" as const,
+						notice: `${rawThinking.configuredLevel} was ignored because thinking is always on`,
+					}
+				: { noticeKind: "applied" as const, notice: "" };
+		return {
+			...cleanRaw,
+			mechanism: "always-on",
+			thinkingActive: true,
+			effectiveLevel: soleLevel,
+			supportedLevels: LEVELS_ALWAYS_ON,
+			display: thinkingLevelDisplayWord("always-on", soleLevel),
+			...alwaysOnNotice,
+		};
+	})();
+	const mergedEffortByLevel =
+		effectiveInput.thinkingLevelMap || quirks?.thinking?.effortByLevel
+			? { ...(effectiveInput.thinkingLevelMap ?? {}), ...(quirks?.thinking?.effortByLevel ?? {}) }
+			: undefined;
+	const routeControl = buildRouteReasoningCapabilityRecord({
+		runtimeId: effectiveInput.runtimeId,
+		apiFamily: effectiveInput.apiFamily ?? null,
+		capabilities: effectiveCapabilities,
+		mechanism: baseThinking.mechanism,
+		supportedLevels: baseThinking.supportedLevels,
+		budgetEnforcement: baseThinking.budgetEnforcement,
+		harmony: parser === "harmony",
+		...(quirks ? { quirks } : {}),
+		...(effectiveInput.thinkingLevelMap ? { thinkingLevelMap: effectiveInput.thinkingLevelMap } : {}),
+		...(effectiveInput.chatTemplateKwargsUnsupported !== undefined
+			? { chatTemplateKwargsUnsupported: effectiveInput.chatTemplateKwargsUnsupported }
+			: {}),
+		...(effectiveInput.probeEvidence ? { probeEvidence: effectiveInput.probeEvidence } : {}),
+	});
+	const wireTranslation = translateReasoningIntent(routeControl, baseThinking.configuredLevel, quirks, {
+		harmony: parser === "harmony",
+		...(effectiveCapabilities.thinkingFormat ? { thinkingFormat: effectiveCapabilities.thinkingFormat } : {}),
+		...(mergedEffortByLevel ? { effortByLevel: mergedEffortByLevel } : {}),
+	});
+	// When route metadata or probe evidence proves `off` cannot disable reasoning,
+	// never advertise `off` as a reachable level (at any configured level) and
+	// clear stale pre-conversion effort/budget/kwargs when `off` was requested.
+	const offUnattainable =
+		routeControl.offReachable === "unattainable" &&
+		baseThinking.mechanism !== "none" &&
+		baseThinking.mechanism !== "always-on" &&
+		parser !== "harmony";
+	const thinking: ResolvedThinkingCapability = (() => {
+		if (offUnattainable && baseThinking.configuredLevel === "off") {
+			const {
+				effort: _staleEffort,
+				budgetTokens: _staleBudget,
+				chatTemplateKwargs: _staleKwargs,
+				...cleanBase
+			} = baseThinking;
+			return {
+				...cleanBase,
+				thinkingActive: true,
+				effectiveLevel: wireTranslation.effectiveLevel,
+				supportedLevels: routeControl.effortEnum,
+				display: thinkingLevelDisplayWord(baseThinking.mechanism, wireTranslation.effectiveLevel),
+				noticeKind: !baseThinking.thinkingActive ? "always-on" : baseThinking.noticeKind,
+				notice: baseThinking.notice || wireTranslation.notice,
+				...(wireTranslation.wire.reasoningEffort !== undefined ? { effort: wireTranslation.wire.reasoningEffort } : {}),
+				...(wireTranslation.wire.budgetTokens !== undefined ? { budgetTokens: wireTranslation.wire.budgetTokens } : {}),
+				...(wireTranslation.wire.chatTemplateKwargs !== undefined
+					? { chatTemplateKwargs: { ...wireTranslation.wire.chatTemplateKwargs } }
+					: {}),
+			};
+		}
+		if (offUnattainable && baseThinking.supportedLevels.includes("off")) {
+			return {
+				...baseThinking,
+				supportedLevels: routeControl.effortEnum,
+			};
+		}
+		return baseThinking;
+	})();
 	const result: ResolvedModelRuntimeCapabilities = {
-		connectionId: input.connectionId ?? null,
-		runtimeId: input.runtimeId,
-		apiFamily: input.apiFamily ?? null,
-		modelId: input.modelId,
+		connectionId: effectiveInput.connectionId ?? null,
+		runtimeId: effectiveInput.runtimeId,
+		apiFamily: effectiveInput.apiFamily ?? null,
+		modelId: effectiveInput.modelId,
 		family,
-		capabilities: input.capabilities,
+		capabilities: effectiveCapabilities,
 		thinking,
 		request: resolveRequestCapability(
 			thinking,
 			parser,
-			input.runtimeId === "litellm" ? (input.capabilities.thinkingControlRuntime ?? input.runtimeId) : input.runtimeId,
+			effectiveInput.runtimeId === "litellm"
+				? (effectiveCapabilities.thinkingControlRuntime ?? effectiveInput.runtimeId)
+				: effectiveInput.runtimeId,
 			quirks,
+			routeControl,
+			wireTranslation,
 		),
 		response: {
 			parser,
 			stripTokenizerSentinels: true,
 			...(parser === "harmony"
-				? { recoveredReasoningField: resolveRecoveredReasoningField(quirks, input.runtimeId) }
+				? { recoveredReasoningField: resolveRecoveredReasoningField(quirks, effectiveInput.runtimeId) }
 				: {}),
 		},
+		routeControl,
+		wireTranslation,
 	};
 	if (quirks) result.quirks = quirks;
 	return result;
+}
+
+function cachedRouteProbeEvidence(
+	connection: Pick<ConnectionDescriptor, "id" | "url">,
+	runtimeId: string,
+	modelId: string,
+	capabilities: CapabilityFlags,
+): RouteProbeEvidence | undefined {
+	if (!connection.url || modelId.length === 0) return undefined;
+	const routeVersion = routeProbeVersionKey({
+		runtimeId,
+		controlRuntime: capabilities.thinkingControlRuntime ?? runtimeId,
+		contextWindow: capabilities.contextWindow,
+		maxTokens: capabilities.maxTokens,
+	});
+	return probeEvidenceFromCachedRecord(
+		readCachedReasoningProbe({
+			connectionId: connection.id,
+			baseUrl: connection.url,
+			modelId,
+			routeVersion,
+		}),
+	);
 }
 
 function resolveModelRuntimeCapabilitiesForStatus(
@@ -742,6 +928,7 @@ function resolveModelRuntimeCapabilitiesForStatus(
 		detectedReasoning: options?.detectedReasoning ?? null,
 	});
 	const runtimeId = status.runtime?.id ?? status.connection.runtime;
+	const probeEvidence = cachedRouteProbeEvidence(status.connection, runtimeId, modelId, capabilities);
 	return resolveModelRuntimeCapabilities({
 		connectionId: status.connection.id,
 		runtimeId,
@@ -750,6 +937,7 @@ function resolveModelRuntimeCapabilitiesForStatus(
 		capabilities,
 		kbHit,
 		...thinkingHintsForCatalogModel(runtimeId, modelId),
+		...(probeEvidence ? { probeEvidence } : {}),
 		...(options?.configuredThinkingLevel ? { configuredThinkingLevel: options.configuredThinkingLevel } : {}),
 	});
 }
@@ -830,9 +1018,7 @@ function thinkingFormatFromModelApi(api: Api): CapabilityFlags["thinkingFormat"]
 
 function capabilitiesFromModel(model: Model<Api> & PancodeRuntimeMetadata): CapabilityFlags {
 	const format = model.compat?.thinkingFormat ?? thinkingFormatFromModelApi(model.api);
-	const controlRuntime = model.pancode?.thinkingControlRuntime;
-	const reasoningLevels = model.pancode?.reasoningLevels;
-	const reasoningDefaultLevel = model.pancode?.reasoningDefaultLevel;
+	const p = model.pancode;
 	const caps: CapabilityFlags = {
 		chat: true,
 		tools: true,
@@ -844,9 +1030,19 @@ function capabilitiesFromModel(model: Model<Api> & PancodeRuntimeMetadata): Capa
 		fim: false,
 		contextWindow: model.contextWindow,
 		maxTokens: model.maxTokens,
-		...(controlRuntime ? { thinkingControlRuntime: controlRuntime } : {}),
-		...(reasoningLevels ? { reasoningLevels } : {}),
-		...(reasoningDefaultLevel ? { reasoningDefaultLevel } : {}),
+		...(p?.thinkingControlRuntime ? { thinkingControlRuntime: p.thinkingControlRuntime } : {}),
+		...(p?.reasoningLevels ? { reasoningLevels: p.reasoningLevels } : {}),
+		...(p?.reasoningDefaultLevel ? { reasoningDefaultLevel: p.reasoningDefaultLevel } : {}),
+		...(p?.reasoningOffReachable ? { reasoningOffReachable: p.reasoningOffReachable } : {}),
+		...(p?.reasoningNumericEffort !== undefined ? { reasoningNumericEffort: p.reasoningNumericEffort } : {}),
+		...(p?.reasoningBudgetCap !== undefined ? { reasoningBudgetCap: p.reasoningBudgetCap } : {}),
+		...(p?.allowedOpenAIParams ? { allowedOpenAIParams: p.allowedOpenAIParams } : {}),
+		...(p?.chatTemplateKwargsAllowed !== undefined ? { chatTemplateKwargsAllowed: p.chatTemplateKwargsAllowed } : {}),
+		...(p?.preserveThinking !== undefined ? { preserveThinking: p.preserveThinking } : {}),
+		...(p?.toolCallArgumentsFormat ? { toolCallArgumentsFormat: p.toolCallArgumentsFormat } : {}),
+		...(p?.outputLimitSource ? { outputLimitSource: p.outputLimitSource } : {}),
+		...(p?.servedSamplingDefaults ? { servedSamplingDefaults: p.servedSamplingDefaults } : {}),
+		...(p?.recommendedSampling ? { recommendedSampling: p.recommendedSampling } : {}),
 	};
 	if (
 		format === "qwen-chat-template" ||
@@ -877,6 +1073,10 @@ export function resolveModelRuntimeCapabilitiesForModel<TApi extends Api>(
 		capabilities: caps,
 		...thinkingHintsForModel(model),
 		...(metadata?.quirks ? { quirks: metadata.quirks } : {}),
+		...(metadata?.chatTemplateKwargsUnsupported !== undefined
+			? { chatTemplateKwargsUnsupported: metadata.chatTemplateKwargsUnsupported }
+			: {}),
+		...(metadata?.probeEvidence ? { probeEvidence: metadata.probeEvidence } : {}),
 		kbHit: metadata?.family
 			? {
 					matchKind: "family",
@@ -900,6 +1100,7 @@ export function resolveConnectionRuntimeCapabilities(
 	configuredThinkingLevel?: ThinkingLevel,
 ): ResolvedModelRuntimeCapabilities {
 	const kbHit = knowledgeBase?.lookup(wireModelId, runtime.id) ?? null;
+	const probeEvidence = cachedRouteProbeEvidence(connection, runtime.id, wireModelId, capabilities);
 	return resolveModelRuntimeCapabilities({
 		connectionId: connection.id,
 		runtimeId: runtime.id,
@@ -908,6 +1109,7 @@ export function resolveConnectionRuntimeCapabilities(
 		capabilities,
 		kbHit,
 		...thinkingHintsForCatalogModel(runtime.id, wireModelId),
+		...(probeEvidence ? { probeEvidence } : {}),
 		...(configuredThinkingLevel ? { configuredThinkingLevel } : {}),
 	});
 }

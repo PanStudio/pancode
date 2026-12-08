@@ -63,14 +63,50 @@ export function applyModelCapabilityPatch<T extends ModelCapabilityPatchTarget>(
 	}
 	// Refresh the probe-only control hints together with the capability snapshot.
 	// Missing metadata after a later probe must not retain an earlier route claim.
-	if (model.pancode || caps.thinkingControlRuntime !== undefined || caps.reasoningLevels !== undefined) {
+	const hasRouteControlHints =
+		caps.thinkingControlRuntime !== undefined ||
+		caps.reasoningLevels !== undefined ||
+		caps.reasoningDefaultLevel !== undefined ||
+		caps.reasoningOffReachable !== undefined ||
+		caps.reasoningNumericEffort !== undefined ||
+		caps.reasoningBudgetCap !== undefined ||
+		caps.allowedOpenAIParams !== undefined ||
+		caps.chatTemplateKwargsAllowed !== undefined ||
+		caps.preserveThinking !== undefined ||
+		caps.toolCallArgumentsFormat !== undefined ||
+		caps.outputLimitSource !== undefined ||
+		caps.servedSamplingDefaults !== undefined ||
+		caps.recommendedSampling !== undefined;
+	if (model.pancode || hasRouteControlHints) {
 		const metadata = { ...model.pancode };
 		delete metadata.thinkingControlRuntime;
 		delete metadata.reasoningLevels;
 		delete metadata.reasoningDefaultLevel;
+		delete metadata.reasoningOffReachable;
+		delete metadata.reasoningNumericEffort;
+		delete metadata.reasoningBudgetCap;
+		delete metadata.allowedOpenAIParams;
+		delete metadata.chatTemplateKwargsAllowed;
+		delete metadata.preserveThinking;
+		delete metadata.toolCallArgumentsFormat;
+		delete metadata.outputLimitSource;
+		delete metadata.servedSamplingDefaults;
+		delete metadata.recommendedSampling;
 		if (caps.thinkingControlRuntime !== undefined) metadata.thinkingControlRuntime = caps.thinkingControlRuntime;
 		if (caps.reasoningLevels !== undefined) metadata.reasoningLevels = [...caps.reasoningLevels];
 		if (caps.reasoningDefaultLevel !== undefined) metadata.reasoningDefaultLevel = caps.reasoningDefaultLevel;
+		if (caps.reasoningOffReachable !== undefined) metadata.reasoningOffReachable = caps.reasoningOffReachable;
+		if (caps.reasoningNumericEffort !== undefined) metadata.reasoningNumericEffort = caps.reasoningNumericEffort;
+		if (caps.reasoningBudgetCap !== undefined) metadata.reasoningBudgetCap = caps.reasoningBudgetCap;
+		if (caps.allowedOpenAIParams !== undefined) metadata.allowedOpenAIParams = [...caps.allowedOpenAIParams];
+		if (caps.chatTemplateKwargsAllowed !== undefined) {
+			metadata.chatTemplateKwargsAllowed = caps.chatTemplateKwargsAllowed;
+		}
+		if (caps.preserveThinking !== undefined) metadata.preserveThinking = caps.preserveThinking;
+		if (caps.toolCallArgumentsFormat !== undefined) metadata.toolCallArgumentsFormat = caps.toolCallArgumentsFormat;
+		if (caps.outputLimitSource !== undefined) metadata.outputLimitSource = caps.outputLimitSource;
+		if (caps.servedSamplingDefaults !== undefined) metadata.servedSamplingDefaults = { ...caps.servedSamplingDefaults };
+		if (caps.recommendedSampling !== undefined) metadata.recommendedSampling = structuredClone(caps.recommendedSampling);
 		model.pancode = metadata;
 	}
 	return model;

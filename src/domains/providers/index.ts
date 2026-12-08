@@ -85,11 +85,37 @@ export {
 	thinkingLevelDisplayWord,
 	thinkingLevelFromChoiceLabel,
 } from "./model-runtime-capabilities.js";
+export {
+	type PairedReasoningProbeOptions,
+	type PairedReasoningProbeResult,
+	probeOpenAICompatReasoningControl,
+} from "./probe/reasoning.js";
+export {
+	type CachedReasoningProbeRecord,
+	type PairedProbeLegObservation,
+	type ProbePromptSensitivity,
+	probeEvidenceFromCachedRecord,
+	REASONING_PROBE_CACHE_TTL_MS,
+	readCachedReasoningProbe,
+	routeProbeVersionKey,
+	writeCachedReasoningProbe,
+} from "./probe/reasoning-cache.js";
 export { getRuntimeRegistry } from "./registry.js";
 export {
 	type ResolvedModelRef,
 	resolveModelReference,
 } from "./resolver.js";
+export {
+	buildRouteReasoningCapabilityRecord,
+	type CanonicalReasoningIntent,
+	needsReasoningAnswerHeadroom,
+	type RouteProbeEvidence,
+	type RouteReasoningCapabilityRecord,
+	type RouteReasoningOffTranslation,
+	type TranslatedReasoningIntent,
+	translateReasoningIntent,
+	translateThinkingOffForRoute,
+} from "./route-reasoning-control.js";
 export {
 	type ContextWindowDetails,
 	type ContextWindowSource,
@@ -118,6 +144,7 @@ export {
 	resolveProviderReference,
 	supportGroupLabel,
 } from "./support.js";
+export { thinkingEffortFromMap } from "./thinking-control-policy.js";
 export type {
 	CapabilityFlags,
 	ThinkingLevel,

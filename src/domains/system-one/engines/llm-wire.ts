@@ -16,10 +16,13 @@ import {
 	responseFormatFor,
 	responseSchemaDialectFor,
 } from "../../../core/response-schema.js";
+import { type RouteProbeEvidence, translateThinkingOffForRoute } from "../../providers/index.js";
 import type { LlmRequestUsage, OneShotPort } from "../../providers/one-shot.js";
 import { LlmAdmissionRefused } from "../../providers/one-shot.js";
 import { probeJson } from "../../providers/probe/http.js";
+import type { CapabilityFlags } from "../../providers/types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
+import type { LocalModelQuirks } from "../../providers/types/local-model-quirks.js";
 import type { RuntimeDescriptor } from "../../providers/types/runtime-descriptor.js";
 import type { Prompt } from "./llm-batch.js";
 import type { EngineHost } from "./shared.js";
@@ -49,28 +52,12 @@ const CHAT_WIRES: Readonly<Record<string, BaseStyle>> = {
 };
 
 /**
- * Turning thinking off, per runtime, because a reasoning model spends its
- * first tokens on reasoning and a one-token readout then reads nothing. The
- * spelling differs and a wrong one reads to the server as no preference: LM
- * Studio ignores `chat_template_kwargs` and reads `reasoning_effort` (measured
- * against dynamo on 2026-09-02, see `model-runtime-capabilities.ts`), and
- * llama.cpp, vLLM and SGLang read the template flag. A LiteLLM gateway may
- * front either, and a wrong spelling reads as no preference rather than an
- * error, so it sends both, and so does `openai-compat`, which can front any
- * server. Lemonade sends both for the same reason: it fronts llama.cpp and FLM,
- * and those read different spellings. Runtimes absent here get no extra field
- * rather than a guessed one.
+ * Minimum completion headroom when a structured/one-shot request runs on a route
+ * whose reasoning cannot be disabled (`offReachable === "unattainable"`). Leaves
+ * room for brief deliberation plus the structured answer instead of letting
+ * thinking consume a tiny `max_tokens` cap.
  */
-const THINKING_OFF: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-	lmstudio: { reasoning_effort: "none" },
-	llamacpp: { chat_template_kwargs: { enable_thinking: false } },
-	vllm: { chat_template_kwargs: { enable_thinking: false } },
-	sglang: { chat_template_kwargs: { enable_thinking: false } },
-	litellm: { reasoning_effort: "none", chat_template_kwargs: { enable_thinking: false } },
-	lemonade: { reasoning_effort: "none", chat_template_kwargs: { enable_thinking: false } },
-	"openai-compat": { reasoning_effort: "none", chat_template_kwargs: { enable_thinking: false } },
-	deepseek: { thinking: { type: "disabled" } },
-};
+const UNSTOPPABLE_REASONING_MIN_MAX_TOKENS = 1_024;
 
 const OPENROUTER_HEADERS = {
 	"HTTP-Referer": "https://github.com/PanStudio/pancode",
@@ -209,12 +196,22 @@ interface HttpChannelInput {
 	readonly baseUrl: string;
 	readonly host: EngineHost;
 	readonly signal: AbortSignal;
+	/** Optional route capabilities and cached probe evidence for route-aware thinking-off translation. */
+	readonly capabilities?: Partial<CapabilityFlags> | null;
+	readonly quirks?: LocalModelQuirks;
+	readonly probeEvidence?: RouteProbeEvidence;
 }
 
 export function createHttpChannel(input: HttpChannelInput): Channel {
 	const { connection, runtime, model, baseUrl, host, signal } = input;
 	const dialect = responseSchemaDialectFor(runtime.id);
 	const rejectionKey = `${runtime.id}|${baseUrl}|${model}`;
+	const offTranslation = translateThinkingOffForRoute({
+		runtimeId: runtime.id,
+		...(input.capabilities !== undefined ? { capabilities: input.capabilities } : {}),
+		...(input.quirks !== undefined ? { quirks: input.quirks } : {}),
+		...(input.probeEvidence !== undefined ? { probeEvidence: input.probeEvidence } : {}),
+	});
 	// One credential lookup per call, however many requests the call makes.
 	let token: Promise<string | undefined> | null = null;
 
@@ -279,8 +276,8 @@ export function createHttpChannel(input: HttpChannelInput): Channel {
 	}
 
 	async function postThinkingOff(body: Record<string, unknown>): Promise<ChatCompletion> {
-		const extras = THINKING_OFF[runtime.id];
-		if (extras === undefined || thinkingRejections.has(rejectionKey)) return post(body);
+		const extras = offTranslation.bodyFields;
+		if (Object.keys(extras).length === 0 || thinkingRejections.has(rejectionKey)) return post(body);
 		try {
 			return await post({ ...body, ...extras });
 		} catch (error) {
@@ -318,7 +315,20 @@ export function createHttpChannel(input: HttpChannelInput): Channel {
 	return {
 		wire: "http",
 		async batch(prompt, schema, maxTokens) {
-			const data = await postBound({ model, messages: messages(prompt), max_tokens: maxTokens, temperature: 0 }, schema);
+			// Leave reasoning room inside max_tokens when the route is known to reason
+			// and off is not verified to disable thinking (unattainable or unknown).
+			const cap = input.capabilities?.maxTokens;
+			const reserveReasoningRoom = input.capabilities?.reasoning === true && offTranslation.offReachable !== "supported";
+			const effectiveMaxTokens = reserveReasoningRoom
+				? Math.min(
+						Math.max(maxTokens * 2, UNSTOPPABLE_REASONING_MIN_MAX_TOKENS),
+						typeof cap === "number" && cap > 0 ? cap : Number.POSITIVE_INFINITY,
+					)
+				: maxTokens;
+			const data = await postBound(
+				{ model, messages: messages(prompt), max_tokens: effectiveMaxTokens, temperature: 0 },
+				schema,
+			);
 			const usage = channelUsageOf(data);
 			return { text: contentOf(data), answered: identityOf(data), ...(usage ? { usage } : {}) };
 		},

@@ -15,6 +15,8 @@ import { estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai
 import { PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../core/context-floor.js";
 import { defaultOutputLimit } from "../../core/output-bound.js";
 import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
+import type { ReasoningOffReachable } from "../../domains/providers/types/capability-flags.js";
+import type { ThinkingMechanism } from "../../domains/providers/types/local-model-quirks.js";
 import { ceilChars, estimateAgentMessageTokens, toolSchemaChars } from "../../domains/session/context-accounting.js";
 import { normalizeContext, resolvedRequestContext } from "../context.js";
 
@@ -79,6 +81,17 @@ function probeAssistantAt(inputTokens: number): AssistantMessage {
  */
 const RESPONSES_OUTPUT_APIS: ReadonlySet<string> = new Set(["openai-codex-responses", "openai-responses"]);
 
+/**
+ * APIs whose reasoning tokens are drawn from the same `max_tokens` / `max_output_tokens`
+ * ceiling as the visible answer (with no separate thinking budget added on top).
+ */
+const SHARED_REASONING_OUTPUT_APIS: ReadonlySet<string> = new Set([
+	"openai-codex-responses",
+	"openai-responses",
+	"openai-completions",
+	"ollama-native",
+]);
+
 /** Whether PanCode sets this API's output cap on a request that names none ({@link RESPONSES_OUTPUT_APIS}). */
 export function budgetsResponsesOutput(api: string): boolean {
 	return RESPONSES_OUTPUT_APIS.has(api);
@@ -120,16 +133,40 @@ function wireReasoningLevel(model: Model<Api>, level: ModelThinkingLevel): Model
 
 /**
  * The output cap of a call whose own cap sizes only its answer (a side question, a draft, a judge's verdict). On an
- * API where reasoning spends the same cap ({@link RESPONSES_OUTPUT_APIS}) it adds the room of the effort the wire
- * sends, so a reasoning model cannot spend the whole cap thinking and answer nothing; never above the model's limit.
+ * API where reasoning spends the same cap ({@link SHARED_REASONING_OUTPUT_APIS}) it adds the room of the effort the
+ * wire sends, and also reserves room when `off` cannot disable thinking on that route (`always-on` or
+ * `reasoningOffReachable === "unattainable"`), so a reasoning model cannot spend the whole cap thinking and answer
+ * nothing; never above the model's limit (or half the serving window when `maxTokens` is a shared-context ceiling).
  * Other APIs get `answerTokens` unchanged.
  */
 export function answerOutputCap(model: Model<Api>, level: ModelThinkingLevel, answerTokens: number): number {
-	if (!RESPONSES_OUTPUT_APIS.has(model.api)) return answerTokens;
-	const room = reasoningRoomTokens(wireReasoningLevel(model, level));
+	if (!SHARED_REASONING_OUTPUT_APIS.has(model.api)) return answerTokens;
+	const pancodeMeta = (
+		model as {
+			pancode?: {
+				reasoningOffReachable?: ReasoningOffReachable;
+				outputLimitSource?: string;
+				quirks?: { thinking?: { mechanism?: ThinkingMechanism } };
+			};
+		}
+	).pancode;
+	const mechanism = pancodeMeta?.quirks?.thinking?.mechanism;
+	const offReachable = pancodeMeta?.reasoningOffReachable;
+	const effectiveWireLevel = wireReasoningLevel(model, level);
+	const unstoppablyReasoning =
+		effectiveWireLevel === "off" &&
+		model.reasoning === true &&
+		mechanism !== "none" &&
+		(mechanism === "always-on" || offReachable === "unattainable" || offReachable === "unknown");
+	const room = unstoppablyReasoning ? reasoningRoomTokens("low") : reasoningRoomTokens(effectiveWireLevel);
 	if (room === 0) return answerTokens;
-	const limit = model.maxTokens > 0 ? model.maxTokens : Number.POSITIVE_INFINITY;
-	return Math.max(answerTokens, Math.min(answerTokens + room, limit));
+	const sharedCeiling =
+		pancodeMeta?.outputLimitSource === "shared-context-ceiling" ||
+		(model.contextWindow > 0 && model.maxTokens >= model.contextWindow);
+	const windowBound =
+		model.contextWindow > 0 ? Math.max(answerTokens, Math.floor(model.contextWindow * 0.5)) : Number.POSITIVE_INFINITY;
+	const modelCap = model.maxTokens > 0 && !sharedCeiling ? model.maxTokens : windowBound;
+	return Math.max(answerTokens, Math.min(answerTokens + room, modelCap));
 }
 
 /**
@@ -158,6 +195,21 @@ export function admissibleOutputReserve(window: number, api: string | undefined)
 	const share = Number.isFinite(window) && window > 0 ? Math.floor(window * MIN_ADMITTED_OUTPUT_SHARE) : 4_096;
 	const reply = Math.min(4_096, Math.max(MIN_USEFUL_REPLY_TOKENS, share));
 	return reply + outputClampMargin(api);
+}
+
+/**
+ * Whether PanCode's normal main-turn send path establishes the wire output cap
+ * for `model` via {@link remainingContextMaxTokens}. Only these APIs apply
+ * `chat.maxOutputTokens` / profile defaults on normal requests and may apply a
+ * per-request `pancodeMaxOutputTokens` cap raise without lowering Pi's own
+ * `model.maxTokens` default.
+ */
+export function establishesMainTurnWireCap(model: { api?: string; compat?: unknown } | null | undefined): boolean {
+	const api = model?.api;
+	if (!api || !clampsOutputAtWire(api)) return false;
+	const compat = model?.compat as { supportsMaxOutputTokens?: boolean } | undefined;
+	if (RESPONSES_OUTPUT_APIS.has(api) && compat?.supportsMaxOutputTokens === false) return false;
+	return true;
 }
 
 /**
@@ -238,11 +290,13 @@ export function requestOutputReserve(
 	maxOutputTokens: number | null | undefined,
 	contextWindow: number,
 	inputTokens: number,
+	overrideMaxOutputTokens?: number | null,
 ): number {
 	return resolveReservedOutputTokens(
 		maxOutputTokens,
 		{ api: model?.api ?? "", contextWindow, inputTokens },
 		recommendedOutputTokens(model, contextWindow),
+		overrideMaxOutputTokens,
 	);
 }
 
@@ -259,12 +313,17 @@ function outputCeiling(
 	maxOutputTokens: number | null | undefined,
 	recommendedTokens: number | undefined,
 	window?: number,
+	overrideMaxOutputTokens?: number | null,
 ) {
 	const limit =
 		typeof maxOutputTokens === "number" && Number.isFinite(maxOutputTokens) && maxOutputTokens > 0
 			? maxOutputTokens
 			: Number.POSITIVE_INFINITY;
-	if (globalDefaultMaxOutputTokens > 0) return Math.min(limit, globalDefaultMaxOutputTokens);
+	const configured =
+		typeof overrideMaxOutputTokens === "number" && Number.isFinite(overrideMaxOutputTokens) && overrideMaxOutputTokens > 0
+			? Math.floor(overrideMaxOutputTokens)
+			: globalDefaultMaxOutputTokens;
+	if (configured > 0) return Math.min(limit, configured);
 	return Math.min(limit, recommendedTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, windowOutputBound(window));
 }
 
@@ -291,15 +350,21 @@ export function resolveReservedOutputTokens(
 	maxOutputTokens?: number | null,
 	request?: { api: string; contextWindow: number; inputTokens: number },
 	recommendedTokens?: number,
+	overrideMaxOutputTokens?: number | null,
 ): number {
-	const ceiling = outputCeiling(maxOutputTokens, recommendedTokens, request?.contextWindow);
+	const ceiling = outputCeiling(maxOutputTokens, recommendedTokens, request?.contextWindow, overrideMaxOutputTokens);
 	// These routes already reduce the wire ceiling to remaining room: PanCode's
 	// openai-completions transport, and the Responses seam
 	// ({@link withResponsesOutputBudget}). Preflight must use that same allocation,
 	// rather than demanding room for the entire configured maximum (which may equal
 	// the context window). Other transports retain their existing reservation contract.
 	if (request && clampsOutputAtWire(request.api)) return admissionReserve(ceiling, request);
-	return globalDefaultMaxOutputTokens > 0 ? ceiling : Math.min(ceiling, constantReserveBound(request?.contextWindow));
+	const hasHardBudget =
+		(typeof overrideMaxOutputTokens === "number" &&
+			Number.isFinite(overrideMaxOutputTokens) &&
+			overrideMaxOutputTokens > 0) ||
+		globalDefaultMaxOutputTokens > 0;
+	return hasHardBudget ? ceiling : Math.min(ceiling, constantReserveBound(request?.contextWindow));
 }
 
 /** The floor of {@link constantReserveBound}: half of the 32,768 product default. */
@@ -382,6 +447,8 @@ export function estimateInputTokensFromContext(input: Context): number {
  */
 export interface PinnedInputTokens {
 	pancodeInputTokens?: number;
+	/** Per-request main-turn output ceiling override that still passes through local fit/overflow guards. */
+	pancodeMaxOutputTokens?: number;
 }
 
 function requestInputTokens(context: Context, options: PinnedInputTokens | undefined): number {
@@ -451,25 +518,83 @@ export function remainingContextMaxTokens(
 	return Number.isFinite(resolved) ? resolved : DEFAULT_MAX_OUTPUT_TOKENS;
 }
 
+/**
+ * Exact remaining output tokens available for `context` inside a known positive
+ * serving window (0 when the window is unknown or already full). Unlike
+ * {@link remainingContextMaxTokens}, this never clamps an exhausted window up
+ * to 1 and never falls back to `DEFAULT_MAX_OUTPUT_TOKENS` on an unknown window.
+ */
+export function knownRemainingContextTokens(
+	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { api?: string; pancode?: unknown },
+	context: Context,
+	options: PinnedInputTokens | undefined,
+	effectiveWindow?: number,
+): number {
+	const window =
+		typeof effectiveWindow === "number" && Number.isFinite(effectiveWindow) && effectiveWindow > 0
+			? effectiveWindow
+			: model.contextWindow;
+	if (!(window > 0) || !Number.isFinite(window)) return 0;
+	const inputTokens = requestInputTokens(context, options);
+	const margin = outputClampMargin(model.api);
+	return Math.max(0, Math.floor(window - inputTokens - margin));
+}
+
 function requestedOutputCeiling(
 	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { pancode?: unknown },
-	options: Pick<StreamOptions, "maxTokens"> | undefined,
+	options: (Pick<StreamOptions, "maxTokens"> & PinnedInputTokens) | undefined,
 ): number {
 	const modelLimit = model.maxTokens > 0 ? model.maxTokens : Number.POSITIVE_INFINITY;
 	// Precedence for the requested ceiling when the caller gave no explicit
-	// maxTokens: the global default, then the profile's recommendation, then the
-	// model's advertised cap. A model that advertises no cap uses the product
-	// floor instead of requesting its entire remaining context window. Math.min
-	// below clamps the result down to every known boundary, so frontier providers
-	// with a known cap never receive a larger max_tokens value.
+	// maxTokens: a per-request main-turn recovery override, then the global
+	// default, then the profile's recommendation, then the model's advertised
+	// cap. A model that advertises no cap uses the product floor instead of
+	// requesting its entire remaining context window. Math.min below clamps the
+	// result down to every known boundary, so frontier providers with a known
+	// cap never receive a larger max_tokens value.
 	const contextWindow = model.contextWindow > 0 ? model.contextWindow : Number.POSITIVE_INFINITY;
+	const overrideMax =
+		typeof options?.pancodeMaxOutputTokens === "number" &&
+		Number.isFinite(options.pancodeMaxOutputTokens) &&
+		options.pancodeMaxOutputTokens > 0
+			? Math.floor(options.pancodeMaxOutputTokens)
+			: undefined;
 	const defaultLimit = defaultOutputLimit(
 		model,
 		globalDefaultMaxOutputTokens,
 		recommendedOutputTokens(model, contextWindow),
 	);
-	const requested = options?.maxTokens ?? defaultLimit;
+	// A per-request recovery override may only raise above the normal default, never lower it.
+	const requested =
+		options?.maxTokens ?? (overrideMax !== undefined ? Math.max(overrideMax, defaultLimit) : defaultLimit);
 	return Math.min(requested, modelLimit);
+}
+
+/**
+ * The final output cap that reaches the wire after both PanCode's clamp
+ * ({@link remainingContextMaxTokens}) and Pi's `clampMaxTokensToContext` on the
+ * provider-bound context. Used by {@link outputBudgetShortfall} and recovery
+ * sizing so a claimed cap raise never exceeds what the wire will actually send.
+ */
+export function resolvedWireMaxTokens(
+	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & {
+		api?: string;
+		compat?: unknown;
+		pancode?: unknown;
+	},
+	context: Context,
+	options: (Pick<StreamOptions, "maxTokens"> & PinnedInputTokens) | undefined,
+): number {
+	if (model.api === "ollama-native" || UNCAPPED_OUTPUT_APIS.has(model.api ?? "")) {
+		return remainingContextMaxTokens(model, context, options);
+	}
+	if (options?.maxTokens === undefined && !establishesMainTurnWireCap(model) && model.maxTokens > 0) {
+		// APIs outside PanCode's wire-clamped set do not apply globalDefaultMaxOutputTokens
+		// on normal requests; Pi's buildBaseOptions clamps model.maxTokens directly.
+		return clampMaxTokensToContext(model as Model<Api>, normalizeContext(context), model.maxTokens);
+	}
+	const pancode = remainingContextMaxTokens(model, context, options);
+	return clampMaxTokensToContext(model as Model<Api>, normalizeContext(context), pancode);
 }
 
 /** Opens the overflow error PanCode raises itself, before any provider call, so recovery can say who refused. */
@@ -477,34 +602,48 @@ export const LOCAL_CONTEXT_OVERFLOW_PREFIX = "Context window exceeded before the
 
 /**
  * A Responses request ({@link RESPONSES_OUTPUT_APIS}) as PanCode budgets it. A request that names no maxTokens (a
- * main turn) gets {@link remainingContextMaxTokens}: chat.maxOutputTokens, else the profile, else the model's limit,
- * clamped to the room its pinned input leaves, which Pi's clamp then fits again. One whose allocation falls below the
- * usable floor is refused as a local overflow ({@link outputBudgetShortfall}), as the openai-completions transport
- * does. A request with its own maxTokens (a worker, a side call, prewarm, keepalive) and every other API pass as is.
+ * main turn, including one carrying a per-request `pancodeMaxOutputTokens` recovery cap) gets
+ * {@link remainingContextMaxTokens}: the per-request recovery cap, else chat.maxOutputTokens, else the profile, else
+ * the model's limit, clamped to the room its pinned input leaves, which Pi's clamp then fits again. One whose
+ * allocation falls below the usable floor is refused as a local overflow ({@link outputBudgetShortfall}), as the
+ * openai-completions transport does. Only APIs where PanCode establishes the normal main-turn wire cap
+ * ({@link establishesMainTurnWireCap}) honor `pancodeMaxOutputTokens`; other APIs keep Pi's own normal default so
+ * recovery can never lower an existing cap. A request with its own explicit maxTokens (a worker, a side call,
+ * prewarm, keepalive) passes as is.
  */
 export function withResponsesOutputBudget<T extends Pick<StreamOptions, "maxTokens"> & PinnedInputTokens>(
 	model: Model<Api>,
 	context: Context,
 	options: T | undefined,
 ): { options: T | undefined; refusal: null } | { options: undefined; refusal: string } {
-	if (!RESPONSES_OUTPUT_APIS.has(model.api) || options?.maxTokens !== undefined) return { options, refusal: null };
+	if (options?.maxTokens !== undefined || !establishesMainTurnWireCap(model)) return { options, refusal: null };
+	const isResponses = RESPONSES_OUTPUT_APIS.has(model.api);
+	const hasMainCapOverride =
+		typeof options?.pancodeMaxOutputTokens === "number" &&
+		Number.isFinite(options.pancodeMaxOutputTokens) &&
+		options.pancodeMaxOutputTokens > 0;
+	if (!isResponses && !hasMainCapOverride) return { options, refusal: null };
+	// openai-completions runs outputBudgetShortfall inside withLocalResidency against its
+	// resolved requestModel and effectiveContext; Responses and ollama-native check shortfall here.
+	if (model.api === "openai-completions") return { options, refusal: null };
 	const refusal = outputBudgetShortfall(model, context, options);
 	if (refusal !== null) return { options: undefined, refusal };
+	if (model.api === "ollama-native") return { options, refusal: null };
 	return { options: { ...options, maxTokens: remainingContextMaxTokens(model, context, options) } as T, refusal: null };
 }
 
 /**
  * Why a request must not go out: the output budget it would actually carry
- * falls below the usable floor preflight admission reserves. `sentMaxTokens`
- * is the final wire value, after Pi's own clamp of the provider-bound
- * `context`, and `options` are the caller's options before
- * {@link remainingContextMaxTokens} filled them in. A request with a token or
- * two of output budget ends at `stopReason=length` having said nothing, so it
- * is refused before the call as a context overflow, which the session answers
- * with a forced fit and one retry. Null when the request may be sent.
+ * falls below the usable floor preflight admission reserves. `sent` is the
+ * final wire value, after Pi's own clamp of the provider-bound `context`, and
+ * `options` are the caller's options before {@link remainingContextMaxTokens}
+ * filled them in. A request with a token or two of output budget ends at
+ * `stopReason=length` having said nothing, so it is refused before the call as
+ * a context overflow, which the session answers with a forced fit and one retry.
+ * Null when the request may be sent.
  */
 export function outputBudgetShortfall(
-	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { pancode?: unknown },
+	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { api?: string; pancode?: unknown },
 	context: Context,
 	options: (Pick<StreamOptions, "maxTokens"> & PinnedInputTokens) | undefined,
 ): string | null {
@@ -512,8 +651,7 @@ export function outputBudgetShortfall(
 	if (!(contextWindow > 0) || !Number.isFinite(contextWindow)) return null;
 	const ceiling = requestedOutputCeiling(model, options);
 	if (!Number.isFinite(ceiling)) return null;
-	const pancode = remainingContextMaxTokens(model, context, options);
-	const sent = clampMaxTokensToContext(model as Model<Api>, normalizeContext(context), pancode);
+	const sent = resolvedWireMaxTokens(model, context, options);
 	const floor = usableOutputFloor(ceiling, contextWindow);
 	if (sent >= floor) return null;
 	return `${LOCAL_CONTEXT_OVERFLOW_PREFIX}: the request would leave ${sent} output tokens of a ${contextWindow}-token window (estimated input ${requestInputTokens(context, options)}), below the usable minimum of ${floor}.`;

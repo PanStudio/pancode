@@ -75,6 +75,10 @@ export function createTranscriptStream(
 	const { clearStallTimer, armStallTimer } = watchdog;
 
 	return (currentModel, currentContext, options) => {
+		// Consume a one-shot raise-cap recovery override on the single intended retry
+		// so subsequent tool rounds never inherit the elevated output cap.
+		const recoveryMaxTokens = state.thinkingLengthRecoveryMaxOutputTokens;
+		if (recoveryMaxTokens !== null) state.thinkingLengthRecoveryMaxOutputTokens = null;
 		const middlewareChoice = middlewareToolChoice.current();
 		const controlled = applyToolRounds(
 			currentModel,
@@ -222,7 +226,13 @@ export function createTranscriptStream(
 				// Only the provider-bound copy carries the pin; telemetry and the keepalive replay keep the request as built.
 				const pin = scope.pinnedInputTokens;
 				const providerContext = pin === null ? sent : anchorContextAtInputTokens(sent, pin);
-				const providerOptions = pin === null ? requestOptions : { ...requestOptions, pancodeInputTokens: pin };
+				const providerOptions = {
+					...requestOptions,
+					...(pin !== null ? { pancodeInputTokens: pin } : {}),
+					...(recoveryMaxTokens !== null && requestOptions.maxTokens === undefined
+						? { pancodeMaxOutputTokens: recoveryMaxTokens }
+						: {}),
+				};
 				const stream = attempt
 					? attempt.withContext(() => engineMainStreamSimple(currentModel, providerContext, providerOptions))
 					: engineMainStreamSimple(currentModel, providerContext, providerOptions);

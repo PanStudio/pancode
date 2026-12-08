@@ -23,6 +23,7 @@ import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
 import { randomUUID } from "node:crypto";
 import { assistantOutputChars } from "../../core/assistant-output.js";
 import { settingsPath } from "../../core/config.js";
+import { classifyReasoningOutcome, messageHasReasoning } from "../../core/reasoning-outcome.js";
 import {
 	addResponseModelIdObservationCount,
 	differingResponseModelId,
@@ -214,17 +215,14 @@ export function isLengthStopAssistantMessage(message: AgentMessage | undefined):
 }
 
 /**
- * A reply cut off by the output cap while it was still thinking: thinking, but
- * no text and no tool call. The chat loop recovers from the first one in an
- * operator turn and a headless run fails on the next one, so both ask this.
+ * A reply cut off by the output cap while it was still thinking: reasoning
+ * exhausted the output cap with empty or incomplete-stub visible content and
+ * no tool call. Valid short answers, normal empty replies, and tool calls are
+ * excluded. The chat loop recovers from the first one in an operator turn and
+ * a headless run fails on the next one, so both ask this.
  */
 export function isThinkingOnlyLengthStop(message: AgentMessage | undefined): boolean {
-	return (
-		isLengthStopAssistantMessage(message) &&
-		extractThinking(message).trim().length > 0 &&
-		extractText(message).trim().length === 0 &&
-		!hasStructuredToolCall(message)
-	);
+	return classifyReasoningOutcome(message).kind === "reasoning_exhaustion";
 }
 
 /** Why a turn ended on a second thinking-only length stop, and what changes the outcome. */
@@ -610,7 +608,7 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	if (stripDeadToolCallMarkup(thinking) !== thinking || dropped.pancodeReasoningToolMarkup === true) {
 		return { kind: "no_answer", cause: "tool_call_in_reasoning", toolsRan };
 	}
-	const reasoned = thinking.trim().length > 0 || dropped.pancodeReasoningNotRetained === true;
+	const reasoned = messageHasReasoning(last);
 	return { kind: "no_answer", cause: reasoned ? "reasoning_only" : "empty", toolsRan };
 }
 

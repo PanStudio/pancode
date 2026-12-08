@@ -9,6 +9,7 @@
 
 import { speaksOutputConfigFormat } from "../../../core/response-schema.js";
 import { modelEndpointKey, registerForegroundStream } from "../../providers/endpoint-capacity.js";
+import { readConnectionModelSnapshot } from "../../providers/index.js";
 import type { OneShotPort } from "../../providers/one-shot.js";
 import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../../providers/types/runtime-descriptor.js";
@@ -131,9 +132,21 @@ export function createLlmEngine(input: LlmEngineInput): DecisionEngine {
 			if (baseUrl === null && input.oneShot === undefined) {
 				throw new Error(`llm engine '${name}' has no chat wire and no one-shot port`);
 			}
+			const cachedCaps = readConnectionModelSnapshot(connection)?.modelCapabilities?.[wireModel];
+			const routeCaps =
+				cachedCaps || connection.capabilities ? { ...(cachedCaps ?? {}), ...(connection.capabilities ?? {}) } : undefined;
 			const channel =
 				baseUrl !== null
-					? createHttpChannel({ engine: name, connection, runtime, model: wireModel, baseUrl, host, signal: request.signal })
+					? createHttpChannel({
+							engine: name,
+							connection,
+							runtime,
+							model: wireModel,
+							baseUrl,
+							host,
+							signal: request.signal,
+							...(routeCaps !== undefined ? { capabilities: routeCaps } : {}),
+						})
 					: createOneShotChannel({
 							engine: name,
 							connectionId: destination.connectionId,
