@@ -812,6 +812,7 @@ Three rules cover every key:
 | `Alt+S` | `s` | Send now: interrupt the run with the draft, or flush the queue when the draft is empty; ordinary send while idle | |
 | `Alt+Q` | `q` | Open the queue navigator over the queued messages | |
 | `Alt+G` | `g` | Edit the expanded draft in `$VISUAL`/`$EDITOR` | |
+| `Alt+C` | `c` | Copy the proposed approval command to the system clipboard | |
 | — | `d` | Move the newest attached dispatch to the background | |
 | — | `x` | Dismiss one notification | |
 | — | `y` | Toggle default and yolo autonomy for this session (the first switch to yolo shows its acceptance card) | |

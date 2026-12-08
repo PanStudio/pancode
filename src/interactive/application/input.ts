@@ -55,6 +55,7 @@ export function createAppInput(scope: ApplicationScope) {
 		loopJobs,
 		attachController,
 		stopLivePromptsCache,
+		commandClipboard,
 	} = scope.appPresentation;
 	const { eventProjection, recordFeature, cancelSubmitExpansions } = scope.appProjection;
 	const { steerReceipts, editorSubmit, interactiveTickers, suspendTerminalAsync } = scope.appEditor;
@@ -246,6 +247,10 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 			selectPanel: (panel) => panelRouter.select(panel),
 			canSwitchPanel: () => panelRouter.canSwitch(),
+			hasApprovalCommand: () => commandClipboard.latest() !== null,
+			copyCommand: () => {
+				void commandClipboard.copyLatest();
+			},
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),

@@ -8,6 +8,7 @@ import type { Component } from "../engine/tui.js";
 import { redactToolArgs } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "./card.js";
+import { extractApprovalCommand } from "./command-clipboard.js";
 import {
 	ISLAND_FRAME,
 	ISLAND_MAX_WIDTH,
@@ -31,6 +32,7 @@ import {
 	MUTATION_PREVIEW_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
+	permissionCopyKeyLabel,
 	permissionKeyLabel,
 } from "./permission-hint.js";
 import { permissionInspectionLines, permissionTermsRows, windowReadingRows } from "./permission-inspection.js";
@@ -76,6 +78,9 @@ export interface PermissionOverlayBodyHandle extends Component, RowBudgetedBody 
 	isInspecting(): boolean;
 	toggleInspect(): void;
 	scrollInspect(delta: number): void;
+	canCopyCommand(): boolean;
+	copyableCommand(): string | null;
+	setCopyStatus(status: string | null): void;
 	isShowingTerms(): boolean;
 	toggleTerms(): void;
 	/** True while the island shows its answer buttons, so the rail carries only the keys the island omits. */
@@ -114,6 +119,8 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	private termsPageRows = 1;
 	private readingOnCard = false;
 	private windowMs: number | null = null;
+	private readonly commandToCopy: string | null;
+	private copyStatus: string | null = null;
 	private memo: { key: string; lines: string[] } | null = null;
 
 	constructor(
@@ -128,6 +135,21 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		private readonly window?: PermissionWindowReader,
 	) {
 		this.rootsShown = view.axis.kind !== "net" || view.axis.ruleId !== DISPATCH_READ_ROOTS_RULE_ID;
+		this.commandToCopy = extractApprovalCommand(view, invocation);
+	}
+
+	canCopyCommand(): boolean {
+		return this.commandToCopy !== null;
+	}
+
+	copyableCommand(): string | null {
+		return this.commandToCopy;
+	}
+
+	setCopyStatus(status: string | null): void {
+		if (this.copyStatus === status) return;
+		this.copyStatus = status;
+		this.memo = null;
 	}
 
 	canInspect(): boolean {
@@ -228,7 +250,9 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			this.windowMs ?? "",
 			mainTurn,
 			settling,
+			this.copyStatus ?? "",
 			permissionKeyLabel(PERMISSION_STOP_KEY),
+			permissionCopyKeyLabel() ?? "",
 			skinEpoch(),
 			// A held card redraws at the new tier on the next frame (3.1).
 			tierRevision(),
@@ -311,7 +335,17 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		const card = Math.min(width, CARD_CALLOUT_MAX_WIDTH - DOCK_INDENT);
 		if (this.preview === null && this.terms) return this.renderTerms(width, card, countdown, mainTurn);
 		if (this.preview === null) {
-			const parts = islandParts(this.view, width, advisory, mainTurn, this.canInspect(), settling, this.invocation);
+			const parts = islandParts(
+				this.view,
+				width,
+				advisory,
+				mainTurn,
+				this.canInspect(),
+				settling,
+				this.invocation,
+				this.canCopyCommand(),
+				this.copyStatus,
+			);
 			this.readingOnCard = parts.readingOnCard;
 			const rows = islandFace(pancodeTheme(), parts, width, this.innerRows(), this.face);
 			if (!this.rootsShown) this.noteRootRows(parts.callRows, rows);

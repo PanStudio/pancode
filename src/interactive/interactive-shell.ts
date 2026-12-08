@@ -23,6 +23,7 @@ import {
 	ProcessTerminal,
 	setCapabilities,
 } from "../engine/tui.js";
+import { createTerminalClipboardCopy } from "./command-clipboard.js";
 import { applyProgramStatusPolicy } from "./program-status.js";
 import {
 	createRenderTrace,
@@ -272,10 +273,7 @@ export function fullscreenTuiOptions(terminal: Terminal): TuiAltScreenOptions {
 		// Drawn on the transcript's last row while it is scrolled away from the live edge; a click returns there.
 		scrollToEndIndicator: () => theme.paint(` ${GLYPH.down} latest `, { fg: "guidance", bg: "raisedSurface" }),
 		// #437: confirm copies through a system clipboard tool instead of a bare OSC 52.
-		copySelection: (text) =>
-			import("../engine/clipboard.js")
-				.then(({ copyToSystemClipboard }) => copyToSystemClipboard(text, (sequence) => terminal.write(sequence)))
-				.catch(() => "Copy failed: clipboard module did not load"),
+		copySelection: createTerminalClipboardCopy((sequence) => terminal.write(sequence)),
 	};
 }
 

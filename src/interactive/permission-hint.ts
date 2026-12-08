@@ -4,7 +4,7 @@
 import { GLYPH } from "../core/glyphs.js";
 import type { EscapeLayers } from "./escape-layers.js";
 import { escapeHintEntry } from "./escape-layers.js";
-import { localActionKeyLabel } from "./keybinding-manager.js";
+import { actionKeyLabel, localActionKeyLabel } from "./keybinding-manager.js";
 import type { HintEntry } from "./overlay-frame.js";
 
 /**
@@ -34,6 +34,12 @@ export const PERMISSION_STOP_KEY = "alt+x";
 /** Approves a parked sandbox escape for the rest of the session over the scope its card shows (M-7). */
 export const PERMISSION_SESSION_SCOPE_KEY = "alt+p";
 
+/** Rebindable action id that copies a command-bearing approval card's shell command to the clipboard (write-only). */
+export const PERMISSION_COPY_ACTION = "pancode.command.copy" as const;
+
+export const permissionCopyKeyLabel = (env?: Readonly<Record<string, string | undefined>>): string | null =>
+	actionKeyLabel(PERMISSION_COPY_ACTION, env);
+
 export const permissionKeyLabel = (
 	key:
 		| typeof MUTATION_PREVIEW_KEY
@@ -56,8 +62,10 @@ export function permissionHintEntries(
 	scrollable = false,
 	stopVerb = "deny and end turn",
 	choices?: PermissionChoicesHint,
+	copyable = false,
 ): HintEntry[] {
 	const below = choices === "below";
+	const copyKey = copyable ? permissionCopyKeyLabel() : null;
 	return [
 		below
 			? { key: GLYPH.down, verb: "read choices", critical: true }
@@ -66,6 +74,7 @@ export function permissionHintEntries(
 			? []
 			: [{ key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms", short: "terms", critical: false }]),
 		...(scrollable && inspection !== "open" && !below ? [{ key: GLYPH.upDown, verb: "scroll", critical: false }] : []),
+		...(copyKey !== null ? [{ key: copyKey, verb: "copy command", short: "copy", critical: false }] : []),
 		...(inspection === "none"
 			? []
 			: inspection === "open"

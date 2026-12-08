@@ -16,6 +16,7 @@ import { createDockKeyGate } from "../../lib/panes/dock-keys.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
 import { createAgentsPeerRowsSource } from "../agents-peers.js";
 import { createAttachController } from "../attach-host.js";
+import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, TURN_TIMING_ENTRY } from "../command-output.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
 import { pressFilesKey } from "../interactive-dock-keys.js";
@@ -218,6 +219,10 @@ export function createAppPresentation(scope: ApplicationScope) {
 		chatRenderer,
 		io,
 	} = presentation;
+	const commandClipboard = createCommandClipboard({
+		copyText: createTerminalClipboardCopy((sequence) => terminal.write(sequence)),
+		notify,
+	});
 	if (deps.startsResumed && deps.session)
 		hydrateResumedSessionPresentation(
 			deps.session,
@@ -433,6 +438,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		staleBuildNotice,
 		desktopNotifications,
 		busNoticeSink,
+		commandClipboard,
 		closeJobNotices,
 		loopJobs,
 		attachController,

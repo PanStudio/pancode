@@ -44,6 +44,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 		terminalColors,
 		desktopNotifications,
 		busNoticeSink,
+		commandClipboard,
 	} = scope.appPresentation;
 	const { noticeArcadePaused } = scope.appProjection;
 	const { editorSubmit, interactiveTickers, resetTranscript, adoptExistingConversation, suspendTerminalAsync } =
@@ -85,6 +86,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 		busNoticeSink,
 		chatRenderer,
 		notify,
+		commandClipboard,
 		terminal,
 		dispatchBoard,
 		setFleetRunPhase: (runId, phase) => {

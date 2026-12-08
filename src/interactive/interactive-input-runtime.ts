@@ -35,7 +35,7 @@ import { motionClockFor } from "./motion.js";
 import type { OverlayState } from "./overlay-lifecycle.js";
 import { routeOverlayKey } from "./overlay-lifecycle.js";
 import type { PanelId } from "./panel-router.js";
-import { permissionEscapeLayers } from "./permission-hint.js";
+import { PERMISSION_COPY_ACTION, permissionEscapeLayers } from "./permission-hint.js";
 import { createQuickHelp } from "./quick-help.js";
 import type { RenderInputAction } from "./render-trace.js";
 import { terminalFocusState, terminalReportKind } from "./terminal-reports.js";
@@ -103,6 +103,10 @@ export interface InteractiveInputRuntimeDeps {
 		selectPanel?(panel: PanelId): boolean;
 		/** True while top-bar panel switches are allowed from the current screen. */
 		canSwitchPanel?(): boolean;
+		/** Whether a structured approval command has been recorded for composer copy. */
+		hasApprovalCommand?(): boolean;
+		/** Copy the latest structured approval command to the system clipboard (write-only). */
+		copyCommand?(): void;
 	};
 	overlay: {
 		getState(): OverlayState;
@@ -126,6 +130,8 @@ export interface InteractiveInputRuntimeDeps {
 		isInspectingMutation(): boolean;
 		toggleMutationInspection(): void;
 		scrollMutationInspection(delta: number): void;
+		canCopyPermissionCommand?(): boolean;
+		copyPermissionCommand?(): void;
 		togglePermissionTerms(): void;
 		isShowingPermissionTerms?(): boolean;
 		scrollPermissionCard(delta: number): boolean;
@@ -305,6 +311,12 @@ function buildOverlayKeyDeps(
 		isInspectingMutation: () => deps.overlay.isInspectingMutation(),
 		toggleMutationInspection: () => deps.overlay.toggleMutationInspection(),
 		scrollMutationInspection: (delta) => deps.overlay.scrollMutationInspection(delta),
+		...(deps.overlay.canCopyPermissionCommand
+			? { canCopyPermissionCommand: () => deps.overlay.canCopyPermissionCommand?.() ?? false }
+			: {}),
+		...(deps.overlay.copyPermissionCommand
+			? { copyPermissionCommand: () => deps.overlay.copyPermissionCommand?.() }
+			: {}),
 		togglePermissionTerms: () => deps.overlay.togglePermissionTerms(),
 		isShowingPermissionTerms: () => deps.overlay.isShowingPermissionTerms?.() ?? false,
 		scrollPermissionCard: (delta) => deps.overlay.scrollPermissionCard(delta),
@@ -467,6 +479,7 @@ function buildKeyActionDeps(
 		...(deps.actions.toggleAutonomy ? { toggleAutonomy: deps.actions.toggleAutonomy } : {}),
 		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
 		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
+		...(deps.actions.copyCommand ? { copyCommand: deps.actions.copyCommand } : {}),
 		clearDraft: () => {
 			if (deps.editor.getText().length === 0) return false;
 			// The editor's setText keeps an undo snapshot, pasted blocks included, so undo restores the draft whole.
@@ -556,6 +569,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 							surfaceAction(id) ||
 							(canSwitchPanel() && panelAction(id)) ||
 							(id === ownerAction() && canToggleOwner()) ||
+							(id === PERMISSION_COPY_ACTION &&
+								deps.overlay.getState() === "permission-confirm" &&
+								deps.overlay.canCopyPermissionCommand?.() === true) ||
 							(id === "tui.editor.undo" &&
 								(owner().keyboardScope === "edit" || deps.overlay.getState() === "permission-confirm")),
 					);
@@ -567,7 +583,11 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				...(entry.id === "pancode.thinking.cycle" &&
 				deps.actions.availableThinkingLevels().every((level) => level === "off")
 					? { disabledReason: "Not adjustable on this model" }
-					: {}),
+					: entry.id === PERMISSION_COPY_ACTION &&
+							deps.overlay.getState() === "closed" &&
+							deps.actions.hasApprovalCommand?.() === false
+						? { disabledReason: "No approval command yet" }
+						: {}),
 			};
 		});
 		if (deps.overlay.getState() === "permission-confirm") {
@@ -664,6 +684,10 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		if (surfaceAction(id)) return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
 		if (panelAction(id) && canSwitchPanel()) {
 			return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps(id === "pancode.sidebar.toggle"));
+		}
+		if (id === PERMISSION_COPY_ACTION && deps.overlay.getState() === "permission-confirm") {
+			if (deps.overlay.canCopyPermissionCommand?.() === true) deps.overlay.copyPermissionCommand?.();
+			return true;
 		}
 		if (deps.overlay.getState() !== "closed") {
 			if (id === ownerAction() && canToggleOwner()) deps.overlay.closeOverlay();
