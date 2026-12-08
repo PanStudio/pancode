@@ -52,6 +52,7 @@ import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { relaunchPancodeProcessEnv } from "../../../core/agent-environment.js";
 import type { OutputStyle } from "../../../core/defaults.js";
+import { LAUNCHER_NOTICE_ENV } from "../../../core/launcher-notice.js";
 import {
 	APPROVED_WORKSPACE_ENV,
 	issueApprovedWorkspaceToken,
@@ -639,6 +640,7 @@ async function openWorkspace(host: Host): Promise<Opened> {
 		const clearEnv = [
 			...TERMINAL_HANDOVER_VARS,
 			LAUNCHER_WINDOW_ENV,
+			LAUNCHER_NOTICE_ENV,
 			...(approval !== null ? [APPROVED_WORKSPACE_ENV] : []),
 		];
 		const launch = host.platform.paneLaunch(host.options.pancodeArgv, { clearEnv });

@@ -59,6 +59,8 @@ export interface BootOptions {
 	emitStartupProjectWarning?: boolean;
 	/** Set when the launch trust card ran: these notices replace the per-file trust notices (S-76). */
 	trustCardNotices?: ReadonlyArray<string>;
+	/** One-shot startup notice supplied by a desktop launcher (e.g. vanished recent folder fallback). */
+	launcherNotice?: string;
 	/** Global `--autonomy <level>`: a one-session override for the interactive app; settings.yaml is untouched. */
 	autonomy?: AutonomyLevel;
 	/**

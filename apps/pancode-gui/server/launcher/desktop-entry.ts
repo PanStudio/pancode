@@ -31,7 +31,36 @@ export interface DesktopEntryOptions {
 	/** Emit right-click Desktop Actions (default true; pass false only when verifying a pre-actions owned entry). */
 	includeActions?: boolean;
 }
-export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) {
+function legacySplitPathSegments(folderPath: string): string[] {
+	return folderPath
+		.replace(/[\\/]+$/u, "")
+		.split(/[\\/]/u)
+		.filter((segment) => segment.length > 0);
+}
+
+function legacyFolderActionLabel(folderPath: string, allFolders: readonly string[]): string {
+	const segments = legacySplitPathSegments(folderPath);
+	const name = segments.at(-1);
+	if (!name) return folderPath;
+	const lower = name.toLowerCase();
+	const collides = allFolders.some((other) => {
+		if (other === folderPath) return false;
+		const otherName = legacySplitPathSegments(other).at(-1);
+		return otherName !== undefined && otherName.toLowerCase() === lower;
+	});
+	if (!collides) return name;
+	const parent = segments.at(-2);
+	return parent ? `${name} (${parent})` : folderPath;
+}
+
+interface InternalDesktopEntryOptions extends DesktopEntryOptions {
+	/** Recognize pre-F4 action-bearing GUI-fallback entries that lacked `--new-window`. */
+	legacyNewWindowExec?: boolean;
+	/** Recognize pre-F5 Linux entries whose recent-folder labels split on backslashes. */
+	legacyBackslashLabels?: boolean;
+}
+
+function renderDesktopEntry(paths: LaunchPaths, options?: InternalDesktopEntryOptions) {
 	if (!Object.values(paths).every((value) => value === undefined || isAbsolute(value)))
 		throw new Error("Launcher paths must be absolute.");
 	if (paths.background !== undefined && !isAbsolute(paths.background))
@@ -63,6 +92,7 @@ export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) 
 							: ["--open", "--idle-exit", "60000"]),
 					];
 	const execLine = argv.map(desktopArgument).join(" ");
+	const labelFor = options?.legacyBackslashLabels ? legacyFolderActionLabel : formatFolderActionLabel;
 	const actions = !includeActions
 		? []
 		: paths.pantermLauncher !== undefined
@@ -79,7 +109,7 @@ export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) 
 					},
 					...recentFolders.map((folder, index) => ({
 						id: `recent-${index}`,
-						name: formatFolderActionLabel(folder, recentFolders),
+						name: labelFor(folder, recentFolders),
 						exec: `${desktopArgument(paths.pantermLauncher as string)} ${desktopArgument("--dir")} ${desktopArgument(folder)}`,
 					})),
 				]
@@ -87,7 +117,10 @@ export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) 
 					{
 						id: "new-window",
 						name: "New PanCode window",
-						exec: execLine,
+						exec:
+							options?.legacyNewWindowExec || (paths.panterm !== undefined && paths.pantermConfig !== undefined)
+								? execLine
+								: `${execLine} ${desktopArgument("--new-window")}`,
 					},
 				];
 	return [
@@ -112,4 +145,39 @@ export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) 
 		]),
 		"",
 	].join("\n");
+}
+
+export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) {
+	return renderDesktopEntry(paths, options);
+}
+
+/**
+ * Verifies that an on-disk `.desktop` file matches a deterministic PanCode rendering of `launch` (current format,
+ * pre-actions 0.9.8 format, or prior action-bearing formats from the parent release) without accepting arbitrary edits.
+ */
+export function matchesOwnedDesktopEntry(
+	launch: LaunchPaths,
+	recentFolders: readonly string[] | undefined,
+	entry: string,
+): boolean {
+	if (renderDesktopEntry(launch, recentFolders !== undefined ? { recentFolders } : undefined) === entry) return true;
+	if (recentFolders === undefined && renderDesktopEntry(launch, { includeActions: false }) === entry) return true;
+	if (
+		launch.pantermLauncher === undefined &&
+		launch.panterm === undefined &&
+		renderDesktopEntry(launch, {
+			includeActions: true,
+			...(recentFolders !== undefined ? { recentFolders } : {}),
+			legacyNewWindowExec: true,
+		}) === entry
+	)
+		return true;
+	if (
+		launch.pantermLauncher !== undefined &&
+		Array.isArray(recentFolders) &&
+		recentFolders.some((folder) => typeof folder === "string" && folder.includes("\\")) &&
+		renderDesktopEntry(launch, { includeActions: true, recentFolders, legacyBackslashLabels: true }) === entry
+	)
+		return true;
+	return false;
 }

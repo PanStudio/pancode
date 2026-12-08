@@ -114,8 +114,15 @@ export async function main(args = process.argv.slice(2)) {
 	const open = !isSshSession(process.env) && (values.open === "always" || (values.open === "auto" && autoOpenBrowser()));
 	// True when the launcher focused the window it owns instead of opening the link.
 	const openLink = (href: string, reuse = false) =>
-		openApp(href, process.env, undefined, reuse).then(
-			(result) => result === "focused",
+		openApp(href, process.env, undefined, reuse && !values.newWindow, { newWindow: values.newWindow }).then(
+			(result) => {
+				if (values.newWindow && result === "handed-off") {
+					console.error(
+						"[pancode:gui] Browser opener cannot guarantee a separate window; handed the open request to the opener.",
+					);
+				}
+				return result === "focused";
+			},
 			() => {
 				console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
 				return false;
@@ -134,6 +141,10 @@ export async function main(args = process.argv.slice(2)) {
 		const away = await network();
 		if (away) console.log(`[pancode:gui] From another machine: ${away}`);
 		if (!open) return;
+		if (values.newWindow) {
+			await openLink(await local(), false);
+			return;
+		}
 		const outcome = await relaunchWindow(values.path, {
 			ask,
 			focus: () => focusAppWindow(),
@@ -179,6 +190,7 @@ export async function main(args = process.argv.slice(2)) {
 				console.error(
 					`[pancode:gui] Restarted the idle background app from PanCode ${reused.restartedFrom} to ${reused.running ?? version}.`,
 				);
+			if ("warning" in reused && reused.warning) console.error(`[pancode:gui] Warning: ${reused.warning}`);
 			if (reused.running && reused.running !== version)
 				console.error(
 					`[pancode:gui] The background app is still running PanCode ${reused.running}; this installation is ${version}. Restart it to use this version: pancode gui background restart`,
@@ -413,10 +425,19 @@ export async function main(args = process.argv.slice(2)) {
 			void log.write(`Listening at ${reached}.`).catch(failLog);
 		}
 		if (open)
-			void openApp(launchUrl()).catch(() => {
-				console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
-				void log.write("Could not open PanCode; server remains available.").catch(failLog);
-			});
+			void openApp(launchUrl(), process.env, undefined, false, { newWindow: values.newWindow }).then(
+				(result) => {
+					if (values.newWindow && result === "handed-off") {
+						console.error(
+							"[pancode:gui] Browser opener cannot guarantee a separate window; handed the open request to the opener.",
+						);
+					}
+				},
+				() => {
+					console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
+					void log.write("Could not open PanCode; server remains available.").catch(failLog);
+				},
+			);
 	};
 	if (remote && address) {
 		remote.on("close", () => {

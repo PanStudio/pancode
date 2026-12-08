@@ -11,14 +11,24 @@ function hasControlChars(value: string): boolean {
 	return [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
 }
 
+function isWindowsFolderPath(value: string): boolean {
+	return /^[A-Za-z]:[\\/]/u.test(value) || /^\\\\[^\\]+\\[^\\]+/u.test(value);
+}
+
 function isAbsoluteFolderPath(value: string): boolean {
-	return isAbsolute(value) || /^[A-Za-z]:\\/u.test(value) || /^\\\\[^\\]+\\[^\\]+/u.test(value);
+	return isAbsolute(value) || isWindowsFolderPath(value);
 }
 
 function splitPathSegments(folderPath: string): string[] {
+	if (isWindowsFolderPath(folderPath)) {
+		return folderPath
+			.replace(/[\\/]+$/u, "")
+			.split(/[\\/]/u)
+			.filter((segment) => segment.length > 0);
+	}
 	return folderPath
-		.replace(/[\\/]+$/u, "")
-		.split(/[\\/]/u)
+		.replace(/\/+$/u, "")
+		.split("/")
 		.filter((segment) => segment.length > 0);
 }
 

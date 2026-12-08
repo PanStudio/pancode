@@ -49,6 +49,8 @@ export interface RunHomeScreenOptions {
 	chdir?: (dir: string) => void;
 	output?: Pick<NodeJS.WriteStream, "write" | "columns" | "rows" | "isTTY">;
 	now?: number;
+	/** One-shot startup notice (e.g. vanished recent folder fallback) shown on the opening Home screen. */
+	notice?: string;
 }
 
 function displayPath(dir: string, home: string): string {
@@ -86,6 +88,7 @@ function createHomePalette(env: Readonly<Record<string, string | undefined>>) {
 		selected: (label: string): string => paint("cyanFocal", label, true),
 		marker: (active: boolean): string => `${active ? paint("cyanFocal", GLYPH.cursor) : " "} `,
 		dim: (text: string): string => (depth === "none" ? text : chalk.dim(text)),
+		notice: (text: string): string => paint("orangeFocal", text),
 		error: (text: string): string => paint("error", text),
 	};
 }
@@ -185,6 +188,7 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 	const baseHeading = ["", titleRow(canonical, canonicalHome, columns, palette)];
 
 	let lastError: string | null = null;
+	let startupNotice: string | null = options.notice ? sanitizeCallTargetText(options.notice) : null;
 	const announceOpening = (dir: string): void => {
 		const target = sanitizeCallTargetText(displayPath(dir, canonicalHome));
 		output.write(`${palette.dim(`Opening ${target}${GLYPH.ellipsis}`)}\n`);
@@ -230,8 +234,10 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 	};
 
 	for (;;) {
-		const heading = lastError ? [...baseHeading, "", palette.error(lastError)] : baseHeading;
+		const banner = lastError ? palette.error(lastError) : startupNotice ? palette.notice(startupNotice) : null;
+		const heading = banner ? [...baseHeading, "", banner] : baseHeading;
 		lastError = null;
+		startupNotice = null;
 		const result = await select<HomeEntry>({
 			heading,
 			choices,

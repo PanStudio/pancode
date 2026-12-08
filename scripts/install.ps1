@@ -985,7 +985,16 @@ for (const entry of fs.readdirSync(parent)) {
 				$guiErrText = [string]$guiResult.StdErr
 				if ($guiExit -eq 0) {
 					$guiReady = $true
+					$guiWarnings = @()
+					try {
+						$guiReport = $guiResult.StdOut | ConvertFrom-Json
+						if ($guiReport -and $guiReport.warning) { $guiWarnings += [string]$guiReport.warning }
+						if ($guiReport -and $guiReport.windows -and $guiReport.windows.warning) { $guiWarnings += [string]$guiReport.windows.warning }
+					} catch {
+						# Non-JSON desktop report still leaves the service ready; warning parsing is best-effort.
+					}
 					Ok "background service ready; PanCode is in the Start Menu (PanCode); desktop app in your browser: pancode gui"
+					foreach ($w in ($guiWarnings | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique)) { Warn $w }
 					Say "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 				} elseif ($guiErrText -match "belongs to another installation") {
 					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"

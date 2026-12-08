@@ -11,6 +11,7 @@ import { startLoginEnvCapture } from "../../core/bash-exec.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { setAutonomousCommitProcess } from "../../core/git-commit-attribution.js";
+import { consumeLauncherNotice } from "../../core/launcher-notice.js";
 import { ensureProjectIgnore } from "../../core/project-root.js";
 import { prewarmSandboxAvailability } from "../../core/sandbox/availability.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
@@ -427,8 +428,10 @@ async function runBootFoundation(
 		return { kind: "exit" as const, result: { exitCode: 0, bootTimeMs: timer.snapshot().totalMs } };
 	}
 
+	const launcherNotice = options.launcherNotice ?? consumeLauncherNotice(process.env);
 	const sessionStart = await startBootSession({
 		heldTrustNotices,
+		launcherNotice,
 		interactive,
 		middlewareDomain: domains.middlewareDomain,
 		providers,

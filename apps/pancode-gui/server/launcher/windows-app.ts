@@ -334,7 +334,7 @@ $mode=if($installed) { 'pwa' } else { 'app' }
 $name=[IO.Path]::GetFileName($browser)
 function AppWindows {
  $found=@()
- foreach($p in (Get-CimInstance Win32_Process -Filter ("name='" + $name + "'") | Where-Object { [PancodeIdentity]::UsesProfile($_.CommandLine,$profile) -and -not $_.CommandLine.Contains('--type=') })) { $found += [PancodeIdentity]::Windows($p.ProcessId) }
+ foreach($p in (Get-CimInstance Win32_Process -Filter ("name='" + $name + "'") | Where-Object { $_.CommandLine -and [PancodeIdentity]::UsesProfile($_.CommandLine,$profile) -and -not $_.CommandLine.Contains('--type=') })) { $found += [PancodeIdentity]::Windows($p.ProcessId) }
  return $found
 }
 $existing=@(AppWindows)
@@ -346,32 +346,38 @@ $sameMode=(Test-Path -LiteralPath $modeFile) -and [IO.File]::ReadAllText($modeFi
 # itself as not connected, so the app's live answer may come from another client and never focuses that one.
 $address=$url.GetLeftPart([UriPartial]::Authority)
 $connected=@($existing | Where-Object { -not [PancodeIdentity]::Title($_).Contains('${DISCONNECTED_TITLE}') })
-if($env:PANCODE_WIN_LIVE -eq '1' -and $sameMode -and $connected.Count -gt 0 -and (Test-Path -LiteralPath $link) -and [IO.File]::ReadAllText($link) -eq $address) {
+$newWindow=$env:PANCODE_WIN_NEW_WINDOW -eq '1'
+$sameAddress=(Test-Path -LiteralPath $link) -and [IO.File]::ReadAllText($link) -eq $address
+if(-not $newWindow -and $env:PANCODE_WIN_LIVE -eq '1' -and $sameMode -and $connected.Count -gt 0 -and $sameAddress) {
  [PancodeIdentity]::Focus($connected[0]); [Console]::Write('focused'); return
 }
 if($existing.Count -gt 0) {
- # A changed port or credential cannot reconnect the old window. Close only this owned profile's windows.
- foreach($w in $existing) { [PancodeIdentity]::Close($w) }
- for($i=0; $i -lt 30 -and @(AppWindows).Count -gt 0; $i++) { Start-Sleep -Milliseconds 200 }
- if(@(AppWindows).Count -gt 0) { throw 'Close the previous PanCode window, then reopen the app to reconnect.' }
+ $toClose=if($newWindow -and $sameMode -and $sameAddress){ @($existing | Where-Object { [PancodeIdentity]::Title($_).Contains('${DISCONNECTED_TITLE}') }) } else { $existing }
+ if($toClose.Count -gt 0) {
+  # A changed port or credential cannot reconnect the old window. Close only this owned profile's stale windows.
+  foreach($w in $toClose) { [PancodeIdentity]::Close($w) }
+  for($i=0; $i -lt 30 -and (@(AppWindows | Where-Object { $toClose -contains $_ }).Count -gt 0); $i++) { Start-Sleep -Milliseconds 200 }
+  if(@(AppWindows | Where-Object { $toClose -contains $_ }).Count -gt 0) { throw 'Close the previous PanCode window, then reopen the app to reconnect.' }
+ }
 }
+$before=@(AppWindows)
 $arguments='"--user-data-dir=' + $profile + '" --no-first-run --no-default-browser-check --disable-background-mode'
+if($newWindow) { $arguments += ' --new-window' }
 if($installed) {
  $arguments += ' --profile-directory=Default --app-id='+$pwaId+' "--app-launch-url-for-shortcuts-menu-item='+$url.AbsoluteUri+'"'
 } else {
  $arguments += ' "--app='+$url.AbsoluteUri+'"'
 }
 Start-Process -FilePath $browser -ArgumentList $arguments
-$window=[IntPtr]::Zero
+$window=$null
 $name=[IO.Path]::GetFileName($browser)
-for($i=0; $i -lt 40 -and $window -eq [IntPtr]::Zero; $i++) {
+for($i=0; $i -lt 40 -and $null -eq $window; $i++) {
  Start-Sleep -Milliseconds 200
- foreach($p in (Get-CimInstance Win32_Process -Filter ("name='" + $name + "'") | Where-Object { $_.CommandLine -and [PancodeIdentity]::UsesProfile($_.CommandLine,$profile) -and -not $_.CommandLine.Contains('--type=') })) {
-  $window=[PancodeIdentity]::Window($p.ProcessId)
-  if($window -ne [IntPtr]::Zero) { break }
+ foreach($w in @(AppWindows)) {
+  if($before -notcontains $w) { $window=$w; break }
  }
 }
-if($window -eq [IntPtr]::Zero) { throw 'The PanCode desktop window did not appear.' }
+if($null -eq $window) { throw 'The PanCode desktop window did not appear.' }
 $relaunch='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoP -W Hidden -EP Bypass -File "' + (Join-Path $PSScriptRoot 'open.ps1') + '"'
 $id=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'app-id')).Trim()
 foreach($p in (Get-CimInstance Win32_Process -Filter ("name='" + $name + "'") | Where-Object { [PancodeIdentity]::UsesProfile($_.CommandLine,$profile) -and -not $_.CommandLine.Contains('--type=') })) { foreach($w in [PancodeIdentity]::Windows($p.ProcessId)) { [PancodeIdentity]::SetWindow($w,$id,$relaunch,$env:PANCODE_WIN_ICON) } }

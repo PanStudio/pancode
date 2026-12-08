@@ -576,18 +576,20 @@ export async function inspectBackground(
 	const desktopNeedsRepair = platform !== "win32" && status.desktop !== "installed";
 	const otherNeedsRepair = foreign || moved || desktopNeedsRepair || !status.ready;
 	const needsRepair = otherNeedsRepair || repairWindows;
+	const repairWarnings: string[] = [];
 	if (fix && needsRepair) {
 		if (otherNeedsRepair || (platform === "win32" && repairWindows)) {
-			await installBackground(directory, config, control, waitReady, {
+			const installResult = await installBackground(directory, config, control, waitReady, {
 				handover: true,
 				platform,
 				...(!repairWindows ? { windowsLauncher: false } : {}),
 				...(options.windowsFolders ? { windowsFolders: options.windowsFolders } : {}),
 				...(options.runWindowsPowerShell ? { runWindowsPowerShell: options.runWindowsPowerShell } : {}),
 			});
+			if (installResult.warning) repairWarnings.push(installResult.warning);
 		}
-		if (platform === "linux" && repairWindows)
-			await installWindowsLauncher(
+		if (platform === "linux" && repairWindows) {
+			const winResult = await installWindowsLauncher(
 				directory,
 				{ ...config.launch, background: directory },
 				options.windowsFolders,
@@ -596,6 +598,8 @@ export async function inspectBackground(
 				options.env ?? process.env,
 				options.wslOptions,
 			);
+			if ("warning" in winResult && winResult.warning) repairWarnings.push(winResult.warning);
+		}
 		status = await backgroundStatus(directory, control, ready, platform, options.wslOptions?.wsl);
 	}
 	const latest = getVersionInfo().pancode;
@@ -610,7 +614,8 @@ export async function inspectBackground(
 					? "Windows Start Menu launcher ownership could not be checked; skipped Windows launcher repair"
 					: "Windows Start Menu launcher ownership could not be checked; run `pancode gui background install` when Windows is reachable"
 				: null;
-	const detail =
+	const repairWarning = repairWarnings.length > 0 ? [...new Set(repairWarnings)].join(" ") : null;
+	const baseDetail =
 		windowsNotice !== null
 			? repaired
 				? `repaired service and other launchers; ${windowsNotice}`
@@ -620,6 +625,7 @@ export async function inspectBackground(
 			: !fix && needsRepair
 				? `${foreign ? `owned by ${state.config.packageRoot}; handover available` : "service or launchers need repair"}; run \`pancode doctor --fix\``
 				: `${repaired ? "repaired; " : ""}${status.origin}; launchers resolve the current address; run \`pancode gui\` to renew the browser connection`;
+	const detail = repairWarning !== null ? `${baseDetail}; ${repairWarning}` : baseDetail;
 	return [
 		...(pending
 			? [
@@ -633,7 +639,7 @@ export async function inspectBackground(
 			: []),
 		{
 			ok: true,
-			...(windowsNotice !== null || (!fix && needsRepair) ? { level: "warn" as const } : {}),
+			...(windowsNotice !== null || repairWarning !== null || (!fix && needsRepair) ? { level: "warn" as const } : {}),
 			name: "GUI background",
 			detail,
 			...(repaired ? { repaired: true } : {}),
@@ -649,13 +655,13 @@ async function pinCurrentLaunch(
 	platform: NodeJS.Platform = process.platform,
 	runPs?: RunWindowsPowerShell,
 	windowsFolders?: WindowsFolders,
-): Promise<Installed> {
+): Promise<{ state: Installed; warning?: string }> {
 	const proposed = await newBackgroundConfig(state.config.port, launch, state.config.desktopPrefix);
 	if (!(await sameInstallation(state.config.packageRoot, proposed.packageRoot)))
 		throw new Error(
 			"Background setup belongs to another installation and its launch paths were left unchanged. Finish active work, then run: pancode gui background install --handover",
 		);
-	if (sameLaunch(state.config.launch, proposed.launch)) return state;
+	if (sameLaunch(state.config.launch, proposed.launch)) return { state };
 	await serviceState(state.files, control);
 	const hasLinuxDesktop = await desktopOwned(state.config, directory, platform);
 	if (hasLinuxDesktop) await uninstallLauncher(state.config.desktopPrefix, "linux");
@@ -676,9 +682,18 @@ async function pinCurrentLaunch(
 		if ((await macosAppStatus(directory, config.desktopPrefix, "darwin")).status === "installed")
 			await installMacosApp(directory, config.desktopPrefix, { ...config.launch, background: directory }, "darwin");
 	}
-	if ((await windowsLauncherStatus(directory, platform)) === "installed")
-		await installWindowsLauncher(directory, { ...config.launch, background: directory }, windowsFolders, platform, runPs);
-	return { ...state, config };
+	let warning: string | undefined;
+	if ((await windowsLauncherStatus(directory, platform)) === "installed") {
+		const winResult = await installWindowsLauncher(
+			directory,
+			{ ...config.launch, background: directory },
+			windowsFolders,
+			platform,
+			runPs,
+		);
+		if ("warning" in winResult && winResult.warning) warning = winResult.warning;
+	}
+	return { state: { ...state, config }, ...(warning ? { warning } : {}) };
 }
 async function startOwned(state: Installed, control: Control, ready: Ready, action: "start" | "restart" = "start") {
 	await serviceState(state.files, control);
@@ -756,12 +771,17 @@ export async function restartBackground(
 	let state = await owned(directory, true, platform);
 	if (state.status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
-	if (launch) state = await pinCurrentLaunch(state, directory, launch, control, platform);
-	return publicStart(await startOwned(state, control, ready, "restart"));
+	let warning: string | undefined;
+	if (launch) {
+		const pinned = await pinCurrentLaunch(state, directory, launch, control, platform);
+		state = pinned.state;
+		warning = pinned.warning;
+	}
+	return { ...publicStart(await startOwned(state, control, ready, "restart")), ...(warning ? { warning } : {}) };
 }
 
 export type BackgroundPreference =
-	| { kind: "open"; url: string; running: string | null; restartedFrom?: string }
+	| { kind: "open"; url: string; running: string | null; restartedFrom?: string; warning?: string }
 	| { kind: "absent" }
 	| { kind: "unavailable"; reason: string };
 
@@ -804,6 +824,7 @@ export async function preferBackground(
 				kind: "open",
 				...publicStart(current),
 				...(current.restartedFrom ? { restartedFrom: current.restartedFrom } : {}),
+				...(current.warning ? { warning: current.warning } : {}),
 			};
 		}
 		const started = await startOwned(state, control, ready);
@@ -833,8 +854,17 @@ export async function restartBackgroundIfIdle(
 		// A service whose app cannot answer this launcher's proof is never stopped unproven.
 		const active = (await serviceState(state.files, control)).ActiveState === "active";
 		// A stopped service starts the upgraded version at its next start, so its launch paths move now.
-		if (!active && launch) await pinCurrentLaunch(state, directory, launch, control, platform, runPs, windowsFolders);
-		return { status: "left" as const, reason: active ? ("unproven" as const) : ("stopped" as const), running: null };
+		let warning: string | undefined;
+		if (!active && launch) {
+			const pinned = await pinCurrentLaunch(state, directory, launch, control, platform, runPs, windowsFolders);
+			warning = pinned.warning;
+		}
+		return {
+			status: "left" as const,
+			reason: active ? ("unproven" as const) : ("stopped" as const),
+			running: null,
+			...(warning ? { warning } : {}),
+		};
 	}
 	if (report.idle !== true)
 		return {
@@ -842,9 +872,14 @@ export async function restartBackgroundIfIdle(
 			reason: report.idle === false ? ("busy" as const) : ("unknown" as const),
 			running: report.running,
 		};
-	if (launch) state = await pinCurrentLaunch(state, directory, launch, control, platform, runPs, windowsFolders);
+	let warning: string | undefined;
+	if (launch) {
+		const pinned = await pinCurrentLaunch(state, directory, launch, control, platform, runPs, windowsFolders);
+		state = pinned.state;
+		warning = pinned.warning;
+	}
 	const restarted = await startOwned(state, control, ready, "restart");
-	return { status: "restarted" as const, running: restarted.running };
+	return { status: "restarted" as const, running: restarted.running, ...(warning ? { warning } : {}) };
 }
 
 async function reuseRefusal(
@@ -882,7 +917,11 @@ export async function tryStartBackground(
 ) {
 	const state = await ownedForReuse(directory, process.platform, packageRoot);
 	if (state.status === "absent") return undefined;
-	if (launch) return (await startCurrentOwned(state, directory, launch, control, ready, process.platform)).url;
+	if (launch) {
+		const started = await startCurrentOwned(state, directory, launch, control, ready, process.platform);
+		if (started.warning) console.warn(`Warning: ${started.warning}`);
+		return started.url;
+	}
 	return (await startOwned(state, control, ready)).url;
 }
 export async function stopBackground(
@@ -959,7 +998,7 @@ export async function startCurrentBackground(
 	control: Control = controlService,
 	ready: Ready = waitForLocalServer,
 	platform: NodeJS.Platform = process.platform,
-): Promise<Awaited<ReturnType<typeof startOwned>> & { restartedFrom?: string }> {
+): Promise<Awaited<ReturnType<typeof startOwned>> & { restartedFrom?: string; warning?: string }> {
 	const state = await owned(directory, true, platform);
 	if (state.status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
@@ -973,19 +1012,24 @@ async function startCurrentOwned(
 	control: Control,
 	ready: Ready,
 	platform: NodeJS.Platform,
-): Promise<Awaited<ReturnType<typeof startOwned>> & { restartedFrom?: string }> {
+): Promise<Awaited<ReturnType<typeof startOwned>> & { restartedFrom?: string; warning?: string }> {
 	let started = await startOwned(state, control, ready);
 	// Keep the old target while busy, so a later open still notices same-version rebuilds.
 	if (started.idle !== true) return started;
 	const previous = state;
-	state = await pinCurrentLaunch(state, directory, launch, control, platform);
+	const pinned = await pinCurrentLaunch(state, directory, launch, control, platform);
+	state = pinned.state;
 	const moved = state !== previous;
 	if (moved || isStaleServer(started)) {
 		const restartedFrom = started.running ?? undefined;
 		started = await startOwned(state, control, ready, "restart");
-		return { ...started, ...(restartedFrom && restartedFrom !== started.running ? { restartedFrom } : {}) };
+		return {
+			...started,
+			...(restartedFrom && restartedFrom !== started.running ? { restartedFrom } : {}),
+			...(pinned.warning ? { warning: pinned.warning } : {}),
+		};
 	}
-	return started;
+	return { ...started, ...(pinned.warning ? { warning: pinned.warning } : {}) };
 }
 
 /** How an idle background app moves to the package now installed: a detached restart, or exiting for launchd. */
@@ -1099,6 +1143,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 			port: { type: "string" },
 			listen: { type: "string" },
 			open: { type: "boolean" },
+			"new-window": { type: "boolean" },
 			"if-idle": { type: "boolean" },
 			handover: { type: "boolean" },
 			json: { type: "boolean" },
@@ -1106,7 +1151,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		},
 	});
 	const usage =
-		"Usage: pancode gui background install|status|start|open|restart [--if-idle]|stop|uninstall [--directory <absolute private directory>] [install: --port <port> --listen <ip address> --prefix <XDG data directory> --open --handover]";
+		"Usage: pancode gui background install|status|start|open [--new-window]|restart [--if-idle]|stop|uninstall [--directory <absolute private directory>] [install: --port <port> --listen <ip address> --prefix <XDG data directory> --open --handover]";
 	// The installer's launcher hands `gui background` straight to the desktop manager, past the CLI's own --help.
 	if (values.help) {
 		process.stdout.write(`${usage}\n`);
@@ -1127,6 +1172,8 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		throw new Error("--if-idle applies to background restart only.");
 	if (command !== "install" && values.handover !== undefined)
 		throw new Error("--handover applies to background install only.");
+	if (command !== "open" && values["new-window"] !== undefined)
+		throw new Error("--new-window applies to background open only.");
 	const capability = backgroundCapability(platform);
 	if (!capability.available) {
 		// An unsupported host is a capability report, not a failure: status, stop and uninstall have nothing
@@ -1194,8 +1241,8 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		const macos = hostPlatform === "darwin" ? await macosAppStatus(directory, config.desktopPrefix, "darwin") : undefined;
 		console.log(JSON.stringify({ ...result, windows, ...(macos ? { macos } : {}) }, null, 2));
 		if (values.json && !values.open) return;
-		const launcherWarning = "warning" in windows && windows.warning ? windows.warning : result.warning;
-		if (launcherWarning) console.warn(`Warning: ${launcherWarning}`);
+		const warnings = [...new Set([result.warning, "warning" in windows ? windows.warning : undefined].filter(Boolean))];
+		if (warnings.length > 0) console.warn(`Warning: ${warnings.join(" ")}`);
 		console.log(
 			"Background sessions use PanCode's saved credentials. If a connection key exists only in your terminal environment, save it with pancode auth login <connection> before starting a conversation.",
 		);
@@ -1213,6 +1260,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 	if (command === "restart") {
 		if (values["if-idle"]) {
 			const result = await restartBackgroundIfIdle(directory, undefined, undefined, undefined, launch, hostPlatform);
+			if ("warning" in result && result.warning) console.warn(`Warning: ${result.warning}`);
 			const line =
 				result.status === "absent"
 					? "PanCode background app is not installed."
@@ -1229,10 +1277,13 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 			return;
 		}
 		const restarted = await restartBackground(directory, undefined, undefined, launch, hostPlatform);
+		if (restarted.warning) console.warn(`Warning: ${restarted.warning}`);
 		console.log(`PanCode background app restarted and ready at ${new URL(restarted.url).origin}.`);
 		return;
 	}
-	const { url: origin } = await startCurrentBackground(directory, launch, undefined, undefined, hostPlatform);
+	const started = await startCurrentBackground(directory, launch, undefined, undefined, hostPlatform);
+	if (started.warning) console.warn(`Warning: ${started.warning}`);
+	const origin = started.url;
 	if (command === "start") {
 		console.log(`PanCode background app is ready at ${new URL(origin).origin}.`);
 		return;
@@ -1246,12 +1297,22 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 	}
 	// Print a manual fallback, and fail so the Windows host can display the captured error.
 	// The launcher that owns its window focuses it only while the app says a window can hear it.
-	const live = await showBackgroundPage(directory, Number(new URL(url).port || 80), undefined, hostPlatform).catch(
-		() => "unknown",
+	const newWindow = values["new-window"] === true;
+	const live = newWindow
+		? "unknown"
+		: await showBackgroundPage(directory, Number(new URL(url).port || 80), undefined, hostPlatform).catch(
+				() => "unknown",
+			);
+	const outcome = await openApp(url, process.env, directory, !newWindow && live === "shown", { newWindow }).catch(
+		(error: unknown) => {
+			console.log(`[pancode:gui] ${url}`);
+			console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
+			throw new Error(`Desktop launch failed: ${error instanceof Error ? error.message : String(error)}`);
+		},
 	);
-	await openApp(url, process.env, directory, live === "shown").catch((error: unknown) => {
-		console.log(`[pancode:gui] ${url}`);
-		console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
-		throw new Error(`Desktop launch failed: ${error instanceof Error ? error.message : String(error)}`);
-	});
+	if (newWindow && outcome === "handed-off") {
+		console.warn(
+			"[pancode:gui] Browser opener cannot guarantee a separate window; handed the open request to the opener.",
+		);
+	}
 }

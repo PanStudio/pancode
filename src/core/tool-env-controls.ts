@@ -10,6 +10,7 @@ import {
 	yoloConfinementPinned,
 } from "../lib/autonomy/autonomy.js";
 import { sha256Hex } from "./hash.js";
+import { LAUNCHER_NOTICE_ENV } from "./launcher-notice.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { resolvePackageRoot } from "./package-root.js";
 import {
@@ -41,6 +42,7 @@ const PANCODE_CONTROL_ENV_KEYS = [
 	"PANCODE_INTERACTIVE",
 	APPROVED_WORKSPACE_ENV,
 	LAUNCHER_WINDOW_ENV,
+	LAUNCHER_NOTICE_ENV,
 	"BASH_ENV",
 	"CDPATH",
 ] as const;

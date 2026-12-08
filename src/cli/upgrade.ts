@@ -181,15 +181,15 @@ async function lookUpAvailableVersion(channel: Channel, method: Installation["ki
  * slow registry. Draining also gives the failure something to say beyond an
  * exit code.
  */
-async function runChild(
+async function runChildWithOutput(
 	command: string,
 	args: ReadonlyArray<string>,
 	label: string,
 	env: NodeJS.ProcessEnv = process.env,
 	run: { log?: string; signal?: AbortSignal; cwd?: string } = {},
-): Promise<string> {
+): Promise<{ stdout: string; stderr: string }> {
 	const { log } = run;
-	return new Promise<string>((resolve, reject) => {
+	return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
 		const child = spawn(command, [...args], {
 			stdio: ["ignore", "pipe", "pipe"],
 			env,
@@ -197,6 +197,7 @@ async function runChild(
 			...(run.signal ? { signal: run.signal } : {}),
 		});
 		let stdout = "";
+		let stderr = "";
 		let tail = "";
 		const keepTail = (chunk: Buffer): void => {
 			tail = `${tail}${chunk.toString("utf8")}`.slice(-16384);
@@ -211,11 +212,14 @@ async function runChild(
 			stdout = `${stdout}${chunk.toString("utf8")}`.slice(0, 1024 * 1024);
 			keepTail(chunk);
 		});
-		child.stderr?.on("data", keepTail);
+		child.stderr?.on("data", (chunk: Buffer) => {
+			stderr = `${stderr}${chunk.toString("utf8")}`.slice(0, 65_536);
+			keepTail(chunk);
+		});
 		child.on("error", reject);
 		child.on("close", (code) => {
 			if (code === 0) {
-				resolve(stdout);
+				resolve({ stdout, stderr });
 				return;
 			}
 			let detail = tail.trim();
@@ -231,6 +235,16 @@ async function runChild(
 			reject(new Error(`${label} exited with code ${code ?? -1}${detail ? `:\n${detail}` : ""}`));
 		});
 	});
+}
+
+async function runChild(
+	command: string,
+	args: ReadonlyArray<string>,
+	label: string,
+	env: NodeJS.ProcessEnv = process.env,
+	run: { log?: string; signal?: AbortSignal; cwd?: string } = {},
+): Promise<string> {
+	return (await runChildWithOutput(command, args, label, env, run)).stdout;
 }
 
 /** The package version installed in an installer prefix, or null when its metadata cannot be read. */
@@ -437,16 +451,37 @@ function defaultBackground(owner: string): "present" | "absent" | { error: strin
 	}
 }
 
-async function runBackgroundRestart(installation: Installation): Promise<string> {
-	const output = await runChild(
+type BackgroundRestartResult = string | { message: string; warnings?: ReadonlyArray<string> };
+
+async function runBackgroundRestart(installation: Installation): Promise<BackgroundRestartResult> {
+	const { stdout, stderr } = await runChildWithOutput(
 		nodeFor(installation),
 		[installation.entry, "gui", "background", "restart", "--if-idle"],
 		"pancode gui background restart --if-idle",
 		childEnv(),
 	);
-	const lines = output.trim().split(/\r?\n/).filter(Boolean);
+	const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
 	if (lines.length !== 1) throw new Error("background restart did not return its one-line result");
-	return lines[0] ?? "";
+	const message = lines[0] ?? "";
+	const warnings = [
+		...new Set(
+			stderr
+				.split(/\r?\n/u)
+				.map((line) => line.trim())
+				.filter((line) => line.length > 0)
+				.map((line) => line.replace(/^Warning:\s*/iu, "")),
+		),
+	];
+	return warnings.length > 0 ? { message, warnings } : message;
+}
+
+function presentBackgroundRestart(presenter: InstallPresenter, result: BackgroundRestartResult): void {
+	if (typeof result === "string") {
+		presenter.note(result);
+		return;
+	}
+	presenter.note(result.message);
+	for (const warning of result.warnings ?? []) presenter.warn(warning);
 }
 
 /**
@@ -701,7 +736,7 @@ async function runUpgradeRollback(
 		presenter.note(`Left the desktop app running from ${shortenPath(owner)}, the installation it belongs to.`);
 	else if (found === "present") {
 		try {
-			presenter.note(await deps.runBackgroundRestart(rolledBackInstallation));
+			presentBackgroundRestart(presenter, await deps.runBackgroundRestart(rolledBackInstallation));
 		} catch (error) {
 			presenter.warn(
 				`Rollback succeeded, but the background app was not checked: ${error instanceof Error ? error.message : String(error)}`,
@@ -855,7 +890,7 @@ export async function runUpgradeCommand(
 			// The new installation restarts an idle app itself; a busy one moves on the next pancode gui after its work
 			// is done. Under an upgrade, the upgrade does it.
 			try {
-				presenter.note(await deps.runBackgroundRestart(activeInstallation));
+				presentBackgroundRestart(presenter, await deps.runBackgroundRestart(activeInstallation));
 			} catch (error) {
 				presenter.warn(
 					`Upgrade succeeded, but the background app was not checked: ${error instanceof Error ? error.message : String(error)}`,

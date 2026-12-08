@@ -12,6 +12,8 @@ export { workspaceConcern };
 
 interface ConfirmStartupWorkspaceOptions {
 	afterSetup?: boolean;
+	/** One-shot startup notice (e.g. vanished recent folder fallback) shown above the confirmation prompt. */
+	notice?: string;
 	/** Injectable test seams; defaults read the real home, terminal and process cwd. */
 	home?: string;
 	canSelect?: () => boolean;
@@ -187,13 +189,17 @@ async function promptAfterSetupWorkspace(
 	canonicalHome: string,
 	concern: Exclude<WorkspaceConcern, null>,
 	io: { select: typeof promptSelect; text: typeof promptText; chdir: (dir: string) => void },
+	notice?: string,
 ): Promise<boolean> {
-	const baseHeading = workspaceHeading(
-		canonical,
-		concern,
-		"Choose a project folder",
-		"Pick a project folder to open now, enter a path, or create a new folder.",
-	);
+	const baseHeading = [
+		...(notice ? ["", sanitizeCallTargetText(notice)] : []),
+		...workspaceHeading(
+			canonical,
+			concern,
+			"Choose a project folder",
+			"Pick a project folder to open now, enter a path, or create a new folder.",
+		),
+	];
 	const choices: Array<{ value: AfterSetupChoice; label: string; hint?: string }> = [
 		...(concern === "home" ? discoverProjectFolders(canonicalHome) : []).map((item) => ({
 			value: { kind: "open", dir: item.dir } satisfies AfterSetupChoice,
@@ -272,16 +278,19 @@ export async function confirmStartupWorkspace(
 	const text = options.text ?? promptText;
 	const chdir = options.chdir ?? ((dir: string) => process.chdir(dir));
 	if (isInteractive && options.afterSetup) {
-		return promptAfterSetupWorkspace(canonical, canonicalHome, concern, { select, text, chdir });
+		return promptAfterSetupWorkspace(canonical, canonicalHome, concern, { select, text, chdir }, options.notice);
 	}
-	const heading = workspaceHeading(
-		canonical,
-		concern,
-		"Open this workspace?",
-		options.afterSetup
-			? "PanCode works in a project folder: cd into one and run pancode there."
-			: "Open a project folder instead if you did not intend this scope.",
-	);
+	const heading = [
+		...(options.notice ? ["", sanitizeCallTargetText(options.notice)] : []),
+		...workspaceHeading(
+			canonical,
+			concern,
+			"Open this workspace?",
+			options.afterSetup
+				? "PanCode works in a project folder: cd into one and run pancode there."
+				: "Open a project folder instead if you did not intend this scope.",
+		),
+	];
 	if (!isInteractive) {
 		process.stderr.write(
 			`${heading.join("\n")}\nStart from a project folder or use a terminal to confirm this workspace.\n`,

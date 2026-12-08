@@ -41,6 +41,7 @@ export function serverOptions(args: string[]) {
 			fixture: { type: "boolean", default: false },
 			open: { type: "boolean", default: false },
 			"no-open": { type: "boolean", default: false },
+			"new-window": { type: "boolean", default: false },
 			"idle-exit": { type: "string" },
 			"token-stdin": { type: "boolean", default: false },
 			"attach-running": { type: "boolean", default: false },
@@ -69,6 +70,7 @@ export function serverOptions(args: string[]) {
 			values.fixture ||
 			values["idle-exit"] === undefined ||
 			values.open ||
+			values["new-window"] ||
 			values["log-file"] !== undefined ||
 			values.path !== undefined)
 	)
@@ -111,10 +113,11 @@ export function serverOptions(args: string[]) {
 			values["token-stdin"] ||
 			values["idle-exit"] !== undefined ||
 			values.fixture ||
-			values.open)
+			values.open ||
+			values["new-window"])
 	)
 		throw new Error(
-			"--persistent requires a configuration file and cannot be combined with --port, --listen, --token-stdin, --idle-exit, --fixture or --open.",
+			"--persistent requires a configuration file and cannot be combined with --port, --listen, --token-stdin, --idle-exit, --fixture, --open or --new-window.",
 		);
 	let idleMs: number | undefined;
 	let idleLabel: string | undefined;
@@ -136,6 +139,8 @@ export function serverOptions(args: string[]) {
 		fixture: values.fixture,
 		/** `auto` opens a browser only for a person at a desktop terminal; see `autoOpenBrowser`. */
 		open: values["no-open"] || values.persistent !== undefined ? "never" : values.open ? "always" : ("auto" as OpenMode),
+		/** Ask the browser opener for a separate window instead of focusing or reusing an existing one. */
+		newWindow: values["new-window"],
 		/** The token arrives as the first line of stdin, and stdin's end tells the server its parent is gone. */
 		tokenStdin: values["token-stdin"],
 		attachRunning: values["attach-running"],

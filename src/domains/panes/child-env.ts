@@ -19,6 +19,7 @@
  * child report and listen as its parent.
  */
 
+import { LAUNCHER_NOTICE_ENV } from "../../core/launcher-notice.js";
 import { APPROVED_WORKSPACE_ENV } from "../../core/pane-host-socket.js";
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import { LAUNCHER_WINDOW_ENV } from "../../core/terminal-host.js";
@@ -27,7 +28,12 @@ const BASE_DIRECTORY_VARS = ["TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_
 /** Marks a child PanCode pane opened by PanCode so its terminal notifications stay muted (D2). */
 const MANAGED_PANE_ENV = "PANCODE_MANAGED_PANE";
 /** One-shot launcher handover keys that never propagate to sibling panes. */
-const NEVER_FORWARD_PANCODE_ENV = new Set<string>([MANAGED_PANE_ENV, APPROVED_WORKSPACE_ENV, LAUNCHER_WINDOW_ENV]);
+const NEVER_FORWARD_PANCODE_ENV = new Set<string>([
+	MANAGED_PANE_ENV,
+	APPROVED_WORKSPACE_ENV,
+	LAUNCHER_WINDOW_ENV,
+	LAUNCHER_NOTICE_ENV,
+]);
 
 export function pancodePaneEnv(
 	env: NodeJS.ProcessEnv,

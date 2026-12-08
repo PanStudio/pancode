@@ -566,7 +566,7 @@ offer_gui() {
 	# passes --handover: an app another installation runs stays with it, and moving it is the person's choice.
 	if "$node_bin" "$entry" gui background install --json </dev/null >"$work/gui.out" 2>"$work/gui.err"; then
 		gui_ready=1
-		gui_report="$("$node_bin" -e 'try{const w=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).windows;if(w?.status==="installed")process.stdout.write("1");else if(w?.status==="failed")process.stdout.write("0Windows desktop setup failed: "+String(w.reason||"unknown error")+"; run pancode doctor --fix");else process.stdout.write("0")}catch{process.stdout.write("0Could not read the desktop setup report; run pancode doctor")}' "$work/gui.out")"
+		gui_report="$("$node_bin" -e 'try{const r=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")),w=r?.windows,ws=[...new Set([r?.warning,w?.warning].filter(s=>typeof s==="string"&&s.trim()))];if(w?.status==="installed")process.stdout.write("1"+ws.join(" "));else if(w?.status==="failed")process.stdout.write("0"+["Windows desktop setup failed: "+String(w.reason||"unknown error")+"; run pancode doctor --fix",...ws].join(" "));else process.stdout.write("0"+ws.join(" "))}catch{process.stdout.write("0Could not read the desktop setup report; run pancode doctor")}' "$work/gui.out")"
 		gui_windows="${gui_report%"${gui_report#?}"}"
 		gui_warning="${gui_report#?}"
 		ok "background service ready; PanCode is in $(app_location); desktop app in your browser: pancode gui"

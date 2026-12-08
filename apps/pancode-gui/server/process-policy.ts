@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants, existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { access, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve, win32 } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { Worker } from "node:worker_threads";
 import { backgroundCapabilityReason } from "../contracts/launch-capability.js";
 import { APP_TITLE } from "../contracts/meta.js";
@@ -294,8 +294,10 @@ export function windowsAppCommand(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 	exists: (path: string) => boolean = existsSync,
+	options: { newWindow?: boolean } = {},
 ): { file: string; argv: string[]; cwd?: string } | null {
 	browserCommand(url, platform, env);
+	const newWindowArgs = options.newWindow ? ["--new-window"] : [];
 	if (platform === "win32") {
 		const programFiles = env.ProgramFiles || "C:\\Program Files";
 		const programFilesX86 = env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
@@ -331,6 +333,7 @@ export function windowsAppCommand(
 					return {
 						file,
 						argv: [
+							...newWindowArgs,
 							"--profile-directory=Default",
 							`--app-id=${pwaId}`,
 							`--app-launch-url-for-shortcuts-menu-item=${parsed.href}`,
@@ -338,11 +341,11 @@ export function windowsAppCommand(
 					};
 			}
 		}
-		return fallbackFile ? { file: fallbackFile, argv: [`--app=${parsed.href}`] } : null;
+		return fallbackFile ? { file: fallbackFile, argv: [...newWindowArgs, `--app=${parsed.href}`] } : null;
 	}
 	if (!isWsl(env, platform, exists)) return null;
 	const file = WINDOWS_APP_BROWSERS.find((candidate) => exists(candidate));
-	return file ? { file, argv: [`--app=${url}`], cwd: "/mnt/c/Windows" } : null;
+	return file ? { file, argv: [...newWindowArgs, `--app=${url}`], cwd: "/mnt/c/Windows" } : null;
 }
 
 /** macOS browsers that can show PanCode in a chromeless app window, checked in order. */
@@ -361,6 +364,7 @@ export function macosAppCommand(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 	exists: (path: string) => boolean = existsSync,
+	options: { newWindow?: boolean } = {},
 ): { file: string; argv: string[] } | null {
 	browserCommand(url, platform, env);
 	if (platform !== "darwin") return null;
@@ -370,30 +374,120 @@ export function macosAppCommand(
 		join(home, "Applications", bundle),
 	]);
 	const file = candidates.find((candidate) => exists(candidate));
-	return file ? { file, argv: [`--app=${new URL(url).href}`] } : null;
+	const newWindowArgs = options.newWindow ? ["--new-window"] : [];
+	return file ? { file, argv: [...newWindowArgs, `--app=${new URL(url).href}`] } : null;
+}
+
+/** Known browser executables that accept `--new-window` to open a separate window. */
+const CHROMIUM_NEW_WINDOW_BINARIES = [
+	"google-chrome",
+	"google-chrome-stable",
+	"chromium",
+	"chromium-browser",
+	"microsoft-edge",
+	"microsoft-edge-stable",
+	"brave-browser",
+	"brave",
+] as const;
+
+const FIREFOX_NEW_WINDOW_BINARIES = ["firefox", "firefox-esr", "librewolf"] as const;
+
+const KNOWN_NEW_WINDOW_BROWSERS = new Set<string>([
+	...CHROMIUM_NEW_WINDOW_BINARIES,
+	...FIREFOX_NEW_WINDOW_BINARIES,
+	"vivaldi",
+	"waterfox",
+]);
+
+function executableExists(candidate: string, exists: (path: string) => boolean): boolean {
+	if (exists !== existsSync) return exists(candidate);
+	try {
+		accessSync(candidate, constants.X_OK);
+		return statSync(candidate).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * On native Linux when a separate window is explicitly requested and BROWSER is unset, finds an installed
+ * Chromium-family or Firefox-family browser that supports `--new-window` (instead of `xdg-open`, which cannot
+ * promise a new window).
+ */
+function linuxNewWindowCommand(
+	url: string,
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+	exists: (path: string) => boolean,
+): { file: string; argv: string[] } | null {
+	if (platform !== "linux" || isWsl(env, platform, exists) || env.BROWSER?.trim()) return null;
+	browserCommand(url, platform, env);
+	const href = new URL(url).href;
+	const dirs = env.PATH === undefined ? ["/usr/bin", "/bin"] : env.PATH.split(delimiter).filter((dir) => dir.length > 0);
+	for (const binary of CHROMIUM_NEW_WINDOW_BINARIES) {
+		for (const dir of dirs) {
+			const candidate = join(dir, binary);
+			if (executableExists(candidate, exists)) return { file: candidate, argv: ["--new-window", `--app=${href}`] };
+		}
+	}
+	for (const binary of FIREFOX_NEW_WINDOW_BINARIES) {
+		for (const dir of dirs) {
+			const candidate = join(dir, binary);
+			if (executableExists(candidate, exists)) return { file: candidate, argv: ["--new-window", href] };
+		}
+	}
+	return null;
 }
 
 /** One way {@link openApp} may open the app; `managed` may decline, and the first other step ends the walk. */
 export type AppOpenStep =
 	| { kind: "managed" }
 	| { kind: "app"; file: string; argv: string[]; cwd?: string }
-	| { kind: "tab"; command: ReturnType<typeof browserCommand> };
+	| { kind: "tab"; command: ReturnType<typeof browserCommand>; newWindowUnsupported?: true };
 
 /**
  * The order {@link openApp} tries, kept free of processes: on WSL the installed PanCode app first, then a
- * Chrome, Edge or Chromium app window on Windows, WSL or macOS, else a browser tab. A set BROWSER replaces
- * only the tab's OS opener, never the app.
+ * Chrome, Edge or Chromium app window on Windows, WSL or macOS (and Chrome/Chromium/Edge/Firefox on Linux when
+ * `options.newWindow` is requested), else a browser tab. A set BROWSER replaces only the tab's OS opener, never
+ * the app. When `options.newWindow` falls back to a generic opener or unknown BROWSER that cannot promise a
+ * separate window, the step sets `newWindowUnsupported: true`.
  */
 export function appOpenSteps(
 	url: string,
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 	exists: (path: string) => boolean = existsSync,
+	options: { newWindow?: boolean } = {},
 ): AppOpenStep[] {
 	const steps: AppOpenStep[] = isWsl(env, platform, exists) ? [{ kind: "managed" }] : [];
 	const app =
-		platform === "darwin" ? macosAppCommand(url, env, platform, exists) : windowsAppCommand(url, env, platform, exists);
-	steps.push(app ? { kind: "app", ...app } : { kind: "tab", command: browserCommand(url, platform, env) });
+		platform === "darwin"
+			? macosAppCommand(url, env, platform, exists, options)
+			: (windowsAppCommand(url, env, platform, exists, options) ??
+				(options.newWindow ? linuxNewWindowCommand(url, env, platform, exists) : null));
+	if (app) {
+		steps.push({ kind: "app", ...app });
+		return steps;
+	}
+	const tab = browserCommand(url, platform, env);
+	if (!options.newWindow) {
+		steps.push({ kind: "tab", command: tab });
+		return steps;
+	}
+	if (env.BROWSER?.trim()) {
+		if (tab.argv.some((arg) => arg === "--new-window" || arg === "-new-window")) {
+			steps.push({ kind: "tab", command: tab });
+			return steps;
+		}
+		const binary = basename(tab.file)
+			.toLowerCase()
+			.replace(/\.exe$/u, "");
+		if (KNOWN_NEW_WINDOW_BROWSERS.has(binary)) {
+			steps.push({ kind: "tab", command: { ...tab, argv: ["--new-window", ...tab.argv] } });
+			return steps;
+		}
+	}
+	steps.push({ kind: "tab", command: tab, newWindowUnsupported: true });
 	return steps;
 }
 
@@ -465,17 +559,18 @@ export async function openApp(
 	env: NodeJS.ProcessEnv = process.env,
 	directory = join(resolvePancodeDirs().state, "gui/background"),
 	reuse = false,
-): Promise<"focused" | "opened"> {
-	for (const step of appOpenSteps(url, env)) {
+	options: { newWindow?: boolean } = {},
+): Promise<"focused" | "opened" | "handed-off"> {
+	for (const step of appOpenSteps(url, env, undefined, undefined, options)) {
 		if (step.kind === "managed") {
 			const { openManagedWindowsApp } = await import("./launcher/windows.js");
-			const managed = await openManagedWindowsApp(url, directory, reuse);
+			const managed = await openManagedWindowsApp(url, directory, reuse, undefined, options.newWindow === true);
 			if (managed) return managed;
 			continue;
 		}
 		if (step.kind === "tab") {
 			await runBrowserCommand(step.command, env);
-			return "opened";
+			return step.newWindowUnsupported ? "handed-off" : "opened";
 		}
 		// A title cannot prove that a window has the current origin or token. Always deliver the launch link.
 		// A first launch keeps this process alive for the browser's whole life, so it is released, not awaited.
