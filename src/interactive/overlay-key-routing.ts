@@ -128,6 +128,8 @@ interface DispatchBoardOverlayKeyDeps {
 	focusSelectedPeer?: () => boolean;
 	/** `c` swaps the board for the Collectives view beside it; absent, the key does nothing here. */
 	openCollectives?: () => void;
+	/** `r` marks every failure the board lists read. */
+	markDispatchFailuresRead?: () => void;
 	/**
 	 * `/` closes the panel and hands the key to the composer, so a typed command
 	 * runs against the panel that was open instead of a stale overlay state.
@@ -417,6 +419,10 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	}
 	if (deps.openCollectives !== undefined && matchesKey(data, "c")) {
 		deps.openCollectives();
+		return true;
+	}
+	if (deps.markDispatchFailuresRead !== undefined && matchesKey(data, "r")) {
+		deps.markDispatchFailuresRead();
 		return true;
 	}
 	if (deps.startSlashCommand !== undefined && (data === "/" || decodePrintableKey(data) === "/")) {

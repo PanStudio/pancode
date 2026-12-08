@@ -285,6 +285,7 @@ export function createAppInput(scope: ApplicationScope) {
 			cancelArmed: () => dispatchBoard.cancelArmed(),
 			armCancel: (on) => dispatchBoard.armCancel(on),
 			isInlineSteerOpen: () => dispatchBoard.isInlineSteerOpen(),
+			markFailuresRead: () => dispatchBoard.markFailuresRead(),
 		},
 		steerSelectedDispatch,
 		cancelSelectedDispatch,

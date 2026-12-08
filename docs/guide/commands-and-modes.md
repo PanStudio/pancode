@@ -1067,7 +1067,7 @@ do not accidentally become steering requests.
 The Agents panel (`/fleet`, `←` on an empty composer, or `Alt+W`) makes this control path discoverable: use
 Up/Down or `j`/`k` to select a run, `m` to close the panel and prefill its
 exact `@<runId> ` steering prefix, and `x`, pressed twice, to cancel a live worker or queued
-retry. `Enter` or `Tab` toggles the selected run's detail, `l` or `Right` opens its live `feed.jsonl` stream full-panel (with automatic retry and fleet-step follow), and `Esc` leaves the stream or folds an open detail before closing the panel. At narrow widths, the footer prioritizes available steer/cancel actions over navigation and detail hints; Enter still expands the selected card. Completed runs offer no steer/cancel actions. A steer first reports `queued`; only the worker's
+retry. `Enter` or `Tab` toggles the selected run's detail, `l` or `Right` opens its live `feed.jsonl` stream full-panel (with automatic retry and fleet-step follow), `r` marks every failure the panel lists read, so the Fleet band stops counting them, and `Esc` leaves the stream or folds an open detail before closing the panel. At narrow widths, the footer prioritizes available steer/cancel actions over navigation and detail hints; Enter still expands the selected card. Completed runs offer no steer/cancel actions. A steer first reports `queued`; only the worker's
 `pancode_steer_received` acknowledgement reports `received`. Single-shot
 subprocess runtimes and ACP delegation do not expose a live steering channel
 and are labeled accordingly.

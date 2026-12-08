@@ -15,7 +15,7 @@ import { createWorkerProgressFold } from "../../src/domains/telemetry/worker-pro
 import type { Component, TUI } from "../../src/engine/tui.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import type { AgentMessage } from "../../src/engine/types.js";
-import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
+import { createDispatchBoardView, dispatchBoardHintEntries } from "../../src/interactive/dispatch-board.js";
 import { createDispatchTakeoverController } from "../../src/interactive/dispatch-feed-stream.js";
 import { renderFleetPlanCard } from "../../src/interactive/dispatch-plan-card.js";
 import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
@@ -250,6 +250,25 @@ test("fleet band follows live tiers, folds at compact, prioritizes approval wait
 	} finally {
 		setPresentationTier("standard");
 	}
+});
+
+test("r on the Agents board marks every listed failure read, and the rail offers it only while one is unread", () => {
+	const fixture = footerState().dispatchRows[0];
+	ok(fixture);
+	const settled: DispatchBoardRow[] = ["one", "two"].map((runId) => ({ ...fixture, runId, status: "failed" }));
+	const band = createFleetBand({ getRows: () => settled, getTerminalRows: () => 40 });
+	const board = createDispatchBoardView(
+		() => settled,
+		() => undefined,
+		{ failureReview: band },
+	);
+	board.setBodyRows(16);
+	match(plain(board.render(120)), /2 unread failures/);
+	ok(dispatchBoardHintEntries(board).some((entry) => entry.key === "r"));
+	board.markFailuresRead();
+	strictEqual(band.unreadFailureCount(), 0);
+	doesNotMatch(plain(board.render(120)), /unread failure/);
+	ok(!dispatchBoardHintEntries(board).some((entry) => entry.key === "r"));
 });
 
 test("classifySettledFailures drops superseded and parent-turn-recovered failures while keeping unresolved ones", () => {

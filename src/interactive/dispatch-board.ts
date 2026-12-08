@@ -852,10 +852,15 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, Displayed
 	offersCollectives(): boolean;
 	/** Say when `c` opens something: this host wired the Collectives view and the session has a collective in it. */
 	setCollectivesKey(available: () => boolean): void;
+	/** Unread failures at the last layout, so the rail offers `r` without counting them on every frame. */
+	unreadFailures(): number;
+	/** `r`: mark every failure the board lists read, the operator's explicit review of them all. */
+	markFailuresRead(): void;
 }
 
 /** Collectives sit beside Fleet Runs; the key leads the list, so a narrow rail drops it to the body before a run key. */
 const COLLECTIVES_KEY: HintEntry = { key: "c", verb: "collectives" };
+const MARK_READ_KEY: HintEntry = { key: "r", verb: "mark all read", short: "read" };
 
 /**
  * The keys Agents hub offers for the selected row, without the way out the frame adds. The rail and the board's own
@@ -874,6 +879,7 @@ export function dispatchBoardHintEntries(
 				| "canSubmitInlineSteer"
 				| "takeoverActive"
 				| "canTakeover"
+				| "unreadFailures"
 			>
 		>,
 ): HintEntry[] {
@@ -893,13 +899,17 @@ export function dispatchBoardHintEntries(
 		if (row !== null && isDispatchBoardRowCancellable(row)) entries.push({ key: "x", verb: "cancel", critical: true });
 		return entries;
 	}
-	const collectives = board.offersCollectives?.() === true ? [COLLECTIVES_KEY] : [];
-	if (board.hasVisibleTarget?.() === false) return collectives;
+	// Keys that act on the whole board rather than the selected run.
+	const boardWide = [
+		...(board.offersCollectives?.() === true ? [COLLECTIVES_KEY] : []),
+		...((board.unreadFailures?.() ?? 0) > 0 ? [MARK_READ_KEY] : []),
+	];
+	if (board.hasVisibleTarget?.() === false) return boardWide;
 	const row = board.selectedRow();
-	if (row === null) return collectives;
+	if (row === null) return boardWide;
 	if (board.cancelArmed?.() === true && isDispatchBoardRowCancellable(row))
 		return confirmOnceRail("x", "cancel", row.agentId);
-	const entries: HintEntry[] = [...collectives, { key: GLYPH.upDown, verb: "select" }];
+	const entries: HintEntry[] = [...boardWide, { key: GLYPH.upDown, verb: "select" }];
 	const steerable = isDispatchBoardRowSteerable(row);
 	const canSteerInline = steerable && board.canOpenInlineSteer?.() !== false;
 	if (row.peer !== undefined) {
@@ -1029,9 +1039,16 @@ function pendingFailureReview(review: FleetFailureReview | undefined) {
 		target: null as DispatchBoardRow | null,
 		/** The first row of the selected run's own detail in the last layout, or -1 when none was laid out. */
 		detailLine: -1,
+		/** The count the last unread note took. */
+		unread: 0,
 		unreadNote(): string | null {
-			const count = review?.unreadFailureCount() ?? 0;
-			return count === 0 ? null : `${count} unread failure${count === 1 ? "" : "s"}`;
+			this.unread = review?.unreadFailureCount() ?? 0;
+			return this.unread === 0 ? null : `${this.unread} unread failure${this.unread === 1 ? "" : "s"}`;
+		},
+		markAllRead(rows: ReadonlyArray<DispatchBoardRow>): void {
+			for (const row of rows) review?.acknowledgeFailure(row);
+			this.target = null;
+			this.unread = 0;
 		},
 		/** Acknowledges the target once `line` is inside the displayed rows (0 when unknown), and says whether it did. */
 		shown(runId: string | null, line: number, displayedRows: number): boolean {
@@ -1461,10 +1478,6 @@ export function createDispatchBoardView(
 			return row;
 		},
 		closeInlineSteer(): void {
-			if (inlineSteer === null) {
-				memo = null;
-				return;
-			}
 			inlineSteer = null;
 			inlineInput.setValue("");
 			inlineInput.focused = false;
@@ -1530,6 +1543,11 @@ export function createDispatchBoardView(
 		offersCollectives: () => collectivesKey(),
 		setCollectivesKey(available: () => boolean): void {
 			collectivesKey = available;
+			memo = null;
+		},
+		unreadFailures: () => review.unread,
+		markFailuresRead(): void {
+			review.markAllRead(rows());
 			memo = null;
 		},
 		invalidate(): void {

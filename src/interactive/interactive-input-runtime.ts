@@ -165,6 +165,7 @@ export interface InteractiveInputRuntimeDeps {
 		cancelArmed?(): boolean;
 		armCancel?(on: boolean): void;
 		isInlineSteerOpen?(): boolean;
+		markFailuresRead?(): void;
 	};
 	/** Enter in the workers view; false falls through to the detail toggle. */
 	steerSelectedDispatch: () => void;
@@ -370,6 +371,10 @@ function buildOverlayKeyDeps(
 		...(deps.overlay.openCollectivesOverlayState
 			? { openCollectives: () => deps.overlay.openCollectivesOverlayState?.() }
 			: {}),
+		markDispatchFailuresRead: () => {
+			deps.dispatchBoard.markFailuresRead?.();
+			deps.requestRender();
+		},
 		startSlashCommand: (data, fromOverlay) => {
 			if (fromOverlay !== undefined) deps.onSlashCommandFromOverlay?.(fromOverlay);
 			typeIntoEditor(data);
