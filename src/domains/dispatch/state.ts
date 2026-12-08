@@ -512,6 +512,7 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 				wireModelId: input.wireModelId,
 				runtimeId: input.runtimeId,
 				runtimeKind: input.runtimeKind,
+				...(input.routeWarning !== undefined ? { routeWarning: input.routeWarning } : {}),
 				...(input.timing !== undefined ? { timing: structuredClone(input.timing) } : {}),
 				startedAt: new Date().toISOString(),
 				endedAt: null,

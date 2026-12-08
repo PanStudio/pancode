@@ -351,6 +351,20 @@
 				},
 				"outcomeCode": { "type": ["string", "null"] },
 				"outcomeDetail": { "type": ["string", "null"] },
+				"route": {
+					"description": "The connection, wire model and runtime the worker ran on; absent when unrecorded.",
+					"type": "object",
+					"required": ["connectionId", "wireModelId", "runtimeId"],
+					"properties": {
+						"connectionId": { "type": "string" },
+						"wireModelId": { "type": "string" },
+						"runtimeId": { "type": "string" }
+					}
+				},
+				"routeWarning": {
+					"description": "Why dispatch did not run on the route it asked for (for example a fallback); absent otherwise.",
+					"type": "string"
+				},
 				"safety": {
 					"description": "A main run's dispatched run: the sealed capability envelope its run journal settled with, staticHead included; absent when it has none.",
 					"type": "object",

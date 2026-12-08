@@ -18,6 +18,7 @@ import {
 	type ScopedCollectiveView,
 	waitForCollectivesSettlement,
 } from "../../session-control/collectives-view.js";
+import type { RunJsonDispatchedRunOutcome } from "./run-json-schema.js";
 import type { SettledRunEnvelope } from "./run-json-schema-v2.js";
 
 const SETTLE_POLL_MS = 500;
@@ -316,12 +317,27 @@ export function settledRunUsage(runIds: ReadonlyArray<string>, stateDir: string)
 	return usage;
 }
 
-export function projectDispatchedRunOutcome(run: RunEnvelope) {
+export function projectDispatchedRunOutcome(run: RunEnvelope): RunJsonDispatchedRunOutcome {
+	const route =
+		typeof run.connectionId === "string" &&
+		run.connectionId.length > 0 &&
+		typeof run.wireModelId === "string" &&
+		run.wireModelId.length > 0 &&
+		typeof run.runtimeId === "string" &&
+		run.runtimeId.length > 0
+			? { connectionId: run.connectionId, wireModelId: run.wireModelId, runtimeId: run.runtimeId }
+			: undefined;
+	const routeWarning =
+		typeof run.routeWarning === "string" && run.routeWarning.trim().length > 0
+			? boundedOutcomeDetail(run.routeWarning)
+			: undefined;
 	return {
 		runId: run.id,
 		agentId: run.agentId,
 		outcome: run.outcome ?? null,
 		outcomeCode: run.outcomeCode ?? null,
 		outcomeDetail: run.outcomeDetail ? boundedOutcomeDetail(run.outcomeDetail) : null,
+		...(route !== undefined ? { route } : {}),
+		...(routeWarning !== undefined ? { routeWarning } : {}),
 	};
 }
