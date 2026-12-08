@@ -475,6 +475,19 @@ export function renderToolPreview(
 	rows.push(...approvalReceiptRows(call, width, failure));
 	if (policy.toolArgRow) rows.push(...argumentFactRows(row, finished ?? null, width, failure));
 	const args = previewArguments(call, width, detail.provenance && finished === undefined, policy.toolArgRow);
+	if (
+		args.command !== undefined &&
+		row.toolName === ToolNames.Bash &&
+		detail.evidence &&
+		!policy.toolArgRow &&
+		!options.operator &&
+		!failure &&
+		finished !== undefined &&
+		settledStatus(finished) === "ok"
+	) {
+		delete args.command;
+		rows.push(...cardRows(toolMeta(`full command${SEP}/view`), width, false));
+	}
 	const expanded = isRecord(args.edits) ? { ...args, ...args.edits, edits: undefined } : args;
 	rows.push(
 		...renderToolArguments(

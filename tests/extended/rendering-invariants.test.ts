@@ -4116,8 +4116,13 @@ describe("tool classes", () => {
 		const fits = rows({ toolCallId: "d", toolName: "dispatch", args: { agent: "scout", task } }, "standard", 200);
 		strictEqual(fits.length, 1, fits.join("\n"));
 		// A multiline command is flattened on its row, so its body states it whole.
-		const script = rows({ toolCallId: "b", toolName: "bash", args: { command: "cd src\nls" } }, "standard", 100);
-		deepStrictEqual(script.slice(1), ["  │ command › cd src", "  │   ls"]);
+		const call = { toolCallId: "b", toolName: "bash", args: { command: "cd src\nls" } };
+		const command = ["  │ command › cd src", "  │   ls"];
+		deepStrictEqual(rows(call, "standard", 100).slice(1), command);
+		const done = { ...call, result: "file.ts", isError: false };
+		deepStrictEqual(rows(done, "standard", 100).slice(1), ["  │ full command · /view", "  │ file.ts"]);
+		deepStrictEqual(rows({ ...done, isError: true }, "standard", 100).slice(1, 3), command);
+		deepStrictEqual(rows(done, "detailed", 100).slice(1, 3), command);
 	});
 
 	it("points an offloaded result at /view instead of printing its scratch path", () => {
