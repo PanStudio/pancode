@@ -41,6 +41,8 @@ export interface DockFrame {
 	dockWantsGrowth?(): boolean;
 	/** Cells the rail has for this frame's keys; told before the body renders so the body can carry what the rail drops. */
 	setRailRoom?(cells: number): void;
+	/** Body rows currently displayed on screen (may be smaller than target `bodyRows` during canvas opening animation). */
+	setDisplayedBodyRows?(rows: number): void;
 	invalidate(): void;
 }
 

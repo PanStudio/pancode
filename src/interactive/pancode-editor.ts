@@ -821,6 +821,7 @@ export class PancodeEditor extends Editor {
 		const room = mode ? Math.max(visibleWidth(mode), width - OVERLAY_RULE_BARE) : this.approvalLabelRoom(width);
 		const keyRoom = mode ? Math.max(0, room - visibleWidth(mode) - 3) : room;
 		entry.frame.setRailRoom?.(keyRoom);
+		entry.frame.setDisplayedBodyRows?.(visibleCanvasRows);
 		let body = entry.frame.renderDockBody(contentWidth, Math.max(1, bodyRows));
 		// The frame pads to its budget, and blank rows above the keys say nothing. A short surface keeps the rows its content
 		// has used so far, so a filter that narrows a list or a tab with less to show does not make the rails jump. That

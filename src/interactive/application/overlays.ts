@@ -150,11 +150,14 @@ export function createAppOverlays(scope: ApplicationScope) {
 	});
 
 	const openInlineSteer = (): void => {
-		if (dispatchBoard.isTooShortForInlineSteer()) {
-			notify("info", "Enlarge the terminal to steer inline", "dispatch-board:steer:short");
-			tui.requestRender();
+		if (!dispatchBoard.hasVisibleTarget()) {
+			if (dispatchBoard.isTargetHeightTooShort() && dispatchBoard.selectedRow() !== null) {
+				notify("info", "Enlarge the terminal to steer inline", "dispatch-board:steer:short");
+				tui.requestRender();
+			}
 			return;
 		}
+		if (!dispatchBoard.canOpenInlineSteer()) return;
 		const target = dispatchBoard.openInlineSteer();
 		if (target !== null) {
 			tui.requestRender();
@@ -176,7 +179,9 @@ export function createAppOverlays(scope: ApplicationScope) {
 	const handleInlineSteerInput = (data: string): void => {
 		const outcome = dispatchBoard.handleInlineSteerInput(data);
 		if (outcome.kind === "target-gone") {
-			notify("warning", outcome.message, `dispatch-board:target-gone:${outcome.runId}`);
+			if (!outcome.alreadyNotified) {
+				notify("warning", outcome.message, `dispatch-board:target-gone:${outcome.runId}`);
+			}
 			tui.requestRender();
 			return;
 		}
