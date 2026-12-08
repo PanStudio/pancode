@@ -20,7 +20,7 @@ import { asciiOnly } from "../../core/terminal-preferences.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
-import { taskBoardCounts } from "../../domains/session/task-board.js";
+import { focusTask, taskBoardCounts } from "../../domains/session/task-board.js";
 import { getKeybindings, stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { callActionVerb, sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
@@ -817,8 +817,7 @@ function activeTaskBrief(theme: PancodeTheme, state: FooterDashboardRenderState,
 	if (!board || board.tasks.length === 0) return null;
 	const counts = taskBoardCounts(board);
 	if (counts.open === 0) return null;
-	const active =
-		board.tasks.find((task) => task.status === "active") ?? board.tasks.find((task) => task.status === "blocked");
+	const active = focusTask(board) ?? board.tasks.find((task) => task.status === "blocked");
 	const head = `${theme.fg("annotation", "Tasks")} ${theme.fg("counter", `${counts.completed}/${counts.total}`)}`;
 	if (!active) return visibleWidth(head) <= room ? head : null;
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);

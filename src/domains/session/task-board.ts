@@ -66,6 +66,12 @@ export interface TaskBoardSnapshot {
 	 * runs belong to the process that dispatched them.
 	 */
 	activeRunIds: ReadonlyArray<string>;
+	/**
+	 * The row the agent started last, where a new dispatch call's first run links. Process-local like the run links and
+	 * never persisted: a refold after resume, fork or a session switch leaves it unset, because which row was started
+	 * last is not on record. Read it through {@link focusTask}.
+	 */
+	focusId?: string;
 }
 
 interface TaskBoardCounts {
@@ -247,6 +253,17 @@ export function taskBoardCounts(board: Pick<TaskBoardSnapshot, "tasks">): TaskBo
 	}
 	counts.open = counts.pending + counts.active;
 	return counts;
+}
+
+/**
+ * The row the agent is on: the active row it started last, where a new dispatch call's first run links, and what the
+ * footer, the deck and the watchdog name. A board with no recorded start (refolded after resume or fork) falls back
+ * to its first active row. A focus row that has closed hands its place to no other row, so a later call links
+ * nowhere rather than to work another lane or session is doing.
+ */
+export function focusTask(board: Pick<TaskBoardSnapshot, "tasks" | "focusId">): TaskBoardTask | null {
+	const { focusId } = board;
+	return board.tasks.find((task) => task.status === "active" && (focusId === undefined || task.id === focusId)) ?? null;
 }
 
 /** Board status for the ledger's top-level goal, derived from its tasks. */
@@ -444,6 +461,9 @@ function applyMutation(
 		const at = after === undefined ? tasks.length : tasks.findIndex((task) => task.id === after) + 1;
 		if (after !== undefined && !at) return { error: `task ${after} not found on the board` };
 		const start = nextTaskId(tasks);
+		// The focus survives only with its own row, checked before new rows can take a replaced row's id.
+		const kept = board?.focusId;
+		const focusId = kept !== undefined && tasks.some((task) => task.id === kept) ? kept : undefined;
 		const added = titles.map(
 			(title, i): TaskBoardTask => ({
 				id: `t${start + i}`,
@@ -460,6 +480,7 @@ function applyMutation(
 				title,
 				tasks,
 				activeRunIds: board?.activeRunIds ?? [],
+				...(focusId !== undefined ? { focusId } : {}),
 			},
 			notes,
 		};
@@ -500,6 +521,7 @@ function applyMutation(
 				title: board?.title ?? "Operator tasks",
 				tasks: [...tasks, picked],
 				activeRunIds: board?.activeRunIds ?? [],
+				...(board?.focusId !== undefined ? { focusId: board.focusId } : {}),
 			},
 			notes: [],
 		};
@@ -543,7 +565,7 @@ function applyMutation(
 	const tasks = board.tasks.map(
 		(task): TaskBoardTask => (task.id === target.id ? applyStatusMutation(task, mutation, observed) : task),
 	);
-	return { board: { ...board, tasks }, notes };
+	return { board: { ...board, tasks, ...(mutation.op === "start" ? { focusId: target.id } : {}) }, notes };
 }
 
 /**
@@ -630,10 +652,8 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 	let cachedSessionId: string | null | undefined;
 	let dirty = true;
 	let board: TaskBoardSnapshot | null = null;
-	// The row the agent started last, where a dispatch call's first run links. A playbook's later steps and a held
-	// batch's followers start after the agent has moved on, so every later run of one call follows the call's first run
-	// to its row instead of whichever row is active by then (319).
-	let focusId: string | null = null;
+	// A playbook's later steps and a held batch's followers start after the agent has moved on, so every later run of
+	// one call follows the call's first run to its row instead of to the focus by then (319).
 	const firstRunOfCall = new Map<string, string>();
 
 	const syncToSession = (): void => {
@@ -642,8 +662,6 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		operatorEdits.length = 0;
 		dirty = false;
 		cachedSessionId = sessionId;
-		// Which row of a refolded board was started last is not on record.
-		focusId = null;
 		try {
 			board = deps.readEntries ? foldTaskBoard(deps.readEntries()) : null;
 		} catch {
@@ -708,7 +726,6 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			if (error && ((operator && deps.appendEntry) || mutationRequiresAcknowledgement(board, mutation)))
 				return { ok: false, message: error };
 			if (operator) operatorEdits.push(describeOperatorEdit(mutation, board, nextBoard));
-			if (mutation.op === "start") focusId = mutation.id;
 			board = nextBoard;
 			return { ok: true, board: nextBoard, notes: result.notes };
 		},
@@ -719,9 +736,7 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			if (call && first === undefined) firstRunOfCall.set(call, runId);
 			// A finished focus row does not hand a new call to another row that is active only for its own run.
 			const row =
-				first === undefined
-					? board.tasks.find((task) => task.status === "active" && (focusId === null || task.id === focusId))
-					: board.tasks.find((task) => task.runs?.some((run) => run.id === first));
+				first === undefined ? focusTask(board) : board.tasks.find((task) => task.runs?.some((run) => run.id === first));
 			if (!row) return;
 			const tasks = board.tasks.map((task) =>
 				task === row ? { ...task, runs: [...(task.runs ?? []), { id: runId, agent }] } : task,

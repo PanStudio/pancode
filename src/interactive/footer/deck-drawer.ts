@@ -25,7 +25,7 @@ import { presentationTier, tierPolicy, tierRevision } from "../../core/presentat
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import { COST_NOT_MEASURED, renderUsdLimit } from "../../core/telemetry/render.js";
 import { autonomyModeReadout, autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
-import { taskBoardCounts } from "../../domains/session/task-board.js";
+import { focusTask, taskBoardCounts } from "../../domains/session/task-board.js";
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
@@ -233,7 +233,7 @@ function buildStandingSummary(
 	if (board && board.tasks.length > 0) {
 		const counts = taskBoardCounts(board);
 		const active =
-			board.tasks.find((task) => task.status === "active") ??
+			focusTask(board) ??
 			board.tasks.find((task) => task.status === "blocked") ??
 			board.tasks.find((task) => task.status === "pending");
 		boardSummary = `${theme.fg("fieldName", "board")} ${theme.fg("counter", `${counts.completed}/${counts.total}`)} ${theme.fg("annotation", "done")}`;

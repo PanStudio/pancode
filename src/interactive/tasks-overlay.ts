@@ -279,17 +279,25 @@ function runRows(task: TaskBoardTask, width: number): string[] {
 }
 
 /**
- * The receipt under a board task: the evidence a reader trusts the row by. Every check, the agent's own words, why it
- * was blocked or dropped, its operator task's note and its runs.
+ * The receipt under a board task: the evidence a reader trusts the row by. Every check the tier's evidence budget
+ * admits (a failed or owed one always shows), the agent's own words, why it was blocked or dropped, its operator
+ * task's note and its runs.
  */
-function boardTaskReceiptRows(task: TaskBoardTask, userTasks: ReadonlyArray<UserTask>, width: number): string[] {
-	const checks = [...observedCheckRows(task, width), ...owedCheckRows(task, width)];
+function boardTaskReceiptRows(
+	task: TaskBoardTask,
+	userTasks: ReadonlyArray<UserTask>,
+	width: number,
+	passedChecks: boolean,
+): string[] {
+	const checks = [...observedCheckRows(task, width, passedChecks), ...owedCheckRows(task, width)];
+	const recorded = observedTaskChecks(task);
+	const noneRecorded =
+		recorded.passed.length === 0 && recorded.failed.length === 0 && unverifiedTaskChecks(task) === null;
 	const note = boardTaskNote(task, userTasks);
 	const rows: string[] = [];
 	if (task.status === "completed") {
-		rows.push(
-			...(checks.length > 0 ? checks : wrapTaskProse(`${UNDER_ROW}${dim("check")} `, dim("none on record"), width)),
-		);
+		rows.push(...checks);
+		if (noneRecorded) rows.push(...wrapTaskProse(`${UNDER_ROW}${dim("check")} `, dim("none on record"), width));
 		// The completion claim already carries any run id it mentions, so no derived
 		// `evidence:<runId>` suffix is appended; it would repeat that id on one line.
 		if (task.evidence) rows.push(...wrapTaskProse(`${UNDER_ROW}${dim("agent said")} `, muted(task.evidence), width));
@@ -300,6 +308,17 @@ function boardTaskReceiptRows(task: TaskBoardTask, userTasks: ReadonlyArray<User
 
 type ReceiptScope = ReturnType<typeof receiptScope>;
 
+/** How much shows under a row at this tier: whose receipt, and whether a passed check earns a row in it. */
+interface RowDetail {
+	scope: ReceiptScope;
+	/** The tier's evidence budget; a failed or owed check is state and shows at every tier. */
+	passedChecks: boolean;
+}
+
+function rowDetail(): RowDetail {
+	return { scope: receiptScope(), passedChecks: tierPolicy().evidence };
+}
+
 /**
  * A board task and the rows under it. Its receipt shows by the tier's scope; without it the row keeps one line of its
  * latest note (at compact only while it is live) and what contradicts its record, because state is never tier-gated.
@@ -309,7 +328,7 @@ function boardTaskRows(
 	userTasks: ReadonlyArray<UserTask>,
 	width: number,
 	selected: boolean,
-	scope: ReceiptScope,
+	{ scope, passedChecks }: RowDetail,
 	overrides: boolean,
 ): string[] {
 	const presentation = taskPresentation(task);
@@ -321,7 +340,7 @@ function boardTaskRows(
 	);
 	const under =
 		scope === "all" || (scope === "selected" && selected)
-			? boardTaskReceiptRows(task, userTasks, width)
+			? boardTaskReceiptRows(task, userTasks, width, passedChecks)
 			: [
 					...(scope !== "adverse" || live ? noteRows(boardTaskNote(task, userTasks), width, false) : []),
 					...observedCheckRows(task, width, false),
@@ -419,10 +438,10 @@ function formatTasksOverlayBodyLines(
 							).map((line) => fitRow(`${SECTION_GUTTER}${line}`, width))),
 				];
 	const spans: TasksRowSpan[] = [];
-	const scope = receiptScope();
+	const detail = rowDetail();
 	for (const task of tasksInReadingOrder(board.tasks)) {
 		const line = lines.length;
-		lines.push(...boardTaskRows(task, userTasks, width, selectedTaskId === task.id, scope, true));
+		lines.push(...boardTaskRows(task, userTasks, width, selectedTaskId === task.id, detail, true));
 		// The first task carries the board's title, counts and proof above it.
 		spans.push({ line, start: spans.length === 0 ? 0 : line, end: lines.length });
 	}
@@ -758,7 +777,7 @@ function formatTaskSections(
 	};
 
 	const user = openSection(TASK_SECTIONS.user, userTasksSummary(state.userTasks));
-	const scope = receiptScope();
+	const detail = rowDetail();
 	const showSettled = state.showSettled === true;
 	for (const row of operatorRows(state.userTasks, showSettled)) {
 		const isSelected = isSameSelection(selected, row);
@@ -766,7 +785,7 @@ function formatTaskSections(
 			user,
 			row.kind === "settled"
 				? [settledRow(state.userTasks, showSettled, isSelected, width)]
-				: userTaskRows(row.task, width, isSelected, scope),
+				: userTaskRows(row.task, width, isSelected, detail.scope),
 		);
 	}
 
@@ -781,7 +800,11 @@ function formatTaskSections(
 		const boardTitle =
 			row.board === lastBoard ? [] : entryRows(SECTION_GUTTER, theme.fg("sectionHeading", row.board.title), width, page);
 		lastBoard = row.board;
-		pushRow(history, [...boardTitle, ...boardTaskRows(row.task, [], width, isSelected, scope, false)], boardTitle.length);
+		pushRow(
+			history,
+			[...boardTitle, ...boardTaskRows(row.task, [], width, isSelected, detail, false)],
+			boardTitle.length,
+		);
 	}
 
 	const artifacts = openSection(TASK_SECTIONS.artifact, `${state.artifacts.length} recorded`);

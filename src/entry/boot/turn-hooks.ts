@@ -44,7 +44,7 @@ import { createRunGitHelpersRelay } from "../../domains/safety/observed-checks.j
 import type { SessionContract } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { reconcilePendingProtectedArtifacts } from "../../domains/session/protected-artifact-journal.js";
-import type { TaskBoardStore } from "../../domains/session/task-board.js";
+import { focusTask, type TaskBoardStore } from "../../domains/session/task-board.js";
 import type { TelemetryContract } from "../../domains/telemetry/contract.js";
 import { activeUserTaskAcceptance } from "../../domains/user-tasks/active-acceptance.js";
 import type { UserTasksStore } from "../../domains/user-tasks/store.js";
@@ -300,7 +300,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 			getScope: () => {
 				const board = taskBoard.snapshot();
 				if (board === null) return null;
-				const active = board.tasks.find((task) => task.status === "active");
+				const active = focusTask(board);
 				return active ? `${board.title}: ${active.id} ${active.title}` : board.title;
 			},
 			run: (trigger) =>
