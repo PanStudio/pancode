@@ -34,9 +34,9 @@ const PREFIX = "ctrl+b";
 /**
  * herdr's own screens, which belong to herdr's UX rather than to PanCode's panes:
  * its help and settings, workspace and worktree management, the goto picker,
- * config reload and notification jumps. PanCode drives those surfaces itself.
- * Detach, pane and tab keys, copy mode, scrollback editing and the sidebar
- * toggle stay bound.
+ * config reload, notification jumps and the host sidebar toggle. PanCode drives
+ * those surfaces itself. Detach, pane and tab keys, copy mode and scrollback
+ * editing stay bound.
  */
 const UNBOUND_KEYS = [
 	"help",
@@ -51,6 +51,7 @@ const UNBOUND_KEYS = [
 	"goto",
 	"reload_config",
 	"open_notification_target",
+	"toggle_sidebar",
 ] as const;
 
 /** Pane chrome per PanCode output style: compact stays bare, detailed frames everything. */
@@ -72,8 +73,10 @@ const toml = (value: string): string => JSON.stringify(value);
  *
  * Update checks are off because the binary is PanCode's pin: herdr offering to
  * replace itself would move the host off the version PanCode was verified
- * against. Onboarding, sounds and agent resumption are off because the
- * operator asked for PanCode, not for herdr.
+ * against. Onboarding, sounds, agent resumption, the host sidebar toggle and
+ * the narrow mobile switcher are off because PanCode owns app chrome and
+ * Settings. Mouse capture stays on so top process tabs, pane focus and split
+ * dividers keep working.
  */
 export function renderWorkspaceConfig(input: WorkspaceConfigInput): string {
 	const chrome = CHROME[input.outputStyle];
@@ -105,6 +108,8 @@ prompt_new_tab_name = false
 hide_tab_bar_when_single_tab = true
 sidebar_start_collapsed = true
 sidebar_collapsed_mode = "hidden"
+mobile_width_threshold = 0
+mouse_capture = true
 pane_borders = ${toml(chrome.borders)}
 pane_outer_borders = ${chrome.outer}
 pane_gaps = ${chrome.gaps}

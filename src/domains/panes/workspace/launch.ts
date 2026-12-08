@@ -45,9 +45,9 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { relaunchPancodeProcessEnv } from "../../../core/agent-environment.js";
@@ -870,6 +870,44 @@ async function launchWorkspaceSlots(
 	return { status: "fallback", reason: refusal };
 }
 
+/**
+ * Clear persisted client-shell chrome preferences inside PanCode's own private disposable POSIX state root before
+ * attach. Every field in herdr's client-shell preferences belongs to its sidebar, and a saved `sidebar_collapsed:
+ * false` from an earlier build would override `sidebar_start_collapsed = true` on reattach.
+ */
+function clearPrivateHostChromePreferences(host: Host): void {
+	const stateHome = host.layout.hostEnv.XDG_STATE_HOME;
+	if (typeof stateHome !== "string" || stateHome.length === 0) return;
+	let realStateHome: string;
+	try {
+		const stateInfo = lstatSync(stateHome);
+		if (stateInfo.isSymbolicLink() || !stateInfo.isDirectory()) return;
+		realStateHome = realpathSync(stateHome);
+	} catch {
+		return;
+	}
+	const insideDisposable = host.layout.disposableDirs.some((dir) => {
+		try {
+			const rel = relative(realpathSync(dir), realStateHome);
+			return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel));
+		} catch {
+			return false;
+		}
+	});
+	if (!insideDisposable) return;
+	const herdrDir = join(realStateHome, "herdr");
+	const clientShellDir = join(herdrDir, "client-shell");
+	try {
+		const herdrInfo = lstatSync(herdrDir);
+		if (herdrInfo.isSymbolicLink() || !herdrInfo.isDirectory()) return;
+		const targetInfo = lstatSync(clientShellDir);
+		if (targetInfo.isSymbolicLink() || !targetInfo.isDirectory()) return;
+		rmSync(clientShellDir, { recursive: true, force: true });
+	} catch {
+		// Missing directory is the normal case; best-effort cleanup of stale private host sidebar preferences.
+	}
+}
+
 /** Hand the terminal to herdr's client, wait for the operator to leave, and clean up. */
 async function attachWorkspace(
 	host: Host,
@@ -881,6 +919,7 @@ async function attachWorkspace(
 	const { client, pancodePane, workspaceId } = opened;
 	const marker = exitMarkerPath(host.socketPath, pancodePane.paneId);
 
+	clearPrivateHostChromePreferences(host);
 	// From here the terminal belongs to herdr's client until it exits.
 	const attach = spawn(options.herdrPath, [...host.layout.herdrArgs], {
 		cwd: host.cwd,
