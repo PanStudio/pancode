@@ -22,6 +22,7 @@ import {
 import { basename, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { makeDirectorySync } from "../../core/make-directory.js";
+import { isValidPresetName } from "../../core/presets.js";
 import {
 	CAMPAIGN_SCHEMA_VERSION,
 	CAMPAIGN_THINKING_LEVELS,
@@ -40,7 +41,7 @@ import {
 const CAMPAIGN_DATA_REL = join(".pancode", "data", "campaign");
 const ROSTER_MAX_BYTES = 64 * 1024;
 const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@/:+-]{0,79}$/u;
-const ENTRY_KEYS = new Set(["connection", "model", "thinking", "label"]);
+const ENTRY_KEYS = new Set(["connection", "model", "thinking", "preset", "label"]);
 const SKIP_SCAN_DIRS = new Set([".git", "node_modules", "dist", "build", ".pancode", ".next", "target"]);
 const STREAM_TEXT_MAX_CHARS = 32_000;
 const STDERR_MAX_CHARS = 16_000;
@@ -225,6 +226,13 @@ export function parseCampaignRosterYaml(source: string): CampaignRosterEntry[] {
 				throw new Error(`${where}.thinking: expected one of ${CAMPAIGN_THINKING_LEVELS.join(", ")}`);
 			}
 		}
+		let preset: string | undefined;
+		if (raw.preset !== undefined) {
+			preset = typeof raw.preset === "string" ? raw.preset.trim() : "";
+			if (!isValidPresetName(preset)) {
+				throw new Error(`${where}.preset: invalid preset '${preset}'`);
+			}
+		}
 		const label =
 			raw.label === undefined
 				? `${connection}/${model}${thinking === null ? "" : `@${thinking}`}`
@@ -238,7 +246,7 @@ export function parseCampaignRosterYaml(source: string): CampaignRosterEntry[] {
 			throw new Error(`${where}.label: duplicate label '${label}'`);
 		}
 		seen.add(label);
-		return { connection, model, thinking, label };
+		return { connection, model, thinking, ...(preset !== undefined ? { preset } : {}), label };
 	});
 }
 
@@ -318,6 +326,7 @@ function normalizeEntry(raw: unknown, fallbackDir: string): CampaignEntryResult 
 		connection: raw.connection,
 		model: raw.model,
 		thinking: typeof raw.thinking === "string" ? raw.thinking : null,
+		...(typeof raw.preset === "string" && raw.preset.length > 0 ? { preset: raw.preset } : {}),
 		status,
 		exitCode: finite(raw.exitCode),
 		startedAt: typeof raw.startedAt === "string" ? raw.startedAt : null,
@@ -503,6 +512,7 @@ export function readCampaignDir(dirPath: string): CampaignSummary | null {
 		autonomy: manifest?.autonomy === "yolo" ? "yolo" : "default",
 		grader: typeof manifest?.grader === "string" ? manifest.grader : null,
 		arm,
+		...(typeof manifest?.preset === "string" && manifest.preset.length > 0 ? { preset: manifest.preset } : {}),
 		startedAt,
 		completedAt: typeof manifest?.completedAt === "string" ? manifest.completedAt : null,
 		canceled: manifest?.canceled === true,

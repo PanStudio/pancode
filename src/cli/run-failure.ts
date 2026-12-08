@@ -307,6 +307,8 @@ function dispatchedRunV2(
 		...(run.outcome !== null ? { outcome: run.outcome } : {}),
 		...(run.outcomeCode !== null ? { outcomeCode: run.outcomeCode } : {}),
 		...(run.outcomeDetail !== null ? { outcomeDetail: run.outcomeDetail } : {}),
+		...(run.route !== undefined ? { route: run.route } : {}),
+		...(run.routeWarning !== undefined ? { routeWarning: run.routeWarning } : {}),
 		...(envelope !== undefined ? { safety: { envelope } } : {}),
 		...(runUsage !== undefined ? { usage: runUsage } : {}),
 	};

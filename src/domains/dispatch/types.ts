@@ -482,6 +482,8 @@ export interface RunEnvelope {
 	wireModelId: string;
 	runtimeId: string;
 	runtimeKind: RunKind;
+	/** Why dispatch did not run on the route it asked for (for example a best-available fallback); absent otherwise. */
+	routeWarning?: string;
 	/** Durable side-channel timing; intentionally outside receipt integrity; absent when no phase was marked. */
 	timing?: RunPhaseMarks;
 	startedAt: string;

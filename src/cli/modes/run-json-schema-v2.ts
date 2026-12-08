@@ -24,7 +24,7 @@ import { failsTheSameOnBase } from "../../domains/dispatch/host-verification-not
 import type { RunCallUsage, RunUsageFacts } from "../../domains/dispatch/run-call-usage.js";
 import type { RunResult } from "../../domains/dispatch/types.js";
 import type { RecordedScriptedAnswer } from "../run-answers.js";
-import type { RunJsonDispatchedRunOutcome, RunJsonVerifyResult } from "./run-json-schema.js";
+import type { RunJsonDispatchedRunOutcome, RunJsonDispatchedRunRoute, RunJsonVerifyResult } from "./run-json-schema.js";
 
 export const RUN_RESULT_SCHEMA_VERSION = 3;
 
@@ -410,6 +410,10 @@ export interface RunDispatchedRunV2 {
 	outcome?: string;
 	outcomeCode?: string;
 	outcomeDetail?: string;
+	/** The connection, wire model and runtime the worker ran on; absent when unrecorded. */
+	route?: RunJsonDispatchedRunRoute;
+	/** Why dispatch did not run on the route it asked for (for example a fallback); absent otherwise. */
+	routeWarning?: string;
 	/** The sealed envelope (staticHead included) the run's journal settled with (M-18); absent when it has none. */
 	safety?: { envelope: SettledRunEnvelope };
 	/** A main run's dispatched run: its own calls, folded as `usage.children` folds them; absent when none was recorded. */

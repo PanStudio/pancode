@@ -33,6 +33,7 @@ export interface CampaignRosterEntry {
 	connection: string;
 	model: string;
 	thinking: string | null;
+	preset?: string;
 	label: string;
 }
 
@@ -153,6 +154,7 @@ export interface CampaignEntryResult {
 	connection: string;
 	model: string;
 	thinking: string | null;
+	preset?: string;
 	status: CampaignEntryStatus;
 	exitCode: number | null;
 	startedAt: string | null;
@@ -181,6 +183,7 @@ export interface CampaignRecord {
 	autonomy: CampaignAutonomy;
 	grader: string | null;
 	arm: string | null;
+	preset?: string;
 	startedAt: string | null;
 	completedAt: string | null;
 	canceled: boolean;
@@ -240,6 +243,7 @@ export interface CampaignRunRequest {
 	probe: CampaignProbe | null;
 	grader: string | null;
 	arm: string | null;
+	preset?: string;
 }
 
 export type CampaignOpenRequest =
@@ -261,4 +265,5 @@ export type CampaignOpenRequest =
 			probe?: CampaignProbe;
 			grader?: string;
 			arm?: string;
+			preset?: string;
 	  };

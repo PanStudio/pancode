@@ -102,6 +102,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			wireModelId: lifecycle.connection.wireModelId,
 			runtimeId: lifecycle.connection.runtime.id,
 			runtimeKind: lifecycle.runtimeKind,
+			...(lifecycle.connection.routeWarning !== undefined ? { routeWarning: lifecycle.connection.routeWarning } : {}),
 			timing,
 			sessionId: req.ownerSessionId ?? null,
 			cwd: lifecycle.cwd,

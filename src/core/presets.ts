@@ -77,6 +77,13 @@ export function isReservedPresetName(name: string): boolean {
 	return name === "use" || name === "__proto__" || name === "constructor" || name === "prototype";
 }
 
+const PRESET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
+
+/** Whether `name` is a valid preset name (a non-option route word that is not a reserved presets key). */
+export function isValidPresetName(name: string): boolean {
+	return PRESET_NAME_PATTERN.test(name) && !isReservedPresetName(name);
+}
+
 /** Defined preset names, in file order. */
 export function presetNames(settings: Readonly<Pick<PancodeSettings, "presets">>): string[] {
 	return Object.keys(settings.presets).filter((name) => !isReservedPresetName(name) && isRecord(settings.presets[name]));

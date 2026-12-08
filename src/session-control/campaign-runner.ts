@@ -34,11 +34,17 @@ import type { ExtensionRunCommandResult, ExtensionRunEnd, ExtensionWorkPlace } f
 import { makeDirectorySync } from "../core/make-directory.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
+import { isValidPresetName } from "../core/presets.js";
 import { presetLeaves } from "../core/session-routing.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
 import { pancodeConfigDir } from "../core/xdg.js";
-import { type PancodeLaunch, type RunEnvPolicy, selfPancodeLaunch } from "../domains/extensions/services/run-env.js";
+import {
+	type PancodeLaunch,
+	presetConnectionsFromSettings,
+	type RunEnvPolicy,
+	selfPancodeLaunch,
+} from "../domains/extensions/services/run-env.js";
 import { createExtensionRunService, type ExtensionRunService } from "../domains/extensions/services/runs.js";
 import {
 	createExtensionCheckReceipts,
@@ -340,6 +346,7 @@ function buildRunEnvPolicy(workspace: string): RunEnvPolicy {
 		connections: current.connections,
 		passEnv: current.safety.sandboxPassEnv,
 		defaultConnection: presetLeaves(current).chat.connection,
+		presetConnections: presetConnectionsFromSettings(current),
 	};
 }
 
@@ -444,6 +451,9 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 		}
 		if (request.arm !== null && !isValidCampaignLabel(request.arm)) {
 			throw new Error(`invalid arm label '${request.arm}'`);
+		}
+		if (request.preset !== undefined && !isValidPresetName(request.preset)) {
+			throw new Error(`invalid preset name '${request.preset}'`);
 		}
 		const fixture = resolve(workspace, request.fixture);
 		if (statSync(fixture, { throwIfNoEntry: false })?.isDirectory() !== true) {
@@ -561,10 +571,12 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 						copyFixture(fixture, project, out);
 						mkdirSync(home, { mode: 0o700 });
 						const started = performance.now();
+						const preset = rosterEntry.preset ?? request.preset;
 						const { id: runId } = await runs.start({
 							prompt: request.prompt,
 							connection: rosterEntry.connection,
 							model: rosterEntry.model,
+							...(preset !== undefined ? { preset } : {}),
 							...(rosterEntry.thinking !== null ? { thinking: rosterEntry.thinking } : {}),
 							cwd: { path: project },
 							home,
@@ -742,6 +754,7 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 			for (let repetition = 0; repetition < request.repeat; repetition++) {
 				for (const [index, entry] of request.roster.entries()) {
 					const dir = join(out, campaignEntryDirName(index, entry.label, repetition, request.repeat));
+					const preset = entry.preset ?? request.preset;
 					entries.push({
 						schemaVersion: CAMPAIGN_SCHEMA_VERSION,
 						arm: request.arm,
@@ -751,6 +764,7 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 						connection: entry.connection,
 						model: entry.model,
 						thinking: entry.thinking,
+						...(preset !== undefined ? { preset } : {}),
 						status: "queued",
 						exitCode: null,
 						startedAt: null,
@@ -779,6 +793,7 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 				autonomy: request.autonomy,
 				grader: request.grader !== null ? resolve(workspace, request.grader) : null,
 				arm: request.arm,
+				...(request.preset !== undefined ? { preset: request.preset } : {}),
 				startedAt: new Date().toISOString(),
 				completedAt: null,
 				canceled: false,

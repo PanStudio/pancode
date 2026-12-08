@@ -324,6 +324,7 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 			probe: request.probe ?? null,
 			grader: request.grader ?? null,
 			arm: request.arm ?? null,
+			...(request.preset !== undefined ? { preset: request.preset } : {}),
 		});
 	}
 

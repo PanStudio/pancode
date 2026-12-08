@@ -286,12 +286,20 @@ export interface RunJsonAdmissionRefusedFrame {
 	exitCode: number;
 }
 
+export interface RunJsonDispatchedRunRoute {
+	connectionId: string;
+	wireModelId: string;
+	runtimeId: string;
+}
+
 export interface RunJsonDispatchedRunOutcome {
 	runId: string;
 	agentId: string;
 	outcome: string | null;
 	outcomeCode: string | null;
 	outcomeDetail: string | null;
+	route?: RunJsonDispatchedRunRoute;
+	routeWarning?: string;
 }
 
 /** Detached workers the turn left behind: still live at exit, or settled with no delivery. */
