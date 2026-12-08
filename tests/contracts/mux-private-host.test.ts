@@ -38,12 +38,14 @@ import {
 	PANCODE_PRIVATE_HOST_ENV,
 } from "../../src/core/pane-host-socket.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
+import type { MainSandboxPolicy } from "../../src/core/sandbox/main-session.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { LAUNCHER_WINDOW_ENV } from "../../src/core/terminal-host.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { pancodePaneEnv } from "../../src/domains/panes/child-env.js";
 import { createMuxRuntime, type MuxContract } from "../../src/domains/panes/contract.js";
 import { loadOuterHerdrReporter } from "../../src/domains/panes/index.js";
+import type { PanesOperations } from "../../src/domains/panes/operations.js";
 import type { MuxClient } from "../../src/domains/panes/socket-client.js";
 import type { MuxPane, MuxTab } from "../../src/domains/panes/types.js";
 import {
@@ -70,7 +72,8 @@ import {
 } from "../../src/domains/panes/workspace/platform-posix.js";
 import { inspectCurrentYaziProfile } from "../../src/domains/panes/yazi/profile.js";
 import { createYaziSession, resolveYaziBinaries } from "../../src/domains/panes/yazi/session.js";
-import { expandHomeDir } from "../../src/interactive/panes-runtime/peers.js";
+import { createCommandPaneOp } from "../../src/interactive/panes-runtime/command-pane.js";
+import { createPanesPeerOperations, expandHomeDir } from "../../src/interactive/panes-runtime/peers.js";
 import { createPanesRuntime } from "../../src/interactive/panes-runtime.js";
 import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/install.js";
 import { currentProgramPlatform, findPinnedProgram } from "../../src/lib/programs/registry.js";
@@ -2617,5 +2620,162 @@ describe("handoff placement, repeat tabs, column floor and peer targeting (I-15)
 		const fallbackLatest = await hNamed.panesOps.read("claude-code handoff");
 		equal(fallbackLatest.status, "read");
 		if (fallbackLatest.status === "read") equal(fallbackLatest.paneId, beta.paneId);
+	});
+});
+
+// u90: a long command runs in a command pane the operator watches while the model waits for its exit.
+describe("panes tool wait on a command pane's exit", () => {
+	const build = {
+		ref: { paneId: "w1:p9", tabId: "w1:t1", workspaceId: "w1" },
+		label: "build",
+		name: "build",
+		kind: "command",
+	};
+	function exitWait(exitCode: number) {
+		let gone: ((record: typeof build) => void) | undefined;
+		let moved: ((move: { previousPaneId: string; ref: typeof build.ref }) => void) | undefined;
+		const mux = {
+			available: () => true,
+			list: () => [build],
+			exitedPanes: () => [],
+			onPaneGone(handler: (record: typeof build) => void) {
+				gone = handler;
+				return () => {
+					gone = undefined;
+				};
+			},
+			onPaneMoved(handler: (move: { previousPaneId: string; ref: typeof build.ref }) => void) {
+				moved = handler;
+				return () => {
+					moved = undefined;
+				};
+			},
+		};
+		const panes = createPanesPeerOperations({
+			mux: mux as unknown as MuxContract,
+			getSettings: () => DEFAULT_SETTINGS,
+			getCwd: () => process.cwd(),
+			probe: () => null,
+			unavailableReason: () => "no pane host",
+			matchOwnedPane: () => null,
+			serializeNamespace: (task) => task(),
+			beginPendingOpen: () => "pending",
+			endPendingOpen: () => {},
+			openUtility: async () => null,
+			// A command opened later under the same name ended with 7; a wait reports its own launch's exit.
+			getExitedCommandSummary: () => ({ outcome: "ran", exitCode: 7, tail: "other\n" }),
+			commandLaunchOf: (paneId) => (paneId === "w1:p9" ? "w1:p9" : undefined),
+			getLaunchExitSummary: (launch) => (launch === "w1:p9" ? { outcome: "ran", exitCode, tail: "built\n" } : undefined),
+		});
+		const tool = createPanesTool({ panes: panes as unknown as PanesOperations });
+		return {
+			tool,
+			move: (paneId: string) => moved?.({ previousPaneId: build.ref.paneId, ref: { ...build.ref, paneId } }),
+			exit: (paneId: string) => gone?.({ ...build, ref: { ...build.ref, paneId } }),
+			watching: () => gone !== undefined,
+		};
+	}
+
+	it("waits without match or regex until the command exits and reports its exit code", async () => {
+		const h = exitWait(3);
+		const waited = h.tool.run({ action: "wait", target: "build", timeout_ms: 5_000 }, {});
+		await sleep(0);
+		ok(h.watching(), "the wait watches the pane instead of refusing it");
+		// A park gives the pane a new id before its command exits.
+		h.move("w1:p10");
+		h.exit("w1:p10");
+		const result = await waited;
+		equal(result.kind, "error");
+		if (result.kind === "error") match(result.message, /pane 'build' exited \(code 3\)[\s\S]*built/u);
+		ok(!h.watching(), "the wait stops watching once it ends");
+	});
+
+	it("reports a command that exits with code 0 during the wait as success", async () => {
+		const h = exitWait(0);
+		const waited = h.tool.run({ action: "wait", target: "build", timeout_ms: 5_000 }, {});
+		await sleep(0);
+		h.exit("w1:p9");
+		const result = await waited;
+		equal(result.kind, "ok", result.kind === "error" ? result.message : "");
+		if (result.kind === "ok") {
+			match(result.output, /pane 'build' exited \(code 0\)/u);
+			equal(result.details?.exitCode, 0);
+		}
+	});
+
+	it("reports the exit code to a wait that starts before the pane's open returns", async (t) => {
+		const scratch = scratchDir(t, "pancode-command-wait-");
+		const live: Array<typeof build> = [];
+		const goneHandlers = new Set<(record: typeof build) => void>();
+		const mux = {
+			available: () => true,
+			list: () => live,
+			exitedPanes: () => [],
+			ownedTabs: () => [],
+			parkedTabNames: () => [],
+			liveSnapshot: async () => null,
+			detection: () => ({ self: { tabId: null } }),
+			onPaneGone(handler: (record: typeof build) => void) {
+				goneHandlers.add(handler);
+				return () => goneHandlers.delete(handler);
+			},
+		} as unknown as MuxContract;
+		let published = (): void => {};
+		const visible = new Promise<void>((resolve) => {
+			published = resolve;
+		});
+		let release = (): void => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let recordPath = "";
+		const commands = createCommandPaneOp({
+			mux,
+			getSettings: () => DEFAULT_SETTINGS,
+			getCwd: () => scratch,
+			resolveCommandSandboxPolicy: () => ({}) as MainSandboxPolicy,
+			stateDir: () => scratch,
+			unavailableReason: () => "no pane host",
+			beginPendingOpen: () => "pending",
+			endPendingOpen: () => {},
+			openUtility: async (request) => {
+				recordPath = (request.argv.find((arg) => arg.endsWith(".json")) ?? "").replace(/\.json$/u, ".record.json");
+				request.onPublish?.(build.ref);
+				live.push(build);
+				published();
+				// The host round-trips after the pane is listed (title, owner tag, exec) are still in flight.
+				await held;
+				return build.ref;
+			},
+		});
+		const panes = createPanesPeerOperations({
+			mux,
+			getSettings: () => DEFAULT_SETTINGS,
+			getCwd: () => scratch,
+			probe: () => null,
+			unavailableReason: () => "no pane host",
+			matchOwnedPane: () => null,
+			serializeNamespace: (task) => task(),
+			beginPendingOpen: () => "pending",
+			endPendingOpen: () => {},
+			openUtility: async () => null,
+			getExitedCommandSummary: commands.getExitedSummary,
+			commandLaunchOf: commands.launchOf,
+			getLaunchExitSummary: commands.getLaunchExitSummary,
+		});
+		const tool = createPanesTool({ panes: panes as unknown as PanesOperations });
+		const opening = commands.openCommandPane({ command: "make" }, { cwd: scratch, name: "build" });
+		await visible;
+		const waited = tool.run({ action: "wait", target: "build", timeout_ms: 5_000 }, {});
+		await sleep(0);
+		// The command exits before its open returns.
+		writeFileSync(recordPath, JSON.stringify({ outcome: "ran", exitCode: 3, tail: "built\n" }));
+		live.length = 0;
+		for (const handler of goneHandlers) handler(build);
+		const result = await waited;
+		release();
+		equal((await opening).status, "opened");
+		equal(result.kind, "error");
+		if (result.kind === "error") match(result.message, /pane 'build' exited \(code 3\)[\s\S]*built/u);
 	});
 });

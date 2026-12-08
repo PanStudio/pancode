@@ -314,6 +314,8 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		},
 		openUtility,
 		getExitedCommandSummary: commandPane.getExitedSummary,
+		commandLaunchOf: commandPane.launchOf,
+		getLaunchExitSummary: commandPane.getLaunchExitSummary,
 	});
 
 	const docks = async (): Promise<ReadonlyArray<PanesDockReport>> => {

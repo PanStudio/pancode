@@ -104,6 +104,16 @@ async function formatGoneError(name: string, exit: PanesCommandExitSummary | und
 	return { kind: "error", message: `panes: ${await formatExitedCommandOutput(name, exit)}` };
 }
 
+/** A command that exited during a wait: a clean exit is the answer the wait was for; anything else stays an error. */
+async function waitGoneResult(name: string, exit: PanesCommandExitSummary | undefined): Promise<ToolResult> {
+	if (exit?.outcome !== "ran" || exit.exitCode !== 0) return await formatGoneError(name, exit);
+	return {
+		kind: "ok",
+		output: await formatExitedCommandOutput(name, exit),
+		details: { action: "wait", name, exited: true, outcome: exit.outcome, exitCode: exit.exitCode },
+	};
+}
+
 async function handleWaitCommandOutput(
 	deps: PanesToolDeps,
 	target: string,
@@ -149,7 +159,7 @@ async function handleWaitCommandOutput(
 		return { kind: "error", message: `panes: the wait on '${waited.name}' was cancelled` };
 	}
 	if (waited.status === "gone") {
-		return await formatGoneError(waited.target, waited.exit);
+		return await waitGoneResult(waited.target, waited.exit);
 	}
 	return targetMiss(waited, "pane");
 }
@@ -489,7 +499,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					};
 				}
 				if (result.status === "gone") {
-					return await formatGoneError(result.target, result.exit);
+					return await waitGoneResult(result.target, result.exit);
 				}
 				return targetMiss(result, "handoff pane", "; open one with action=handoff");
 			}

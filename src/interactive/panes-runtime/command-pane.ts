@@ -61,36 +61,61 @@ function removeBestEffort(filePath: string): void {
 export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 	const pendingRecords = new Map<
 		string,
-		{ name: string; specPath: string; recordPath: string; telemetryCtx: TelemetryContext | undefined }
+		{
+			launchId: string;
+			specPath: string;
+			recordPath: string;
+			telemetryCtx: TelemetryContext | undefined;
+			/** Read once, possibly while the pane is still listed; filed by name only when the pane leaves. */
+			exit?: PanesCommandExitSummary | undefined;
+		}
 	>();
-	const exitedSummaries = new Map<string, PanesCommandExitSummary>();
+	// By the name each command pane left under, its exit and its launch, the pane id it opened with, which a rename or a
+	// move never changes: a renamed pane and a new one under its old name each keep their own exit, and a name opened
+	// again replaces its last launch instead of piling up (u90).
+	const exitedSummaries = new Map<string, { launchId: string; exit: PanesCommandExitSummary }>();
 	let unsubPaneGone: (() => void) | null = null;
+	let unsubPaneMoved: (() => void) | null = null;
 
-	const collectLaunchRecord = (paneId: string): void => {
+	/**
+	 * Reads a launch's exit once and keeps it on the launch. Only a pane that left files it by name, under `leftAs`: the
+	 * name `exitedPanes` lists, which a rename may have changed since launch (u90).
+	 */
+	const collectLaunchRecord = (paneId: string, leftAs?: string): PanesCommandExitSummary | undefined => {
 		const pending = pendingRecords.get(paneId);
-		if (pending === undefined) return;
+		if (pending === undefined) return undefined;
+		if (pending.exit === undefined) {
+			removeBestEffort(pending.specPath);
+			try {
+				const parsed: unknown = JSON.parse(readFileSync(pending.recordPath, "utf8"));
+				if (isRecord(parsed) && typeof parsed.outcome === "string") {
+					const sandbox = parseSandboxLaunchRecord(parsed.sandbox);
+					if (sandbox !== null) recordSandboxLaunch(sandbox, pending.telemetryCtx);
+					pending.exit = {
+						outcome: parsed.outcome as PanesCommandExitSummary["outcome"],
+						exitCode: typeof parsed.exitCode === "number" ? parsed.exitCode : null,
+						...(typeof parsed.detail === "string" ? { detail: parsed.detail } : {}),
+						...(typeof parsed.tail === "string" ? { tail: parsed.tail } : {}),
+					};
+				}
+			} catch {
+				// Missing (operator kill before runner writes) or malformed launch record; accept quietly.
+			} finally {
+				removeBestEffort(pending.recordPath);
+			}
+		}
+		if (leftAs === undefined) return pending.exit;
+		if (pending.exit !== undefined) {
+			exitedSummaries.set(leftAs.toLowerCase(), { launchId: pending.launchId, exit: pending.exit });
+		}
 		pendingRecords.delete(paneId);
 		if (pendingRecords.size === 0) {
 			unsubPaneGone?.();
 			unsubPaneGone = null;
+			unsubPaneMoved?.();
+			unsubPaneMoved = null;
 		}
-		removeBestEffort(pending.specPath);
-		try {
-			const parsed: unknown = JSON.parse(readFileSync(pending.recordPath, "utf8"));
-			if (!isRecord(parsed) || typeof parsed.outcome !== "string") return;
-			const sandbox = parseSandboxLaunchRecord(parsed.sandbox);
-			if (sandbox !== null) recordSandboxLaunch(sandbox, pending.telemetryCtx);
-			exitedSummaries.set(pending.name.toLowerCase(), {
-				outcome: parsed.outcome as PanesCommandExitSummary["outcome"],
-				exitCode: typeof parsed.exitCode === "number" ? parsed.exitCode : null,
-				...(typeof parsed.detail === "string" ? { detail: parsed.detail } : {}),
-				...(typeof parsed.tail === "string" ? { tail: parsed.tail } : {}),
-			});
-		} catch {
-			// Missing (operator kill before runner writes) or malformed launch record; accept quietly.
-		} finally {
-			removeBestEffort(pending.recordPath);
-		}
+		return pending.exit;
 	};
 
 	const pruneExitedSummaries = (): void => {
@@ -103,15 +128,26 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 
 	const getExitedSummary = (name: string): PanesCommandExitSummary | undefined => {
 		const key = name.trim().toLowerCase();
-		for (const [paneId, pending] of pendingRecords) {
-			if (pending.name.toLowerCase() === key && existsSync(pending.recordPath)) {
-				collectLaunchRecord(paneId);
-				break;
-			}
+		// A listed pane answers from its own launch, matched by the name it is listed under now.
+		const live = ctx.mux
+			.list()
+			.find((record) => record.kind === "command" && paneDisplayName(record).toLowerCase() === key);
+		if (live !== undefined) {
+			const pending = pendingRecords.get(live.ref.paneId);
+			// With no record yet the command still runs, and a read would remove the spec its runner may not have read.
+			const ended = pending !== undefined && (pending.exit !== undefined || existsSync(pending.recordPath));
+			return ended ? collectLaunchRecord(live.ref.paneId) : undefined;
 		}
 		pruneExitedSummaries();
-		return exitedSummaries.get(key);
+		return exitedSummaries.get(key)?.exit;
 	};
+
+	/** The launch a live command pane came from, by its current pane id. */
+	const launchOf = (paneId: string): string | undefined => pendingRecords.get(paneId)?.launchId;
+
+	/** How one launch's command ended; the gone listener collected it before any waiter hears the pane left. */
+	const getLaunchExitSummary = (launchId: string): PanesCommandExitSummary | undefined =>
+		[...exitedSummaries.values()].find((entry) => entry.launchId === launchId)?.exit;
 
 	async function openCommandPane(
 		request: Parameters<PanesOperations["open"]>[0] & { command: string },
@@ -163,6 +199,7 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 			{ mode: 0o600, durable: false },
 		);
 
+		const name = resolved.name;
 		const pendingId = ctx.beginPendingOpen(resolved.name);
 		let opened = false;
 		try {
@@ -176,14 +213,30 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 				...(resolved.where !== undefined ? { where: resolved.where } : {}),
 				...(resolved.tab !== undefined ? { tab: resolved.tab } : {}),
 				...(resolved.share !== undefined ? { share: resolved.share } : {}),
+				// Before the pane is listed, so a wait that finds it already has its launch and exit collector (u90).
+				onPublish: (published) => {
+					exitedSummaries.delete(name.toLowerCase());
+					pendingRecords.set(published.paneId, {
+						launchId: published.paneId,
+						specPath,
+						recordPath,
+						telemetryCtx: telemetryContext(),
+					});
+					unsubPaneGone ??=
+						ctx.mux.onPaneGone?.((record) => collectLaunchRecord(record.ref.paneId, paneDisplayName(record))) ?? null;
+					// A park, wake or tab move can give the pane a new id; its record follows, so its exit is still collected.
+					unsubPaneMoved ??=
+						ctx.mux.onPaneMoved?.((move) => {
+							const moved = pendingRecords.get(move.previousPaneId);
+							if (moved === undefined || move.previousPaneId === move.ref.paneId) return;
+							pendingRecords.delete(move.previousPaneId);
+							pendingRecords.set(move.ref.paneId, moved);
+						}) ?? null;
+				},
 			});
 			if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${resolved.name}` };
 			if ("refused" in ref) return { status: "refused", reason: ref.refused };
 			opened = true;
-			exitedSummaries.delete(resolved.name.toLowerCase());
-			pendingRecords.set(ref.paneId, { name: resolved.name, specPath, recordPath, telemetryCtx: telemetryContext() });
-			unsubPaneGone ??= ctx.mux.onPaneGone?.((record) => collectLaunchRecord(record.ref.paneId)) ?? null;
-			if (!ctx.mux.list().some((pane) => pane.ref.paneId === ref.paneId)) collectLaunchRecord(ref.paneId);
 			const { tabId: _tabId, workspaceId: _workspaceId, ...placement } = ref;
 			return {
 				status: "opened",
@@ -199,5 +252,5 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 		}
 	}
 
-	return { openCommandPane, getExitedSummary, pruneExitedSummaries };
+	return { openCommandPane, getExitedSummary, pruneExitedSummaries, launchOf, getLaunchExitSummary };
 }

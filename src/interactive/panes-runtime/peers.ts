@@ -131,6 +131,54 @@ export interface PanesPeerOperationsContext {
 		request: Omit<MuxOpenUtilityPaneRequest, "onRefused">,
 	) => Promise<MuxOpenedPaneRef | { refused: string } | null>;
 	getExitedCommandSummary?: (name: string) => PanesCommandExitSummary | undefined;
+	/** The launch a live command pane came from, by its current pane id. */
+	commandLaunchOf?: (paneId: string) => string | undefined;
+	/** How one command pane launch's command ended. */
+	getLaunchExitSummary?: (launchId: string) => PanesCommandExitSummary | undefined;
+}
+
+/**
+ * A command pane waited on without a pattern: its command exiting (the pane leaves), the budget or a cancel ends the
+ * wait, so a long command runs where the operator can watch it while the agent waits for its exit code (u90).
+ */
+async function waitCommandExit(
+	ctx: PanesPeerOperationsContext,
+	pane: MuxPaneRecord,
+	options: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<PanesWaitResult> {
+	let paneId = pane.ref.paneId;
+	// A command pane this session opened is keyed to its launch before it is listed; any other has no exit to report.
+	const launch = ctx.commandLaunchOf?.(paneId);
+	const label = paneDisplayName(pane);
+	const { signal } = options;
+	const ended = await new Promise<"gone" | "timed-out" | "cancelled">((resolve) => {
+		if (signal?.aborted) {
+			resolve("cancelled");
+			return;
+		}
+		const finish = (how: "gone" | "timed-out" | "cancelled"): void => {
+			clearTimeout(timer);
+			stopGone();
+			stopMoved?.();
+			signal?.removeEventListener("abort", onAbort);
+			resolve(how);
+		};
+		const onAbort = (): void => finish("cancelled");
+		const timer = setTimeout(() => finish("timed-out"), clampInt(options.timeoutMs, DEFAULT_WAIT_MS, 1_000, MAX_WAIT_MS));
+		const stopGone = ctx.mux.onPaneGone((record) => {
+			if (record.ref.paneId === paneId) finish("gone");
+		});
+		// A park, wake or tab move can give the pane a new id; follow it so its exit still ends the wait.
+		const stopMoved = ctx.mux.onPaneMoved?.((move) => {
+			if (move.previousPaneId === paneId) paneId = move.ref.paneId;
+		});
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+	if (ended === "timed-out") return { status: "timed-out", paneId, label, state: "running" };
+	if (ended === "cancelled") return { status: "cancelled", paneId, label };
+	// By launch, never by name: a renamed pane and a new one opened under its old name each keep their own exit.
+	const exit = launch === undefined ? undefined : ctx.getLaunchExitSummary?.(launch);
+	return { status: "gone", target: label, ...(exit !== undefined ? { exit } : {}) };
 }
 
 export function createPanesPeerOperations(
@@ -404,12 +452,7 @@ export function createPanesPeerOperations(
 					const cmdPane = ctx.mux
 						.list()
 						.find((record) => record.kind === "command" && paneDisplayName(record).toLowerCase() === needle);
-					if (cmdPane) {
-						return {
-							status: "refused",
-							reason: `waiting on command pane '${paneDisplayName(cmdPane)}' requires match or regex`,
-						};
-					}
+					if (cmdPane) return await waitCommandExit(ctx, cmdPane, options);
 					const gone = lookupExitedCommandGone(ctx.mux, target, ctx.getExitedCommandSummary);
 					if (gone) return gone;
 				}

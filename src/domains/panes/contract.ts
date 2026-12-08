@@ -244,7 +244,12 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	const { detection, client } = options;
 	const log = options.log ?? ((): void => undefined);
 	const now = options.now ?? Date.now;
-	const registry = createPaneRegistry();
+	// Every dropped record (closed, exited, rolled back, closed with its tab, absent from a snapshot) takes its dock state
+	// with it and wakes gone listeners: without a pane.closed push, a slot or a wait would hold a dead pane (u90).
+	const registry = createPaneRegistry((record) => {
+		docks?.notePaneGone(record.ref.paneId);
+		notifyPaneGone(record);
+	});
 	const anchorPaneId = detection.self.paneId;
 	const ownedTabs = new Map<string, MuxOwnedTab>();
 	const exitedPanes = new Map<string, { name: string; kind: MuxPaneKind; tabName: string }>();
@@ -329,10 +334,10 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	 * here, in either order.
 	 */
 	const followMove = (previousPaneId: string, ref: MuxPaneRef): void => {
-		const held = registry.forget(previousPaneId) ?? registry.byPaneId(ref.paneId);
+		const held = registry.byPaneId(previousPaneId) ?? registry.byPaneId(ref.paneId);
 		if (!held) return;
 		const nextRef: MuxPaneRef = { ...ref, workspaceId: ref.workspaceId || held.ref.workspaceId };
-		registry.record({ ...held, ref: nextRef });
+		registry.record({ ...held, ref: nextRef }, previousPaneId);
 		docks?.notePaneMoved(previousPaneId, nextRef.paneId, nextRef.tabId);
 		for (const handler of paneMovedHandlers) {
 			try {
@@ -362,11 +367,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	const reconcileSnapshot = (snapshot: MuxSnapshot, source: "resync" | "snapshot"): void => {
 		pruneOwnedTabs(ownedTabs, snapshot.tabs);
 		const dropped = registry.reconcile(snapshot.panes.map((pane) => pane.paneId));
-		for (const record of dropped) {
-			docks?.notePaneGone(record.ref.paneId);
-			failedUtilityPanes.delete(record.ref.paneId);
-			notifyPaneGone(record);
-		}
+		for (const record of dropped) failedUtilityPanes.delete(record.ref.paneId);
 		const byId = new Map(snapshot.panes.map((pane) => [pane.paneId, pane]));
 		for (const record of registry.list()) {
 			const livePane = byId.get(record.ref.paneId);
@@ -398,11 +399,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			async (live) => {
 				await live.paneClose(paneId);
 				registry.forget(paneId);
-				// Dock state must fall with the registry entry, not ride on the async
-				// pane.closed push: if the event subscription failed at start(), no
-				// push ever comes, and a slot pointing at a dead pane makes every
-				// later dock open return the corpse.
-				docks?.notePaneGone(paneId);
 				return true;
 			},
 			false,
@@ -443,7 +439,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			}
 			return;
 		}
-		docks?.notePaneGone(event.paneId);
 		failedUtilityPanes.delete(event.paneId);
 		const dropped = registry.forget(event.paneId);
 		if (dropped) {
@@ -458,7 +453,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 				exitedPanes.delete(name.toLowerCase());
 			}
 			log("debug", `mux pane ${event.paneId} left on ${event.kind}; dropped from the registry`);
-			notifyPaneGone(dropped);
 		}
 	};
 

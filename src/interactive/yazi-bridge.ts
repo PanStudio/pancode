@@ -349,6 +349,8 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 	let droppedLines = 0;
 	let disposed = false;
 	let generation = 0;
+	/** True while `closeActive` closes the session itself; it focuses the composer once, so the chooser callback must not. */
+	let closingActive = false;
 	let explicitTouched = false;
 	let explicitlyShown = false;
 	let livenessTimer: NodeJS.Timeout | null = null;
@@ -521,7 +523,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 				insert(event.values.slice(1), paneCwd ?? deps.getCwd());
 			},
 			onChooser: (choice) => {
-				if (disposed || ownGeneration !== generation) return;
+				if (disposed || closingActive || ownGeneration !== generation) return;
 				paneCwd = choice.cwd;
 				if (choice.paths.length > 0) insert(choice.paths, choice.cwd);
 				// A cancelled pick still ends the trip; the composer gets the keyboard back.
@@ -591,7 +593,15 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		const session = trackedSession();
 		if (session === null) return false;
 		if (!deps.mux?.available()) return false;
-		const closed = await session.close();
+		// The close tells pane-gone listeners at once, so a chooser session would report a cancelled pick and focus the
+		// composer on its own; this close focuses it below instead. A failed close restores the callback.
+		closingActive = true;
+		let closed: boolean;
+		try {
+			closed = await session.close();
+		} finally {
+			closingActive = false;
+		}
 		if (closed === false) return false;
 		generation += 1;
 		clearLiveness();

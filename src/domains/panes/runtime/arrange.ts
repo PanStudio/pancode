@@ -422,7 +422,6 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 							if (!(error instanceof MuxError && error.kind === "not_found")) throw error;
 						}
 						registry.forget(paneId);
-						docks?.notePaneGone(paneId);
 						if (record) {
 							const displayName = record.name ?? record.label;
 							closedPanes.push(displayName);

@@ -338,6 +338,7 @@ export async function openUtilityPaneImpl(
 			const purpose = request.purpose ?? "utility";
 			const paneName = request.name ?? request.label;
 			exitedPanes.delete(paneName.toLowerCase());
+			request.onPublish?.(ref);
 			registry.record(
 				paneRecord(ref, {
 					purpose,
@@ -397,7 +398,6 @@ export async function openUtilityPaneImpl(
 					log("debug", `mux utility rollback failed: ${String(cleanupError)}`);
 				}
 				registry.forget(ref.paneId);
-				docks?.notePaneGone(ref.paneId);
 				throw error;
 			}
 		},

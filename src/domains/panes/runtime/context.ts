@@ -56,6 +56,8 @@ export interface MuxOpenUtilityPaneRequest {
 	share?: number;
 	/** A placement refusal, said to the operator: the pane would leave PanCode under its column floor. */
 	onRefused?: (reason: string) => void;
+	/** Called with the new pane's ref right before `list()` shows it, so state keyed on it exists for any waiter. */
+	onPublish?: (ref: MuxPaneRef) => void;
 	env?: Readonly<Record<string, string>>;
 	/**
 	 * Free text appended as the last argument. It travels in the pane's

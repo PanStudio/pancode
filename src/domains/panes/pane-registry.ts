@@ -14,8 +14,8 @@
 import type { MuxPaneKind, MuxPanePurpose, MuxPaneRecord, MuxPaneRef } from "./types.js";
 
 export interface MuxPaneRegistry {
-	/** Record a pane PanCode just created. Replaces any record with the same pane id. */
-	record(entry: MuxPaneRecord): void;
+	/** Record a pane PanCode just created, or one that moved from `previousPaneId`. Replaces any record with its pane id. */
+	record(entry: MuxPaneRecord, previousPaneId?: string): void;
 	byPaneId(paneId: string): MuxPaneRecord | null;
 	/** Match one owned pane by its name (exact, then case-insensitive). */
 	byName(name: string): MuxPaneRecord | null;
@@ -23,10 +23,10 @@ export interface MuxPaneRegistry {
 	byPurpose(purpose: MuxPanePurpose): MuxPaneRecord | null;
 	/** Whether PanCode created this pane, and therefore may act on it. */
 	owns(paneId: string): boolean;
-	/** Drop one pane; returns the dropped record so callers can log what went. */
+	/** Drop one pane and tell the registry's owner; returns the dropped record so callers can log what went. */
 	forget(paneId: string): MuxPaneRecord | null;
 	/**
-	 * Drop every record whose pane is absent from `livePaneIds`. Returns the
+	 * Drop every record whose pane is absent from `livePaneIds`, telling the owner of each. Returns the
 	 * dropped records, oldest first.
 	 */
 	reconcile(livePaneIds: Iterable<string>): ReadonlyArray<MuxPaneRecord>;
@@ -34,12 +34,14 @@ export interface MuxPaneRegistry {
 	clear(): void;
 }
 
-export function createPaneRegistry(): MuxPaneRegistry {
+/** `onDrop` hears every record `forget` or `reconcile` drops, so no drop site has to remember to say so (u90). */
+export function createPaneRegistry(onDrop: (record: MuxPaneRecord) => void): MuxPaneRegistry {
 	// Insertion-ordered, which is what makes `list()` read oldest-pane-first.
 	const byPane = new Map<string, MuxPaneRecord>();
 
 	return {
-		record(entry: MuxPaneRecord): void {
+		record(entry: MuxPaneRecord, previousPaneId?: string): void {
+			if (previousPaneId !== undefined) byPane.delete(previousPaneId);
 			byPane.set(entry.ref.paneId, entry);
 		},
 		byPaneId(paneId: string): MuxPaneRecord | null {
@@ -71,6 +73,7 @@ export function createPaneRegistry(): MuxPaneRegistry {
 			const entry = byPane.get(paneId);
 			if (!entry) return null;
 			byPane.delete(paneId);
+			onDrop(entry);
 			return entry;
 		},
 		reconcile(livePaneIds: Iterable<string>): ReadonlyArray<MuxPaneRecord> {
@@ -80,6 +83,7 @@ export function createPaneRegistry(): MuxPaneRegistry {
 				if (!live.has(paneId)) dropped.push(entry);
 			}
 			for (const entry of dropped) byPane.delete(entry.ref.paneId);
+			for (const entry of dropped) onDrop(entry);
 			return dropped;
 		},
 		list(): ReadonlyArray<MuxPaneRecord> {
