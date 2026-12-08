@@ -14,6 +14,7 @@
  * headless CLI invocation and an interactive approval share it.
  */
 
+import { validCommitAgentId } from "../../core/commit-attribution.js";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { telemetryContext } from "../../core/telemetry/context.js";
@@ -24,6 +25,7 @@ import { gitCheckoutRootAsync } from "../../tools/task-worktree.js";
 import { normalizeLedgerId } from "../agentives/index.js";
 import { activeDecisionRefs } from "../session/decision-board.js";
 import { fleetAdmissionRefusal } from "./capacity-lease.js";
+import { snapshotCheckout } from "./checkout-changes.js";
 import { codeStepDir, commitPointSnapshot, readCommitBaseline, writeCommitBaseline } from "./code-step.js";
 import type { DispatchRequest } from "./contract.js";
 import { type ExecutionPlanCodeStep, type ExecutionPlanStep, executionPlanIdentityHash } from "./execution-plan.js";
@@ -109,20 +111,66 @@ function keptWorkCommitMessage(
 }
 
 /**
- * The unique material authoring recipe that ran in a worktree-isolated fleet,
- * or undefined when no material authoring step ran or multiple distinct recipes
- * authored work into the same settle commit.
+ * The unique material authoring recipe whose observed writes account for every
+ * uncommitted change in a worktree-isolated fleet's settle commit, or undefined
+ * when contribution is not established (resumed run, explicit commit steps,
+ * failed/aborted steps, workspace code steps, multiple authoring recipes, empty
+ * write records, or uncommitted paths outside the recipe's recorded changes).
  */
-function keptWorkAuthorAgentId(
-	steps: ReadonlyArray<ExecutionPlanStep>,
-	runs: ReadonlyMap<string, StepRun>,
-): string | undefined {
-	const authors = new Set<string>();
-	for (const step of steps) {
-		if (!isMaterialAuthoringStep(step) || !runs.has(step.id)) continue;
-		authors.add(step.agentId);
+function keptWorkAuthorAgentId(input: {
+	workspaceRoot: string;
+	steps: ReadonlyArray<ExecutionPlanStep>;
+	dispatchedStepIds: ReadonlySet<string>;
+	results: ReadonlyMap<string, ExecutionStepResult> | undefined;
+	runs: ReadonlyMap<string, StepRun>;
+	resumed: boolean;
+	commitsWork: boolean;
+}): string | undefined {
+	if (input.resumed || input.commitsWork || input.results === undefined) return undefined;
+	const byId = new Map(input.steps.map((step) => [step.id, step] as const));
+	for (const stepId of input.dispatchedStepIds) {
+		if (!byId.has(stepId) || !input.results.has(stepId)) return undefined;
 	}
-	return authors.size === 1 ? [...authors][0] : undefined;
+	const workspaceAuthoringRecipes = new Set<string>();
+	const contributingAuthors = new Set<string>();
+	const authoredPaths = new Set<string>();
+	for (const step of input.steps) {
+		const stepResult = input.results.get(step.id);
+		const ran = stepResult !== undefined || input.dispatchedStepIds.has(step.id);
+		if (!ran) continue;
+		if (step.kind === "code") {
+			// Non-verification workspace code steps can author uncommitted files without an agent recipe.
+			if (step.scope === "workspace" && step.verification !== true) return undefined;
+			continue;
+		}
+		const run = input.runs.get(step.id);
+		if (!isMaterialAuthoringStep(step)) {
+			if (step.scope === "workspace" || run === undefined || run.changedPaths.length > 0) return undefined;
+			continue;
+		}
+		workspaceAuthoringRecipes.add(step.agentId);
+		if (
+			stepResult?.succeeded !== true ||
+			stepResult.integrityValid !== true ||
+			run === undefined ||
+			run.agentId !== step.agentId
+		) {
+			return undefined;
+		}
+		if (run.changedPaths.length === 0) continue;
+		contributingAuthors.add(step.agentId);
+		for (const changed of run.changedPaths) authoredPaths.add(changed);
+	}
+	if (contributingAuthors.size !== 1 || workspaceAuthoringRecipes.size !== 1) return undefined;
+	const [author] = contributingAuthors;
+	const validAuthor = validCommitAgentId(author);
+	if (validAuthor === null) return undefined;
+	const snapshot = snapshotCheckout(input.workspaceRoot);
+	if (snapshot === null || snapshot.paths.size === 0) return undefined;
+	for (const path of snapshot.paths.keys()) {
+		if (!authoredPaths.has(path)) return undefined;
+	}
+	return validAuthor;
 }
 
 /**
@@ -345,7 +393,9 @@ async function runFleetHoldingWorkspace(
 	const events = createFleetEventJournal(fleetRootId);
 	// A code step's record is its `code_step.settled` in this root's journal (#434).
 	const rootJournalPath = telemetryJournalPath(telemetryRunDirectory(pancodeStateDir(), fleetRootId));
+	const dispatchedStepIds = new Set<string>();
 	const stepDispatched = (event: FleetRunStepEvent): void => {
+		dispatchedStepIds.add(event.stepId);
 		if (event.replayed !== true) {
 			events.append({
 				type: "step_dispatched",
@@ -583,6 +633,7 @@ async function runFleetHoldingWorkspace(
 		stepIds: fleetRunRecord.stepIds,
 	});
 	let result: ExecutionPlanResult;
+	let settledResults: ReadonlyMap<string, ExecutionStepResult> | undefined;
 	// The run is started once its first whole-plan reservation is held; a splice reserves again and announces nothing.
 	let announced = false;
 	const reserved = (ownerId: string): { ownerId: string } => {
@@ -679,6 +730,7 @@ async function runFleetHoldingWorkspace(
 			replayed,
 		};
 		result = await executePlan(livePlan, adapter, input.signal);
+		settledResults = result.results;
 	} catch (error) {
 		try {
 			await writeEndedManifest();
@@ -691,7 +743,15 @@ async function runFleetHoldingWorkspace(
 		const kept = place.taskWorktree;
 		if (kept !== undefined) {
 			kept.commitMessage = keptWorkCommitMessage(livePlan.steps, receiptsByStep, agents) ?? kept.commitMessage;
-			const authorAgentId = keptWorkAuthorAgentId(livePlan.steps, receiptsByStep);
+			const authorAgentId = keptWorkAuthorAgentId({
+				workspaceRoot,
+				steps: livePlan.steps,
+				dispatchedStepIds,
+				results: settledResults,
+				runs: receiptsByStep,
+				resumed: input.resume !== undefined,
+				commitsWork,
+			});
 			if (authorAgentId !== undefined) kept.agentId = authorAgentId;
 		}
 	}

@@ -243,21 +243,21 @@ export function attributeCommitMessage(
 	const blockStart = trailerBlockStart(lines);
 	const seenPancode = new Set<string>();
 	const retained: string[] = [];
-	let droppingContinuation = false;
+	let droppingAgentContinuation = false;
 	for (const [index, line] of lines.entries()) {
 		if (blockStart === null || index < blockStart) {
 			retained.push(line);
 			continue;
 		}
 		if (/^[ \t]+/u.test(line)) {
-			if (!droppingContinuation) retained.push(line);
+			if (!droppingAgentContinuation) retained.push(line);
 			continue;
 		}
-		droppingContinuation = false;
+		droppingAgentContinuation = false;
 		// Prefilled `PanCode-Agent:` trailers are never trusted; only trusted
 		// dispatch or scheduler step evidence may emit one below.
 		if (AGENT_TRAILER_LINE.test(line)) {
-			droppingContinuation = true;
+			droppingAgentContinuation = true;
 			continue;
 		}
 		const key = normalizedTrailer(line);
@@ -265,14 +265,8 @@ export function attributeCommitMessage(
 			retained.push(line);
 			continue;
 		}
-		if (humanTrailer !== null && PANCODE_AUTHOR_REDUNDANT_TRAILERS.has(key)) {
-			droppingContinuation = true;
-			continue;
-		}
-		if (seenPancode.has(key)) {
-			droppingContinuation = true;
-			continue;
-		}
+		if (humanTrailer !== null && PANCODE_AUTHOR_REDUNDANT_TRAILERS.has(key)) continue;
+		if (seenPancode.has(key)) continue;
 		seenPancode.add(key);
 		retained.push(line);
 	}

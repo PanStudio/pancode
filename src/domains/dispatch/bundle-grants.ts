@@ -157,9 +157,20 @@ async function runDiscardKeptTasks(
 
 function authoringRecipeId(
 	agents: DispatchRuntime["core"]["agents"],
-	settled: { agentId: string; executionRole: string } | null | undefined,
+	record: ReturnType<ReturnType<typeof runResultReader>>["record"],
+	landing: Pick<TaskLandPlan, "commits" | "uncommitted" | "tip">,
 ): string | undefined {
+	const settled = record?.settled;
 	if (settled == null || (settled.executionRole !== "builder" && settled.executionRole !== "recovery")) return undefined;
+	const worktree = record?.result?.state === "resolved" ? record.result.value.worktree : null;
+	if (
+		landing.commits.length !== 1 ||
+		landing.uncommitted !== 0 ||
+		worktree?.commit !== landing.tip ||
+		(worktree.changedPaths?.length ?? 0) === 0
+	) {
+		return undefined;
+	}
 	const recipe = agents.get(settled.agentId);
 	return recipe !== null && recipe.capabilityClass !== "verification" && recipe.capabilityClass !== "read-only"
 		? recipe.id
@@ -313,7 +324,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			if (refusal !== null) return { ...refused(`the operator chose Land, but ${refusal}`), branch: plan.branch };
 			await options?.beforeLandSnapshot?.(input.cwd).catch(() => undefined);
 			const remote = taskWorktreeRemote(landing.root, landing.runId);
-			const landAgentId = input.agentId ?? authoringRecipeId(rt.core.agents, runRecord?.settled);
+			const landAgentId = input.agentId ?? authoringRecipeId(rt.core.agents, runRecord, landing);
 			const result = executeTaskLand(landing, landAgentId === undefined ? {} : { agentId: landAgentId });
 			const stayed = await releaseKeptRemoteTaskWorktree(landing.worktree, remote);
 			return {
