@@ -132,7 +132,6 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 			}
 			if (deps.isDispatchTakeoverActive?.() === true) {
 				ensureDispatchFeedTicker();
-				deps.pollDispatchFeed?.();
 			} else {
 				stopDispatchFeedTicker();
 			}

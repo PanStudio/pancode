@@ -9,6 +9,7 @@
 
 import { formatElapsed } from "../core/format-time.js";
 import {
+	cleanStreamText,
 	createRunFoldCache,
 	type FleetRunContext,
 	formatStreamCallText,
@@ -20,13 +21,12 @@ import {
 	successorRunFromLedger,
 } from "../domains/dispatch/index.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
-import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { redactSecretString } from "../lib/secrets/redaction.js";
 import type { DispatchBoardRow, RunEvidencePresentation } from "./dispatch-row-model.js";
 import { dispatchStatusPresentation, isTerminalStatus, SEP } from "./dispatch-row-model.js";
 import { dispatchCardBody } from "./dispatch-worker-card.js";
 import type { PancodeTheme } from "./theme/index.js";
 import { animationStep, GLYPH } from "./theme/index.js";
+import { sectionRule } from "./theme/primitives.js";
 
 /** State for an active single-run takeover inside the Agents panel. */
 export interface DispatchTakeoverState {
@@ -87,10 +87,6 @@ function feedFoldVersion(fold: RunFold): string {
 	return `${fold.present ? 1 : 0}|${fold.truncated ? 1 : 0}|${fold.droppedRows}|${fold.phase}|${fold.rows.length}|${tail}|${fold.terminal?.outcome ?? ""}`;
 }
 
-function clean(text: string): string {
-	return sanitizeCallTargetText(redactSecretString(text));
-}
-
 function cut(text: string, width: number): string {
 	if (width <= 0) return "";
 	return truncateToWidth(text, width, GLYPH.ellipsis, false);
@@ -130,7 +126,7 @@ function renderStreamRow(theme: PancodeTheme, row: StreamRow, startedAtMs: numbe
 				`${lead(theme.fg("toolMetadata", GLYPH.phaseTool))}${theme.fg(row.pending ? "info" : "toolTarget", call)}${mark}`,
 			];
 			if (row.reason !== undefined && row.outcome !== "ok") {
-				const why = wrapPrefixed(" ".repeat(prefixWidth), clean(row.reason), width, prefixWidth);
+				const why = wrapPrefixed(" ".repeat(prefixWidth), cleanStreamText(row.reason), width, prefixWidth);
 				if (why.length > 2) why[1] = cut(`${why[1]}${GLYPH.ellipsis}`, width);
 				lines.push(...why.slice(0, 2).map((line) => theme.fg("warning", line)));
 			}
@@ -139,7 +135,7 @@ function renderStreamRow(theme: PancodeTheme, row: StreamRow, startedAtMs: numbe
 		case "text": {
 			const prose = row.text
 				.split("\n")
-				.map((line) => clean(line))
+				.map((line) => cleanStreamText(line))
 				.join("\n");
 			return wrapPrefixed(lead(theme.fg("assistantProse", GLYPH.agent)), prose, width, prefixWidth).map((line, index) =>
 				index === 0 ? line : theme.fg("assistantProse", line),
@@ -151,15 +147,16 @@ function renderStreamRow(theme: PancodeTheme, row: StreamRow, startedAtMs: numbe
 			const what = [row.tool, row.text].filter((part) => part !== undefined && part.length > 0).join(" ");
 			return wrapPrefixed(
 				lead(theme.fg("warning", GLYPH.phaseBlocked)),
-				theme.fg("warning", `approval asked ${GLYPH.sep} ${clean(what)}`),
+				theme.fg("warning", `approval asked ${GLYPH.sep} ${cleanStreamText(what)}`),
 				width,
 				prefixWidth,
 			);
 		}
 		case "decision": {
 			const approved = row.outcome === "ok";
-			const words = `${approved ? "approved" : clean(row.text || "denied")} ${clean(row.tool ?? "")}`.trim();
-			const reason = row.reason === undefined ? "" : `: ${clean(row.reason)}`;
+			const words =
+				`${approved ? "approved" : cleanStreamText(row.text || "denied")} ${cleanStreamText(row.tool ?? "")}`.trim();
+			const reason = row.reason === undefined ? "" : `: ${cleanStreamText(row.reason)}`;
 			const token = approved ? "success" : "warning";
 			return wrapPrefixed(
 				lead(theme.fg(token, approved ? GLYPH.ok : GLYPH.cancelled)),
@@ -169,10 +166,10 @@ function renderStreamRow(theme: PancodeTheme, row: StreamRow, startedAtMs: numbe
 			);
 		}
 		case "error": {
-			const reason = row.reason === undefined ? "" : `: ${clean(row.reason)}`;
+			const reason = row.reason === undefined ? "" : `: ${cleanStreamText(row.reason)}`;
 			return wrapPrefixed(
 				lead(theme.fg("error", GLYPH.error)),
-				theme.fg("error", `${clean(row.text)}${reason}`),
+				theme.fg("error", `${cleanStreamText(row.text)}${reason}`),
 				width,
 				prefixWidth,
 			);
@@ -180,16 +177,11 @@ function renderStreamRow(theme: PancodeTheme, row: StreamRow, startedAtMs: numbe
 		default:
 			return wrapPrefixed(
 				lead(theme.fg("toolMetadata", GLYPH.dot)),
-				theme.fg("toolMetadata", clean(row.text)),
+				theme.fg("toolMetadata", cleanStreamText(row.text)),
 				width,
 				prefixWidth,
 			);
 	}
-}
-
-function sectionRule(theme: PancodeTheme, title: string, width: number): string {
-	const fill = Math.max(0, width - visibleWidth(title) - 3);
-	return cut(` ${theme.fg("annotation", title)} ${theme.fg("divider", GLYPH.rule.repeat(fill))}`, width);
 }
 
 /** Chronological `feed.jsonl` stream rows, formatted for the Agents panel. */
@@ -242,11 +234,14 @@ export function renderDispatchTakeoverView(input: RenderDispatchTakeoverInput): 
 
 	if (row === null) {
 		const header = cut(
-			` ${theme.fg("keyboardHint", "[Esc]")} ${theme.fg("annotation", "back")}${SEP}${theme.fg("toolMetadata", `run ${clean(view.runId)}`)}`,
+			` ${theme.fg("keyboardHint", "[Esc]")} ${theme.fg("annotation", "back")}${SEP}${theme.fg("toolMetadata", `run ${cleanStreamText(view.runId)}`)}`,
 			columns,
 		);
 		const waiting = [
-			cut(` ${theme.fg("annotation", `waiting for run ${clean(view.runId)} to appear${GLYPH.ellipsis}`)}`, columns),
+			cut(
+				` ${theme.fg("annotation", `waiting for run ${cleanStreamText(view.runId)} to appear${GLYPH.ellipsis}`)}`,
+				columns,
+			),
 		];
 		view.live = true;
 		view.streamLength = waiting.length;
@@ -261,7 +256,7 @@ export function renderDispatchTakeoverView(input: RenderDispatchTakeoverInput): 
 	const elapsed = row.telemetry?.activity.elapsed.display ?? formatElapsed(row.elapsedMs);
 	const headerParts = [
 		`${theme.fg("keyboardHint", "[Esc]")} ${theme.fg("annotation", "back")}`,
-		`${theme.fg(status.token, `${status.glyph} ${status.label}`)} ${theme.fg("workerIdentity", clean(row.agentId))}`,
+		`${theme.fg(status.token, `${status.glyph} ${status.label}`)} ${theme.fg("workerIdentity", cleanStreamText(row.agentId))}`,
 		theme.fg("toolMetadata", elapsed),
 		...(view.followSuccessor && live ? [theme.fg("info", "following")] : []),
 		...(live && view.scrollTop === null ? [theme.fg("success", "live")] : []),
@@ -274,7 +269,7 @@ export function renderDispatchTakeoverView(input: RenderDispatchTakeoverInput): 
 			fleet.plannedSteps > 0 ? ` ${GLYPH.sep} ${fleet.settledSteps}/${fleet.plannedSteps} steps settled` : "";
 		bodyLines.push(
 			cut(
-				` ${theme.fg("annotation", "fleet")}  ${theme.fg("toolMetadata", `${clean(fleet.name)}${progress}${fleet.running && view.followSuccessor ? ` ${GLYPH.sep} following` : ""}`)}`,
+				` ${theme.fg("annotation", "fleet")}  ${theme.fg("toolMetadata", `${cleanStreamText(fleet.name)}${progress}${fleet.running && view.followSuccessor ? ` ${GLYPH.sep} following` : ""}`)}`,
 				columns,
 			),
 		);
@@ -285,7 +280,7 @@ export function renderDispatchTakeoverView(input: RenderDispatchTakeoverInput): 
 	});
 	for (const line of cardLines) bodyLines.push(cut(` ${line}`, columns));
 
-	bodyLines.push(sectionRule(theme, "stream", columns));
+	bodyLines.push(sectionRule(theme, columns, "stream", { token: "annotation" }));
 	const streamStart = bodyLines.length;
 	const startedAtMs = row.startedAtMs ?? Math.max(0, nowMs - row.elapsedMs);
 	bodyLines.push(...renderFeedStreamLines(theme, fold, startedAtMs, columns, { live }));
@@ -329,37 +324,24 @@ export interface DispatchTakeoverControllerOptions {
 	readFleetContext?: (rootId: string) => FleetRunContext | null;
 }
 
+export interface DispatchTakeoverSnapshot {
+	view: DispatchTakeoverState;
+	fold: RunFold;
+	fleet: FleetRunContext | null;
+}
+
 export interface DispatchTakeoverController {
 	active(): boolean;
-	state(): DispatchTakeoverState | null;
 	canOpen(row: DispatchBoardRow | null): boolean;
 	open(row: DispatchBoardRow | null): boolean;
 	close(): string | null;
 	reset(): void;
 	scroll(action: DispatchTakeoverScroll): void;
 	toggleTask(): void;
+	/** Advance `feed.jsonl`, fleet context, and lineage successor follow (called from the 250ms ticker only). */
 	poll(rows: ReadonlyArray<DispatchBoardRow>): { changed: boolean; followedRunId: string | null };
-	fold(runId: string): RunFold;
-	fleetContext(row: DispatchBoardRow | null): FleetRunContext | null;
-	version(runId: string | null): string;
-}
-
-function findInMemorySuccessor(rows: ReadonlyArray<DispatchBoardRow>, current: DispatchBoardRow): string | null {
-	const assignmentId = current.assignmentId;
-	if (assignmentId === undefined) return null;
-	const currentStart = current.startedAtMs ?? 0;
-	const currentAttempt = current.attempt ?? 0;
-	const candidates = rows.filter((entry) => {
-		if (entry.runId === current.runId || entry.plan !== undefined || entry.peer !== undefined) return false;
-		if (entry.assignmentId !== assignmentId) return false;
-		if (current.assignmentScope === "fleet") return (entry.startedAtMs ?? 0) >= currentStart;
-		return (entry.attempt ?? 0) > currentAttempt || (entry.startedAtMs ?? 0) > currentStart;
-	});
-	if (candidates.length === 0) return null;
-	const live = candidates.filter((entry) => !isTerminalStatus(entry.status));
-	const pool = live.length > 0 ? live : candidates;
-	pool.sort((a, b) => (b.startedAtMs ?? 0) - (a.startedAtMs ?? 0) || (b.attempt ?? 0) - (a.attempt ?? 0));
-	return pool[0]?.runId ?? null;
+	/** Pure in-memory state read for render(); performs no filesystem I/O. */
+	snapshot(): DispatchTakeoverSnapshot | null;
 }
 
 /** Manages takeover state, incremental `feed.jsonl` folding, and retry/fleet successor follow for the Agents panel. */
@@ -368,6 +350,7 @@ export function createDispatchTakeoverController(
 ): DispatchTakeoverController {
 	let cache: RunFoldCache | null = options.foldCache ?? null;
 	let current: DispatchTakeoverState | null = null;
+	let cachedFleet: FleetRunContext | null = null;
 	let lastVersion = "";
 
 	const ensureCache = (): RunFoldCache => {
@@ -375,21 +358,24 @@ export function createDispatchTakeoverController(
 		return cache;
 	};
 
-	const findSuccessor = (rows: ReadonlyArray<DispatchBoardRow>, runId: string): string | null => {
-		const row = rows.find((entry) => entry.runId === runId);
-		if (row !== undefined) {
-			const inMemory = findInMemorySuccessor(rows, row);
-			if (inMemory !== null) return inMemory;
-		}
+	const findSuccessor = (runId: string): string | null => {
 		if (options.findSuccessor !== undefined) return options.findSuccessor(runId);
 		return options.stateDir !== undefined ? successorRunFromLedger(runId, options.stateDir) : null;
 	};
+
+	const loadFleetContext = (row: DispatchBoardRow | null): FleetRunContext | null => {
+		if (row === null || row.assignmentScope !== "fleet" || row.assignmentId === undefined) return null;
+		if (options.readFleetContext !== undefined) return options.readFleetContext(row.assignmentId);
+		return options.stateDir !== undefined ? readFleetRunContext(row.assignmentId, options.stateDir) : null;
+	};
+
+	const fleetVersion = (fleet: FleetRunContext | null): string =>
+		fleet === null ? "" : `${fleet.rootId}:${fleet.settledSteps}/${fleet.plannedSteps}:${fleet.running ? 1 : 0}`;
 
 	const feedWired = options.stateDir !== undefined || options.foldCache !== undefined;
 
 	return {
 		active: () => current !== null,
-		state: () => current,
 		canOpen: (row) =>
 			feedWired && row !== null && row.plan === undefined && row.peer === undefined && row.council === undefined,
 		open(row): boolean {
@@ -397,17 +383,20 @@ export function createDispatchTakeoverController(
 			const live = !isTerminalStatus(row.status);
 			current = createDispatchTakeoverState(row.runId, live, live);
 			const folded = ensureCache().fold(row.runId);
-			lastVersion = feedFoldVersion(folded);
+			cachedFleet = loadFleetContext(row);
+			lastVersion = `${feedFoldVersion(folded)}#${fleetVersion(cachedFleet)}`;
 			return true;
 		},
 		close(): string | null {
 			const runId = current?.runId ?? null;
 			current = null;
+			cachedFleet = null;
 			lastVersion = "";
 			return runId;
 		},
 		reset(): void {
 			current = null;
+			cachedFleet = null;
 			lastVersion = "";
 		},
 		scroll(action): void {
@@ -426,35 +415,34 @@ export function createDispatchTakeoverController(
 			}
 			if (current === null) return { changed: false, followedRunId: null };
 			const folded = ensureCache().fold(current.runId);
-			const nextVersion = feedFoldVersion(folded);
+			const row = rows.find((entry) => entry.runId === current?.runId) ?? null;
+			cachedFleet = loadFleetContext(row);
+			const nextVersion = `${feedFoldVersion(folded)}#${fleetVersion(cachedFleet)}`;
 			const changed = nextVersion !== lastVersion;
 			lastVersion = nextVersion;
 
-			const row = rows.find((entry) => entry.runId === current?.runId);
-			const finished = row !== undefined ? isTerminalStatus(row.status) : folded.phase === "settled";
+			const finished = row !== null ? isTerminalStatus(row.status) : folded.phase === "settled";
 			if (finished && current.followSuccessor) {
-				const successor = findSuccessor(rows, current.runId);
+				const successor = findSuccessor(current.runId);
 				if (successor !== null && successor !== current.runId) {
-					const nextRow = rows.find((entry) => entry.runId === successor);
-					const nextLive = nextRow === undefined ? true : !isTerminalStatus(nextRow.status);
+					const nextRow = rows.find((entry) => entry.runId === successor) ?? null;
+					const nextLive = nextRow === null ? true : !isTerminalStatus(nextRow.status);
 					current = createDispatchTakeoverState(successor, nextLive, true);
-					lastVersion = feedFoldVersion(ensureCache().fold(successor));
+					const nextFold = ensureCache().fold(successor);
+					cachedFleet = loadFleetContext(nextRow);
+					lastVersion = `${feedFoldVersion(nextFold)}#${fleetVersion(cachedFleet)}`;
 					return { changed: true, followedRunId: successor };
 				}
 			}
 			return { changed, followedRunId: null };
 		},
-		fold(runId): RunFold {
-			return ensureCache().fold(runId);
-		},
-		fleetContext(row): FleetRunContext | null {
-			if (row === null || row.assignmentScope !== "fleet" || row.assignmentId === undefined) return null;
-			if (options.readFleetContext !== undefined) return options.readFleetContext(row.assignmentId);
-			return options.stateDir !== undefined ? readFleetRunContext(row.assignmentId) : null;
-		},
-		version(runId): string {
-			if (runId === null || (current === null && cache === null)) return "";
-			return feedFoldVersion(ensureCache().fold(runId));
+		snapshot(): DispatchTakeoverSnapshot | null {
+			if (current === null) return null;
+			return {
+				view: current,
+				fold: ensureCache().peek(current.runId),
+				fleet: cachedFleet,
+			};
 		},
 	};
 }

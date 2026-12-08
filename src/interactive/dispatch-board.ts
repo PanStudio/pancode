@@ -1148,24 +1148,22 @@ export function createDispatchBoardView(
 		render(width: number): string[] {
 			const currentRows = rows();
 			reconcileInlineTarget(currentRows);
-			const pollResult = takeover.poll(currentRows);
-			if (pollResult.followedRunId !== null) selectedRunId = pollResult.followedRunId;
 			normalizeSelection(currentRows);
 			const snapshot = telemetry();
 			const safeWidth = Math.max(1, width);
 			const budget = bodyRows > 0 ? bodyRows : DOCK_BODY_ROWS_MAX;
-			const activeTakeover = takeover.state();
+			const activeTakeover = takeover.snapshot();
 			if (activeTakeover !== null) {
 				const inlineRows = renderInlineSteerBar(safeWidth);
-				const targetRow = currentRows.find((entry) => entry.runId === activeTakeover.runId) ?? null;
+				const targetRow = currentRows.find((entry) => entry.runId === activeTakeover.view.runId) ?? null;
 				const bodyBudget = Math.max(3, budget - inlineRows.length);
 				const lines = renderDispatchTakeoverView({
 					theme: pancodeTheme(),
 					row: targetRow,
-					fold: takeover.fold(activeTakeover.runId),
-					fleet: takeover.fleetContext(targetRow),
+					fold: activeTakeover.fold,
+					fleet: activeTakeover.fleet,
 					evidence: targetRow ? deriveRunEvidenceState(snapshot, targetRow.runId) : undefined,
-					view: activeTakeover,
+					view: activeTakeover.view,
 					width: safeWidth,
 					budget: bodyBudget,
 					nowMs: Date.now(),

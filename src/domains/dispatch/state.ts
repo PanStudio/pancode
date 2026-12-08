@@ -149,13 +149,13 @@ export function subscribeRunRegistry(listener: () => void): () => void {
 	return () => watcher.close();
 }
 
-export function fleetRunPath(runId: string): string {
-	return join(pancodeStateDir(), "fleet-runs", `${runId}.json`);
+export function fleetRunPath(runId: string, stateDir = pancodeStateDir()): string {
+	return join(stateDir, "fleet-runs", `${runId}.json`);
 }
 
-export function readFleetRun(runId: string): FleetRunRecord | null {
+export function readFleetRun(runId: string, stateDir = pancodeStateDir()): FleetRunRecord | null {
 	try {
-		const parsed = JSON.parse(readFileSync(fleetRunPath(runId), "utf8")) as FleetRunRecord;
+		const parsed = JSON.parse(readFileSync(fleetRunPath(runId, stateDir), "utf8")) as FleetRunRecord;
 		return parsed.version === 1 &&
 			parsed.id === runId &&
 			typeof parsed.cwd === "string" &&

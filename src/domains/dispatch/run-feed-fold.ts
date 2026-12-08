@@ -393,6 +393,8 @@ function advance(cursor: FoldCursor): FoldCursor {
 /** Folds for every run the surface has looked at, advanced on each poll. */
 export interface RunFoldCache {
 	fold(runId: string): RunFold;
+	/** Read the last folded state from memory without touching the filesystem. */
+	peek(runId: string): RunFold;
 	/** Forget runs no longer tracked, so a long session does not keep every fold. */
 	retain(runIds: ReadonlySet<string>): void;
 }
@@ -405,6 +407,9 @@ export function createRunFoldCache(stateDir = pancodeStateDir()): RunFoldCache {
 			const advanced = advance(cursor);
 			cursors.set(runId, advanced);
 			return advanced.fold;
+		},
+		peek(runId: string): RunFold {
+			return cursors.get(runId)?.fold ?? emptyFold();
 		},
 		retain(runIds: ReadonlySet<string>): void {
 			for (const runId of cursors.keys()) {
@@ -437,7 +442,7 @@ const FINISHED_VERBS: Readonly<Record<string, string>> = {
 };
 
 /** Worker-adjacent text crosses a trust boundary: one line, no control bytes, no secrets. */
-function cleanStreamText(text: string): string {
+export function cleanStreamText(text: string): string {
 	return sanitizeCallTargetText(redactSecretString(text));
 }
 
@@ -465,9 +470,9 @@ export interface FleetRunContext {
 	running: boolean;
 }
 
-export function readFleetRunContext(rootId: string): FleetRunContext | null {
+export function readFleetRunContext(rootId: string, stateDir?: string): FleetRunContext | null {
 	try {
-		const record = readFleetRun(rootId);
+		const record = readFleetRun(rootId, stateDir);
 		if (record === null) return null;
 		return {
 			rootId,

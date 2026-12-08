@@ -36,6 +36,7 @@ export type {
 	WorkerPhase,
 } from "./run-feed-fold.js";
 export {
+	cleanStreamText,
 	createRunFoldCache,
 	formatStreamCallText,
 	formatStreamOffset,
