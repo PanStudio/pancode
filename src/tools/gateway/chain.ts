@@ -386,6 +386,7 @@ export async function runGatewayChain(
 		...(activationDetails ? { capability: ToolNames.Context } : {}),
 		...(hostNotes.length > 0 ? { [TOOL_RESULT_HOST_NOTES_KEY]: hostNotes } : {}),
 		op: "chain",
+		...(boundary ? { boundary } : {}),
 		// `truncated` lets a consumer tell a complete step from a cut one
 		// without reading the model-facing text.
 		steps: rows.map(({ id, capability, kind, truncated }) => ({ id, capability, kind, truncated })),

@@ -23,6 +23,7 @@ import {
 	ARG_PREVIEW_LIMIT,
 	BODY_INDENT_VISIBLE_WIDTH,
 	CONTENT_INDENT_WIDTH,
+	detailsOf,
 	green,
 	RAIL_ERROR,
 	RAIL_NORMAL,
@@ -168,13 +169,10 @@ export function renderChainPreview(
 	const failure = finished?.isError === true || finished?.outcome !== undefined;
 	const rail = failure ? RAIL_ERROR() : RAIL_NORMAL();
 	const rows = previewActionRows(call, width, undefined, tierPolicy(detail.style));
+	const atBoundary = typeof detailsOf(finished?.result)?.boundary === "string";
+	rows.push(...approvalReceiptRows(call, width, failure, detail.provenance || atBoundary));
 	if (!detail.evidence && (finished === undefined || (!failure && finished.operatorGrant === undefined)))
-		return [
-			...rows,
-			...approvalReceiptRows(call, width, failure),
-			...(finished?.autoApproved === "yolo" ? chainStepRows(call, width, failure) : []),
-		];
-	rows.push(...approvalReceiptRows(call, width, failure));
+		return finished?.autoApproved === "yolo" ? [...rows, ...chainStepRows(call, width, failure)] : rows;
 	rows.push(
 		...previewRows(
 			chainStepRows(call, width, failure),

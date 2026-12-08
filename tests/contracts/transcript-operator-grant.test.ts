@@ -14,6 +14,7 @@ import { rehydrateChatPanelFromTurns } from "../../src/interactive/chat-renderer
 import { createOverlayPermissionLifecycle } from "../../src/interactive/overlay-permission-lifecycle.js";
 import type { ApprovalRequestView } from "../../src/session-control/approval-request-view.js";
 import type { ChatLoopEvent } from "../../src/session-control/chat-loop.js";
+import { runGatewayChain } from "../../src/tools/gateway/chain.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 
@@ -77,7 +78,7 @@ test("a call that never asked has no grant row", () => {
 });
 
 for (const style of ["compact", "standard", "detailed"] as const) {
-	test(`${style}: risky YOLO calls retain one receipt and never fold away their targets`, () => {
+	test(`${style}: successful YOLO calls keep their targets and show the receipt only in Detailed`, () => {
 		const panel = createChatPanel({ getOutputStyle: () => style });
 		for (const id of ["write-a", "write-b"]) {
 			panel.applyEvent({ type: "tool_execution_start", toolCallId: id, toolName: "write", args: { path: `${id}.txt` } });
@@ -93,12 +94,12 @@ for (const style of ["compact", "standard", "detailed"] as const) {
 		const output = panel.render(80).map(stripTerminalSequences).join("\n");
 		match(output, /write-a\.txt/);
 		match(output, /write-b\.txt/);
-		strictEqual((output.match(/YOLO auto-approved · no prompt/g) ?? []).length, 2);
+		strictEqual((output.match(/YOLO auto-approved · no prompt/g) ?? []).length, style === "detailed" ? 2 : 0);
 		doesNotMatch(output, /allowed by you/);
 	});
 }
 
-test("a YOLO receipt survives session replay without reinterpreting the current mode", () => {
+test("a YOLO receipt survives session replay in inspection without reinterpreting the current mode", async () => {
 	const panel = createChatPanel({ getOutputStyle: () => "compact" });
 	rehydrateChatPanelFromTurns(panel, [
 		{
@@ -118,33 +119,51 @@ test("a YOLO receipt survives session replay without reinterpreting the current 
 			payload: { toolCallId: "bash-1", toolName: "bash", result: RESULT, isError: false, autoApproved: "yolo" },
 		},
 	]);
-	match(panel.render(80).map(stripTerminalSequences).join("\n"), /YOLO auto-approved · no prompt/);
+	const artifact = panel.inspectionArtifacts()[0];
+	ok(artifact);
+	match((await artifact.load()).lines.map(stripTerminalSequences).join("\n"), /YOLO auto-approved · no prompt/);
 });
 
-test("Minimal names the actions a YOLO chain ran, not just its step count", () => {
-	const panel = createChatPanel({ getOutputStyle: () => "compact" });
-	const steps = [
-		{ id: "a", capability: "write", args: { path: "trace-a.txt" }, result: RESULT },
-		{ id: "b", capability: "write", args: { path: "trace-b.txt" }, result: RESULT },
+test("Compact names both YOLO chain targets and shows the receipt only at a boundary", async () => {
+	const planned = [
+		{ id: "a", capability: "write", args: { path: "trace-a.txt" } },
+		{ id: "b", capability: "write", args: { path: "trace-b.txt" } },
 	];
-	panel.applyEvent({
-		type: "tool_execution_start",
-		toolCallId: "chain",
-		toolName: "gateway",
-		args: { op: "chain", steps },
-	});
-	panel.applyEvent({
-		type: "tool_execution_end",
-		toolCallId: "chain",
-		toolName: "gateway",
-		isError: false,
-		result: { details: { op: "chain", chainResults: steps } },
-		autoApproved: "yolo",
-	} as ChatLoopEvent);
-	const output = panel.render(80).map(stripTerminalSequences).join("\n");
-	match(output, /YOLO auto-approved · no prompt/);
-	match(output, /write trace-a\.txt/);
-	match(output, /write trace-b\.txt/);
+	for (const ending of ["clean", "cancel", "finish"]) {
+		const controller = new AbortController();
+		const result = await runGatewayChain(
+			planned,
+			{
+				getSpec: () => undefined,
+				call: async (_, args) => {
+					if (ending === "cancel") controller.abort();
+					return { kind: "ok", output: "ok", terminate: ending === "finish" && args.path === "trace-b.txt" };
+				},
+			},
+			{ signal: controller.signal },
+		);
+		strictEqual(result.kind, "ok");
+		const panel = createChatPanel({ getOutputStyle: () => "compact" });
+		panel.applyEvent({
+			type: "tool_execution_start",
+			toolCallId: "chain",
+			toolName: "gateway",
+			args: { op: "chain", steps: planned },
+		});
+		panel.applyEvent({
+			type: "tool_execution_end",
+			toolCallId: "chain",
+			toolName: "gateway",
+			isError: false,
+			result: { details: result.details },
+			autoApproved: "yolo",
+		} as ChatLoopEvent);
+		const output = panel.render(80).map(stripTerminalSequences).join("\n");
+		if (ending === "cancel") match(output, /trace-b\.txt · not run/);
+		match(output, /write trace-a\.txt/);
+		match(output, /write trace-b\.txt/);
+		strictEqual(output.includes("YOLO auto-approved · no prompt"), ending !== "clean", output);
+	}
 });
 
 test("compact never folds an allowed call into its neighbors", () => {

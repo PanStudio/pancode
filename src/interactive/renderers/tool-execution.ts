@@ -466,13 +466,13 @@ export function renderToolPreview(
 	const rows = options.operator
 		? renderToolSubline(call, width, policy)
 		: previewActionRows(call, width, liveFact, policy);
+	rows.push(...approvalReceiptRows(call, width, failure, detail.provenance));
 	if (
 		!detail.evidence &&
 		!options.operator &&
 		(finished === undefined || (!failure && row.spec.class !== "interaction" && finished.operatorGrant === undefined))
 	)
-		return [...rows, ...approvalReceiptRows(call, width, failure)];
-	rows.push(...approvalReceiptRows(call, width, failure));
+		return rows;
 	if (policy.toolArgRow) rows.push(...argumentFactRows(row, finished ?? null, width, failure));
 	const args = previewArguments(call, width, detail.provenance && finished === undefined, policy.toolArgRow);
 	if (

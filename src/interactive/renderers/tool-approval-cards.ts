@@ -23,7 +23,7 @@ import {
 	yellow,
 } from "./tool-call-model.js";
 import { withoutLivePayload } from "./tool-live-payload.js";
-import { singleActionLine, sublineParts } from "./tool-subline.js";
+import { settledStatus, singleActionLine, sublineParts } from "./tool-subline.js";
 
 /**
  * Marker for a call parked at admission awaiting operator approval. Rendered
@@ -115,10 +115,11 @@ export function approvalReceiptRows(
 	call: ToolExecutionStart | ToolExecutionFinished,
 	width: number,
 	failure: boolean,
+	showProvenance = true,
 ): string[] {
 	const axis = "result" in call ? call.operatorGrant : undefined;
 	if (axis === undefined)
-		return "result" in call && call.autoApproved === "yolo"
+		return "result" in call && call.autoApproved === "yolo" && (showProvenance || failure || settledStatus(call) !== "ok")
 			? cardRows(`${yellow("YOLO")} ${toolMeta(`auto-approved ${GLYPH.sep} no prompt`)}`, width, failure)
 			: [];
 	// The operator's own mark: `?` is the class of a call that asks, and read as a question still open under a call
