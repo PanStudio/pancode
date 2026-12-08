@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { accessSync, chmodSync, existsSync, constants as fsConstants, readFileSync, statSync } from "node:fs";
+import {
+	accessSync,
+	chmodSync,
+	closeSync,
+	existsSync,
+	constants as fsConstants,
+	lstatSync,
+	openSync,
+	readFileSync,
+	readSync,
+} from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { AI_AGENT_NAME } from "./agent-environment.js";
 import {
@@ -818,7 +828,7 @@ function managedGitCmdScript(nodeExecutable: string, shimScript: string): string
 }
 
 /** The environment key holding the search path: `PATH`, or on Windows whichever case the source used. */
-function pathEnvKey(env: NodeJS.ProcessEnv): string {
+export function pathEnvKey(env: NodeJS.ProcessEnv): string {
 	if (process.platform !== "win32") return "PATH";
 	return Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "Path";
 }
@@ -918,9 +928,9 @@ function managedGitShimDirectory(): { directory: string; launcherIssue: string |
  * adding a key. A directory counts by its shape and the header PanCode writes
  * atop its `git`, so an operator's directory of the same name stays; neither
  * check resolves (and so creates) the state directory. A symlink to the shim in
- * another directory is left on
- * PATH: that directory is the operator's and holds other programs, and the
- * shim itself skips any candidate that is the same file, so it never loops.
+ * another directory is left on PATH: that directory is the operator's and holds
+ * other programs, and the shim itself skips any candidate that is the same file,
+ * so it never loops.
  */
 export function stripManagedShimPath(env: NodeJS.ProcessEnv): void {
 	const pathKey = pathEnvKey(env);
@@ -934,12 +944,19 @@ export function stripManagedShimPath(env: NodeJS.ProcessEnv): void {
 
 function holdsManagedShim(directory: string): boolean {
 	const launcher = join(directory, "git");
+	let fd: number | undefined;
 	try {
-		// Bounded, so an unrelated git binary in a directory of the same shape is never read whole.
-		return statSync(launcher).size <= 65_536 && MANAGED_SHIM_HEADER.test(readFileSync(launcher, "utf8"));
+		// Only a regular file counts: a symlink can point an operator's folder at PanCode's launcher, and a FIFO would block.
+		// The open neither follows nor waits on what a swap after the lstat left, and only the header's bytes are read.
+		if (!lstatSync(launcher).isFile()) return false;
+		fd = openSync(launcher, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+		const head = Buffer.alloc(64);
+		return MANAGED_SHIM_HEADER.test(head.toString("utf8", 0, readSync(fd, head, 0, head.length, 0)));
 	} catch {
 		// No readable launcher: not a directory PanCode wrote.
 		return false;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
 	}
 }
 

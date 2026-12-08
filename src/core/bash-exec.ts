@@ -11,6 +11,7 @@ import { AI_AGENT_NAME } from "./agent-environment.js";
 import { bashShellEnvironment, bashShellPath } from "./bash-shell.js";
 import {
 	gitCommitAttributionEnabled,
+	pathEnvKey,
 	reportCommitAttributionDiagnostic,
 	stripManagedShimPath,
 	withManagedGitCommitAttributionEnvironment,
@@ -451,7 +452,8 @@ export function bashSearchPath(): string | null {
 		void startLoginEnvCapture();
 		if (!loginEnvSettled) return null;
 	}
-	return buildToolEnv({ ...process.env, ...loginEnvSnapshot }).PATH ?? "";
+	const env = buildToolEnv({ ...process.env, ...loginEnvSnapshot });
+	return env[pathEnvKey(env)] ?? "";
 }
 
 /** The credential values a command run through {@link runBashCommand} could print, read from the environment it inherits. */
