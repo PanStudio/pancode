@@ -1038,6 +1038,11 @@ test("a WSL launcher written before Windows PanTerm existed reads stale once Pan
 	);
 	assert.equal(before.PANCODE_WIN_MENU_STYLE, "7");
 	assert.equal(await status(), "installed");
+	const startScript = async () => {
+		const record = JSON.parse(await readFile(join(bgDir, "windows.json"), "utf8")) as { appLocalDirectory: string };
+		return await readFile(join(record.appLocalDirectory, "start.ps1"), "utf8");
+	};
+	assert.doesNotMatch(await startScript(), /--hidden/u, "without PanTerm sign-in only wakes WSL");
 
 	const contractDir = join(localLocal, "PanCode", "PanTerm");
 	await mkdir(contractDir, { recursive: true });
@@ -1050,10 +1055,44 @@ test("a WSL launcher written before Windows PanTerm existed reads stale once Pan
 	assert.equal(after.PANCODE_WIN_TARGET, "C:\\Users\\dev\\Local\\PanCode\\PanTerm\\panterm.exe");
 	assert.equal(after.PANCODE_WIN_MENU_ARGS, `--config-dir ${windowsArgument(`${manifest.appDirectory}\\panterm`)}`);
 	assert.equal(after.PANCODE_WIN_MENU_STYLE, "1");
+	// Sign-in also starts that PanTerm hidden in the tray, so Panos is at Home before the first click.
+	assert.ok(
+		(await startScript()).includes(
+			`Start-Process -FilePath 'C:\\Users\\dev\\Local\\PanCode\\PanTerm\\panterm.exe' -ArgumentList '${after.PANCODE_WIN_MENU_ARGS} --hidden'`,
+		),
+	);
 	assert.equal(
 		pins[pins.length - 1]?.PANCODE_WIN_PREVIOUS_TARGET,
 		before.PANCODE_WIN_TARGET,
 		"pins that opened the console launcher follow the entry to PanTerm",
+	);
+	assert.equal(await status(), "installed");
+
+	// Upgrading from a pre-tray deployment where PanTerm and PanCode.lnk are unchanged and only start.ps1 lacks
+	// `--hidden` must still read stale and rewrite start.ps1 on refresh.
+	const manifestPath = join(bgDir, "windows.json");
+	const preTrayManifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+		appLocalDirectory: string;
+		files: Array<{ path: string; sha256: string }>;
+	};
+	const startPs1Path = join(preTrayManifest.appLocalDirectory, "start.ps1");
+	const preTrayStart = (await readFile(startPs1Path, "utf8"))
+		.split("\n")
+		.filter((line) => !line.includes("--hidden"))
+		.join("\n");
+	await writeFile(startPs1Path, preTrayStart);
+	const startEntry = preTrayManifest.files.find((entry) => entry.path === startPs1Path);
+	assert.ok(startEntry, "start.ps1 is tracked in windows.json");
+	startEntry.sha256 = createHash("sha256").update(preTrayStart).digest("hex");
+	await writeFile(manifestPath, JSON.stringify(preTrayManifest, null, 2));
+	assert.equal(await status(), "stale", "a pre-tray start.ps1 without --hidden reads stale");
+
+	await installWindowsLauncher(bgDir, launch, folders, "linux", runPs, env, { mountRoot, wsl: true, refresh: true });
+	assert.ok(
+		(await startScript()).includes(
+			`Start-Process -FilePath 'C:\\Users\\dev\\Local\\PanCode\\PanTerm\\panterm.exe' -ArgumentList '${after.PANCODE_WIN_MENU_ARGS} --hidden'`,
+		),
+		"refresh rewrites start.ps1 to add --hidden",
 	);
 	assert.equal(await status(), "installed");
 });

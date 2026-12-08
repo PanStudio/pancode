@@ -1,0 +1,960 @@
+From 986628888434ab9fdb3bd518c1fab48f04e2a2f4 Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Tue, 8 Dec 2026 10:26:28 -0600
+Subject: [PATCH] panterm: hide to the notification area on close while a
+ command runs (Windows)
+
+What PanCode gets:
+- Closing the window while any tab's child process is still alive (not a dead
+  context, not a held exited pane, and not an exited PTY performer) hides it
+  instead of quitting, so the running PanCode session stays alive. With no
+  live child, close quits as before.
+- A notification-area icon (resource 1, the PanCode icon) shows the window on
+  a left click and offers Open PanCode, New tab and Quit PanCode on a right
+  click. Quit exits the event loop (reusing 0008's exiting() geometry save),
+  which hangs up every tab's PTY as a window close did. A hidden top-level
+  callback window stays registered for TaskbarCreated even if initial NIM_ADD
+  fails at sign-in before Explorer is ready, and close-to-tray activates only
+  once an add succeeds.
+- One window per --config-dir coordinated by a Local\PanTerm.Tray.<hash>
+  named mutex: a plain second start (no -e, no --working-dir) waits briefly
+  for the owner's hidden callback window, passes its foreground right to the
+  owner PID with AllowSetForegroundWindow, and exits only if PostMessageW
+  succeeds. Starts with -e or --working-dir open their own non-tray window so
+  Jump List folder actions keep working.
+- --hidden starts the first window hidden (deferring maximize/fullscreen and
+  uncloaking until the first show so rio-window does not call SW_MAXIMIZE or
+  force_window_active during window creation), so a sign-in entry can boot the
+  command before the first click; a --hidden start that finds a running
+  instance exits.
+- Uses only the windows-sys features rioterm already enables; writes nothing
+  to disk or the registry. Other platforms are unchanged.
+---
+ frontends/rioterm/src/application.rs  | 125 ++++++-
+ frontends/rioterm/src/cli.rs          |   5 +
+ frontends/rioterm/src/context/mod.rs  |  11 +
+ frontends/rioterm/src/main.rs         |  41 +++
+ frontends/rioterm/src/panterm_tray.rs | 497 ++++++++++++++++++++++++++
+ frontends/rioterm/src/router/mod.rs   |  68 +++-
+ rio-vt/src/event/mod.rs               |   4 +
+ 7 files changed, 740 insertions(+), 11 deletions(-)
+ create mode 100644 frontends/rioterm/src/panterm_tray.rs
+
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index 7f8f6de..1a3673f 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -782,6 +782,105 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     }
+                 }
+             }
++            RioEventType::Rio(RioEvent::PantermTray(command)) => {
++                if command == crate::panterm_tray::QUIT {
++                    event_loop.exit();
++                    return;
++                }
++                #[cfg(windows)]
++                if command == crate::panterm_tray::OPEN_WINDOW {
++                    for launch in crate::panterm_tray::take_forward_launches() {
++                        let mut win_config = rio_backend::config::Config::try_load()
++                            .unwrap_or_else(|_| self.config.clone());
++                        let overrides = crate::cli::TerminalOptions {
++                            command: launch.command,
++                            working_dir: launch.working_dir,
++                            title: launch.title,
++                            title_placeholder: launch.title_placeholder,
++                            hold: launch.hold,
++                            ..Default::default()
++                        }
++                        .overrides();
++                        overrides.apply(&mut win_config);
++                        if win_config
++                            .shell
++                            .program
++                            .as_deref()
++                            .map_or(true, |p| p.trim().is_empty())
++                        {
++                            win_config.shell = self.config.shell.clone();
++                        }
++                        let theme = win_config
++                            .force_theme
++                            .map(|t| t.to_window_theme())
++                            .or_else(|| event_loop.system_theme());
++                        update_colors_based_on_theme(&mut win_config, theme);
++                        let _ = crate::panterm_tray::take_start_hidden();
++                        let prev_launcher = std::env::var_os("PANCODE_LAUNCHER_WINDOW");
++                        if launch.launcher_window {
++                            std::env::set_var("PANCODE_LAUNCHER_WINDOW", "1");
++                        } else {
++                            std::env::remove_var("PANCODE_LAUNCHER_WINDOW");
++                        }
++                        let new_id = self.router.create_window(
++                            event_loop,
++                            self.event_proxy.clone(),
++                            &win_config,
++                            None,
++                            self.app_id.as_deref(),
++                        );
++                        match prev_launcher {
++                            Some(val) => std::env::set_var("PANCODE_LAUNCHER_WINDOW", val),
++                            None => std::env::remove_var("PANCODE_LAUNCHER_WINDOW"),
++                        }
++                        if let Some(route) = self.router.routes.get_mut(&new_id) {
++                            route.window.winit_window.focus_window();
++                            route.request_redraw();
++                        }
++                    }
++                    return;
++                }
++                let reveal = |route: &mut crate::router::Route<'_>| {
++                    let window = &route.window.winit_window;
++                    window.set_visible(true);
++                    #[cfg(target_os = "windows")]
++                    if route.window.deferred_fullscreen {
++                        route.window.deferred_fullscreen = false;
++                        window.set_fullscreen(Some(Fullscreen::Borderless(None)));
++                    } else if route.window.deferred_maximize {
++                        route.window.deferred_maximize = false;
++                        window.set_maximized(true);
++                    }
++                    if window.is_minimized().unwrap_or(false) {
++                        window.set_minimized(false);
++                    }
++                    window.focus_window();
++                    route.window.needs_render_after_occlusion = true;
++                    route.request_redraw();
++                };
++                let Router {
++                    routes, clipboard, ..
++                } = &mut self.router;
++                if command == crate::panterm_tray::NEW_TAB {
++                    let target_id = routes
++                        .iter()
++                        .find(|(_, r)| r.window.winit_window.is_visible().unwrap_or(true))
++                        .or_else(|| routes.iter().next())
++                        .map(|(id, _)| *id);
++                    if let Some(route) = target_id.and_then(|id| routes.get_mut(&id)) {
++                        route.window.screen.create_tab(clipboard);
++                        reveal(route);
++                    } else {
++                        let _ = crate::panterm_tray::take_start_hidden();
++                    }
++                } else if routes.is_empty() {
++                    let _ = crate::panterm_tray::take_start_hidden();
++                } else {
++                    for route in routes.values_mut() {
++                        reveal(route);
++                    }
++                }
++            }
+             RioEventType::Rio(RioEvent::GlyphProtocolInstalled {
+                 route_id,
+                 registry,
+@@ -1306,6 +1405,24 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+ 
+         match event {
+             WindowEvent::CloseRequested => {
++                // PanTerm close-to-tray: while a tab's child process is still alive, hide instead of close.
++                if crate::panterm_tray::active()
++                    && route
++                        .window
++                        .screen
++                        .context_manager
++                        .contexts_mut()
++                        .iter()
++                        .any(|grid| {
++                            grid.contexts()
++                                .values()
++                                .any(|item| item.context().has_live_child())
++                        })
++                {
++                    route.window.save_geometry();
++                    route.window.winit_window.set_visible(false);
++                    return;
++                }
+                 // macOS: Cmd+Q quit confirmation is handled by
+                 // `applicationShouldTerminate` in rio-window.
+                 // Windows: per-window close confirmation is handled
+@@ -2387,10 +2504,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 }
+ 
+                 #[cfg(target_os = "windows")]
+-                if !route.window.initial_frame_rendered {
++                if !route.window.initial_frame_rendered
++                    && route.window.winit_window.is_visible().unwrap_or(true)
++                {
+                     // Keep the native window cloaked until the first complete
+-                    // render has been submitted. Uncloaking earlier can expose
+-                    // the blank native surface during GPU/PTY startup.
++                    // visible render has been submitted. Uncloaking earlier can
++                    // expose the blank native surface during GPU/PTY startup.
+                     use rio_window::platform::windows::WindowExtWindows;
+                     route.window.winit_window.set_cloaked(false);
+                     route.window.initial_frame_rendered = true;
+diff --git a/frontends/rioterm/src/cli.rs b/frontends/rioterm/src/cli.rs
+index 132afc7..cae20e9 100644
+--- a/frontends/rioterm/src/cli.rs
++++ b/frontends/rioterm/src/cli.rs
+@@ -54,6 +54,11 @@ pub struct TerminalOptions {
+     /// Set the Wayland app_id or X11 WM_CLASS (Linux/BSD only)
+     #[clap(long)]
+     pub app_id: Option<String>,
++
++    /// Start with the window hidden in the notification area (Windows)
++    #[cfg(windows)]
++    #[clap(long)]
++    pub hidden: bool,
+ }
+ 
+ impl TerminalOptions {
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index 119ec99..6dcfefd 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -111,6 +111,17 @@ impl<T: EventListener> Context<T> {
+             content: self.renderable_content.cursor.content,
+         }
+     }
++
++    /// True while this pane's spawned child process is still running (false for dead
++    /// contexts, held exited panes, and panes whose PTY performer has exited).
++    pub fn has_live_child(&self) -> bool {
++        !self.exited
++            && self.exit_status.is_none()
++            && self
++                ._io_thread
++                .as_ref()
++                .is_some_and(|handle| !handle.is_finished())
++    }
+ }
+ 
+ #[derive(Clone, Default)]
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index 730710c..6c1286d 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -21,6 +21,7 @@ mod panterm_exit;
+ mod panterm_geometry;
+ mod panterm_policy;
+ mod panterm_refresh;
++mod panterm_tray;
+ mod platform;
+ mod renderer;
+ mod router;
+@@ -158,6 +159,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     }
+     #[cfg(target_os = "linux")]
+     rio_backend::sugarloaf::context::vulkan::set_pipeline_cache_dir(config_dir.clone());
++    #[cfg(windows)]
++    let (tray_dir, hidden, forward) = {
++        let opts = &args.window_options.terminal_options;
++        let forward = if !opts.command.is_empty() || opts.working_dir.is_some() {
++            let working_dir = opts.working_dir.as_ref().map(|dir| {
++                let path = std::path::Path::new(dir);
++                if path.is_absolute() {
++                    dir.clone()
++                } else {
++                    std::env::current_dir()
++                        .map(|cwd| cwd.join(path).to_string_lossy().into_owned())
++                        .unwrap_or_else(|_| dir.clone())
++                }
++            });
++            Some(panterm_tray::ForwardLaunch {
++                command: opts.command.clone(),
++                working_dir,
++                title: opts.title.clone(),
++                title_placeholder: opts.title_placeholder.clone(),
++                hold: opts.hold,
++                launcher_window: std::env::var_os("PANCODE_LAUNCHER_WINDOW")
++                    .as_deref()
++                    == Some(std::ffi::OsStr::new("1")),
++            })
++        } else {
++            None
++        };
++        (config_dir.clone(), opts.hidden, forward)
++    };
++    // Every Windows start on a config dir hands over to the running instance: plain starts show
++    // existing windows, while -e/--working-dir starts open a new window in that instance.
++    #[cfg(windows)]
++    if panterm_tray::hand_over(&tray_dir, hidden, forward.as_ref()) {
++        return Ok(());
++    }
+     rio_backend::config::set_config_dir(config_dir);
+ 
+     let (mut config, config_error) = match rio_backend::config::Config::try_load() {
+@@ -208,6 +244,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+ 
+     let window_event_loop =
+         rio_window::event_loop::EventLoop::<EventPayload>::with_user_event().build()?;
++    #[cfg(windows)]
++    panterm_tray::install(window_event_loop.create_proxy(), &tray_dir, hidden);
+ 
+     let app_id = args.window_options.terminal_options.app_id;
+ 
+@@ -220,6 +258,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     );
+     let _ = application.run(window_event_loop);
+ 
++    #[cfg(windows)]
++    panterm_tray::remove();
++
+     #[cfg(windows)]
+     unsafe {
+         FreeConsole();
+diff --git a/frontends/rioterm/src/panterm_tray.rs b/frontends/rioterm/src/panterm_tray.rs
+new file mode 100644
+index 0000000..2092b2c
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_tray.rs
+@@ -0,0 +1,497 @@
++//! Close-to-tray and single-instance forwarding (Windows): closing any window while a tab's
++//! command still runs hides it, and a notification-area icon (Open, New tab, Quit) or a second
++//! plain `panterm.exe --config-dir <same dir>` brings windows back. A second start with `-e` or
++//! `--working-dir` forwards its launch arguments over `WM_COPYDATA` to the running instance, which
++//! opens a new window under the same tray icon; if handover fails, the new process opens its own
++//! window. `--hidden` starts the first window hidden. Nothing is written to disk or the registry.
++
++use std::sync::atomic::{AtomicBool, Ordering};
++
++pub const NEW_TAB: u8 = 1;
++pub const QUIT: u8 = 2;
++#[cfg(windows)]
++pub const OPEN_WINDOW: u8 = 3;
++
++static START_HIDDEN: AtomicBool = AtomicBool::new(false);
++static ACTIVE: AtomicBool = AtomicBool::new(false);
++
++/// Launch arguments forwarded from a secondary PanTerm invocation to the running instance.
++#[cfg(any(windows, test))]
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct ForwardLaunch {
++    pub command: Vec<String>,
++    pub working_dir: Option<String>,
++    pub title: Option<String>,
++    pub title_placeholder: Option<String>,
++    pub hold: bool,
++    pub launcher_window: bool,
++}
++
++#[cfg(any(windows, test))]
++const MAX_COPYDATA_BYTES: usize = 64 * 1024;
++
++#[cfg(any(windows, test))]
++fn encode_launch(l: &ForwardLaunch) -> Option<Vec<u8>> {
++    let flags = u8::from(l.hold)
++        | (u8::from(l.launcher_window) << 1)
++        | (u8::from(l.working_dir.is_some()) << 2)
++        | (u8::from(l.title.is_some()) << 3)
++        | (u8::from(l.title_placeholder.is_some()) << 4);
++    let mut out = vec![flags];
++    for s in [&l.working_dir, &l.title, &l.title_placeholder]
++        .into_iter()
++        .flatten()
++        .chain(l.command.iter())
++    {
++        if s.contains('\0') {
++            return None;
++        }
++        out.extend_from_slice(s.as_bytes());
++        out.push(0);
++    }
++    (out.len() <= MAX_COPYDATA_BYTES).then_some(out)
++}
++
++#[cfg(any(windows, test))]
++fn decode_launch(bytes: &[u8]) -> Option<ForwardLaunch> {
++    let (&flags, rest) = bytes.split_first()?;
++    if (flags & !0x1f) != 0 || (!rest.is_empty() && !rest.ends_with(&[0])) {
++        return None;
++    }
++    let mut parts = if rest.is_empty() {
++        Vec::new()
++    } else {
++        std::str::from_utf8(&rest[..rest.len() - 1])
++            .ok()?
++            .split('\0')
++            .map(str::to_owned)
++            .collect()
++    }
++    .into_iter();
++    Some(ForwardLaunch {
++        working_dir: if (flags & 4) != 0 { Some(parts.next()?) } else { None },
++        title: if (flags & 8) != 0 { Some(parts.next()?) } else { None },
++        title_placeholder: if (flags & 16) != 0 { Some(parts.next()?) } else { None },
++        command: parts.collect(),
++        hold: (flags & 1) != 0,
++        launcher_window: (flags & 2) != 0,
++    })
++}
++
++/// True once, for the first window, when `--hidden` was given and the tray is up.
++pub fn take_start_hidden() -> bool {
++    START_HIDDEN.swap(false, Ordering::Relaxed)
++}
++
++/// Whether the tray icon is up, so a hidden window can be reached again.
++pub fn active() -> bool {
++    ACTIVE.load(Ordering::Relaxed)
++}
++
++#[cfg(windows)]
++pub use imp::{hand_over, install, remove, take_forward_launches};
++
++#[cfg(windows)]
++mod imp {
++    use super::{
++        decode_launch, encode_launch, ForwardLaunch, ACTIVE, MAX_COPYDATA_BYTES, NEW_TAB,
++        OPEN_WINDOW, QUIT, START_HIDDEN,
++    };
++    use crate::panic::win32_string;
++    use rio_backend::event::{EventPayload, RioEvent, RioEventType, WindowId};
++    use rio_window::event_loop::EventLoopProxy;
++    use std::cell::{Cell, RefCell};
++    use std::collections::VecDeque;
++    use std::hash::{DefaultHasher, Hash, Hasher};
++    use std::path::Path;
++    use std::sync::atomic::Ordering;
++    use std::sync::Mutex;
++    use windows_sys::Win32::Foundation::{
++        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT,
++        WPARAM,
++    };
++    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
++    use windows_sys::Win32::System::Threading::CreateMutexW;
++    use windows_sys::Win32::UI::Shell::{
++        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
++        NOTIFYICONDATAW,
++    };
++    use windows_sys::Win32::UI::WindowsAndMessaging::{
++        AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW,
++        DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, FindWindowExW,
++        GetCursorPos, GetSystemMetrics, GetWindowThreadProcessId, LoadImageW, PostMessageW,
++        RegisterClassExW, RegisterWindowMessageW, SendMessageTimeoutW, SetForegroundWindow,
++        TrackPopupMenuEx, UnregisterClassW, IMAGE_ICON, LR_DEFAULTCOLOR, MF_SEPARATOR,
++        MF_STRING, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXSMICON, SM_CYSMICON, TPM_RETURNCMD,
++        TPM_RIGHTBUTTON, WM_APP, WM_COPYDATA, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
++        WNDCLASSEXW,
++    };
++
++    const SHOW: u8 = 0;
++    const WM_SHOW: u32 = WM_APP + 1;
++    const WM_TRAY: u32 = WM_APP + 2;
++    const COPYDATA_MAGIC: usize = 0x5054_4657;
++
++    /// Matches Win32 `COPYDATASTRUCT` (`Win32_System_DataExchange`) without adding a Cargo feature.
++    #[repr(C)]
++    struct CopyDataStruct {
++        dw_data: usize,
++        cb_data: u32,
++        lp_data: *mut std::ffi::c_void,
++    }
++
++    static PENDING_LAUNCHES: Mutex<VecDeque<ForwardLaunch>> = Mutex::new(VecDeque::new());
++
++    thread_local! {
++        static PROXY: RefCell<Option<EventLoopProxy<EventPayload>>> = const { RefCell::new(None) };
++        static ICON: RefCell<Option<NOTIFYICONDATAW>> = const { RefCell::new(None) };
++        static CLASS: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
++        static MUTEX: Cell<HANDLE> = const { Cell::new(std::ptr::null_mut()) };
++        static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
++    }
++
++    pub fn take_forward_launches() -> Vec<ForwardLaunch> {
++        PENDING_LAUNCHES
++            .lock()
++            .map(|mut q| q.drain(..).collect())
++            .unwrap_or_default()
++    }
++
++    fn config_hash(config_dir: &Path) -> u64 {
++        let dir = dunce::canonicalize(config_dir).unwrap_or_else(|_| config_dir.to_path_buf());
++        let mut hasher = DefaultHasher::new();
++        dir.to_string_lossy().to_lowercase().hash(&mut hasher);
++        hasher.finish()
++    }
++
++    /// One hidden top-level window class per config dir names the running instance and receives
++    /// `TaskbarCreated` broadcasts when Explorer restarts (message-only windows do not).
++    fn class_name(hash: u64) -> Vec<u16> {
++        win32_string(&format!("PanTerm.Tray.{hash:016x}"))
++    }
++
++    fn mutex_name(hash: u64) -> Vec<u16> {
++        win32_string(&format!("Local\\PanTerm.Tray.{hash:016x}"))
++    }
++
++    /// Acquire the per-`config_dir` instance mutex, or hand over to the running owner: plain
++    /// launches show the existing window (or exit quietly when `--hidden`), while launches with
++    /// `-e` or `--working-dir` forward their arguments over `WM_COPYDATA` so the owner opens a
++    /// new window under the same tray icon. Returns false if handover fails so this process opens
++    /// its own window and never drops a launch.
++    pub fn hand_over(
++        config_dir: &Path,
++        hidden: bool,
++        forward: Option<&ForwardLaunch>,
++    ) -> bool {
++        let hash = config_hash(config_dir);
++        let mutex_label = mutex_name(hash);
++        let class = class_name(hash);
++        unsafe {
++            let mutex = CreateMutexW(std::ptr::null(), 0, mutex_label.as_ptr());
++            if mutex.is_null() {
++                return false;
++            }
++            if GetLastError() != ERROR_ALREADY_EXISTS {
++                MUTEX.set(mutex);
++                return false;
++            }
++            CloseHandle(mutex);
++            if forward.is_none() && hidden {
++                return true;
++            }
++            let payload = match forward {
++                Some(launch) => match encode_launch(launch) {
++                    Some(bytes) => Some(bytes),
++                    None => return false,
++                },
++                None => None,
++            };
++            // The mutex owner may still be finishing startup before creating its callback window.
++            for attempt in 0..100 {
++                if attempt > 0 {
++                    std::thread::sleep(std::time::Duration::from_millis(20));
++                }
++                let hwnd = FindWindowExW(
++                    std::ptr::null_mut(),
++                    std::ptr::null_mut(),
++                    class.as_ptr(),
++                    std::ptr::null(),
++                );
++                if hwnd.is_null() {
++                    continue;
++                }
++                let mut pid: u32 = 0;
++                GetWindowThreadProcessId(hwnd, &mut pid);
++                if pid != 0 {
++                    // The Start Menu or Jump List click gave this process the foreground right; pass it to the owner.
++                    AllowSetForegroundWindow(pid);
++                }
++                if let Some(ref bytes) = payload {
++                    let cds = CopyDataStruct {
++                        dw_data: COPYDATA_MAGIC,
++                        cb_data: bytes.len() as u32,
++                        lp_data: bytes.as_ptr() as *mut std::ffi::c_void,
++                    };
++                    let mut handled: usize = 0;
++                    let sent = SendMessageTimeoutW(
++                        hwnd, WM_COPYDATA, 0, &cds as *const _ as LPARAM,
++                        SMTO_ABORTIFHUNG | SMTO_BLOCK, 5_000, &mut handled,
++                    );
++                    if sent != 0 && handled == 1 {
++                        return true;
++                    }
++                    break;
++                } else if PostMessageW(hwnd, WM_SHOW, 0, 0) != 0 {
++                    return true;
++                }
++            }
++            // Handover failed (owner may have exited); try once to claim the mutex before opening.
++            let retry = CreateMutexW(std::ptr::null(), 0, mutex_label.as_ptr());
++            if !retry.is_null() {
++                if GetLastError() != ERROR_ALREADY_EXISTS {
++                    MUTEX.set(retry);
++                } else {
++                    CloseHandle(retry);
++                }
++            }
++        }
++        false
++    }
++
++    /// Put up the tray icon and its hidden callback window on the event loop's thread.
++    pub fn install(proxy: EventLoopProxy<EventPayload>, config_dir: &Path, hidden: bool) {
++        // If handover failed against a still-alive hung owner, open standalone without clashing on the tray.
++        if MUTEX.get().is_null() {
++            return;
++        }
++        let class = class_name(config_hash(config_dir));
++        unsafe {
++            let instance = GetModuleHandleW(std::ptr::null());
++            TASKBAR_CREATED.set(RegisterWindowMessageW(
++                win32_string("TaskbarCreated").as_ptr(),
++            ));
++            let wc = WNDCLASSEXW {
++                cbSize: size_of::<WNDCLASSEXW>() as u32,
++                lpfnWndProc: Some(window_proc),
++                hInstance: instance,
++                lpszClassName: class.as_ptr(),
++                ..std::mem::zeroed()
++            };
++            if RegisterClassExW(&wc) == 0 {
++                return;
++            }
++            let hwnd = CreateWindowExW(
++                0,
++                class.as_ptr(),
++                std::ptr::null(),
++                0,
++                0,
++                0,
++                0,
++                0,
++                std::ptr::null_mut(),
++                std::ptr::null_mut(),
++                instance,
++                std::ptr::null(),
++            );
++            if hwnd.is_null() {
++                UnregisterClassW(class.as_ptr(), instance);
++                return;
++            }
++            let mut data: NOTIFYICONDATAW = std::mem::zeroed();
++            data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
++            data.hWnd = hwnd;
++            data.uID = 1;
++            data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
++            data.uCallbackMessage = WM_TRAY;
++            // Resource 1 is the icon group 0001-identity embeds.
++            data.hIcon = LoadImageW(
++                instance,
++                1 as windows_sys::core::PCWSTR,
++                IMAGE_ICON,
++                GetSystemMetrics(SM_CXSMICON),
++                GetSystemMetrics(SM_CYSMICON),
++                LR_DEFAULTCOLOR,
++            );
++            for (slot, unit) in data.szTip.iter_mut().zip("PanCode".encode_utf16()) {
++                *slot = unit;
++            }
++            PROXY.with_borrow_mut(|slot| *slot = Some(proxy));
++            ICON.with_borrow_mut(|icon| *icon = Some(data));
++            CLASS.with_borrow_mut(|slot| *slot = Some(class));
++            START_HIDDEN.store(hidden, Ordering::Relaxed);
++            // At sign-in Explorer may not be up yet: keep the callback window and TaskbarCreated
++            // handler so the icon is added when Explorer starts, and keep ACTIVE false until an
++            // add succeeds.
++            let added = Shell_NotifyIconW(NIM_ADD, &data) != 0;
++            ACTIVE.store(added, Ordering::Relaxed);
++        }
++    }
++
++    /// Take the icon down on exit, so it does not linger until the pointer passes over it.
++    pub fn remove() {
++        let was_active = ACTIVE.swap(false, Ordering::Relaxed);
++        PROXY.with_borrow_mut(|slot| *slot = None);
++        ICON.with_borrow_mut(|slot| {
++            if let Some(data) = slot.take() {
++                unsafe {
++                    if was_active {
++                        Shell_NotifyIconW(NIM_DELETE, &data);
++                    }
++                    if !data.hIcon.is_null() {
++                        DestroyIcon(data.hIcon);
++                    }
++                    DestroyWindow(data.hWnd);
++                }
++            }
++        });
++        CLASS.with_borrow_mut(|slot| {
++            if let Some(class) = slot.take() {
++                unsafe {
++                    UnregisterClassW(class.as_ptr(), GetModuleHandleW(std::ptr::null()));
++                }
++            }
++        });
++        let mutex = MUTEX.replace(std::ptr::null_mut());
++        if !mutex.is_null() {
++            unsafe { CloseHandle(mutex) };
++        }
++    }
++
++    fn send(command: u8) {
++        PROXY.with_borrow(|proxy| {
++            if let Some(proxy) = proxy {
++                let event = RioEventType::Rio(RioEvent::PantermTray(command));
++                let _ = proxy.send_event(EventPayload::new(event, WindowId::from(0)));
++            }
++        });
++    }
++
++    fn menu(hwnd: HWND) {
++        unsafe {
++            let menu = CreatePopupMenu();
++            if menu.is_null() {
++                return;
++            }
++            for (command, label) in [(SHOW, "Open PanCode"), (NEW_TAB, "New tab")] {
++                AppendMenuW(menu, MF_STRING, 1 + command as usize, win32_string(label).as_ptr());
++            }
++            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
++            AppendMenuW(menu, MF_STRING, 1 + QUIT as usize, win32_string("Quit PanCode").as_ptr());
++            let mut point = POINT { x: 0, y: 0 };
++            GetCursorPos(&mut point);
++            // A tray menu closes on an outside click only while its owner is foreground.
++            SetForegroundWindow(hwnd);
++            let picked = TrackPopupMenuEx(
++                menu,
++                TPM_RETURNCMD | TPM_RIGHTBUTTON,
++                point.x,
++                point.y,
++                hwnd,
++                std::ptr::null(),
++            );
++            PostMessageW(hwnd, WM_NULL, 0, 0);
++            DestroyMenu(menu);
++            if picked > 0 {
++                send((picked - 1) as u8);
++            }
++        }
++    }
++
++    fn queue_forward_launch(launch: ForwardLaunch) -> bool {
++        PROXY.with_borrow(|proxy| {
++            let Some(proxy) = proxy else {
++                return false;
++            };
++            let Ok(mut pending) = PENDING_LAUNCHES.lock() else {
++                return false;
++            };
++            pending.push_back(launch);
++            let event = RioEventType::Rio(RioEvent::PantermTray(OPEN_WINDOW));
++            if proxy
++                .send_event(EventPayload::new(event, WindowId::from(0)))
++                .is_ok()
++            {
++                true
++            } else {
++                pending.pop_back();
++                false
++            }
++        })
++    }
++
++    unsafe extern "system" fn window_proc(
++        hwnd: HWND,
++        msg: u32,
++        wparam: WPARAM,
++        lparam: LPARAM,
++    ) -> LRESULT {
++        match msg {
++            WM_SHOW => send(SHOW),
++            WM_COPYDATA => {
++                let cds = lparam as *const CopyDataStruct;
++                if cds.is_null() {
++                    return 0;
++                }
++                let cds = &*cds;
++                if cds.dw_data != COPYDATA_MAGIC
++                    || cds.lp_data.is_null()
++                    || cds.cb_data == 0
++                    || (cds.cb_data as usize) > MAX_COPYDATA_BYTES
++                {
++                    return 0;
++                }
++                let bytes = std::slice::from_raw_parts(
++                    cds.lp_data as *const u8,
++                    cds.cb_data as usize,
++                );
++                return if decode_launch(bytes).is_some_and(queue_forward_launch) {
++                    1
++                } else {
++                    0
++                };
++            }
++            WM_TRAY => match lparam as u32 {
++                WM_LBUTTONUP => send(SHOW),
++                WM_RBUTTONUP => menu(hwnd),
++                _ => {}
++            },
++            // Explorer started or restarted: add the icon and enable close-to-tray only on success.
++            _ if msg != 0 && msg == TASKBAR_CREATED.get() => ICON.with_borrow(|icon| {
++                if let Some(data) = icon {
++                    let added = Shell_NotifyIconW(NIM_ADD, data) != 0;
++                    ACTIVE.store(added, Ordering::Relaxed);
++                }
++            }),
++            _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
++        }
++        0
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{decode_launch, encode_launch, ForwardLaunch};
++
++    #[test]
++    fn forward_launch_round_trip_and_rejects_corrupt_payloads() {
++        let launch = ForwardLaunch {
++            command: vec!["wsl.exe".into(), "-d".into(), "Ubuntu".into(), "a b".into()],
++            working_dir: Some(r"C:\Users\ada\my project".into()),
++            title: None,
++            title_placeholder: Some("PanCode".into()),
++            hold: true,
++            launcher_window: false,
++        };
++        let encoded = encode_launch(&launch).expect("within size limit");
++        assert_eq!(decode_launch(&encoded), Some(launch));
++        assert_eq!(decode_launch(&encoded[..encoded.len() - 1]), None);
++        let mut trailing = encoded.clone();
++        trailing.push(b'x');
++        assert_eq!(decode_launch(&trailing), None);
++        assert_eq!(decode_launch(&[0x20]), None);
++        assert_eq!(decode_launch(&[4]), None);
++        assert_eq!(decode_launch(&[]), None);
++    }
++}
+diff --git a/frontends/rioterm/src/router/mod.rs b/frontends/rioterm/src/router/mod.rs
+index 30b582f..b1618b0 100644
+--- a/frontends/rioterm/src/router/mod.rs
++++ b/frontends/rioterm/src/router/mod.rs
+@@ -641,7 +641,7 @@ impl Router<'_> {
+         config: &'a rio_backend::config::Config,
+         open_url: Option<String>,
+         app_id: Option<&str>,
+-    ) {
++    ) -> WindowId {
+         let tab_id = if config.navigation.is_native() {
+             let id = self.current_tab_id;
+             self.current_tab_id = self.current_tab_id.wrapping_add(1);
+@@ -676,6 +676,7 @@ impl Router<'_> {
+         }
+ 
+         self.routes.insert(id, route);
++        id
+     }
+ 
+     /// Create the quake dropdown window: borderless, always on top,
+@@ -757,6 +758,10 @@ pub struct RouteWindow<'a> {
+     pub needs_render_after_occlusion: bool,
+     #[cfg(target_os = "windows")]
+     pub initial_frame_rendered: bool,
++    #[cfg(target_os = "windows")]
++    pub deferred_maximize: bool,
++    #[cfg(target_os = "windows")]
++    pub deferred_fullscreen: bool,
+     pub render_timestamp: Instant,
+     #[cfg_attr(target_os = "macos", allow(dead_code))]
+     pub vblank_interval: Duration,
+@@ -883,7 +888,9 @@ impl<'a> RouteWindow<'a> {
+     }
+ 
+     pub fn note_geometry(&mut self) {
+-        self.geometry_tracker.note_window_state(&self.winit_window);
++        if self.winit_window.is_visible().unwrap_or(true) {
++            self.geometry_tracker.note_window_state(&self.winit_window);
++        }
+     }
+ 
+     pub fn save_geometry(&mut self) {
+@@ -930,8 +937,9 @@ impl<'a> RouteWindow<'a> {
+         let mut window_builder =
+             create_window_builder(window_name, config, tab_id, app_id, quake);
+ 
++        let start_hidden = !quake && crate::panterm_tray::take_start_hidden();
+         let config_dir = rio_backend::config::config_dir_path();
+-        let (saved_geometry, startup_maximized) = if !quake {
++        let (saved_geometry, startup_maximized, deferred_maximize, deferred_fullscreen) = if !quake {
+             let saved = crate::panterm_geometry::load_window_state(&config_dir);
+             let monitors = crate::panterm_geometry::collect_monitor_rects(event_loop);
+             let startup = crate::panterm_geometry::resolve_startup_geometry(
+@@ -940,20 +948,60 @@ impl<'a> RouteWindow<'a> {
+                 &monitors,
+             );
+             let is_max = startup.is_maximized();
++            // When starting `--hidden`, defer maximize/fullscreen until the first show so
++            // rio-window's init() does not invoke ShowWindow(SW_MAXIMIZE) or force_window_active.
++            let (builder_startup, defer_max, defer_fs) = if start_hidden {
++                match startup {
++                    crate::panterm_geometry::StartupGeometry::Fullscreen => (
++                        crate::panterm_geometry::StartupGeometry::Restored {
++                            maximized: false,
++                            width: None,
++                            height: None,
++                            x: None,
++                            y: None,
++                        },
++                        false,
++                        true,
++                    ),
++                    crate::panterm_geometry::StartupGeometry::Restored {
++                        maximized: true,
++                        width,
++                        height,
++                        x,
++                        y,
++                    } => (
++                        crate::panterm_geometry::StartupGeometry::Restored {
++                            maximized: false,
++                            width,
++                            height,
++                            x,
++                            y,
++                        },
++                        true,
++                        false,
++                    ),
++                    other => (other, false, false),
++                }
++            } else {
++                (startup, false, false)
++            };
+             window_builder = crate::panterm_geometry::apply_startup_geometry(
+                 window_builder,
+                 config,
+-                &startup,
++                &builder_startup,
+             );
+-            (saved, is_max)
++            (saved, is_max, defer_max, defer_fs)
+         } else {
+-            (None, false)
++            (None, false, false, false)
+         };
++        #[cfg(not(target_os = "windows"))]
++        let _ = (deferred_maximize, deferred_fullscreen);
+ 
+         // The quake window starts hidden; the caller anchors it to the
+         // monitor under the cursor and shows it (position changes on
+-        // every toggle, not just at creation).
+-        if quake {
++        // every toggle, not just at creation). PanTerm `--hidden` starts
++        // the first window hidden in the tray.
++        if quake || start_hidden {
+             window_builder = window_builder.with_visible(false);
+         }
+ 
+@@ -1049,6 +1097,10 @@ impl<'a> RouteWindow<'a> {
+             needs_render_after_occlusion: false,
+             #[cfg(target_os = "windows")]
+             initial_frame_rendered: false,
++            #[cfg(target_os = "windows")]
++            deferred_maximize,
++            #[cfg(target_os = "windows")]
++            deferred_fullscreen,
+             winit_window,
+             screen,
+         }
+diff --git a/rio-vt/src/event/mod.rs b/rio-vt/src/event/mod.rs
+index bd62901..0e4e9f6 100644
+--- a/rio-vt/src/event/mod.rs
++++ b/rio-vt/src/event/mod.rs
+@@ -291,6 +291,9 @@ pub enum RioEvent {
+     /// Quit request.
+     Quit,
+ 
++    /// PanTerm tray command (open, new tab, quit).
++    PantermTray(u8),
++
+     /// Leave current terminal.
+     CloseTerminal(usize),
+ 
+@@ -390,6 +393,7 @@ impl Debug for RioEvent {
+             }
+             RioEvent::Exit => write!(f, "Exit"),
+             RioEvent::Quit => write!(f, "Quit"),
++            RioEvent::PantermTray(command) => write!(f, "PantermTray({command})"),
+             RioEvent::CloseTerminal(route) => write!(f, "CloseTerminal {route}"),
+             RioEvent::ChildExited(route, status) => {
+                 write!(f, "ChildExited(route={route}, status={status:?})")

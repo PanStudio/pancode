@@ -637,8 +637,8 @@ export function wslLaunchArguments(
 		.map(windowsArgument)
 		.join(" ");
 }
-/** A Windows host captures WSL's failure, including failure to start the distribution itself. */
-export function visibleWslScript(args: string) {
+/** A Windows host captures WSL's failure, including failure to start the distribution itself; `first` runs before it. */
+export function visibleWslScript(args: string, first = "") {
 	const script = [
 		"$ErrorActionPreference='Stop'",
 		`try { $wslArgs=${psSingleQuoted(args)}; if ($NewWindow) { $wslArgs += ' --new-window' }; $p=New-Object System.Diagnostics.Process; $p.StartInfo.FileName=Join-Path $env:WINDIR 'System32\\wsl.exe'`,
@@ -649,7 +649,7 @@ export function visibleWslScript(args: string) {
 		"$text=$out.Result + $err.Result; if ($p.ExitCode -ne 0) { throw ('WSL exited with code ' + $p.ExitCode + ': ' + $text) }",
 		"} catch { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show(('PanCode could not open.' + [Environment]::NewLine + $_.Exception.Message + [Environment]::NewLine + 'Open your WSL terminal and run: pancode doctor --fix'), 'PanCode launch failed', 'OK', 'Error'); exit 1 }",
 	].join("; ");
-	return `\uFEFFparam([switch]$NewWindow)\n${script}\n`;
+	return `\uFEFFparam([switch]$NewWindow)\n${first}${script}\n`;
 }
 
 export function visibleWslArguments(scriptPath: string, scriptArgs: readonly string[] = []) {
@@ -2022,7 +2022,14 @@ async function wslLauncherContent(
 	const viaPanterm = panterm !== null && terminal !== null ? { panterm, terminal } : null;
 	const scripts: Record<string, string> = {
 		"open.ps1": visibleWslScript(wslLaunchArguments(distro, user, launch, directory, "open", launcher)),
-		"start.ps1": visibleWslScript(wslLaunchArguments(distro, user, launch, directory, "start", launcher)),
+		"start.ps1": visibleWslScript(
+			wslLaunchArguments(distro, user, launch, directory, "start", launcher),
+			// Sign-in also starts PanTerm hidden in the tray (`--hidden`, PanTerm 0.5.32-2), so Panos is at Home before the
+			// first Start Menu click, which shows that window.
+			viaPanterm === null
+				? ""
+				: `Start-Process -FilePath ${psSingleQuoted(viaPanterm.panterm)} -ArgumentList ${psSingleQuoted(`${nativePantermArguments(`${windowsDirectory}\\panterm`)} --hidden`)}\n`,
+		),
 		"identity.cs": windowsIdentitySource,
 		"app.ps1": `\uFEFF${windowsAppScript}`,
 		"app-id": appId,
