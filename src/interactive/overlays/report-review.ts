@@ -42,6 +42,10 @@ import {
 import { GLYPH, pancodeTheme, positionRow, sectionRule, selectionRow } from "../theme/index.js";
 
 const REPORT_REVIEW_TITLE = "Report to PanCode's maintainers";
+/** Settle guard for host-opened reviews so keys already in flight cannot walk review, attach, and send. */
+export const HOST_REPORT_REVIEW_INPUT_GUARD_MS = 400;
+/** Burst extension applied while keys keep arriving inside a host-opened review's settle guard. */
+const HOST_REPORT_REVIEW_BURST_MS = 250;
 
 type ReportReviewStep = "review" | "masks" | "attach" | "bundle" | "send" | "sending" | "duplicates" | "done";
 
@@ -96,6 +100,13 @@ export interface ReportReviewOptions {
 	onCancel(draft: ReportDraft, plan: ReportPlan): void;
 	/** The send settled: the host closes the review and leaves a line in the transcript. */
 	onDone(outcome: ReportReviewDone): void;
+	/**
+	 * Non-zero when the host auto-opened review rather than the operator running `/report`. Drops non-Esc input until
+	 * the opening frame has rendered and the settle guard elapses, and requires each step to render before advancing.
+	 */
+	inputGuardMs?: number;
+	/** Monotonic clock for `inputGuardMs`; defaults to `performance.now`. */
+	now?: () => number;
 	requestRender(): void;
 }
 
@@ -210,6 +221,12 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 	let sent = false;
 	let replanned = false;
 	let replyCheck = false;
+	const guardMs = Math.max(0, options.inputGuardMs ?? 0);
+	const guarded = guardMs > 0;
+	const clock = options.now ?? (() => performance.now());
+	let openingRendered = !guarded;
+	let stepRendered = !guarded;
+	let inputGuardUntil = guarded ? Number.POSITIVE_INFINITY : 0;
 	const choice: ReportBundleChoice = { attach: false, dataset: false, transcript: false, anonymizeModels: false };
 	let built: ReportBundleView | null = null;
 	let building = false;
@@ -262,6 +279,7 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 	};
 	const go = (next: ReportReviewStep): void => {
 		step = next;
+		if (guarded) stepRendered = false;
 		options.requestRender();
 	};
 	const maskList = (): ReportMask[] => [...known.values()];
@@ -270,8 +288,7 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 		if (sent) return;
 		sent = true;
 		replanned = false;
-		step = "sending";
-		options.requestRender();
+		go("sending");
 		const choose: ChooseDuplicate = (verdict, choices) =>
 			new Promise<DuplicateChoice>((resolve) => {
 				// The cursor starts on Cancel: one Enter must never post a comment on someone's issue or file a new one.
@@ -323,6 +340,15 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 
 	const handleInput = (data: string): void => {
 		if (isKeyRelease(data)) return;
+		if (guarded && !matchesKey(data, "escape")) {
+			if (!openingRendered || !stepRendered) return;
+			const now = clock();
+			if (now < inputGuardUntil) {
+				// Extend while a typed-ahead burst is still arriving so buffered keys cannot outlive the guard.
+				inputGuardUntil = Math.max(inputGuardUntil, now + HOST_REPORT_REVIEW_BURST_MS);
+				return;
+			}
+		}
 		switch (step) {
 			case "review": {
 				if (matchesKey(data, "enter")) {
@@ -342,11 +368,13 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 						replan(edited);
 						editNote = maskDelta(before, plan.masks);
 						scroll = 0;
+						if (guarded) stepRendered = false;
 					}
 				} else if (matchesKey(data, "m")) {
 					if (known.size > 0) {
 						maskCursor = 0;
-						step = "masks";
+						go("masks");
+						return;
 					}
 				}
 				options.requestRender();
@@ -441,6 +469,13 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 	};
 
 	const render = (width: number, rows: number): string[] => {
+		if (guarded) {
+			if (!openingRendered) {
+				openingRendered = true;
+				inputGuardUntil = clock() + guardMs;
+			}
+			stepRendered = true;
+		}
 		const theme = pancodeTheme();
 		const w = Math.max(1, Math.floor(width));
 		// A written file or an opened browser form has not reached GitHub yet.

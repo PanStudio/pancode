@@ -597,25 +597,26 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 	let reportHost: Promise<import("./report-flow.js").ReportHost> | null = null;
 	const withReportHost = (
 		use: (host: import("./report-flow.js").ReportHost) => void,
-		onLoadError?: (error: unknown) => void,
+		onError?: (reason: string) => void,
 	): void => {
 		reportHost ??= loadReportHost(deps, overlayTransitions);
-		const report = (error: unknown, what: string): void =>
-			notify("error", `/report ${what}: ${error instanceof Error ? error.message : String(error)}`);
+		const report = (error: unknown, what: string): void => {
+			const message = error instanceof Error ? error.message : String(error);
+			if (onError) onError(message);
+			else notify("error", `/report ${what}: ${message}`);
+		};
 		reportHost.then(
 			(host) => {
 				// A damaged or newer outbox throws from these synchronous reads; it must not end the session.
 				try {
 					use(host);
 				} catch (error) {
-					if (onLoadError) onLoadError(error);
-					else report(error, "failed");
+					report(error, "failed");
 				}
 			},
 			(error: unknown) => {
 				reportHost = null;
-				if (onLoadError) onLoadError(error);
-				else report(error, "could not be loaded");
+				report(error, "could not be loaded");
 			},
 		);
 	};
@@ -645,13 +646,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openDraftOverlayState: overlayGeneralOpeners.openDraft,
 		startFleetRunState: overlayGeneralOpeners.startFleetRun,
 		startHandoffState: overlaySessions.startHandoff,
-		openReportState: (request, options) =>
-			withReportHost(
-				(host) => host.open(request, options),
-				options?.onUnavailable
-					? (error) => options.onUnavailable?.(error instanceof Error ? error.message : String(error))
-					: undefined,
-			),
+		openReportState: (request, options) => withReportHost((host) => host.open(request, options), options?.onUnavailable),
 		showReportStatusState: () => withReportHost((host) => host.status()),
 		forgetReportState: (id) => withReportHost((host) => host.forget(id)),
 		openModelOverlayState: overlayModelSelectors.openModelOverlayState,

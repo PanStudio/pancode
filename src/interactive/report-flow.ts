@@ -51,6 +51,7 @@ import type { OverlayTransitions } from "./overlay-transitions.js";
 import { openListOverlay } from "./overlays/list-overlay.js";
 import type { ListOverlayItem } from "./overlays/list-overlay-model.js";
 import {
+	HOST_REPORT_REVIEW_INPUT_GUARD_MS,
 	openReportReviewOverlay,
 	type ReportBundleChoice,
 	type ReportBundleView,
@@ -78,9 +79,13 @@ export interface ReportHostDeps {
 	flushTelemetry?: () => Promise<void>;
 	/** This process's telemetry scope, shared in a bundle as a live snapshot. */
 	telemetryProcess?: () => string | null;
+	/** Monotonic clock forwarded to the review overlay's host-opened input guard. */
+	now?: () => number;
 }
 
 export interface OpenReportOptions {
+	/** True when the host auto-opens review so in-flight type-ahead cannot walk review to send. */
+	hostOpened?: boolean;
 	/** Extra guard for host-triggered review; non-null blocks opening and triggers `onUnavailable`. */
 	canOpen?: () => string | null;
 	/** Called instead of the slash-command refusal notice when a host-triggered review cannot take the screen. */
@@ -216,6 +221,8 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 			const session = open(deps.tui, {
 				draft,
 				columns: deps.terminal?.columns ?? 80,
+				...(options?.hostOpened === true ? { inputGuardMs: HOST_REPORT_REVIEW_INPUT_GUARD_MS } : {}),
+				...(deps.now ? { now: deps.now } : {}),
 				plan: (current) => planReport(current, { identity, transport: shown, stateDir: deps.stateDir }),
 				prepare,
 				edit,

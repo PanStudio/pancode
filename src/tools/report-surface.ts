@@ -14,9 +14,7 @@ export const reportToolSurface = {
 		action: StringEnum(["offer", "draft"], { description: "offer asks the operator once; draft writes the report." }),
 		kind: StringEnum([...REPORT_KINDS], { description: "What kind of report." }),
 		title: Type.String({
-			minLength: REPORT_TITLE_MIN,
-			maxLength: REPORT_TITLE_MAX,
-			description: `One line naming the problem (${REPORT_TITLE_MIN} to ${REPORT_TITLE_MAX} characters).`,
+			description: `One line naming the problem (for draft, ${REPORT_TITLE_MIN} to ${REPORT_TITLE_MAX} characters).`,
 		}),
 		happened: Type.String({ description: "What happened, plainly, in your words." }),
 		operator_words: Type.Optional(Type.String({ description: "The operator's own sentence about it, verbatim." })),

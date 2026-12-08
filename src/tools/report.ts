@@ -102,12 +102,15 @@ function parseArgs(args: Record<string, unknown>): ReportArgs | string {
 	const action = args.action;
 	if (action !== "offer" && action !== "draft") return 'action must be "offer" or "draft"';
 	if (!isOneOf(REPORT_KINDS, args.kind)) return `kind must be one of ${REPORT_KINDS.join(", ")}`;
-	const title = typeof args.title === "string" ? normalizeReportTitle(args.title) : "";
+	const title =
+		action === "draft" && typeof args.title === "string" ? normalizeReportTitle(args.title) : text(args.title);
 	const happened = text(args.happened);
 	if (title.length === 0) return "title is required";
-	const titleFailures = validateReportTitle(title);
-	if (titleFailures.length > 0) return formatTitleFailure(titleFailures, title.length);
-	if (action === "draft" && happened.length === 0) return "happened is required";
+	if (action === "draft") {
+		const titleFailures = validateReportTitle(title);
+		if (titleFailures.length > 0) return formatTitleFailure(titleFailures, title.length);
+		if (happened.length === 0) return "happened is required";
+	}
 	if (!Array.isArray(args.not_known)) return "not_known is required; pass [] when everything was verified";
 	return {
 		action,
