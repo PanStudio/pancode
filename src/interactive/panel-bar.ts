@@ -10,7 +10,7 @@
 
 import { type Component, MouseRegion, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { PANEL_TABS, type PanelId } from "./panel-router.js";
-import { collapseHomePath, fitPathLabel, GLYPH, pancodeTheme } from "./theme/index.js";
+import { GLYPH, pancodeTheme } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 interface PanelBarSnapshot {
@@ -18,8 +18,6 @@ interface PanelBarSnapshot {
 	readonly agentsRunning?: number;
 	readonly agentsNeedsInput?: number;
 	readonly tasksOpen?: number;
-	readonly cwd?: string;
-	readonly branch?: string | null;
 }
 
 interface PanelBarOptions {
@@ -52,28 +50,6 @@ function formatTasksBadge(openCount: number): string {
 	return `${theme.fg("annotation", " (")}${theme.fg("attention", String(openCount))}${theme.fg("annotation", ")")}`;
 }
 
-function formatRightContext(cwd: string | undefined, branch: string | null | undefined, available: number): string {
-	if (available <= 0) return "";
-	const theme = pancodeTheme();
-	const branchText = branch && branch.trim().length > 0 ? `[${branch.trim()}]` : "";
-	const branchWidth = branchText.length > 0 ? visibleWidth(branchText) : 0;
-	const styledBranch = branchText.length > 0 ? theme.fg("branch", branchText) : "";
-	const shortCwd = cwd ? collapseHomePath(cwd) : "";
-	if (shortCwd.length > 0 && branchWidth > 0) {
-		const pathBudget = available - branchWidth - 1;
-		if (pathBudget >= 6) {
-			return `${theme.fg("workspacePath", fitPathLabel(shortCwd, pathBudget))} ${styledBranch}`;
-		}
-		if (branchWidth <= available) return styledBranch;
-		return "";
-	}
-	if (shortCwd.length > 0 && available >= 6) {
-		return theme.fg("workspacePath", fitPathLabel(shortCwd, available));
-	}
-	if (branchWidth > 0 && branchWidth <= available) return styledBranch;
-	return "";
-}
-
 export function createPanelBar(options: PanelBarOptions): Component {
 	const interactive = options.interactive !== false;
 	let hitRegions: TabHitRegion[] = [];
@@ -85,9 +61,7 @@ export function createPanelBar(options: PanelBarOptions): Component {
 		const running = Math.max(0, Math.floor(snap.agentsRunning ?? 0));
 		const needsInput = Math.max(0, Math.floor(snap.agentsNeedsInput ?? 0));
 		const tasksOpen = Math.max(0, Math.floor(snap.tasksOpen ?? 0));
-		const cwd = snap.cwd ?? "";
-		const branch = snap.branch ?? "";
-		const key = `${safeWidth}|${interactive ? 1 : 0}|${skinEpoch()}|${snap.active}|${running}|${needsInput}|${tasksOpen}|${cwd}|${branch}`;
+		const key = `${safeWidth}|${interactive ? 1 : 0}|${skinEpoch()}|${snap.active}|${running}|${needsInput}|${tasksOpen}`;
 		if (cached !== null && cached.key === key) {
 			hitRegions = cached.hits;
 			return cached.lines;
@@ -115,7 +89,7 @@ export function createPanelBar(options: PanelBarOptions): Component {
 
 		const tabsWithBadges = buildTabs(true);
 		const tabsPlain = buildTabs(false);
-		// Drop right context, wordmark/prefix, and badges before clipping any tab label.
+		// Drop wordmark/prefix and badges before clipping any tab label.
 		const useBadges = 1 + measureTabs(tabsWithBadges, 1) <= safeWidth;
 		const renderedTabs = useBadges ? tabsWithBadges : tabsPlain;
 		const wideTabsWidth = measureTabs(renderedTabs, 2);
@@ -149,16 +123,7 @@ export function createPanelBar(options: PanelBarOptions): Component {
 			}
 		}
 
-		let line: string;
-		const rightAvailable = safeWidth - cursorX - 3;
-		const right = formatRightContext(snap.cwd, snap.branch, rightAvailable);
-		if (right.length > 0) {
-			const rightWidth = visibleWidth(right);
-			const pad = Math.max(2, safeWidth - cursorX - rightWidth - 1);
-			line = `${left}${" ".repeat(pad)}${right}`;
-		} else {
-			line = left;
-		}
+		let line = left;
 		let hits = rawHits;
 		if (visibleWidth(line) > safeWidth) {
 			line = truncateToWidth(line, safeWidth, GLYPH.ellipsis, false);

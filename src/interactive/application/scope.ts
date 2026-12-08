@@ -113,7 +113,7 @@ export interface ApplicationScope {
 	readonly watchPane: PanesWatchController | null;
 	/** Layout-independent Sidebar C controller shared by future rail/drawer views and keyboard/menu paths. */
 	readonly sidebarNav: SidebarNavController;
-	/** Managed-window Projects/Fleet side rail when explicitly supplied and host-eligible; null otherwise. */
+	/** Managed-window Projects/Fleet side rail when host-eligible; null otherwise. */
 	readonly sidebarRail: SidebarRail | null;
 
 	readonly appExtensions: ReturnType<typeof createAppExtensions>;

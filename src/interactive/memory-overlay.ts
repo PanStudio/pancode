@@ -181,6 +181,10 @@ export class MemoryOverlayView implements Component, GrowableBody {
 	private currentRepository: MemoryRepositoryIdentity | null = null;
 	private recallUseMemo: { ref: Readonly<Record<string, RecallUseEntry>>; key: string } | null = null;
 
+	get hasPendingInput(): boolean {
+		return this.armedReject !== null || this.pendingGlobalEntryId !== null;
+	}
+
 	constructor(
 		private readonly getStatus: () => TaskMemoryOperatorStatus,
 		private readonly getRecords: () => ReadonlyArray<MemoryRecord>,

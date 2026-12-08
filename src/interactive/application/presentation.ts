@@ -20,6 +20,7 @@ import { appendNotice, TURN_TIMING_ENTRY } from "../command-output.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
 import { pressFilesKey } from "../interactive-dock-keys.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
+import { focusedComponent, keyboardOwner } from "../keyboard-owner.js";
 import { createPanelRouter } from "../panel-router.js";
 import { createProgramStatusReport } from "../program-status.js";
 import { createProjectTrustSession } from "../project-trust-session.js";
@@ -79,6 +80,21 @@ export function createAppPresentation(scope: ApplicationScope) {
 	// Top-bar panel router: mounts today's overlay bodies behind Chat | Agents | Tasks | Board | Views.
 	const panelRouter = createPanelRouter({
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
+		canLeaveCurrent: (state) => {
+			const overlays = scope.overlayLifecycle;
+			if (!overlays) return false;
+			if (scope.arcade?.isOpen() === true) return false;
+			if (tui instanceof TuiAltScreen && tui.isSearchFocused) return false;
+			// Do not check toolRegistry.hasParkedCalls() here: calls park while a panel is open
+			// and re-surface when panelRouter.select() calls closeOverlay().
+			if (overlays.isAskUserWaiting() || overlays.permissionCards().cardOnScreen() !== null) {
+				return false;
+			}
+			if (state === "dispatch-board") {
+				return !presentation.dispatchBoard.isInlineSteerOpen() && !presentation.dispatchBoard.cancelArmed();
+			}
+			return keyboardOwner(focusedComponent(tui)).hasPendingInput !== true;
+		},
 		closeOverlay: () => scope.overlayLifecycle?.closeOverlay(),
 		openAgents: () => {
 			agentsPeers.refresh();
@@ -136,11 +152,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		onSelectPanel: (panel) => {
 			panelRouter.select(panel);
 		},
-		canSelectPanel: () =>
-			!scope.leaderArmed &&
-			!(scope.arcade?.isOpen() === true) &&
-			!(tui instanceof TuiAltScreen && tui.isSearchFocused) &&
-			panelRouter.canSwitch(),
+		canSelectPanel: () => !scope.leaderArmed && panelRouter.canSwitch(),
 		getPeerRows: () => agentsPeers.rows(),
 		getPeerBadgeCounts: () => agentsPeers.badgeCounts(),
 		getPeerVersion: () => agentsPeers.version(),

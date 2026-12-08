@@ -798,6 +798,10 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		this.bodyRows = Math.max(0, Math.floor(rows));
 	}
 
+	get hasPendingInput(): boolean {
+		return this.addInput !== null || this.armedDrop !== undefined;
+	}
+
 	render(width: number): string[] {
 		const safeWidth = Math.max(1, Math.floor(width));
 		const state = this.state();
