@@ -468,9 +468,9 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 	let feed: { key: string | null; runs: DispatchBoardRow[]; foldedUnread: number } | null = null;
 
 	// One feed per facts revision and second serves isVisible and render in a frame; the second is in the key because a
-	// live plan row's elapsed time is read from the clock, which no revision follows.
+	// live plan row's elapsed time is read from the clock, which no revision follows, nor does a `getRows` band's input.
 	const currentFeed = () => {
-		const revision = deps.facts?.currentRevision;
+		const revision = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
 		const key = revision === undefined ? null : `${revision}|${Math.floor((deps.now?.() ?? Date.now()) / 1000)}`;
 		if (key !== null && feed?.key === key) return feed;
 		const work = deps.facts?.work();
