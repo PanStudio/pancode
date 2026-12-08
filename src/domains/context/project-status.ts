@@ -3,7 +3,6 @@
 /** Demand-only current evidence. Never folded into the project snapshot or assistant summaries. */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { gitExecFileAsync } from "../../core/internal-git-run.js";
 import { createUserTasksStore, USER_TASKS_RELATIVE_PATH } from "../user-tasks/store.js";
 import type { CodewikiFile } from "./codewiki/schema.js";
@@ -67,18 +66,17 @@ export async function readProjectStatus(
 	}
 	let tasks: Record<string, unknown> = { state: "absent", source: USER_TASKS_RELATIVE_PATH };
 	try {
-		const path = join(cwd, USER_TASKS_RELATIVE_PATH);
-		if (existsSync(path)) {
-			const store = createUserTasksStore({
-				cwd,
-				read: (file) => {
-					if (statSync(file).size > 64 * 1024) throw new Error("operator task store exceeds observation limit");
-					return readFileSync(file, "utf8");
-				},
-				write: () => {
-					throw new Error("project status is read-only");
-				},
-			});
+		const store = createUserTasksStore({
+			cwd,
+			read: (file) => {
+				if (statSync(file).size > 64 * 1024) throw new Error("operator task store exceeds observation limit");
+				return readFileSync(file, "utf8");
+			},
+			write: () => {
+				throw new Error("project status is read-only");
+			},
+		});
+		if (existsSync(store.path)) {
 			const snapshot = store.snapshot();
 			tasks = {
 				state: "observed",

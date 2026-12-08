@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PANCODE_PROJECT_DIR } from "../../core/artifact-paths.js";
+import { canonicalProjectRoot } from "../../core/project-root.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { atomicWrite } from "../../engine/session.js";
@@ -219,7 +220,9 @@ function initialFile(): UserTasksFile {
 }
 
 export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
-	const path = join(deps.cwd, USER_TASKS_RELATIVE_PATH);
+	// The operator inbox is project-scoped, so subdirectories and vouched linked
+	// git worktrees share the main checkout's file, matching claims and memory.
+	const path = join(canonicalProjectRoot(deps.cwd), USER_TASKS_RELATIVE_PATH);
 	const exists = deps.exists ?? existsSync;
 	const read = deps.read ?? ((target: string) => readFileSync(target, "utf8"));
 	const write = deps.write ?? ((target: string, body: string) => atomicWrite(target, body));
