@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-/** The files dock key: a first tap shows or hides the pane, a second inside the window closes it. */
+/** The files tab key: from PanCode opens or focuses the files tab; from Yazi returns to PanCode; a second tap closes it. */
 import type { DockKeyGate } from "../lib/panes/dock-keys.js";
 import { panesInactiveWords } from "../session-control/slash-commands.js";
 import type { InteractiveDeps } from "./interactive-deps.js";
@@ -23,26 +23,30 @@ export const pressFilesKey = (
 	}
 	void dockKeys.press("files", {
 		single: async () => {
-			const result = await panes.files("toggle");
+			if (origin === "dock") {
+				await deps.mux?.focusSelf();
+				notify("info", "returned to PanCode; files tab stays open (press twice quickly to close)", "files:hide");
+				return;
+			}
+			const result = await panes.files("open");
 			if (result.status === "opened") {
 				if (result.paneId !== null) {
 					notify(
 						"success",
-						result.revealed ? "files pane shown" : result.existing ? "files pane focused" : "files pane opened",
+						result.revealed ? "files tab shown" : result.existing ? "files tab focused" : "files tab opened",
 						"files:open",
 					);
 				}
 			} else if (result.status === "hidden") {
-				if (origin === "dock") await deps.mux?.focusSelf();
-				notify("info", "files pane hidden, still running; the key shows it again, twice quickly closes it", "files:hide");
-			} else if (result.status === "closed") notify("info", "files pane closed", "files:close");
+				notify("info", "files tab hidden, still running; the key shows it again, twice quickly closes it", "files:hide");
+			} else if (result.status === "closed") notify("info", "files tab closed", "files:close");
 			else if (result.status === "missing-binary") notify("warning", result.detail, "files:missing");
 			else notify("warning", result.reason, "files:refused");
 		},
 		double: async () => {
 			await panes.files("close");
 			if (origin === "dock") await deps.mux?.focusSelf();
-			notify("info", "files pane closed", "files:close");
+			notify("info", "files tab closed", "files:close");
 		},
 	});
 };

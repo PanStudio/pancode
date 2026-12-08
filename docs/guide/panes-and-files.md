@@ -20,9 +20,9 @@ workers never load the pane layer.
 Inside its pane host, PanCode can open panes beside the session pane. On
 `/quit`, it closes every pane and stops the host:
 
-- **The files pane.** A file view docked below the session. `/files` or
-  `Alt+E` shows it and moves the keyboard into it. The same key from PanCode focus, or `Alt+E` inside the pane, hides it again with Yazi still
-  running in its directory, and two taps within 400 ms close it for real. Picking a file sends it back to the composer as an `@file`
+- **The files tab.** A dedicated full-window file view tab (`files`). In a PanCode window it opens at boot while focus stays in PanCode. `/files` or
+  `Alt+E` opens, reveals, or focuses the `files` tab; `Alt+E` inside the tab returns to PanCode while keeping the tab open,
+  and two taps within 400 ms close it for real. Picking a file sends it back to the composer as an `@file`
   mention and returns the keyboard to the prompt. The engine behind it is
   yazi, a vendored file manager that `pancode panes install` provides.
 - **The logs pane.** `/panes open logs` follows the display feed
@@ -46,9 +46,11 @@ PanCode acts only on panes it created, which carry a `pancode_owner` metadata to
 
 When an `@file` mention expands to an image and the routed model cannot accept images, PanCode refuses to submit the turn and prints `IMAGE_INPUT_UNSUPPORTED` with the route and up to five known vision-capable `connection/model` choices to pick in `/model`. When the active preset sets its `vision` slot, that sidecar describes the image instead and the turn proceeds.
 
-In a session where no pane host answered, `/files` still works: the file view takes over the terminal
-for one pick and returns to the session with the selection in the composer.
-The logs and shell panes need a pane host and say so. A session that started without the pane layer (see [Turn panes on](#turn-panes-on)) has no files pane at all, and `/panes`, `/files` and `Alt+E` say how to start one with panes.
+In a pane-enabled session where the pane host did not answer, `/files` still works as a one-shot
+in-terminal chooser: the file view takes over the terminal for one pick and returns to the session
+with the selection in the composer. The logs and shell panes need a live pane host and say so. A
+plain session that started without the pane layer (see [Turn panes on](#turn-panes-on)) loads no
+pane code and has no files pane at all; `/panes`, `/files`, and `Alt+E` report why panes are inactive.
 
 ## Install, from a clean machine
 
@@ -214,12 +216,12 @@ regeneration succeeds or the operator resets the profile.
 
 | Surface | What it does |
 | --- | --- |
-| `/files` | Show or hide the files pane. A closed or hidden pane is opened or shown below the session and the keyboard moves into it. A visible pane is hidden and Yazi keeps running. |
-| `Alt+E` | The same single tap from PanCode focus (`pancode.files.toggle`; `Ctrl+G` then `e` on terminals without Alt). Two taps within 400 ms close the pane. See [Showing, hiding and closing docks](#showing-hiding-and-closing-docks). |
-| `/files open` | Open the pane, show it when hidden, or focus it when it is already visible. The keyboard moves into it. |
-| `/files hide` | Hide the pane. Yazi keeps running and keeps its directory. Reports `the files pane is not open` when nothing is running. |
-| `/files close` | Close the pane and end Yazi, hidden or not. |
-| `/files pick` | Borrow the pane for one selection, then close it. Outside herdr, `/files` always behaves this way. |
+| `/files` | Open, reveal, or focus the full-window `files` tab and move the keyboard into it. In a pane-enabled session whose host did not answer, runs the one-shot in-terminal chooser; in a plain session without panes, reports that the files pane is inactive. |
+| `Alt+E` | From PanCode focus, opens, reveals, or focuses the `files` tab (`pancode.files.toggle`; `Ctrl+G` then `e` on terminals without Alt). From inside the `files` tab, returns to PanCode while keeping the tab open. Two taps within 400 ms close the tab. See [Showing, hiding and closing docks](#showing-hiding-and-closing-docks). |
+| `/files open` | Open the `files` tab, show it when hidden, or focus it when it is already open. The keyboard moves into it. |
+| `/files hide` | Park the `files` tab out of the tab bar. Yazi keeps running and keeps its directory. Reports `the files tab is not open` when nothing is running. |
+| `/files close` | Close the `files` tab and end Yazi, hidden or not. |
+| `/files pick` | Borrow the `files` tab for one selection, then close it. In a pane-enabled session whose host did not answer, `/files` always behaves this way. |
 | `/panes` | Shows whether panes are available, the files pane's state, each running dock's visibility and target share, open panes by name, and the commands to open a preset. When panes are available it also shows whether the journal is on. |
 | `/panes open files\|logs\|shell` | Open a preset pane; a second open focuses the pane that is already there instead of splitting again. |
 | `/panes open files --once` | The same one-shot pick as `/files pick`. |
@@ -230,7 +232,7 @@ regeneration succeeds or the operator resets the profile.
 | `/panes peer [--cwd <workspace>] <peer> [brief]` | Open `pancode`, `claude-code`, `codex`, `opencode`, `antigravity` or `pi` (binaries `pancode`, `claude`, `codex`, `opencode`, `agy`, `pi`) in an owned pane. `pancode` refuses a brief. |
 
 In a session with a pane host, the model's `panes` tool addresses panes and tabs by name. `open` takes either a `view` (`files`, `workers`, `board`, `logs` or `shell`) or a shell `command` with a `name`. For example, `panes(action="open", view="shell", name="build", where="tab", tab="work")` opens a shell in the named tab. A command pane runs under the same policy and OS sandbox as a `bash` call, reaching only egress origins already granted: an ungranted origin is denied without a card. A raw `argv` stays operator-only through `/panes open`.
-The model can `focus`, `rename`, `resize`, `zoom`, `park`, `wake`, `arrange` and `close`. `focus` and `zoom` move your keyboard, so each asks one confirmation card first. `park` keeps the process running out of sight. `show` follows a run in the workers dock. `handoff` opens a peer. `send` works only on a handoff pane; `wait` and `read` work on a handoff pane or a command pane, and they replace driving the pane host's CLI through `bash`. A shell or logs pane cannot be driven. `send` delivers a prompt of at most 8,192 bytes, or one interrupt key (`esc` or `ctrl+c`), and nothing else, so no field types raw text or presses a key that could accept an approval; a prompt to a second PanCode session becomes a turn on that session's own queue, labelled as coming from this one, and it refuses a peer that is blocked on its operator. On a peer, `wait` waits up to 120 seconds by default (at most 600) for the peer to settle and reports `blocked` when the peer is asking its operator. On a command pane, `wait` takes a literal `match` or a `regex`, waits 30 seconds by default (at most 600), and on a match returns the matched line and the last 200 lines by default (at most 400); after a timeout, read or wait again. `read` returns the last 120 lines by default (at most 400) under the untrusted-content banner, because what a peer or command prints is unverified, with secrets masked as in `bash` output. Once a command pane's process has exited, `read` reports how it ended. A brief or a prompt leaving the session passes the same information-flow check as a handoff brief. Its `list` action reports the files, workers and extension docks as `visible`, `hidden` or `closed`. Opening the `files` view shows a hidden files pane; `park` hides it again. See
+The model can `focus`, `rename`, `resize`, `zoom`, `park`, `wake`, `arrange` and `close`. `focus` and `zoom` move your keyboard, so each asks one confirmation card first. `park` keeps the process running out of sight. `show` follows a run in the workers dock. `handoff` opens a peer. `send` works only on a handoff pane; `wait` and `read` work on a handoff pane or a command pane, and they replace driving the pane host's CLI through `bash`. A shell or logs pane cannot be driven. `send` delivers a prompt of at most 8,192 bytes, or one interrupt key (`esc` or `ctrl+c`), and nothing else, so no field types raw text or presses a key that could accept an approval; a prompt to a second PanCode session becomes a turn on that session's own queue, labelled as coming from this one, and it refuses a peer that is blocked on its operator. On a peer, `wait` waits up to 120 seconds by default (at most 600) for the peer to settle and reports `blocked` when the peer is asking its operator. On a command pane, `wait` takes a literal `match` or a `regex`, waits 30 seconds by default (at most 600), and on a match returns the matched line and the last 200 lines by default (at most 400); after a timeout, read or wait again. `read` returns the last 120 lines by default (at most 400) under the untrusted-content banner, because what a peer or command prints is unverified, with secrets masked as in `bash` output. Once a command pane's process has exited, `read` reports how it ended. A brief or a prompt leaving the session passes the same information-flow check as a handoff brief. Its `list` action reports the `workers`, `board`, and `extension` docks as `visible`, `hidden`, or `closed`, and lists `files` as an owned tab and pane. Opening the `files` view reveals or focuses the `files` tab; `park` hides it again. See
 [Tool Usage](tool-usage.md).
 
 ### Picking a file
@@ -238,7 +240,7 @@ The model can `focus`, `rename`, `resize`, `zoom`, `park`, `wake`, `arrange` and
 The pane opens on the workspace directory with the keyboard in it. Yazi's default
 keys apply: move with the arrow keys or `j`/`k`, enter a directory with `l` or `Enter`, go up with
 `h`, and mark several files with `Space`. PanCode's managed profile adds three keys and changes two. `Ctrl+Y` sends the selection to
-PanCode, `Enter` on a file sends the selection as `Ctrl+Y` does, and `Alt+E` hides the pane and returns the keyboard to PanCode. Yazi's `;` and `:` shell prompts start with a redirect, so a typed command's output is discarded (`;`) or goes to the terminal (`:`), never into the pane's event stream. In pick mode `Enter` on a file sends the selection and closes the pane.
+PanCode, `Enter` on a file sends the selection as `Ctrl+Y` does, and `Alt+E` returns the keyboard to PanCode while keeping the files tab open (twice quickly closes it). Yazi's `;` and `:` shell prompts start with a redirect, so a typed command's output is discarded (`;`) or goes to the terminal (`:`), never into the pane's event stream. In pick mode `Enter` on a file sends the selection and closes the pane.
 
 What arrives in the composer is appended to the draft, never submitted. A
 file becomes `@src/a.ts`; a directory (shown with a trailing `/`) or a path with spaces is inserted as
@@ -250,43 +252,43 @@ path.
 
 ### Showing, hiding and closing docks
 
-The files dock (`Alt+E`) uses one tap model, while `Alt+W` toggles the in-process Agents hub ([Fleet Dispatch](fleet-dispatch.md)) and `Alt+K` toggles the in-process Board panel. A dock is in one of three states:
+The dedicated `files` tab (`Alt+E`) uses a three-state lifecycle and double-tap close model, while `Alt+W` toggles the in-process Agents hub ([Fleet Dispatch](fleet-dispatch.md)) and `Alt+K` toggles the in-process Board panel. Each pane-host surface is in one of three states:
 
 | State | Meaning |
 | --- | --- |
-| `visible` | The pane is in the layout beside the session pane. |
+| `visible` | The `files` tab is open in the tab bar, or the dock is in the layout beside the session pane. |
 | `hidden` | The pane is parked out of sight with its process still running. |
 | `closed` | No process. |
 
 The first tap acts at once, with no delay while PanCode waits to see whether a second tap follows:
 
-| State before | `Alt+E` (files) |
+| State before | `Alt+E` (files tab) |
 | --- | --- |
-| `closed` | Opens the pane and moves the keyboard into Yazi. |
-| `hidden` | Shows the pane at its remembered share and moves the keyboard into Yazi. Yazi keeps its directory. |
-| `visible` | Hides the pane. |
+| `closed` | Opens the full-window `files` tab and moves the keyboard into Yazi. |
+| `hidden` | Restores the parked `files` tab and moves the keyboard into Yazi. Yazi keeps its directory. |
+| `visible` | From PanCode, focuses the `files` tab. From inside the `files` tab, returns focus to PanCode and keeps the tab open. |
 
-A second tap of the same key within 400 ms (`DOCK_DOUBLE_TAP_MS` in `src/lib/panes/dock-keys.ts`) closes that dock for real and ends its process. A double tap spends both taps, so a third quick tap starts a fresh pair. Taps for one dock run in order, so a double tap that lands while the first tap's move is still in flight closes the dock after the move settles. The bare command `/files` makes the single tap, and `/files hide` and `/files close` are the explicit halves. None of them has a double-tap window.
+A second tap of the same key within 400 ms (`DOCK_DOUBLE_TAP_MS` in `src/lib/panes/dock-keys.ts`) closes that surface for real and ends its process. A double tap spends both taps, so a third quick tap starts a fresh pair. Taps for one surface run in order, so a double tap that lands while the first tap's move is still in flight closes it after the move settles. The bare command `/files` opens, reveals, or focuses the `files` tab, and `/files hide` and `/files close` are the explicit park and close halves. None of them has a double-tap window.
 
-**Parking.** Hiding moves the pane with Herdr's `pane.move` into one tab labelled `pancode parked` in the PanCode workspace. Every hidden dock of a session shares that tab, and Herdr removes the tab when its last pane leaves. Showing moves the pane back beside the session pane at the share the dock held before it was hidden, so a divider you dragged survives the round trip. Showing never focuses the pane; the files key focuses Yazi as a separate step. A pane you move out of the parking tab yourself counts as visible from then on.
+**Parking.** Hiding moves the pane with Herdr's `pane.move` into one tab labelled `pancode parked` in the PanCode workspace. Every parked surface of a session shares that tab, and Herdr removes the tab when its last pane leaves. Showing a parked dock moves it back beside the session pane at the share it held before it was hidden, so a divider you dragged survives the round trip. Showing a parked `files` tab recreates its dedicated full-window `files` tab. Showing never focuses the pane by itself; `/files` and `Alt+E` focus Yazi as a separate step. A pane you move out of the parking tab yourself counts as visible from then on.
 
-When Herdr declines a move, the notice names the reason (`the files pane did not hide: …`, `the files pane stayed hidden: …`). A show is also refused, and the dock stays hidden, when the session pane is too small for the dock's floor (see Dock geometry).
+When Herdr declines a move, the notice names the reason (`the files tab did not hide: …`, `the files tab stayed hidden: …`). Showing a dock is also refused, and the dock stays hidden, when the session pane is too small for the dock's floor (see Dock geometry).
 
 **Zoomed tab.** Herdr refuses to move a pane into or out of a zoomed tab. PanCode does not leave zoom ahead of a move. After that refusal it runs `pane.zoom off` on the session pane, which focuses it, and retries the move once.
 
-**Keys inside the dock.** A program inside a dock pane receives keyboard input, so the session's key handler does not receive Alt+E there. The files dock forwards the key to PanCode, which hides the pane and returns keyboard focus to the composer. The double-tap window stays PanCode's, so a quick second press closes the dock.
+**Keys inside the files tab.** A program inside a pane receives keyboard input, so the session's key handler does not receive `Alt+E` there. The `files` tab forwards `Alt+E` to PanCode, which returns keyboard focus to the composer while keeping the `files` tab open. The double-tap window stays PanCode's, so a quick second press closes the `files` tab.
 
 - Alt+E inside Yazi: the managed profile binds `<A-e>` to a `pancode-dock` event published with `ya pub-to`. The event carries the session's pick token, and PanCode ignores a line with another token (counted in the `dropped` figure of `/panes`). This applies to the companion pane on `interface.panes.files.profile: managed`. The `user` profile has no PanCode keymap.
 
-**Hidden at boot.** After the first frame is committed, PanCode prepares the docks hidden so the first key press only shows them and boot never waits on the pane host. The files dock is prepared when `interface.panes.files.enabled` is `true` and a pane host is live. This changes neither the layout nor the keyboard. A failure is silent. The key that wants the dock finds it absent, opens it as it would a closed dock and reports the reason if that fails too. A companion files pane that never reports back while still hidden is closed without a notice.
+**Boot preparation.** After the first frame is committed, PanCode opens or pre-warms the `files` tab when `interface.panes.files.enabled` is `true` and a pane host is live, so boot never blocks the first paint. Under `interface.panes.layout: files` (the default in PanCode windows) or `cockpit`, it opens the full-window `files` tab while leaving keyboard focus in PanCode. Under other layouts (`off`, `workers`, `board`), it prepares the `files` tab parked in `pancode parked` without changing the tab bar or focus; a silent pre-warm failure closes quietly until an explicit open runs. A companion `files` tab that never reports back while still hidden or unrequested is closed without a notice; once explicitly revealed or focused, a timeout warns and reopens in pick mode.
 
-**Crash safety.** A parked dock is out of sight, so a crash could leave a hidden extension pane playing with nothing on screen. Each dock carries a `dock` and a `pid` token. Before preparing its own docks, a new session closes every pane in the `pancode parked` tab of its workspace that carries PanCode's ownership token, a `dock` token, and the `pid` of a process that no longer exists. Panes owned by a live process and docks visible in the layout are never touched.
+**Crash safety.** Parked docks and parked `files` tabs are out of sight, so a crash could leave a hidden extension pane or Yazi process running with nothing on screen. Docks carry `dock` and `pid` tokens, and the managed `files` tab carries `role: files` and `pid`. Before preparing its own surfaces, a new session closes every pane in the `pancode parked` tab of its workspace that carries PanCode's ownership token, either a `dock` token or `role: files`, and the `pid` of a process that no longer exists. Panes owned by a live process, visible docks, and surviving unrelated parked utility or terminal panes are never touched.
 
 ### What closes what
 
-- From PanCode focus, `/files close` closes the files pane. `Alt+E` and `/files` hide a visible pane, and `Alt+E` pressed twice within 400 ms closes it. Yazi owns its own keys until Ctrl+Y returns the selection and focus, or Alt+E hides the pane. A pane the
+- From PanCode focus, `/files close` closes the `files` tab. `Alt+E` and `/files` open, reveal, or focus the `files` tab; `Alt+E` inside Yazi returns focus to PanCode while keeping the tab open; `/files hide` parks the tab; and `Alt+E` pressed twice within 400 ms closes it. Yazi owns its own keys until `Enter` on a file or `Ctrl+Y` returns the selection and focus, or `Alt+E` returns to PanCode. A pane the
   operator closed from herdr is treated as closed the moment herdr reports
-  it, so the next toggle opens rather than trying to hide a pane that is
+  it, so the next open starts a fresh tab rather than acting on a pane that is
   not there.
 - `/panes close shell`, `/panes close logs`, `/panes close all` close the
   utility panes. `/panes close all` and `/panes close <label>` also close docks, hidden or not.
@@ -326,29 +328,27 @@ Board views load in-process when first shown and on `r`. After a turn in which t
 
 ## Dock geometry
 
-The workers dock and the board (right of the session, sharing that column), the files pane (below) and the extension pane (below) are docks. Each has a fixed side, a default share of the session pane's width or height, and a floor in cells:
+The workers dock and the board (right of the session, sharing that column) and the extension pane (below) are docks. The files view opens as its own full-window `files` tab instead of splitting the session pane. Each dock has a fixed side, a default share of the session pane's width or height, and a floor in cells:
 
 | Dock | Side | Default share | Floor | Session pane needs at least |
 | --- | --- | --- | --- | --- |
 | workers | right | `0.34` | 40 columns | 80 columns |
 | board | right | `0.34` | 40 columns | 80 columns |
-| files | below | `0.3` | 12 rows | 24 rows |
 | extension | below | `0.3` | 12 rows | 24 rows |
 
 The workers floor lets the dock open in an 80-column terminal. An extension pane may ask for its own share and a higher floor of up to 24 rows when it opens. A share is capped at half the axis, and the floor wins over a smaller share. A dock whose floor exceeds half of the session pane's axis is refused with `the <slot> dock needs <n> columns and at most half of <m> is available; enlarge the anchor pane before trying again` (`rows` for a dock below). Showing a hidden dock plans the same way, with the share the dock held when it was hidden, and a refusal leaves it hidden.
 
-A divider you drag in herdr becomes the dock's new target share, and a dock you close stays closed. Opening or showing a dock never steals focus by itself. The explicit actions that move the keyboard into a pane are the ones that open or show the files pane (`/files`, `Alt+E`, `/files open`, `/panes open files`, the model's `panes` open of `files`, and the files pane that `interface.panes.layout: cockpit` opens at boot) and repeating `/panes open logs` or `shell`. Opening or showing the workers dock with `Alt+W`, the board with `Alt+K` or `/board`, and an extension pane leave the keyboard in PanCode.
+A divider you drag in herdr becomes the dock's new target share, and a dock you close stays closed. Opening or showing a dock or boot-opening the `files` tab (`interface.panes.layout: files` or `cockpit`) never steals focus by itself. The explicit actions that move the keyboard into a pane are the ones that open, reveal, or focus the `files` tab (`/files`, `Alt+E`, `/files open`, `/panes open files`, and the model's `panes` open of `files`) and repeating `/panes open logs` or `shell`. Opening or showing the workers dock with `Alt+W`, the board with `Alt+K` or `/board`, and an extension pane leave the keyboard in PanCode.
 
 ## Settings
 
 | Key | Default | What it controls |
 | --- | --- | --- |
-| `interface.panes.files.enabled` | `false` | Whether `/files`, its key, `/panes open files`, and the `panes` tool may open the files pane. Refused with the key's name otherwise. |
-| `interface.panes.files.mode` | `companion` | `companion` keeps the pane open across picks; `chooser` closes it after one selection. |
+| `interface.panes.files.enabled` | `false` | Whether `/files`, its key, `/panes open files`, and the `panes` tool may open the files tab (PanCode windows default to `true`). Refused with the key's name otherwise. |
+| `interface.panes.files.mode` | `companion` | `companion` keeps the tab open across picks; `chooser` closes it after one selection. |
 | `interface.panes.files.profile` | `managed` | `managed` runs the engine on PanCode's generated, themed profile; `user` runs it on the operator's own configuration, in which case picks use the one-shot chooser. |
-| `interface.panes.files.followCwd` | `true` | Reopening an open or hidden pane pushes the conversation's working directory into it when that directory changed since Yazi last learned it. Showing a hidden pane otherwise leaves Yazi where it was. |
-| `interface.panes.files.ratio` | `0.3` | Share of the terminal height the files dock takes, `0.05` through `0.5`, floored at 12 rows. Also the share a files dock prepared hidden at boot starts with. |
-| `interface.panes.layout` | `off` | `workers` opens the workers dock at boot; `board` opens the board; `cockpit` opens the workers dock and, when `interface.panes.files.enabled` is `true`, the files pane, visible. Both close on `/quit`. Takes effect at the next start. Independent of the hidden-at-boot preparation of the files dock. |
+| `interface.panes.files.followCwd` | `true` | Reopening an open or hidden tab pushes the conversation's working directory into it when that directory changed since Yazi last learned it. Showing a hidden tab otherwise leaves Yazi where it was. |
+| `interface.panes.layout` | `off` | `files` opens the full-window `files` tab at boot without stealing focus (PanCode windows default to `files`); `workers` opens the workers dock; `board` opens the board; `cockpit` opens the workers dock and, when `interface.panes.files.enabled` is `true`, the `files` tab. All close on `/quit`. Takes effect at the next start. |
 | `interface.panes.workers.ratio` | `0.34` | Share of the terminal width the workers dock takes, `0.05` through `0.5`, floored at 40 columns. Read when the pane opens. |
 | `interface.panes.board.ratio` | `0.34` | Share of the terminal width the board takes, `0.05` through `0.5`, floored at 40 columns. Read when the pane opens. |
 | `interface.panes.inEditorTerminal` | `false` | `true` opens PanCode's private pane host inside VS Code, JetBrains and Zed integrated terminals. Takes effect at the next start. |
@@ -387,9 +387,9 @@ deletes it; the next open rebuilds it.
 **``panes are inactive: terminal panes are not installed. Run `pancode panes install`, then restart `pancode` ``** (or the same ending after `the files pane is inactive`): PanCode's pinned herdr is missing, so the launch stayed in the plain terminal without a notice. Run `pancode panes install`, then start `pancode` again. `pancode doctor` shows the same gap as a WARN on the `terminal panes` row.
 
 **`terminal panes are not available in this session: ...`**
-on `/panes open logs` or `shell`: PanCode is not running inside its own pane host.
-Quit and start bare `pancode` in a plain terminal. `/files`
-still works as a one-shot pick in this state.
+on `/panes open logs` or `shell`: this pane-enabled session could not reach its pane host.
+Quit and start bare `pancode` in a plain terminal. Inside a pane-enabled session whose host did not answer, `/files`
+still falls back to a one-shot in-terminal chooser; in a session started without the pane layer, `/files` reports `the files pane is inactive: ...`.
 
 **`the files pane is disabled by interface.panes.files.enabled`** (from `Alt+E` or the `panes` tool), or **`The files pane is off. …`** from `/files`: set that
 key to `true`, or flip Files pane under `/settings workspace`.
@@ -419,7 +419,7 @@ open regenerates it. `programs reset-profile yazi` forces it.
 
 **A dock closed when I wanted it hidden**: two taps of the same key landed within 400 ms, which closes the dock and ends its process. Tap once and wait.
 
-**`the files pane did not hide: …` or `the files pane stayed hidden: …`**: the pane host declined the move. The reason follows the colon.
+**`the files tab did not hide: …` or `the files tab stayed hidden: …`**: the pane host declined the move. The reason follows the colon.
 
 ## Where things live
 

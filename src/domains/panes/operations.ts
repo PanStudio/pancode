@@ -87,7 +87,7 @@ export interface PanesInventoryEntry {
 
 /** Effective pane settings, as `/panes` prints them. */
 export interface PanesEffectiveSettings {
-	/** Boot composition: off, workers, or cockpit. */
+	/** Boot composition: off, files, workers, board, or cockpit. */
 	layout: string;
 	journal: boolean;
 	yazi: {
@@ -407,21 +407,21 @@ export type PanesCloseResult =
 export interface PanesYaziController {
 	open(options?: {
 		once?: boolean;
-		/** Start parked in the hidden tab, with no layout change and no focus move. */
+		/** Start parked in the hidden tab, with no tab-bar change and no focus move. */
 		hidden?: boolean;
-		/** Override the files-dock share of the height. */
-		share?: number;
+		/** Move keyboard focus to the files tab (default true unless hidden). */
+		focus?: boolean;
 	}): Promise<
 		| { status: "opened"; mode: "companion" | "chooser"; paneId: string | null; existing: boolean; revealed?: boolean }
 		| { status: "missing-binary"; binary: "yazi" | "ya"; detail: string }
 		| { status: "profile-error"; reason: string }
 		| { status: "unavailable"; reason: string }
 	>;
-	/** Park the files pane out of sight with Yazi still running where it was. */
+	/** Park the files tab out of sight with Yazi still running where it was. */
 	hide(): Promise<{ status: "hidden" } | { status: "unavailable"; reason: string }>;
-	/** End the files pane for real, parked or not; false when nothing was open. */
+	/** End the files tab for real, parked or not; false when nothing was open. */
 	close(): Promise<boolean>;
-	/** True while a files pane the host still reports is running, visible or parked. */
+	/** True while a files tab the host still reports is running, visible or parked. */
 	isOpen(): boolean;
 	visibility(): "visible" | "hidden" | "closed";
 	status(): Readonly<PanesYaziStatus>;
@@ -527,11 +527,10 @@ export interface PanesOperations {
 	/** Read recent output from a command pane by exact name. */
 	readCommand(target: string, lines?: number): Promise<PanesCommandReadResult>;
 	/**
-	 * The files pane as one operator verb. `toggle` is the keybinding's single
-	 * tap: it opens or reveals the pane and moves the keyboard in, or parks it
-	 * when it is in the layout. `open`, `hide` and `close` are the explicit
-	 * halves (`close` ends the process, `hide` does not); `pick` borrows the
-	 * pane for one selection.
+	 * The dedicated files tab as one operator verb. `toggle` and `open` open,
+	 * reveal, or focus the full-window `files` tab and move the keyboard in;
+	 * `hide` parks it with Yazi still running; `close` ends the process; `pick`
+	 * borrows it for one selection.
 	 */
 	files(action: "toggle" | "open" | "hide" | "close" | "pick"): Promise<PanesFilesResult>;
 	/** Live state of every dock. */

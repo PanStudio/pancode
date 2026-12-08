@@ -102,7 +102,7 @@ function inventory(records: ReadonlyArray<MuxPaneRecord>): ReadonlyArray<PanesIn
 
 type SingletonDockView = "files" | "workers" | "board";
 
-/** Validate and open one of the three singleton dock views (`files`, `workers`, `board`), honoring background & share. */
+/** Validate and open one of the singleton views (`files` full-window tab, `workers` or `board` dock). */
 async function openSingletonDockView(
 	view: SingletonDockView,
 	request: Parameters<PanesOperations["open"]>[0],
@@ -113,12 +113,49 @@ async function openSingletonDockView(
 		unavailableReason: () => string;
 		openFiles: (
 			once: boolean,
-			options?: { hidden?: boolean; share?: number },
+			options?: { hidden?: boolean },
 		) => Promise<Exclude<PanesFilesResult, { status: "closed" } | { status: "hidden" }>>;
 		watchController: PanesWatchController | null;
 		boardController: PanesBoardController | null;
 	},
 ): Promise<PanesOpenResult> {
+	if (view === "files") {
+		if (request.name !== undefined && request.name.trim().toLowerCase() !== "files") {
+			return { status: "refused", reason: "the files view is a singleton tab named 'files'" };
+		}
+		if (request.tab !== undefined && request.tab.trim().toLowerCase() !== "files") {
+			return { status: "refused", reason: "the files view opens in its own 'files' tab" };
+		}
+		if (request.cwd !== undefined) {
+			const baseResolved = resolvePaneCwd(".", deps.baseCwd);
+			if (baseResolved.ok && resolvedCwd !== baseResolved.cwd) {
+				return {
+					status: "refused",
+					reason: "the files tab follows the session workspace and does not accept cwd",
+				};
+			}
+		}
+		if (request.where !== undefined && request.where !== "tab" && request.where !== "background") {
+			return {
+				status: "refused",
+				reason: "the files view opens in its own full-window tab or in background (where=tab|background)",
+			};
+		}
+		const hidden = request.where === "background";
+		const result = await deps.openFiles(request.once === true, hidden ? { hidden: true } : undefined);
+		if (result.status === "opened") {
+			return {
+				status: "opened",
+				label: "files",
+				where: hidden ? "background" : "tab",
+				paneId: result.paneId,
+				existing: result.existing,
+				...(result.revealed ? { revealed: true } : {}),
+			};
+		}
+		if (result.status === "missing-binary") return { ...result, preset: "files" };
+		return result;
+	}
 	if (request.name !== undefined && request.name.trim().toLowerCase() !== view) {
 		return { status: "refused", reason: `the ${view} view is a singleton dock named '${view}'` };
 	}
@@ -134,11 +171,10 @@ async function openSingletonDockView(
 			};
 		}
 	}
-	const nativeWhere = view === "files" ? "below" : "beside";
-	if (request.where !== undefined && request.where !== nativeWhere && request.where !== "background") {
+	if (request.where !== undefined && request.where !== "beside" && request.where !== "background") {
 		return {
 			status: "refused",
-			reason: `the ${view} dock opens ${nativeWhere} PanCode or in background (where=${nativeWhere}|background)`,
+			reason: `the ${view} dock opens beside PanCode or in background (where=beside|background)`,
 		};
 	}
 	const hidden = request.where === "background";
@@ -147,26 +183,6 @@ async function openSingletonDockView(
 		clampedDockShare !== undefined
 			? (deps.mux.docks().find((d) => d.slot === view)?.targetShare ?? clampedDockShare)
 			: undefined;
-	if (view === "files") {
-		const result = await deps.openFiles(request.once === true, {
-			...(hidden ? { hidden: true } : {}),
-			...(clampedDockShare !== undefined ? { share: clampedDockShare } : {}),
-		});
-		if (result.status === "opened") {
-			const actualShare = dockShareAfter();
-			return {
-				status: "opened",
-				label: "files",
-				...(hidden ? { where: "background" } : {}),
-				...(actualShare !== undefined ? { share: actualShare } : {}),
-				paneId: result.paneId,
-				existing: result.existing,
-				...(result.revealed ? { revealed: true } : {}),
-			};
-		}
-		if (result.status === "missing-binary") return { ...result, preset: "files" };
-		return result;
-	}
 	if (!deps.mux.available()) return { status: "unavailable", reason: deps.unavailableReason() };
 	const controller = view === "workers" ? deps.watchController : deps.boardController;
 	if (controller === null) {
@@ -323,7 +339,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	 */
 	const openFiles = async (
 		once: boolean,
-		options: { hidden?: boolean; share?: number } = {},
+		options: { hidden?: boolean } = {},
 	): Promise<Exclude<PanesFilesResult, { status: "closed" } | { status: "hidden" }>> => {
 		const preset = PANES_PRESETS[0];
 		if (!deps.getSettings().interface.panes.files.enabled) {
@@ -343,7 +359,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			const openArgs = {
 				...(once ? { once: true } : {}),
 				...(options.hidden ? { hidden: true } : {}),
-				...(options.share !== undefined ? { share: options.share } : {}),
 			};
 			const result = await yaziController.open(Object.keys(openArgs).length > 0 ? openArgs : undefined);
 			if (result.status === "opened") {
@@ -421,15 +436,10 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	});
 
 	const docks = async (): Promise<ReadonlyArray<PanesDockReport>> => {
-		const settings = deps.getSettings();
 		const reports: PanesDockReport[] = [];
 		for (const slot of DOCK_SLOTS) {
 			const state = deps.mux.dockVisibility(slot);
-			let detail: string | undefined;
-			if (slot === "files" && state === "closed" && !settings.interface.panes.files.enabled) {
-				detail = "interface.panes.files.enabled is false";
-			}
-			reports.push({ slot, state, ...(detail === undefined ? {} : { detail }) });
+			reports.push({ slot, state });
 		}
 		return reports;
 	};
@@ -454,9 +464,9 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				await yaziController?.close();
 				return { status: "closed" };
 			}
-			if (action === "hide" || (action === "toggle" && yaziController?.visibility() === "visible")) {
+			if (action === "hide") {
 				const hidden = await yaziController?.hide();
-				if (hidden === undefined) return { status: "unavailable", reason: "the files pane is not open" };
+				if (hidden === undefined) return { status: "unavailable", reason: "the files tab is not open" };
 				return hidden.status === "hidden" ? { status: "hidden" } : { status: "unavailable", reason: hidden.reason };
 			}
 			return openFiles(action === "pick");

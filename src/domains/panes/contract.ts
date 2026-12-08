@@ -34,6 +34,7 @@ import {
 	type MuxOpenUtilityPaneRequest,
 	type MuxPaneOpenFailure,
 	type MuxRuntimeContext,
+	pruneOwnedTabs,
 	safeMuxFailureMessage,
 } from "./runtime/context.js";
 import { createDockAndAdoptOps } from "./runtime/docks-and-adopt.js";
@@ -135,9 +136,9 @@ export interface MuxContract extends DomainContract {
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
 	/** Set an owned pane's share of its split (or remembered share while parked), enforcing PanCode's 60-column floor. */
 	resizePane(paneId: string, share: number): Promise<MuxResizePaneResult>;
-	/** Park any owned pane into the shared parking tab with its process alive. */
-	parkPane(paneId: string): Promise<boolean>;
-	/** Bring a parked owned pane back to its remembered tab, side, neighbor and share. */
+	/** Park any owned pane into the shared parking tab with its process alive; returns its post-move ref or null. */
+	parkPane(paneId: string): Promise<MuxPaneRef | null>;
+	/** Bring a parked owned pane back to its remembered tab, side, neighbor and share, returning its post-move ref. */
 	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<MuxWakePaneResult>;
 	/** True while an owned pane is parked (dock or named pane). */
 	isParked(paneId: string): boolean;
@@ -200,11 +201,12 @@ export interface MuxContract extends DomainContract {
 	/** End a dock's process for real, visible or hidden. False when the slot is empty. */
 	closeDock(slot: DockSlot): Promise<boolean>;
 	/**
-	 * Close parked docks a dead PanCode process left behind in this workspace. A
-	 * crash skips `shutdown`, and a parked pane is out of sight, so a hidden
-	 * extension pane could otherwise keep playing with nothing on screen. Panes a live
-	 * process owns, and docks in the layout where the operator can see them, are
-	 * never touched. Returns how many were closed.
+	 * Close parked docks and parked files tabs a dead PanCode process left behind
+	 * in this workspace. A crash skips `shutdown`, and a parked pane is out of
+	 * sight, so a hidden extension pane or files tab could otherwise keep running
+	 * with nothing on screen. Panes a live process owns, visible docks, and
+	 * unrelated parked utility/terminal panes are never touched. Returns how many
+	 * were closed.
 	 */
 	reapParkedOrphans(): Promise<number>;
 	/**
@@ -213,6 +215,11 @@ export interface MuxContract extends DomainContract {
 	 * is a decision, not a fault.
 	 */
 	onPaneGone(handler: (record: MuxPaneRecord) => void): () => void;
+	/**
+	 * Called when an owned pane moves (whether the host preserves or rewrites its
+	 * pane id), so controllers follow the replacement ref immediately.
+	 */
+	onPaneMoved?(handler: (move: { previousPaneId: string; ref: MuxPaneRef }) => void): () => void;
 	/** Panes PanCode created, with their purpose. */
 	list(): ReadonlyArray<MuxPaneRecord>;
 	/**
@@ -260,9 +267,17 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					},
 					isOwnedPane: (paneId) => registry.owns(paneId),
 					tabNameFor: (tabId) => ownedTabs.get(tabId)?.name ?? null,
+					isManagedFilesTab: (tabId) => ownedTabs.get(tabId)?.managedFiles === true,
 					liveTabIdForName: (name) => findOwnedTabByName(ownedTabs.values(), name)?.tabId ?? null,
-					onTabRecreated: (tabId, workspaceId, name) => {
-						ownedTabs.set(tabId, { tabId, workspaceId, name });
+					onTabRecreated: (tabId, workspaceId, name, managedFiles) => {
+						const existing = ownedTabs.get(tabId);
+						if (existing && managedFiles && existing.managedFiles !== true) return;
+						ownedTabs.set(tabId, {
+							tabId,
+							workspaceId,
+							name,
+							...(managedFiles ? { managedFiles: true } : {}),
+						});
 					},
 				})
 			: null;
@@ -272,6 +287,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	let stopped = false;
 	let subscription: MuxSubscription | null = null;
 	const paneGoneHandlers = new Set<(record: MuxPaneRecord) => void>();
+	const paneMovedHandlers = new Set<(move: { previousPaneId: string; ref: MuxPaneRef }) => void>();
 
 	const degrade = (what: string, error: unknown): void => {
 		const message = error instanceof Error ? error.message : String(error);
@@ -313,14 +329,69 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	};
 
 	/**
-	 * Carries a registry record and dock controller state to the pane's post-move
-	 * identity. Idempotent: the `pane.moved` push and the move's own response
-	 * both land here, in either order.
+	 * Carries a registry record, dock controller state, and move listeners to the
+	 * pane's post-move identity (whether the host preserved or rewrote `paneId`).
+	 * Idempotent: the `pane.moved` push and the move's own response both land
+	 * here, in either order.
 	 */
 	const followMove = (previousPaneId: string, ref: MuxPaneRef): void => {
 		const held = registry.forget(previousPaneId) ?? registry.byPaneId(ref.paneId);
-		if (held) registry.record({ ...held, ref: { ...ref, workspaceId: ref.workspaceId || held.ref.workspaceId } });
-		docks?.notePaneMoved(previousPaneId, ref.paneId, ref.tabId);
+		if (!held) return;
+		const nextRef: MuxPaneRef = { ...ref, workspaceId: ref.workspaceId || held.ref.workspaceId };
+		registry.record({ ...held, ref: nextRef });
+		docks?.notePaneMoved(previousPaneId, nextRef.paneId, nextRef.tabId);
+		for (const handler of paneMovedHandlers) {
+			try {
+				handler({ previousPaneId, ref: nextRef });
+			} catch (error) {
+				log("debug", `mux pane-moved handler threw: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+	};
+
+	const notifyPaneGone = (record: MuxPaneRecord): void => {
+		for (const handler of paneGoneHandlers) {
+			try {
+				handler(record);
+			} catch (error) {
+				log("debug", `mux pane-gone handler threw: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+	};
+
+	/**
+	 * Reconcile tracked ownership against one authoritative host snapshot.
+	 * Shared by reconnect resync and explicit successful `liveSnapshot()` calls:
+	 * drops confirmed absent records (notifying owners once), updates live
+	 * tab/workspace moves, and prunes retired owned tabs.
+	 */
+	const reconcileSnapshot = (snapshot: MuxSnapshot, source: "resync" | "snapshot"): void => {
+		pruneOwnedTabs(ownedTabs, snapshot.tabs);
+		const dropped = registry.reconcile(snapshot.panes.map((pane) => pane.paneId));
+		for (const record of dropped) {
+			docks?.notePaneGone(record.ref.paneId);
+			failedUtilityPanes.delete(record.ref.paneId);
+			notifyPaneGone(record);
+		}
+		const byId = new Map(snapshot.panes.map((pane) => [pane.paneId, pane]));
+		for (const record of registry.list()) {
+			const livePane = byId.get(record.ref.paneId);
+			if (livePane && (livePane.tabId !== record.ref.tabId || livePane.workspaceId !== record.ref.workspaceId)) {
+				followMove(record.ref.paneId, {
+					paneId: livePane.paneId,
+					tabId: livePane.tabId,
+					workspaceId: livePane.workspaceId,
+				});
+			}
+		}
+		if (dropped.length > 0) {
+			log(
+				"info",
+				source === "resync"
+					? `mux reconciled ${dropped.length} pane(s) closed while the socket was down`
+					: `mux reconciled ${dropped.length} absent pane(s) from live snapshot`,
+			);
+		}
 	};
 
 	const closePane = async (paneId: string): Promise<boolean> => {
@@ -356,6 +427,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		failedUtilityPanes,
 		attempt,
 		followMove,
+		reconcileSnapshot,
 	};
 	const dockAndAdoptOps = createDockAndAdoptOps(runtimeCtx, closePane);
 
@@ -365,12 +437,15 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			return;
 		}
 		if (event.kind === "pane.moved") {
-			// herdr rewrites the pane id on a move; the registry and dock state
-			// follow it so ownership is not lost to the user reorganizing.
-			const held = registry.forget(event.previousPaneId);
-			if (held) {
-				registry.record({ ...held, ref: { paneId: event.paneId, tabId: event.tabId, workspaceId: event.workspaceId } });
-				docks?.notePaneMoved(event.previousPaneId, event.paneId, event.tabId);
+			// Protocol 22 `pane.move` may preserve or rewrite `paneId`; always follow
+			// the pushed replacement ref so registry, dock state, and consumers stay
+			// aligned regardless of host behavior.
+			if (registry.owns(event.previousPaneId) || registry.owns(event.paneId)) {
+				followMove(event.previousPaneId, {
+					paneId: event.paneId,
+					tabId: event.tabId,
+					workspaceId: event.workspaceId,
+				});
 			}
 			return;
 		}
@@ -389,13 +464,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 				exitedPanes.delete(name.toLowerCase());
 			}
 			log("debug", `mux pane ${event.paneId} left on ${event.kind}; dropped from the registry`);
-			for (const handler of paneGoneHandlers) {
-				try {
-					handler(dropped);
-				} catch (error) {
-					log("debug", `mux pane-gone handler threw: ${error instanceof Error ? error.message : String(error)}`);
-				}
-			}
+			notifyPaneGone(dropped);
 		}
 	};
 
@@ -564,6 +633,13 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			};
 		},
 
+		onPaneMoved(handler: (move: { previousPaneId: string; ref: MuxPaneRef }) => void): () => void {
+			paneMovedHandlers.add(handler);
+			return () => {
+				paneMovedHandlers.delete(handler);
+			};
+		},
+
 		list(): ReadonlyArray<MuxPaneRecord> {
 			return registry.list();
 		},
@@ -624,6 +700,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			subscription?.close();
 			subscription = null;
 			paneGoneHandlers.clear();
+			paneMovedHandlers.clear();
 			// Docks close with the session: a native application takes its windows
 			// with it. A crash never reaches this method, which is exactly what
 			// leaves dock panes behind for the next session's adoption path.
@@ -643,18 +720,20 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	const start = async (): Promise<void> => {
 		if (detection.socketPath === null || client === null) return;
 		try {
-			const kinds: ("pane.closed" | "pane.exited" | "pane.moved" | "layout.updated")[] = ["pane.closed", "pane.exited"];
-			if (docks) kinds.push("pane.moved", "layout.updated");
+			// Always subscribe to `pane.moved` (even without a dock anchor) so owned
+			// tabs such as the dedicated files tab follow replacement refs immediately.
+			const kinds: ("pane.closed" | "pane.exited" | "pane.moved" | "layout.updated")[] = [
+				"pane.closed",
+				"pane.exited",
+				"pane.moved",
+			];
+			if (docks) kinds.push("layout.updated");
 			subscription = await client.subscribe(kinds, onEvent, {
 				onResync: (snapshot) => {
 					// A reconnect means events were missed. The snapshot is the authority
 					// on which panes still exist, so anything PanCode thinks it owns that is
 					// absent from it is gone.
-					const dropped = registry.reconcile(snapshot.panes.map((pane) => pane.paneId));
-					for (const record of dropped) docks?.notePaneGone(record.ref.paneId);
-					if (dropped.length > 0) {
-						log("info", `mux reconciled ${dropped.length} pane(s) closed while the socket was down`);
-					}
+					reconcileSnapshot(snapshot, "resync");
 				},
 			});
 		} catch (error) {

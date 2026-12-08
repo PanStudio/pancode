@@ -226,7 +226,7 @@ export function buildSettingItems(
 		),
 		...fleetHostActionRows(settings, options),
 		...fleetEndpointRows(options?.providers),
-		settingItem("interface.panes.layout", panes.layout, { values: ["off", "workers", "board", "cockpit"] }),
+		settingItem("interface.panes.layout", panes.layout, { values: ["off", "files", "workers", "board", "cockpit"] }),
 		settingItem("interface.panes.inEditorTerminal", String(panes.inEditorTerminal), { values: ["false", "true"] }),
 		settingItem("interface.panes.workers.ratio", formatThreshold(panes.workers.ratio, "0.34"), {
 			affordance: "free text",
@@ -511,9 +511,6 @@ function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): Sett
 		settingItem("interface.panes.files.mode", panes.files.mode, { values: ["companion", "chooser"] }),
 		settingItem("interface.panes.files.profile", panes.files.profile, { values: ["managed", "user"] }),
 		settingItem("interface.panes.files.followCwd", String(panes.files.followCwd), { values: ["true", "false"] }),
-		settingItem("interface.panes.files.ratio", formatThreshold(panes.files.ratio, "0.3"), {
-			affordance: "free text",
-		}),
 		settingItem("safety.review.enabled", String(watchdog.enabled), {
 			values: ["false", "true"],
 		}),

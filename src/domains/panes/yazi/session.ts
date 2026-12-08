@@ -60,13 +60,19 @@ export interface YaziSession {
 	readonly profile: Readonly<YaziProfile> | null;
 	snapshot(): Readonly<YaziSessionSnapshot>;
 	pushCwd(cwd: string): Promise<boolean>;
-	/** Where the pane is: in the layout, parked in the hidden tab, or gone. */
+	/** Where the files tab is: open as its own tab, parked in the hidden tab, or gone. */
 	visibility(): "visible" | "hidden" | "closed";
-	/** Park the pane out of sight; Yazi keeps running in its directory. Null on success, else why not. */
+	/** Park the files tab out of sight; Yazi keeps running in its directory. Null on success, else why not. */
 	hide(): Promise<string | null>;
-	/** Put a parked pane back in its slot without focusing it. Null on success, else why not. */
+	/** Restore a parked files tab to its own full-window tab without focusing it. Null on success, else why not. */
 	show(): Promise<string | null>;
-	close(): Promise<void>;
+	/**
+	 * Close the pane on the host and clean up its transport. Returns false (keeping
+	 * monitoring and transport intact) if the host could not close a still-tracked pane;
+	 * `detachOnUnreachable` stops local watchers during process teardown without deleting
+	 * transport files that a surviving pane may still write to.
+	 */
+	close(options?: { detachOnUnreachable?: boolean }): Promise<boolean>;
 }
 
 export type YaziSessionOpenResult =
@@ -80,12 +86,7 @@ export interface YaziSessionOptions {
 	mode: YaziSessionMode;
 	profileMode: YaziProfileMode;
 	cwd: string;
-	/**
-	 * Files-dock share of the height. Set by the interactive bridge from
-	 * `interface.panes.files.ratio`; absent it, the dock spec's default governs.
-	 */
-	dockShare?: number;
-	/** Start parked in the hidden tab so the layout never changes until the pane is shown. */
+	/** Start parked in the hidden tab so the tab bar never changes until the files tab is shown. */
 	hidden?: boolean;
 	onEvent: (event: YaziEvent) => void;
 	onChooser: (result: YaziChooserResult) => void;
@@ -301,15 +302,12 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 			argv,
 			cwd: options.cwd,
 			label: "files",
+			name: "files",
 			title: "files",
-			// The files dock: split down from the anchor at the configured share.
-			// Degrades to a plain split inside the contract when the layout tier is
-			// absent.
-			dock: {
-				slot: "files",
-				...(options.dockShare === undefined ? {} : { share: options.dockShare }),
-				...(options.hidden ? { hidden: true } : {}),
-			},
+			purpose: "files",
+			// Dedicated full-window `files` tab (or parked with `homeTabName: "files"` when pre-warmed hidden).
+			where: options.hidden ? "background" : "tab",
+			tab: "files",
 			...(Object.keys(env).length > 0 ? { env } : {}),
 			...(stdoutPath ? { stdoutPath } : {}),
 		});
@@ -325,21 +323,39 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 		return { status: "unavailable", reason: "the pane host refused to open the files pane" };
 	}
 
+	let currentPane: MuxPaneRef = pane;
 	let paneCwd = options.cwd;
 	let instanceId: string | null = null;
 	let stream: YaziEventStream | null = null;
 	let chooserTimer: NodeJS.Timeout | null = null;
 	let stopped = false;
-	const alive = (): boolean => options.mux.list().some((record) => record.ref.paneId === pane.paneId);
+	const applyMovedRef = (ref: MuxPaneRef): void => {
+		currentPane = { ...ref, workspaceId: ref.workspaceId || currentPane.workspaceId };
+	};
+	const unsubscribeMoved = options.mux.onPaneMoved?.((move) => {
+		if (move.previousPaneId === currentPane.paneId || move.ref.paneId === currentPane.paneId) {
+			applyMovedRef(move.ref);
+		}
+	});
+	const refreshPane = (): MuxPaneRef | null => {
+		const found = options.mux.list().find((record) => record.ref.paneId === currentPane.paneId);
+		if (found) currentPane = found.ref;
+		return found ? currentPane : null;
+	};
+	const alive = (): boolean => refreshPane() !== null;
+	let unsubscribeGone: (() => void) | undefined;
 	const stop = (reason: string): void => {
 		if (stopped) return;
 		stopped = true;
+		unsubscribeMoved?.();
+		unsubscribeGone?.();
 		if (chooserTimer) clearInterval(chooserTimer);
 		chooserTimer = null;
 		options.onStopped?.(reason);
 		removeTransportFiles();
 	};
 
+	let pollChooser: (() => void) | null = null;
 	if (options.mode === "companion") {
 		stream = createYaziEventStream({
 			path: streamPath,
@@ -360,7 +376,7 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 			stop(reason);
 		});
 	} else {
-		const pollChooser = (): void => {
+		pollChooser = (): void => {
 			if (stopped || alive()) return;
 			const raw = readOptional(chooserPath);
 			const cwd = readOptional(cwdPath).trim() || paneCwd;
@@ -372,15 +388,26 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 		chooserTimer = setInterval(pollChooser, options.pollMs ?? YAZI_STREAM_POLL_MS);
 		chooserTimer.unref();
 	}
+	unsubscribeGone = options.mux.onPaneGone?.((record) => {
+		if (stopped || record.ref.paneId !== currentPane.paneId) return;
+		if (options.mode === "companion") {
+			stream?.stop("pane-gone");
+			stop("pane-gone");
+		} else {
+			pollChooser?.();
+		}
+	});
 
 	const session: YaziSession = {
 		mode: options.mode,
-		pane,
+		get pane(): Readonly<MuxPaneRef> {
+			return currentPane;
+		},
 		token,
 		profile: managedProfile,
 		snapshot: () => ({
 			mode: options.mode,
-			paneId: pane.paneId,
+			paneId: currentPane.paneId,
 			paneCwd,
 			instanceId,
 			lastLineAt: stream?.stats().lastLineAt ?? null,
@@ -395,30 +422,60 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 			});
 			return pushed;
 		},
-		visibility: () => options.mux.dockVisibility("files"),
+		visibility: () => {
+			if (!alive()) return "closed";
+			return options.mux.isParked(currentPane.paneId) ? "hidden" : "visible";
+		},
 		async hide(): Promise<string | null> {
-			let reason: string | null = null;
-			const hidden = await options.mux.hideDock("files", {
-				onFailure: (failure) => {
-					reason = failure.message;
-				},
-			});
-			return hidden ? null : `the files pane did not hide: ${reason ?? "the pane host refused"}`;
+			if (!alive()) return "the files tab is closed";
+			if (options.mux.isParked(currentPane.paneId)) return null;
+			const parked = await options.mux.parkPane(currentPane.paneId);
+			if (parked === null) {
+				refreshPane();
+				return "the files tab did not hide: the pane host refused";
+			}
+			applyMovedRef(parked);
+			refreshPane();
+			return null;
 		},
 		async show(): Promise<string | null> {
+			if (!alive()) return "the files tab is closed";
+			if (!options.mux.isParked(currentPane.paneId)) return null;
 			let reason: string | null = null;
-			const ref = await options.mux.showDock("files", {
-				onFailure: (failure) => {
-					reason = failure.message;
+			const woken = await options.mux.wakePane(currentPane.paneId, {
+				onRefused: (message) => {
+					reason = message;
 				},
 			});
-			return ref === null ? `the files pane stayed hidden: ${reason ?? "the pane host refused"}` : null;
+			if (!woken.ok) {
+				refreshPane();
+				return `the files tab stayed hidden: ${reason ?? "the pane host refused"}`;
+			}
+			applyMovedRef(woken.ref);
+			refreshPane();
+			return null;
 		},
-		async close(): Promise<void> {
+		async close(closeOptions?: { detachOnUnreachable?: boolean }): Promise<boolean> {
+			if (stopped) return true;
+			const closed = await options.mux.closePane(currentPane.paneId);
+			if (!closed && alive()) {
+				if (closeOptions?.detachOnUnreachable) {
+					// Process teardown: stop local watchers without removing transport files
+					// while the remote pane is not confirmed closed; stale sweep reclaims them
+					// after this process exits.
+					stopped = true;
+					unsubscribeMoved?.();
+					unsubscribeGone?.();
+					stream?.stop();
+					if (chooserTimer) clearInterval(chooserTimer);
+					chooserTimer = null;
+				}
+				return false;
+			}
 			stream?.stop();
 			stop("stopped");
-			await options.mux.closePane(pane.paneId);
 			removeTransportFiles();
+			return true;
 		},
 	};
 	return { status: "opened", session };

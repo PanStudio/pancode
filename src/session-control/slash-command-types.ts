@@ -214,7 +214,7 @@ type SlashCommandVariant =
 	| { kind: "panes-close"; target: string }
 	/** Bare `/panes peer`: the peers this machine can open. */
 	| { kind: "panes-peers" }
-	/** `/files`: toggle the files pane; `hide` parks it with Yazi running; `close` ends it; `pick` borrows it for one selection. */
+	/** `/files`: open, reveal, or focus the full-window files tab; `hide` parks it with Yazi running; `close` ends it; `pick` borrows it for one selection. */
 	| { kind: "files"; action: "toggle" | "open" | "hide" | "close" | "pick" }
 	| { kind: "board"; action: "toggle" | "hide" | "close" | { view: string } }
 	| { kind: "thinking-set"; level: string }

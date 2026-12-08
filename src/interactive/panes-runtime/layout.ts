@@ -54,6 +54,7 @@ const RESERVED_PANE_NAMES: ReadonlySet<string> = new Set([
 	"all",
 	"pancode",
 	"main",
+	"files",
 	"parked",
 	PARKING_TAB_LABEL,
 	...DOCK_SLOTS,
@@ -513,7 +514,9 @@ export function createPanesLayoutOperations(
 	const isDockControllerPane = (record: MuxPaneRecord): boolean =>
 		isFilesControllerPane(record) || isWatchControllerPane(record) || isBoardControllerPane(record);
 	const isSingletonDockPane = (record: MuxPaneRecord): boolean =>
-		isDockControllerPane(record) || ctx.mux.docks().some((dock) => dock.paneId === record.ref.paneId);
+		record.purpose === "files" ||
+		isDockControllerPane(record) ||
+		ctx.mux.docks().some((dock) => dock.paneId === record.ref.paneId);
 
 	const closeOwnedPane = async (record: MuxPaneRecord): Promise<boolean> => {
 		if (isFilesControllerPane(record)) return await (ctx.getYazi()?.close() ?? Promise.resolve(false));
@@ -677,6 +680,9 @@ export function createPanesLayoutOperations(
 				await ctx.mux.liveSnapshot();
 				const tab = findOwnedTabByName(ctx.mux.ownedTabs(), trimmed);
 				if (tab) {
+					if (tab.managedFiles === true) {
+						return { status: "refused", reason: `cannot rename reserved '${tab.name}' tab` };
+					}
 					const collision = await findNameCollision(ctx.mux, checked.name, { excludeTabId: tab.tabId });
 					if (collision !== null) return { status: "refused", reason: collision };
 					const ok = await ctx.mux.renameTab(tab.tabId, checked.name);
@@ -688,7 +694,13 @@ export function createPanesLayoutOperations(
 				if (pane) {
 					const oldName = paneDisplayName(pane);
 					if (isSingletonDockPane(pane)) {
-						return { status: "refused", reason: `cannot rename reserved dock pane '${oldName}'` };
+						return {
+							status: "refused",
+							reason:
+								pane.purpose === "files"
+									? `cannot rename reserved files pane '${oldName}'`
+									: `cannot rename reserved dock pane '${oldName}'`,
+						};
 					}
 					const collision = await findNameCollision(ctx.mux, checked.name, { excludePaneId: pane.ref.paneId });
 					if (collision !== null) return { status: "refused", reason: collision };
@@ -762,7 +774,7 @@ export function createPanesLayoutOperations(
 					const res = await ctx.getYazi()?.hide();
 					return res?.status === "hidden"
 						? { status: "parked", name }
-						: { status: "refused", reason: res?.reason ?? "could not park the files pane" };
+						: { status: "refused", reason: res?.reason ?? "could not park the files tab" };
 				}
 				if (isWatchControllerPane(pane)) {
 					return (await ctx.getWatch()?.hide())
@@ -774,8 +786,10 @@ export function createPanesLayoutOperations(
 						? { status: "parked", name }
 						: { status: "refused", reason: "could not park the board pane" };
 				}
-				const ok = await ctx.mux.parkPane(pane.ref.paneId);
-				return ok ? { status: "parked", name } : { status: "refused", reason: `could not park pane '${name}'` };
+				const parked = await ctx.mux.parkPane(pane.ref.paneId);
+				return parked !== null
+					? { status: "parked", name }
+					: { status: "refused", reason: `could not park pane '${name}'` };
 			});
 		},
 
@@ -786,6 +800,12 @@ export function createPanesLayoutOperations(
 				if (!pane) return { status: "not-found", target: target.trim() };
 				const name = paneDisplayName(pane);
 				if (!ctx.mux.isParked(pane.ref.paneId)) return { status: "woken", name };
+				if (isFilesControllerPane(pane)) {
+					const res = await ctx.getYazi()?.open({ focus: false });
+					return res?.status === "opened"
+						? { status: "woken", name }
+						: { status: "refused", reason: res && "reason" in res ? res.reason : "could not wake the files tab" };
+				}
 				if (isWatchControllerPane(pane)) {
 					return (await ctx.getWatch()?.ensureOpen())
 						? { status: "woken", name }

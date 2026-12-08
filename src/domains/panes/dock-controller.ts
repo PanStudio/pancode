@@ -5,8 +5,9 @@
  *
  * A dock is a pane in a fixed position relative to PanCode's anchor pane with a
  * target share of the anchor's axis, a minimum size in cells, and a managed
- * lifecycle. Four slots exist: `workers` and `board` to the right of the anchor, sharing that column (the TUI shows
- * one and parks the other), and `files` and `extension` below it. Ad-hoc utility panes are not docks: only their placement
+ * lifecycle. Three slots exist: `workers` and `board` to the right of the anchor, sharing that column (the TUI shows
+ * one and parks the other), and `extension` below it. The files view runs in its own full-window `files` tab rather
+ * than a fractional split dock. Ad-hoc utility panes are not docks: only their placement
  * ({@link planUtilityPlacement}) is decided here, against the anchor's width and the dock column.
  *
  * The controller owns geometry only. Ownership stays in the pane registry,
@@ -45,7 +46,7 @@ import {
 } from "./types.js";
 
 /** The managed dock positions, in the order the dock report lists them. */
-export const DOCK_SLOTS = ["files", "workers", "board", "extension"] as const;
+export const DOCK_SLOTS = ["workers", "board", "extension"] as const;
 export type DockSlot = (typeof DOCK_SLOTS)[number];
 
 interface DockSpec {
@@ -71,7 +72,6 @@ const DOCK_SPECS: Readonly<Record<DockSlot, DockSpec>> = {
 	board: { slot: "board", direction: "right", defaultShare: 0.34, minCells: 40 },
 	// Views need rows; splitting down preserves the workers dock to the right.
 	extension: { slot: "extension", direction: "down", defaultShare: 0.3, minCells: 12 },
-	files: { slot: "files", direction: "down", defaultShare: 0.3, minCells: 12 },
 };
 
 /** Label of the tab hidden docks wait in, so the operator can tell whose panes they are. */
@@ -350,10 +350,12 @@ interface DockControllerOptions {
 	isOwnedPane?: (paneId: string) => boolean;
 	/** Canonical owned tab name for a tab id, so waking the last pane recreates its named tab. */
 	tabNameFor?: (tabId: string) => string | null;
+	/** True when `tabId` is PanCode's dedicated full-window files tab. */
+	isManagedFilesTab?: (tabId: string) => boolean;
 	/** Current live tab id for an owned tab name, so waking joins an existing logical tab instead of duplicating it. */
 	liveTabIdForName?: (name: string) => string | null;
 	/** Called when waking a pane recreates an owned named tab that closed when emptied. */
-	onTabRecreated?: (tabId: string, workspaceId: string, name: string) => void;
+	onTabRecreated?: (tabId: string, workspaceId: string, name: string, managedFiles?: boolean) => void;
 }
 
 type DockWakeResult = {
@@ -401,6 +403,10 @@ export interface DockController {
 		cwd?: string;
 		env?: Readonly<Record<string, string>>;
 		share?: number;
+		/** When set, waking this parked pane recreates a dedicated tab with this name instead of splitting the anchor. */
+		homeTabName?: string;
+		/** True when this parked pane belongs to PanCode's dedicated full-window files tab. */
+		managedFiles?: boolean;
 	}): Promise<MuxPaneRef>;
 	/** Park any owned pane (dock or named pane) into the shared parking tab with its process alive. */
 	parkPane(paneId: string): Promise<MuxPaneRef | null>;
@@ -433,6 +439,7 @@ interface ParkedPane {
 	tabId: string;
 	homeTabId: string;
 	homeTabName: string | null;
+	managedFiles?: boolean;
 	/** Owned/anchor neighbor pane ids in preference order (sibling subtree first, then tab). */
 	neighborPaneIds: string[];
 	direction: "right" | "down";
@@ -585,7 +592,7 @@ interface ParkedMoveDeps {
 	move: (request: MuxPaneMoveRequest) => Promise<MuxPaneMoveResult>;
 	resyncTab: (paneId?: string) => Promise<void>;
 	liveTabIdForName?: (name: string) => string | null;
-	onTabRecreated?: (tabId: string, workspaceId: string, name: string) => void;
+	onTabRecreated?: (tabId: string, workspaceId: string, name: string, managedFiles?: boolean) => void;
 	parkedByPane: Map<string, ParkedPane>;
 }
 
@@ -600,8 +607,14 @@ async function wakeParkedNamedPane(
 	const anchorGeo = await client.paneLayout(anchorPaneId);
 	const panes = await client.paneList(anchorGeo.workspaceId);
 	// Resolve logical named tab against currently live owned tabs so waking joins a recreated or reused tab of that name.
-	const liveNamedTabId = parked.homeTabName !== null ? (liveTabIdForName?.(parked.homeTabName) ?? null) : null;
-	const effectiveHomeTabId = liveNamedTabId ?? parked.homeTabId;
+	// The dedicated managed files tab always wakes as its own unsplit full-window tab and never joins an unrelated tab.
+	const liveNamedTabId =
+		parked.managedFiles === true
+			? null
+			: parked.homeTabName !== null
+				? (liveTabIdForName?.(parked.homeTabName) ?? null)
+				: null;
+	const effectiveHomeTabId = parked.managedFiles === true ? "" : (liveNamedTabId ?? parked.homeTabId);
 	const homeTabPanes = panes.filter((entry) => entry.tabId === effectiveHomeTabId && entry.paneId !== paneId);
 	// If this was the last pane in a named owned tab and no live tab with that name exists, recreate it by name.
 	if (homeTabPanes.length === 0 && parked.homeTabName !== null) {
@@ -614,11 +627,14 @@ async function wakeParkedNamedPane(
 			return null;
 		}
 		parkedByPane.delete(paneId);
-		onTabRecreated?.(moved.pane.tabId, moved.pane.workspaceId, parked.homeTabName);
-		// Point any other parked panes from the same logical tab at this recreated tab id.
-		const targetLower = parked.homeTabName.toLowerCase();
-		for (const other of parkedByPane.values()) {
-			if (other.homeTabName?.toLowerCase() === targetLower) other.homeTabId = moved.pane.tabId;
+		onTabRecreated?.(moved.pane.tabId, moved.pane.workspaceId, parked.homeTabName, parked.managedFiles === true);
+		if (parked.managedFiles !== true) {
+			// Point any other parked panes from the same logical tab at this recreated tab id.
+			const targetLower = parked.homeTabName.toLowerCase();
+			for (const other of parkedByPane.values()) {
+				if (other.managedFiles === true) continue;
+				if (other.homeTabName?.toLowerCase() === targetLower) other.homeTabId = moved.pane.tabId;
+			}
 		}
 		await resyncTab(moved.pane.paneId);
 		return { ref: moved.pane };
@@ -720,6 +736,7 @@ async function parkNonDockPane(
 		client: MuxClient;
 		isUsableTarget: (paneId: string) => boolean;
 		tabNameFor?: (tabId: string) => string | null;
+		isManagedFilesTab?: (tabId: string) => boolean;
 		moveToParkingTab: (paneId: string) => Promise<MuxPaneMoveResult>;
 		resyncTab: (paneId?: string) => Promise<void>;
 		parkedByPane: Map<string, ParkedPane>;
@@ -740,12 +757,14 @@ async function parkNonDockPane(
 		neighborPaneIds.push(candidate);
 	}
 	const homeTabName = deps.tabNameFor?.(tree.tabId) ?? null;
+	const managedFiles = deps.isManagedFilesTab?.(tree.tabId) === true;
 	const moved = await deps.moveToParkingTab(paneId);
 	if (!moved.changed) return null;
 	deps.parkedByPane.set(moved.pane.paneId, {
 		tabId: moved.pane.tabId,
 		homeTabId: tree.tabId,
 		homeTabName,
+		...(managedFiles ? { managedFiles: true } : {}),
 		neighborPaneIds,
 		direction,
 		paneIsSecond,
@@ -1063,8 +1082,9 @@ export function createDockController(options: DockControllerOptions): DockContro
 				const pane = await spawnInParkingTab(geometry.workspaceId, spawn);
 				parkedByPane.set(pane.paneId, {
 					tabId: pane.tabId,
-					homeTabId: geometry.tabId,
-					homeTabName: null,
+					homeTabId: openOptions.homeTabName !== undefined ? "" : geometry.tabId,
+					homeTabName: openOptions.homeTabName ?? null,
+					...(openOptions.managedFiles ? { managedFiles: true } : {}),
 					neighborPaneIds: [anchorPaneId],
 					direction: "right",
 					paneIsSecond: true,
@@ -1091,6 +1111,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 						client,
 						isUsableTarget,
 						...(options.tabNameFor ? { tabNameFor: options.tabNameFor } : {}),
+						...(options.isManagedFilesTab ? { isManagedFilesTab: options.isManagedFilesTab } : {}),
 						moveToParkingTab,
 						resyncTab,
 						parkedByPane,
@@ -1140,6 +1161,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 			// Parking the last pane may already have retired the original host tab id.
 			const previous = previousName.toLowerCase();
 			for (const parked of parkedByPane.values()) {
+				if (parked.managedFiles === true) continue;
 				if (parked.homeTabName?.toLowerCase() === previous) parked.homeTabName = name;
 			}
 		},

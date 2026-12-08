@@ -505,8 +505,9 @@ function readEvent(line: Record<string, unknown>): MuxEvent | null {
 		return { kind: leaveKind, paneId, workspaceId };
 	}
 	if (wireKind === "pane_moved") {
-		// The move rewrites the pane id; the payload carries the new pane record
-		// plus the id it replaced, and consumers continue from the new one.
+		// A move carries the replacement pane record plus the previous id (which
+		// stock herdr 0.9.5 may preserve or rewrite), and consumers continue from
+		// the replacement record.
 		const pane = asRecord(data.pane);
 		const previousPaneId = data.previous_pane_id;
 		if (!pane || typeof previousPaneId !== "string") return null;

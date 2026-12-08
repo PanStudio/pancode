@@ -154,7 +154,6 @@ settings:
         mode: companion
         profile: managed
         followCwd: true
-        ratio: 0.3
   integrations:
     externalAgents:
       defaults:

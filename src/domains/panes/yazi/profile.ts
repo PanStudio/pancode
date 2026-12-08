@@ -149,7 +149,7 @@ desc = "Enter the directory, or send the selection to PanCode"
 [[mgr.prepend_keymap]]
 on   = "<A-e>"
 run  = ${JSON.stringify(dockTap)}
-desc = "Hide the files pane and return to PanCode"
+desc = "Return to PanCode (press twice quickly to close the files tab)"
 
 [[mgr.prepend_keymap]]
 on   = ";"
