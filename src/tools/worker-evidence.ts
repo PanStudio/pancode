@@ -24,7 +24,7 @@ import { hostCheckBaseNote, hostCheckNotRunNote } from "../domains/dispatch/host
 import { landCardClause } from "../domains/dispatch/merge-gate.js";
 import { settleFinishedRun } from "../domains/dispatch/run-settlement.js";
 import type { RunResult, RunResultDraft } from "../domains/dispatch/types.js";
-import { formatTrustAxes, formatTrustSummary } from "../domains/evidence/trust-projection.js";
+import { type FailingVerdict, formatTrustAxes, formatTrustSummary } from "../domains/evidence/trust-projection.js";
 import {
 	adaptRunTrustStatus,
 	type CanonicalTrustStatus,
@@ -385,7 +385,7 @@ export function runEvidenceLabels(
 	agentTraits?: (agentId: string) => ReadonlyArray<AgentTrait>,
 ): string[] {
 	const status = finishedRunTrustStatus(run, integrity);
-	const canonical = canonicalTrustLabels(status);
+	const canonical = canonicalTrustLabels(status, run);
 	if (integrity.state !== "verified")
 		return [...canonical, `run_integrity=${integrity.state.toUpperCase()} reason=${JSON.stringify(integrity.reason)}`];
 	const facts = run.facts;
@@ -502,8 +502,20 @@ function inlineDeliverableLabels(run: FinishedRun, inlineDeliverable: boolean): 
  * shared projection so the dispatch and monitor text can never spell a state
  * differently from `evidence inspect` or the board.
  */
-function canonicalTrustLabels(status: CanonicalTrustStatus): string[] {
-	return [`trust=${JSON.stringify(formatTrustSummary(status))}`, formatTrustAxes(status)];
+function canonicalTrustLabels(status: CanonicalTrustStatus, run: FinishedRun): string[] {
+	return [`trust=${JSON.stringify(formatTrustSummary(status, failingVerdictOf(status, run)))}`, formatTrustAxes(status)];
+}
+
+/**
+ * A review or verifier run's own conforming `fail` verdict, read from its delivered answer the way the label beside
+ * the trust line reads it, so that line names the verdict instead of a failed validation. The answer must also have
+ * passed the run's own contract: a bare reparse accepts a verdict the contract rejected, such as a verifier report
+ * that left out the assurance its recipe owes.
+ */
+export function failingVerdictOf(status: CanonicalTrustStatus, run: FinishedRun): FailingVerdict | undefined {
+	const contract = run.facts.quality?.resultContract;
+	if (contract?.conformance !== "pass" || reviewFindingCount(status, run) === undefined) return undefined;
+	return contract.sourceId.startsWith("agent-result-contract:verifier-report:") ? "verifier" : "review";
 }
 
 /**

@@ -134,10 +134,20 @@ export function unexecutedHostChecksClause(authorityId: string): string | undefi
 }
 
 /**
+ * A review or verifier run whose own conforming verdict was `fail`. Its result contract settles with quality `fail`,
+ * so the axis reads failed by `result-quality` exactly as a malformed answer or a pass the grade lowered does; only a
+ * caller holding the delivered answer can tell them apart, and it passes this so the line names the verdict.
+ */
+export type FailingVerdict = "review" | "verifier";
+
+/**
  * The validation clause names its claimant, because "grounded" alone hides
  * the difference between a host-run check and a self-reported one.
  */
-export function validationClause(status: Pick<CanonicalTrustStatus, "validationGrounding">): string {
+export function validationClause(
+	status: Pick<CanonicalTrustStatus, "validationGrounding">,
+	verdict?: FailingVerdict,
+): string {
 	const entry = status.validationGrounding;
 	const word = trustStateWord("validationGrounding", entry.state);
 	if (entry.state === "unknown" && entry.authority.id === "host-verification-baseline-failed")
@@ -151,7 +161,8 @@ export function validationClause(status: Pick<CanonicalTrustStatus, "validationG
 			.map((artifact) => artifact.id.slice(OBSERVED_COMMAND_PREFIX.length));
 		return `validation observed ${entry.state === "validated" ? "passing" : "failing"}: ${commands.join(", ")}`;
 	}
-	if (entry.state === "failed" && entry.authority.id === "result-quality") return "recorded validation failed";
+	if (entry.state === "failed" && entry.authority.id === "result-quality")
+		return verdict === undefined ? "recorded validation failed" : `${verdict} verdict: fail`;
 	if (entry.state === "validated" || entry.state === "failed") return `${word} by ${entry.authority.id}`;
 	// A named external system that could not observe the run is worth naming;
 	// the historical-format placeholder is not an authority anyone can ask.
@@ -163,16 +174,17 @@ export function validationClause(status: Pick<CanonicalTrustStatus, "validationG
  * The compact human body. Clause order is fixed: integrity, validation with
  * its claimant, independent review, context, completion. Every
  * surface prints this body verbatim, so two surfaces can only disagree by
- * reading different canonical input.
+ * reading different canonical input, or by one holding the run's delivered
+ * answer and naming its own failing verdict.
  */
-export function formatTrustSummary(status: CanonicalTrustStatus): string {
-	return trustSummaryClauses(status).join("; ");
+export function formatTrustSummary(status: CanonicalTrustStatus, verdict?: FailingVerdict): string {
+	return trustSummaryClauses(status, verdict).join("; ");
 }
 
-function trustSummaryClauses(status: CanonicalTrustStatus): string[] {
+function trustSummaryClauses(status: CanonicalTrustStatus, verdict?: FailingVerdict): string[] {
 	return [
 		integrityClause(status),
-		validationClause(status),
+		validationClause(status, verdict),
 		trustStateWord("independentReview", status.independentReview.state),
 		trustStateWord("contextProvenance", status.contextProvenance.state),
 		trustStateWord("completionEvidence", status.completionEvidence.state),

@@ -34,6 +34,7 @@ import { runHostVerification } from "../../src/domains/dispatch/host-verificatio
 import type { DispatchRequest } from "../../src/domains/dispatch/index.js";
 import { withVerificationSlot } from "../../src/domains/dispatch/verification-slot.js";
 import type { CanonicalTrustStatus } from "../../src/domains/evidence/index.js";
+import { validationClause } from "../../src/domains/evidence/trust-projection.js";
 import { classifyVerifiability, verifiabilityRoute } from "../../src/domains/evidence/verifiability.js";
 import type { ClassifierCall } from "../../src/domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
@@ -63,7 +64,7 @@ import {
 } from "../../src/tools/verify/task-gates.js";
 import { discoverToolchainChecks } from "../../src/tools/verify/toolchain-checks.js";
 import type { FinishedRun } from "../../src/tools/worker-evidence.js";
-import { workerTextLabel } from "../../src/tools/worker-evidence.js";
+import { failingVerdictOf, workerTextLabel } from "../../src/tools/worker-evidence.js";
 import { loopSafety } from "../harness/loop-guard.js";
 import { isolatePancodeEnv, isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
@@ -1225,6 +1226,17 @@ describe("verifier review verdict label", () => {
 				workerTextLabel(failedBy("host-observed-command"), verifierRun(failVerdict)),
 				"worker claims (validation failed; a check ran and did not pass):",
 			);
+		});
+
+		it("names the run's own conforming fail verdict in the trust line, never an answer its contract rejected", () => {
+			const status = failedBy("result-quality");
+			const clause = (conformance: string): string => {
+				const run = verifierRun(failVerdict);
+				const sourceId = "agent-result-contract:verifier-report:abc";
+				const sealed = { ...run, facts: { quality: { resultContract: { sourceId, conformance } } } };
+				return validationClause(status, failingVerdictOf(status, sealed as unknown as FinishedRun));
+			};
+			deepStrictEqual([clause("pass"), clause("fail")], ["verifier verdict: fail", "recorded validation failed"]);
 		});
 	});
 });

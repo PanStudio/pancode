@@ -293,7 +293,14 @@ trust v1: grounded; sealed; grounded by host-verification; not independently rev
 | `completion evidenced` / `completion unevidenced` / `completion limited` / `completion not recorded` | Completion evidence | What did the finish contract observe? |
 
 `inferred` is the word for an `ungrounded` claim. A failure that comes from
-the run's recorded quality reads `recorded validation failed` and no claimant. Every
+the run's recorded quality reads `recorded validation failed` and no claimant.
+The dispatch and monitor results hold the run's delivered answer, so there a
+review or verifier run whose own conforming verdict was `fail` reads
+`review verdict: fail` or `verifier verdict: fail` instead: it rejected what
+it judged, which is its finding. An answer the run's contract rejected, a pass
+the grade lowered, and a verifier `fail` whose failed checks could not run
+still read `recorded validation failed`, as do `evidence inspect`, the monitor
+status and `/view`, which do not pass the verdict. Every
 `unknown` and `absent` state prints as such, so what remains unknown is
 part of the line, never an omission.
 
