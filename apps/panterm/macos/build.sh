@@ -686,8 +686,12 @@ for triple in "${BUILD_TARGETS[@]}"; do
 	fi
 
 	rm -rf "$VERIFY_DIR"
+	ARCHIVE_SHA="$(sha256_of "$ARCHIVE_OUT")"
+	SIDECAR_TMP="${ARCHIVE_OUT}.sha256.tmp.$$"
+	printf '%s  %s\n' "$ARCHIVE_SHA" "$ARCHIVE_NAME" > "$SIDECAR_TMP"
+	mv -f "$SIDECAR_TMP" "${ARCHIVE_OUT}.sha256"
 	PRODUCED_ARCHIVES+=("$ARCHIVE_OUT")
-	log "archive ready: $ARCHIVE_OUT ($(sha256_of "$ARCHIVE_OUT"))"
+	log "archive ready: $ARCHIVE_OUT ($ARCHIVE_SHA)"
 done
 
 log "macOS PanTerm build complete:"

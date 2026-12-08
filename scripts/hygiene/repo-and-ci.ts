@@ -9,7 +9,13 @@ import { parse as parseYaml } from "yaml";
 import { collectFiles, fail, gitIgnored, readRoot, root, runProcess } from "./context.js";
 
 export function checkCiScripts(): void {
-	type Step = { "continue-on-error"?: boolean; env?: Record<string, string>; run?: string; uses?: string };
+	type Step = {
+		"continue-on-error"?: boolean;
+		env?: Record<string, string>;
+		run?: string;
+		uses?: string;
+		with?: Record<string, unknown>;
+	};
 	type Job = {
 		name?: string;
 		if?: string;
@@ -32,7 +38,7 @@ export function checkCiScripts(): void {
 		fail("ci-scripts", "ci.yml defaults to read-only contents");
 	const releaseJobs = ["tested-run", "publish"];
 	const releaseOnly = `\${{ github.event_name == 'workflow_dispatch' && inputs.release }}`;
-	const pushOnlyJobs = new Set(["test", "build", "install"]);
+	const pushOnlyJobs = new Set(["test", "panterm-macos", "build", "install"]);
 	const requiredChecks = new Set(["ci-22", "ci-24"]);
 	const nonReleaseIf = `\${{ !inputs.release }}`;
 	const pushOnlyIf = `\${{ !inputs.release && github.event_name != 'pull_request' }}`;
@@ -73,6 +79,39 @@ export function checkCiScripts(): void {
 			)
 		)
 			fail("ci-scripts", `the push-run test job must run the ${tier} tier against the built tarball`);
+	const pantermMacos = jobs["panterm-macos"];
+	if (pantermMacos?.name !== "panterm (macos)")
+		fail("ci-scripts", "preserve the panterm (macos) job name that tested-run.mjs requires");
+	if (
+		!pantermMacos?.steps?.some(
+			(step) =>
+				step.run?.includes("apps/panterm/macos/build.sh") &&
+				step.run.includes("--target all") &&
+				step.run.includes("darwin-arm64") &&
+				step.run.includes("darwin-x64"),
+		)
+	)
+		fail("ci-scripts", "panterm-macos must build and check both darwin-arm64 and darwin-x64 archives");
+	if (
+		!pantermMacos?.steps?.some(
+			(step) => step.uses?.startsWith("actions/upload-artifact@") && step.with?.name === "panterm-macos",
+		)
+	)
+		fail("ci-scripts", "panterm-macos must upload the panterm-macos artifact");
+	const buildNeeds = Array.isArray(jobs.build?.needs) ? jobs.build.needs : jobs.build?.needs ? [jobs.build.needs] : [];
+	if (!buildNeeds.includes("panterm-macos")) fail("ci-scripts", "build must consume panterm-macos");
+	if (
+		!jobs.build?.steps?.some(
+			(step) => step.uses?.startsWith("actions/download-artifact@") && step.with?.name === "panterm-macos",
+		)
+	)
+		fail("ci-scripts", "build must download the panterm-macos artifact");
+	if (
+		!jobs.build?.steps?.some(
+			(step) => step.run?.includes("scripts/release/build.mjs") && step.run.includes("--panterm-dir"),
+		)
+	)
+		fail("ci-scripts", "build must pass --panterm-dir to scripts/release/build.mjs");
 	const tested = jobs["tested-run"];
 	const publish = jobs.publish;
 	if (tested?.name !== "tested run" || publish?.name !== "publish")

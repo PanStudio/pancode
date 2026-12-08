@@ -32,6 +32,7 @@ const RELEASE_JOBS = new Set(["tested run", "publish"]);
 const REQUIRED_JOBS = [
 	"check",
 	"test",
+	"panterm (macos)",
 	"build",
 	"ci (22)",
 	"ci (24)",

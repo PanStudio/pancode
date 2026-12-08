@@ -193,10 +193,55 @@ jobs:
       - name: Run the GUI tier against the built tarball
         run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier gui
 
+  panterm-macos:
+    name: panterm (macos)
+    if: ${{ !inputs.release && github.event_name != 'pull_request' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Use runner scratch for temporary files
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/panterm-work/dl
+            ${{ runner.temp }}/panterm-work/tools
+            ${{ runner.temp }}/panterm-work/cargo-home/registry
+            ${{ runner.temp }}/panterm-work/cargo-home/git
+          key: panterm-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/panterm/**') }}
+          restore-keys: |
+            panterm-macos-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build, codesign and smoke-test macOS PanTerm.app archives
+        run: |
+          apps/panterm/macos/build.sh \
+            --target all \
+            --work-dir "$RUNNER_TEMP/panterm-work" \
+            --out-dir "$RUNNER_TEMP/panterm-macos"
+          for arch in darwin-arm64 darwin-x64; do
+            matches=("$RUNNER_TEMP/panterm-macos"/panterm-*-"$arch".tar.gz)
+            if [ "${#matches[@]}" -ne 1 ] || [ ! -f "${matches[0]}" ] || [ ! -f "${matches[0]}.sha256" ]; then
+              echo "expected exactly one PanTerm archive and .sha256 sidecar for $arch" >&2
+              ls -la "$RUNNER_TEMP/panterm-macos" >&2 || true
+              exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: panterm-macos
+          path: |
+            ${{ runner.temp }}/panterm-macos/panterm-*-darwin-*.tar.gz
+            ${{ runner.temp }}/panterm-macos/panterm-*-darwin-*.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   build:
     name: build
     if: ${{ !inputs.release && github.event_name != 'pull_request' }}
-    needs: build-npm
+    needs: [build-npm, panterm-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -215,6 +260,10 @@ jobs:
         with:
           name: npm-tarball
           path: ${{ runner.temp }}/npm-tarball
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: panterm-macos
+          path: ${{ runner.temp }}/panterm-macos
       # The committed native binaries rebuild byte for byte with the pinned zig. Its archive is pinned by SHA-256 in
       # scripts/build/pinned-zig.mjs and checked on every use.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -231,7 +280,7 @@ jobs:
           path: ${{ runner.temp }}/pancode-node-cache
           key: node-runtime-${{ hashFiles('scripts/release/node-runtime.json') }}
       - name: Build every bundle, the installers and the website from the built tarball
-        run: node scripts/release/build.mjs --out "$RUNNER_TEMP/release" --from-npm "$RUNNER_TEMP/npm-tarball" --targets all
+        run: node scripts/release/build.mjs --out "$RUNNER_TEMP/release" --from-npm "$RUNNER_TEMP/npm-tarball" --targets all --panterm-dir "$RUNNER_TEMP/panterm-macos"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
