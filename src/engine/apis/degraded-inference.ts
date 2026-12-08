@@ -70,8 +70,8 @@ interface DegradedInferenceOptions extends DegradedInferenceTiming {
 }
 
 interface DegradedInferenceWatchdog {
-	/** Record estimated tokens from streamed text/tool/reasoning deltas when no provider count is reported. */
-	setEstimatedCounts: (totalTokens: number, reasoningTokens: number) => void;
+	/** Record streamed text/tool/reasoning delta characters for fallback estimation and staleness tracking. */
+	recordDelta: (chars: number, isReasoning: boolean) => void;
 	/** Record cumulative provider-reported completion/reasoning counts (replaces estimates without double-counting). */
 	setReportedUsage: (usage: { completionTokens?: number; reasoningTokens?: number }) => void;
 	stop: () => void;
@@ -87,12 +87,30 @@ function finiteNonNegative(value: number | undefined): number {
 	return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
+function finiteNonNegativeOrUndefined(value: number | undefined): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
+}
+
+/**
+ * In OpenAI-compatible SSE streaming, `onProviderStreamEvent` observes a chunk's
+ * usage right before that same chunk's small delta pushes onto the stream. A
+ * single small trailing delta belongs to that reported chunk; multiple deltas or
+ * a large burst without a usage increase means the reported count has gone stale.
+ */
+const SINGLE_CHUNK_PAIRED_DELTA_MAX_CHARS = 64;
+
+function staleCharsAfterReport(deltas: number, totalCharsAfter: number, pairedDeltaChars: number): number {
+	if (deltas >= 2) return Math.max(0, totalCharsAfter - pairedDeltaChars);
+	if (deltas === 1 && totalCharsAfter > SINGLE_CHUNK_PAIRED_DELTA_MAX_CHARS) return totalCharsAfter;
+	return 0;
+}
+
 /**
  * Start watching a prediction's token rate. Call {@link
  * DegradedInferenceWatchdog.setReportedUsage} whenever provider usage arrives
- * and {@link DegradedInferenceWatchdog.setEstimatedCounts} as deltas arrive;
- * call `stop()` when the turn ends, in a `finally`, so a failed turn never
- * leaves a timer behind.
+ * and {@link DegradedInferenceWatchdog.recordDelta} as deltas arrive; call
+ * `stop()` when the turn ends, in a `finally`, so a failed turn never leaves a
+ * timer behind.
  */
 function startDegradedInferenceWatchdog(options: DegradedInferenceOptions): DegradedInferenceWatchdog {
 	const monotonicNow = options.monotonicNow ?? (() => performance.now());
@@ -100,14 +118,47 @@ function startDegradedInferenceWatchdog(options: DegradedInferenceOptions): Degr
 	const floor = options.floorTokensPerSecond ?? DEGRADED_FLOOR_TOKENS_PER_SECOND;
 	const pollMs = options.pollMs ?? 5_000;
 	const startedAt = monotonicNow();
-	let estimatedTotalTokens = 0;
-	let estimatedReasoningTokens = 0;
+	let totalChars = 0;
+	let reasoningChars = 0;
+	let nonReasoningChars = 0;
 	let reportedCompletionTokens = 0;
 	let reportedReasoningTokens = 0;
 	let hasReportedCompletion = false;
 	let hasReportedReasoning = false;
+	let completionDeltasSinceIncrease = 0;
+	let charsAfterCompletionIncrease = 0;
+	let completionPairedDeltaChars = 0;
+	let reasoningDeltasSinceIncrease = 0;
+	let reasoningCharsAfterIncrease = 0;
+	let reasoningPairedDeltaChars = 0;
 	let reported = false;
 	let stopped = false;
+
+	const currentReasoning = (): {
+		tokens: number;
+		source: WatchdogTokenSource | "none";
+		fromReported: boolean;
+	} => {
+		if (reportedReasoningTokens > 0) {
+			const stale = staleCharsAfterReport(
+				reasoningDeltasSinceIncrease,
+				reasoningCharsAfterIncrease,
+				reasoningPairedDeltaChars,
+			);
+			if (stale > 0) {
+				return {
+					tokens: reportedReasoningTokens + ceilChars(stale),
+					source: "estimated",
+					fromReported: true,
+				};
+			}
+			return { tokens: reportedReasoningTokens, source: "reported", fromReported: true };
+		}
+		if (reasoningChars > 0) {
+			return { tokens: ceilChars(reasoningChars), source: "estimated", fromReported: false };
+		}
+		return { tokens: 0, source: "none", fromReported: false };
+	};
 
 	const currentTotals = (): {
 		tokens: number;
@@ -115,19 +166,57 @@ function startDegradedInferenceWatchdog(options: DegradedInferenceOptions): Degr
 		reasoningTokens: number;
 		reasoningSource: WatchdogTokenSource | "none";
 	} => {
-		const useReported = hasReportedCompletion || hasReportedReasoning;
-		const tokens = useReported ? Math.max(reportedCompletionTokens, reportedReasoningTokens) : estimatedTotalTokens;
-		const reasoningTokens = hasReportedReasoning ? reportedReasoningTokens : estimatedReasoningTokens;
-		const reasoningSource: WatchdogTokenSource | "none" = hasReportedReasoning
-			? "reported"
-			: estimatedReasoningTokens > 0
-				? "estimated"
-				: "none";
+		const reasoning = currentReasoning();
+		if (reportedCompletionTokens > 0) {
+			const staleCompletion = staleCharsAfterReport(
+				completionDeltasSinceIncrease,
+				charsAfterCompletionIncrease,
+				completionPairedDeltaChars,
+			);
+			const baseTotal =
+				staleCompletion > 0 ? reportedCompletionTokens + ceilChars(staleCompletion) : reportedCompletionTokens;
+			if (reasoning.fromReported) {
+				const tokens = Math.max(baseTotal, reasoning.tokens);
+				return {
+					tokens,
+					tokenSource: staleCompletion > 0 || reasoning.source === "estimated" ? "estimated" : "reported",
+					reasoningTokens: reasoning.tokens,
+					reasoningSource: reasoning.source,
+				};
+			}
+			const clampedReasoning = Math.min(reasoning.tokens, baseTotal);
+			return {
+				tokens: baseTotal,
+				tokenSource: staleCompletion > 0 ? "estimated" : "reported",
+				reasoningTokens: clampedReasoning,
+				reasoningSource: clampedReasoning > 0 ? reasoning.source : "none",
+			};
+		}
+		if (reportedReasoningTokens > 0) {
+			const nonReasoningTokens = ceilChars(nonReasoningChars);
+			const tokens = reasoning.tokens + nonReasoningTokens;
+			return {
+				tokens,
+				tokenSource: reasoning.source === "reported" && nonReasoningTokens === 0 ? "reported" : "estimated",
+				reasoningTokens: reasoning.tokens,
+				reasoningSource: reasoning.source,
+			};
+		}
+		if (totalChars > 0) {
+			const estimatedTotal = ceilChars(totalChars);
+			const clampedReasoning = Math.min(ceilChars(reasoningChars), estimatedTotal);
+			return {
+				tokens: estimatedTotal,
+				tokenSource: "estimated",
+				reasoningTokens: clampedReasoning,
+				reasoningSource: clampedReasoning > 0 ? "estimated" : "none",
+			};
+		}
 		return {
-			tokens,
-			tokenSource: useReported ? "reported" : "estimated",
-			reasoningTokens,
-			reasoningSource,
+			tokens: 0,
+			tokenSource: hasReportedCompletion || hasReportedReasoning ? "reported" : "estimated",
+			reasoningTokens: 0,
+			reasoningSource: "none",
 		};
 	};
 
@@ -157,18 +246,50 @@ function startDegradedInferenceWatchdog(options: DegradedInferenceOptions): Degr
 	const timer = (options.setTimer ?? defaultTimer)(check, pollMs);
 
 	return {
-		setEstimatedCounts: (totalTokens, reasoningTokens) => {
-			estimatedTotalTokens = Math.max(estimatedTotalTokens, finiteNonNegative(totalTokens));
-			estimatedReasoningTokens = Math.max(estimatedReasoningTokens, finiteNonNegative(reasoningTokens));
+		recordDelta: (chars, isReasoning) => {
+			const n = finiteNonNegative(chars);
+			if (n === 0) return;
+			totalChars += n;
+			if (isReasoning) {
+				reasoningChars += n;
+				if (reportedReasoningTokens > 0) {
+					reasoningDeltasSinceIncrease += 1;
+					reasoningCharsAfterIncrease += n;
+					if (reasoningDeltasSinceIncrease === 1 && n <= SINGLE_CHUNK_PAIRED_DELTA_MAX_CHARS) {
+						reasoningPairedDeltaChars = n;
+					}
+				}
+			} else {
+				nonReasoningChars += n;
+			}
+			if (reportedCompletionTokens > 0) {
+				completionDeltasSinceIncrease += 1;
+				charsAfterCompletionIncrease += n;
+				if (completionDeltasSinceIncrease === 1 && n <= SINGLE_CHUNK_PAIRED_DELTA_MAX_CHARS) {
+					completionPairedDeltaChars = n;
+				}
+			}
 		},
 		setReportedUsage: (usage) => {
-			if (usage.completionTokens !== undefined && Number.isFinite(usage.completionTokens) && usage.completionTokens >= 0) {
+			const completion = finiteNonNegativeOrUndefined(usage.completionTokens);
+			if (completion !== undefined) {
 				hasReportedCompletion = true;
-				reportedCompletionTokens = Math.max(reportedCompletionTokens, Math.floor(usage.completionTokens));
+				if (completion > reportedCompletionTokens) {
+					reportedCompletionTokens = completion;
+					completionDeltasSinceIncrease = 0;
+					charsAfterCompletionIncrease = 0;
+					completionPairedDeltaChars = 0;
+				}
 			}
-			if (usage.reasoningTokens !== undefined && Number.isFinite(usage.reasoningTokens) && usage.reasoningTokens >= 0) {
+			const reasoning = finiteNonNegativeOrUndefined(usage.reasoningTokens);
+			if (reasoning !== undefined) {
 				hasReportedReasoning = true;
-				reportedReasoningTokens = Math.max(reportedReasoningTokens, Math.floor(usage.reasoningTokens));
+				if (reasoning > reportedReasoningTokens) {
+					reportedReasoningTokens = reasoning;
+					reasoningDeltasSinceIncrease = 0;
+					reasoningCharsAfterIncrease = 0;
+					reasoningPairedDeltaChars = 0;
+				}
 			}
 		},
 		stop: () => {
@@ -247,8 +368,10 @@ export function createDegradedInferenceStream(options: WatchDegradedInferenceOpt
 	const end = stream.end.bind(stream);
 	let watchdog: DegradedInferenceWatchdog | null = null;
 	let stopped = false;
-	let generatedCharsTotal = 0;
-	let reasoningCharsTotal = 0;
+	let preUsageNonReasoningChars = 0;
+	let preUsageReasoningChars = 0;
+	let postUsageNonReasoningChars = 0;
+	let postUsageReasoningChars = 0;
 	let pendingReportedUsage: { completionTokens?: number; reasoningTokens?: number } | null = null;
 	const aborted = (): boolean => options.signal?.aborted === true;
 	const stop = (): void => {
@@ -272,9 +395,9 @@ export function createDegradedInferenceStream(options: WatchDegradedInferenceOpt
 				report.tokenSource === "reported" ? `${report.tokens} reported tokens` : `~${report.tokens} estimated tokens`;
 			const rateText = report.tokenSource === "reported" ? `${rate} tok/s` : `~${rate} est. tok/s`;
 			const reasoningNote =
-				report.reasoningSource === "reported"
+				report.reasoningTokens > 0 && report.reasoningSource === "reported"
 					? `, including ${report.reasoningTokens} reported reasoning tokens`
-					: report.reasoningSource === "estimated"
+					: report.reasoningTokens > 0 && report.reasoningSource === "estimated"
 						? `, including ~${report.reasoningTokens} estimated reasoning tokens`
 						: "";
 			emitDegradedNotice({
@@ -298,16 +421,27 @@ export function createDegradedInferenceStream(options: WatchDegradedInferenceOpt
 	};
 	stream.reportReportedUsage = (usage) => {
 		if (stopped || aborted()) return;
+		const completion = finiteNonNegativeOrUndefined(usage.completionTokens);
+		const reasoning = finiteNonNegativeOrUndefined(usage.reasoningTokens);
+		if (completion === undefined && reasoning === undefined) return;
+		const sanitized = {
+			...(completion !== undefined ? { completionTokens: completion } : {}),
+			...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
+		};
 		if (watchdog !== null) {
-			watchdog.setReportedUsage(usage);
+			watchdog.setReportedUsage(sanitized);
 		} else {
+			preUsageNonReasoningChars += postUsageNonReasoningChars;
+			preUsageReasoningChars += postUsageReasoningChars;
+			postUsageNonReasoningChars = 0;
+			postUsageReasoningChars = 0;
 			pendingReportedUsage = {
 				...(pendingReportedUsage ?? {}),
-				...(usage.completionTokens !== undefined
-					? { completionTokens: Math.max(pendingReportedUsage?.completionTokens ?? 0, usage.completionTokens) }
+				...(completion !== undefined
+					? { completionTokens: Math.max(pendingReportedUsage?.completionTokens ?? 0, completion) }
 					: {}),
-				...(usage.reasoningTokens !== undefined
-					? { reasoningTokens: Math.max(pendingReportedUsage?.reasoningTokens ?? 0, usage.reasoningTokens) }
+				...(reasoning !== undefined
+					? { reasoningTokens: Math.max(pendingReportedUsage?.reasoningTokens ?? 0, reasoning) }
 					: {}),
 			};
 		}
@@ -316,18 +450,35 @@ export function createDegradedInferenceStream(options: WatchDegradedInferenceOpt
 		if (event.type === "start" && watchdog === null && !stopped && !aborted()) {
 			watchdog = startDegradedInferenceWatchdog({ ...options.timing, onDegraded });
 			runningWatchdogs.add(watchdog);
+			if (preUsageNonReasoningChars > 0) watchdog.recordDelta(preUsageNonReasoningChars, false);
+			if (preUsageReasoningChars > 0) watchdog.recordDelta(preUsageReasoningChars, true);
+			preUsageNonReasoningChars = 0;
+			preUsageReasoningChars = 0;
 			if (pendingReportedUsage !== null) {
 				watchdog.setReportedUsage(pendingReportedUsage);
 				pendingReportedUsage = null;
 			}
+			if (postUsageNonReasoningChars > 0) watchdog.recordDelta(postUsageNonReasoningChars, false);
+			if (postUsageReasoningChars > 0) watchdog.recordDelta(postUsageReasoningChars, true);
+			postUsageNonReasoningChars = 0;
+			postUsageReasoningChars = 0;
 		}
 		if (event.type === "text_delta" || event.type === "toolcall_delta") {
-			generatedCharsTotal += event.delta.length;
-			watchdog?.setEstimatedCounts(ceilChars(generatedCharsTotal), ceilChars(reasoningCharsTotal));
+			if (watchdog !== null) {
+				watchdog.recordDelta(event.delta.length, false);
+			} else if (pendingReportedUsage !== null) {
+				postUsageNonReasoningChars += event.delta.length;
+			} else {
+				preUsageNonReasoningChars += event.delta.length;
+			}
 		} else if (event.type === "thinking_delta") {
-			generatedCharsTotal += event.delta.length;
-			reasoningCharsTotal += event.delta.length;
-			watchdog?.setEstimatedCounts(ceilChars(generatedCharsTotal), ceilChars(reasoningCharsTotal));
+			if (watchdog !== null) {
+				watchdog.recordDelta(event.delta.length, true);
+			} else if (pendingReportedUsage !== null) {
+				postUsageReasoningChars += event.delta.length;
+			} else {
+				preUsageReasoningChars += event.delta.length;
+			}
 		}
 		if (event.type === "done" || event.type === "error") stop();
 		push(event);
