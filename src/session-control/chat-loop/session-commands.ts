@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { evaluateSkillToolSurface, skillSurfaceNames } from "../../core/skill-activation.js";
-import { toolLimitListMatches } from "../../core/tool-limit-flags.js";
-import { narrowTurnConstraints, snapshotTurnConstraints, toolSurfaceSources } from "../../core/turn-constraints.js";
+import { skillSurfaceNames, skillToolLimits } from "../../core/skill-activation.js";
+import { narrowTurnConstraints, snapshotTurnConstraints } from "../../core/turn-constraints.js";
 import type { WorkerContextSnapshot } from "../../domains/context/worker/contract.js";
 import { captureWorkerContext } from "../../domains/context/worker/snapshot.js";
 import type { ChatLoop } from "../chat-loop.js";
@@ -76,27 +75,20 @@ export function createChatLoopSessionCommands(
 		jobConstraints: () => {
 			const constraints = state.currentTurnConstraints;
 			const policy = state.currentPendingSkillPolicy ?? state.activeSkillSurface;
-			if (!policy) return snapshotTurnConstraints(constraints);
-			const allowedTools = (deps.toolRegistry?.listAll() ?? [])
-				.map((tool) => tool.name)
-				.filter(
-					(name) =>
-						evaluateSkillToolSurface(policy, name) === null &&
-						(constraints?.allowedTools === undefined || toolLimitListMatches(constraints.allowedTools, name)),
-				);
-			// The skill surface narrows the job, so a refusal must name it rather than
-			// blame a wider scope that still admits the tool.
+			const limits = skillToolLimits(policy);
+			if (!limits) return snapshotTurnConstraints(constraints);
+			const source = {
+				tools: limits.allowedTools ?? [],
+				source: `active skill tool surface (${skillSurfaceNames(policy).join(", ")})`,
+				remedy: "Recreate the job under the intended skill scope.",
+			};
 			return snapshotTurnConstraints({
 				...constraints,
-				allowedTools,
-				toolSurfaceSources: [
-					...toolSurfaceSources(constraints),
-					{
-						tools: allowedTools,
-						source: `active skill tool surface (${skillSurfaceNames(policy).join(", ")})`,
-						remedy: "Unload the narrowing skill or widen its allowed-tools, then recreate the job.",
-					},
-				],
+				...narrowTurnConstraints(constraints, {
+					...limits,
+					...(limits.deniedTools === undefined ? {} : { delegatedDeniedTools: limits.deniedTools }),
+					...(limits.allowedTools === undefined ? {} : { toolSurfaceSources: [source] }),
+				}),
 			});
 		},
 	};

@@ -98,6 +98,7 @@ export interface McpSkillActivation {
 	load(input: McpSkillLoadInput): Promise<ToolResult>;
 	/** Whether `name` is an MCP skill this session loaded. */
 	holds(name: string, sessionId: string | undefined): boolean;
+	release(sessionId: string | undefined, name: string): void;
 	readFile(input: McpSkillFileInput): Promise<ToolResult>;
 }
 
@@ -176,7 +177,7 @@ export function mcpSkillConfirmation(
 	loadInput: () => LoadSkillsInput,
 ): (args: Record<string, unknown>, context?: ToolConfirmationContext) => ToolConfirmation | undefined {
 	return (args, context) => {
-		if (args.scope !== "skills" || args.file !== undefined) return undefined;
+		if (args.scope !== "skills" || args.file !== undefined || args.release !== undefined) return undefined;
 		const name = typeof args.name === "string" ? args.name.trim() : "";
 		// Every MCP skill is named `<server id>:...`; a name without a colon names none.
 		if (!name.includes(":")) return undefined;
@@ -247,6 +248,7 @@ export function createMcpSkillActivation(deps: ContextMcpSkillDeps, cwd: () => s
 	};
 
 	return {
+		release,
 		confirmationFor(skill, sessionId) {
 			if (askRefusal() !== null) return undefined;
 			const origin = skill.mcp;
@@ -442,6 +444,7 @@ export function createMcpSkillActivation(deps: ContextMcpSkillDeps, cwd: () => s
 			if (pendingPolicy) {
 				pendingPolicy.loadedSkillNames.add(name);
 				pendingPolicy.loadedSkillPolicies.set(name, {
+					...(input.activation === "model" && options?.origin !== "harness" ? { modelOwned: true } : {}),
 					...(surface.allowedTools ? { allowedTools: surface.allowedTools } : {}),
 					...(surface.disallowedTools ? { disallowedTools: surface.disallowedTools } : {}),
 				});

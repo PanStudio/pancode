@@ -127,6 +127,8 @@ export interface TurnConstraints {
 	 * back to it; an explicit `delegatedTools` list stays the worker ceiling.
 	 */
 	readonly deniedTools?: readonly string[];
+	/** A job's skill denials also bound its descendants, even under a separate delegation allow-list. */
+	readonly delegatedDeniedTools?: readonly string[];
 	readonly skills?: "allowed" | "disabled";
 	/**
 	 * Enforced read-only ceiling, as a read-only dispatch has: admission admits
@@ -314,6 +316,7 @@ export function snapshotTurnConstraints(value: TurnConstraints | undefined): Tur
 		!isToolNameList(value.allowedTools) ||
 		!isToolNameList(value.delegatedTools) ||
 		!isToolNameList(value.deniedTools) ||
+		!isToolNameList(value.delegatedDeniedTools) ||
 		!isSurfaceSources(value.toolSurfaceSources) ||
 		!isSurfaceSources(value.delegatedToolSurfaceSources) ||
 		!isTurnBudget(value.budget) ||
@@ -339,6 +342,9 @@ export function snapshotTurnConstraints(value: TurnConstraints | undefined): Tur
 			? {}
 			: { delegatedTools: Object.freeze([...new Set(value.delegatedTools)].sort()) }),
 		...(value.deniedTools === undefined ? {} : { deniedTools: Object.freeze([...new Set(value.deniedTools)].sort()) }),
+		...(value.delegatedDeniedTools === undefined
+			? {}
+			: { delegatedDeniedTools: Object.freeze([...new Set(value.delegatedDeniedTools)].sort()) }),
 		...(value.budget === undefined ? {} : { budget: Object.freeze({ ...value.budget }) }),
 		...(value.turnPolicy === undefined ? {} : { turnPolicy: snapshotStepPolicy(value.turnPolicy) }),
 		...(value.dormantTurnPolicy === undefined ? {} : { dormantTurnPolicy: snapshotStepPolicy(value.dormantTurnPolicy) }),
@@ -415,6 +421,13 @@ function intersectLists(
 	];
 }
 
+function mergeDenials(
+	left: readonly string[] | undefined,
+	right: readonly string[] | undefined,
+): readonly string[] | undefined {
+	return left === undefined ? right : right === undefined ? left : [...new Set([...left, ...right])];
+}
+
 const MODE_BREADTH = { answer: 0, proposal: 1, change: 2 } as const;
 
 function narrowerMode(first: TurnConstraints["mode"], second: TurnConstraints["mode"]): TurnConstraints["mode"] {
@@ -442,10 +455,8 @@ export function narrowTurnConstraints(
 			? undefined
 			: intersectLists(session.delegatedTools ?? session.allowedTools, turn.delegatedTools ?? turn.allowedTools);
 	// A denial at any layer holds at every narrower one.
-	const deniedTools =
-		session.deniedTools === undefined && turn.deniedTools === undefined
-			? undefined
-			: [...new Set([...(session.deniedTools ?? []), ...(turn.deniedTools ?? [])])];
+	const deniedTools = mergeDenials(session.deniedTools, turn.deniedTools);
+	const delegatedDeniedTools = mergeDenials(session.delegatedDeniedTools, turn.delegatedDeniedTools);
 	const delegation = session.delegation === "forbidden" ? "forbidden" : turn.delegation;
 	const skills = session.skills === "disabled" ? "disabled" : turn.skills;
 	// Once any layer is read-only every narrower one is too (Z1).
@@ -465,6 +476,7 @@ export function narrowTurnConstraints(
 		...(skills === undefined ? {} : { skills }),
 		...(readOnly ? { readOnly: true as const } : {}),
 		...(deniedTools === undefined ? {} : { deniedTools }),
+		...(delegatedDeniedTools === undefined ? {} : { delegatedDeniedTools }),
 		...(allowedTools === undefined
 			? {}
 			: {
@@ -619,8 +631,9 @@ export function turnAllowsTool(constraints: TurnConstraints | undefined, capabil
 	return listAllowsTool(constraints?.allowedTools, capability);
 }
 
-/** Whether the turn's denial strips a capability admitted by `allowedTools` (only without `delegatedTools`). */
+/** Whether a denial subtracts a tool from the delegation ceiling. */
 export function turnDeniesTool(constraints: TurnConstraints | undefined, capability: string): boolean {
+	if (toolLimitListMatches(constraints?.delegatedDeniedTools ?? [], capability)) return true;
 	return (
 		constraints?.delegatedTools === undefined &&
 		listAllowsTool(constraints?.allowedTools, capability) &&
@@ -652,13 +665,15 @@ export function workerTurnConstraints(constraints: TurnConstraints): TurnConstra
 		deniedTools,
 		...rest
 	} = constraints;
+	const workerDenials = mergeDenials(
+		delegatedTools === undefined ? deniedTools : undefined,
+		constraints.delegatedDeniedTools,
+	);
 	return Object.freeze({
 		...rest,
-		// An explicit delegation ceiling replaces the parent's set, denial included; without one the worker keeps the denial.
+		...(workerDenials === undefined ? {} : { deniedTools: workerDenials }),
 		...(delegatedTools === undefined
-			? deniedTools === undefined
-				? {}
-				: { deniedTools }
+			? {}
 			: { allowedTools: delegatedTools, toolSurfaceSources: toolSurfaceSources(constraints, true) }),
 	});
 }

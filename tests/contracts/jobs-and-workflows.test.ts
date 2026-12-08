@@ -24,19 +24,22 @@ import { notConfinedLabel } from "../../src/core/sandbox/host-launch.js";
 import { collectHostLaunches } from "../../src/core/sandbox/host-launch-record.js";
 import type { SandboxLaunchRecord } from "../../src/core/sandbox/launch-record.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
+import { withModelSkillActivation } from "../../src/core/skill-activation.js";
 import { createTelemetryHub, type TelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { ToolBudgetExceededPayload } from "../../src/core/telemetry/live-events.js";
 import { toolLimitConstraints } from "../../src/core/tool-limit-flags.js";
-import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
+import { MCP_RESOURCE_CAPABILITIES, mcpToolName, type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import {
 	narrowTurnConstraints,
 	snapshotTurnConstraints,
 	type TurnConstraints,
+	turnAllowsTool,
 	turnScopeGuidance,
 	workerTurnConstraints,
 } from "../../src/core/turn-constraints.js";
 import type { HubContract } from "../../src/domains/hub/contract.js";
 import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { mcpSkillToolSurface } from "../../src/domains/hub/skills/loader.js";
 import { expandSubmitText } from "../../src/domains/hub/submit-expansion.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type {
@@ -69,6 +72,7 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createJobEventHub } from "../../src/entry/job-events.js";
 import { createJobHost } from "../../src/entry/job-host.js";
 import { createJobRuntime, type JobNoticeDelivery } from "../../src/entry/job-runtime.js";
+import { createChatLoopSessionCommands } from "../../src/session-control/chat-loop/session-commands.js";
 import { stepPipelineEnd } from "../../src/session-control/chat-loop/submit-settle.js";
 import { type ChatLoop, type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { loopTransitionNotices, reportLoopChanges } from "../../src/session-control/loop-command.js";
@@ -807,6 +811,56 @@ describe("job ownership, scheduling and execution settlement", () => {
 		registry.register(tool.spec);
 		return tool;
 	}
+
+	it("job creation ignores an empty skill policy with a registered MCP resource; a declared skill still bounds calls", async () => {
+		const registry = createRegistry({ safety: createWorkerSafety({ cwd: scratch.dir }), autonomy: () => "default" });
+		const helper = present(mcpToolName("sample", MCP_RESOURCE_CAPABILITIES.list));
+		registry.register({
+			name: helper,
+			description: "List sample resources",
+			parameters: Type.Object({}),
+			baseActionClass: "read",
+			executionMode: "parallel",
+			run: async () => ({ kind: "ok", output: "[]" }),
+		});
+		const policy = present(withModelSkillActivation(undefined, true));
+		const scope = createChatLoopSessionCommands(
+			{ deps: { toolRegistry: registry } } as Parameters<typeof createChatLoopSessionCommands>[0],
+			{ currentPendingSkillPolicy: policy } as Parameters<typeof createChatLoopSessionCommands>[1],
+		);
+		const scheduler = make();
+		const job = registerJob(scheduler, registry, scope.jobConstraints);
+		const create = () =>
+			job.invoke({ action: "create", every_ms: 1000, runner: "main", prompt: "Check progress", count: 1 });
+		const created = await create();
+		strictEqual(created.kind, "ok", created.kind === "error" ? created.message : "");
+		strictEqual(present(scheduler.list(owner)[0]).spec.constraints, null);
+		policy.loadedSkillPolicies.set("inspect", { allowedTools: [ToolNames.Read] });
+		const denied = await registry.invoke({ tool: helper, args: {} }, { pendingSkillPolicy: policy });
+		strictEqual(denied.kind, "blocked");
+		match(denied.reason, /outside its allowed-tools/);
+
+		const readResource = present(mcpToolName("sample", MCP_RESOURCE_CAPABILITIES.read));
+		policy.loadedSkillPolicies.set(
+			"inspect",
+			mcpSkillToolSurface(
+				{
+					"allowed-tools": [helper, readResource],
+					"disallowed-tools": [readResource],
+				},
+				"inspect",
+				"mcp://sample/inspect",
+			),
+		);
+		const scoped = await create();
+		strictEqual(scoped.kind, "ok", scoped.kind === "error" ? scoped.message : "");
+		const stored = present(scheduler.list(owner).find((row) => row.spec.constraints !== null)?.spec.constraints);
+		strictEqual(turnAllowsTool(stored, helper), true);
+		strictEqual(turnAllowsTool(stored, readResource), false);
+		strictEqual(turnAllowsTool(stored, "mcp_sample__status"), false);
+		deepStrictEqual(stored.deniedTools, [readResource]);
+		deepStrictEqual(workerTurnConstraints(stored).deniedTools, [readResource]);
+	});
 
 	function runtimeFixture(overrides: Partial<Parameters<typeof createJobRuntime>[0]>) {
 		return createJobRuntime({

@@ -72,6 +72,8 @@ export interface PendingSkillRequest {
 
 /** Tool surface a loaded SKILL.md declares for its own workflow. */
 export interface SkillDeclaredToolPolicy {
+	/** Only a positively identified model load may release its own workflow. */
+	modelOwned?: true;
 	allowedTools?: ReadonlyArray<string>;
 	disallowedTools?: ReadonlyArray<string>;
 }
@@ -105,29 +107,23 @@ export interface PendingSkillToolPolicy {
 }
 
 /**
- * The surface that stays armed after an interactive turn ends.
+ * The loaded workflows carried after an interactive turn ends.
  *
  * A skill an operator loaded narrows the tools for the workflow it started,
  * and a multi-turn workflow (an interview skill asking a question per turn)
  * is still inside that workflow on the operator's next message. Dropping the
  * narrowing at turn end handed the workflow back the full surface partway
  * through, which is how a `bash` call correctly refused in turn one ran in
- * turn six. Returns undefined when nothing declared a narrowing, which is the
- * signal to clear whatever surface was armed before.
+ * turn six. Keep ownership for instruction-only workflows too: they have no
+ * tool surface, but their instructions can still be selected for compaction or released.
  */
-export function armedSkillSurface(policy: PendingSkillToolPolicy | undefined): PendingSkillToolPolicy | undefined {
-	if (!policy) return undefined;
-	const declared = [...policy.loadedSkillPolicies.entries()].filter(
-		([, declaration]) =>
-			(policy.allowListAdvisory !== true && (declaration.allowedTools?.length ?? 0) > 0) ||
-			(declaration.disallowedTools?.length ?? 0) > 0,
-	);
-	if (declared.length === 0) return undefined;
+export function carriedSkillPolicy(policy: PendingSkillToolPolicy | undefined): PendingSkillToolPolicy | undefined {
+	if (!policy?.loadedSkillPolicies.size) return undefined;
 	return {
 		allowedSkillNames: [...policy.allowedSkillNames],
 		requests: [...policy.requests],
 		loadedSkillNames: new Set(policy.loadedSkillNames),
-		loadedSkillPolicies: new Map(declared),
+		loadedSkillPolicies: new Map(policy.loadedSkillPolicies),
 		carriedSurface: true,
 		...(policy.allowListAdvisory === undefined ? {} : { allowListAdvisory: policy.allowListAdvisory }),
 		...(policy.resultTools === undefined ? {} : { resultTools: policy.resultTools }),
@@ -136,7 +132,12 @@ export function armedSkillSurface(policy: PendingSkillToolPolicy | undefined): P
 
 /** Skill names contributing a declaration to an armed surface, for the operator notice. */
 export function skillSurfaceNames(policy: PendingSkillToolPolicy | undefined): ReadonlyArray<string> {
-	return policy ? [...policy.loadedSkillPolicies.keys()] : [];
+	if (!policy) return [];
+	return [...policy.loadedSkillPolicies]
+		.filter(
+			([, entry]) => (policy.allowListAdvisory !== true && entry.allowedTools?.length) || entry.disallowedTools?.length,
+		)
+		.map(([name]) => name);
 }
 
 /**
@@ -206,18 +207,14 @@ export function skillSurfaceChange(
 ): SkillSurfaceChange | null {
 	const names = [...skillSurfaceNames(next)];
 	if (names.join("\u0000") === previous.join("\u0000")) return null;
-	const declarations = next === undefined ? [] : [...next.loadedSkillPolicies.values()];
-	const unique = (lists: ReadonlyArray<ReadonlyArray<string> | undefined>) => [
-		...new Set(lists.flatMap((list) => list ?? [])),
-	];
+	const limits = skillToolLimits(next);
 	return {
 		version: 1,
 		state: names.length === 0 ? "cleared" : previous.length === 0 ? "armed" : "replaced",
 		names,
 		previous: [...previous],
-		allowedTools:
-			next?.allowListAdvisory === true ? [] : unique(declarations.map((declaration) => declaration.allowedTools)),
-		disallowedTools: unique(declarations.map((declaration) => declaration.disallowedTools)),
+		allowedTools: limits?.allowedTools ?? [],
+		disallowedTools: limits?.deniedTools ?? [],
 	};
 }
 
@@ -239,31 +236,33 @@ export function isSkillSurfaceChange(value: unknown): value is SkillSurfaceChang
 }
 
 /**
- * The same names, each tagged with who activated it. A skill the operator
- * named arrives as a pending request; anything else was activated by the model
- * under `modelActivation`, and the operator's one line about the surface is
- * where that distinction has to be visible.
+ * The activation notice distinguishes model-owned workflows from host and requested ones.
  */
 export function skillSurfaceLabels(policy: PendingSkillToolPolicy | undefined): ReadonlyArray<string> {
 	if (!policy) return [];
-	return [...policy.loadedSkillPolicies.keys()].map((name) =>
-		policy.requests.some((request) => request.name === name) ? `${name} (operator)` : `${name} (model)`,
-	);
+	return [...policy.loadedSkillPolicies].map(([name, entry]) => {
+		const request = policy.requests.find((item) => item.name === name);
+		const owner = request ? (request.source === "recipe" ? "recipe" : "operator") : entry.modelOwned ? "model" : "host";
+		return `${name} (${owner})`;
+	});
 }
 
 /**
  * Stamp (or clear) the model-activation grant on the policy this turn runs
- * under, creating one when nothing else did. Mutates in place so a surface
- * carried from an earlier turn keeps its identity, and re-stamps every turn so
- * a level change takes effect on the next message rather than the next skill.
+ * under, creating one when nothing else did. Keep the last settled selection
+ * intact until the turn commits its loads and releases to the transcript.
  */
 export function withModelSkillActivation(
 	policy: PendingSkillToolPolicy | undefined,
 	enabled: boolean,
 ): PendingSkillToolPolicy | undefined {
 	if (policy) {
-		policy.modelActivation = enabled;
-		return policy;
+		return {
+			...policy,
+			loadedSkillNames: new Set(policy.loadedSkillNames),
+			loadedSkillPolicies: new Map(policy.loadedSkillPolicies),
+			modelActivation: enabled,
+		};
 	}
 	if (!enabled) return undefined;
 	return {
@@ -275,15 +274,39 @@ export function withModelSkillActivation(
 	};
 }
 
-/**
- * Tools admitted regardless of any active skill narrowing: context so the
- * remaining requested skills of the same turn can still load, ask_user as
- * the escape hatch the block message points at when a workflow genuinely
- * needs a tool its skill did not declare, and gateway because find and
- * describe are harmless and a gateway call is checked again, under the
- * capability's own name, by the nested admission it makes.
- */
-const SKILL_SURFACE_EXEMPT_TOOLS: ReadonlySet<string> = new Set(["context", "ask_user", "gateway"]);
+/** Omission from a workflow allow-list never takes away its coordination tools. Effects and explicit denials still apply. */
+const SKILL_COORDINATION_TOOLS = ["finish", "limitation", "tasks", "monitor", "ask_user", "context", "job", "gateway"];
+
+/** The same declaration-only ceiling for an immediate call and a job that may outlive this turn. */
+export function skillToolLimits(policy: PendingSkillToolPolicy | undefined) {
+	if (!policy?.loadedSkillPolicies.size) return undefined;
+	const declarations = [...policy.loadedSkillPolicies.values()];
+	const deniedTools = [...new Set(declarations.flatMap((entry) => entry.disallowedTools ?? []))];
+	// Co-selected skills share tools, but a model load cannot widen an operator/host/recipe selection.
+	const allowedBy = (model: boolean) =>
+		new Set(
+			declarations.filter((entry) => (entry.modelOwned === true) === model).flatMap((entry) => entry.allowedTools ?? []),
+		);
+	const protectedTools = allowedBy(false);
+	const modelTools = allowedBy(true);
+	const restrict = policy.allowListAdvisory !== true && (protectedTools.size > 0 || modelTools.size > 0);
+	if (!restrict && deniedTools.length === 0) return undefined;
+	const allowedTools = restrict
+		? [
+				...new Set([
+					...(protectedTools.size === 0
+						? modelTools
+						: [...protectedTools].filter((name) => modelTools.size === 0 || modelTools.has(name))),
+					...SKILL_COORDINATION_TOOLS,
+					...(policy.resultTools ?? []),
+				]),
+			]
+		: undefined;
+	return {
+		...(allowedTools === undefined ? {} : { allowedTools }),
+		...(deniedTools.length === 0 ? {} : { deniedTools }),
+	};
+}
 
 export interface SkillToolSurfaceViolation {
 	/** Every loaded skill that contributed a declaration to the merged surface. */
@@ -298,40 +321,28 @@ export interface SkillToolSurfaceViolation {
 
 /**
  * Evaluate a tool call against the tool surface declared by the skills loaded
- * so far under `policy`. Narrowing only ever blocks; it never grants anything
- * the safety net or autonomy mapping would refuse. Merge semantics:
- *
- * - Denials win: a tool named in any loaded skill's disallowed-tools is out.
- * - Allow-narrowing applies only while every loaded skill declares
- *   allowed-tools; the merged surface is their union. A loaded skill with no
- *   allowed-tools keeps the full surface for its own workflow, so it lifts
- *   the allow-narrowing (but not the denials) for the turn.
- *
- * Returns null when the call is inside the surface or no narrowing is active.
+ * so far under `policy`. A receipt or coordination call is exempt only from
+ * positive narrowing, never from an explicit denial or a host restriction.
  */
 export function evaluateSkillToolSurface(
 	policy: PendingSkillToolPolicy | undefined,
 	tool: string,
 ): SkillToolSurfaceViolation | null {
-	if (!policy || policy.loadedSkillPolicies.size === 0) return null;
-	if (SKILL_SURFACE_EXEMPT_TOOLS.has(tool)) return null;
-	const entries = [...policy.loadedSkillPolicies.entries()];
-	const skills = entries.map(([name]) => name);
-	const carriedSurface = policy.carriedSurface === true;
-	const disallowedBy = entries
-		.filter(([, declared]) => declared.disallowedTools?.includes(tool) === true)
-		.map(([name]) => name);
-	if (disallowedBy.length > 0) return { skills, mergedAllowedTools: null, disallowedBy, carriedSurface };
-	// finish and limitation are the run's completion receipts and perform no action, so a skill's allowed-tools
-	// never takes them away (a bundled tdd skill blocked finish); an explicit denial above still holds.
-	if (tool === "finish" || tool === "limitation") return null;
-	if (policy.resultTools?.includes(tool)) return null;
-	if (policy.allowListAdvisory === true) return null;
-	const allowLists = entries.map(([, declared]) => declared.allowedTools);
-	if (allowLists.some((list) => list === undefined || list.length === 0)) return null;
-	const merged = [...new Set(allowLists.flatMap((list) => [...(list ?? [])]))];
-	if (merged.includes(tool)) return null;
-	return { skills, mergedAllowedTools: merged, disallowedBy: [], carriedSurface };
+	const limits = skillToolLimits(policy);
+	if (!policy || !limits) return null;
+	const denied = limits.deniedTools?.includes(tool) === true;
+	if (!denied && (limits.allowedTools === undefined || limits.allowedTools.includes(tool))) return null;
+	const entries = [...policy.loadedSkillPolicies];
+	return {
+		skills: entries
+			.filter(([, entry]) => entry.allowedTools?.length || entry.disallowedTools?.length)
+			.map(([name]) => name),
+		mergedAllowedTools: denied ? null : (limits.allowedTools ?? null),
+		disallowedBy: denied
+			? entries.filter(([, entry]) => entry.disallowedTools?.includes(tool)).map(([name]) => name)
+			: [],
+		carriedSurface: policy.carriedSurface === true,
+	};
 }
 
 /**

@@ -799,6 +799,9 @@ function finishLocalSkillLoad(
 	if (pendingPolicy) {
 		pendingPolicy.loadedSkillNames.add(name);
 		pendingPolicy.loadedSkillPolicies.set(name, {
+			...(pendingRequest === null && pendingPolicy.modelActivation === true && options?.origin !== "harness"
+				? { modelOwned: true }
+				: {}),
 			...(skill.allowedTools ? { allowedTools: skill.allowedTools } : {}),
 			...(skill.disallowedTools ? { disallowedTools: skill.disallowedTools } : {}),
 		});
@@ -1114,6 +1117,38 @@ export function createContextTool(
 		...(mcp !== null ? { confirmationFor: mcpSkillConfirmation(mcp, () => skillLoadInput(deps)) } : {}),
 		async run(args, options): Promise<ToolResult> {
 			const scope = typeof args.scope === "string" ? args.scope : "";
+			if (args.release !== undefined) {
+				if (
+					scope !== "skills" ||
+					typeof args.release !== "string" ||
+					!args.release.trim() ||
+					Object.keys(args).some((key) => key !== "scope" && key !== "release")
+				)
+					return {
+						kind: "error",
+						message: "context: use only scope=skills and release=<skill name> to release a workflow.",
+					};
+				const name = args.release.trim();
+				const policy = options?.pendingSkillPolicy;
+				if (!policy?.loadedSkillPolicies.has(name))
+					return { kind: "error", message: `context: ${name} has no active workflow to release.` };
+				if (
+					policy.modelActivation !== true ||
+					policy.loadedSkillPolicies.get(name)?.modelOwned !== true ||
+					policy.requests.some((request) => request.name === name)
+				)
+					return {
+						kind: "error",
+						message: `context: ${name} is not a model-owned activation; its owner controls its lifetime.`,
+					};
+				policy.loadedSkillPolicies.delete(name);
+				policy.loadedSkillNames.delete(name);
+				mcp?.release(options?.sessionId, name);
+				return {
+					kind: "ok",
+					output: `Released model-activated workflow ${name}. Other skills, host limits and existing job ceilings are unchanged.`,
+				};
+			}
 			if (
 				scope !== "workspace" &&
 				scope !== "settings" &&

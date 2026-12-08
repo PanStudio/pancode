@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isMcpToolName } from "./tool-names.js";
 import type { ToolSurfaceSource } from "./turn-constraints.js";
 
 /**
  * One `--allow-tools`/`--delegate-tools` value: comma-separated capability
  * names, or `none` for no tools. Every entry surface (`run`, the interactive
- * session, `acp`) reads the flag through this, so the three agree. It has no runtime imports, because the startup flag parser (`src/cli/argv.ts`) reads it before
- * any command graph loads.
+ * session, `acp`) reads the flag through this, so the three agree. Keep the
+ * startup parser independent of the runtime registry.
  */
 export function parseToolLimitList(flag: string, value: string): readonly string[] | { error: string } {
 	const names = value === "none" ? [] : value.split(",").map((name) => name.trim());
@@ -24,10 +25,11 @@ export function isToolLimitName(name: string): boolean {
  * The grammar a limit list accepts: a tool name, or a glob whose `*` stands
  * for any run of characters (`mcp_radius__*`). Native template `allowed-tools`
  * and `delegated-tools` keep entries by this same rule, so a template can name
- * any tool the session flags can.
+ * any tool the session flags can. A colon is valid only in an exact, canonical
+ * MCP resource capability, never in a glob.
  */
 export function isToolLimitEntry(entry: string): boolean {
-	return /^[a-zA-Z0-9_.*-]+$/.test(entry);
+	return /^[a-zA-Z0-9_.*-]+$/.test(entry) || isMcpToolName(entry);
 }
 
 /**

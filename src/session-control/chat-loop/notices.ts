@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import {
-	armedSkillSurface,
+	carriedSkillPolicy,
 	type PendingSkillRequest,
 	type PendingSkillToolPolicy,
 	SKILL_SURFACE_ENTRY,
@@ -129,13 +129,13 @@ export function createChatLoopNotices(
 	): void => {
 		const { policy, removed: disarmedUnavailable } = pruneUnavailableSkills(rawPolicy);
 		const previous = skillSurfaceNames(state.activeSkillSurface).join(", ");
-		const next = armedSkillSurface(policy);
+		const next = carriedSkillPolicy(policy);
 		const current = skillSurfaceNames(next).join(", ");
 		if (
 			deps.session?.current() &&
 			(explicitOff ||
 				disarmedUnavailable.length > 0 ||
-				previous.length > 0 ||
+				(state.activeSkillSurface?.loadedSkillNames.size ?? 0) > 0 ||
 				(policy?.loadedSkillNames.size ?? 0) > 0 ||
 				(policy?.requests.length ?? 0) > 0)
 		) {
@@ -180,9 +180,7 @@ export function createChatLoopNotices(
 				policy?.allowListAdvisory === true && current.length === 0
 					? `[PanCode] Skill activated: ${activated.join(", ")}. Its allowed-tools list is guidance in yolo; explicit disallowed-tools still apply.`
 					: current.length > 0
-						? deps.headless === true
-							? `[PanCode] Skill activated: ${activated.join(", ")}. Its tool surface stays armed for the rest of this session.`
-							: `[PanCode] Skill activated: ${activated.join(", ")}. Its tool surface stays armed across your next turns until another skill replaces it or you run /skill off.`
+						? `[PanCode] Skill activated: ${activated.join(", ")}. Its tool surface stays active across turns. The model may release only its own workflows.${deps.headless === true ? "" : " You can clear the surface with /skill off."}`
 						: `[PanCode] Skill activated: ${activated.join(", ")}. It declares no tool narrowing.`,
 				"info",
 				HOST_STATUS_NOTICE_KEY,

@@ -10,7 +10,7 @@ import {
 } from "../core/job-types.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
-import { snapshotTurnConstraints, toolSurfaceSources, turnAllowsTool } from "../core/turn-constraints.js";
+import { narrowTurnConstraints, snapshotTurnConstraints, turnAllowsTool } from "../core/turn-constraints.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
 import { evaluateAdmission } from "../domains/safety/admission.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
@@ -110,43 +110,7 @@ function jobTurnConstraints(
 	stored: TurnConstraints | null,
 	current: TurnConstraints | undefined,
 ): TurnConstraints | undefined {
-	if (stored === null) return snapshotTurnConstraints(current);
-	if (current === undefined) return snapshotTurnConstraints(stored);
-	const intersection = (left: readonly string[] | undefined, right: readonly string[] | undefined) =>
-		left === undefined ? right : right === undefined ? left : left.filter((name) => right.includes(name));
-	const allowedTools = intersection(stored.allowedTools, current.allowedTools);
-	const deniedTools =
-		stored.deniedTools === undefined && current.deniedTools === undefined
-			? undefined
-			: [...new Set([...(stored.deniedTools ?? []), ...(current.deniedTools ?? [])])];
-	const delegatedTools = intersection(
-		stored.delegatedTools ?? stored.allowedTools,
-		current.delegatedTools ?? current.allowedTools,
-	);
-	const modes = [stored.mode, current.mode];
-	return snapshotTurnConstraints({
-		...(modes.includes("answer")
-			? { mode: "answer" as const }
-			: modes.includes("proposal")
-				? { mode: "proposal" as const }
-				: modes.includes("change")
-					? { mode: "change" as const }
-					: {}),
-		...([stored.delegation, current.delegation].includes("forbidden") ? { delegation: "forbidden" as const } : {}),
-		...([stored.skills, current.skills].includes("disabled") ? { skills: "disabled" as const } : {}),
-		...(stored.readOnly === true || current.readOnly === true ? { readOnly: true as const } : {}),
-		...(deniedTools === undefined ? {} : { deniedTools }),
-		// Both scopes narrow the job, so both keep their sources for refusals.
-		...(allowedTools === undefined
-			? {}
-			: { allowedTools, toolSurfaceSources: [...toolSurfaceSources(stored), ...toolSurfaceSources(current)] }),
-		...(delegatedTools === undefined
-			? {}
-			: {
-					delegatedTools,
-					delegatedToolSurfaceSources: [...toolSurfaceSources(stored, true), ...toolSurfaceSources(current, true)],
-				}),
-	});
+	return snapshotTurnConstraints(narrowTurnConstraints(current, stored ?? undefined));
 }
 
 /** The synchronous final check is shared by operator creation and each effect (#411). */

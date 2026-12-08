@@ -293,23 +293,21 @@ export function parkAnsweredBlockedVerdict(
 
 /**
  * Terminal blocked verdict for a call outside the merged tool surface the
- * loaded skills declared. The reason carries the remediation, since blocked
- * reasons are what the model reads; context and ask_user stay exempt at
- * the evaluator so the message can honestly point at ask_user.
+ * loaded skills declared. Release applies only to a completed workflow the model activated.
  */
 export function skillSurfaceBlockedVerdict(
 	decision: SafetyDecision,
 	tool: string,
 	violation: SkillToolSurfaceViolation,
 ): Extract<RegistryVerdict, { kind: "blocked" }> {
-	const lifetime = violation.carriedSurface
-		? "The narrowing stays active for the rest of the session, across the operator's later turns, until a different skill replaces it or the operator clears it with /skill off."
-		: "The narrowing ends when the skill policy's turn or worker run ends.";
+	const lifetime = violation.carriedSurface ? "This surface carries across turns. " : "";
+	const release =
+		"Stay inside this workflow. When a model-owned workflow is complete, use context(scope=skills, release=<name>). The model cannot release operator, host or recipe activations; the operator can clear a session surface with /skill off.";
 	const armedSkills = (violation.disallowedBy.length > 0 ? violation.disallowedBy : violation.skills).join(", ");
 	const reason =
 		violation.disallowedBy.length > 0
-			? `${armedSkills} is armed and disallows ${tool} (disallowed-tools); you cannot release it — stop planning around ${tool} and ask the operator for /skill off. ${lifetime}`
-			: `${armedSkills} is armed; ${tool} is outside its allowed-tools (${(violation.mergedAllowedTools ?? []).join(", ")}, plus context and ask_user). The finish and limitation receipts stay available unless explicitly disallowed. You cannot release an armed skill — stop planning around ${tool} and ask the operator for /skill off. ${lifetime}`;
+			? `${armedSkills} disallows ${tool} (disallowed-tools). ${lifetime}${release}`
+			: `${armedSkills} is armed; ${tool} is outside its allowed-tools (${(violation.mergedAllowedTools ?? []).join(", ")}). ${lifetime}${release}`;
 	const blocked = blockDecision(
 		decision,
 		{
