@@ -2552,6 +2552,42 @@ describe("session durability boundary", () => {
 		await reopened.writer.close();
 	});
 
+	it("resumes after a dead owner leaves a stale live record without fencing writes", async () => {
+		const first = startSession({ cwd: scratch.dir });
+		const u1 = appendTurn(first, { id: "u1", parentId: null, kind: "user", payload: { text: "before kill" } });
+		const paths = sessionPaths(first.meta);
+		const livePath = liveRecordPath(first.meta.id);
+		const priorLive = JSON.parse(readFileSync(livePath, "utf8")) as Record<string, unknown>;
+		await first.writer.close();
+
+		const deadOwner = { host: hostname(), pid: 999_999_999, birth: null };
+		const persistedMeta = JSON.parse(readFileSync(paths.meta, "utf8")) as Record<string, unknown>;
+		writeFileSync(paths.meta, JSON.stringify({ ...persistedMeta, endedAt: null, owner: deadOwner }, null, 2));
+		writeFileSync(livePath, `${JSON.stringify({ ...priorLive, ...deadOwner })}\n`);
+
+		const reopened = resumeSessionState(first.meta.id).state;
+		try {
+			strictEqual(reopened.writer.fenced, false);
+			const resumedLive = JSON.parse(readFileSync(livePath, "utf8")) as {
+				host?: string;
+				pid?: number;
+				birth?: string | null;
+			};
+			strictEqual(resumedLive.host, hostname());
+			strictEqual(resumedLive.pid, process.pid);
+			strictEqual(resumedLive.birth, reopened.meta.owner?.birth ?? null);
+
+			appendTurn(reopened, { id: "u2", parentId: u1.id, kind: "user", payload: { text: "after resume" } });
+			const entries = readSessionFileEntries(paths.current);
+			strictEqual((entries.at(-1) as { turnId?: string }).turnId, "u2");
+		} finally {
+			await reopened.writer.close();
+		}
+		const closedMeta = JSON.parse(readFileSync(paths.meta, "utf8")) as Record<string, unknown>;
+		strictEqual(typeof closedMeta.endedAt, "string");
+		strictEqual(existsSync(livePath), false);
+	});
+
 	it("indexes a long ledger without holding its bytes and still catches in-place prefix edits", async () => {
 		const state = startSession({ cwd: scratch.dir });
 		const filler = "x".repeat(1500);
