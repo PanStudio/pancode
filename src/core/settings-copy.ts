@@ -483,7 +483,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"safety.limits.bashIdleTimeoutMs": [
 		"Bash idle timeout",
-		"Milliseconds a foreground bash command may run with no output and no CPU use before it is stopped as idle; 0 turns this off.",
+		"Milliseconds a foreground bash command may run with no output and under 1% of one CPU core before it is stopped as idle; 0 turns this off.",
 	],
 	"context.semantic.enabled": [
 		"Semantic search",

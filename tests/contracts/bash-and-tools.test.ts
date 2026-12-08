@@ -362,6 +362,21 @@ describe("bash-exec-settlement", () => {
 			strictEqual(orphan.kind, "ok", orphan.kind === "error" ? orphan.message : "");
 			match(JSON.stringify(orphan), /done/u);
 		});
+
+		// u90: a hung test run is not tick-silent, its timers still wake; under 1% of one core across the window is idle.
+		it("stops a silent command that wakes every 500 ms as idle", { timeout: 60_000 }, async () => {
+			// Each wake spins 2 ms, 0.4% of one core: its tick count moves every few seconds, inside every idle window, so only
+			// the share of a core can call it idle, and the stop names that share as its cause.
+			const waker = `${JSON.stringify(process.execPath)} -e 'setInterval(() => { const end = performance.now() + 2; while (performance.now() < end); }, 500)'`;
+			const idle = await bashTool.run({ command: waker, timeout_ms: 30_000 }, { bashIdleMs: 6_000 });
+			strictEqual(idle.kind, "error");
+			if (idle.kind !== "error") return;
+			strictEqual(idle.details?.timedOutBy, "idle", idle.message);
+			match(
+				idle.message,
+				/stopped as idle \(safety\.limits\.bashIdleTimeoutMs\)[^\n]*Under 1% of one core counts as no CPU\./u,
+			);
+		});
 	});
 
 	describe("worker cancel stops running commands", () => {

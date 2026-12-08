@@ -792,8 +792,8 @@ export interface SafetySettings {
 		/** Tokens one yolo stretch spends before it pauses; 0 is off. */
 		autonomousTokens: number;
 		/**
-		 * Milliseconds a main-session foreground bash call may go with no output and no CPU in its process tree before it
-		 * ends as an idle timeout (FX-32); 0 is off.
+		 * Milliseconds a main-session foreground bash call may go with no output and under 1% of one core in its process
+		 * tree before it ends as an idle timeout (FX-32); 0 is off.
 		 */
 		bashIdleTimeoutMs: number;
 	};

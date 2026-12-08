@@ -73,7 +73,7 @@ export interface BashCommandResult extends Partial<BashStreamByteCounts> {
 }
 
 export interface BashTimeoutLimit {
-	/** `idle`: the command went `ms` with no output and no CPU in its process tree (`idleMs`, FX-32). */
+	/** `idle`: the command went `ms` with no output and under 1% of one core in its process tree (`idleMs`, FX-32). */
 	by: "run-deadline" | "timeout" | "idle";
 	ms: number;
 }
@@ -109,7 +109,7 @@ interface RunBashCommandOptions {
 	onSpawn?: (pid: number) => void;
 	/**
 	 * Stop the command as timed out (`timeoutLimit.by` "idle") once it has gone this long with no output and, where
-	 * `/proc` shows it, no CPU in the shell's process tree. Absent or 0 is off (FX-32).
+	 * `/proc` shows it, under 1% of one core in the shell's process tree. Absent or 0 is off (FX-32).
 	 */
 	idleMs?: number;
 	/** The main session's `safety.resources.main` ceilings for an agent command; a worker's come from its spec. */
@@ -547,7 +547,9 @@ function scanLinuxCommandProcesses(
 	rootPid: number,
 	groupId: number,
 	known: Map<number, string>,
-): { ticks: number; members: Map<number, string> } | null {
+): { ticks: Map<number, number>; members: Map<number, string> } | null {
+	// Off Linux only output counts, as documented; a /proc another OS mounts is not read.
+	if (process.platform !== "linux") return null;
 	let names: string[];
 	try {
 		names = readdirSync("/proc");
@@ -573,7 +575,9 @@ function scanLinuxCommandProcesses(
 		const list = children.get(ppid);
 		if (list === undefined) children.set(ppid, [pid]);
 		else list.push(pid);
-		// utime, stime, cutime, cstime.
+		// utime, stime, cutime, cstime. A short-lived child is seen only through the CPU its parent reaped into cutime and
+		// cstime, so those count; a child sampled alive and then reaped is counted twice, which only errs toward busy and
+		// delays an idle stop by at most one window.
 		ticks.set(
 			pid,
 			[11, 12, 13, 14].reduce((sum, index) => sum + (Number(fields[index]) || 0), 0),
@@ -584,19 +588,36 @@ function scanLinuxCommandProcesses(
 		if (fields[0] === "Z") continue;
 		if (pid === rootPid || Number(fields[2]) === groupId || known.get(pid) === start) seeds.push(pid);
 	}
-	let total = 0;
+	const memberTicks = new Map<number, number>();
 	const members = new Map<number, string>();
 	for (let pid = seeds.pop(); pid !== undefined; pid = seeds.pop()) {
 		if (members.has(pid)) continue;
 		const start = started.get(pid);
 		if (start === undefined) continue;
 		members.set(pid, start);
-		total += ticks.get(pid) ?? 0;
+		memberTicks.set(pid, ticks.get(pid) ?? 0);
 		seeds.push(...(children.get(pid) ?? []));
 	}
 	known.clear();
 	for (const [pid, start] of members) known.set(pid, start);
-	return { ticks: total, members };
+	return { ticks: memberTicks, members };
+}
+
+/** Linux reports /proc CPU times in USER_HZ, which is 100 on the architectures Node supports (`getconf CLK_TCK`). */
+const LINUX_TICKS_PER_SECOND = 100;
+/**
+ * The share of one core under which a silent command counts as idle. A hung test run is not tick-silent: its runner's
+ * timers and its tsx service gained a tick every few seconds, about 0.2% of a core, where a busy command spends a
+ * whole core (u90).
+ */
+const IDLE_CPU_SHARE = 0.01;
+
+/** Whether the samples span at least `windowMs` and the command spent under `IDLE_CPU_SHARE` of one core's `windowMs`. */
+function cpuIdleAcross(spent: ReadonlyArray<{ at: number; ticks: number }>, windowMs: number): boolean {
+	const first = spent[0];
+	const last = spent.at(-1);
+	if (first === undefined || last === undefined || last.at - first.at < windowMs) return false;
+	return last.ticks - first.ticks < (windowMs / 1000) * LINUX_TICKS_PER_SECOND * IDLE_CPU_SHARE;
 }
 
 /** Shells that wrap a backgrounded `setsid` pipeline (e.g. `(cd dir && setsid nohup ./srv > log 2>&1 < /dev/null &)`). */
@@ -1041,20 +1062,40 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		let lastActivity = performance.now();
 		if (idleMs > 0 && child.pid !== undefined) {
 			const pid = child.pid;
-			let lastTicks: number | null = null;
+			// CPU the tree has spent so far, by the time of each sample, back to the newest sample at least `idleMs` old. It grows
+			// by each process's own ticks since the last sample, plus every tick of a process seen for the first time, so a
+			// member that exits takes none of the survivors' new CPU with it.
+			const spent: Array<{ at: number; ticks: number }> = [];
+			let seen: Map<number, { start: string; ticks: number }> | null = null;
+			const sampleCpu = (): ReturnType<typeof scanLinuxCommandProcesses> => {
+				// Off Linux (no /proc) only output counts. With /proc, the command's processes are sampled by group and by
+				// descent into `killKnown`, so both idle tracking and cancellation cover double-forked daemons seen while running.
+				const sample = scanLinuxCommandProcesses(pid, groupId ?? pid, killKnown);
+				if (sample === null || sample.members.size === 0) return sample;
+				const now = performance.now();
+				const previous = seen;
+				let grown = 0;
+				seen = new Map();
+				for (const [member, start] of sample.members) {
+					const ticks = sample.ticks.get(member) ?? 0;
+					seen.set(member, { start, ticks });
+					if (previous === null) continue;
+					const before = previous.get(member);
+					grown += before?.start === start ? Math.max(0, ticks - before.ticks) : ticks;
+				}
+				spent.push({ at: now, ticks: (spent.at(-1)?.ticks ?? 0) + grown });
+				while (spent.length > 1 && now - (spent[1]?.at ?? now) >= idleMs) spent.shift();
+				return sample;
+			};
+			sampleCpu();
 			idleTimer = setInterval(
 				() => {
 					if (settled || killSent) return;
-					// Off Linux (no /proc) only output counts. With /proc, the command's processes are sampled by group and by
-					// descent into `killKnown`, so both idle tracking and cancellation cover double-forked daemons seen while running.
-					const sample = scanLinuxCommandProcesses(pid, groupId ?? pid, killKnown);
-					if (sample !== null && sample.members.size > 0 && sample.ticks !== lastTicks) {
-						lastTicks = sample.ticks;
-						lastActivity = performance.now();
-					}
+					const sample = sampleCpu();
 					if (performance.now() - lastActivity < idleMs) return;
 					// Nothing could be sampled, yet the command's group still has a member: not proof of idleness.
 					if (sample !== null && sample.members.size === 0 && hasOwnedProcesses()) return;
+					if (sample !== null && sample.members.size > 0 && !cpuIdleAcross(spent, idleMs)) return;
 					idledOut = true;
 					timedOut = true;
 					exitedBeforeTimeout ??= shellExited;
