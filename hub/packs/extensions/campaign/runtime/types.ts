@@ -12,6 +12,8 @@ export interface RosterEntry {
 	connection: string;
 	model: string;
 	thinking: string | null;
+	/** Optional named preset forwarded as `--preset <name>`; overrides the campaign's `--preset` for this entry. */
+	preset?: string;
 	label: string;
 }
 
@@ -138,6 +140,8 @@ export interface CampaignEntryResult {
 	connection: string;
 	model: string;
 	thinking: string | null;
+	/** The `--preset` name this entry ran with; absent when none was given. */
+	preset?: string;
 	status: CampaignEntryStatus;
 	exitCode: number | null;
 	startedAt: string | null;
@@ -174,6 +178,8 @@ export interface CampaignResult {
 	grader: string | null;
 	/** The `--arm` label naming the configuration this campaign ran under; null without one. */
 	arm: string | null;
+	/** The campaign-level `--preset` name; absent when none was given. */
+	preset?: string;
 	startedAt: string;
 	completedAt: string;
 	canceled: boolean;
@@ -203,6 +209,8 @@ export interface CampaignInput {
 	 * summary; the arm itself lives in the settings of the home the campaign was started from.
 	 */
 	arm: string | null;
+	/** Optional named preset forwarded as `--preset <name>` to every entry unless the roster entry overrides it. */
+	preset?: string;
 }
 
 /** A digest with nothing in it: an entry whose run never started, or whose digest could not be read. */

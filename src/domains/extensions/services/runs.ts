@@ -20,6 +20,7 @@ import type {
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { canonicalizeRawPath } from "../../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
+import { isReservedPresetName } from "../../../core/presets.js";
 import { runAnswersRefusal } from "../../../core/run-answers-file.js";
 import { runCommandVector, type SafeCommandResult } from "../../../core/safe-exec.js";
 import {
@@ -206,6 +207,12 @@ function clampRequest(request: ExtensionRunRequest, ceilings: ExtensionRunCeilin
 		throw new ExtensionRunError("invalid", "runs.start: connection and model go together, or neither");
 	const connection = routed ? routeWord("connection", request.connection) : null;
 	const model = routed ? routeWord("model", request.model) : null;
+	let preset: string | null = null;
+	if (request.preset !== undefined) {
+		preset = routeWord("preset", request.preset);
+		if (isReservedPresetName(preset))
+			throw new ExtensionRunError("invalid", `runs.start: preset '${preset}' is a reserved preset name`);
+	}
 	if (request.delegate !== undefined && request.delegate !== false)
 		throw new ExtensionRunError("invalid", "runs.start: delegate may only be false");
 	const thinking = request.thinking === undefined ? null : routeWord("thinking", request.thinking);
@@ -236,6 +243,7 @@ function clampRequest(request: ExtensionRunRequest, ceilings: ExtensionRunCeilin
 		prompt: request.prompt,
 		connection,
 		model,
+		preset,
 		thinking,
 		autonomy,
 		readOnly: request.readOnly === true,
@@ -432,6 +440,7 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 				"--cwd",
 				place.cwd,
 				...(run.delegate ? [] : ["--no-delegate"]),
+				...(run.preset !== null ? ["--preset", run.preset] : []),
 				...(run.connection !== null && run.model !== null ? ["--connection", run.connection, "--model", run.model] : []),
 				...(run.thinking !== null ? ["--thinking", run.thinking] : []),
 				...(answersPath !== null ? ["--answers", answersPath] : []),
@@ -447,8 +456,12 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 				run.prompt,
 			];
 			const policy = place.envPolicy ?? deps.envPolicy;
+			const envConnectionIds: string | ReadonlyArray<string> | null =
+				run.preset === null
+					? (run.connection ?? policy.defaultConnection ?? null)
+					: [...(run.connection !== null ? [run.connection] : []), ...(policy.presetConnections?.[run.preset] ?? [])];
 			const env = {
-				...runEnv(deps.sourceEnv, policy, run.connection ?? policy.defaultConnection ?? null),
+				...runEnv(deps.sourceEnv, policy, envConnectionIds),
 				...deps.launch.env,
 				...home?.env,
 				[EXTENSION_RUN_DEPTH_ENV]: childDepth(),

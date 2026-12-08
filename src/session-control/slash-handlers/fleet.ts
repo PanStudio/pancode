@@ -210,6 +210,7 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						{ name: "--timeout", takesValue: true, valueName: "seconds" },
 						{ name: "--probe", takesValue: true, valueName: "ext:cmd" },
 						{ name: "--arm", takesValue: true, valueName: "label" },
+						{ name: "--preset", takesValue: true, valueName: "name" },
 						{ name: "--autonomy", takesValue: true, valueName: "default|yolo", values: ["default", "yolo"] },
 					],
 					positionals: [{ name: "prompt", required: true, rest: true }],
@@ -585,6 +586,18 @@ function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
 	if (arm !== undefined && !isValidCampaignLabel(arm)) {
 		return usageError("campaign", `--arm '${arm}' is not a valid campaign label`, "run");
 	}
+	const preset = parsed.flagValues.get("--preset")?.[0]?.trim();
+	if (
+		preset !== undefined &&
+		(preset.length === 0 ||
+			!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u.test(preset) ||
+			preset === "use" ||
+			preset === "__proto__" ||
+			preset === "constructor" ||
+			preset === "prototype")
+	) {
+		return usageError("campaign", `--preset '${preset}' is not a valid preset name`, "run");
+	}
 	const probeRaw = parsed.flagValues.get("--probe")?.[0];
 	let probe: CampaignProbe | undefined;
 	if (probeRaw !== undefined) {
@@ -612,6 +625,7 @@ function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
 		...(autonomyRaw !== undefined ? { autonomy: autonomyRaw as CampaignAutonomy } : {}),
 		...(probe !== undefined ? { probe } : {}),
 		...(arm !== undefined ? { arm } : {}),
+		...(preset !== undefined ? { preset } : {}),
 	};
 	return { kind: "campaign", request };
 }

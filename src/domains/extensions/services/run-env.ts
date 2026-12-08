@@ -18,8 +18,11 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CLAUDE_AUTH_ENV } from "../../../core/claude-environment.js";
+import type { PancodeSettings } from "../../../core/config.js";
+import { PRESET_SLOTS, type PresetBody, parseSlotRoute, presetNames } from "../../../core/presets.js";
 import { findBuiltinRuntimeBootMetadata } from "../../../core/runtimes/boot-manifest.js";
 import { referencedOpenCodeCredentials } from "../../../core/runtimes/external-cli-policy.js";
+import { presetLeaves } from "../../../core/session-routing.js";
 import { findEngineEnvKeys } from "../../../engine/env-api-keys.js";
 
 export interface RunEnvPolicy {
@@ -32,6 +35,33 @@ export interface RunEnvPolicy {
 	passEnv: ReadonlyArray<string>;
 	/** The connection a run that names none resolves to (`chat.connection`), whose credentials it then needs. */
 	defaultConnection?: string | null;
+	/** Connections named by each preset's slots, so `--preset` forwards credentials for every route the preset uses. */
+	presetConnections?: Readonly<Record<string, ReadonlyArray<string>>>;
+}
+
+/**
+ * The connection ids each defined preset routes to across its slots (plus the chat default when a preset leaves `chat`
+ * unset), so `runEnv` forwards credentials for every connection `--preset <name>` needs without leaking unrelated keys.
+ */
+export function presetConnectionsFromSettings(settings: Readonly<PancodeSettings>): Record<string, string[]> {
+	const fallbackChat = presetLeaves(settings).chat.connection;
+	const out: Record<string, string[]> = {};
+	for (const name of presetNames(settings)) {
+		const body = settings.presets[name] as PresetBody;
+		const ids = new Set<string>();
+		let hasChat = false;
+		for (const slot of PRESET_SLOTS) {
+			const raw = body[slot];
+			if (typeof raw !== "string") continue;
+			const parsed = parseSlotRoute(raw);
+			if (parsed === null) continue;
+			ids.add(parsed.connection);
+			if (slot === "chat") hasChat = true;
+		}
+		if (!hasChat && fallbackChat !== null) ids.add(fallbackChat);
+		out[name] = [...ids];
+	}
+	return out;
 }
 
 const BASE_NAMES = [
@@ -150,11 +180,19 @@ function nearestTsconfig(entry: string): string | undefined {
 export function runEnv(
 	source: Readonly<Record<string, string>>,
 	policy: RunEnvPolicy,
-	connectionId: string | null,
+	connectionId: string | ReadonlyArray<string> | null,
 ): Record<string, string> {
-	const scoped = connectionId === null ? { names: [], prefixes: [] } : connectionNames(policy, connectionId, source);
-	const names = new Set([...BASE_NAMES, ...policy.passEnv, ...scoped.names]);
-	const prefixes = [...BASE_PREFIXES, ...scoped.prefixes];
+	const ids =
+		connectionId === null ? [] : typeof connectionId === "string" ? [connectionId] : [...new Set(connectionId)];
+	const scopedNames: string[] = [];
+	const scopedPrefixes: string[] = [];
+	for (const id of ids) {
+		const scoped = connectionNames(policy, id, source);
+		scopedNames.push(...scoped.names);
+		scopedPrefixes.push(...scoped.prefixes);
+	}
+	const names = new Set([...BASE_NAMES, ...policy.passEnv, ...scopedNames]);
+	const prefixes = [...BASE_PREFIXES, ...scopedPrefixes];
 	const env: Record<string, string> = {};
 	for (const [name, value] of Object.entries(source)) {
 		if (NEVER_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;

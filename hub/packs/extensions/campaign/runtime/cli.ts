@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { LABEL_PATTERN, RosterError, readRoster } from "./roster.ts";
+import { isValidPresetName, LABEL_PATTERN, RosterError, readRoster } from "./roster.ts";
 import type {
 	CampaignAutonomy,
 	CampaignEntryResult,
@@ -13,7 +13,7 @@ import type {
 export const HELP = `Usage:
   pancode campaign run --fixture <dir> --roster <roster.yaml> --answers <answers.yaml> --prompt <text> --out <dir>
                           [--repeat <N>] [--timeout <seconds>] [--probe <extension>:<command>]
-                          [--grader <dir>] [--arm <label>] [--autonomy default|yolo] [--json] [--exit-code]
+                          [--grader <dir>] [--arm <label>] [--preset <name>] [--autonomy default|yolo] [--json] [--exit-code]
 
 Runs one seeded project across a roster of models and reports, per entry: how
 the run ended, the extension gates it reached, extension refusals, loop-guard
@@ -82,6 +82,7 @@ options:
   --timeout <seconds>      each entry's run --timeout (default and most: 86400)
   --probe <ext>:<command>  extension command recorded as the desk's final status
   --arm <label>            the configuration this campaign runs under, recorded on every entry
+  --preset <name>          named preset forwarded as --preset to each run (a roster entry's preset overrides it)
   --grader <dir>           hidden files and .pancode/verifiers.yaml judged in each copy after its run
   --autonomy default|yolo  every entry's autonomy (default: default); yolo is contained
   --json                   print the whole campaign as JSON
@@ -132,6 +133,7 @@ const VALUE_FLAGS = new Set([
 	"--autonomy",
 	"--grader",
 	"--arm",
+	"--preset",
 ]);
 
 interface Parsed {
@@ -249,6 +251,10 @@ async function campaignInput(parsed: Parsed, host: CampaignHost): Promise<Campai
 		throw new CampaignUsageError(
 			"--arm takes at most 80 letters, digits and . _ @ / : + -, starting with a letter or digit",
 		);
+	const presetRaw = parsed.values.get("--preset");
+	const preset = presetRaw === undefined ? undefined : presetRaw.trim();
+	if (preset !== undefined && !isValidPresetName(preset))
+		throw new CampaignUsageError("--preset takes a valid preset name (not a reserved name such as use)");
 	const autonomy = parsed.values.get("--autonomy") ?? "default";
 	if (autonomy !== "default" && autonomy !== "yolo") throw new CampaignUsageError("--autonomy takes default or yolo");
 	const fixture = host.path("--fixture");
@@ -290,6 +296,7 @@ async function campaignInput(parsed: Parsed, host: CampaignHost): Promise<Campai
 		probe,
 		grader,
 		arm,
+		...(preset !== undefined ? { preset } : {}),
 	};
 }
 
@@ -439,7 +446,7 @@ export function renderCampaign(result: CampaignResult): string {
 		if (entry.error !== null) lines.push(`${name}: ${entry.error.split("\n").join(" / ")}`);
 		return lines;
 	});
-	return `${formatColumns(rows)}${notes.length > 0 ? `\n${notes.join("\n")}\n` : ""}${result.arm !== null ? `\narm ${result.arm}` : ""}\nentries and logs under ${result.out}\n`;
+	return `${formatColumns(rows)}${notes.length > 0 ? `\n${notes.join("\n")}\n` : ""}${result.arm !== null ? `\narm ${result.arm}` : ""}${result.preset !== undefined ? `\npreset ${result.preset}` : ""}\nentries and logs under ${result.out}\n`;
 }
 
 type CampaignAggregate = "pass" | "partial" | "fail";
