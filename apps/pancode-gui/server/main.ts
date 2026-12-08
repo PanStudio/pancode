@@ -116,9 +116,9 @@ export async function main(args = process.argv.slice(2)) {
 	const openLink = (href: string, reuse = false) =>
 		openApp(href, process.env, undefined, reuse && !values.newWindow, { newWindow: values.newWindow }).then(
 			(result) => {
-				if (values.newWindow && result === "opened-default") {
+				if (values.newWindow && result === "handed-off") {
 					console.error(
-						"[pancode:gui] Default opener cannot guarantee a separate browser window; opened PanCode in the default browser.",
+						"[pancode:gui] Browser opener cannot guarantee a separate window; handed the open request to the opener.",
 					);
 				}
 				return result === "focused";
@@ -427,9 +427,9 @@ export async function main(args = process.argv.slice(2)) {
 		if (open)
 			void openApp(launchUrl(), process.env, undefined, false, { newWindow: values.newWindow }).then(
 				(result) => {
-					if (values.newWindow && result === "opened-default") {
+					if (values.newWindow && result === "handed-off") {
 						console.error(
-							"[pancode:gui] Default opener cannot guarantee a separate browser window; opened PanCode in the default browser.",
+							"[pancode:gui] Browser opener cannot guarantee a separate window; handed the open request to the opener.",
 						);
 					}
 				},

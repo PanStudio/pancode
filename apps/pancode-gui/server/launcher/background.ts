@@ -1310,9 +1310,9 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 			throw new Error(`Desktop launch failed: ${error instanceof Error ? error.message : String(error)}`);
 		},
 	);
-	if (newWindow && outcome === "opened-default") {
+	if (newWindow && outcome === "handed-off") {
 		console.warn(
-			"[pancode:gui] Default opener cannot guarantee a separate browser window; opened PanCode in the default browser.",
+			"[pancode:gui] Browser opener cannot guarantee a separate window; handed the open request to the opener.",
 		);
 	}
 }

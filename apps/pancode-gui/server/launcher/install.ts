@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, lstat, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, open, realpath, rename, rm, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -26,11 +26,17 @@ import {
 } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 import { defaultMacosApplicationsDir, installMacosApp, macosAppStatus, uninstallMacosApp } from "./macos-app.js";
-import { canonicalizePrefix, linuxDesktopEntryConfig, type PublishTargets, terminalCommand } from "./panterm.js";
+import {
+	canonicalizePrefix,
+	isPrivatePrefixLauncherDir,
+	linuxDesktopEntryConfig,
+	type PublishTargets,
+	terminalCommand,
+} from "./panterm.js";
 import { RECENT_LAUNCHER_LIMIT } from "./recent-folders.js";
 
 const names = { entry: `${launcherId}.desktop`, manifest: `${launcherId}.desktop.owner.json` };
-const SHARED_OWNER_FILENAME = "launcher.owner.json";
+const EXCLUSIVE_OWNER_FILENAME = "launcher.owner.json";
 const defaultMacosManifestDir = () => join(resolvePancodeDirs().state, "gui/background");
 
 /** A file at a launcher path that is there but is not one PanCode may read: a symlink, a directory, a hard link, too large, or another user's. */
@@ -44,37 +50,37 @@ interface FileSnapshot {
 	sha256: string;
 }
 
-interface SharedLauncherOwnerEntry {
+interface WrittenFileRecord {
+	path: string;
+	prior: FileSnapshot | null;
+	written: FileSnapshot;
+}
+
+interface ExclusiveLauncherOwner {
+	version: 1;
+	owner: typeof launcherId;
 	prefix: string;
 	entry: string;
 	manifest: string;
-}
-
-interface SharedLauncherOwnerRecord {
-	version: 1;
-	owner: typeof launcherId;
 	script: string | null;
-	entries: SharedLauncherOwnerEntry[];
 }
 
 async function readFileSnapshot(path: string): Promise<FileSnapshot | null> {
 	try {
+		let info: { mode: number; dev: number; ino: number } | null = null;
 		const data = await readBoundedFile(
 			path,
 			16_384,
-			(info) => info.nlink === 1 && (!process.getuid || info.uid === process.getuid()),
+			(st) => {
+				if (st.nlink !== 1 || (process.getuid && st.uid !== process.getuid())) return false;
+				info = { mode: st.mode & 0o777, dev: st.dev, ino: st.ino };
+				return true;
+			},
 			() => new UnsafeLauncherFile("Launcher file is not a small regular file owned by this user."),
 		);
-		const info = await lstat(path);
-		if (info.isSymbolicLink() || !info.isFile() || info.nlink !== 1 || (process.getuid && info.uid !== process.getuid()))
-			throw new UnsafeLauncherFile("Launcher file is not a small regular file owned by this user.");
-		return {
-			bytes: data,
-			mode: info.mode & 0o777,
-			dev: info.dev,
-			ino: info.ino,
-			sha256: sha256Hex(data),
-		};
+		if (info === null) throw new UnsafeLauncherFile("Launcher file is not a small regular file owned by this user.");
+		const { mode, dev, ino } = info;
+		return { bytes: data, mode, dev, ino, sha256: sha256Hex(data) };
 	} catch (error) {
 		if (missing(error)) return null;
 		throw error;
@@ -98,14 +104,61 @@ function sameSnapshot(left: FileSnapshot | null, right: FileSnapshot | null): bo
 	return left.dev === right.dev && left.ino === right.ino && left.sha256 === right.sha256 && left.mode === right.mode;
 }
 
-async function replaceAtomic(target: string, payload: string | Buffer, mode: number, exactMode = false): Promise<void> {
+async function isExecutableByCurrentUser(path: string): Promise<boolean> {
+	return access(path, constants.X_OK).then(
+		() => true,
+		() => false,
+	);
+}
+
+async function writeExclusiveFile(
+	target: string,
+	payload: Buffer,
+	mode: number,
+	exactMode = false,
+): Promise<FileSnapshot> {
+	const handle = await open(target, "wx", mode);
+	let closed = false;
+	try {
+		await handle.writeFile(payload);
+		if (exactMode) await handle.chmod(mode);
+		const info = await handle.stat();
+		await handle.close();
+		closed = true;
+		return {
+			bytes: payload,
+			mode: info.mode & 0o777,
+			dev: info.dev,
+			ino: info.ino,
+			sha256: sha256Hex(payload),
+		};
+	} catch (error) {
+		if (!closed) {
+			await handle.close().catch(() => {
+				/* Best-effort close before removing the partial exclusive file. */
+			});
+		}
+		await rm(target, { force: true }).catch(() => {
+			/* Best-effort cleanup of the partial exclusive file we just created. */
+		});
+		throw error;
+	}
+}
+
+async function replaceAtomic(
+	target: string,
+	payload: string | Buffer,
+	mode: number,
+	exactMode = false,
+): Promise<FileSnapshot> {
+	const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
 	const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
 	let renamed = false;
 	try {
-		await writeFile(temp, payload, { flag: "wx", mode });
-		if (exactMode) await chmod(temp, mode);
+		const snapshot = await writeExclusiveFile(temp, bytes, mode, exactMode);
 		await rename(temp, target);
 		renamed = true;
+		return snapshot;
 	} catch (error) {
 		if (!renamed) {
 			try {
@@ -120,12 +173,26 @@ async function replaceAtomic(target: string, payload: string | Buffer, mode: num
 	}
 }
 
-function parseSharedOwnerRecord(raw: string): SharedLauncherOwnerRecord {
+async function writeTrackedAtomic(
+	writtenFiles: WrittenFileRecord[],
+	target: string,
+	payload: string | Buffer,
+	mode: number,
+	exactMode: boolean,
+	prior: FileSnapshot | null,
+): Promise<FileSnapshot> {
+	await makeDirectory(dirname(target));
+	const written = await replaceAtomic(target, payload, mode, exactMode);
+	writtenFiles.push({ path: target, prior, written });
+	return written;
+}
+
+function parseExclusiveOwner(raw: string): ExclusiveLauncherOwner {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
-		throw new Error("The shared desktop launcher ownership record is unreadable; no files were changed.");
+		throw new Error("The desktop launcher ownership record is unreadable; no files were changed.");
 	}
 	if (
 		typeof parsed !== "object" ||
@@ -133,44 +200,27 @@ function parseSharedOwnerRecord(raw: string): SharedLauncherOwnerRecord {
 		(parsed as { version?: unknown }).version !== 1 ||
 		(parsed as { owner?: unknown }).owner !== launcherId
 	) {
-		throw new Error("The shared desktop launcher ownership record could not be verified; no files were changed.");
+		throw new Error("The desktop launcher ownership record could not be verified; no files were changed.");
 	}
-	const scriptValue = (parsed as { script?: unknown }).script;
-	if (scriptValue !== null && (typeof scriptValue !== "string" || !isAbsolute(scriptValue))) {
-		throw new Error("The shared desktop launcher ownership record could not be verified; no files were changed.");
+	const prefix = (parsed as { prefix?: unknown }).prefix;
+	const entry = (parsed as { entry?: unknown }).entry;
+	const manifest = (parsed as { manifest?: unknown }).manifest;
+	const script = (parsed as { script?: unknown }).script;
+	if (
+		typeof prefix !== "string" ||
+		!isAbsolute(prefix) ||
+		typeof entry !== "string" ||
+		!isAbsolute(entry) ||
+		typeof manifest !== "string" ||
+		!isAbsolute(manifest) ||
+		(script !== null && (typeof script !== "string" || !isAbsolute(script)))
+	) {
+		throw new Error("The desktop launcher ownership record could not be verified; no files were changed.");
 	}
-	const rawEntries = (parsed as { entries?: unknown }).entries;
-	if (!Array.isArray(rawEntries)) {
-		throw new Error("The shared desktop launcher ownership record could not be verified; no files were changed.");
-	}
-	const entries: SharedLauncherOwnerEntry[] = [];
-	for (const item of rawEntries) {
-		if (
-			typeof item !== "object" ||
-			item === null ||
-			typeof (item as { prefix?: unknown }).prefix !== "string" ||
-			!isAbsolute((item as { prefix: string }).prefix) ||
-			typeof (item as { entry?: unknown }).entry !== "string" ||
-			!isAbsolute((item as { entry: string }).entry) ||
-			typeof (item as { manifest?: unknown }).manifest !== "string" ||
-			!isAbsolute((item as { manifest: string }).manifest)
-		) {
-			throw new Error("The shared desktop launcher ownership record could not be verified; no files were changed.");
-		}
-		entries.push({
-			prefix: (item as { prefix: string }).prefix,
-			entry: (item as { entry: string }).entry,
-			manifest: (item as { manifest: string }).manifest,
-		});
-	}
-	return { version: 1, owner: launcherId, script: scriptValue, entries };
+	return { version: 1, owner: launcherId, prefix, entry, manifest, script };
 }
 
-async function isOwnerEntryLive(
-	other: SharedLauncherOwnerEntry,
-	expectedConfigDir: string,
-	expectedScript: string | null,
-): Promise<boolean> {
+async function isOwnerEntryLive(other: ExclusiveLauncherOwner, expectedConfigDir: string): Promise<boolean> {
 	const entryPresent = await lstat(other.entry).then(
 		() => true,
 		(error: unknown) => !missing(error),
@@ -194,10 +244,6 @@ async function isOwnerEntryLive(
 						? await canonicalizePrefix(parsed.launch.pantermConfig)
 						: null;
 			if (recordedConfigDir !== expectedConfigDir) return false;
-			if (expectedScript !== null && recordedScript !== null) {
-				const canonicalRecordedScript = join(recordedConfigDir, basename(recordedScript));
-				if (canonicalRecordedScript !== expectedScript) return false;
-			}
 		}
 	} catch {
 		// Conservatively keep unreadable, symlinked, or tampered entries protected as live owners.
@@ -206,72 +252,40 @@ async function isOwnerEntryLive(
 	return true;
 }
 
-async function liveOtherSharedOwners(
-	record: SharedLauncherOwnerRecord | null,
-	selfCanonicalEntry: string,
-	expectedConfigDir: string,
-	expectedScript: string | null,
-): Promise<SharedLauncherOwnerEntry[]> {
-	if (record === null) return [];
-	const live: SharedLauncherOwnerEntry[] = [];
-	const seen = new Set<string>();
-	for (const other of record.entries) {
-		if (other.entry === selfCanonicalEntry || seen.has(other.entry)) continue;
-		seen.add(other.entry);
-		if (await isOwnerEntryLive(other, expectedConfigDir, expectedScript)) live.push(other);
-	}
-	return live;
-}
-
-function sharedOwnerConflictError(other: SharedLauncherOwnerEntry): string {
+function exclusiveOwnerConflictError(other: ExclusiveLauncherOwner): string {
 	const uninstall = `pancode gui launcher uninstall --prefix '${other.prefix.replaceAll("'", "'\\''")}'`;
-	return `The shared PanCode desktop launcher files are already owned by ${other.entry}. Remove it with ${uninstall}, then run this command again.`;
+	return `The desktop launcher files are already owned by ${other.entry}. Remove it with ${uninstall}, then run this command again.`;
 }
 
-async function ownerEntryHashesMatchOnDisk(
-	other: SharedLauncherOwnerEntry,
-	scriptPath: string | null,
-	configPath: string,
-	snapshots: ReadonlyMap<string, FileSnapshot | null>,
-): Promise<boolean> {
-	try {
-		const raw = await contents(other.manifest);
-		if (raw === null) return false;
-		const parsed = JSON.parse(raw) as { pantermLauncherSha256?: unknown; pantermConfigSha256?: unknown } | null;
-		if (scriptPath !== null && typeof parsed?.pantermLauncherSha256 === "string") {
-			const scriptSnap = snapshots.get(scriptPath) ?? null;
-			if (scriptSnap === null || scriptSnap.sha256 !== parsed.pantermLauncherSha256) return false;
+async function rollbackWrittenFiles(
+	writtenFiles: readonly WrittenFileRecord[],
+	originalError: unknown,
+): Promise<never> {
+	const rollbackErrors: unknown[] = [];
+	for (let i = writtenFiles.length - 1; i >= 0; i -= 1) {
+		const record = writtenFiles[i];
+		if (record === undefined) continue;
+		try {
+			const current = await readFileSnapshot(record.path);
+			// Restore or unlink only when the exact file this publish wrote is still in place.
+			if (!sameSnapshot(current, record.written)) continue;
+			if (record.prior !== null) {
+				await replaceAtomic(record.path, record.prior.bytes, record.prior.mode, true);
+			} else {
+				await unlink(record.path).catch((unlinkError: NodeJS.ErrnoException) => {
+					if (!missing(unlinkError)) throw unlinkError;
+				});
+			}
+		} catch (restoreError) {
+			if (!(restoreError instanceof UnsafeLauncherFile)) rollbackErrors.push(restoreError);
 		}
-		if (typeof parsed?.pantermConfigSha256 === "string") {
-			const cfgSnap = snapshots.get(configPath) ?? null;
-			if (cfgSnap === null || cfgSnap.sha256 !== parsed.pantermConfigSha256) return false;
-		}
-		return true;
-	} catch {
-		return false;
 	}
-}
-
-async function rollbackFileSnapshot(
-	filePath: string,
-	prior: FileSnapshot | null,
-	published: FileSnapshot | null,
-	publishFinished: boolean,
-): Promise<void> {
-	const current = await readFileSnapshot(filePath);
-	if (publishFinished) {
-		// Only roll back when this call actually mutated the file and still owns the exact published inode/bytes/mode.
-		if (sameSnapshot(prior, published) || !sameSnapshot(current, published)) return;
-	} else if (sameSnapshot(current, prior)) {
-		return;
-	}
-	if (prior !== null) {
-		await replaceAtomic(filePath, prior.bytes, prior.mode, true);
-	} else if (current !== null) {
-		await unlink(filePath).catch((unlinkError: NodeJS.ErrnoException) => {
-			if (!missing(unlinkError)) throw unlinkError;
+	if (rollbackErrors.length > 0) {
+		throw new Error("Desktop entry update failed (rollback also failed: could not restore launcher files)", {
+			cause: new AggregateError([originalError, ...rollbackErrors], "Update and rollback failed"),
 		});
 	}
+	throw originalError;
 }
 
 /** Acquires exclusive file locks in canonical sorted order so concurrent installers/uninstallers serialize without deadlock. */
@@ -485,12 +499,16 @@ export async function installLauncher(
 			: null;
 	const canonicalLauncher =
 		launch.pantermLauncher && sharedConfigDir ? join(sharedConfigDir, basename(launch.pantermLauncher)) : null;
-	const sharedOwnerPath = sharedConfigDir ? join(sharedConfigDir, SHARED_OWNER_FILENAME) : null;
+	const isPrivatePrefix =
+		sharedConfigDir !== null && (await isPrivatePrefixLauncherDir(sharedConfigDir, canonicalPrefix));
+	const exclusiveOwnerPath =
+		sharedConfigDir !== null && !isPrivatePrefix ? join(sharedConfigDir, EXCLUSIVE_OWNER_FILENAME) : null;
+	const configLockTarget = sharedConfigDir !== null ? join(sharedConfigDir, EXCLUSIVE_OWNER_FILENAME) : null;
 	if (sharedConfigDir !== null) {
 		await assertDirectoryNotSymlink(sharedConfigDir, "Launcher directory");
 		await assertDirectoryNotSymlink(join(sharedConfigDir, "themes"), "Launcher themes directory");
 	}
-	const lockTargets = [canonicalEntry, ...(sharedOwnerPath ? [sharedOwnerPath] : [])];
+	const lockTargets = [canonicalEntry, ...(configLockTarget ? [configLockTarget] : [])];
 	return withLauncherLocks(lockTargets, async () => {
 		const state = await launcherStatus(prefix, platform);
 		const existingEntrySnapshot = state.status === "installed" ? await readFileSnapshot(state.entry) : null;
@@ -534,94 +552,104 @@ export async function installLauncher(
 		for (const targetPath of sharedManagedPaths) {
 			priorSharedSnapshots.set(targetPath, await readSafeSnapshot(targetPath));
 		}
-		const priorOwnerSnapshot = sharedOwnerPath ? await readSafeSnapshot(sharedOwnerPath) : null;
-		const priorOwnerRecord =
-			priorOwnerSnapshot !== null ? parseSharedOwnerRecord(priorOwnerSnapshot.bytes.toString("utf8")) : null;
-		if (priorOwnerRecord !== null && sharedConfigDir !== null && priorOwnerRecord.script !== canonicalLauncher) {
-			const otherForPriorScript = await liveOtherSharedOwners(
-				priorOwnerRecord,
-				canonicalEntry,
-				sharedConfigDir,
-				priorOwnerRecord.script,
-			);
-			const conflictOwner = otherForPriorScript[0];
-			if (conflictOwner !== undefined) throw new Error(sharedOwnerConflictError(conflictOwner));
+		const priorLauncher = canonicalLauncher !== null ? (priorSharedSnapshots.get(canonicalLauncher) ?? null) : null;
+		const priorConfig = sharedConfigPath !== null ? (priorSharedSnapshots.get(sharedConfigPath) ?? null) : null;
+		const hasExistingSharedArtifact = priorLauncher !== null || priorConfig !== null;
+		const priorOwnerSnapshot = exclusiveOwnerPath !== null ? await readSafeSnapshot(exclusiveOwnerPath) : null;
+		const parsedPriorOwner =
+			priorOwnerSnapshot !== null ? parseExclusiveOwner(priorOwnerSnapshot.bytes.toString("utf8")) : null;
+		let activePriorOwner: ExclusiveLauncherOwner | null = null;
+		if (parsedPriorOwner !== null && sharedConfigDir !== null) {
+			if (parsedPriorOwner.entry === canonicalEntry) {
+				activePriorOwner = parsedPriorOwner;
+			} else if (await isOwnerEntryLive(parsedPriorOwner, sharedConfigDir)) {
+				throw new Error(exclusiveOwnerConflictError(parsedPriorOwner));
+			}
 		}
-		const liveOtherOwners =
-			sharedConfigDir !== null
-				? await liveOtherSharedOwners(priorOwnerRecord, canonicalEntry, sharedConfigDir, canonicalLauncher)
-				: [];
 
 		let skipSharedPublish = false;
-		if (sharedConfigDir !== null && liveOtherOwners.length > 0) {
-			const firstOther = liveOtherOwners[0];
-			if (firstOther === undefined) throw new Error("Unexpected empty shared owner list.");
-			if (sharedConfigPath !== null) {
-				// Never share or adopt files when any live owner's recorded hashes disagree with what is on disk.
-				for (const other of liveOtherOwners) {
-					const matches = await ownerEntryHashesMatchOnDisk(
-						other,
-						canonicalLauncher,
-						sharedConfigPath,
-						priorSharedSnapshots,
-					);
-					if (!matches) throw new Error(sharedOwnerConflictError(other));
-				}
-			}
-			if (publishTargets !== undefined) {
-				const declaredTargets = publishTargets.targets;
-				if (!declaredTargets || declaredTargets.length === 0) {
-					// An opaque publisher cannot prove pre-mutation that it leaves another prefix's shared files untouched.
-					throw new Error(sharedOwnerConflictError(firstOther));
-				}
-				const allTargetsMatchOnDisk = declaredTargets.every((target) => {
-					const snap = priorSharedSnapshots.get(target.path) ?? null;
-					if (snap === null) return false;
-					if (!snap.bytes.equals(Buffer.from(target.content))) return false;
-					if (target.path === canonicalLauncher && (snap.mode & 0o111) === 0) return false;
-					return true;
-				});
-				if (!allTargetsMatchOnDisk) throw new Error(sharedOwnerConflictError(firstOther));
-				skipSharedPublish = true;
-			}
-		} else if (
+		if (
 			sharedConfigDir !== null &&
-			priorOwnerRecord === null &&
-			state.status === "absent" &&
-			publishTargets !== undefined &&
-			canonicalLauncher !== null &&
-			(priorSharedSnapshots.get(canonicalLauncher) ?? null) !== null
+			!isPrivatePrefix &&
+			activePriorOwner === null &&
+			hasExistingSharedArtifact &&
+			publishTargets !== undefined
 		) {
-			// Refuse to overwrite or adopt an existing unrecorded launch.sh that may belong to another prefix or user script.
-			throw new Error(
-				"An existing desktop launcher script has no ownership record and may belong to another desktop entry. Uninstall any existing PanCode desktop launcher first, then run this command again.",
-			);
+			if (state.status === "absent") {
+				// Refuse to overwrite or adopt existing unrecorded launcher files that may belong to another desktop prefix.
+				throw new Error(
+					"Existing desktop launcher files have no exclusive ownership record and may be shared with another desktop entry. Uninstall any existing PanCode desktop launcher first, then run this command again.",
+				);
+			}
+			// On refresh of a legacy unrecorded entry, avoid mutating a possibly shared script/config unless already identical.
+			const declaredTargets = publishTargets.targets;
+			if (!declaredTargets || declaredTargets.length === 0) {
+				throw new Error(
+					"The existing desktop launcher files have no exclusive ownership record and may be shared with another desktop entry. Uninstall and reinstall this desktop entry to move it to a private launcher directory.",
+				);
+			}
+			let allTargetsMatchOnDisk = true;
+			for (const target of declaredTargets) {
+				const snap = priorSharedSnapshots.get(target.path) ?? null;
+				if (snap === null || !snap.bytes.equals(Buffer.from(target.content))) {
+					allTargetsMatchOnDisk = false;
+					break;
+				}
+				if (target.path === canonicalLauncher && !(await isExecutableByCurrentUser(target.path))) {
+					allTargetsMatchOnDisk = false;
+					break;
+				}
+			}
+			if (!allTargetsMatchOnDisk) {
+				throw new Error(
+					"The existing desktop launcher files have no exclusive ownership record and may be shared with another desktop entry. Uninstall and reinstall this desktop entry to move it to a private launcher directory.",
+				);
+			}
+			skipSharedPublish = true;
 		}
 
-		const managesSharedTargets = sharedConfigDir !== null && publishTargets !== undefined && !skipSharedPublish;
-		let publishTargetsFinished = false;
+		const writtenFiles: WrittenFileRecord[] = [];
 		const publishedSharedSnapshots = new Map<string, FileSnapshot | null>();
-		let entryReplaced = false;
-		let entryCreated = false;
-		let writtenEntrySnapshot: FileSnapshot | null = null;
-		let manifestReplaced = false;
-		let manifestCreated = false;
-		let writtenManifestSnapshot: FileSnapshot | null = null;
-		let ownerUpdated = false;
-		let writtenOwnerSnapshot: FileSnapshot | null = null;
 		try {
-			if (managesSharedTargets) {
-				await publishTargets?.();
-				publishTargetsFinished = true;
+			if (sharedConfigDir !== null && publishTargets !== undefined && !skipSharedPublish) {
+				if (publishTargets.targets && publishTargets.targets.length > 0) {
+					for (const target of publishTargets.targets) {
+						const prior = priorSharedSnapshots.get(target.path) ?? null;
+						const nextBytes = Buffer.from(target.content);
+						const alreadyMatches =
+							prior?.bytes.equals(nextBytes) &&
+							(!target.exactMode || prior.mode === target.mode) &&
+							(target.path !== canonicalLauncher || (await isExecutableByCurrentUser(target.path)));
+						if (alreadyMatches) {
+							publishedSharedSnapshots.set(target.path, prior);
+							continue;
+						}
+						const written = await writeTrackedAtomic(
+							writtenFiles,
+							target.path,
+							nextBytes,
+							target.mode,
+							target.exactMode,
+							prior,
+						);
+						publishedSharedSnapshots.set(target.path, written);
+					}
+				} else {
+					await publishTargets();
+				}
 			}
 			for (const targetPath of sharedManagedPaths) {
-				const snap = managesSharedTargets
-					? await readFileSnapshot(targetPath)
-					: (priorSharedSnapshots.get(targetPath) ?? null);
-				publishedSharedSnapshots.set(targetPath, snap);
+				if (!publishedSharedSnapshots.has(targetPath)) {
+					const snap =
+						publishTargets !== undefined && !skipSharedPublish && !publishTargets.targets
+							? await readFileSnapshot(targetPath)
+							: (priorSharedSnapshots.get(targetPath) ?? null);
+					publishedSharedSnapshots.set(targetPath, snap);
+				}
 			}
-			const pantermLauncherSha256 =
-				canonicalLauncher !== null ? publishedSharedSnapshots.get(canonicalLauncher)?.sha256 : undefined;
+			const publishedLauncher =
+				canonicalLauncher !== null ? (publishedSharedSnapshots.get(canonicalLauncher) ?? null) : null;
+			const pantermLauncherSha256 = publishedLauncher?.sha256;
 			const pantermConfigSha256 =
 				sharedConfigPath !== null ? publishedSharedSnapshots.get(sharedConfigPath)?.sha256 : undefined;
 			const manifestPayload = `${JSON.stringify({
@@ -633,34 +661,27 @@ export async function installLauncher(
 				...(recentFolders && recentFolders.length > 0 ? { recentFolders } : {}),
 				launch,
 			})}\n`;
-			const nextOwnerPayload =
-				sharedOwnerPath !== null
-					? `${JSON.stringify({
-							version: 1,
-							owner: launcherId,
-							script: canonicalLauncher,
-							entries: [...liveOtherOwners, { prefix: canonicalPrefix, entry: canonicalEntry, manifest: canonicalManifest }],
-						})}\n`
-					: null;
 			if (current || refreshSameInstall) {
 				if (refreshSameInstall) {
-					await replaceAtomic(state.entry, entry, existingEntrySnapshot?.mode ?? 0o644, existingEntrySnapshot !== null);
-					entryReplaced = true;
-					writtenEntrySnapshot = await readFileSnapshot(state.entry);
+					await writeTrackedAtomic(
+						writtenFiles,
+						state.entry,
+						entry,
+						existingEntrySnapshot?.mode ?? 0o644,
+						existingEntrySnapshot !== null,
+						existingEntrySnapshot,
+					);
 				}
 				const existingManifest = existingManifestSnapshot?.bytes.toString("utf8") ?? null;
 				if (existingManifest !== manifestPayload) {
-					await replaceAtomic(state.manifest, manifestPayload, 0o600, true);
-					manifestReplaced = true;
-					writtenManifestSnapshot = await readFileSnapshot(state.manifest);
+					await writeTrackedAtomic(writtenFiles, state.manifest, manifestPayload, 0o600, true, existingManifestSnapshot);
 				}
 			} else {
 				await makeDirectory(state.directory);
 				await launcherFiles(prefix, platform);
 				try {
-					await writeFile(state.entry, entry, { flag: "wx", mode: 0o644 });
-					entryCreated = true;
-					writtenEntrySnapshot = await readFileSnapshot(state.entry);
+					const writtenEntry = await writeExclusiveFile(state.entry, Buffer.from(entry), 0o644);
+					writtenFiles.push({ path: state.entry, prior: null, written: writtenEntry });
 				} catch (error) {
 					if ((error as NodeJS.ErrnoException).code === "EEXIST")
 						throw new Error(
@@ -668,80 +689,37 @@ export async function installLauncher(
 						);
 					throw error;
 				}
-				await writeFile(state.manifest, manifestPayload, {
-					flag: "wx",
-					mode: 0o600,
-				});
-				manifestCreated = true;
-				writtenManifestSnapshot = await readFileSnapshot(state.manifest);
+				const writtenManifest = await writeExclusiveFile(state.manifest, Buffer.from(manifestPayload), 0o600);
+				writtenFiles.push({ path: state.manifest, prior: null, written: writtenManifest });
 			}
-			if (sharedOwnerPath !== null && nextOwnerPayload !== null) {
+			// Record exclusive single-owner proof only when creating shared launcher files from absent or already owning them.
+			// Never claim exclusive ownership on a refresh of pre-existing unrecorded (possibly shared) files.
+			const createdSharedFromAbsent =
+				publishTargets !== undefined &&
+				!skipSharedPublish &&
+				!hasExistingSharedArtifact &&
+				(publishedLauncher !== null ||
+					(sharedConfigPath !== null && (publishedSharedSnapshots.get(sharedConfigPath) ?? null) !== null));
+			const shouldWriteExclusiveOwner =
+				exclusiveOwnerPath !== null &&
+				(createdSharedFromAbsent || (activePriorOwner !== null && activePriorOwner.entry === canonicalEntry));
+			if (shouldWriteExclusiveOwner && exclusiveOwnerPath !== null) {
+				const nextOwnerPayload = `${JSON.stringify({
+					version: 1,
+					owner: launcherId,
+					prefix: canonicalPrefix,
+					entry: canonicalEntry,
+					manifest: canonicalManifest,
+					script: canonicalLauncher,
+				})}\n`;
 				const existingOwnerText = priorOwnerSnapshot?.bytes.toString("utf8") ?? null;
 				if (existingOwnerText !== nextOwnerPayload) {
-					await makeDirectory(dirname(sharedOwnerPath));
-					await replaceAtomic(sharedOwnerPath, nextOwnerPayload, 0o600, true);
-					ownerUpdated = true;
-					writtenOwnerSnapshot = await readFileSnapshot(sharedOwnerPath);
+					await writeTrackedAtomic(writtenFiles, exclusiveOwnerPath, nextOwnerPayload, 0o600, true, priorOwnerSnapshot);
 				}
 			}
 			return launcherStatus(prefix, platform);
 		} catch (error) {
-			const rollbackErrors: unknown[] = [];
-			if (ownerUpdated && sharedOwnerPath !== null && writtenOwnerSnapshot !== null) {
-				try {
-					await rollbackFileSnapshot(sharedOwnerPath, priorOwnerSnapshot, writtenOwnerSnapshot, true);
-				} catch (ownerRestoreError) {
-					if (!(ownerRestoreError instanceof UnsafeLauncherFile)) rollbackErrors.push(ownerRestoreError);
-				}
-			}
-			if (manifestReplaced && existingManifestSnapshot !== null && writtenManifestSnapshot !== null) {
-				try {
-					await rollbackFileSnapshot(state.manifest, existingManifestSnapshot, writtenManifestSnapshot, true);
-				} catch (manifestRestoreError) {
-					if (!(manifestRestoreError instanceof UnsafeLauncherFile)) rollbackErrors.push(manifestRestoreError);
-				}
-			}
-			if (manifestCreated && writtenManifestSnapshot !== null) {
-				try {
-					await rollbackFileSnapshot(state.manifest, null, writtenManifestSnapshot, true);
-				} catch (manifestUnlinkError) {
-					if (!(manifestUnlinkError instanceof UnsafeLauncherFile)) rollbackErrors.push(manifestUnlinkError);
-				}
-			}
-			if (entryReplaced && existingEntrySnapshot !== null && writtenEntrySnapshot !== null) {
-				try {
-					await rollbackFileSnapshot(state.entry, existingEntrySnapshot, writtenEntrySnapshot, true);
-				} catch (restoreError) {
-					if (!(restoreError instanceof UnsafeLauncherFile)) rollbackErrors.push(restoreError);
-				}
-			}
-			if (entryCreated && writtenEntrySnapshot !== null) {
-				try {
-					await rollbackFileSnapshot(state.entry, null, writtenEntrySnapshot, true);
-				} catch (unlinkError) {
-					if (!(unlinkError instanceof UnsafeLauncherFile)) rollbackErrors.push(unlinkError);
-				}
-			}
-			if (managesSharedTargets) {
-				for (const targetPath of sharedManagedPaths) {
-					try {
-						await rollbackFileSnapshot(
-							targetPath,
-							priorSharedSnapshots.get(targetPath) ?? null,
-							publishedSharedSnapshots.get(targetPath) ?? null,
-							publishTargetsFinished,
-						);
-					} catch (targetRestoreError) {
-						if (!(targetRestoreError instanceof UnsafeLauncherFile)) rollbackErrors.push(targetRestoreError);
-					}
-				}
-			}
-			if (rollbackErrors.length > 0) {
-				throw new Error("Desktop entry update failed (rollback also failed: could not restore launcher files)", {
-					cause: new AggregateError([error, ...rollbackErrors], "Update and rollback failed"),
-				});
-			}
-			throw error;
+			return await rollbackWrittenFiles(writtenFiles, error);
 		}
 	});
 }
@@ -770,10 +748,12 @@ export async function uninstallLauncher(
 		script: string | null;
 		configDir: string | null;
 		hash: string | null;
+		configHash: string | null;
 	}> => {
 		try {
 			const manifest = JSON.parse((await contents(files.manifest)) ?? "null") as {
 				pantermLauncherSha256?: unknown;
+				pantermConfigSha256?: unknown;
 				launch?: { pantermLauncher?: unknown; pantermConfig?: unknown };
 			};
 			const script = typeof manifest?.launch?.pantermLauncher === "string" ? manifest.launch.pantermLauncher : null;
@@ -787,9 +767,10 @@ export async function uninstallLauncher(
 				script,
 				configDir,
 				hash: typeof manifest?.pantermLauncherSha256 === "string" ? manifest.pantermLauncherSha256 : null,
+				configHash: typeof manifest?.pantermConfigSha256 === "string" ? manifest.pantermConfigSha256 : null,
 			};
 		} catch {
-			return { script: null, configDir: null, hash: null };
+			return { script: null, configDir: null, hash: null, configHash: null };
 		}
 	};
 	for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -802,7 +783,7 @@ export async function uninstallLauncher(
 				if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory())
 					throw new Error("Launcher directory must be a directory, not a symlink.");
 				canonicalConfigDir = await canonicalizePrefix(peeked.configDir);
-				lockOwnerPath = join(canonicalConfigDir, SHARED_OWNER_FILENAME);
+				lockOwnerPath = join(canonicalConfigDir, EXCLUSIVE_OWNER_FILENAME);
 			} catch (error) {
 				if (!missing(error)) throw error;
 			}
@@ -831,24 +812,19 @@ export async function uninstallLauncher(
 					recorded.script !== null && canonicalConfigDir !== null
 						? join(canonicalConfigDir, basename(recorded.script))
 						: null;
-				const ownerSnapshot = lockOwnerPath !== null ? await readSafeSnapshot(lockOwnerPath) : null;
-				const ownerRecord = ownerSnapshot !== null ? parseSharedOwnerRecord(ownerSnapshot.bytes.toString("utf8")) : null;
-				const ownerScript = ownerRecord?.script ?? canonicalScript;
-				const remainingOwners =
-					canonicalConfigDir !== null
-						? await liveOtherSharedOwners(ownerRecord, canonicalEntry, canonicalConfigDir, ownerScript)
-						: [];
+				const isPrivatePrefix =
+					canonicalConfigDir !== null && (await isPrivatePrefixLauncherDir(canonicalConfigDir, canonicalPrefix));
+				const ownerSnapshot = !isPrivatePrefix && lockOwnerPath !== null ? await readSafeSnapshot(lockOwnerPath) : null;
+				const ownerRecord = ownerSnapshot !== null ? parseExclusiveOwner(ownerSnapshot.bytes.toString("utf8")) : null;
+				const exclusivelyOwnedBySelf =
+					isPrivatePrefix ||
+					(ownerRecord !== null &&
+						ownerRecord.entry === canonicalEntry &&
+						(ownerRecord.script === null || ownerRecord.script === canonicalScript));
 				await unlink(state.entry);
 				await unlink(state.manifest);
-				if (remainingOwners.length > 0 && lockOwnerPath !== null && ownerRecord !== null) {
-					const updatedOwnerPayload = `${JSON.stringify({
-						version: 1,
-						owner: launcherId,
-						script: ownerRecord.script,
-						entries: remainingOwners,
-					})}\n`;
-					await replaceAtomic(lockOwnerPath, updatedOwnerPayload, 0o600, true);
-				} else {
+				// Never delete possibly shared pre-existing files unless this prefix proves exclusive ownership.
+				if (exclusivelyOwnedBySelf) {
 					if (recorded.script !== null && recorded.hash !== null) {
 						const launcherText = await contents(recorded.script).catch(() => null);
 						if (launcherText !== null && sha256Hex(launcherText) === recorded.hash) {
@@ -857,7 +833,16 @@ export async function uninstallLauncher(
 							});
 						}
 					}
-					if (ownerRecord !== null && lockOwnerPath !== null && ownerRecord.script === canonicalScript) {
+					if (recorded.configDir !== null && recorded.configHash !== null) {
+						const configFile = join(recorded.configDir, "config.toml");
+						const configText = await contents(configFile).catch(() => null);
+						if (configText !== null && sha256Hex(configText) === recorded.configHash) {
+							await unlink(configFile).catch((error: NodeJS.ErrnoException) => {
+								if (!missing(error)) throw error;
+							});
+						}
+					}
+					if (!isPrivatePrefix && ownerRecord !== null && lockOwnerPath !== null) {
 						await unlink(lockOwnerPath).catch((error: NodeJS.ErrnoException) => {
 							if (!missing(error)) throw error;
 						});
@@ -873,14 +858,15 @@ export async function uninstallLauncher(
 
 /**
  * An entry that opens PanTerm running the terminal app, and the step that writes PanCode's PanTerm configuration for it;
- * on Linux uses the stable launcher wrapper with default-terminal fallback whenever a terminal command exists.
+ * on Linux uses a per-prefix private launcher wrapper with default-terminal fallback whenever a terminal command exists.
  */
 async function pantermEntry(
 	paths: LaunchPaths,
 	platform: NodeJS.Platform,
+	prefix: string,
 ): Promise<{ paths: LaunchPaths; recentFolders?: readonly string[]; publish?: PublishTargets } | null> {
 	if (platform === "linux") {
-		const resolved = await linuxDesktopEntryConfig(paths);
+		const resolved = await linuxDesktopEntryConfig(paths, { prefix });
 		return resolved.paths.pantermLauncher ? resolved : null;
 	}
 	const panterm = findPanterm();
@@ -909,7 +895,9 @@ export async function launcher(args: string[], paths: LaunchPaths, platform: Nod
 			? defaultMacosApplicationsDir()
 			: xdgBaseDir(process.env.XDG_DATA_HOME, join(homedir(), ".local/share")));
 	const panterm =
-		command === "install" && (platform === "linux" || platform === "darwin") ? await pantermEntry(paths, platform) : null;
+		command === "install" && (platform === "linux" || platform === "darwin")
+			? await pantermEntry(paths, platform, prefix)
+			: null;
 	const result =
 		command === "install"
 			? await installLauncher(

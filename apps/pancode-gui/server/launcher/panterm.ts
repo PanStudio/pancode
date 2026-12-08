@@ -264,40 +264,50 @@ async function writeLinuxPantermLauncher(
 	}
 }
 
-/** One managed file written alongside a Linux desktop entry when publishing shared launcher targets. */
+/** One managed file written alongside a Linux desktop entry when publishing launcher targets. */
 export interface LauncherTargetFile {
 	path: string;
 	content: string;
 	mode: number;
+	exactMode: boolean;
 }
 
 /**
- * Target publisher passed to `installLauncher`; when `targets` is attached, `installLauncher` can verify
- * whether existing shared files already match byte-for-byte before mutating anything on disk.
+ * Target publisher passed to `installLauncher`; when `targets` is attached, `installLauncher` writes each target
+ * atomically itself so rollback touches only files this publish proves it actually wrote.
  */
 export type PublishTargets = (() => void | Promise<void>) & {
 	readonly targets?: readonly LauncherTargetFile[];
 };
 
 /**
- * Prepares the Linux desktop entry targets: points `dev.pancode.PanCode.desktop` at the stable `<state>/panterm/launch.sh`
- * wrapper (which opens the embedded terminal when installed and falls back to the default terminal running PanCode when
- * absent, unsupported, or later removed). Returns plain `paths` only when no terminal command exists (unbuilt checkout).
+ * Whether `configDir` is the private per-prefix launcher directory for `canonicalPrefix`.
+ * Standalone `--prefix` installs own `<state>/panterm/prefixes/<16-hex>/panterm`, so two prefixes never share files.
+ */
+export async function isPrivatePrefixLauncherDir(configDir: string, canonicalPrefix: string): Promise<boolean> {
+	const baseConfigDir = await canonicalizePrefix(pantermConfigDir());
+	const expectedPrefixDir = join(baseConfigDir, "prefixes", sha256Hex(canonicalPrefix).slice(0, 16), "panterm");
+	return configDir === expectedPrefixDir;
+}
+
+/**
+ * Prepares the Linux desktop entry targets: points `dev.pancode.PanCode.desktop` at a stable `launch.sh` wrapper
+ * (private per `--prefix` under `<state>/panterm/prefixes/<id>/panterm`, private per background directory under
+ * `<state>/panterm/instances/<id>/panterm`, or `<state>/panterm` when called without either) that opens the embedded
+ * terminal when installed and falls back to the default terminal running PanCode when absent, unsupported, or later
+ * removed. Returns plain `paths` only when no terminal command exists (unbuilt checkout).
  */
 export async function linuxDesktopEntryConfig(
 	paths: LaunchPaths,
-	options: { recentFolders?: readonly string[]; stateDir?: string } = {},
+	options: { recentFolders?: readonly string[]; stateDir?: string; prefix?: string } = {},
 ): Promise<{ paths: LaunchPaths; recentFolders?: readonly string[]; publish?: PublishTargets }> {
 	const command = await terminalCommand(paths);
 	if (command === null) return { paths };
 	const baseConfigDir = await canonicalizePrefix(pantermConfigDir());
-	const defaultBgDir = await canonicalizePrefix(join(resolvePancodeDirs().state, "gui/background"));
-	const canonicalBg = paths.background ? await canonicalizePrefix(paths.background) : null;
-	// Custom background directories get an isolated config directory under `<state>/panterm/instances/<id>/panterm`
-	// so two independent background instances in the same state root never overwrite each other's launch.sh or config.toml.
-	const configDir =
-		canonicalBg !== null && canonicalBg !== defaultBgDir
-			? join(baseConfigDir, "instances", sha256Hex(canonicalBg).slice(0, 16), "panterm")
+	const configDir = options.prefix
+		? join(baseConfigDir, "prefixes", sha256Hex(await canonicalizePrefix(options.prefix)).slice(0, 16), "panterm")
+		: paths.background
+			? join(baseConfigDir, "instances", sha256Hex(await canonicalizePrefix(paths.background)).slice(0, 16), "panterm")
 			: baseConfigDir;
 	const dataToolsDir = await canonicalizePrefix(join(resolvePancodeDirs().data, "tools"));
 	const launcherScript = join(configDir, "launch.sh");
@@ -309,8 +319,9 @@ export async function linuxDesktopEntryConfig(
 			path: join(configDir, relative),
 			content,
 			mode: 0o644,
+			exactMode: false,
 		})),
-		{ path: launcherScript, content: launcherContent, mode: 0o755 },
+		{ path: launcherScript, content: launcherContent, mode: 0o755, exactMode: true },
 	];
 	const publish: PublishTargets = Object.assign(
 		async () => {

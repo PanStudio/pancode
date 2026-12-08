@@ -560,7 +560,7 @@ export async function openApp(
 	directory = join(resolvePancodeDirs().state, "gui/background"),
 	reuse = false,
 	options: { newWindow?: boolean } = {},
-): Promise<"focused" | "opened" | "opened-default"> {
+): Promise<"focused" | "opened" | "handed-off"> {
 	for (const step of appOpenSteps(url, env, undefined, undefined, options)) {
 		if (step.kind === "managed") {
 			const { openManagedWindowsApp } = await import("./launcher/windows.js");
@@ -570,7 +570,7 @@ export async function openApp(
 		}
 		if (step.kind === "tab") {
 			await runBrowserCommand(step.command, env);
-			return step.newWindowUnsupported ? "opened-default" : "opened";
+			return step.newWindowUnsupported ? "handed-off" : "opened";
 		}
 		// A title cannot prove that a window has the current origin or token. Always deliver the launch link.
 		// A first launch keeps this process alive for the browser's whole life, so it is released, not awaited.
