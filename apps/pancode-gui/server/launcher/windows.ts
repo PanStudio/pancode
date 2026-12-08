@@ -782,6 +782,8 @@ export type WindowsEmbeddedLaunchSpec = {
  * bump, prune, or removal never breaks the Start Menu entry, pinned taskbar shortcuts, or right-click actions
  * (I-7 / I-6 e). Accepts optional `-NewWindow`, `-PickFolder`, and `-Directory <path>` parameters, resolves
  * `panterm.exe` dynamically at launch time in contract precedence, and falls back to `conhost.exe` running PanCode.
+ * `-NewWindow` passes this process's directory as `--working-dir`, which makes a running PanTerm open a new window
+ * instead of showing its existing ones (0009-tray.patch).
  */
 export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): string {
 	const literal = (value: string) => {
@@ -866,7 +868,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		...dirLines,
 		...resolveLines,
 		"$launched=$false",
-		"if($pt -and (Test-Path -LiteralPath (Join-Path $cfgDir 'config.toml') -PathType Leaf)){ if($runPtArgs -eq $ptArgs){ $env:PANCODE_LAUNCHER_WINDOW='1' } else { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore }; try { $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$pt; $psi.Arguments=$runPtArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=[System.Diagnostics.ProcessWindowStyle]::Normal; $proc=[System.Diagnostics.Process]::Start($psi); if($null -ne $proc){ if($proc.WaitForExit(1500)){ $launched=($proc.ExitCode -eq 0) } else { $launched=$true } } } catch { $launched=$false } finally { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore } }",
+		"if($pt -and (Test-Path -LiteralPath (Join-Path $cfgDir 'config.toml') -PathType Leaf)){ if($runPtArgs -eq $ptArgs){ $env:PANCODE_LAUNCHER_WINDOW='1'; if($NewWindow){ $runPtArgs+=' --working-dir ' + (Quote-WinArg ([Environment]::CurrentDirectory)) } } else { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore }; try { $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$pt; $psi.Arguments=$runPtArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=[System.Diagnostics.ProcessWindowStyle]::Normal; $proc=[System.Diagnostics.Process]::Start($psi); if($null -ne $proc){ if($proc.WaitForExit(1500)){ $launched=($proc.ExitCode -eq 0) } else { $launched=$true } } } catch { $launched=$false } finally { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore } }",
 		"if(-not $launched){ $sysRoot=if($env:SystemRoot){$env:SystemRoot}else{'C:\\Windows'}; $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=Join-Path $sysRoot 'System32\\conhost.exe'; $psi.Arguments=$runFallbackArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=[System.Diagnostics.ProcessWindowStyle]::Normal; [void][System.Diagnostics.Process]::Start($psi) }",
 		"} catch { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show(('PanCode could not open.' + [Environment]::NewLine + $_.Exception.Message + [Environment]::NewLine + 'Run: pancode doctor --fix'), 'PanCode launch failed', 'OK', 'Error'); exit 1 }",
 	].join("\n");

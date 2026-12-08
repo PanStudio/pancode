@@ -498,6 +498,12 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 	assert.ok(launchPs1.includes("PanCode\\PanTerm\\panterm.exe"), "dynamic contract lookup");
 	assert.ok(launchPs1.includes("$proc.WaitForExit(1500)"), "falls back on early nonzero exit");
 	assert.ok(launchPs1.includes("$launched=($proc.ExitCode -eq 0)"), "nonzero exit triggers fallback");
+	assert.ok(
+		launchPs1.includes(
+			"if($NewWindow){ $runPtArgs+=' --working-dir ' + (Quote-WinArg ([Environment]::CurrentDirectory)) }",
+		),
+		"-NewWindow asks a running PanTerm for a new window through the --working-dir handover",
+	);
 	assert.ok(launchPs1.includes("conhost.exe"), "native console fallback when embedded terminal is removed");
 	assert.ok(launchPs1.includes(stableLauncher), "native fallback runs stable native PanCode");
 	assert.doesNotMatch(launchPs1.split("MessageBox")[1] ?? "", /panterm|herdr|\brio\b/iu);
