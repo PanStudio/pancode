@@ -24,6 +24,7 @@ export type ProbePromptSensitivity = "observed" | "inconclusive";
 
 export interface PairedProbeLegObservation {
 	label: string;
+	maxTokens?: number;
 	sent: Record<string, unknown>;
 	httpStatus: number | null;
 	ok: boolean;
@@ -39,6 +40,7 @@ export interface PairedProbeLegObservation {
 	reasoningField: "reasoning_content" | "reasoning" | "reasoning_text" | null;
 	emittedReasoning: boolean;
 	emittedContent: boolean;
+	delimitedFirstToken?: boolean;
 	finishReason: string | null;
 	latencyMs: number;
 }

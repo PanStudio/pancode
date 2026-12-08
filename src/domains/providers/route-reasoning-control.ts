@@ -437,11 +437,18 @@ export function translateReasoningIntent(
 		if (record.preserveThinking && thinkingActive) {
 			templateKwargs.preserve_thinking = true;
 		}
-		if (requestedLevel === "off" && record.offReachable !== "unattainable") {
-			if (record.booleanToggle || record.mechanism === "effort-levels" || record.mechanism === "on-off") {
+		if (requestedLevel === "off") {
+			if (record.offReachable === "unattainable") {
+				// Never send enable_thinking:false or true when off is proven unattainable.
+				omittedParameters.push("chat_template_kwargs.enable_thinking");
+			} else if (record.booleanToggle || record.mechanism === "effort-levels" || record.mechanism === "on-off") {
 				templateKwargs.enable_thinking = false;
 			}
-		} else if (thinkingActive && (record.mechanism === "on-off" || options?.thinkingFormat === "qwen-chat-template")) {
+		} else if (
+			thinkingActive &&
+			record.mechanism !== "always-on" &&
+			(record.mechanism === "on-off" || options?.thinkingFormat === "qwen-chat-template")
+		) {
 			templateKwargs.enable_thinking = true;
 		}
 	} else if (Object.keys(familyKwargs).length > 0 || record.mechanism === "on-off" || record.preserveThinking) {

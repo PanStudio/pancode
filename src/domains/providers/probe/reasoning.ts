@@ -171,10 +171,36 @@ export interface PairedReasoningProbeResult {
 	fromCache: boolean;
 }
 
-async function runSingleMaxTokens1Leg(
+/**
+ * Opening reasoning/channel delimiter tokens emitted as token 1 before the
+ * server's reasoning parser can classify subsequent tokens into
+ * `reasoning_content` / `reasoning` (for example Gemma 4 `<|channel>` or
+ * Inkling `<|message_model|>`). Seeing only one of these at `max_tokens: 1` is
+ * never counted as visible answer content.
+ */
+const REASONING_OPENING_DELIMITER_RE =
+	/^<(?:think|thinking|thought|\|channel>|\|channel\||\|thought\||\|message_model\||\|analysis\||\|begin_of_thought\||\|start\|)/iu;
+
+function isReasoningOpeningDelimiter(content: string): boolean {
+	const trimmed = content.trim();
+	return trimmed.length > 0 && REASONING_OPENING_DELIMITER_RE.test(trimmed);
+}
+
+function hasReasoningKeyPresent(data: ChatCompletionResponse): boolean {
+	const message = data.choices?.[0]?.message;
+	if (!message || typeof message !== "object") return false;
+	return (
+		typeof message.reasoning_content === "string" ||
+		typeof message.reasoning === "string" ||
+		typeof message.reasoning_text === "string"
+	);
+}
+
+async function runSingleProbeLeg(
 	opts: PairedReasoningProbeOptions,
 	label: string,
 	extraFields: Record<string, unknown>,
+	maxTokens = 1,
 ): Promise<PairedProbeLegObservation> {
 	const controller = new AbortController();
 	let timedOut = false;
@@ -195,7 +221,7 @@ async function runSingleMaxTokens1Leg(
 	const bodyObj: Record<string, unknown> = {
 		model: opts.modelId,
 		messages: [{ role: "user", content: PAIRED_PROBE_PROMPT }],
-		max_tokens: 1,
+		max_tokens: maxTokens,
 		temperature: 0,
 		stream: false,
 		...extraFields,
@@ -221,6 +247,7 @@ async function runSingleMaxTokens1Leg(
 			}
 			return {
 				label,
+				maxTokens,
 				sent: extraFields,
 				httpStatus: response.status,
 				ok: false,
@@ -250,7 +277,10 @@ async function runSingleMaxTokens1Leg(
 			nonnegativeFinite(data.usage?.reasoning_tokens);
 		const cachedTokens = nonnegativeFinite(data.usage?.prompt_tokens_details?.cached_tokens);
 		const emittedReasoning = reasoningField !== null || (reasoningTokens !== null && reasoningTokens > 0);
-		const emittedContent = content.trim().length > 0;
+		const openingDelimiter = isReasoningOpeningDelimiter(content);
+		const emittedContent = content.trim().length > 0 && !openingDelimiter;
+		const delimitedFirstToken =
+			!emittedReasoning && (openingDelimiter || (!emittedContent && hasReasoningKeyPresent(data)));
 		const reportedModel = typeof data.model === "string" && data.model.length > 0 ? data.model : undefined;
 		const systemFingerprint =
 			typeof data.system_fingerprint === "string" && data.system_fingerprint.length > 0
@@ -258,6 +288,7 @@ async function runSingleMaxTokens1Leg(
 				: undefined;
 		return {
 			label,
+			maxTokens,
 			sent: extraFields,
 			httpStatus: response.status,
 			ok: true,
@@ -272,6 +303,7 @@ async function runSingleMaxTokens1Leg(
 			reasoningField,
 			emittedReasoning,
 			emittedContent,
+			...(delimitedFirstToken ? { delimitedFirstToken: true } : {}),
 			finishReason: typeof choice?.finish_reason === "string" ? choice.finish_reason : null,
 			latencyMs,
 		};
@@ -279,6 +311,7 @@ async function runSingleMaxTokens1Leg(
 		const latencyMs = Math.round(performance.now() - started);
 		return {
 			label,
+			maxTokens,
 			sent: extraFields,
 			httpStatus: null,
 			ok: false,
@@ -308,20 +341,36 @@ async function runSingleMaxTokens1Leg(
 }
 
 const EFFORT_ONLY_CONTROLS: ReadonlySet<string> = new Set(["lmstudio", "flm"]);
+const DELIMITER_CONFIRM_MAX_TOKENS = 4;
 
 function workingControlForLegLabel(
 	label: string,
 ): "enable_thinking_false" | "reasoning_effort_none" | "reasoning_effort_off" | null {
-	if (label === "off_enable_thinking_false") return "enable_thinking_false";
-	if (label === "off_reasoning_effort_none") return "reasoning_effort_none";
-	if (label === "off_reasoning_effort_off") return "reasoning_effort_off";
+	if (label.startsWith("off_enable_thinking_false")) return "enable_thinking_false";
+	if (label.startsWith("off_reasoning_effort_none")) return "reasoning_effort_none";
+	if (label.startsWith("off_reasoning_effort_off")) return "reasoning_effort_off";
 	return null;
+}
+
+function isDecisiveWorkingOffLeg(leg: PairedProbeLegObservation): boolean {
+	return (
+		leg.ok &&
+		leg.emittedContent &&
+		!leg.emittedReasoning &&
+		!leg.delimitedFirstToken &&
+		(leg.reasoningTokens === null || leg.reasoningTokens === 0)
+	);
 }
 
 /**
  * Run an explicit doctor-style paired `max_tokens: 1` reasoning probe against
  * one OpenAI-compatible route, caching the result per `(connectionId, baseUrl,
  * modelId, routeVersion)`. Never called on the hot chat path.
+ *
+ * When `max_tokens: 1` lands on a 1-token opening reasoning delimiter (such as
+ * `<|channel>`, `<|message_model|>`, or an empty parser shell), runs one
+ * bounded `max_tokens: 4` confirmation pair so the server's reasoning parser
+ * advances past the opening delimiter without ever probing on the hot path.
  */
 export async function probeOpenAICompatReasoningControl(
 	opts: PairedReasoningProbeOptions,
@@ -352,25 +401,30 @@ export async function probeOpenAICompatReasoningControl(
 	const allowEffortParam = opts.runtimeId === "litellm" ? { allowed_openai_params: ["reasoning_effort"] } : {};
 
 	// Leg 1: baseline default (no thinking override, max_tokens: 1).
-	const baseline = await runSingleMaxTokens1Leg(opts, "baseline", {});
+	const baseline = await runSingleProbeLeg(opts, "baseline", {}, 1);
 	legs.push(baseline);
 
-	// Leg 2+: off-control probes matched to the route's control dialect.
+	// Leg 2+: off-control probes matched to the route's control dialect at max_tokens: 1.
 	const offLegs: PairedProbeLegObservation[] = [];
 	if (EFFORT_ONLY_CONTROLS.has(controlRuntime)) {
-		const noneLeg = await runSingleMaxTokens1Leg(opts, "off_reasoning_effort_none", {
-			reasoning_effort: "none",
-			...allowEffortParam,
-		});
+		const noneLeg = await runSingleProbeLeg(
+			opts,
+			"off_reasoning_effort_none",
+			{ reasoning_effort: "none", ...allowEffortParam },
+			1,
+		);
 		legs.push(noneLeg);
 		offLegs.push(noneLeg);
 		if (!noneLeg.ok && (noneLeg.httpStatus === 400 || noneLeg.httpStatus === 422)) {
 			rejectedEfforts.add("none");
 		}
 	} else {
-		const templateOffLeg = await runSingleMaxTokens1Leg(opts, "off_enable_thinking_false", {
-			chat_template_kwargs: { enable_thinking: false },
-		});
+		const templateOffLeg = await runSingleProbeLeg(
+			opts,
+			"off_enable_thinking_false",
+			{ chat_template_kwargs: { enable_thinking: false } },
+			1,
+		);
 		legs.push(templateOffLeg);
 		offLegs.push(templateOffLeg);
 		if (!templateOffLeg.ok && (templateOffLeg.httpStatus === 400 || templateOffLeg.httpStatus === 422)) {
@@ -378,20 +432,24 @@ export async function probeOpenAICompatReasoningControl(
 		}
 		// If template flag was rejected OR still emitted reasoning, test effort off/none pairings.
 		if (!templateOffLeg.ok || templateOffLeg.emittedReasoning) {
-			const effortOffLeg = await runSingleMaxTokens1Leg(opts, "off_reasoning_effort_off", {
-				reasoning_effort: "off",
-				...allowEffortParam,
-			});
+			const effortOffLeg = await runSingleProbeLeg(
+				opts,
+				"off_reasoning_effort_off",
+				{ reasoning_effort: "off", ...allowEffortParam },
+				1,
+			);
 			legs.push(effortOffLeg);
 			offLegs.push(effortOffLeg);
 			if (!effortOffLeg.ok && (effortOffLeg.httpStatus === 400 || effortOffLeg.httpStatus === 422)) {
 				rejectedEfforts.add("off");
 			}
 			if (!effortOffLeg.ok || effortOffLeg.emittedReasoning) {
-				const effortNoneLeg = await runSingleMaxTokens1Leg(opts, "off_reasoning_effort_none", {
-					reasoning_effort: "none",
-					...allowEffortParam,
-				});
+				const effortNoneLeg = await runSingleProbeLeg(
+					opts,
+					"off_reasoning_effort_none",
+					{ reasoning_effort: "none", ...allowEffortParam },
+					1,
+				);
 				legs.push(effortNoneLeg);
 				offLegs.push(effortNoneLeg);
 				if (!effortNoneLeg.ok && (effortNoneLeg.httpStatus === 400 || effortNoneLeg.httpStatus === 422)) {
@@ -401,12 +459,73 @@ export async function probeOpenAICompatReasoningControl(
 		}
 	}
 
+	// Bounded 4-token confirmation ONLY when max_tokens: 1 landed on an opening
+	// delimiter / empty shell so the parser could not yet classify token 1.
+	const confirmOffLegs: PairedProbeLegObservation[] = [];
+	const baselineNeedsConfirm = baseline.ok && !baseline.emittedReasoning && baseline.delimitedFirstToken === true;
+	const offNeedsConfirm = offLegs.some((leg) => leg.ok && !leg.emittedReasoning && leg.delimitedFirstToken === true);
+	let effectiveBaseline = baseline;
+	if (baselineNeedsConfirm || offNeedsConfirm) {
+		if (baselineNeedsConfirm) {
+			const confirmedBase = await runSingleProbeLeg(opts, "baseline_confirm", {}, DELIMITER_CONFIRM_MAX_TOKENS);
+			legs.push(confirmedBase);
+			if (confirmedBase.ok) effectiveBaseline = confirmedBase;
+		}
+		if (EFFORT_ONLY_CONTROLS.has(controlRuntime)) {
+			const confirmedNone = await runSingleProbeLeg(
+				opts,
+				"off_reasoning_effort_none_confirm",
+				{ reasoning_effort: "none", ...allowEffortParam },
+				DELIMITER_CONFIRM_MAX_TOKENS,
+			);
+			legs.push(confirmedNone);
+			confirmOffLegs.push(confirmedNone);
+		} else {
+			const firstTemplateOff = offLegs.find((l) => l.label === "off_enable_thinking_false");
+			if (firstTemplateOff && isDecisiveWorkingOffLeg(firstTemplateOff)) {
+				confirmOffLegs.push(firstTemplateOff);
+			} else if (!rejectedParams.has("chat_template_kwargs")) {
+				const confirmedTpl = await runSingleProbeLeg(
+					opts,
+					"off_enable_thinking_false_confirm",
+					{ chat_template_kwargs: { enable_thinking: false } },
+					DELIMITER_CONFIRM_MAX_TOKENS,
+				);
+				legs.push(confirmedTpl);
+				confirmOffLegs.push(confirmedTpl);
+				if (confirmedTpl.emittedReasoning) {
+					const confirmedOff = await runSingleProbeLeg(
+						opts,
+						"off_reasoning_effort_off_confirm",
+						{ reasoning_effort: "off", ...allowEffortParam },
+						DELIMITER_CONFIRM_MAX_TOKENS,
+					);
+					legs.push(confirmedOff);
+					confirmOffLegs.push(confirmedOff);
+					if (!confirmedOff.ok && (confirmedOff.httpStatus === 400 || confirmedOff.httpStatus === 422)) {
+						rejectedEfforts.add("off");
+					}
+					if (!confirmedOff.ok || confirmedOff.emittedReasoning) {
+						const confirmedNone = await runSingleProbeLeg(
+							opts,
+							"off_reasoning_effort_none_confirm",
+							{ reasoning_effort: "none", ...allowEffortParam },
+							DELIMITER_CONFIRM_MAX_TOKENS,
+						);
+						legs.push(confirmedNone);
+						confirmOffLegs.push(confirmedNone);
+						if (!confirmedNone.ok && (confirmedNone.httpStatus === 400 || confirmedNone.httpStatus === 422)) {
+							rejectedEfforts.add("none");
+						}
+					}
+				}
+			}
+		}
+	}
+
 	// Optional explicit effort-level probes (max_tokens: 1 each).
 	for (const effort of opts.probeEfforts ?? []) {
-		const leg = await runSingleMaxTokens1Leg(opts, `effort_${effort}`, {
-			reasoning_effort: effort,
-			...allowEffortParam,
-		});
+		const leg = await runSingleProbeLeg(opts, `effort_${effort}`, { reasoning_effort: effort, ...allowEffortParam }, 1);
 		legs.push(leg);
 		if (!leg.ok && (leg.httpStatus === 400 || leg.httpStatus === 422)) {
 			rejectedEfforts.add(effort);
@@ -417,26 +536,24 @@ export async function probeOpenAICompatReasoningControl(
 	const reasoningObserved: true | null = reasoningLeg ? true : null;
 	const reasoningField = legs.find((leg) => leg.reasoningField !== null)?.reasoningField ?? null;
 
-	// Determine honest offReachable verdict.
-	const workingOffLeg = offLegs.find(
-		(leg) =>
-			leg.ok && leg.emittedContent && !leg.emittedReasoning && (leg.reasoningTokens === null || leg.reasoningTokens === 0),
-	);
+	// Determine honest offReachable verdict using confirmed legs when delimiter confirmation ran.
+	const judgedOffLegs = confirmOffLegs.length > 0 ? confirmOffLegs : offLegs;
+	const workingOffLeg = judgedOffLegs.find(isDecisiveWorkingOffLeg);
 	const allOkOffLegsStillReasoned =
-		offLegs.some((leg) => leg.ok) && offLegs.filter((leg) => leg.ok).every((leg) => leg.emittedReasoning);
+		judgedOffLegs.some((leg) => leg.ok) && judgedOffLegs.filter((leg) => leg.ok).every((leg) => leg.emittedReasoning);
 
 	let offReachable: ReasoningOffReachable = "unknown";
 	let workingOffControl: CachedReasoningProbeRecord["workingOffControl"] = null;
-	if (workingOffLeg && (baseline.emittedReasoning || reasoningObserved === true)) {
+	if (workingOffLeg && (effectiveBaseline.emittedReasoning || reasoningObserved === true)) {
 		offReachable = "supported";
 		workingOffControl = workingControlForLegLabel(workingOffLeg.label);
 	} else if (allOkOffLegsStillReasoned) {
 		offReachable = "unattainable";
 	}
 
-	// Prompt token delta: supports prompt sensitivity ONLY, never proves reasoning off.
-	// Equal prompt token counts are inconclusive.
-	const primaryOffLeg = workingOffLeg ?? offLegs.find((leg) => leg.ok);
+	// Prompt token delta: computed from paired max_tokens: 1 legs; supports prompt
+	// sensitivity ONLY, never proves reasoning off. Equal counts are inconclusive.
+	const primaryOffLeg = offLegs.find(isDecisiveWorkingOffLeg) ?? offLegs.find((leg) => leg.ok);
 	const promptTokenDelta =
 		baseline.ok && baseline.promptTokens !== null && primaryOffLeg !== undefined && primaryOffLeg.promptTokens !== null
 			? primaryOffLeg.promptTokens - baseline.promptTokens

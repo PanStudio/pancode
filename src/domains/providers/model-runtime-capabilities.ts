@@ -733,27 +733,56 @@ function resolveRequestCapability(
 export function resolveModelRuntimeCapabilities(
 	input: ResolveRuntimeCapabilitiesInput,
 ): ResolvedModelRuntimeCapabilities {
-	const family = capabilityFamily(input);
-	const quirks = resolveQuirks(input);
-	const parser = resolveResponseParser(input, family);
-	const baseThinking = resolveThinkingCapability(input, quirks, parser);
+	const effectiveCapabilities: CapabilityFlags =
+		input.probeEvidence?.reasoningObserved === true && !input.capabilities.reasoning
+			? { ...input.capabilities, reasoning: true }
+			: input.capabilities;
+	const effectiveInput: ResolveRuntimeCapabilitiesInput =
+		effectiveCapabilities === input.capabilities ? input : { ...input, capabilities: effectiveCapabilities };
+	const family = capabilityFamily(effectiveInput);
+	const quirks = resolveQuirks(effectiveInput);
+	const parser = resolveResponseParser(effectiveInput, family);
+	const rawThinking = resolveThinkingCapability(effectiveInput, quirks, parser);
+	// If an on-off route with no discrete effort levels is proven by explicit
+	// route/probe evidence to ignore `off`, classify it honestly as `always-on`
+	// so no ignored `enable_thinking` or `reasoning_effort` knobs are emitted.
+	const provenAlwaysOn =
+		rawThinking.mechanism === "on-off" &&
+		parser !== "harmony" &&
+		(effectiveInput.probeEvidence?.offReachable === "unattainable" ||
+			effectiveCapabilities.reasoningOffReachable === "unattainable");
+	const baseThinking: ResolvedThinkingCapability = provenAlwaysOn
+		? {
+				...rawThinking,
+				mechanism: "always-on",
+				thinkingActive: true,
+				effectiveLevel: "low",
+				supportedLevels: ["low"],
+				display: thinkingLevelDisplayWord("always-on", "low"),
+				noticeKind: rawThinking.configuredLevel === "off" ? "always-on" : rawThinking.noticeKind,
+				notice:
+					rawThinking.configuredLevel === "off"
+						? "Thinking off is unattainable on this route; model always reasons."
+						: rawThinking.notice,
+			}
+		: rawThinking;
 	const routeControl = buildRouteReasoningCapabilityRecord({
-		runtimeId: input.runtimeId,
-		apiFamily: input.apiFamily ?? null,
-		capabilities: input.capabilities,
+		runtimeId: effectiveInput.runtimeId,
+		apiFamily: effectiveInput.apiFamily ?? null,
+		capabilities: effectiveCapabilities,
 		mechanism: baseThinking.mechanism,
 		supportedLevels: baseThinking.supportedLevels,
 		budgetEnforcement: baseThinking.budgetEnforcement,
 		harmony: parser === "harmony",
 		...(quirks ? { quirks } : {}),
-		...(input.chatTemplateKwargsUnsupported !== undefined
-			? { chatTemplateKwargsUnsupported: input.chatTemplateKwargsUnsupported }
+		...(effectiveInput.chatTemplateKwargsUnsupported !== undefined
+			? { chatTemplateKwargsUnsupported: effectiveInput.chatTemplateKwargsUnsupported }
 			: {}),
-		...(input.probeEvidence ? { probeEvidence: input.probeEvidence } : {}),
+		...(effectiveInput.probeEvidence ? { probeEvidence: effectiveInput.probeEvidence } : {}),
 	});
 	const wireTranslation = translateReasoningIntent(routeControl, baseThinking.configuredLevel, quirks, {
 		harmony: parser === "harmony",
-		...(input.capabilities.thinkingFormat ? { thinkingFormat: input.capabilities.thinkingFormat } : {}),
+		...(effectiveCapabilities.thinkingFormat ? { thinkingFormat: effectiveCapabilities.thinkingFormat } : {}),
 	});
 	// When route metadata or probe evidence proves `off` cannot disable reasoning
 	// and base resolution thought `off` succeeded, never present `off` as obeyed:
@@ -776,24 +805,26 @@ export function resolveModelRuntimeCapabilities(
 				}
 			: baseThinking;
 	const result: ResolvedModelRuntimeCapabilities = {
-		connectionId: input.connectionId ?? null,
-		runtimeId: input.runtimeId,
-		apiFamily: input.apiFamily ?? null,
-		modelId: input.modelId,
+		connectionId: effectiveInput.connectionId ?? null,
+		runtimeId: effectiveInput.runtimeId,
+		apiFamily: effectiveInput.apiFamily ?? null,
+		modelId: effectiveInput.modelId,
 		family,
-		capabilities: input.capabilities,
+		capabilities: effectiveCapabilities,
 		thinking,
 		request: resolveRequestCapability(
 			thinking,
 			parser,
-			input.runtimeId === "litellm" ? (input.capabilities.thinkingControlRuntime ?? input.runtimeId) : input.runtimeId,
+			effectiveInput.runtimeId === "litellm"
+				? (effectiveCapabilities.thinkingControlRuntime ?? effectiveInput.runtimeId)
+				: effectiveInput.runtimeId,
 			quirks,
 		),
 		response: {
 			parser,
 			stripTokenizerSentinels: true,
 			...(parser === "harmony"
-				? { recoveredReasoningField: resolveRecoveredReasoningField(quirks, input.runtimeId) }
+				? { recoveredReasoningField: resolveRecoveredReasoningField(quirks, effectiveInput.runtimeId) }
 				: {}),
 		},
 		routeControl,
