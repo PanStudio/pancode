@@ -298,25 +298,33 @@ class TranscriptScrollView extends ScrollView {
 	 * the content instead, which keeps the reader near their place and brings it
 	 * back when the width does. A view that follows the end keeps following. A document that re-laid out its content
 	 * around the view says how far the rows it showed moved, and the view moves by exactly that instead.
+	 *
+	 * A reader the operator scrolled up stays detached when the content under them shrinks to their row: pi-tui
+	 * clamps the top to the new end and starts following again, so a folded tool call or a taller dock snapped the
+	 * reader to the live stream. Only the operator returns the view to the end: a scroll down to it, End, the latest
+	 * marker, or a new prompt.
 	 */
 	override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
 		const before = this.viewportHeight;
 		const top = this.scrollTop;
+		const wasFollowing = this.isFollowingEnd;
 		const held = this.heldShift;
 		this.heldShift = undefined;
 		const reflowed =
 			held === undefined &&
 			this.laidWidth !== undefined &&
 			this.askedWidth !== this.laidWidth &&
-			!this.isFollowingEnd &&
+			!wasFollowing &&
 			this.laidHeight > 0 &&
 			top > 0;
 		const laidHeight = this.laidHeight;
 		super.updateLayout(contentHeight, viewportHeight, requestRender);
 		this.laidWidth = this.askedWidth;
 		this.laidHeight = contentHeight;
-		if (held !== undefined && held !== 0 && !this.isFollowingEnd) this.scrollTo(top + held, { disableFollow: true });
+		if (held !== undefined && held !== 0 && !wasFollowing) this.scrollTo(top + held, { disableFollow: true });
 		if (reflowed) this.scrollTo(Math.round((top * contentHeight) / laidHeight), { disableFollow: true });
+		// The clamp above re-engaged following; hold the reader where the clamp left them, at the end but detached.
+		if (!wasFollowing && this.isFollowingEnd) this.scrollTo(this.scrollTop, { disableFollow: true });
 		if (viewportHeight !== before && contentHeight <= Math.max(before, viewportHeight)) requestRender();
 	}
 }

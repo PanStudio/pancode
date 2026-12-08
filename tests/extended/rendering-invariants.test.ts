@@ -2851,6 +2851,84 @@ describe("Pi TUI compatibility", () => {
 		// The regular screen has no viewport to move.
 		returnToLiveEdge(new TuiMainScreen(new RenderingTerminal()));
 	});
+
+	it("keeps a scrolled-up fullscreen reader detached through a shrink under them, new output, and a steer", async () => {
+		const terminal = new RenderingTerminal();
+		const tui = new TuiAltScreen(terminal);
+		const lines = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+		const chat = new Text(lines.join("\n"), 0, 0);
+		const parts = layoutParts(chat, "banner", Array.from({ length: 8 }, (_, i) => `editor ${i}`).join("\n"));
+		const scroll = mountTranscript(tui, buildLayout(parts, { mode: "fullscreen" }));
+		const wheel = (button: 64 | 65): void => {
+			terminal.input(`\x1b[<${button};2;2M`);
+			tui.renderNow(true);
+		};
+		const noop = (): void => undefined;
+		let streaming = true;
+		let liveEdgeCalls = 0;
+		const runtime = createInteractiveSlashRuntime({
+			bus: createTelemetryHub(),
+			io: { stdout: noop, stderr: noop },
+			chat: { isStreaming: () => streaming, submit: async () => undefined },
+			chatPanel: { appendReplayBlock: noop, appendUser: noop },
+			requestRender: noop,
+			refreshFooter: noop,
+			recordSubmittedTurn: noop,
+			returnToLiveEdge: () => {
+				liveEdgeCalls += 1;
+				returnToLiveEdge(tui);
+			},
+		} as unknown as InteractiveSlashRuntimeDeps);
+		tui.start();
+		try {
+			tui.renderNow(true);
+			const end = scroll.scrollTop;
+			strictEqual(scroll.isFollowingEnd, true);
+			wheel(64);
+			wheel(64);
+			strictEqual(scroll.scrollTop, end - 2);
+			strictEqual(scroll.isFollowingEnd, false, "wheeling up detaches the view");
+			// The dock gives rows back, so the transcript's end moves above the reader's row.
+			parts.editor.setText("editor");
+			tui.renderNow(true);
+			ok(scroll.scrollTop < end - 2, "the taller viewport clamped the reader to the new end");
+			strictEqual(scroll.isFollowingEnd, false, "a clamp to the end does not re-engage following");
+			wheel(64);
+			wheel(64);
+			const reading = scroll.scrollTop;
+			// A fold shrinks the transcript past the reader's row.
+			chat.setText(lines.slice(0, 95).join("\n"));
+			tui.renderNow(true);
+			const clamped = scroll.scrollTop;
+			ok(clamped < reading, "the shorter transcript clamped the reader to the new end");
+			strictEqual(scroll.isFollowingEnd, false, "a shrink under the reader does not re-engage following");
+			// The stream goes on writing below the reader.
+			chat.setText([...lines, ...Array.from({ length: 10 }, (_, i) => `streamed ${i}`)].join("\n"));
+			tui.renderNow(true);
+			strictEqual(scroll.isFollowingEnd, false);
+			strictEqual(scroll.scrollTop, clamped, "new output does not snap the reader to the bottom");
+			// A steer corrects the live run and leaves the reader where they are.
+			runtime.context.submitOperatorNote?.("steer the run");
+			tui.renderNow(true);
+			strictEqual(liveEdgeCalls, 0, "a steer does not return to the live edge");
+			strictEqual(scroll.isFollowingEnd, false);
+			strictEqual(scroll.scrollTop, clamped);
+			// Scrolling back down to the end follows the output again.
+			for (let notch = 0; notch < 40 && !scroll.isFollowingEnd; notch++) wheel(65);
+			strictEqual(scroll.isFollowingEnd, true, "scrolling down to the end re-engages following");
+			ok(scroll.scrollTop > clamped);
+			// A new prompt once the run settles returns a scrolled-up reader to the live edge.
+			wheel(64);
+			strictEqual(scroll.isFollowingEnd, false);
+			streaming = false;
+			runtime.context.submitOperatorNote?.("what next?");
+			tui.renderNow(true);
+			strictEqual(liveEdgeCalls, 1, "a new prompt returns to the live edge");
+			strictEqual(scroll.isFollowingEnd, true);
+		} finally {
+			tui.stop();
+		}
+	});
 });
 
 it("renders aligned helper rows with Standard activity and keeps their identity on replay", () => {

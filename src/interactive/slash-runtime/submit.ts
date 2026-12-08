@@ -40,14 +40,16 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 	): Promise<void> => {
 		const stamp = (phase: SubmitPhase): void => deps.onSubmitPhase?.(submitSeq, phase);
 		try {
-			// A prompt or a steer is the operator asking for what comes next.
-			deps.returnToLiveEdge?.();
 			// Enter while streaming becomes a steer inside chat.submit. The
 			// queue panel shows it until the engine injects it, and the
 			// injection emits queued_user_turn, which is when the transcript
 			// renders it. Appending here too showed the text twice and at
 			// the wrong point in the turn's order.
 			const willQueue = deps.chat.isStreaming();
+			// A new prompt is the operator asking for what comes next, so the view
+			// returns to where it writes. A steer corrects the live run and keeps a
+			// view the operator scrolled up to read earlier output where it is.
+			if (!willQueue) deps.returnToLiveEdge?.();
 			if (willQueue && !captured) deps.recordFeature?.("steer");
 			deps.refreshFooter();
 			// The row is painted now, so the operator sees their prompt land, but
