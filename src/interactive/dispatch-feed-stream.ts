@@ -288,6 +288,7 @@ export function renderDispatchTakeoverView(input: RenderDispatchTakeoverInput): 
 	const streamStart = bodyLines.length;
 	const startedAtMs = row.startedAtMs ?? Math.max(0, nowMs - row.elapsedMs);
 	bodyLines.push(...renderFeedStreamLines(theme, fold, startedAtMs, columns, { live }));
+	const streamEnd = bodyLines.length;
 
 	if (!live && fleet?.running === true && view.followSuccessor) {
 		bodyLines.push(
@@ -313,9 +314,11 @@ export function renderDispatchTakeoverView(input: RenderDispatchTakeoverInput): 
 	const visible = bodyLines.slice(top, top + bodyHeight);
 	const below = bodyLines.length - (top + bodyHeight);
 	const marked = below > 0 && visible.length > 0;
-	// The run's own rows start below the fleet line, and the marker that replaces the last row is not one of them.
-	const first = Math.max(top, fleet === null ? 0 : 1);
-	view.detailRow = first < top + visible.length - (marked ? 1 : 0) ? 2 + first - top : -1;
+	// The run's own rows are its card and stream rows: never the fleet line, the stream divider, the fleet's waiting
+	// line or the marker that replaces the last row.
+	let first = Math.max(top, fleet === null ? 0 : 1);
+	if (first === streamStart - 1) first += 1;
+	view.detailRow = first < Math.min(top + visible.length - (marked ? 1 : 0), streamEnd) ? 2 + first - top : -1;
 	if (marked) {
 		visible[visible.length - 1] = cut(
 			` ${theme.fg("annotation", `${GLYPH.ellipsis} ${below + 1} more rows (${GLYPH.down} or G for live tail)`)}`,
