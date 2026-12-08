@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "41f2e7ee1b6aa55bd3bd6e4e925e834e6c52605a227556482645eff1e6933b6f",
+		"sha256": "092c0060fcc82742126b758b022cc01905f8b8cda08ea0da1ade52eadd648809",
 		"rows": 53,
 		"revoked": 0
 	},
@@ -423,7 +423,7 @@
 			"source": {
 				"path": "hub/packs/skills/research/deep-research"
 			},
-			"sha256": "562d5c51b10ee318b1a5f82bd31ade552c5116ffed67fb6c744f9f3153addbda",
+			"sha256": "ac0b4f0b7193d0cd4d8964f4d84cdd5a5e0a984ed0d37888689a6c4703259207",
 			"install": "pancode hub install skill:deep-research"
 		},
 		{
@@ -633,7 +633,7 @@
 			"source": {
 				"path": "hub/packs/skills/research/report-writing"
 			},
-			"sha256": "e5dbe703e114dd531f82448e816e221280227c8f0aca01f1c61ed32afa89c2ed",
+			"sha256": "c36c520e1d23e227e4b5d0a558e94006e0e37cd42feb399635c6a597726bbd25",
 			"install": "pancode hub install skill:report-writing"
 		},
 		{
@@ -663,7 +663,7 @@
 			"source": {
 				"path": "hub/packs/skills/research/scientific-debugging"
 			},
-			"sha256": "4855ff616d3c88ff1c384ec26c5b8db89ee84fbb47fa8df2d218a2b0d303e357",
+			"sha256": "c219b563a56aadca06080e8f877c8fb121f9ae90e953564a01347ab608ceead7",
 			"install": "pancode hub install skill:scientific-debugging"
 		},
 		{

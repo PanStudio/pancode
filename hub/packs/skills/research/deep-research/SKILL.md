@@ -52,10 +52,10 @@ is not registered, so calling it returns an unregistered-tool error. When the
 decision, audience or criteria are unstated, record the sharpest defensible
 reading as an explicit assumption and complete all eight phases.
 
-The phases are the plan, so do not open a task list: `tasks`, `bash`, `write`,
-`edit` and `artifact` sit outside this skill's surface and are refused. Return
-findings in the reply, and load `report-writing` through `context` when the
-user wants a report or deck.
+The phases are the plan; skip opening a task list. `bash`, `write`, `edit` and
+`artifact` sit outside this skill's surface and are refused. Return findings in
+the reply; if the user wants a report or deck, finish here and name
+`report-writing` for the operator or a new turn to activate.
 
 PanCode has no web search: `web_read` is `web_fetch` restricted to GET on an
 exact URL. This skill reaches workspace files (`read`, `grep`, `find`, `ls`,
@@ -81,9 +81,9 @@ Turn the topic into a question with at least two plausible answers that needs
 independent analysis rather than a digest of existing articles. Anchor it on a
 tension: sources that disagree (find what explains the split), a pattern with
 no verified cause, or an accepted rule nobody measured under these conditions.
-Route out when a narrower skill owns the work: `experiment-protocol` for a
-measurement or benchmark, `scientific-debugging` for a wrong or slow result,
-`arxiv-literature` for paper lookup or comparison.
+Finish here and name a narrower skill when it owns the work:
+`experiment-protocol` for a measurement or benchmark, `scientific-debugging`
+for a wrong or slow result, `arxiv-literature` for paper lookup or comparison.
 Exit: one central question naming the tension and the competing answers.
 
 ## Phase 3: Rank sub-questions
@@ -111,12 +111,11 @@ Exit: criteria and decision rules recorded before any outcome is read.
 Read references/sources.md, then move from secondary summaries to primary
 evidence: raw data through `data`, code, specifications and original records
 through `web_read` or `web_fetch`. Check every unfamiliar source from outside
-before reading its body. Trace each claim to its origin, so ten copies of one
-study, or two workers given one briefing, count once. From a strong primary
-source, follow its references back and, where an index or link graph exists,
-its citations forward; load `arxiv-literature` through `context` for academic
-citations. Dispatch `researcher` with exact URLs or paths when the reading would
-crowd this context, and record each unreachable source with `limitation`.
+before reading its body. Trace each claim to its underlying origin and record
+an origin id. From a strong primary source, follow its references back and,
+where a link graph or citation list is in reach, its citations forward.
+Dispatch `researcher` with exact URLs or paths when the reading would crowd
+this context, and record each unreachable source with `limitation`.
 Exit: a source ledger for each kept sub-question, with its gaps.
 
 ## Phase 6: Check all four outcome cells

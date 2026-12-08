@@ -455,9 +455,7 @@ Panos's voice governs what it says to you in every main session, interactive or 
 
 ### Standing preferences: the user handbook
 
-The user handbook at `<configDir>/PANCODE.md` ([user-handbook.ts](../../src/core/user-handbook.ts)) rides in every main session's prompt, ahead of every project handbook. A file over 32 KiB is refused, not cut. It suits reply language, depth, domain vocabulary, notation and formatting habits.
-
-`profile.yaml`, in `<configDir>` or `.pancode/`, reaches workers too but takes only closed choices such as `responsePosture` (`concise`, `balanced` or `thorough`) within 700 characters ([operator-profile.ts](../../src/domains/context/operator-profile.ts)). Repository conventions go in the project's `PANCODE.md` or `.pancode/rules/*.md`.
+The user handbook at `<configDir>/PANCODE.md` ([user-handbook.ts](../../src/core/user-handbook.ts)) loads into main-session prompts ahead of project handbooks unless context files are suppressed (for example with `--no-context-files`). A file over 32 KiB is refused on read, and the context preload can still trim a long handbook to an excerpt that workspace read tools cannot extend ([preload.ts](../../src/domains/context/preload.ts)), so keep it short. It suits reply language, depth, domain vocabulary, notation and formatting habits.
 
 ### Switchable styles: skills
 

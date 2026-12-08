@@ -120,7 +120,7 @@ skills:
   - name: deep-research
     path: research/deep-research
     version: 0.1.0
-    sha256: adfe6ccf6e5010db3ca3a074e129e847ee3ae3ba77dd6eab38973d08477e0cbe
+    sha256: 6b3b4392a41ef35a550a5276773a935e44d9573e55eac0c3c9adea510866c44b
   - name: experiment-protocol
     path: research/experiment-protocol
     version: 0.3.6
@@ -128,11 +128,11 @@ skills:
   - name: report-writing
     path: research/report-writing
     version: 0.1.0
-    sha256: a9624b6de7e34bc1e490a4c3bfa9dad151f137b9a046236188d2797041c7f2fd
+    sha256: cbf9cc396b9e68912c7ee2b9fa2d5da9a4fc2321b7228bbf03dfb873cf078a79
   - name: scientific-debugging
     path: research/scientific-debugging
     version: 0.3.6
-    sha256: 0c8dc0c90c3c2fe90875d838a88bdd8162bce6a1869cb23f4a432fb88ab7facb
+    sha256: 4f5366310dd9b8a2d2518637e609ba4eba95e58a7692a8cfa31db657d66f9caa
   - name: scientific-modernization
     path: research/scientific-modernization
     version: 0.4.7

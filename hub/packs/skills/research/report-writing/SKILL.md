@@ -52,10 +52,10 @@ is not registered, so calling it returns an unregistered-tool error. When the
 audience, format or length is unstated, record the sharpest defensible choice
 as an explicit assumption and complete all five phases.
 
-The phases are the plan, so do not open a task list: `tasks`, `bash`,
-`web_read` and `web_fetch` sit outside this skill's surface and are refused.
-Return the text in the reply; write a file with `write` or `edit`, or a terminal
-document with `artifact`, only when the user asks for one or names a path.
+The phases are the plan; skip opening a task list. `bash`, `web_read` and
+`web_fetch` sit outside this skill's surface and are refused. Return the text
+in the reply; write a file with `write` or `edit`, or a terminal document with
+`artifact`, only when the user asks for one or names a path.
 
 ## Phase 1: Reader, stakes and thesis
 
@@ -64,8 +64,9 @@ hold, what in that picture is stale or wrong, and what they need to act. State
 what is at stake for them now and the one thesis the document argues. Check the
 local sources (`read`, `grep`, `code_nav`, `git`, `data`) first; if the reader
 or format is still open in a live session, call `ask_user` once. When a key
-claim has no evidence, load `deep-research` through `context` or name the gap
-before drafting.
+claim has no evidence, name the gap before drafting; if it needs further
+research, finish here and name `deep-research` for the operator or a new turn
+to activate.
 Exit: reader, gap, stakes, format and thesis.
 
 ## Phase 2: Open on the stakes

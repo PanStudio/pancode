@@ -35,10 +35,10 @@ disjoint questions or disjoint source sets.
 
 - Back: open the URLs, DOIs, commits, specifications or issues a source cites
   and inspect the data under its key assumptions.
-- Forward: where a citation index (the `pancite` server through
-  `arxiv-literature`), an issue thread, a changelog or `code_nav`
-  `mode="dependents"` reaches newer work, check whether it confirmed, narrowed
-  or refuted the source. Where none does, record that with `limitation`.
+- Forward: where an issue thread, a changelog, a release note, a user-supplied
+  citation list or `code_nav` `mode="dependents"` reaches newer work, check
+  whether it confirmed, narrowed or refuted the source. Where no forward index
+  is in reach, record that with `limitation`.
 
 ## Briefing `researcher`
 
