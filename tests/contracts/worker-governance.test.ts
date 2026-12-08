@@ -60,6 +60,7 @@ import type { PancodeWorkerEvent } from "../../src/engine/worker-events.js";
 import { workerRefusalReportDirective } from "../../src/engine/worker-refusals.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../../src/engine/worker-run-types.js";
 import { startWorkerRun } from "../../src/engine/worker-runtime.js";
+import { exhaustedChangesDetail } from "../../src/engine/worker-thrash-note.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import {
 	CONTROL_FRAME_PREFIX,
@@ -1303,6 +1304,15 @@ describe("worker permit", () => {
 			deepStrictEqual(delegated.ceiling.tools, [ToolNames.Read, ToolNames.Write]);
 		});
 	});
+});
+
+test("context exhaustion leads the outcome detail, with changed paths only for interrupted writes", () => {
+	const cwd = process.cwd();
+	strictEqual(exhaustedChangesDetail(new Set(), cwd), "ran out of context");
+	strictEqual(
+		exhaustedChangesDetail(new Set([join(cwd, "b.ts"), join(cwd, "a.ts")]), cwd),
+		"ran out of context; changed before stopping: a.ts, b.ts",
+	);
 });
 
 describe("worker refusal limit", () => {

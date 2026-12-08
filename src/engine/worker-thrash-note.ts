@@ -37,11 +37,12 @@ export function thrashHostNote(
 	return `Host note: ${seen}. ${why} ${ask}`;
 }
 
-/** The paths an exhausted run changed, for its outcome detail, so the parent knows what the partial work touched. */
+/** Lead with why the run stopped; include paths when it leaves partial work behind. */
 export function exhaustedChangesDetail(mutatedPaths: ReadonlySet<string>, cwd: string): string {
-	if (mutatedPaths.size === 0) return "changed nothing before stopping";
+	const cause = "ran out of context";
+	if (mutatedPaths.size === 0) return cause;
 	const shown = [...mutatedPaths].sort().slice(0, THRASH_CHANGED_PATHS_SHOWN);
 	const names = shown.map((file) => path.relative(cwd, file) || file).join(", ");
 	const more = mutatedPaths.size - shown.length;
-	return `changed before stopping: ${names}${more > 0 ? ` (+${more} more)` : ""}`;
+	return `${cause}; changed before stopping: ${names}${more > 0 ? ` (+${more} more)` : ""}`;
 }
