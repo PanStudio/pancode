@@ -1244,46 +1244,10 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			if (!isRecord(ui.panes)) issues.add("interface.panes", `expected a map, got ${describe(ui.panes)}`);
 			else {
 				const panes = ui.panes;
-				issues.unknownKeys("interface.panes", panes, ["layout", "inEditorTerminal", "workers", "board", "files"]);
-				if ("layout" in panes) {
-					const parsed = expectEnum(issues, "interface.panes.layout", panes.layout, [
-						"off",
-						"files",
-						"workers",
-						"board",
-						"cockpit",
-					] as const);
-					if (parsed !== undefined) settings.interface.panes.layout = parsed;
-				}
+				issues.unknownKeys("interface.panes", panes, ["inEditorTerminal", "files"]);
 				if ("inEditorTerminal" in panes) {
 					const parsed = expectBoolean(issues, "interface.panes.inEditorTerminal", panes.inEditorTerminal);
 					if (parsed !== undefined) settings.interface.panes.inEditorTerminal = parsed;
-				}
-				if ("workers" in panes) {
-					if (!isRecord(panes.workers))
-						issues.add("interface.panes.workers", `expected a map, got ${describe(panes.workers)}`);
-					else {
-						const workers = panes.workers;
-						issues.unknownKeys("interface.panes.workers", workers, ["ratio"]);
-						if ("ratio" in workers) {
-							const parsed = expectNumber(issues, "interface.panes.workers.ratio", workers.ratio, {
-								min: 0.05,
-								max: 0.5,
-							});
-							if (parsed !== undefined) settings.interface.panes.workers.ratio = parsed;
-						}
-					}
-				}
-				if ("board" in panes) {
-					if (!isRecord(panes.board)) issues.add("interface.panes.board", `expected a map, got ${describe(panes.board)}`);
-					else {
-						const board = panes.board;
-						issues.unknownKeys("interface.panes.board", board, ["ratio"]);
-						if ("ratio" in board) {
-							const parsed = expectNumber(issues, "interface.panes.board.ratio", board.ratio, { min: 0.05, max: 0.5 });
-							if (parsed !== undefined) settings.interface.panes.board.ratio = parsed;
-						}
-					}
 				}
 				if ("files" in panes) {
 					if (!isRecord(panes.files)) issues.add("interface.panes.files", `expected a map, got ${describe(panes.files)}`);

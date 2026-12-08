@@ -87,8 +87,6 @@ export interface PanesInventoryEntry {
 
 /** Effective pane settings, as `/panes` prints them. */
 export interface PanesEffectiveSettings {
-	/** Boot composition: off, files, workers, board, or cockpit. */
-	layout: string;
 	journal: boolean;
 	yazi: {
 		enabled: boolean;

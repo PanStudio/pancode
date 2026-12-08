@@ -292,24 +292,8 @@ export const DEFAULT_WORKING_SET_SETTINGS: WorkingSetSettings = {
  *     latency for an operator watching the session.
  */
 export interface PanesSettings {
-	/**
-	 * What composes itself at interactive boot. `off` opens nothing (panes still open on demand); `files` opens the
-	 * dedicated full-window files tab; `workers` opens the workers dock; `board` opens the board dock; `cockpit` opens
-	 * workers and the files tab both.
-	 */
-	layout: "off" | "files" | "workers" | "board" | "cockpit";
 	/** Open PanCode's private pane host even inside an editor's integrated terminal. */
 	inEditorTerminal: boolean;
-	/** Workers dock: the live run viewer split right of the PanCode pane. */
-	workers: {
-		/** Share of the width the dock takes, clamped to at most half. */
-		ratio: number;
-	};
-	/** Board dock: the analysis views, in the right-hand column it shares with the workers dock. */
-	board: {
-		/** Share of the width the dock takes, clamped to at most half. */
-		ratio: number;
-	};
 	/** File-tab round-trip settings read live for each explicit open. */
 	files: {
 		enabled: boolean;
@@ -1203,10 +1187,7 @@ export const DEFAULT_SETTINGS = {
 		guiTurnCapacity: 4,
 		home: "auto",
 		panes: {
-			layout: "off",
 			inEditorTerminal: false,
-			workers: { ratio: 0.34 },
-			board: { ratio: 0.34 },
 			files: {
 				enabled: false,
 				mode: "companion",

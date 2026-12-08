@@ -38,7 +38,6 @@ const HIDDEN = [
 	"interface.frameRate",
 	"interface.fullscreenScrollbar",
 	"interface.terminalProgress",
-	"interface.panes.workers.ratio",
 	"interface.keybindings",
 	// Consent records the terminal's one-time yolo warning card writes; a switch here would skip the card.
 	"safety.yoloAccepted",

@@ -34,7 +34,6 @@ const EVERYDAY_PATHS = new Set([
 	"fleet.permissions.mode",
 	"safety.review.enabled",
 	"interface.panes.files.enabled",
-	"interface.panes.layout",
 	"integrations.git.commitAttribution",
 ]);
 /** The most shortcuts the landing view shows: pins first, then recent, then suggested. */

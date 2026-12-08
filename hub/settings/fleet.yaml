@@ -152,12 +152,7 @@ settings:
     autoUpdate: true
     guiTurnCapacity: 8
     panes:
-      layout: workers
       inEditorTerminal: false
-      workers:
-        ratio: 0.34
-      board:
-        ratio: 0.34
       files:
         enabled: false
         mode: companion

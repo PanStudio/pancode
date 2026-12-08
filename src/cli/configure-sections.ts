@@ -6,7 +6,6 @@ import { readPancodeVersionLabel } from "../core/build-info.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
 import {
 	type OutputStyle,
-	type PanesSettings,
 	type SmoothStreaming,
 	type TuiMode,
 	WORKER_PERMISSION_MODES,
@@ -606,24 +605,6 @@ const CONTENT_PARTS = {
 				},
 			},
 			{
-				label: "Startup layout",
-				controlPath: "interface.panes.layout",
-				hint: "off | files | workers | board | cockpit",
-				run: async (io) => {
-					await askChoice(
-						io,
-						"Startup layout",
-						["off", "files", "workers", "board", "cockpit"],
-						readSettings().interface.panes.layout,
-						(value) => {
-							updateSettings((draft) => {
-								draft.interface.panes.layout = value as PanesSettings["layout"];
-							});
-						},
-					);
-				},
-			},
-			{
 				label: "TUI mode",
 				controlPath: "interface.mode",
 				hint: "regular | fullscreen",
@@ -672,7 +653,7 @@ const CONTENT_PARTS = {
 		fields: () => {
 			const settings = readSettings();
 			const rows: Array<readonly [string, string]> = [
-				["Startup layout", settings.interface.panes.layout],
+				["Files tab", onOff(settings.interface.panes.files.enabled)],
 				["Task worktree root", settings.fleet.worktrees.root],
 				["Trust project imports", settings.integrations.hub.trustProjectImports ? "trusted" : "untrusted"],
 				["External ACP agents", String(settings.integrations.externalAgents.entries.length)],
@@ -831,7 +812,6 @@ const GUIDED_CONTROL_PATHS = new Set([
 	"safety.review.enabled",
 	"interface.smoothStreaming",
 	"interface.terminalProgress",
-	"interface.panes.layout",
 	"interface.mode",
 	"interface.outputDetail",
 	"interface.desktopNotifications",

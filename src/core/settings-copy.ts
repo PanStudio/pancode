@@ -37,11 +37,8 @@ export const SETTINGS_LABELS_BY_ID = {
 	"fleet.adaptiveRouting.roles": "Roles using automatic routing",
 	"fleet.adaptiveRouting.postures": "Automatic routing priorities",
 	"fleet.adaptiveRouting.agentRoles": "Agents using automatic routing",
-	"interface.panes.layout": "Startup layout",
 	"interface.home": "Home screen",
 	"interface.panes.inEditorTerminal": "Panes in editor terminals",
-	"interface.panes.workers.ratio": "Workers dock share",
-	"interface.panes.board.ratio": "Board dock share",
 	"fleet.history.journal": "Run event journal",
 	"interface.panes.files.enabled": "Files pane",
 	"interface.panes.files.mode": "Files pane mode",
@@ -143,13 +140,10 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"fleet.adaptiveRouting.roles": "Types of worker allowed to use an automatically selected model.",
 	"fleet.adaptiveRouting.postures": "Priorities that automatic model selection may use for workers.",
 	"fleet.adaptiveRouting.agentRoles": "Specific agents allowed to use automatic model selection.",
-	"interface.panes.layout": "Choose which companion panes open when PanCode starts.",
 	"interface.home":
 		"Show the home screen (recent projects, sessions to resume, start actions) when a new window opens or when PanCode starts in a home or system folder.",
 	"interface.panes.inEditorTerminal":
 		"Open PanCode's private pane host even inside VS Code, JetBrains, or Zed integrated terminals.",
-	"interface.panes.workers.ratio": "Share of the width the workers dock takes, at most half.",
-	"interface.panes.board.ratio": "Share of the width the board dock takes, at most half.",
 	"fleet.history.journal": "Save worker activity so you can inspect finished runs later.",
 	"interface.panes.files.enabled":
 		"Whether `/files`, its key, and `/panes open files` may open the files pane or the one-shot pick.",

@@ -999,7 +999,6 @@ describe("settings export", () => {
 				"fleet.worktrees.root": "auto",
 				"interface.desktopNotifications": true,
 				"interface.guiTurnCapacity": 8,
-				"interface.panes.layout": "workers",
 			}),
 		} satisfies Record<(typeof BUNDLED_SETTINGS_PRESETS)[number], PancodeSettings>;
 

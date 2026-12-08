@@ -366,7 +366,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				available: deps.mux.available(),
 				reason: detection.reason,
 				settings: {
-					layout: panes.layout,
 					journal: settings.fleet.history.journal,
 					yazi: { ...panes.files },
 				},

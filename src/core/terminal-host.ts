@@ -51,7 +51,6 @@ export type HostSettingOrigin = "panterm";
 type HostInterfaceValues = {
 	"interface.mode"?: "fullscreen";
 	"interface.frameRate"?: number;
-	"interface.panes.layout"?: "files";
 	"interface.panes.files.enabled"?: true;
 };
 
@@ -110,8 +109,7 @@ export function terminalRefreshMilliHertz(env: Env = process.env): number | null
  * What PanTerm supplies for interface settings no layer sets: the fullscreen transcript wherever PanCode draws into
  * PanTerm, one frame per refresh of PanTerm's monitor (from live `CSI ? 7701` reports directly in PanTerm, or handed
  * over via `PANCODE_OUTER_REFRESH_MHZ` into herdr) within the frame clock's range, and — when running inside PanCode's
- * own launched private pane host outside SSH/tmux — the dedicated Files tab at boot (`interface.panes.layout: "files"`
- * and `interface.panes.files.enabled: true`). `isSet` says whether a settings layer sets a path.
+ * own launched private pane host outside SSH/tmux — the dedicated Files tab at boot (`interface.panes.files.enabled: true`). `isSet` says whether a settings layer sets a path.
  */
 export function hostInterfaceValues(isSet: (path: string) => boolean, env: Env = process.env): HostInterfaceValues {
 	const host = terminalHost(env);
@@ -130,7 +128,6 @@ export function hostInterfaceValues(isSet: (path: string) => boolean, env: Env =
 		!hasEnvValue(env.SSH_CLIENT) &&
 		!hasEnvValue(env.TMUX);
 	if (inManagedWindow) {
-		if (!isSet("interface.panes.layout")) values["interface.panes.layout"] = "files";
 		if (!isSet("interface.panes.files.enabled")) values["interface.panes.files.enabled"] = true;
 	}
 	return values;
@@ -145,9 +142,8 @@ export function withHostInterface(
 	const values = hostInterfaceValues(isSet, env);
 	const mode = values["interface.mode"];
 	const frameRate = values["interface.frameRate"];
-	const panesLayout = values["interface.panes.layout"];
 	const filesEnabled = values["interface.panes.files.enabled"];
-	if (mode === undefined && frameRate === undefined && panesLayout === undefined && filesEnabled === undefined) {
+	if (mode === undefined && frameRate === undefined && filesEnabled === undefined) {
 		return settings;
 	}
 	return {
@@ -156,12 +152,11 @@ export function withHostInterface(
 			...settings.interface,
 			...(mode !== undefined ? { mode } : {}),
 			...(frameRate !== undefined ? { frameRate } : {}),
-			...(panesLayout !== undefined || filesEnabled !== undefined
+			...(filesEnabled !== undefined
 				? {
 						panes: {
 							...settings.interface.panes,
-							...(panesLayout !== undefined ? { layout: panesLayout } : {}),
-							...(filesEnabled !== undefined ? { files: { ...settings.interface.panes.files, enabled: filesEnabled } } : {}),
+							files: { ...settings.interface.panes.files, enabled: filesEnabled },
 						},
 					}
 				: {}),

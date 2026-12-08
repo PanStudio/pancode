@@ -226,14 +226,7 @@ export function buildSettingItems(
 		),
 		...fleetHostActionRows(settings, options),
 		...fleetEndpointRows(options?.providers),
-		settingItem("interface.panes.layout", panes.layout, { values: ["off", "files", "workers", "board", "cockpit"] }),
 		settingItem("interface.panes.inEditorTerminal", String(panes.inEditorTerminal), { values: ["false", "true"] }),
-		settingItem("interface.panes.workers.ratio", formatThreshold(panes.workers.ratio, "0.34"), {
-			affordance: "free text",
-		}),
-		settingItem("interface.panes.board.ratio", formatThreshold(panes.board.ratio, "0.34"), {
-			affordance: "free text",
-		}),
 		settingItem("fleet.history.journal", String(settings.fleet.history.journal), { values: ["true", "false"] }),
 		settingItem("connections", "", {
 			description: "Live inference connection inventory and routing roles.",

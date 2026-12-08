@@ -224,12 +224,10 @@ export function createAppStartup(scope: ApplicationScope) {
 				await mux?.reapParkedOrphans().catch(() => 0);
 				if (startupAbort.signal.aborted) return;
 				if (yaziBridge && mux?.available() && settings?.interface.panes.files.enabled && !yaziBridge.isOpen()) {
-					const layout = settings.interface.panes.layout;
-					const openTab = layout === "files" || layout === "cockpit";
 					void yaziBridge
-						.open(openTab ? { focus: false, ifClosed: true } : { hidden: true, ifClosed: true })
+						.open({ focus: false, ifClosed: true })
 						.then((result) => {
-							if (!openTab || startupAbort.signal.aborted) return;
+							if (startupAbort.signal.aborted) return;
 							if (result.status === "missing-binary") {
 								notify("warning", result.detail, "files:boot");
 								tui.requestRender();
@@ -242,7 +240,7 @@ export function createAppStartup(scope: ApplicationScope) {
 							}
 						})
 						.catch((error: unknown) => {
-							if (!openTab || startupAbort.signal.aborted) return;
+							if (startupAbort.signal.aborted) return;
 							const reason = error instanceof Error ? error.message : String(error);
 							notify("warning", `files pane could not open at startup: ${reason}`, "files:boot");
 							tui.requestRender();
