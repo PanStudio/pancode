@@ -374,7 +374,7 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 		case "thinking":
 			return withClock(spin, "thinking");
 		case "writing":
-			return withClock(spin, status.preparingToolCall ? "preparing tool" : "writing", { shortSubject: "writing" });
+			return withClock(spin, status.preparingToolCall ? "receiving arguments" : "writing", { shortSubject: "writing" });
 		case "tool_running": {
 			const tool = status.tool;
 			const name = tool?.toolName?.trim() ?? "tool";
