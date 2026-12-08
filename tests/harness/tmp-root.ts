@@ -115,6 +115,25 @@ function canonicalTmp(): string {
 	}
 }
 
+// Fixtures create project stores under mkdtemp(tmpdir()), and project-scoped
+// stores (such as .pancode/user-tasks.json) walk up from their cwd to the
+// enclosing repository root. A TMPDIR inside a git work tree would therefore
+// write test fixtures into that repository's real .pancode/ and poison every
+// git-boundary contract. Refuse before creating a run root; the dynamic import
+// stays under isMainThread because Node 22 worker threads inherit this preload
+// without tsx's resolver.
+if (isMainThread) {
+	const { repositoryRoot } = await import("../../src/core/project-root.js");
+	const enclosingRepo = repositoryRoot(systemTmp);
+	if (enclosingRepo !== null) {
+		throw new Error(
+			`tests/harness/tmp-root.ts: refusing to run because TMPDIR (${systemTmp}) lies inside a git work tree (${enclosingRepo}). ` +
+				"Test fixtures under mkdtemp(tmpdir()) walk upward into that repository's .pancode/ (including user-tasks.json) and .git. " +
+				"Export TMPDIR to a scratch directory outside any git repository (PANCODE-DEV.md invariant 11).",
+		);
+	}
+}
+
 /**
  * Whether `dir` is a directory this module could have made, checked immediately
  * before a recursive delete.
