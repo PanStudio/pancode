@@ -6,7 +6,7 @@ triggers:
   - change the PanCode turn loop
   - update a PanHub pack
   - work a PanCode lane brief
-version: 0.8.1
+version: 0.8.2
 license: LicenseRef-PanCode-1.0
 pancode:
   registry-id: PanStudio/pancode
