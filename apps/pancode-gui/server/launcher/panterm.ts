@@ -6,13 +6,14 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
 	makeDirectory,
 	pantermConfigDir,
+	pantermConfigFiles,
 	pantermShell,
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	writePantermConfig,
 } from "../pancode/http-shims.js";
 import type { LaunchPaths } from "./desktop-entry.js";
-import { missing } from "./fs-util.js";
+import { missing, sha256Hex } from "./fs-util.js";
 import { resolveStableLauncher } from "./macos-app.js";
 import { recentProjectFolders } from "./recent-folders.js";
 
@@ -38,7 +39,7 @@ function posixShellQuote(value: string): string {
 }
 
 /** Canonicalize a path's existing prefix so symlinked temp/home roots match `realpath` without requiring the leaf yet. */
-async function canonicalizePrefix(path: string): Promise<string> {
+export async function canonicalizePrefix(path: string): Promise<string> {
 	let current = resolve(path);
 	const tail: string[] = [];
 	for (;;) {
@@ -263,6 +264,21 @@ async function writeLinuxPantermLauncher(
 	}
 }
 
+/** One managed file written alongside a Linux desktop entry when publishing shared launcher targets. */
+export interface LauncherTargetFile {
+	path: string;
+	content: string;
+	mode: number;
+}
+
+/**
+ * Target publisher passed to `installLauncher`; when `targets` is attached, `installLauncher` can verify
+ * whether existing shared files already match byte-for-byte before mutating anything on disk.
+ */
+export type PublishTargets = (() => void | Promise<void>) & {
+	readonly targets?: readonly LauncherTargetFile[];
+};
+
 /**
  * Prepares the Linux desktop entry targets: points `dev.pancode.PanCode.desktop` at the stable `<state>/panterm/launch.sh`
  * wrapper (which opens the embedded terminal when installed and falls back to the default terminal running PanCode when
@@ -271,20 +287,43 @@ async function writeLinuxPantermLauncher(
 export async function linuxDesktopEntryConfig(
 	paths: LaunchPaths,
 	options: { recentFolders?: readonly string[]; stateDir?: string } = {},
-): Promise<{ paths: LaunchPaths; recentFolders?: readonly string[]; publish?: () => Promise<void> }> {
+): Promise<{ paths: LaunchPaths; recentFolders?: readonly string[]; publish?: PublishTargets }> {
 	const command = await terminalCommand(paths);
 	if (command === null) return { paths };
-	const configDir = await canonicalizePrefix(pantermConfigDir());
+	const baseConfigDir = await canonicalizePrefix(pantermConfigDir());
+	const defaultBgDir = await canonicalizePrefix(join(resolvePancodeDirs().state, "gui/background"));
+	const canonicalBg = paths.background ? await canonicalizePrefix(paths.background) : null;
+	// Custom background directories get an isolated config directory under `<state>/panterm/instances/<id>/panterm`
+	// so two independent background instances in the same state root never overwrite each other's launch.sh or config.toml.
+	const configDir =
+		canonicalBg !== null && canonicalBg !== defaultBgDir
+			? join(baseConfigDir, "instances", sha256Hex(canonicalBg).slice(0, 16), "panterm")
+			: baseConfigDir;
 	const dataToolsDir = await canonicalizePrefix(join(resolvePancodeDirs().data, "tools"));
 	const launcherScript = join(configDir, "launch.sh");
+	const shell = pantermShell({ kind: "host", command });
+	const configFiles = pantermConfigFiles(shell);
+	const launcherContent = linuxPantermLauncherScript(configDir, command, dataToolsDir);
+	const targets: LauncherTargetFile[] = [
+		...Object.entries(configFiles).map(([relative, content]) => ({
+			path: join(configDir, relative),
+			content,
+			mode: 0o644,
+		})),
+		{ path: launcherScript, content: launcherContent, mode: 0o755 },
+	];
+	const publish: PublishTargets = Object.assign(
+		async () => {
+			writePantermConfig(configDir, shell);
+			await writeLinuxPantermLauncher(launcherScript, configDir, command, dataToolsDir);
+		},
+		{ targets },
+	);
 	const recentFolders =
 		options.recentFolders ?? (await recentProjectFolders(options.stateDir ? { stateDir: options.stateDir } : undefined));
 	return {
 		paths: { ...paths, pantermLauncher: launcherScript },
 		...(recentFolders.length > 0 ? { recentFolders } : {}),
-		publish: async () => {
-			writePantermConfig(configDir, pantermShell({ kind: "host", command }));
-			await writeLinuxPantermLauncher(launcherScript, configDir, command, dataToolsDir);
-		},
+		publish,
 	};
 }
