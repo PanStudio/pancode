@@ -122,7 +122,7 @@
 		"acp:schema:write": "node --import tsx scripts/maint/acp-schema.ts --write",
 		"acp:schema:bump": "node --import tsx scripts/maint/acp-schema.ts --bump",
 		"herdr:pin": "node --import tsx scripts/maint/herdr-pin.ts",
-		"test:file": "node --import tsx --import ./tests/harness/tmp-root.ts --test",
+		"test:file": "node --import tsx --import ./tests/harness/tmp-root.ts --import ./scripts/ci/gui-no-network-preload.mjs --test",
 		"test": "node scripts/ci/ci-tests.mjs core",
 		"test:coverage": "node scripts/ci/ci-tests.mjs coverage",
 		"test:local": "node scripts/ci/ci-tests.mjs local",
