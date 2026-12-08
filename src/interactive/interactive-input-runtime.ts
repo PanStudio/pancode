@@ -35,7 +35,7 @@ import { motionClockFor } from "./motion.js";
 import type { OverlayState } from "./overlay-lifecycle.js";
 import { routeOverlayKey } from "./overlay-lifecycle.js";
 import type { PanelId } from "./panel-router.js";
-import { permissionEscapeLayers } from "./permission-hint.js";
+import { PERMISSION_COPY_KEY, permissionEscapeLayers } from "./permission-hint.js";
 import { createQuickHelp } from "./quick-help.js";
 import type { RenderInputAction } from "./render-trace.js";
 import { terminalFocusState, terminalReportKind } from "./terminal-reports.js";
@@ -126,6 +126,8 @@ export interface InteractiveInputRuntimeDeps {
 		isInspectingMutation(): boolean;
 		toggleMutationInspection(): void;
 		scrollMutationInspection(delta: number): void;
+		canCopyPermissionCommand?(): boolean;
+		copyPermissionCommand?(): void;
 		togglePermissionTerms(): void;
 		isShowingPermissionTerms?(): boolean;
 		scrollPermissionCard(delta: number): boolean;
@@ -139,6 +141,10 @@ export interface InteractiveInputRuntimeDeps {
 		openTasksOverlayState(): void;
 		openDecisionsOverlayState(): void;
 	};
+	/** Optional explicit operator trigger to copy the latest suggested command to the system clipboard. */
+	copySuggestedCommand?: () => void;
+	/** Whether a suggested command has been observed in this session (for the leader action menu). */
+	hasSuggestedCommand?: () => boolean;
 	refreshFooter: () => void;
 	/** Armed/disarmed transitions of the Ctrl+G leader, for the footer indicator. */
 	onLeaderStateChange?: (pending: boolean) => void;
@@ -305,6 +311,12 @@ function buildOverlayKeyDeps(
 		isInspectingMutation: () => deps.overlay.isInspectingMutation(),
 		toggleMutationInspection: () => deps.overlay.toggleMutationInspection(),
 		scrollMutationInspection: (delta) => deps.overlay.scrollMutationInspection(delta),
+		...(deps.overlay.canCopyPermissionCommand
+			? { canCopyPermissionCommand: () => deps.overlay.canCopyPermissionCommand?.() ?? false }
+			: {}),
+		...(deps.overlay.copyPermissionCommand
+			? { copyPermissionCommand: () => deps.overlay.copyPermissionCommand?.() }
+			: {}),
 		togglePermissionTerms: () => deps.overlay.togglePermissionTerms(),
 		isShowingPermissionTerms: () => deps.overlay.isShowingPermissionTerms?.() ?? false,
 		scrollPermissionCard: (delta) => deps.overlay.scrollPermissionCard(delta),
@@ -593,15 +605,23 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				...(deps.overlay.canInspectMutation()
 					? [{ key: "v", label: "Inspect details", run: deps.overlay.toggleMutationInspection }]
 					: []),
+				...(deps.overlay.canCopyPermissionCommand?.() === true
+					? [{ key: "c", label: "Copy command", run: () => deps.overlay.copyPermissionCommand?.() }]
+					: []),
 			];
 		}
 		if (search() || deps.overlay.getState() !== "closed") return builtins;
 		// Host entries join only while the composer has the keyboard; a built-in suffix always wins.
 		const taken = new Set(builtins.map((entry) => entry.key).filter(Boolean));
+		const clipboardTarget: LeaderTarget[] =
+			deps.copySuggestedCommand !== undefined && deps.hasSuggestedCommand?.() === true && !taken.has("c")
+				? [{ key: "c", label: "Copy suggested command", run: () => deps.copySuggestedCommand?.() }]
+				: [];
+		for (const entry of clipboardTarget) taken.add(entry.key);
 		const extra = (deps.extraLeaderTargets?.() ?? []).map(
 			(entry): LeaderTarget => (taken.has(entry.key) ? { ...entry, disabledReason: "key taken by PanCode" } : entry),
 		);
-		return [...builtins, ...extra];
+		return [...builtins, ...clipboardTarget, ...extra];
 	};
 	const quickHelp = deps.tui
 		? createQuickHelp(
@@ -710,6 +730,14 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			// macOS Option characters apply only here (composer with no overlay or search active).
 			if (dispatchComposerOptionAlias(data, deps.keybindings, (id) => deps.dispatchAction(id, keyActionDeps())))
 				return true;
+			// Explicit operator Alt+C copies the latest suggested command to the system clipboard (write-only).
+			if (
+				deps.copySuggestedCommand !== undefined &&
+				(deps.keybindings.matchesKey?.(data, PERMISSION_COPY_KEY) ?? matchesKey(data, PERMISSION_COPY_KEY))
+			) {
+				deps.copySuggestedCommand();
+				return true;
+			}
 			// Keys that mean something only on an empty composer. With a draft in
 			// the buffer they are text or cursor movement, as pi delivers them.
 			if (deps.editor.getText().length > 0 || (deps.editor.isShowingAutocomplete?.() ?? false)) return false;

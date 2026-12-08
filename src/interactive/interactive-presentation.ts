@@ -148,6 +148,8 @@ export interface InteractivePresentationDeps {
 	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
 	getTaskMemorySeedOffer?: () => { source: string; count: number } | null;
 	getContextState?: (cwd?: string) => ContextState;
+	/** Optional passive observer for suggested commands rendered in notices or slash command output. */
+	observeSuggestedCommandText?: (text: string, source: import("./command-clipboard.js").SuggestedCommandSource) => void;
 	/** Whether the Ctrl+G leader is armed and waiting for its next key. */
 	getLeaderArmed?: () => boolean;
 	/** Whether a Ctrl+C armed the double tap and its window is still open. */

@@ -55,6 +55,7 @@ export function createAppInput(scope: ApplicationScope) {
 		loopJobs,
 		attachController,
 		stopLivePromptsCache,
+		commandClipboard,
 	} = scope.appPresentation;
 	const { eventProjection, recordFeature, cancelSubmitExpansions } = scope.appProjection;
 	const { steerReceipts, editorSubmit, interactiveTickers, suspendTerminalAsync } = scope.appEditor;
@@ -155,6 +156,10 @@ export function createAppInput(scope: ApplicationScope) {
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
+		hasSuggestedCommand: () => commandClipboard.latest() !== null,
+		copySuggestedCommand: () => {
+			void commandClipboard.copyLatest();
+		},
 		onFocusIn: () => {
 			void scope.refreshLiveWorkspaceGit(true);
 			if (scope.sidebarRail?.isExpanded()) void scope.sidebarRail.refresh();

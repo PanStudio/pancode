@@ -37,6 +37,7 @@ export interface WirePermissionOverlayContext {
 	onToolResumed?: (toolCallId: string) => void;
 	onToolJudging?: (toolCallId: string) => void;
 	onOperatorParked?: () => void;
+	observeCommand?: (command: string) => void;
 }
 
 export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): OverlayPermissionLifecycle {
@@ -75,6 +76,8 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 				window,
 			);
 			setPermissionBody(body);
+			const copyable = body.copyableCommand();
+			if (copyable !== null) ctx.observeCommand?.(copyable);
 			onPermissionSettleOpen();
 			const handle = showOverlayFrame(tui, body, {
 				keepComposer: true,
@@ -97,6 +100,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 						view.origin.kind === "worker" && !app.chat.isStreaming() ? null : undefined,
 						body.isShowingReadingKeys(),
 						body.choicesOutOfView(),
+						body.canCopyCommand(),
 					),
 			});
 			if (!overlayTransitions.showPermission(handle)) {

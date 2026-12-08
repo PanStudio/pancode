@@ -16,6 +16,11 @@ import { createDockKeyGate } from "../../lib/panes/dock-keys.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
 import { createAgentsPeerRowsSource } from "../agents-peers.js";
 import { createAttachController } from "../attach-host.js";
+import {
+	createSuggestedCommandClipboard,
+	createTerminalClipboardCopy,
+	type SuggestedCommandClipboard,
+} from "../command-clipboard.js";
 import { appendNotice, TURN_TIMING_ENTRY } from "../command-output.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
 import { pressFilesKey } from "../interactive-dock-keys.js";
@@ -105,6 +110,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		openViews: () => scope.overlayLifecycle?.openViewOverlayState(),
 		onPanelChanged: () => tui.requestRender(),
 	});
+	let commandClipboardRef: SuggestedCommandClipboard | undefined;
 	const presentation = createInteractivePresentation({
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getLastCommand: () => scope.lastSlashCommand,
@@ -136,6 +142,9 @@ export function createAppPresentation(scope: ApplicationScope) {
 		},
 		bus: deps.bus,
 		getLifecycleHint: () => scope.updateMonitor?.text() ?? null,
+		observeSuggestedCommandText: (text, source) => {
+			commandClipboardRef?.observeText(text, source);
+		},
 		getLeaderArmed: () => scope.leaderArmed,
 		extensionCommands: () => operatorExtensions?.commands(readLivePrompts()) ?? [],
 		getActiveExtensionHookCount: () => operatorExtensions?.activeHookCount() ?? 0,
@@ -218,6 +227,11 @@ export function createAppPresentation(scope: ApplicationScope) {
 		chatRenderer,
 		io,
 	} = presentation;
+	const commandClipboard = createSuggestedCommandClipboard({
+		copyText: createTerminalClipboardCopy((sequence) => terminal.write(sequence)),
+		notify,
+	});
+	commandClipboardRef = commandClipboard;
 	if (deps.startsResumed && deps.session)
 		hydrateResumedSessionPresentation(
 			deps.session,
@@ -347,6 +361,9 @@ export function createAppPresentation(scope: ApplicationScope) {
 		appendReplayBlock: (renderBlock: Parameters<typeof chatPanel.appendReplayBlock>[0]) =>
 			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock), "bus-notice"),
 		requestRender: () => {},
+		observeText: (text: string) => {
+			commandClipboard.observeText(text, "notice");
+		},
 	};
 	// Registered during presentation setup (before input/startup) so an early shutdown during lease
 	// adoption can close the sink without racing appStartup initialization or a disposed renderer.
@@ -364,6 +381,9 @@ export function createAppPresentation(scope: ApplicationScope) {
 					}, "bus-notice");
 				},
 				requestRender: () => {},
+				observeText: (text: string) => {
+					commandClipboard.observeText(text, "notice");
+				},
 			};
 			return appendNotice(notice.level, notice.text, sink) && inserted;
 		},
@@ -433,6 +453,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		staleBuildNotice,
 		desktopNotifications,
 		busNoticeSink,
+		commandClipboard,
 		closeJobNotices,
 		loopJobs,
 		attachController,

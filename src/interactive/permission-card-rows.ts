@@ -38,7 +38,7 @@ import {
 } from "./dispatch-plan-summary.js";
 import { shellCommandRows, targetRows } from "./island-command.js";
 import { mutationFactsLine, targetWithoutPayloadSize } from "./mutation-preview.js";
-import { MUTATION_PREVIEW_KEY, permissionKeyLabel } from "./permission-hint.js";
+import { MUTATION_PREVIEW_KEY, PERMISSION_COPY_KEY, permissionKeyLabel } from "./permission-hint.js";
 import type { CardCountdown } from "./permission-overlay-model.js";
 import {
 	escapeScopeWords,
@@ -280,6 +280,8 @@ export function islandParts(
 	inspectable: boolean,
 	settling: boolean,
 	invocation?: () => unknown,
+	copyable = false,
+	copyStatus: string | null = null,
 ): IslandParts {
 	const theme = pancodeTheme();
 	const inner = Math.max(8, Math.floor(width));
@@ -362,6 +364,7 @@ export function islandParts(
 		...(view.artifact !== undefined && plan === null
 			? [sectionRule(theme, inner, ARTIFACT_TITLES[view.artifact.kind]), ...planTextRows(view.artifact.text, inner)]
 			: []),
+		...(copyStatus !== null ? wrapTextWithAnsi(theme.fg("annotation", copyStatus), inner) : []),
 	];
 	const body = [...callRows, ...(callRows.length && details.length ? [""] : []), ...details];
 	// Enter does nothing for a moment after the island opens.
@@ -378,6 +381,7 @@ export function islandParts(
 		})),
 		permissionRiskTone(view),
 		[
+			...(copyable ? [{ key: permissionKeyLabel(PERMISSION_COPY_KEY), verb: "copy" }] : []),
 			...(inspectable
 				? [{ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: view.mutation !== undefined ? "diff" : "raw" }]
 				: []),

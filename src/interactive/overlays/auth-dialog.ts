@@ -13,6 +13,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../../engine/tui.js";
+import { createTerminalClipboardCopy } from "../command-clipboard.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "../escape-layers.js";
 import { buildResponsiveHint, FocusBox, fitRow, type HintEntry, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { type Fact, factRows, GLYPH, pancodeTheme, selectionRow, statusChip, titleRow } from "../theme/index.js";
@@ -192,10 +193,7 @@ function createAuthDialogController(
 	let revision = 0;
 	let memo: { key: string; rows: string[] } | null = null;
 
-	const copyViaClipboard = (text: string): Promise<boolean | string> =>
-		import("../../engine/clipboard.js")
-			.then(({ copyToSystemClipboard }) => copyToSystemClipboard(text, (sequence) => tui.terminal.write(sequence)))
-			.catch(() => "Copy failed: clipboard module did not load");
+	const copyViaClipboard = createTerminalClipboardCopy((sequence) => tui.terminal.write(sequence));
 
 	const deviceCodeHintEntry = (): HintEntry | null => {
 		if (!deviceCodeAction) return null;

@@ -78,7 +78,28 @@ export function createAppProjection(scope: ApplicationScope) {
 		footer,
 		notifications,
 		busNoticeSink,
+		commandClipboard,
 	} = scope.appPresentation;
+	const observeAssistantSuggestedCommand = (event: ChatLoopEvent): void => {
+		if (event.type !== "message_end" || event.message.role !== "assistant") return;
+		const content = event.message.content;
+		const text =
+			typeof content === "string"
+				? content
+				: Array.isArray(content)
+					? content
+							.filter(
+								(part): part is { type: "text"; text: string } =>
+									typeof part === "object" &&
+									part !== null &&
+									(part as { type?: unknown }).type === "text" &&
+									typeof (part as { text?: unknown }).text === "string",
+							)
+							.map((part) => part.text)
+							.join("\n")
+					: "";
+		if (text.trim().length > 0) commandClipboard.observeText(text, "assistant");
+	};
 	const platformWarnings = process.stdin.isTTY ? keybindings.platformWarnings() : [];
 	const initialNotices = [
 		...(deps.initialNotices ?? []),
@@ -105,6 +126,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		getTerminalColumns: () => terminal.columns,
 		onChatEventIngress: (event) => {
 			observeCommittedTurn(event);
+			observeAssistantSuggestedCommand(event);
 			turnUsage?.observe(event);
 			exitSummary.observeChat(event);
 			sessionFile?.observeChat(event);

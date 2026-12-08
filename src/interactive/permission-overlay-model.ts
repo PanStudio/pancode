@@ -24,6 +24,7 @@ import { approvedWorkers, readDispatchPlan } from "./dispatch-plan-summary.js";
 import { fitHintEntries } from "./overlay-frame.js";
 import {
 	MUTATION_PREVIEW_KEY,
+	PERMISSION_COPY_KEY,
 	PERMISSION_SESSION_SCOPE_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
@@ -147,13 +148,14 @@ export function permissionOverlayHint(
 	stopVerb?: string | null,
 	readingKeysShown = false,
 	commandUnread = false,
+	copyable = false,
 ): string {
 	const layer = inspection === "open" || terms === "open";
 	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
 	// Terms hold Enter until the whole command has been on screen, so the rail offers the way down instead.
 	const unread = inspection !== "open" && terms === "open" && commandUnread;
 	// With no main turn a worker card's stop key only denies, as Esc does, so the rail names deny once.
-	const entries = permissionHintEntries(inspection, terms, scrollable, stopVerb ?? undefined, choices).flatMap(
+	const entries = permissionHintEntries(inspection, terms, scrollable, stopVerb ?? undefined, choices, copyable).flatMap(
 		(entry) =>
 			stopVerb === null && entry.key === permissionKeyLabel(PERMISSION_STOP_KEY)
 				? []
@@ -174,7 +176,9 @@ export function permissionOverlayHint(
 					"Esc",
 					permissionKeyLabel(PERMISSION_STOP_KEY),
 					GLYPH.upDown,
-					...(readingKeysShown ? [permissionKeyLabel(MUTATION_PREVIEW_KEY)] : []),
+					...(readingKeysShown
+						? [permissionKeyLabel(MUTATION_PREVIEW_KEY), ...(copyable ? [permissionKeyLabel(PERMISSION_COPY_KEY)] : [])]
+						: []),
 				]
 			: []),
 	]);

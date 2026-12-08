@@ -7,6 +7,7 @@ import { backOutOneLayer } from "./escape-layers.js";
 import { SCROLL_PAGE } from "./overlay-frame.js";
 import {
 	MUTATION_PREVIEW_KEY,
+	PERMISSION_COPY_KEY,
 	PERMISSION_SESSION_SCOPE_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
@@ -84,6 +85,9 @@ interface PermissionOverlayKeyDeps {
 	isInspectingMutation?: () => boolean;
 	toggleMutationInspection?: () => void;
 	scrollMutationInspection?: (delta: number) => void;
+	/** Whether this card proposes a shell command the operator can copy to the system clipboard. */
+	canCopyPermissionCommand?: () => boolean;
+	copyPermissionCommand?: () => void;
 	/** Fold or unfold the standing approval terms on the card. */
 	togglePermissionTerms?: () => void;
 	/** Whether the terms are unfolded, so Esc folds them before it denies. */
@@ -228,6 +232,15 @@ function routePermissionOverlayKey(
 	// details away first, because an operator backing out of a view they opened
 	// means to go back, not to deny; the card is then as it was and a second Esc
 	// denies. A card with nothing local to inspect leaves the key inert.
+	if (
+		matchesPermissionViewKey(data, PERMISSION_COPY_KEY, matchesKeyId, optionAliases) &&
+		!isKeyRelease(data) &&
+		(deps.canCopyPermissionCommand?.() ?? false) &&
+		deps.copyPermissionCommand
+	) {
+		deps.copyPermissionCommand();
+		return true;
+	}
 	if (
 		matchesPermissionViewKey(data, MUTATION_PREVIEW_KEY, matchesKeyId, optionAliases) &&
 		!isKeyRelease(data) &&

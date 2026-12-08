@@ -97,6 +97,8 @@ export interface OverlayLifecycleRuntimeDeps {
 	chatRenderer: { applyEvent(event: import("../session-control/chat-loop.js").ToolApprovalStateEvent): void };
 	notify: (level: import("../core/views/notice-words.js").NotificationLevel, text: string, key?: string) => void;
 	dismissNotification?: (key: string) => void;
+	/** Shared write-only operator clipboard seam for copying suggested/proposed commands. */
+	commandClipboard?: Pick<import("./command-clipboard.js").SuggestedCommandClipboard, "copy" | "record">;
 	/** The report offer on screen; `/report` consumes it to pre-fill the draft. */
 	takeReportOffer?: () => import("../domains/report/index.js").ReportOfferPrefill | null;
 	onToolResumed?: (toolCallId: string) => void;
@@ -257,6 +259,10 @@ export interface OverlayLifecycleController {
 	isInspectingMutation(): boolean;
 	toggleMutationInspection(): void;
 	scrollMutationInspection(delta: number): void;
+	/** Whether the live permission card proposes a copyable shell command. */
+	canCopyPermissionCommand(): boolean;
+	/** Write the live permission card's proposed command to the system clipboard on explicit operator action. */
+	copyPermissionCommand(): void;
 	/** Fold or unfold the standing approval terms on the live permission card. */
 	togglePermissionTerms(): void;
 	/** Whether the live card's terms are unfolded. */
@@ -409,6 +415,9 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.onToolResumed ? { onToolResumed: deps.onToolResumed } : {}),
 		...(deps.onToolJudging ? { onToolJudging: deps.onToolJudging } : {}),
 		...(deps.onOperatorParked ? { onOperatorParked: deps.onOperatorParked } : {}),
+		...(deps.commandClipboard
+			? { observeCommand: (command: string) => void deps.commandClipboard?.record(command, "approval") }
+			: {}),
 	});
 
 	overlayAskUser = wireAskUserOverlay({
@@ -728,6 +737,19 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		scrollMutationInspection: (delta) => {
 			permissionBody?.scrollInspect(delta);
 			tui.requestRender();
+		},
+		canCopyPermissionCommand: () => permissionBody?.canCopyCommand() ?? false,
+		copyPermissionCommand: () => {
+			const currentBody = permissionBody;
+			const command = currentBody?.copyableCommand() ?? null;
+			if (currentBody === null || command === null || deps.commandClipboard === undefined) return;
+			void deps.commandClipboard.copy(command, {
+				onStatus: (message) => {
+					if (permissionBody !== currentBody) return;
+					currentBody.setCopyStatus(message);
+					tui.requestRender();
+				},
+			});
 		},
 		togglePermissionTerms: () => {
 			permissionBody?.toggleTerms();

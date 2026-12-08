@@ -35,6 +35,7 @@ export function appendNotice(
 	// A notice can quote an error, and Node's own fetch error quotes the whole URL (#446).
 	const normalized = redactUrlCredentials(text).replace(/\r/g, "").trimEnd();
 	if (normalized.trim().length === 0) return false;
+	sink.observeText?.(normalized);
 	if (source === undefined && normalized.includes("\n")) {
 		const report = transcriptReportFromText(normalized, undefined, level);
 		sink.appendReplayBlock((width, detail, unbounded) =>
@@ -411,6 +412,8 @@ export type CommandOutputReplayBlock = (
 export interface CommandOutputSink {
 	appendReplayBlock(renderBlock: CommandOutputReplayBlock): void;
 	requestRender(): void;
+	/** Optional passive observer for operator-visible text (never copies automatically). */
+	observeText?: (text: string) => void;
 }
 
 export function createCommandOutputRunIo(sink: CommandOutputSink): RunIo {
