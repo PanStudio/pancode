@@ -408,7 +408,8 @@ async function writeTrackedPantermConfig(
 	shell: ReturnType<typeof pantermShell>,
 	rollback: FileRollback,
 ): Promise<string[]> {
-	const planned = Object.entries(pantermConfigFiles(shell));
+	// Windows PanTerm, even when this config is generated elsewhere (tests on Linux), gets the Windows key bindings.
+	const planned = Object.entries(pantermConfigFiles(shell, { platform: "win32" }));
 	const pending: Array<{ path: string; prior: CapturedFile | null; label: string }> = [];
 	for (const [relative, content] of planned) {
 		const path = join(dir, relative);
@@ -420,7 +421,7 @@ async function writeTrackedPantermConfig(
 	}
 	let completed = false;
 	try {
-		const written = writePantermConfig(dir, shell, { skipUnchanged: true });
+		const written = writePantermConfig(dir, shell, { skipUnchanged: true, platform: "win32" });
 		completed = true;
 		return written;
 	} finally {
@@ -1241,7 +1242,7 @@ async function wslLauncherCurrent(
 		return false;
 	}
 	const recorded = new Map(manifest.files.map((file) => [file.path, file.sha256]));
-	const panterm = content.pantermShell === null ? {} : pantermConfigFiles(content.pantermShell);
+	const panterm = content.pantermShell === null ? {} : pantermConfigFiles(content.pantermShell, { platform: "win32" });
 	const expected = [
 		...Object.entries(content.scripts).map(([name, text]) => [join(appDir, name), text] as const),
 		...Object.entries(panterm).map(([relative, text]) => [join(appDir, "panterm", relative), text] as const),

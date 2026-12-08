@@ -5,7 +5,8 @@
  * passed to PanTerm on Linux, macOS, and Windows.
  *
  * `config.toml` carries every PanCode-owned brand setting (behavior, `[title]`, `[window]`, `[navigation]`,
- * `[renderer]`, `[fonts]`, `[cursor]`, and `[adaptive-theme]`) alongside the dynamic `[shell]` that starts PanCode.
+ * `[renderer]`, `[fonts]`, `[cursor]`, and `[adaptive-theme]`) alongside the dynamic `[shell]` that starts PanCode, plus
+ * a Windows-only `[bindings]` table mapping `Ctrl+V` to `Paste`.
  * Omitted keys intentionally inherit PanTerm binary defaults (notably `target-fps` left unset and first-launch
  * maximized window geometry persisted in `<config-dir>/window-state.toml`). Color palettes come exclusively from the
  * generated `themes/pancode-dark.toml` and `themes/pancode-light.toml` files built from `src/core/theme-token-hex.ts`.
@@ -94,7 +95,28 @@ function themeColors(mode: ThemeBackground): Record<string, string> {
 	return colors;
 }
 
-function renderPantermConfigToml(shell: PantermShell): string {
+/** Which host PanTerm runs on; `platform` defaults to this process's. */
+export interface PantermConfigOptions {
+	platform?: NodeJS.Platform;
+}
+
+/** PanTerm runs on Windows when the target platform is `win32` or it reaches PanCode through `wsl.exe`. */
+function pantermTargetsWindows(shell: PantermShell, platform: NodeJS.Platform | undefined): boolean {
+	return shell.program === "wsl.exe" || (platform ?? process.platform) === "win32";
+}
+
+/**
+ * Windows-only key bindings: `Ctrl+V` pastes beside PanTerm's default `Ctrl+Shift+V`, so Windows paste habits and
+ * dictation tools such as Handy, which send `Ctrl+V`, reach PanCode. Linux and macOS keep `Ctrl+V` for the program.
+ */
+const WINDOWS_BINDINGS_SECTION = [
+	"",
+	"[bindings]",
+	"# Windows Ctrl+V pastes like Ctrl+Shift+V, so Windows habits and dictation tools that send Ctrl+V reach PanCode.",
+	'keys = [{ key = "v", with = "control", action = "Paste" }]',
+] as const;
+
+function renderPantermConfigToml(shell: PantermShell, windows: boolean): string {
 	const shellSection = stringifyTomlDocument({ shell: { program: shell.program, args: shell.args } }).trimEnd();
 	return [
 		"# Managed by PanCode (src/lib/panterm/config.ts); omitted keys such as target-fps inherit PanTerm defaults.",
@@ -172,14 +194,15 @@ function renderPantermConfigToml(shell: PantermShell): string {
 		"# Follow the system appearance using PanCode's generated light and dark theme files.",
 		`light = "${THEME_NAMES.light}"`,
 		`dark = "${THEME_NAMES.dark}"`,
+		...(windows ? WINDOWS_BINDINGS_SECTION : []),
 		"",
 	].join("\n");
 }
 
 /** The files to write under PanTerm's config directory, by relative path. */
-export function pantermConfigFiles(shell: PantermShell): Record<string, string> {
+export function pantermConfigFiles(shell: PantermShell, options: PantermConfigOptions = {}): Record<string, string> {
 	return {
-		"config.toml": renderPantermConfigToml(shell),
+		"config.toml": renderPantermConfigToml(shell, pantermTargetsWindows(shell, options.platform)),
 		[join("themes", `${THEME_NAMES.dark}.toml`)]: stringifyTomlDocument({ colors: themeColors("dark") }),
 		[join("themes", `${THEME_NAMES.light}.toml`)]: stringifyTomlDocument({ colors: themeColors("light") }),
 	};
@@ -189,9 +212,9 @@ export function pantermConfigFiles(shell: PantermShell): Record<string, string> 
 export function writePantermConfig(
 	dir: string,
 	shell: PantermShell,
-	options: { skipUnchanged?: boolean } = {},
+	options: PantermConfigOptions & { skipUnchanged?: boolean } = {},
 ): string[] {
-	return Object.entries(pantermConfigFiles(shell)).map(([relative, content]) => {
+	return Object.entries(pantermConfigFiles(shell, options)).map(([relative, content]) => {
 		const path = join(dir, relative);
 		const next = Buffer.from(content);
 		let unchanged = false;

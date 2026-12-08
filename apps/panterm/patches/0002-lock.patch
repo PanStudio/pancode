@@ -13,6 +13,8 @@ What PanCode gets:
   configured `[shell]` (PanCode), with default keyboard tab-move chords
   (`Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`), preserved Windows `working_dir`
   on new tabs, and macOS `Tab` / Dock menu entries for `New Tab` and `Close Tab`.
+- Windows `Ctrl+V` pastes beside `Ctrl+Shift+V` (outside vi mode), so Windows
+  paste habits and dictation tools that send `Ctrl+V` paste into PanCode.
 - Tab and window titles carry the active PanCode session title from OSC 0/2
   (`{{ TITLE }}` default template) and fall back to the configured placeholder
   (`PanCode`) rather than leaking a launcher wrapper basename such as `wsl.exe`.
@@ -31,7 +33,7 @@ Assisted-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
 Co-authored-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
 ---
  frontends/rioterm/src/application.rs          | 108 ++-----------
- frontends/rioterm/src/bindings/mod.rs         |  27 +++-
+ frontends/rioterm/src/bindings/mod.rs         |  28 +++-
  frontends/rioterm/src/cli.rs                  |   8 +-
  frontends/rioterm/src/context/mod.rs          |  42 +++--
  frontends/rioterm/src/main.rs                 |  51 +++++--
@@ -43,7 +45,7 @@ Co-authored-by: PanCode <361236557+pancode-agent[bot]@users.noreply.github.com>
  .../src/platform_impl/macos/app_delegate.rs   |   9 --
  rio-window/src/platform_impl/macos/menu.rs    |  66 +-------
  sugarloaf/src/context/vulkan.rs               |  25 +--
- 13 files changed, 281 insertions(+), 260 deletions(-)
+ 13 files changed, 282 insertions(+), 260 deletions(-)
  create mode 100644 frontends/rioterm/src/panterm_policy.rs
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
@@ -194,7 +196,7 @@ index bb22a63..3ba96ec 100644
  
      fn hook_event(
 diff --git a/frontends/rioterm/src/bindings/mod.rs b/frontends/rioterm/src/bindings/mod.rs
-index 4c99c3b..3ef0be5 100644
+index 4c99c3b..829e62c 100644
 --- a/frontends/rioterm/src/bindings/mod.rs
 +++ b/frontends/rioterm/src/bindings/mod.rs
 @@ -630,12 +630,14 @@ macro_rules! trigger {
@@ -274,7 +276,15 @@ index 4c99c3b..3ef0be5 100644
      key_bindings
  }
  
-@@ -1309,6 +1327,8 @@ pub fn platform_key_bindings(
+@@ -1271,6 +1289,7 @@ pub fn platform_key_bindings(
+     let mut key_bindings = bindings!(
+         KeyBinding;
+         "v", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::VI; Action::Paste;
++        "v", ModifiersState::CONTROL, ~BindingMode::VI; Action::Paste;
+         "c", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::Copy;
+         "c", ModifiersState::CONTROL | ModifiersState::SHIFT, +BindingMode::VI; Action::ClearSelection;
+         Key::Named(Insert), ModifiersState::SHIFT, ~BindingMode::VI; Action::PasteSelection;
+@@ -1309,6 +1328,8 @@ pub fn platform_key_bindings(
              "w", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::CloseCurrentSplitOrTab;
              "[", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectPrevTab;
              "]", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectNextTab;
@@ -283,7 +293,7 @@ index 4c99c3b..3ef0be5 100644
          ));
      }
  
-@@ -1328,6 +1348,7 @@ pub fn platform_key_bindings(
+@@ -1328,6 +1349,7 @@ pub fn platform_key_bindings(
  
      // Note: Hint bindings are added separately in Screen::new() based on config
  

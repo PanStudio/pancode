@@ -510,6 +510,11 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 	const cfg1 = await readFile(join(manifest1.appDirectory, "panterm", "config.toml"), "utf8");
 	assert.ok(cfg1.includes(stableLauncher.replaceAll("\\", "\\\\")), "native fallback runs native PanCode");
 	assert.match(cfg1, /^\[navigation\]\r?\nhide-if-single = true$/mu, "hides single-tab title strip off macOS");
+	assert.match(
+		cfg1,
+		/^keys = \[\{ key = "v", with = "control", action = "Paste" \}\]$/mu,
+		"native Windows PanTerm pastes on Ctrl+V even when the config is generated on another host",
+	);
 
 	// Assert the WSL2 probe uses `wsl.exe -d <distro> --exec /bin/sh -s` with probe script on stdin (never `-- /bin/sh -c`),
 	// passes a valid `PANCODE_WIN_*` var, gives the default distro a 25 s cold-boot budget, and sizes outer timeout above it.
@@ -562,6 +567,7 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 	assert.match(cfg2, /program = "wsl\.exe"/);
 	assert.ok(cfg2.includes('"-d", "Ubuntu-24.04", "-u", "dev"'));
 	assert.ok(cfg2.includes('"/home/dev/.local/bin/pancode"'));
+	assert.match(cfg2, /^\[bindings\]$/mu, "WSL PanTerm on Windows keeps the Ctrl+V paste binding");
 
 	// .cmd fallback wraps through cmd.exe /c so conhost.exe can launch npm/pnpm batch shims.
 	const cmdLaunchPs = windowsEmbeddedLaunchScript({

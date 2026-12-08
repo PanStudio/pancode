@@ -2271,6 +2271,11 @@ if (action === "activate") {
 		});
 		deepStrictEqual(table("cursor"), { shape: "Block", blinking: false });
 		deepStrictEqual(table("adaptive-theme"), { light: "pancode-light", dark: "pancode-dark" });
+		deepStrictEqual(
+			JSON.parse(JSON.stringify(table("bindings"))),
+			{ keys: [{ key: "v", with: "control", action: "Paste" }] },
+			"WSL targets run Windows PanTerm, so Ctrl+V pastes",
+		);
 		deepStrictEqual(table("shell"), {
 			program: "wsl.exe",
 			args: [
@@ -2293,5 +2298,17 @@ if (action === "activate") {
 		const lightTheme = parseTomlDocument(files[join("themes", "pancode-light.toml")] ?? "");
 		ok(darkTheme !== null && tomlTableAt(darkTheme, ["colors"]) !== null);
 		ok(lightTheme !== null && tomlTableAt(lightTheme, ["colors"]) !== null);
+	});
+
+	it("pantermConfigFiles binds Ctrl+V to Paste only for Windows PanTerm", () => {
+		const shell = pantermShell({ kind: "host", command: ["/usr/local/bin/pancode"] });
+		const bindings = (platform: NodeJS.Platform) => {
+			const parsed = parseTomlDocument(pantermConfigFiles(shell, { platform })["config.toml"] ?? "");
+			ok(parsed !== null, `config.toml for ${platform} must parse as valid TOML`);
+			return parsed.bindings === undefined ? undefined : JSON.parse(JSON.stringify(parsed.bindings));
+		};
+		deepStrictEqual(bindings("win32"), { keys: [{ key: "v", with: "control", action: "Paste" }] });
+		strictEqual(bindings("linux"), undefined, "Linux keeps Ctrl+V for the program");
+		strictEqual(bindings("darwin"), undefined, "macOS keeps Ctrl+V for the program");
 	});
 });
