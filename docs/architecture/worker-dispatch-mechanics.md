@@ -473,11 +473,11 @@ The feed and the journal projection are each capped at 2 MiB per run (`RUN_FEED_
 
 ### Readers
 
-`readRunFeed` reads at most the last 256 KiB (`RUN_FEED_READ_TAIL_BYTES`) of the run's feed and discards a leading partial line. It reports `truncated` when the head was skipped, the writer dropped rows, or the caller's line limit cut the result. `fleet view` keeps the newest 400 transcript lines. The workers dashboard folds each feed incrementally: it remembers the byte offset it consumed, reads at most 512 KiB per 250 ms poll, restarts a fold when a file shrinks, and keeps 600 stream rows. `/panes open logs` runs `tail -n 200 -F` on the newest run's feed.
+`readRunFeed` reads at most the last 256 KiB (`RUN_FEED_READ_TAIL_BYTES`) of the run's feed and discards a leading partial line. It reports `truncated` when the head was skipped, the writer dropped rows, or the caller's line limit cut the result. `fleet view` keeps the newest 400 transcript lines. The Agents panel's takeover ([run-feed-fold.ts](../../src/domains/dispatch/run-feed-fold.ts)) folds each feed incrementally: it remembers the byte offset it consumed, reads at most 512 KiB per 250 ms poll, restarts a fold when a file shrinks, and keeps 600 stream rows. `/panes open logs` runs `pancode fleet view <runId> --follow --pane` on the newest run's feed.
 
-### Why the dashboard depends on it
+### Why the Agents takeover depends on it
 
-The ledger gives a card its identity, route, budget and lifecycle, and the read model's run DTO over the run's sealed scope gives a finished card its verdict. A running card's current call and last call, and every row of a takeover's stream, come from the feed. Its tool-call count, token total and cost come from the read model's fold over the run journal. With `fleet.history.journal` off a card still lists, and the takeover says no display feed exists for the run. See [Workers dock and dashboard](../guide/fleet-dispatch.md#workers-dock-and-dashboard) for the operator view.
+The ledger gives a run its identity, route, budget and lifecycle, and the read model's run DTO over the run's sealed scope gives a finished run its verdict. Every row of a takeover's chronological stream comes from the feed. With `fleet.history.journal` off a run still lists, and the takeover says no display feed exists for the run. See [Agents panel live stream and takeover](../guide/fleet-dispatch.md#agents-panel-live-stream-and-takeover) for the operator view.
 
 ## Route history settled labels
 

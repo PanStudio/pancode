@@ -23,7 +23,7 @@ import type { MainSandboxPolicy } from "../core/sandbox/main-session.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../core/xdg.js";
 import type { DispatchSnapshot } from "../domains/dispatch/contract.js";
 import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
-import { clampDockShare, clampPaneShare, DOCK_SLOTS } from "../domains/panes/dock-controller.js";
+import { clampPaneShare, DOCK_SLOTS } from "../domains/panes/dock-controller.js";
 import {
 	type MuxContract,
 	type MuxOpenedPaneRef,
@@ -40,16 +40,13 @@ import {
 	type PanesInventoryEntry,
 	type PanesOpenResult,
 	type PanesOperations,
-	type PanesShowResult,
 	type PanesStatus,
-	type PanesWatchController,
 	type PanesYaziController,
 	type PanesYaziStatus,
 	resolvePanesPresetId,
 } from "../domains/panes/operations.js";
 import { logsViewerCommand } from "../domains/panes/viewer-command.js";
 import { resolveBinary } from "../tools/executables.js";
-import { type PaneWatchSource, paneWatchDecision } from "./pane-policy.js";
 import { createCommandPaneOp } from "./panes-runtime/command-pane.js";
 import {
 	checkOpenNames,
@@ -98,112 +95,53 @@ function inventory(records: ReadonlyArray<MuxPaneRecord>): ReadonlyArray<PanesIn
 	}));
 }
 
-type SingletonDockView = "files" | "workers";
-
-/** Validate and open one of the singleton views (`files` full-window tab or `workers` dock). */
-async function openSingletonDockView(
-	view: SingletonDockView,
+/** Validate and open the singleton `files` full-window tab. */
+async function openSingletonFilesView(
 	request: Parameters<PanesOperations["open"]>[0],
 	resolvedCwd: string,
 	deps: {
-		mux: MuxContract;
 		baseCwd: string;
-		unavailableReason: () => string;
 		openFiles: (
 			once: boolean,
 			options?: { hidden?: boolean },
 		) => Promise<Exclude<PanesFilesResult, { status: "closed" } | { status: "hidden" }>>;
-		watchController: PanesWatchController | null;
 	},
 ): Promise<PanesOpenResult> {
-	if (view === "files") {
-		if (request.name !== undefined && request.name.trim().toLowerCase() !== "files") {
-			return { status: "refused", reason: "the files view is a singleton tab named 'files'" };
-		}
-		if (request.tab !== undefined && request.tab.trim().toLowerCase() !== "files") {
-			return { status: "refused", reason: "the files view opens in its own 'files' tab" };
-		}
-		if (request.cwd !== undefined) {
-			const baseResolved = resolvePaneCwd(".", deps.baseCwd);
-			if (baseResolved.ok && resolvedCwd !== baseResolved.cwd) {
-				return {
-					status: "refused",
-					reason: "the files tab follows the session workspace and does not accept cwd",
-				};
-			}
-		}
-		if (request.where !== undefined && request.where !== "tab" && request.where !== "background") {
-			return {
-				status: "refused",
-				reason: "the files view opens in its own full-window tab or in background (where=tab|background)",
-			};
-		}
-		const hidden = request.where === "background";
-		const result = await deps.openFiles(request.once === true, hidden ? { hidden: true } : undefined);
-		if (result.status === "opened") {
-			return {
-				status: "opened",
-				label: "files",
-				where: hidden ? "background" : "tab",
-				paneId: result.paneId,
-				existing: result.existing,
-				...(result.revealed ? { revealed: true } : {}),
-			};
-		}
-		if (result.status === "missing-binary") return { ...result, preset: "files" };
-		return result;
+	if (request.name !== undefined && request.name.trim().toLowerCase() !== "files") {
+		return { status: "refused", reason: "the files view is a singleton tab named 'files'" };
 	}
-	if (request.name !== undefined && request.name.trim().toLowerCase() !== view) {
-		return { status: "refused", reason: `the ${view} view is a singleton dock named '${view}'` };
-	}
-	if (request.tab !== undefined) {
-		return { status: "refused", reason: `the ${view} dock cannot be placed in a named tab` };
+	if (request.tab !== undefined && request.tab.trim().toLowerCase() !== "files") {
+		return { status: "refused", reason: "the files view opens in its own 'files' tab" };
 	}
 	if (request.cwd !== undefined) {
 		const baseResolved = resolvePaneCwd(".", deps.baseCwd);
 		if (baseResolved.ok && resolvedCwd !== baseResolved.cwd) {
 			return {
 				status: "refused",
-				reason: `the ${view} dock follows the session workspace and does not accept cwd`,
+				reason: "the files tab follows the session workspace and does not accept cwd",
 			};
 		}
 	}
-	if (request.where !== undefined && request.where !== "beside" && request.where !== "background") {
+	if (request.where !== undefined && request.where !== "tab" && request.where !== "background") {
 		return {
 			status: "refused",
-			reason: `the ${view} dock opens beside PanCode or in background (where=beside|background)`,
+			reason: "the files view opens in its own full-window tab or in background (where=tab|background)",
 		};
 	}
 	const hidden = request.where === "background";
-	const clampedDockShare = request.share !== undefined ? clampDockShare(request.share) : undefined;
-	const dockShareAfter = (): number | undefined =>
-		clampedDockShare !== undefined
-			? (deps.mux.docks().find((d) => d.slot === view)?.targetShare ?? clampedDockShare)
-			: undefined;
-	if (!deps.mux.available()) return { status: "unavailable", reason: deps.unavailableReason() };
-	const controller = deps.watchController;
-	if (controller === null) {
+	const result = await deps.openFiles(request.once === true, hidden ? { hidden: true } : undefined);
+	if (result.status === "opened") {
 		return {
-			status: "unavailable",
-			reason: "the workers pane is not wired in this session",
+			status: "opened",
+			label: "files",
+			where: hidden ? "background" : "tab",
+			paneId: result.paneId,
+			existing: result.existing,
+			...(result.revealed ? { revealed: true } : {}),
 		};
 	}
-	if (hidden && deps.mux.detection().self.paneId === null) {
-		return { status: "refused", reason: NO_ANCHOR_BACKGROUND_REFUSAL };
-	}
-	const opened = await controller.ensureOpen({
-		...(hidden ? { hidden: true } : {}),
-		...(clampedDockShare !== undefined ? { share: clampedDockShare } : {}),
-	});
-	if (!opened) return { status: "unavailable", reason: `could not open the ${view} pane` };
-	const actualShare = dockShareAfter();
-	return {
-		status: "opened",
-		label: view,
-		...(hidden ? { where: "background" } : {}),
-		...(actualShare !== undefined ? { share: actualShare } : {}),
-		paneId: null,
-	};
+	if (result.status === "missing-binary") return { ...result, preset: "files" };
+	return result;
 }
 
 /** Strip mux-internal tab/workspace ids so an opened pane ref spreads straight into `PanesOpenResult`. */
@@ -213,7 +151,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	const probe = deps.resolveBinaryPath ?? resolveBinary;
 	const stateDir = deps.stateDir ?? pancodeStateDir;
 	let yaziController: PanesYaziController | null = null;
-	let watchController: PanesWatchController | null = null;
 	let nextPendingOpen = 0;
 	const pendingOpens = new Map<string, PanesInventoryEntry>();
 	const beginPendingOpen = (label: string): string => {
@@ -236,28 +173,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		lastLineAt: null,
 		droppedLines: 0,
 	});
-
-	/**
-	 * Resolve one operator- or model-supplied target to a live dispatched run.
-	 *
-	 * Fuzzy agent id first, then runId prefix, most recent run winning: "the
-	 * tester" is what an operator types; a run id is what a tool call carries.
-	 * Retrying runs count as live; the watch pane shows them coming back.
-	 */
-	const matchRun = (target: string): { runId: string; agentId: string; status: string } | null => {
-		const needle = target.trim().toLowerCase();
-		if (needle.length === 0) return null;
-		const snapshot = deps.getDispatchSnapshot();
-		const live = [
-			...snapshot.running.map((run) => ({ runId: run.runId, agentId: run.agentId, status: "running" })),
-			...snapshot.retrying.map((run) => ({ runId: run.runId, agentId: run.agentId, status: "retrying" })),
-		];
-		// Newest first, so "the tester" means the tester the operator just started.
-		const newestFirst = [...live].reverse();
-		const byAgent = newestFirst.find((run) => run.agentId.toLowerCase().includes(needle));
-		if (byAgent) return byAgent;
-		return newestFirst.find((run) => run.runId.toLowerCase().startsWith(needle)) ?? null;
-	};
 
 	/**
 	 * The program a preset probes for, or null when it needs none. Windows has
@@ -301,28 +216,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		});
 		if (ref !== null) return ref;
 		return refused === null ? null : { refused };
-	};
-
-	const show = async (target: string, source: PaneWatchSource): Promise<PanesShowResult> => {
-		if (!deps.mux.available()) return { status: "unavailable", reason: unavailableReason(deps.mux) };
-		const match = matchRun(target);
-		if (match === null) {
-			// The candidate list is what turns a miss into a next step: it names
-			// the runs that are actually live right now.
-			const snapshot = deps.getDispatchSnapshot();
-			const candidates = [
-				...new Set([...snapshot.running.map((run) => run.agentId), ...snapshot.retrying.map((run) => run.agentId)]),
-			];
-			return { status: "not-found", target, candidates };
-		}
-		const decision = paneWatchDecision({ source, runStatus: match.status });
-		if (!decision.open) return { status: "refused", reason: decision.reason };
-		if (watchController === null) {
-			return { status: "unavailable", reason: "the watch pane is not wired in this session" };
-		}
-		const watched = await watchController.watch(match.runId);
-		if (watched.status !== "watching") return { status: "unavailable", reason: watched.reason };
-		return { status: "watching", runId: match.runId, agentId: match.agentId, opened: watched.opened };
 	};
 
 	/**
@@ -443,7 +336,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		docks,
 		serializeNamespace,
 		getYazi: () => yaziController,
-		getWatch: () => watchController,
 		getExitedCommandSummary: commandPane.getExitedSummary,
 		pruneExitedSummaries: commandPane.pruneExitedSummaries,
 	});
@@ -489,12 +381,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			};
 		},
 
-		show(target: string): Promise<PanesShowResult> {
-			// The slash command and the tool share this implementation; the policy
-			// treats both as operator pull, so the source only matters for logs.
-			return show(target, "slash");
-		},
-
 		open(request): Promise<PanesOpenResult> {
 			return serializeNamespace(async () => {
 				const baseCwd = deps.getCwd();
@@ -514,13 +400,10 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				if (request.command !== undefined && (requestedView !== undefined || request.argv !== undefined)) {
 					return { status: "refused", reason: "specify either command or view, not both" };
 				}
-				if (requestedView === "files" || requestedView === "workers") {
-					return await openSingletonDockView(requestedView, request, cwd, {
-						mux: deps.mux,
+				if (requestedView === "files") {
+					return await openSingletonFilesView(request, cwd, {
 						baseCwd,
-						unavailableReason: () => unavailableReason(deps.mux),
 						openFiles,
-						watchController,
 					});
 				}
 
@@ -664,13 +547,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			yaziController = controller;
 			return () => {
 				if (yaziController === controller) yaziController = null;
-			};
-		},
-
-		attachWatch(controller: PanesWatchController): () => void {
-			watchController = controller;
-			return () => {
-				if (watchController === controller) watchController = null;
 			};
 		},
 	};

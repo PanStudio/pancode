@@ -154,7 +154,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 					getOperatorInboxWaiting: () => waitingOperatorTasks(userTasksInbox.current(), deps.chat.getSessionId()).length,
 				}
 			: {}),
-		...(deps.isWatchPaneVisible ? { isWatchPaneVisible: deps.isWatchPaneVisible } : {}),
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
 		getTokenThroughput: () => (scope.liveGeneration ? currentLiveThroughput() : null),
 		getQuotaSnapshots: () => {
@@ -285,7 +284,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 		isDockOpen: () =>
 			dockTop(deps.tui) !== null || (deps.getOverlayState !== undefined && deps.getOverlayState() !== "closed"),
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
-		...(deps.isWatchPaneVisible ? { isWatchPaneVisible: deps.isWatchPaneVisible } : {}),
 		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
 		...(deps.now ? { now: deps.now } : {}),
 	});

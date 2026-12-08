@@ -157,8 +157,6 @@ interface HarnessWorkFacts {
 	readonly loops: ReadonlyArray<JobRecord>;
 	readonly taskBoard: TaskBoardSnapshot | null;
 	readonly localCapacity: LocalCapacity | null;
-	/** True while the Herdr Watch pane is open and visible beside PanCode. */
-	readonly watchPaneVisible: boolean;
 	/** Operator inbox tasks waiting for this session: open, or handed here or to no session. */
 	readonly operatorInboxWaiting?: number;
 }
@@ -283,8 +281,6 @@ export interface HarnessFactsProducers {
 	getLocalCapacity?: () => LocalCapacity | null;
 	/** How many operator inbox tasks wait for this session; read from the watcher's cache, never the file. */
 	getOperatorInboxWaiting?: () => number;
-	/** True while the Herdr Watch pane is open and visible beside PanCode. */
-	isWatchPaneVisible?: () => boolean;
 	getTelemetry?: () => TelemetryView | null;
 	getTokenThroughput?: () => TokenThroughputSnapshot | null;
 	getQuotaSnapshots?: () => QuotaProviders;
@@ -563,7 +559,6 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		sameArray(prev.work.loops, next.work.loops) &&
 		prev.work.taskBoard === next.work.taskBoard &&
 		sameRecord(prev.work.localCapacity, next.work.localCapacity) &&
-		prev.work.watchPaneVisible === next.work.watchPaneVisible &&
 		prev.work.operatorInboxWaiting === next.work.operatorInboxWaiting &&
 		prev.telemetry.view === next.telemetry.view &&
 		sameRecord(prev.telemetry.throughput, next.telemetry.throughput) &&
@@ -821,7 +816,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			loops: producers.getLoops?.() ?? [],
 			taskBoard: producers.getTaskBoard?.() ?? null,
 			localCapacity: dispatchRows.length > 0 ? (producers.getLocalCapacity?.() ?? null) : null,
-			watchPaneVisible: producers.isWatchPaneVisible?.() === true,
 			operatorInboxWaiting: producers.getOperatorInboxWaiting?.() ?? 0,
 		};
 	};

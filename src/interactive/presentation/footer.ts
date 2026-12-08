@@ -76,7 +76,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 			return {
 				...(deps.getQueuedMessageCount ? { queued: deps.getQueuedMessageCount() } : {}),
 				workers: dispatchBoardStore.rows().length,
-				...(deps.workersDockAvailable ? { workersDock: deps.workersDockAvailable() } : {}),
 				thinkingCycles: mechanism === "effort-levels" || mechanism === "budget-tokens",
 				learned: (feature: string) => (peekHarnessProfile().profile.features[feature] ?? 0) > 0,
 			};

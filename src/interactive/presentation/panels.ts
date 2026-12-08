@@ -135,9 +135,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 	if (deps.startsResumed === true) banner.collapseToSessionHeader();
 	const renderTrace = getActiveRenderTrace();
 	const fleetOwnsLiveProgress = (): boolean =>
-		scope.fleetBandRef?.isVisible() === true ||
-		deps.isWatchPaneVisible?.() === true ||
-		deps.getOverlayState?.() === "dispatch-board";
+		scope.fleetBandRef?.isVisible() === true || deps.getOverlayState?.() === "dispatch-board";
 	const chatPanel = factories.createChatPanel({
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,

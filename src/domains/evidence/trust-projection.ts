@@ -180,7 +180,7 @@ function trustSummaryClauses(status: CanonicalTrustStatus): string[] {
 }
 
 /** Human wording names the failed axis while preserving the canonical verdict for machine consumers. */
-export function trustVerdictWord(status: CanonicalTrustStatus): string {
+function trustVerdictWord(status: CanonicalTrustStatus): string {
 	const verdict = trustVerdict(status);
 	if (verdict !== "compromised") return verdict;
 	if (status.artifactIntegrity.state === "failed") return trustStateWord("artifactIntegrity", "failed");

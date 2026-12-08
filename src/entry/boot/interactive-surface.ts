@@ -194,12 +194,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 					createMuxBridge: withPanes.createMuxBridge,
 					createPeerInbox: withPanes.createPeerInbox,
 					createYaziBridge: withPanes.createYaziBridge,
-					createWatchPane: withPanes.createWatchPaneController,
-				}
-			: {}),
-		...(panes
-			? {
-					attachWatchPane: (controller) => panes.attachWatch(controller),
 				}
 			: {}),
 		toolRegistry,

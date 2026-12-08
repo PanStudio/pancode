@@ -65,8 +65,6 @@ export interface FleetBandDeps {
 	isDockOpen?: () => boolean;
 	/** True while `/fleet` overlay is open, so the band folds and acknowledges settled failures. */
 	isFleetBoardOpen?: () => boolean;
-	/** True while the Herdr Watch pane is visible; band collapses to a single summary rule. */
-	isWatchPaneVisible?: () => boolean;
 	getTerminalRows?: () => number;
 	now?: () => number;
 }
@@ -315,15 +313,13 @@ function fleetKeyLabel(): string {
 }
 
 /** `Fleet ─── ● 2 running · Alt+W detail ─` (no keycap brackets); loops live on the composer's bottom rail. */
-function renderHeaderRule(facts: readonly RunFacts[], width: number, options: { watchPaneVisible: boolean }): string {
+function renderHeaderRule(facts: readonly RunFacts[], width: number): string {
 	const theme = pancodeTheme();
 	const title = `${theme.style("activity", "Fleet", { bold: true })} `;
 	const tail = ` ${theme.fg("divider", GLYPH.rule)}`;
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const key = fleetKeyLabel();
-	// With the workers dock up the rows live there, so the key names the dock it hides, not the band.
-	const actionWord = options.watchPaneVisible ? "hide dock" : "detail";
-	const actionFull = theme.fg("keyboardHint", `${key} ${actionWord}`);
+	const actionFull = theme.fg("keyboardHint", `${key} detail`);
 	const actionShort = theme.fg("keyboardHint", key);
 
 	const tryBuild = (action: string): string | null => {
@@ -465,11 +461,6 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 	const acknowledged = new Set<string>();
 	let memo: FleetBandMemo | null = null;
 
-	const watchPaneVisible = (): boolean =>
-		deps.isWatchPaneVisible !== undefined
-			? deps.isWatchPaneVisible() === true
-			: deps.facts?.work().watchPaneVisible === true;
-
 	/** The band's runs; recovered/superseded failures leave automatically, and `/fleet` acknowledges unresolved ones. */
 	const currentFeed = (shown: boolean): { runs: DispatchBoardRow[] } => {
 		const work = deps.facts?.work();
@@ -489,7 +480,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		if (terminalRows < BAND_MIN_TERMINAL_ROWS) return false;
 		if (deps.isDockOpen?.() === true || deps.isFleetBoardOpen?.() === true) return false;
 		// Loops live on the composer's bottom rail; the band is for runs only.
-		return currentFeed(watchPaneVisible()).runs.length > 0;
+		return currentFeed(false).runs.length > 0;
 	};
 
 	return {
@@ -504,8 +495,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 				memo = null;
 				return EMPTY_BAND_LINES;
 			}
-			const watchPaneShown = watchPaneVisible();
-			const { runs } = currentFeed(watchPaneShown);
+			const { runs } = currentFeed(false);
 			if (runs.length === 0) {
 				memo = null;
 				return EMPTY_BAND_LINES;
@@ -518,38 +508,24 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 
 			const memoKey =
 				factsRev !== undefined
-					? [
-							safeWidth,
-							terminalRows,
-							policy.tier,
-							tierRevision(),
-							skinEpoch(),
-							factsRev,
-							secondBucket,
-							watchPaneShown ? 1 : 0,
-						].join("|")
+					? [safeWidth, terminalRows, policy.tier, tierRevision(), skinEpoch(), factsRev, secondBucket].join("|")
 					: null;
 			if (memoKey !== null && memo !== null && memo.key === memoKey) return memo.lines;
 
-			let lines: string[];
 			// Live workers hold the listed rows; a settled failure waiting for `/fleet` follows them (fleet finding 14).
 			const ordered = runs
 				.map((row) => ({ row, fact: runFactsOf(row, now) }))
 				.sort((a, b) => Number(isTerminal(a.row)) - Number(isTerminal(b.row)) || compareRuns(a.fact, b.fact));
 			const facts = ordered.map((entry) => entry.fact);
-			const header = renderHeaderRule(facts, safeWidth, { watchPaneVisible: watchPaneShown });
-			if (watchPaneShown) {
-				lines = [header];
-			} else {
-				const showTelemetry = policy.provenance || safeWidth >= TELEMETRY_WIDE_COLS;
-				const listed = ordered.slice(0, MAX_LISTED_WORKERS);
-				const hidden = ordered.slice(MAX_LISTED_WORKERS);
-				lines = [
-					header,
-					...listed.map((entry) => renderWorkerRow(entry.row, entry.fact, safeWidth, showTelemetry)),
-					...(hidden.length > 0 ? [renderOverflowRow(hidden, safeWidth)] : []),
-				];
-			}
+			const header = renderHeaderRule(facts, safeWidth);
+			const showTelemetry = policy.provenance || safeWidth >= TELEMETRY_WIDE_COLS;
+			const listed = ordered.slice(0, MAX_LISTED_WORKERS);
+			const hidden = ordered.slice(MAX_LISTED_WORKERS);
+			const lines = [
+				header,
+				...listed.map((entry) => renderWorkerRow(entry.row, entry.fact, safeWidth, showTelemetry)),
+				...(hidden.length > 0 ? [renderOverflowRow(hidden, safeWidth)] : []),
+			];
 
 			if (memoKey !== null) memo = { key: memoKey, lines };
 			return lines;

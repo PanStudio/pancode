@@ -254,7 +254,7 @@ function runState(facts: RunFacts): RunState {
 }
 
 /** Lower sorts first: waiting on the operator, failed, warning, running, queued, cancelled, done. */
-export function runSortRank(facts: RunFacts): number {
+function runSortRank(facts: RunFacts): number {
 	return SORT_RANK[runState(facts).kind];
 }
 

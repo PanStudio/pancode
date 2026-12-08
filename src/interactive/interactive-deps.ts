@@ -19,7 +19,7 @@ import { expandSubmitText, type McpSubmitReader, type SubmitExpansion } from "..
 import type { InteropContract } from "../domains/interop/index.js";
 import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
 import type { MuxContract } from "../domains/panes/index.js";
-import type { PanesOperations, PanesWatchController } from "../domains/panes/operations.js";
+import type { PanesOperations } from "../domains/panes/operations.js";
 import type { ProvidersContract, ThinkingLevel } from "../domains/providers/index.js";
 import type { AutonomyReport } from "../domains/safety/autonomy-window.js";
 import type { FleetHostSnapshot } from "../domains/scheduling/cluster.js";
@@ -47,7 +47,6 @@ import type { createMuxBridge } from "./mux-bridge.js";
 import type { createPeerInbox } from "./peer-inbox.js";
 import type { OpenTasksOverlayOptions } from "./tasks-overlay.js";
 import type { BootInteractivity, TerminalLease } from "./terminal-lease.js";
-import type { createWatchPaneController } from "./watch-pane.js";
 import type { createYaziBridge, YaziBridge } from "./yazi-bridge.js";
 
 export interface InteractiveDeps {
@@ -126,13 +125,6 @@ export interface InteractiveDeps {
 	createPeerInbox?: typeof createPeerInbox;
 	/** Bind the file-pane return path after the composer and TUI exist. */
 	attachYaziBridge?: (bridge: YaziBridge) => () => void;
-	/**
-	 * Watch-pane factory from the panes composition root; absent on a plain boot.
-	 * The controller it builds backs Enter in the workers view.
-	 */
-	createWatchPane?: typeof createWatchPaneController;
-	/** Bind the watch controller into the shared PanesOperations for `/panes show`. */
-	attachWatchPane?: (controller: PanesWatchController) => () => void;
 	/**
 	 * File-pane factory. Supplied by the panes composition root (or a contract
 	 * test); absent on a plain boot, which therefore loads no yazi code.

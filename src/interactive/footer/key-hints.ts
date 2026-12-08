@@ -38,11 +38,6 @@ export interface KeyHintFacts {
 	learning?: boolean;
 	queued?: number;
 	workers?: number;
-	/**
-	 * Whether the workers key opens the workers dock. Without a pane host it
-	 * opens the Fleet Runs board instead, and the hint names that.
-	 */
-	workersDock?: boolean;
 	thinkingCycles?: boolean;
 	/** True when the operator already uses `feature` (`?` or `key:<action id>`); a learned key leaves the rotation. */
 	learned?: (feature: string) => boolean;
@@ -79,14 +74,8 @@ function catalogEntry(id: keyof typeof PANCODE_APP_KEYBINDINGS): string | null {
 	return keys ? `${keys} ${PANCODE_APP_KEYBINDINGS[id].label.toLowerCase()}` : null;
 }
 
-function catalogEntries(ids: ReadonlyArray<keyof typeof PANCODE_APP_KEYBINDINGS>, facts: KeyHintFacts = {}): string[] {
-	return ids.flatMap((id) => {
-		if (id === "pancode.dispatchBoard.toggle" && facts.workersDock === false) {
-			const keys = boundKeys(id);
-			return keys ? [`${keys} fleet`] : [];
-		}
-		return catalogEntry(id) ?? [];
-	});
+function catalogEntries(ids: ReadonlyArray<keyof typeof PANCODE_APP_KEYBINDINGS>): string[] {
+	return ids.flatMap((id) => catalogEntry(id) ?? []);
 }
 
 /** The keys that answer this moment. They hold still; only the learning beside them changes. */
@@ -140,8 +129,7 @@ function learningEntries(context: ComposerKeyContext, facts: KeyHintFacts): stri
 	const learned = facts.learned ?? (() => false);
 	const unlearned = (ids: ReadonlyArray<keyof typeof PANCODE_APP_KEYBINDINGS>) =>
 		ids.filter((id) => !learned(`key:${id}`));
-	if (context === "steer" || context === "steer-empty")
-		return catalogEntries(unlearned(runLearning(context, facts)), facts);
+	if (context === "steer" || context === "steer-empty") return catalogEntries(unlearned(runLearning(context, facts)));
 	return [];
 }
 

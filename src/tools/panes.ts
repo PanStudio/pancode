@@ -55,7 +55,7 @@ async function describeInventory(deps: PanesToolDeps): Promise<ToolResult> {
 }
 
 /** Actions that address one pane, tab or run by name, so an empty target is refused before dispatch. */
-const TARGETED_ACTIONS = new Set(["show", "rename", "resize", "park", "wake", "send", "wait", "read", "close"]);
+const TARGETED_ACTIONS = new Set(["rename", "resize", "park", "wake", "send", "wait", "read", "close"]);
 
 /** The failure for a target that matched nothing, or the reason the panes host refused or could not act. */
 function targetMiss(
@@ -175,21 +175,6 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				return { kind: "error", message: `panes: action=${action} requires target` };
 			}
 			if (action === "list") return await describeInventory(deps);
-			if (action === "show") {
-				const result = await deps.panes.show(target);
-				if (result.status === "watching") {
-					return {
-						kind: "ok",
-						output: `the workers dock is now following ${result.agentId} (run ${result.runId}).`,
-						details: { action: "show", runId: result.runId, agentId: result.agentId },
-					};
-				}
-				if (result.status === "not-found") {
-					const known = result.candidates.length > 0 ? ` Live runs: ${result.candidates.join(", ")}.` : "";
-					return { kind: "error", message: `panes: no live run matches '${result.target}'.${known}` };
-				}
-				return { kind: "error", message: `panes: ${result.reason}` };
-			}
 			if (action === "open") {
 				const hasCommand = args.command !== undefined;
 				if (hasCommand && typeof args.command !== "string") {
@@ -567,7 +552,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 			}
 			return {
 				kind: "error",
-				message: `panes: action must be list, open, focus, rename, resize, zoom, park, wake, arrange, close, show, handoff, send, wait, or read; got '${action}'`,
+				message: `panes: action must be list, open, focus, rename, resize, zoom, park, wake, arrange, close, handoff, send, wait, or read; got '${action}'`,
 			};
 		},
 	};

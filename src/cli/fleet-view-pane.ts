@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { join } from "node:path";
 import type { OutputStyle } from "../core/defaults.js";
 import { clockLocal, formatCount, formatElapsed } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
@@ -9,12 +8,10 @@ import { terminalBackground } from "../core/terminal-background.js";
 import { type ColorDepth, colorDepth } from "../core/terminal-preferences.js";
 import { resolveRole, type SemanticRole } from "../core/theme-roles.js";
 import { sgrFor } from "../core/theme-sgr.js";
-import { pancodeStateDir } from "../core/xdg.js";
 import { type RunFeedLine, readRunFeed } from "../domains/dispatch/run-feed.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { visibleWidth } from "../engine/tui-primitives.js";
-import { readWatchRequest } from "./fleet-board-model.js";
 import type { fleetInspectionScope } from "./fleet-project-scope.js";
 import { DETAIL_MAX_WIDTH, sanitizeBounded, TRANSCRIPT_LIMIT, truncatePlain } from "./fleet-view-model.js";
 
@@ -30,8 +27,6 @@ import { DETAIL_MAX_WIDTH, sanitizeBounded, TRANSCRIPT_LIMIT, truncatePlain } fr
  * detailed adds each event's type and the call's facts.
  */
 
-/** The watch selection file under the state root; mirrors watchSelectionPath in src/interactive/watch-pane.ts. */
-const WATCH_SELECTION_FILE = "watch-selection";
 export const PANE_DEFAULT_WIDTH = 40;
 /** Header, rule, rule and status around the event rows. */
 export const PANE_CHROME_ROWS = 4;
@@ -113,9 +108,9 @@ export function createPanePaint(depth: ColorDepth = colorDepth()): PanePaint {
 	};
 }
 
-/** The tier the TUI last wrote; standard when the file or its line is absent. */
+/** Presentation tier for the standalone logs pane (`--follow --pane`). */
 export function paneTier(): OutputStyle {
-	return readWatchRequest(join(pancodeStateDir(), WATCH_SELECTION_FILE))?.outputDetail ?? "standard";
+	return "standard";
 }
 
 function toolMark(outcome: "ok" | "error" | "blocked" | undefined): PaneMark | undefined {

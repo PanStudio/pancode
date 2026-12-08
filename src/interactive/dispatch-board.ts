@@ -814,10 +814,6 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, Displayed
 	cancelArmed(): boolean;
 	/** Arm the selected run for cancel, or disarm. */
 	armCancel(on: boolean): void;
-	/** Whether `w` can open the watch pane on the selected run. */
-	canWatch(): boolean;
-	/** Say which rows `w` takes to the watch pane; only a session with a pane host has any. */
-	setWatchable(predicate: (row: DispatchBoardRow) => boolean): void;
 	/** Whether `c` swaps the board for the Collectives view beside it. */
 	offersCollectives(): boolean;
 	/** Say when `c` opens something: this host wired the Collectives view and the session has a collective in it. */
@@ -832,7 +828,7 @@ const COLLECTIVES_KEY: HintEntry = { key: "c", verb: "collectives" };
  * key row read this one list, so a key the rail has no room for is named in the body rather than lost (cards r1).
  */
 export function dispatchBoardHintEntries(
-	board: Pick<DispatchBoardView, "selectedRow" | "detailExpanded" | "canWatch"> &
+	board: Pick<DispatchBoardView, "selectedRow" | "detailExpanded"> &
 		Partial<
 			Pick<
 				DispatchBoardView,
@@ -883,8 +879,6 @@ export function dispatchBoardHintEntries(
 		// council's detail is its members' answers, which want the rows the table holds.
 		if (row.council === undefined && board.canTakeover?.() === true)
 			entries.push({ key: "l", verb: "live stream", short: "stream" });
-		if (row.council === undefined && board.canWatch())
-			entries.push({ key: "w", verb: "watch in a pane", short: "watch" });
 		entries.push({ key: "Enter", verb: board.detailExpanded() ? "hide detail" : "detail", critical: !steerable });
 	} else entries.push({ key: "Enter", verb: board.detailExpanded() ? "hide detail" : "detail", critical: true });
 	if (canSteerInline) entries.push({ key: "Space", verb: "steer", critical: true });
@@ -917,11 +911,7 @@ function droppedKeyRows(entries: ReadonlyArray<HintEntry>, width: number, esc: H
 	const all: HintEntry[] = [...entries, esc];
 	// The frame fits its rail into the body's width less one cell.
 	const { kept } = fitHintEntryList(all, width - 1);
-	// Splitting off a watch pane from a terminal this narrow leaves two unreadable halves, so the key goes unadvertised
-	// there and the keys that act on the run fit one row.
-	const dropped = all.filter(
-		(entry) => !kept.includes(entry) && entry.key !== GLYPH.upDown && !(entry.key === "w" && width < 50),
-	);
+	const dropped = all.filter((entry) => !kept.includes(entry) && entry.key !== GLYPH.upDown);
 	if (dropped.length === 0) return [];
 	const theme = pancodeTheme();
 	// Keys wrap between entries, never inside one, so a narrow board names every key it takes. Each row sits flush
@@ -1010,7 +1000,6 @@ export function createDispatchBoardView(
 	// the row it was opened on. The board opens folded at every tier, so Esc from the list closes it in one press.
 	let expanded = false;
 	const detailWindow = { offset: 0, pageRows: 0 };
-	let watchable: (row: DispatchBoardRow) => boolean = () => false;
 	let collectivesKey: () => boolean = () => false;
 	let inlineSteer: InlineSteerState = null;
 	const inlineInput = new Input();
@@ -1465,14 +1454,6 @@ export function createDispatchBoardView(
 		},
 		wantsGrowth(): boolean {
 			return takeover.active() || detailExpanded() || tierPolicy().boardFacts === "all";
-		},
-		canWatch(): boolean {
-			const row = normalizeSelection(rows());
-			return row !== null && watchable(row);
-		},
-		setWatchable(predicate: (row: DispatchBoardRow) => boolean): void {
-			watchable = predicate;
-			memo = null;
 		},
 		offersCollectives: () => collectivesKey(),
 		setCollectivesKey(available: () => boolean): void {

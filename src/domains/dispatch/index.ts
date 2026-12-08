@@ -37,7 +37,6 @@ export type {
 } from "./run-feed-fold.js";
 export {
 	createRunFoldCache,
-	findSuccessorRun,
 	formatStreamCallText,
 	formatStreamOffset,
 	readFleetRunContext,

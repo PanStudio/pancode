@@ -167,7 +167,6 @@ export interface InteractiveInputRuntimeDeps {
 		isInlineSteerOpen?(): boolean;
 	};
 	/** Enter in the workers view; false falls through to the detail toggle. */
-	watchSelectedDispatch: () => boolean;
 	steerSelectedDispatch: () => void;
 	cancelSelectedDispatch: () => void;
 	openInlineSteer?: () => void;
@@ -368,11 +367,6 @@ function buildOverlayKeyDeps(
 					},
 				}
 			: {}),
-		watchSelectedDispatch: () => {
-			const handled = deps.watchSelectedDispatch();
-			if (handled) deps.requestRender();
-			return handled;
-		},
 		...(deps.overlay.openCollectivesOverlayState
 			? { openCollectives: () => deps.overlay.openCollectivesOverlayState?.() }
 			: {}),

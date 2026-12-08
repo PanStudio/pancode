@@ -118,8 +118,6 @@ export interface InteractivePresentationDeps {
 	chat: ChatLoop;
 	/** Messages waiting in the queue, which decides whether its keys are worth offering. */
 	getQueuedMessageCount?: () => number;
-	/** Whether the workers key reaches the workers dock rather than the Fleet Runs board. */
-	workersDockAvailable?: () => boolean;
 	workspaceFacts: WorkspaceFacts;
 	sessionTranscript: Pick<SessionTranscript, "liveSessionTurns">;
 	tui: ApplicationInputTui;
@@ -174,8 +172,6 @@ export interface InteractivePresentationDeps {
 	getPeerBadgeCounts?: () => { running: number; needsInput: number };
 	/** Monotonic version incremented when live peer membership or agent state changes. */
 	getPeerVersion?: () => number;
-	/** True while the Herdr Watch pane is visible; collapses the transient Fleet band to one summary rule. */
-	isWatchPaneVisible?: () => boolean;
 	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */
 	getPermissionInspection?: () => import("./permission-hint.js").PermissionInspectionHint;
 	/** Whether that prompt's terms are open, so the rail's Esc says it hides them rather than denying. */

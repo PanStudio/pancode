@@ -216,7 +216,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		finishExtensionStartup: (): void => {},
 		lastSlashCommand: null,
 		adoptLiveWorker: () => undefined,
-		watchPaneRef: null,
 		arcade: null,
 		reportOffers: null,
 		lastOperatorInputAt: Date.now(),
@@ -259,9 +258,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		},
 		get startNewSession() {
 			return startNewSession;
-		},
-		get watchPane() {
-			return watchPane;
 		},
 		get sidebarNav() {
 			return sidebarNav;
@@ -429,7 +425,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	);
 	sessionFile.publishLive();
 	const appPanes = createAppPanes(scope);
-	const { showMachineTurn, detachedBatchWake, watchPane, interactiveSubscriptions } = appPanes;
+	const { showMachineTurn, detachedBatchWake, interactiveSubscriptions } = appPanes;
 	const appInput = createAppInput(scope);
 
 	const appStartup = createAppStartup(scope);

@@ -46,7 +46,7 @@ import {
 } from "./types.js";
 
 /** The managed dock positions, in the order the dock report lists them. */
-export const DOCK_SLOTS = ["workers", "extension"] as const;
+export const DOCK_SLOTS = ["extension"] as const;
 export type DockSlot = (typeof DOCK_SLOTS)[number];
 
 interface DockSpec {
@@ -64,11 +64,7 @@ interface DockSpec {
  * the layout feel like weather.
  */
 const DOCK_SPECS: Readonly<Record<DockSlot, DockSpec>> = {
-	// The workers dashboard reads at 40 columns (src/cli/fleet-board.ts sheds the
-	// task, then the model, never the state or clock), which is half of an
-	// 80-column terminal.
-	workers: { slot: "workers", direction: "right", defaultShare: 0.34, minCells: 40 },
-	// Views need rows; splitting down preserves the workers dock to the right.
+	// Extension bottom dock splits below PanCode.
 	extension: { slot: "extension", direction: "down", defaultShare: 0.3, minCells: 12 },
 };
 
@@ -106,8 +102,8 @@ function ratioForDockShare(share: number): number {
 }
 
 /** Clamps a requested share into (0, DOCK_MAX_SHARE]. */
-export function clampDockShare(share: number): number {
-	if (!Number.isFinite(share) || share <= 0) return DOCK_SPECS.workers.defaultShare;
+function clampDockShare(share: number): number {
+	if (!Number.isFinite(share) || share <= 0) return DOCK_SPECS.extension.defaultShare;
 	return Math.min(DOCK_MAX_SHARE, share);
 }
 

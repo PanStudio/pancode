@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /**
- * The interactive application's pane stage: the mux bridge, the peer inbox, the detached batch wake, the
- * workers dock and its keys, the boot layout, the watch pane follow and the interactive subscriptions.
+ * The interactive application's pane stage: the mux bridge, the peer inbox, the detached batch wake,
+ * the output-detail cycle key, and the interactive subscriptions.
  */
 
 import type { PancodeSettings } from "../../core/config.js";
@@ -13,12 +13,9 @@ import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
 import { appendNotice, appendOperatorAside } from "../command-output.js";
 import { createDetachedBatchWake, detachedBatchDecisions } from "../detached-batch-wake.js";
-import type { DockKeyOrigin } from "../interactive-dock-keys.js";
 import { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
-import { paneWatchDecision } from "../pane-policy.js";
 import { renderContextOperationResult } from "../renderers/context-operation.js";
 import { createUserTasksInbox } from "../user-tasks-inbox.js";
-import { workersDockHiddenNotice } from "../watch-pane.js";
 import { WORKER_SETTLED_ENTRY } from "../worker-replay.js";
 import type { ApplicationScope } from "./scope.js";
 
@@ -32,15 +29,12 @@ export function createAppPanes(scope: ApplicationScope) {
 		notifications,
 		notify,
 		editor,
-		dispatchBoard,
 		chatRenderer,
 		settingActions,
-		dockKeys,
 		desktopNotifications,
 		busNoticeSink,
 	} = scope.appPresentation;
 	const { editorSubmit, interactiveTickers } = scope.appEditor;
-	const { toggleDispatchBoardOverlay } = scope.appOverlays;
 	// Built only when a pane host answered detection, so a session with no
 	// panes subscribes to nothing and the bus handlers do not exist at all.
 	// The factories arrive from the panes composition root (or a test); a plain
@@ -108,70 +102,7 @@ export function createAppPanes(scope: ApplicationScope) {
 		showTurn: showMachineTurn,
 		...(deps.fleetRuns !== undefined ? { onUnsavedNotified: deps.fleetRuns.markCollected } : {}),
 	});
-	// The workers dock: the workers dashboard beside PanCode, opened and hidden by
-	// the workers key, taken over for one run by `w` in the Fleet Runs board,
-	// `/panes show` and the panes tool through the shared operations object.
-	const watchPane =
-		muxActive && deps.createWatchPane
-			? deps.createWatchPane({
-					mux,
-					getOutputStyle: () => deps.getSettings?.().interface.outputDetail ?? "standard",
-					getCwd: () => process.cwd(),
-					getWorkersRatio: () => deps.getSettings?.().interface.panes.workers.ratio ?? 0.34,
-					getSessionId: () => deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
-					onVisibilityChange: () => {
-						presentation.harnessFacts.bump();
-						footer.refresh();
-						tui.requestRender();
-					},
-				})
-			: null;
-	scope.watchPaneRef = watchPane;
-	const detachWatchPane = watchPane ? deps.attachWatchPane?.(watchPane) : undefined;
-	const stopWatchSessionWatch: Array<() => void> = [];
-	if (watchPane) {
-		// A new or resumed session owns its own workers selection; the workers dock follows it.
-		for (const channel of ["session.started", "session.reattached", "session.parked"] as const) {
-			stopWatchSessionWatch.push(
-				deps.bus.subscribe(channel, () => {
-					watchPane.refreshPresentation?.();
-				}),
-			);
-		}
-	}
-	// The workers key. With a pane host it drives the workers dock the way the
-	// files key drives its own, and Alt+W or q pressed inside the
-	// dashboard arrive through its tap file. Without one it opens the Fleet Runs
-	// board, which `/fleet` and the left arrow on an empty composer also reach.
-	const pressWorkersKey = (origin: DockKeyOrigin): void => {
-		const workers = watchPane;
-		if (!workers || !mux?.available()) {
-			if (origin === "composer") toggleDispatchBoardOverlay();
-			return;
-		}
-		void dockKeys.press("workers", {
-			single: async () => {
-				const result = await workers.toggle();
-				if (result.status === "hidden") {
-					if (origin === "dock") await mux.focusSelf();
-					notify("info", workersDockHiddenNotice(deps.dispatch.snapshot().running.length), "workers:hide");
-				} else if (result.status === "unavailable") {
-					// A dock that would not open or show (a pane too narrow, a refusing host)
-					// falls back to the Fleet Runs board, the workers surface without a dock.
-					const fallback =
-						origin === "composer" && workers.visibility() !== "visible" && scope.overlayLifecycle.getState() === "closed";
-					if (fallback) toggleDispatchBoardOverlay();
-					notify("warning", fallback ? `Fleet Runs board shown; ${result.reason}` : result.reason, "workers:refused");
-				}
-			},
-			double: async () => {
-				await workers.close();
-				await mux.focusSelf();
-				notify("info", "workers dock closed", "workers:close");
-			},
-		});
-	};
-	// Alt+O from the composer, a focused card, and the workers dock pane: one tier cycle (FX-13).
+	// Alt+O from the composer and focused cards: one tier cycle (FX-13).
 	const cycleOutputStyle = (): void => {
 		const settings = deps.getSettings?.();
 		if (!settings || !deps.commitSetting) return;
@@ -181,71 +112,6 @@ export function createAppPanes(scope: ApplicationScope) {
 			settingActions.commitSetting?.("interface.outputDetail", next, "session", "keybinding");
 		});
 		footer.refresh();
-	};
-	const detachWorkersDockKey = watchPane?.onDockKey((key) => {
-		if (key === "tier") {
-			cycleOutputStyle();
-			return;
-		}
-		if (key === "key") {
-			pressWorkersKey("dock");
-			return;
-		}
-		// q in the dashboard: park it and hand the keyboard back, without arming
-		// a double tap on the workers key.
-		void watchPane.hide().then(() => mux?.focusSelf());
-	});
-	// Boot composition per `interface.panes.layout`: `workers` and `cockpit` open
-	// the workers dock (the full-window `files` tab for `files` and `cockpit`
-	// opens once in `startup.ts` `afterPaint` after orphan reaping). Fire and
-	// forget against a live pane host only, with explicit error handling.
-	{
-		const bootSettings = deps.getSettings?.();
-		const layout = bootSettings?.interface.panes.layout ?? "off";
-		if ((layout === "workers" || layout === "cockpit") && mux?.available()) {
-			void watchPane?.ensureOpen().catch((error: unknown) => {
-				const reason = error instanceof Error ? error.message : String(error);
-				notify("warning", `workers dock could not open at startup: ${reason}`, "panes:boot");
-				tui.requestRender();
-			});
-		}
-	}
-	const selectedWatchableRun = (): { runId: string; agentId: string } | null => {
-		if (!watchPane || !dispatchBoard.hasVisibleTarget()) return null;
-		const row = dispatchBoard.selectedRow();
-		if (!row || row.plan !== undefined || row.peer !== undefined) return null;
-		const decision = paneWatchDecision({ source: "workers-view", runStatus: row.status });
-		return decision.open ? { runId: row.runId, agentId: row.agentId } : null;
-	};
-	if (watchPane) {
-		dispatchBoard.setWatchable(
-			(row) => row.plan === undefined && paneWatchDecision({ source: "workers-view", runStatus: row.status }).open,
-		);
-	}
-	/**
-	 * `w` in the workers view. True means the watch pane took the key; false
-	 * means panes are off or nothing selected is watchable under the policy.
-	 */
-	const watchSelectedDispatch = (): boolean => {
-		const selected = selectedWatchableRun();
-		if (!watchPane || !selected) return false;
-		void watchPane.watch(selected.runId).then((result) => {
-			if (result.status === "watching") {
-				if (result.opened) {
-					notify("success", `Watching ${selected.agentId} in a pane`, "panes:watch");
-				}
-			} else {
-				notify("warning", result.reason, "panes:watch");
-			}
-			tui.requestRender();
-		});
-		return true;
-	};
-	/** Arrow keys: the watch pane follows the cursor, but only once it exists. */
-	const followBoardSelection = (): void => {
-		if (!watchPane?.isOpen()) return;
-		const selected = selectedWatchableRun();
-		if (selected) watchPane.follow(selected.runId);
 	};
 	const interactiveSubscriptions = createInteractiveSubscriptions({
 		bus: deps.bus,
@@ -318,14 +184,7 @@ export function createAppPanes(scope: ApplicationScope) {
 		peerInbox,
 		userTasksInbox,
 		detachedBatchWake,
-		watchPane,
-		detachWatchPane,
-		stopWatchSessionWatch,
-		pressWorkersKey,
 		cycleOutputStyle,
-		detachWorkersDockKey,
-		watchSelectedDispatch,
-		followBoardSelection,
 		interactiveSubscriptions,
 	};
 }

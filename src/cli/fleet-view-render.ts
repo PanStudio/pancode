@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GLYPH } from "../core/glyphs.js";
-import { pancodeStateDir } from "../core/xdg.js";
 import { routeSettledLabel } from "../domains/telemetry/index.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui-primitives.js";
 import {
@@ -111,42 +110,4 @@ export function renderRunView(model: RunViewModel, width: number = DEFAULT_WIDTH
 			),
 		);
 	return lines;
-}
-
-/**
- * The watch surface as lines. Pure for the same reason {@link renderRunView}
- * is. A missing selection and a selection the ledger does not know yet are the
- * two states the run renderer cannot say anything about, and both are normal:
- * the first is the pane before any worker was entered, the second is a queued
- * run the operator selected before its ledger row landed.
- */
-export function renderWatchView(
-	runId: string | null,
-	model: RunViewModel | null,
-	width: number = DEFAULT_WIDTH,
-	ledgerRoot: string = pancodeStateDir(),
-): string[] {
-	const columns = Math.max(MIN_WIDTH, width);
-	if (runId === null) {
-		return [
-			"no worker selected.",
-			"",
-			"In PanCode, Alt+W opens the workers dock: a board of this session's",
-			"workers, where Enter takes the dock over for one of them.",
-		];
-	}
-	if (model === null) {
-		const missing = `run ${sanitizeBounded(runId, 64)} is not in the run ledger under ${ledgerRoot}.`;
-		const wrappedMissing: string[] = [];
-		for (let offset = 0; offset < missing.length; offset += columns) {
-			wrappedMissing.push(missing.slice(offset, offset + columns));
-		}
-		return [
-			...wrappedMissing,
-			"",
-			"If this run is queued, it has not started yet; this view will update when its ledger entry appears.",
-			"If it already started or finished, it was not found in this ledger.",
-		];
-	}
-	return renderRunView(model, columns);
 }

@@ -188,9 +188,9 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		name: "panes",
 		rank: 3,
 		acp: false,
-		description: "Show pane status, watch a run, open a utility pane or a coding peer",
+		description: "Show pane status, open a utility pane or a coding peer",
 		group: "PanCode",
-		kinds: ["panes", "panes-show", "panes-open", "panes-zoom", "panes-close", "panes-peers", "peer-pane"],
+		kinds: ["panes", "panes-open", "panes-zoom", "panes-close", "panes-peers", "peer-pane"],
 		args: {
 			subcommands: {
 				peer: {
@@ -201,7 +201,6 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						{ name: "brief", required: false, rest: true },
 					],
 				},
-				show: { positionals: [{ name: "run-or-agent", required: true }] },
 				// A rest positional, so an argv pane keeps its own flags: the parser
 				// would otherwise refuse `--follow` as an unknown flag of `/panes`.
 				open: { positionals: [{ name: "preset-or-argv", required: true, rest: true }] },
@@ -211,17 +210,13 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		subcommandDescriptions: {
 			peer: "Open a coding peer in a PanCode-owned interactive pane",
-			show: "Watch a live run or agent in the watch pane",
 			open: `Open a utility pane (${PANES_PRESET_IDS.join(", ")}, \`files --once\` for one pick, or a command)`,
-			zoom: "Toggle zoom on a PanCode-owned pane (default: the watch pane)",
+			zoom: "Toggle zoom on a PanCode-owned pane (or self)",
 			close: "Close a PanCode-owned pane, or all of them",
 		},
 		fromArgs(parsed) {
 			if (parsed.subcommand === "peer") return panesPeerFromArgs(parsed);
 			if (parsed.error) return usageError("panes", parsed.error, parsed.subcommand);
-			if (parsed.subcommand === "show") {
-				return { kind: "panes-show", target: parsed.positionals[0] ?? "" };
-			}
 			if (parsed.subcommand === "open") {
 				const rest = (parsed.rest ?? "").trim();
 				if (rest.length === 0) return usageError("panes", "Missing required argument: preset-or-argv", "open");
@@ -310,20 +305,6 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				runLocal(async () => {
 					ctx.io.stdout(`${formatPanesStatus(panes.status()).join("\n")}\n`);
 					ctx.render?.();
-				});
-				return;
-			}
-			if (command.kind === "panes-show") {
-				runLocal(async () => {
-					const result = await panes.show(command.target);
-					if (result.status === "watching") {
-						ctx.notice("success", `the workers dock is following ${result.agentId} (${result.runId})`);
-					} else if (result.status === "not-found") {
-						const known = result.candidates.length > 0 ? `; live runs: ${result.candidates.join(", ")}` : "";
-						ctx.notice("warn", `no live run matches ${result.target}${known}`);
-					} else {
-						ctx.notice("warn", result.reason);
-					}
 				});
 				return;
 			}

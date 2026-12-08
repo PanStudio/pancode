@@ -154,7 +154,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	[
 		"fleet view",
 		"read one run's ledger entry, event journal, and run record, or list a fleet root's steps",
-		"fleet view <runId|fleetRootId|ledgerId[:collectiveId]> | --watch <selection-file> [--collective [<collectiveId>]] [--follow [--pane] | --json] [--dock-taps <file>] [--color-depth <depth>] [--all]",
+		"fleet view <runId|fleetRootId|ledgerId[:collectiveId]> [--collective [<collectiveId>]] [--follow [--pane] | --json] [--all]",
 	],
 	[
 		"fleet wait",

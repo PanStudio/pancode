@@ -116,7 +116,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 			return editor !== null ? `off in ${editor.name} terminal; use /view` : "needs a pane host; this session has none";
 		},
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
-		workersDockAvailable: () => deps.mux !== undefined && deps.createWatchPane !== undefined && deps.mux.available(),
 		getQueuedMessageCount: () => {
 			const queue = deps.chat.queuedMessages();
 			return queue.steer.length + queue.followUp.length;
@@ -157,7 +156,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		getPeerRows: () => agentsPeers.rows(),
 		getPeerBadgeCounts: () => agentsPeers.badgeCounts(),
 		getPeerVersion: () => agentsPeers.version(),
-		isWatchPaneVisible: () => scope.watchPaneRef?.visibility() === "visible",
 		getPermissionInspection: () => {
 			if (scope.overlayLifecycle === undefined || scope.overlayLifecycle === null) return "none";
 			if (!scope.overlayLifecycle.canInspectMutation()) return "none";
@@ -259,8 +257,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 					notify: (level, text, key) => notify(level, text, key),
 					afterCommit: () => {
 						presentation.announceSettingChanges();
-						if (scope.watchPane?.refreshPresentation?.() === false)
-							notify("warning", "Could not update the workers pane's output detail; reopen it to retry.");
 						footer.refresh();
 						tui.requestRender();
 					},

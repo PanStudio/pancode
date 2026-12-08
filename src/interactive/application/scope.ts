@@ -7,7 +7,6 @@
  * the stage that builds it runs is a getter, read at call time, and each stage's output is a getter.
  */
 
-import type { PanesWatchController } from "../../domains/panes/operations.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import type { WorkerEntryState } from "../../session-control/worker-stream.js";
 import type { ApplicationController } from "../application-controller.js";
@@ -84,7 +83,6 @@ export interface ApplicationScope {
 	slashOriginOverlay?: OverlayState | null;
 	// The worker fold is built with the subscriptions below; a replay before then has no live run to adopt.
 	adoptLiveWorker: (runId: string) => WorkerEntryState | undefined;
-	watchPaneRef: PanesWatchController | null;
 	// The arcade egg owns every key while it is open; closing it hands the TUI back as it was. An approval or an
 	// ask_user card puts it away with the board kept, and the trigger phrase brings it back where it stopped.
 	arcade: ArcadeSession | null;
@@ -110,7 +108,6 @@ export interface ApplicationScope {
 	readonly interactiveRestart: (continuation?: string, chain?: number) => void;
 	readonly showMachineTurn: (text: string, origin: string) => void;
 	readonly startNewSession: () => Promise<void>;
-	readonly watchPane: PanesWatchController | null;
 	/** Layout-independent Sidebar C controller shared by future rail/drawer views and keyboard/menu paths. */
 	readonly sidebarNav: SidebarNavController;
 	/** Managed-window Projects/Fleet side rail when host-eligible; null otherwise. */

@@ -228,7 +228,6 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 				active.armed = on;
 			},
 		},
-		watchSelectedDispatch: () => false,
 		steerSelectedDispatch: count("steer"),
 		cancelSelectedDispatch: count("runCancel"),
 		cancelActiveEditorBash: () => false,
@@ -1416,7 +1415,6 @@ it("extracts literal redacted approval commands and routes pancode.command.copy 
 		},
 		refreshFooter: noop,
 		dispatchBoard: { selectPrevious: noop, selectNext: noop, toggleDetail: noop },
-		watchSelectedDispatch: () => false,
 		steerSelectedDispatch: noop,
 		cancelSelectedDispatch: noop,
 		cancelActiveEditorBash: () => false,

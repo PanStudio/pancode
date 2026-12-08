@@ -33,9 +33,7 @@
  * instant-shell chunk budget.
  */
 
-import { readFileSync } from "node:fs";
 import { GLYPH } from "../core/glyphs.js";
-import { COLOR_DEPTHS, type ColorDepth } from "../core/terminal-preferences.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import type { LedgerSnapshot } from "../domains/dispatch/state.js";
 import { readLedgerSnapshot } from "../domains/dispatch/state.js";
@@ -60,7 +58,7 @@ import {
 	paneTier,
 	renderLogsPane,
 } from "./fleet-view-pane.js";
-import { renderRunView, renderWatchView } from "./fleet-view-render.js";
+import { renderRunView } from "./fleet-view-render.js";
 import {
 	CODE_STEP_PREFIX,
 	FLEET_ROOT_PREFIX,
@@ -75,7 +73,6 @@ const HELP = `pancode fleet view <runId|fleetRootId|ledgerId[:collectiveId]> [--
 pancode fleet view <ledgerId> --collective [<collectiveId>] [--follow | --json] [--all]
 pancode fleet view <runId> --follow --pane [--all]
 pancode fleet view <runId> --json [--all]
-pancode fleet view --watch <selection-file> [--dock-taps <file>] [--color-depth <depth>] [--all]
 
 Follow one dispatched run from its durable state: the run ledger entry, the
 run's display feed, and the run's sealed record once it settles. Or read an
@@ -94,16 +91,7 @@ and its captured command output.
   --json       print the snapshot (or collective view) as JSON
   --follow     keep tailing whole lines as they land, then stay open (q exits)
   --pane       with --follow: the logs pane, one clipped row per event at the pane's
-               width, detail from the TUI's output detail (the logs pane runs this)
-  --watch      the workers dashboard: a board of this session's workers, and a
-               live takeover of one (Enter, Esc back). The selection file asks
-               for a takeover and scopes the board to a session. This is the
-               process the workers dock (Alt+W) runs.
-  --dock-taps  where the dashboard reports q (hide the dock) and Alt+W to PanCode;
-               without it q quits
-  --color-depth  with --watch: truecolor, 256, 16 or none, the depth PanCode paints at;
-               the workers dock passes it because a pane inherits the multiplexer's
-               environment (without it the dashboard reads NO_COLOR, TERM and COLORTERM)
+               width (the logs pane runs this)
   --all        allow inspection across every project (default: this project)
 
 Without --follow the current snapshot is printed and the command exits.
@@ -136,9 +124,6 @@ interface ParsedViewArgs {
 	runId?: string;
 	collective: boolean;
 	collectiveId?: string;
-	watchPath?: string;
-	tapPath?: string;
-	colorDepth?: ColorDepth;
 	dirs?: CliDirs;
 	follow: boolean;
 	pane: boolean;
@@ -184,28 +169,6 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 			parsed.all = true;
 			continue;
 		}
-		if (arg === "--watch") {
-			const value = args[i + 1];
-			if (value === undefined || value.startsWith("-")) return "--watch requires a selection-file path";
-			parsed.watchPath = value;
-			i += 1;
-			continue;
-		}
-		if (arg === "--dock-taps") {
-			const value = args[i + 1];
-			if (value === undefined || value.startsWith("-")) return "--dock-taps requires a file path";
-			parsed.tapPath = value;
-			i += 1;
-			continue;
-		}
-		if (arg === "--color-depth") {
-			const value = args[i + 1];
-			const depth = COLOR_DEPTHS.find((entry) => entry === value);
-			if (depth === undefined) return `--color-depth takes one of ${COLOR_DEPTHS.join(", ")}`;
-			parsed.colorDepth = depth;
-			i += 1;
-			continue;
-		}
 		const dirFlag = parseCliDirFlag(arg, args[i + 1]);
 		if (dirFlag !== null) {
 			if (typeof dirFlag === "string") return dirFlag;
@@ -222,45 +185,16 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 		if (parsed.runId !== undefined) return `unexpected argument: ${arg}`;
 		parsed.runId = arg;
 	}
-	if (parsed.watchPath !== undefined && parsed.runId !== undefined) {
-		return "--watch follows the selection file; it does not take a run id";
-	}
-	if (parsed.watchPath !== undefined && parsed.follow) {
-		return "--watch already follows; drop --follow";
-	}
-	if (parsed.tapPath !== undefined && parsed.watchPath === undefined) {
-		return "--dock-taps belongs to --watch";
-	}
-	if (parsed.colorDepth !== undefined && parsed.watchPath === undefined) {
-		return "--color-depth belongs to --watch";
-	}
-	if (parsed.json && (parsed.follow || parsed.watchPath !== undefined)) {
-		return "--json prints one snapshot; drop --follow and --watch";
+	if (parsed.json && parsed.follow) {
+		return "--json prints one snapshot; drop --follow";
 	}
 	if (parsed.pane && !parsed.follow) {
 		return "--pane belongs to --follow";
 	}
-	if (parsed.collective && (parsed.watchPath !== undefined || parsed.pane)) {
-		return "--collective reads an agentives ledger; drop --watch and --pane";
+	if (parsed.collective && parsed.pane) {
+		return "--collective reads an agentives ledger; drop --pane";
 	}
 	return parsed;
-}
-
-/**
- * The selection file is one line: the run id the watch view should render.
- * Empty, missing, or torn content reads as "no selection" and costs one poll
- * interval, never a crash; the writer (src/interactive/watch-pane.ts) replaces
- * the file atomically.
- */
-function readWatchSelection(path: string): string | null {
-	let raw: string;
-	try {
-		raw = readFileSync(path, "utf8");
-	} catch {
-		return null;
-	}
-	const line = raw.split("\n", 1)[0]?.trim() ?? "";
-	return line.length > 0 && line.length <= 128 ? line : null;
 }
 
 function terminalWidth(): number {
@@ -281,23 +215,6 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 	}
 	applyCliDirs(parsed.dirs);
 	const scope = fleetInspectionScope(parsed.all);
-	if (parsed.watchPath !== undefined) {
-		// The watch loop needs an interactive terminal for the same reason
-		// --follow does; without one, print the selected run's snapshot and exit.
-		if (process.stdout.isTTY !== true || process.stdin.isTTY !== true) {
-			const selected = readWatchSelection(parsed.watchPath);
-			const model = selected === null ? null : loadRunViewModel(selected, { scope });
-			process.stdout.write(`${renderWatchView(selected, model, terminalWidth()).join("\n")}\n`);
-			return 0;
-		}
-		const { runWorkersDashboard } = await import("./fleet-board.js");
-		return runWorkersDashboard({
-			selectionPath: parsed.watchPath,
-			tapPath: parsed.tapPath ?? null,
-			scope,
-			...(parsed.colorDepth !== undefined ? { colorDepth: parsed.colorDepth } : {}),
-		});
-	}
 	if (parsed.runId === undefined) {
 		process.stderr.write(HELP);
 		return 2;

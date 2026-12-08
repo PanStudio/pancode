@@ -205,11 +205,10 @@ type SlashCommandVariant =
 	| { kind: "attach"; action: "observe" | "approve" | "pair" | "off" | "status" }
 	/** `/panes`: mode, health, pane inventory, effective settings. */
 	| { kind: "panes" }
-	| { kind: "panes-show"; target: string }
 	/** A preset the model may also ask for, or operator-only argv. Never both. */
 	| { kind: "panes-open"; preset?: PanesPresetId; argv?: ReadonlyArray<string>; once?: boolean }
 	| { kind: "peer-pane"; peer: PanePeerId; brief?: string; cwd?: string }
-	/** Toggle zoom on a PanCode-owned pane; the bare form targets the watch pane. */
+	/** Toggle zoom on a PanCode-owned pane. */
 	| { kind: "panes-zoom"; target: string }
 	| { kind: "panes-close"; target: string }
 	/** Bare `/panes peer`: the peers this machine can open. */

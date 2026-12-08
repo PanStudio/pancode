@@ -488,7 +488,7 @@ export function readFleetRunContext(rootId: string): FleetRunContext | null {
  * newest started. Takeover follows it so watching a fleet run or a retried
  * worker never ends on a run that already finished.
  */
-export function findSuccessorRun(runs: ReadonlyArray<RunEnvelope>, runId: string): string | null {
+function findSuccessorRun(runs: ReadonlyArray<RunEnvelope>, runId: string): string | null {
 	const run = runs.find((entry) => entry.id === runId);
 	if (run === undefined || run.endedAt === null) return null;
 	const startedMs = Date.parse(run.startedAt);

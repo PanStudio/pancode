@@ -42,15 +42,6 @@ interface ViewerCommandOptions {
 	colorDepth?: ColorDepth;
 }
 
-/** The argv the workers dock executes: the dashboard, following a selection file. */
-export function watchViewerCommand(selectionPath: string, options: ViewerCommandOptions = {}): ReadonlyArray<string> {
-	return viewerCommand(
-		"fleet",
-		["--watch", selectionPath, ...(options.colorDepth === undefined ? [] : ["--color-depth", options.colorDepth])],
-		options,
-	);
-}
-
 /** The argv the logs pane executes: one run's events, one clipped row each, at the pane's width. */
 export function logsViewerCommand(runId: string, options: ViewerCommandOptions = {}): ReadonlyArray<string> {
 	return viewerCommand("fleet", [runId, "--follow", "--pane"], options);

@@ -69,20 +69,8 @@ export function createAppInput(scope: ApplicationScope) {
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
 	} = scope.appOverlays;
-	const {
-		muxBridge,
-		peerInbox,
-		userTasksInbox,
-		detachedBatchWake,
-		watchPane,
-		detachWatchPane,
-		cycleOutputStyle,
-		detachWorkersDockKey,
-		stopWatchSessionWatch,
-		watchSelectedDispatch,
-		followBoardSelection,
-		interactiveSubscriptions,
-	} = scope.appPanes;
+	const { muxBridge, peerInbox, userTasksInbox, detachedBatchWake, cycleOutputStyle, interactiveSubscriptions } =
+		scope.appPanes;
 	const exitBlocker = (): "editor" | "work" | "settling" | null => {
 		if (editor.getText().length > 0) return "editor";
 		const queue = deps.chat.queuedMessages();
@@ -274,11 +262,9 @@ export function createAppInput(scope: ApplicationScope) {
 		dispatchBoard: {
 			selectPrevious: () => {
 				dispatchBoard.selectPrevious();
-				followBoardSelection();
 			},
 			selectNext: () => {
 				dispatchBoard.selectNext();
-				followBoardSelection();
 			},
 			toggleDetail: () => dispatchBoard.toggleDetail(),
 			scrollDetail: (direction) => dispatchBoard.scrollDetail(direction),
@@ -300,7 +286,6 @@ export function createAppInput(scope: ApplicationScope) {
 			armCancel: (on) => dispatchBoard.armCancel(on),
 			isInlineSteerOpen: () => dispatchBoard.isInlineSteerOpen(),
 		},
-		watchSelectedDispatch,
 		steerSelectedDispatch,
 		cancelSelectedDispatch,
 		openInlineSteer,
@@ -366,10 +351,6 @@ export function createAppInput(scope: ApplicationScope) {
 				terminalRefresh.dispose();
 				detachYaziBridge?.();
 				yaziBridge?.dispose();
-				detachWorkersDockKey?.();
-				detachWatchPane?.();
-				for (const stop of stopWatchSessionWatch) stop();
-				watchPane?.dispose();
 				muxBridge?.dispose();
 				peerInbox?.dispose();
 				userTasksInbox?.dispose();

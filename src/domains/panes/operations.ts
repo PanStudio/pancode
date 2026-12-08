@@ -20,7 +20,7 @@ import type { PanePeerId } from "../../core/pane-peers.js";
 import type { DockSlot } from "./dock-controller.js";
 import type { MuxPaneKind, MuxPanePlacement, MuxPanePurpose, MuxTabLayout, PanesShareCapReason } from "./types.js";
 
-export const PANES_VIEWS = ["files", "workers", "logs", "shell"] as const;
+export const PANES_VIEWS = ["files", "logs", "shell"] as const;
 export type PanesViewId = (typeof PANES_VIEWS)[number];
 
 /**
@@ -168,64 +168,6 @@ export interface PanesFullInventory {
 	docks: ReadonlyArray<PanesDockReport>;
 	tabs: ReadonlyArray<PanesInventoryTab>;
 	panes: ReadonlyArray<PanesInventoryPane>;
-}
-
-export type PanesShowResult =
-	| { status: "watching"; runId: string; agentId: string; opened: boolean }
-	| { status: "not-found"; target: string; candidates: ReadonlyArray<string> }
-	| { status: "refused"; reason: string }
-	| { status: "unavailable"; reason: string };
-
-/** What one watch call settles to; the controller lives in src/interactive/watch-pane.ts. */
-export type PanesWatchResult =
-	| { status: "watching"; runId: string; paneId: string; opened: boolean }
-	| { status: "unavailable"; reason: string };
-
-/** What the workers key's single tap settles to: a new dock, a parked one shown, or a visible one hidden. */
-export type PanesWorkersResult =
-	| { status: "opened" }
-	| { status: "shown" }
-	| { status: "hidden" }
-	| { status: "unavailable"; reason: string };
-
-/**
- * Interactive-only watch-pane controller, attached after the TUI exists. A
- * structural interface here for the same reason {@link PanesYaziController}
- * is: neither the domain nor the tool may import the interactive tree.
- */
-export interface PanesWatchController {
-	/**
-	 * Open (or adopt) the watch pane without retargeting it. `hidden` starts it
-	 * parked in the parking tab without taking the right-hand column or focus.
-	 */
-	ensureOpen(options?: { hidden?: boolean; share?: number }): Promise<boolean>;
-	/**
-	 * Take the dock over for one run, opening, adopting or showing it first if
-	 * needed. It never moves the keyboard: the caller may be the model.
-	 */
-	watch(runId: string): Promise<PanesWatchResult>;
-	/** Retarget only; false when no watch pane is open or the write failed. */
-	follow(runId: string): boolean;
-	/** Update the viewer's presentation without changing its selected run or scroll position. */
-	refreshPresentation?(): boolean;
-	/**
-	 * The workers key's single tap: open the dock on the board or show a parked
-	 * one, and move the keyboard into it; park a visible one.
-	 */
-	toggle(): Promise<PanesWorkersResult>;
-	/** Park the dock with the dashboard still running; true when it is parked afterwards. */
-	hide(): Promise<boolean>;
-	/** End the dashboard for real, parked or not; false when nothing was open. */
-	close(): Promise<boolean>;
-	visibility(): "visible" | "hidden" | "closed";
-	/** True while the watch pane is running, visible or parked. */
-	isOpen(): boolean;
-	/**
-	 * A key meant for PanCode was pressed inside the dashboard: `hide` is its `q`,
-	 * `key` is Alt+W, `tier` is Alt+O. Returns the unsubscribe.
-	 */
-	onDockKey(handler: (key: "hide" | "key" | "tier") => void): () => void;
-	dispose(): void;
 }
 
 /**
@@ -419,7 +361,6 @@ export type PanesFilesResult =
 export interface PanesOperations {
 	status(): PanesStatus;
 	inventory(): Promise<PanesFullInventory>;
-	show(target: string): Promise<PanesShowResult>;
 	open(request: {
 		preset?: string;
 		view?: PanesViewId;
@@ -512,6 +453,4 @@ export interface PanesOperations {
 	docks(): Promise<ReadonlyArray<PanesDockReport>>;
 	/** Bind the composer-facing Yazi bridge without rebuilding this shared object. */
 	attachYazi(controller: PanesYaziController): () => void;
-	/** Bind the workers-view watch controller; `show` routes runs through it. */
-	attachWatch(controller: PanesWatchController): () => void;
 }

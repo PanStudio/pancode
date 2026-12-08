@@ -126,12 +126,6 @@ interface DispatchBoardOverlayKeyDeps {
 	handleInlineSteerInput?: (data: string) => void;
 	/** `f` focuses the selected coding-peer pane when a peer row is selected. */
 	focusSelectedPeer?: () => boolean;
-	/**
-	 * Open or retarget the watch pane for the selected run. True when the pane
-	 * layer took the key; false hands Enter back to the inline detail toggle,
-	 * which is the whole behavior when panes are off or the run is terminal.
-	 */
-	watchSelectedDispatch: () => boolean;
 	/** `c` swaps the board for the Collectives view beside it; absent, the key does nothing here. */
 	openCollectives?: () => void;
 	/**
@@ -416,16 +410,9 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	}
 	if (matchesKey(data, "f") && deps.focusSelectedPeer?.() === true) return true;
 	if ((matchesKey(data, "right") || data === "l") && deps.openDispatchTakeover?.() === true) return true;
-	// Enter opens the detail in place everywhere. The watch pane is a separate,
-	// named choice on `w`, because opening it splits the terminal and an operator
-	// who pressed Enter to read a row did not ask for the layout to change (LA06).
-	// E-13: Tab is Enter's twin for the detail; Fleet Runs has no tabs to change.
+	// Enter opens the detail in place everywhere. E-13: Tab is Enter's twin for the detail.
 	if (matchesKey(data, "enter") || matchesKey(data, "tab")) {
 		deps.toggleSelectedDispatchDetail();
-		return true;
-	}
-	if (matchesKey(data, "w")) {
-		deps.watchSelectedDispatch();
 		return true;
 	}
 	if (deps.openCollectives !== undefined && matchesKey(data, "c")) {

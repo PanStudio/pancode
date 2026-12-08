@@ -43,7 +43,7 @@ To run them on another machine, see [Host setup](#host-setup).
 | Choose a review, compete, or council shape | [Topologies](#topologies) |
 | Write or run a repo-owned playbook | [Shipped playbooks and playbook versions](#shipped-playbooks-and-playbook-versions), [Playbook authoring](#playbook-authoring) |
 | Know what happens when a route fails | [Failure semantics](#failure-semantics), [Assignments, attempts, and failover](#assignments-attempts-and-failover) |
-| Watch, cancel, or inspect running work | [Operator visibility](#operator-visibility), [Workers dock and dashboard](#workers-dock-and-dashboard), [Inspect fleet runs from the CLI](#inspect-fleet-runs-from-the-cli) |
+| Watch, cancel, or inspect running work | [Operator visibility](#operator-visibility), [Agents panel live stream and takeover](#agents-panel-live-stream-and-takeover), [Inspect fleet runs from the CLI](#inspect-fleet-runs-from-the-cli) |
 | Read what a run proved | [Run records](#run-records) |
 
 ## Architecture
@@ -2512,12 +2512,10 @@ hard block.
   a prompt submitted at launch wait for those reads, and the board shows them as they arrive
   ([fleet-run-history.ts](../../src/interactive/fleet-run-history.ts)). `Up` and `Down` (or `k` and `j`) move the cursor, `s`
   steers the selected run, and `x` cancels it.
-- `w` on a live run takes the [workers dock](#workers-dock-and-dashboard)
-  over for that run when a pane host is present, and the board names the key as `watch in a pane`
-  only then. It opens the dock or shows a parked one,
-  and leaves the keyboard in PanCode. Moving the cursor retargets an existing dock to the
-  selected live run and never opens one. `Enter` and `d` toggle the inline worker detail on
-  every run, with or without a pane host, `PgUp` and `PgDn` page an open detail, and `Esc` folds an open detail before it closes the
+- `l` or `→` on a worker row enters the full-panel
+  [live stream takeover](#agents-panel-live-stream-and-takeover) inside the Agents panel,
+  polling `feed.jsonl` every 250 ms and following retries and fleet successor runs. `Enter` and `Tab` toggle the inline worker detail on
+  every run, `PgUp` and `PgDn` page an open detail, and `Esc` backs out of takeover or folds an open detail before it closes the
   board ([overlay-key-routing.ts](../../src/interactive/overlay-key-routing.ts)). The detail shows the phase, the running call
   with a redacted action descriptor (`bash running npm test`), the bounded tail of the
   worker's own prose, and the full task, route and budget lines. The default list
@@ -2543,9 +2541,8 @@ hard block.
   against the model's context window: healthy below 80 percent, warn from 80,
   critical from 95.
 - `/fleet`, `Alt+W` (`Ctrl+G` then `w`), and `←` on an empty composer open the in-process
-  Agents hub (grouped by Needs input, Running, and Completed, with live coding-peer rows
-  and inline `Space` steering/prompting). Pressing `w` on a selected run opens the
-  [workers dock](#workers-dock-and-dashboard) when terminal panes are active. Settings → Workers (`/settings workers`) holds
+  Agents hub (grouped by Needs input, Running, and Completed, with live coding-peer rows,
+  inline `Space` steering/prompting, and `l`/`→` [live stream takeover](#agents-panel-live-stream-and-takeover)). Settings → Workers (`/settings workers`) holds
   the default worker, the standing placement preference, guided
   SSH add and optional Tailscale discovery, and host rows with readiness and capacity.
   Open an SSH row for evidence, timestamps, a recorded test, installation preview or
@@ -2594,57 +2591,15 @@ hard block.
 - A worker permission ask opens a `Worker needs approval` card (tier `Worker escalation`) that names the worker agent and run. The worker is parked while the card is open. Approval covers that call and identical calls under the same permission conditions for that run only. It leaves the autonomy level unchanged, and each call still passes the safety net.
 - The process that dispatched the worker owns that ask's window and answers it with the worker's own timeout decision, so the `deny` and `fail` fallbacks apply when the window closes ([worker-approval-window.ts](../../src/domains/dispatch/worker-approval-window.ts)). The window starts when the ask reaches your card, and asks queued behind the card start theirs again while you read it. Any key on the card holds the window until its ceiling: 15 minutes from when the ask opened, or `fleet.permissions.escalation.timeoutMs` when that is longer. A person still at the card renews the hold with another key, each time for 15 minutes from that key, up to one hour after the ask opened. A held card reads `extended · no answer in <time>`, and when the hold runs out the fallback applies. The worker keeps its own timer one minute past the ceiling, and a parent that is gone closes the worker's input, which ends the ask at once.
 
-### Workers dock and dashboard
+### Agents panel live stream and takeover
 
-A session with terminal panes ([Panes and the Files Pane](panes-and-files.md)) can keep a workers dock beside PanCode's own pane. The dock runs the workers dashboard: a board of this session's workers and a live takeover of one. The operator opens it. A dispatch starting, detaching or failing never opens a pane ([pane-policy.ts](../../src/interactive/pane-policy.ts)). `interface.panes.layout` set to `workers` or `cockpit` opens the dock at boot, on the board.
-
-#### Workers key
-
-`Alt+W` (action `pancode.dispatchBoard.toggle`, leader suffix `w`) toggles the in-process Agents hub in any terminal, with or without a pane host. To open or retarget the external workers dock for a running worker when terminal panes are active, select the run in the Agents hub and press `w` (or run `/panes show <run>`). Pressing `q` inside the workers dock parks it and returns focus to PanCode.
-
-The dock splits to the right of PanCode's pane and takes `interface.panes.workers.ratio` of the width (default `0.34`, range `0.05` to `0.5`) but never fewer than 40 columns, which is half of an 80-column terminal. A session pane too narrow for 40 columns at half its width refuses the dock with `the workers dock needs 40 cells and at most half of <n> is available`.
-
-#### Process and request files
-
-The pane runs this install's own CLI: `pancode fleet view --watch <state>/watch-selection --dock-taps <state>/watch-dock-taps`, with the config, data, state and cache directories pinned on argv. The dashboard reads durable state only: the run ledger (`runs.json`), each run's [display feed](../architecture/worker-dispatch-mechanics.md#run-event-journal) (`<state>/runs/<runId>/feed.jsonl`), the run's sealed record through the read model and, for a fleet step, the fleet run record. It shares nothing with the orchestrator's memory, runs over SSH, and works from a second terminal. It polls every 250 ms.
-
-Two small files carry everything between PanCode and the dashboard, one pair per state root:
-
-| File | Direction | Content |
-| --- | --- | --- |
-| `<state>/watch-selection` | PanCode to dashboard | Replaced atomically. Line 1 is the run id a takeover is requested for (blank asks for the board), followed by `seq=`, `session=`, `since=` and `outputDetail=` lines. `seq` changes on every request, so asking for the same run twice still takes the dock over. `session` and `since` scope the board to this session. `outputDetail` carries the session's output detail (`compact`, `standard` or `detailed`), and PanCode rewrites the file when it changes. |
-| `<state>/watch-dock-taps` | Dashboard to PanCode | One word per appended line: `hide` for `q`, `key` for `Alt+W`. PanCode empties it when a session starts. |
-
-Run by hand without `--dock-taps`, `q` quits the dashboard. Without a TTY, `fleet view --watch` prints the selected run's snapshot, or a note that no worker is selected, and exits 0.
-
-#### Board
-
-The board has one card per worker of this PanCode session: runs stamped with the session's id, plus runs with no session stamp that started after this PanCode booted. Started by hand with no request, it lists every run in the inspection scope (this project, or all projects with `--all`). A failed attempt that a retry or failover attempt replaced gives way to the replacement's card, which carries `↻<n>`. Live runs (queued, running, stale) come first, newest start first. A `finished` group follows with up to 24 runs, newest end first.
-
-The board's header counts running, done, cancelled and failed runs, with cancelled runs kept apart from failures. A board taller than the dock keeps the selected card whole and shows its position as `<first>-<last> / <total> rows`.
+`Alt+W` (`pancode.dispatchBoard.toggle`, leader suffix `w`) and `/fleet` open the in-process Agents panel in any terminal, with or without a pane host. A dispatch starting, detaching or failing never splits the terminal. To inspect a raw clipped event tail in a separate utility pane, open the logs pane with `/panes open logs` (`pancode fleet view <runId> --follow --pane`).
 
 A second PanCode process on the same state directory also shows the live workers another process owns in this project, read from their run feeds, and draws their held approval asks as its own permission cards. An answer given there is written to the run's directory, bound to the ask's attempt and arguments, and the owning process applies it and records which process answered; the owner's open card closes. A run whose owning process is gone ends as dead and its asks are withdrawn. Cancelling a followed run records a durable cancel request, which its owner takes and seals as `canceled`. Nothing about another process's runs is journaled by the viewer ([cross-process-fleet.ts](../../src/domains/dispatch/cross-process-fleet.ts)).
 
-A card follows the session's output detail: one row at compact, two at standard and three at detailed. The rows are:
+Pressing `l` or `→` on a worker row in the Agents panel enters a full-panel takeover reading the run's [display feed](../architecture/worker-dispatch-mechanics.md#run-event-journal) (`<state>/runs/<runId>/feed.jsonl`, folded incrementally by [run-feed-fold.ts](../../src/domains/dispatch/run-feed-fold.ts)) and polling every 250 ms while open.
 
-1. The run row: the state glyph, the agent id, the elapsed clock and the task. At compact this one row carries every fact of the run, so a failure's reason starts on it; at standard and detailed it keeps the state word whole.
-2. A failure's reason, the approval words of a run waiting on you, or a live run's phase followed by the task.
-3. Telemetry: the route, the call count, tokens, `last: <call>`, `record: <verdict>` and a reference to the run.
-
-A narrow dock sheds the task first, then the model, then cost and route. The state glyph and the clock always stay. Every worker-adjacent string is redacted and stripped of control bytes where it is drawn.
-
-| Board key | Action |
-| --- | --- |
-| `↑` `↓`, `k` `j` | Select the previous or next card. |
-| `g`, `G` | First or last card. |
-| `Enter`, `l`, `→` | Take the dock over for the selected card. |
-| `q` | Park the dock and return the keyboard to PanCode. |
-| `Alt+W` | The workers key: park the dock, or close it on a double tap. |
-| `Ctrl+C` | End the dashboard and its pane. |
-
-#### Takeover
-
-A takeover pins a header over the worker's live stream. The header holds the back hint, state glyph, agent id, state and elapsed clock with `run <runId>` at the right, the task (up to two lines), the route, tool-budget meter, tokens and cost, and for a step of a fleet run a line `⇲ fleet <name> · <settled>/<planned> steps settled · following`. Below it the stream shows, each row with its offset from the run's start:
+The takeover pins a header over the worker's facts and chronological stream. Each stream row carries its offset from the run's start:
 
 - Tool calls by tool name with their redacted call target, `…` while pending, then `✓` with the duration, `✗ failed` or `⊘ blocked`.
 - The worker's prose as it streams, coalesced into paragraphs, with secrets redacted.
@@ -2652,24 +2607,19 @@ A takeover pins a header over the worker's live stream. The header holds the bac
 - Approvals asked, and each decision's outcome.
 - The run outcome, steering received, and a note when the feed reached its size cap.
 
-When the feed is missing, the stream says no display feed exists (`fleet.history.journal` may be off). When the head was dropped it says earlier events are not shown. A requested run that is not in the ledger yet shows `waiting for this run to reach the ledger`.
-
-A finished worker adds a run record section under the stream: the verdict row, a spend row (tool calls, tokens, cost, duration), the seal, trust and validation clause, the first line of a failure message, the changed paths, and the first 12 lines of the sealed answer. A longer answer ends with the count of the rest and `pancode fleet view <runId>`.
+When the feed is missing, the stream says no display feed exists (`fleet.history.journal` may be off). When the head was dropped it says earlier events are not shown.
 
 | Takeover key | Action |
 | --- | --- |
-| `Esc`, `←`, `h`, `Backspace` | Back to the board at the same card. |
+| `Esc`, `←`, `h`, `Backspace` | Back to the Agents run list at the same run. |
 | `↑` `↓`, `k` `j` | Scroll one line. |
-| `Ctrl+U`, `Ctrl+D` | Scroll half a page up or down. |
+| `PgUp` `PgDn`, `Ctrl+U`, `Ctrl+D` | Scroll half a page up or down. |
 | `g` | Jump to the top. |
 | `G` | Follow the newest line. Scrolling to the bottom does the same. |
-| `q`, `Alt+W`, `Ctrl+C` | As on the board. |
+| `t` | Expand or fold the full task text in the header facts. |
+| `Space`, `m`, `x` | Steer or cancel the run without leaving takeover. |
 
-A takeover follows work forward. When the run it shows finishes and a retry of it, or the next step of the same fleet run, starts, the takeover moves to that run (a live one first, otherwise the newest started). A takeover PanCode requested by name follows even when the run had already finished. A finished card opened with `Enter` is inspected and stays. While a followed run has finished and its fleet is still running, the stream ends with `waiting for the fleet's next step`.
-
-#### Dock requests
-
-`/panes show <agent|run>`, the `panes` tool's `show` action and `w` on a live run in the Fleet Runs board write a request and take the dock over for that run. They open the dock or show a parked one, and they never move the keyboard, because the caller may be the model. `show` matches live (running or retrying) runs only: an agent id substring first, then a run id prefix, newest first. A target that matches no live run reports `no live run matches <target>` and lists the live agents, so a finished run is inspected with `pancode fleet view <runId>` or from the dashboard's board. The Fleet Runs board stays reachable through `/fleet` and `←` on an empty composer.
+A takeover opened on a live run follows work forward: when the run finishes and a retry of it, or the next step of the same fleet run, starts, the takeover advances to that successor run automatically (a live one first, otherwise the newest started). While a followed run has finished and its fleet is still running, the stream ends with `waiting for the fleet's next step`. A finished run opened in takeover stays on that run for inspection.
 
 ## Inspect fleet runs from the CLI
 
@@ -2680,7 +2630,6 @@ Every inspection command reads durable state only, so it works from a second ter
 | `pancode fleet status [--json] [--all]` | The admission state (`open`, or `draining` with the deadline, requesting PID and request time), each running or stale row with its host, heartbeat (`alive`, `stale` or `dead`, from the recorded worker PID), attempt, depth, elapsed time and cost, the budget envelope lines, each code step a running fleet root has dispatched and not settled (it runs no worker, so it has no ledger row; it shows under `running` as `code step <stepId>` with its command, root and elapsed time), a `fleet roots running` section naming each live root, its settled step count and its steps in flight (`roots` in `--json`, read from the root's event journal), and totals for tokens, cost and runtime. Tokens, cost and runtime come from the read model's fold over each run's telemetry journal, so a run whose usage is only partly measured makes the token totals a lower bound, marked `≥` with the count of unknown values. The retry queue lives in the owning process, so `retrying` is always empty here. |
 | `pancode fleet decisions --json [--all]` | The newest 8 sealed review and compete gate decisions, each with at most 6 subject runs, the decider run and a closed-set reason. It reports `available: false` when no gate has ever run, plus `truncated` and an `unverifiable` count. `--json` is required. |
 | `pancode fleet view <runId> [--follow] [--json] [--all]` | One run's ledger entry, display feed transcript and sealed run record, with the run's seal verified before any settled field is shown. A unique id prefix resolves. Once the seal verifies, the snapshot adds `model`, `cost` and `settled` lines ([below](#model-cost-and-settled-label-in-fleet-view)). `--follow` (or `-f`) tails the feed in an alternate screen until the terminal line and stays open until `q`; without a TTY it prints a snapshot. `--json` prints the snapshot as JSON, including the verified run record. |
-| `pancode fleet view --watch <selection-file> [--dock-taps <file>] [--all]` | The workers dashboard that the workers dock runs ([Workers dock and dashboard](#workers-dock-and-dashboard)). `--watch` does not take a run id or `--follow`, and `--dock-taps` is valid only with `--watch`. |
 | `pancode fleet view <fleetRootId> [--all]` | The step index of a fleet run: one line per step with its run id and outcome. Pass one of those run ids back to see that step. |
 | `pancode fleet list [--all-projects] [--limit N] [--json]` | This project's fleet roots, newest first (20 by default, at most 64): playbook, step counts, start and end times, state (`sealed`, `seal-failed`, `ended`, `running` or `orphaned`) and the sealed outcome. `--all` is accepted for `--all-projects`. |
 | `pancode fleet wait <fleetRootId> [--timeout <duration>] [--json]` | Waits for a fleet root to seal, prints its fleet result and exits with the root's exit code ([Playbook authoring](#playbook-authoring)). |

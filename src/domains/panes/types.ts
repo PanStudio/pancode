@@ -241,14 +241,13 @@ export interface MuxSelfReport {
 }
 
 /**
- * Why PanCode created a pane. `watch` is the workers viewer, `files` is the
- * dedicated full-window files tab, `extension` is the host-rendered extension
- * viewer; everything else (presets, operator argv, peers) is `utility`. The
- * purpose doubles as the pane's `role` metadata token so a restarted session
- * can adopt surviving viewer panes and reap only parked docks and files tabs
- * from dead PanCode processes.
+ * Why PanCode created a pane. `files` is the dedicated full-window files tab,
+ * `extension` is the host-rendered extension viewer; everything else (presets,
+ * operator argv, peers) is `utility`. The purpose doubles as the pane's `role`
+ * metadata token so a restarted session can adopt surviving viewer panes and
+ * reap only parked docks and files tabs from dead PanCode processes.
  */
-export type MuxPanePurpose = "watch" | "files" | "utility" | "extension";
+export type MuxPanePurpose = "files" | "utility" | "extension";
 
 /** High-level pane category reported by `panes list`. */
 export type MuxPaneKind = "view" | "command" | "peer" | "utility";

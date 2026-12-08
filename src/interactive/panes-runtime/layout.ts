@@ -35,7 +35,6 @@ import {
 	type PanesRenameResult,
 	type PanesResizeResult,
 	type PanesWakeResult,
-	type PanesWatchController,
 	type PanesYaziController,
 	type PanesZoomResult,
 } from "../../domains/panes/operations.js";
@@ -152,7 +151,6 @@ export interface PanesLayoutOperationsContext {
 	/** Single FIFO mutex shared across all namespace-mutating ops (open, rename, park, wake, close). */
 	serializeNamespace: <T>(task: () => Promise<T>) => Promise<T>;
 	getYazi: () => PanesYaziController | null;
-	getWatch: () => PanesWatchController | null;
 	getExitedCommandSummary?: (name: string) => PanesCommandExitSummary | undefined;
 	pruneExitedSummaries?: () => void;
 }
@@ -503,10 +501,7 @@ export function createPanesLayoutOperations(
 		const yazi = ctx.getYazi();
 		return yazi?.isOpen() === true && yazi.status().paneId === record.ref.paneId;
 	};
-	const isWatchControllerPane = (record: MuxPaneRecord): boolean =>
-		record.purpose === "watch" && ctx.getWatch()?.isOpen() === true;
-	const isDockControllerPane = (record: MuxPaneRecord): boolean =>
-		isFilesControllerPane(record) || isWatchControllerPane(record);
+	const isDockControllerPane = (record: MuxPaneRecord): boolean => isFilesControllerPane(record);
 	const isSingletonDockPane = (record: MuxPaneRecord): boolean =>
 		record.purpose === "files" ||
 		isDockControllerPane(record) ||
@@ -514,7 +509,6 @@ export function createPanesLayoutOperations(
 
 	const closeOwnedPane = async (record: MuxPaneRecord): Promise<boolean> => {
 		if (isFilesControllerPane(record)) return await (ctx.getYazi()?.close() ?? Promise.resolve(false));
-		if (isWatchControllerPane(record)) return await (ctx.getWatch()?.close() ?? Promise.resolve(false));
 		return await ctx.mux.closePane(record.ref.paneId);
 	};
 
@@ -731,7 +725,7 @@ export function createPanesLayoutOperations(
 		},
 
 		async zoom(target: string, mode: "on" | "off" | "toggle" = "toggle"): Promise<PanesZoomResult> {
-			const effective = target.trim().length === 0 ? "workers" : target.trim();
+			const effective = target.trim().length === 0 ? "self" : target.trim();
 			const resolved = await resolveKeyboardTarget("zoom", effective);
 			if (resolved.status !== "resolved") {
 				return resolved.status === "refused" ? { status: "unavailable", reason: resolved.reason } : resolved;
@@ -769,11 +763,6 @@ export function createPanesLayoutOperations(
 						? { status: "parked", name }
 						: { status: "refused", reason: res?.reason ?? "could not park the files tab" };
 				}
-				if (isWatchControllerPane(pane)) {
-					return (await ctx.getWatch()?.hide())
-						? { status: "parked", name }
-						: { status: "refused", reason: "could not park the workers pane" };
-				}
 				const parked = await ctx.mux.parkPane(pane.ref.paneId);
 				return parked !== null
 					? { status: "parked", name }
@@ -793,11 +782,6 @@ export function createPanesLayoutOperations(
 					return res?.status === "opened"
 						? { status: "woken", name }
 						: { status: "refused", reason: res && "reason" in res ? res.reason : "could not wake the files tab" };
-				}
-				if (isWatchControllerPane(pane)) {
-					return (await ctx.getWatch()?.ensureOpen())
-						? { status: "woken", name }
-						: { status: "refused", reason: "could not wake the workers pane" };
 				}
 				await ctx.mux.liveSnapshot();
 				let refusedReason: string | null = null;
