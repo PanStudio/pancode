@@ -42,6 +42,8 @@ export interface DispatchTakeoverState {
 	/** Updated on every render for scroll bounds. */
 	streamLength: number;
 	bodyHeight: number;
+	/** Row of the last frame that holds the first of the run's own rows, or -1 when none was on screen. */
+	detailRow: number;
 	live: boolean;
 }
 
@@ -56,6 +58,7 @@ function createDispatchTakeoverState(runId: string, live: boolean, followSuccess
 		streamStart: -1,
 		streamLength: 0,
 		bodyHeight: 1,
+		detailRow: -1,
 		live,
 	};
 }
@@ -246,6 +249,7 @@ export function renderDispatchTakeoverView(input: RenderDispatchTakeoverInput): 
 		view.live = true;
 		view.streamLength = waiting.length;
 		view.bodyHeight = bodyHeight;
+		view.detailRow = -1;
 		return [header, rule, ...waiting];
 	}
 
@@ -308,7 +312,11 @@ export function renderDispatchTakeoverView(input: RenderDispatchTakeoverInput): 
 	const top = view.scrollTop ?? maxTop;
 	const visible = bodyLines.slice(top, top + bodyHeight);
 	const below = bodyLines.length - (top + bodyHeight);
-	if (below > 0 && visible.length > 0) {
+	const marked = below > 0 && visible.length > 0;
+	// The run's own rows start below the fleet line, and the marker that replaces the last row is not one of them.
+	const first = Math.max(top, fleet === null ? 0 : 1);
+	view.detailRow = first < top + visible.length - (marked ? 1 : 0) ? 2 + first - top : -1;
+	if (marked) {
 		visible[visible.length - 1] = cut(
 			` ${theme.fg("annotation", `${GLYPH.ellipsis} ${below + 1} more rows (${GLYPH.down} or G for live tail)`)}`,
 			columns,

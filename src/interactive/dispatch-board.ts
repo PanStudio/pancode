@@ -1228,7 +1228,7 @@ export function createDispatchBoardView(
 				renderedSelectedLine = targetRow !== null ? { runId: targetRow.runId, lineIndex: 0 } : null;
 				renderedInlineEndRow = inlineRows.length > 0 ? combined.length : null;
 				const shownRows = Math.min(lines.length, budget - inlineRows.length, displayedBodyRows || Infinity);
-				review.shown(targetRow?.runId ?? null, 2, shownRows);
+				review.shown(targetRow?.runId ?? null, activeTakeover.view.detailRow, shownRows);
 				return combined;
 			}
 			// At 1-2 granted target body rows, table + inline steer would be sliced off-screen; render a single-line fallback.
