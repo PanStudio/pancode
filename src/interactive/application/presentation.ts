@@ -11,14 +11,16 @@ import { getTerminationCoordinator } from "../../core/termination.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
-import { createAgentProgress } from "../../engine/tui.js";
+import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createDockKeyGate } from "../../lib/panes/dock-keys.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
+import { createAgentsPeerRowsSource } from "../agents-peers.js";
 import { createAttachController } from "../attach-host.js";
 import { appendNotice, TURN_TIMING_ENTRY } from "../command-output.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
 import { pressFilesKey } from "../interactive-dock-keys.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
+import { createPanelRouter } from "../panel-router.js";
 import { createProgramStatusReport } from "../program-status.js";
 import { createProjectTrustSession } from "../project-trust-session.js";
 import { hydrateResumedSessionPresentation } from "../resumed-session-presentation.js";
@@ -70,6 +72,23 @@ export function createAppPresentation(scope: ApplicationScope) {
 		},
 		onChange: () => tui.requestRender(),
 	});
+	const agentsPeers = createAgentsPeerRowsSource({
+		...(deps.mux ? { mux: deps.mux } : {}),
+		requestRender: () => tui.requestRender(),
+	});
+	// Top-bar panel router: mounts today's overlay bodies behind Chat | Agents | Tasks | Board | Views.
+	const panelRouter = createPanelRouter({
+		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
+		closeOverlay: () => scope.overlayLifecycle?.closeOverlay(),
+		openAgents: () => {
+			agentsPeers.refresh();
+			scope.overlayLifecycle?.toggleDispatchBoardOverlay();
+		},
+		openTasks: () => scope.overlayLifecycle?.openTasksOverlayState(),
+		openBoard: () => scope.overlayLifecycle?.openBoardOverlayState(),
+		openViews: () => scope.overlayLifecycle?.openViewOverlayState(),
+		onPanelChanged: () => tui.requestRender(),
+	});
 	const presentation = createInteractivePresentation({
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getLastCommand: () => scope.lastSlashCommand,
@@ -112,6 +131,18 @@ export function createAppPresentation(scope: ApplicationScope) {
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
+		getActivePanel: () => panelRouter.activePanel(),
+		onSelectPanel: (panel) => {
+			panelRouter.select(panel);
+		},
+		canSelectPanel: () =>
+			!scope.leaderArmed &&
+			!(scope.arcade?.isOpen() === true) &&
+			!(tui instanceof TuiAltScreen && tui.isSearchFocused) &&
+			panelRouter.canSwitch(),
+		getPeerRows: () => agentsPeers.rows(),
+		getPeerBadgeCounts: () => agentsPeers.badgeCounts(),
+		getPeerVersion: () => agentsPeers.version(),
 		isWatchPaneVisible: () => scope.watchPaneRef?.visibility() === "visible",
 		getPermissionInspection: () => {
 			if (scope.overlayLifecycle === undefined || scope.overlayLifecycle === null) return "none";
@@ -359,6 +390,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 
 	return {
 		projectTrust,
+		agentsPeers,
+		panelRouter,
 		presentation,
 		keybindings,
 		chatPanel,

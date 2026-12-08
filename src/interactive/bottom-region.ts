@@ -156,6 +156,8 @@ export interface BottomRegionSpec {
 	readonly getFactsRevision?: () => number;
 	/** Cheap key for non-facts state affecting bottom regions (e.g. expanded drawer, dock state, or active spinner). */
 	readonly getBottomRegionKey?: () => string;
+	/** Called whenever the rendered header strip's row count changes (0 or 1), so canvas docks reserve its row. */
+	readonly onHeaderRows?: (rows: number) => void;
 }
 
 export interface BottomRegionManager {
@@ -195,8 +197,15 @@ export function createBottomRegionManager(spec: BottomRegionSpec): BottomRegionM
 	const emptyGranted: ReadonlyArray<readonly string[]> = spec.aboveEditor.map(() => []);
 	let aboveCache: AboveEditorCache | null = null;
 	let headerCache: HeaderCache | null = null;
+	let lastHeaderRows = -1;
 	let fullscreenGranted: Array<readonly string[] | null> = [];
 	let fullscreenWidth = -1;
+
+	const reportHeaderRows = (rows: number): void => {
+		if (rows === lastHeaderRows) return;
+		lastHeaderRows = rows;
+		spec.onHeaderRows?.(rows);
+	};
 
 	const revisionKey = (width: number, terminalRows: number | undefined): string | null => {
 		if (spec.getFactsRevision === undefined) return null;
@@ -206,10 +215,16 @@ export function createBottomRegionManager(spec: BottomRegionSpec): BottomRegionM
 
 	const renderHeader = (width: number): readonly string[] => {
 		const strip = spec.headerStrip;
-		if (!strip) return [];
+		if (!strip) {
+			reportHeaderRows(0);
+			return [];
+		}
 		const rows = spec.getTerminalRows?.();
 		const key = revisionKey(width, rows);
-		if (key !== null && headerCache !== null && headerCache.key === key) return headerCache.lines;
+		if (key !== null && headerCache !== null && headerCache.key === key) {
+			reportHeaderRows(headerCache.lines.length);
+			return headerCache.lines;
+		}
 		const rendered = strip.render(width);
 		const lines =
 			rows === undefined
@@ -225,6 +240,7 @@ export function createBottomRegionManager(spec: BottomRegionSpec): BottomRegionM
 						}).headerCap,
 					);
 		if (key !== null) headerCache = { key, lines };
+		reportHeaderRows(lines.length);
 		return lines;
 	};
 

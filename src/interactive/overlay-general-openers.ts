@@ -21,6 +21,7 @@ import { createResearchRunner, type ResearchRunner } from "../session-control/re
 import type { UsageTab } from "../session-control/slash-command-types.js";
 import { createDefaultArtifactProviders } from "../session-control/view-artifacts/default-providers.js";
 import { openArenaOverlay } from "./arena/arena-overlay.js";
+import { createBoardPanelController } from "./board-panel.js";
 import { renderBoardDocument } from "./board-render.js";
 import { openCampaignOverlay } from "./campaign/campaign-overlay.js";
 import { COLLECTIVES_POLL_MS, openCollectivesOverlay } from "./collectives-overlay.js";
@@ -229,6 +230,38 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.requestRender();
 	};
 
+	const boardPanel = createBoardPanelController({
+		tui: deps.tui,
+		bus: deps.bus,
+		getCwd: () => deps.getSessionMeta()?.cwd ?? process.cwd(),
+		sources: () =>
+			boardViewSources({
+				cwd: deps.getSessionMeta()?.cwd ?? process.cwd(),
+				stateDir: deps.stateDir,
+				sessionId: deps.getSessionMeta()?.id ?? deps.getSessionId?.() ?? null,
+			}),
+		showOverlayFrame: showOverlayFrameFactory,
+		onClose: deps.closeOverlay,
+		requestRender: deps.requestRender,
+	});
+
+	const openBoard: OverlayGeneralOpeners["openBoard"] = (requestedView) => {
+		if (deps.transitions.state === "board") {
+			if (requestedView === undefined) return { status: "opened" };
+			const selected = boardPanel.selectView(requestedView);
+			if (selected.status === "not-found") return selected;
+			deps.requestRender();
+			return { status: "opened" };
+		}
+		if (deps.transitions.state !== "closed") return { status: "busy" };
+		const outcome = boardPanel.open(requestedView);
+		if (outcome.status === "not-found") return outcome;
+		deps.transitions.state = "board";
+		deps.transitions.handle = outcome.handle;
+		deps.requestRender();
+		return { status: "opened" };
+	};
+
 	const openView = (initialFilter?: string): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "view";
@@ -278,14 +311,21 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "dispatch-board";
 		deps.dispatchBoard.resetSelection();
-		deps.transitions.handle = showOverlayFrameFactory(deps.tui, deps.dispatchBoard, {
+		const handle = showOverlayFrameFactory(deps.tui, deps.dispatchBoard, {
 			markerId: "dispatch-board",
 			canvas: true,
-			title: "Fleet Runs",
+			title: "Agents",
 			footerHint: dispatchBoardHint,
 			anchor: "center",
 			width: Math.max(1, deps.terminal.columns - 4),
 		});
+		deps.transitions.handle = {
+			...handle,
+			hide(): void {
+				deps.dispatchBoard.closeInlineSteer();
+				handle.hide();
+			},
+		};
 		deps.startDispatchBoardTicker();
 		deps.requestRender();
 	};
@@ -447,6 +487,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openDecisions,
 		openMemory,
 		openRewind,
+		openBoard,
 		openView,
 		toggleDispatchBoard,
 		openCollectives,
@@ -458,6 +499,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openDraft,
 		startFleetRun,
 		dispose: () => {
+			boardPanel.dispose();
 			disposeFleetRun();
 			void arenaRunner?.dispose();
 			arenaRunner = null;

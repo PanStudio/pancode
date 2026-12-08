@@ -259,12 +259,25 @@ export function createPresentationFacts(scope: PresentationScope) {
 		syncOscTitle(cleaned.length > 0 ? cleaned : null);
 		harnessFacts.bump();
 	});
+	const unsubscribeBadgeEvents = [
+		deps.bus.subscribe("run.enqueued", () => harnessFacts.bump()),
+		deps.bus.subscribe("run.started", () => harnessFacts.bump()),
+		deps.bus.subscribe("run.aborted", () => harnessFacts.bump()),
+		deps.bus.subscribe("run.completed", () => harnessFacts.bump()),
+		deps.bus.subscribe("run.failed", () => harnessFacts.bump()),
+		deps.bus.subscribe("approval.requested", () => harnessFacts.bump()),
+		deps.bus.subscribe("approval.resolved", () => harnessFacts.bump()),
+		deps.bus.subscribe("tool.settled", (payload) => {
+			if (payload.tool === "tasks") harnessFacts.bump();
+		}),
+	];
 	const unsubscribeStatusFacts = (): void => {
 		unsubscribeStatus?.();
 		unsubscribeTitle();
 		unsubscribeSessionSwitch();
 		unsubscribeSessionParked();
 		unsubscribeSessionRenamed();
+		for (const stop of unsubscribeBadgeEvents) stop();
 	};
 	const fleetBand: FleetBand = createFleetBand({
 		facts: harnessFacts,

@@ -38,9 +38,7 @@ Inside its pane host, PanCode can open panes beside the session pane. On
   This is an interactive handoff; PanCode can close the owned pane but does not
   capture a managed run or run record from its contents. See [Coding Agent
   Interoperability](interop.md).
-- **The workers dock.** `Alt+W` opens or shows the workers dashboard in a dock to the right of the session and leaves the keyboard in PanCode. The dashboard lists a card for every live run and for the newest 24 finished runs. When the session pane is too narrow for the dock, or the pane host refuses the split, `Alt+W` opens the Fleet Runs board instead and says why. The dashboard, its keys and the per-run
-  takeover are documented with the fleet in [Fleet Dispatch](fleet-dispatch.md). This page covers the utility panes and the dock contract below.
-- **The board dock.** `Alt+K` or `/board` opens the board to the right of the session: the analysis views that show what a turn produced, cycled with `Tab` inside the pane. It shares the right-hand column with the workers dock. See [The board dock](#the-board-dock).
+- **The Agents hub and Board panel.** `Alt+W` (`Alt+2`, `/fleet`) toggles the in-process Agents hub (workers, collectives, and live coding-peer panes grouped by Needs input, Running, and Completed), and `Alt+K` (`Alt+4`, `/board`) toggles the in-process Board panel (Data, Chart, and Experiment views). Both run directly inside PanCode in any terminal, with or without panes. See [The board dock](#the-board-dock).
 - **Extension panes.** An installed extension can run its own program in a pane in the `extension` dock slot below the session. The [music pack](../../hub/packs/extensions/music/README.md) uses it for focus radio.
 - **Status.** PanCode reports session state on its pane as agent `pancode`: `working`, `blocked` while a tool call waits on an approval, and `idle`. A failed dispatch leaves a transcript notice.
 
@@ -252,7 +250,7 @@ path.
 
 ### Showing, hiding and closing docks
 
-The files dock (`Alt+E`) and the workers dock (`Alt+W`, covered in [Fleet Dispatch](fleet-dispatch.md)) share one key model. A dock is in one of three states:
+The files dock (`Alt+E`) uses one tap model, while `Alt+W` toggles the in-process Agents hub ([Fleet Dispatch](fleet-dispatch.md)) and `Alt+K` toggles the in-process Board panel. A dock is in one of three states:
 
 | State | Meaning |
 | --- | --- |
@@ -298,20 +296,19 @@ When Herdr declines a move, the notice names the reason (`the files pane did not
 
 ## The board dock
 
-The board is one pane to the right of the session that shows views: titled documents of status rows, key and value rows, tables, image references and text. It has three views: Data (the datasets the session read, wrote or queried, with their shape and grain), Chart (the figures its turns produced) and Experiment (the project's model runs against their baselines), built from the [board facts](analytics.md#board-facts) PanCode records and analysis code writes. Each view is a [`pancode.board.view/v1`](../architecture/board-views.md) document.
+The Board panel runs directly inside PanCode in any terminal (with or without panes) and shows titled documents of status rows, key and value rows, tables, image references, and text. It has three built-in views: Data (the datasets the session read, wrote, or queried, with their shape and grain), Chart (the figures its turns produced), and Experiment (the project's model runs against their baselines), built from the [board facts](analytics.md#board-facts) PanCode records and analysis code writes. Each view is a [`pancode.board.view/v1`](../architecture/board-views.md) document.
 
 | Surface | What it does |
 | --- | --- |
-| `/board` | Show the board, or park it when it is visible. |
-| `/board <view>` | Show the board on that view: its id (`data`, `chart`, `experiment`) or its title, in any case. An unknown name lists the ids there are. |
-| `/board hide` | Park the board; its views keep their place. |
-| `/board close` | Close the board and end its pane. |
-| `Alt+K` | The same single tap as `/board` (`pancode.board.toggle`; `Ctrl+G` then `k` on terminals without Alt). Two taps within 400 ms close the board. |
-| `interface.panes.layout: board` | Open the board at boot. |
+| `/board` | Toggle the in-process Board panel (or return to Chat when it is already open). |
+| `/board <view>` | Open the Board panel directly on that view: its id (`data`, `chart`, `experiment`) or title in any case. An unknown name lists the available ids. |
+| `/board hide` | Close the Board panel back to Chat (warns if Board is not open). |
+| `/board close` | Close the Board panel back to Chat (warns if Board is not open). |
+| `Alt+K` / `Alt+4` | Toggle or jump to the in-process Board panel (`pancode.board.toggle` / `pancode.panel.board`; `Ctrl+G` then `k` or `4` on terminals without Alt). |
 
-The board and the workers dock share the right-hand column. Showing one parks the other first, with its process still running, so `Alt+W` and `Alt+K` swap them. Opening or showing the board leaves the keyboard in PanCode; click the pane, or use herdr's focus keys, to use its own keys:
+Keys inside the Board panel:
 
-| Key in the board pane | What it does |
+| Key in the Board panel | What it does |
 | --- | --- |
 | `Tab`, `]` / `Shift+Tab`, `[` | Next or previous view |
 | `1` to `9` | Jump to that view |
@@ -320,12 +317,12 @@ The board and the workers dock share the right-hand column. Showing one parks th
 | `Enter`, `Right` (`l`) | Open the status or table row under the cursor one level down, such as one dataset |
 | `Left`, `Backspace` (`h`) | Back up one level |
 | `r` | Run the view again |
-| `q` | Park the board and return the keyboard to PanCode |
-| `Alt+K` | The board key, as from PanCode |
+| `/` | Close the Board panel and start a slash command in the composer |
+| `Esc`, `Alt+K`, `Ctrl+G k` | Close the Board panel and return to Chat |
 
-The pane only draws. PanCode runs the views and writes each document under the state directory (`board-selection.json` and `board/<session>/`, see [Artifact placement](../architecture/artifact-placement.md)), and the pane validates every file again before drawing it. A view loads when the pane first shows it and again on `r`. After a turn in which the main agent ran a tool that can change files (anything but the read, search and interact tools), the shown view runs again, and the other views are marked stale and load when you turn to them. A new or resumed session refreshes the list of views. A view that fails shows one failed row with the reason instead of its content. An image section draws as a picture, up to 18 rows: Kitty graphics where the terminal around the pane draws them, half-block cells otherwise, and its alt text and path for SVG or a 16-color terminal; the path stays under it as the caption. The pane reads at 40 columns: a status row moves its detail to the next line, and the footer drops key words before keys.
+Board views load in-process when first shown and on `r`. After a turn in which the main agent ran a tool that can change files or when new board facts are stored, reloads coalesce and refresh the active view while marking other views stale until visited. A new or resumed session refreshes the list of views. An image section draws inline up to 18 rows using Kitty graphics where the terminal draws them, half-block cells otherwise, and text captions for SVG or 16-color terminals. At narrow widths the active tab stays visible with previous/next markers, and at 1-2 body rows the panel shows a single-line resize fallback rather than clipped headers.
 
-Without a pane host, `/board` and `Alt+K` answer `the board dock is inactive: ...` with the reason (in an editor terminal, the editor's name and the override) and point to `/view board`, which lists the same views and previews each one with the same layout. Opening a view there lists each of its rows that opens as an entry below it, so every level the dock reaches is reachable in `/view` too.
+`/view board` continues to list the same views inside `/view` (highlighting the Board tab in the top bar), previewing each view with the same layout and listing drill-down rows below it. The standalone `pancode board view --watch` CLI remains available for external inspection of written board files, though opening Board from Chat no longer spawns an external dock pane.
 
 ## Dock geometry
 

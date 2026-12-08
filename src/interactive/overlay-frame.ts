@@ -127,6 +127,12 @@ export class FocusBox extends Box {
 		}
 	}
 
+	setDisplayedBodyRows(rows: number): void {
+		for (const child of this.children) {
+			if (isDisplayedRowAware(child)) child.setDisplayedBodyRows(rows);
+		}
+	}
+
 	handleInput(data: string): void {
 		if (this.onInput) {
 			this.onInput(data);
@@ -773,6 +779,19 @@ export function isRowBudgeted(child: Component): child is Component & RowBudgete
 }
 
 /**
+ * A body that also wants to know how many of its rendered rows are actually on
+ * screen right now, which can be fewer than `setBodyRows` while a full-canvas
+ * opening spring reveals the surface from the top.
+ */
+export interface DisplayedRowAwareBody {
+	setDisplayedBodyRows(rows: number): void;
+}
+
+function isDisplayedRowAware(child: Component): child is Component & DisplayedRowAwareBody {
+	return typeof (child as Partial<DisplayedRowAwareBody>).setDisplayedBodyRows === "function";
+}
+
+/**
  * A body that is told how many cells the rail under it has for keys, so it can
  * draw in its own rows every key the rail will drop. The rail at 60 columns
  * holds four short entries; a row with six keys and a way out cannot be
@@ -864,11 +883,18 @@ export class PancodeOverlayFrame implements Component {
 		if (isRailAware(this.child)) this.child.setRailRoom(Math.max(0, Math.floor(cells)));
 	}
 
+	/** The composer says how many body rows are actually displayed this frame (e.g. while a canvas spring expands). */
+	setDisplayedBodyRows(rows: number): void {
+		if (isDisplayedRowAware(this.child)) this.child.setDisplayedBodyRows(Math.max(0, Math.floor(rows)));
+	}
+
 	render(width: number): string[] {
 		this.syncSkin();
 		const boxWidth = Math.max(5, Math.min(this.boxWidth > 0 ? this.boxWidth : width, width));
 		const contentWidth = Math.max(1, boxWidth - 4);
-		if (isRowBudgeted(this.child)) this.child.setBodyRows(this.rowBudget > 0 ? Math.max(1, this.rowBudget - 2) : 0);
+		const bodyBudget = this.rowBudget > 0 ? Math.max(1, this.rowBudget - 2) : 0;
+		if (isRowBudgeted(this.child)) this.child.setBodyRows(bodyBudget);
+		if (isDisplayedRowAware(this.child)) this.child.setDisplayedBodyRows(bodyBudget);
 		const childLines = this.child.render(contentWidth);
 		const titleText = typeof this.title === "function" ? this.title() : this.title;
 		const hint = typeof this.footerHint === "function" ? this.footerHint(contentWidth + 2) : this.footerHint;

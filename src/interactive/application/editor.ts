@@ -127,6 +127,9 @@ export function createAppEditor(scope: ApplicationScope) {
 			});
 			return;
 		}
+		if (!text.trimStart().toLowerCase().startsWith("/board")) {
+			scope.slashOriginOverlay = null;
+		}
 		editorSubmit.submitEditorText(text);
 	};
 	setRestartHost((text) => {
@@ -154,6 +157,9 @@ export function createAppEditor(scope: ApplicationScope) {
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
 		isFooterExpanded: () => footer.isExpanded(),
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
+		onDispatchBoardTick: () => scope.appPresentation.agentsPeers.refresh(),
+		hasLivePeers: () => scope.appPresentation.agentsPeers.hasLivePeers(),
+		refreshPeers: () => scope.appPresentation.agentsPeers.refresh(),
 	});
 	/**
 	 * The one transcript reset. The chat panel and the worker fold are two views

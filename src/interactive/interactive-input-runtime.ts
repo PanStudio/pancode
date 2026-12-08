@@ -21,7 +21,7 @@ import type {
 	ApplicationIntervalHandle,
 	ApplicationSignalCoordinator,
 } from "./application-controller.js";
-import { createApplicationController, SURFACE_ACTION_ORDER } from "./application-controller.js";
+import { createApplicationController, PANEL_ACTION_ORDER, SURFACE_ACTION_ORDER } from "./application-controller.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import type { KeyBindingDeps } from "./interactive-key-actions.js";
@@ -34,6 +34,7 @@ import { createLeaderMenu, leaderMenuRows } from "./leader-menu.js";
 import { motionClockFor } from "./motion.js";
 import type { OverlayState } from "./overlay-lifecycle.js";
 import { routeOverlayKey } from "./overlay-lifecycle.js";
+import type { PanelId } from "./panel-router.js";
 import { permissionEscapeLayers } from "./permission-hint.js";
 import { createQuickHelp } from "./quick-help.js";
 import type { RenderInputAction } from "./render-trace.js";
@@ -94,6 +95,10 @@ export interface InteractiveInputRuntimeDeps {
 		toggleBoard?(): void;
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
+		/** Jump directly to a top-bar panel (Chat | Agents | Tasks | Board | Views). */
+		selectPanel?(panel: PanelId): boolean;
+		/** True while top-bar panel switches are allowed from the current screen. */
+		canSwitchPanel?(): boolean;
 	};
 	overlay: {
 		getState(): OverlayState;
@@ -143,11 +148,16 @@ export interface InteractiveInputRuntimeDeps {
 		scrollDetail?(direction: -1 | 1): void;
 		cancelArmed?(): boolean;
 		armCancel?(on: boolean): void;
+		isInlineSteerOpen?(): boolean;
 	};
 	/** Enter in the workers view; false falls through to the detail toggle. */
 	watchSelectedDispatch: () => boolean;
 	steerSelectedDispatch: () => void;
 	cancelSelectedDispatch: () => void;
+	openInlineSteer?: () => void;
+	handleInlineSteerInput?: (data: string) => void;
+	focusSelectedPeer?: () => boolean;
+	onSlashCommandFromOverlay?: (from: OverlayState) => void;
 	cancelActiveEditorBash: () => boolean;
 	isStreaming: () => boolean;
 	cancelActiveRun: () => void;
@@ -322,9 +332,18 @@ function buildOverlayKeyDeps(
 		...(deps.overlay.openCollectivesOverlayState
 			? { openCollectives: () => deps.overlay.openCollectivesOverlayState?.() }
 			: {}),
-		startSlashCommand: typeIntoEditor,
+		startSlashCommand: (data, fromOverlay) => {
+			if (fromOverlay !== undefined) deps.onSlashCommandFromOverlay?.(fromOverlay);
+			typeIntoEditor(data);
+		},
 		steerSelectedDispatch: deps.steerSelectedDispatch,
 		cancelSelectedDispatch: deps.cancelSelectedDispatch,
+		...(deps.dispatchBoard.isInlineSteerOpen
+			? { isInlineSteerOpen: () => deps.dispatchBoard.isInlineSteerOpen?.() === true }
+			: {}),
+		...(deps.openInlineSteer ? { openInlineSteer: deps.openInlineSteer } : {}),
+		...(deps.handleInlineSteerInput ? { handleInlineSteerInput: deps.handleInlineSteerInput } : {}),
+		...(deps.focusSelectedPeer ? { focusSelectedPeer: deps.focusSelectedPeer } : {}),
 		confirmCancelSelectedDispatch: () => {
 			const board = deps.dispatchBoard;
 			if (board.armCancel === undefined || board.cancelArmed === undefined) return true;
@@ -335,6 +354,40 @@ function buildOverlayKeyDeps(
 		},
 		disarmCancelSelectedDispatch: () => deps.dispatchBoard.armCancel?.(false),
 		cancelAskUser: () => deps.overlay.cancelAskUser(),
+	};
+}
+
+const SGR_POINTER = new RegExp(`^${String.fromCharCode(27)}\\[<(\\d+);(\\d+);(\\d+)([Mm])$`);
+
+/** Allow left-button clicks on the fullscreen top panel bar (`row === 1`) through panel overlays while keeping drag-selection intact. */
+function createHeaderPointerGate(
+	tui: ApplicationInputTui | undefined,
+	canSwitchPanel: () => boolean,
+): { track(data: string): void; allowOverlay(data: string): boolean } {
+	let active = false;
+	return {
+		track(data: string): void {
+			if (!(tui instanceof TuiAltScreen)) return;
+			const match = SGR_POINTER.exec(data);
+			if (!match) return;
+			const button = Number(match[1]);
+			if ((button & 64) !== 0 || match[4] === "m" || (button & 32) !== 0) return;
+			const visible = tui.terminal.rows >= 20 && tui.terminal.columns >= 44;
+			active = visible && Number(match[3]) === 1 && (button & 3) === 0 && canSwitchPanel();
+		},
+		allowOverlay(data: string): boolean {
+			if (!(tui instanceof TuiAltScreen)) return false;
+			const match = SGR_POINTER.exec(data);
+			if (!match) return false;
+			const button = Number(match[1]);
+			if ((button & 64) !== 0) return false;
+			if (match[4] === "m") {
+				if (!active) return false;
+				active = false;
+				return true;
+			}
+			return active;
+		},
 	};
 }
 
@@ -412,6 +465,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		interruptWithMessage: deps.editorSubmit.interruptFromEditor,
 		restoreQueuedFollowUps: deps.editorSubmit.restoreQueuedFollowUpsToEditor,
 		openQueueNavigator: deps.actions.openQueueNavigator,
+		...(deps.actions.selectPanel ? { selectPanel: deps.actions.selectPanel } : {}),
 	});
 	const focused = () => (deps.tui ? focusedComponent(deps.tui) : null);
 	const search = () => (deps.tui instanceof TuiAltScreen && deps.tui.isSearchFocused ? deps.tui : null);
@@ -424,13 +478,22 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				tree: "pancode.session.tree",
 				"dispatch-board": "pancode.dispatchBoard.toggle",
 				tasks: "pancode.tasks.open",
+				board: "pancode.board.toggle",
 				"queue-navigator": "pancode.queue.open",
 			}) as Partial<Record<OverlayState, PancodeKeybinding>>
 		)[deps.overlay.getState()];
-	const canToggleOwner = () => deps.overlay.getState() === "dispatch-board" || owner().keyboardScope === "browse";
+	const canToggleOwner = () =>
+		deps.overlay.getState() === "dispatch-board" ||
+		deps.overlay.getState() === "board" ||
+		owner().keyboardScope === "browse";
 	/** Runs from every scope, as its direct key does (FX-13). */
 	const surfaceAction = (id: Keybinding | undefined): boolean =>
 		(SURFACE_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "");
+	const panelAction = (id: Keybinding | undefined): boolean =>
+		(PANEL_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "") ||
+		id === "pancode.board.toggle" ||
+		id === "pancode.dispatchBoard.toggle";
+	const canSwitchPanel = (): boolean => deps.actions.canSwitchPanel?.() === true;
 	const targets = (): ReadonlyArray<LeaderTarget> => {
 		// Viewport actions work only in the fullscreen layout, so the default layout does not list them.
 		const all = deps.keybindings
@@ -443,6 +506,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				: all.filter(
 						({ id }) =>
 							surfaceAction(id) ||
+							(canSwitchPanel() && panelAction(id)) ||
 							(id === ownerAction() && canToggleOwner()) ||
 							(id === "tui.editor.undo" &&
 								(owner().keyboardScope === "edit" || deps.overlay.getState() === "permission-confirm")),
@@ -544,6 +608,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			return true;
 		}
 		if (surfaceAction(id)) return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
+		if (panelAction(id) && canSwitchPanel()) return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
 		if (deps.overlay.getState() !== "closed") {
 			if (id === ownerAction() && canToggleOwner()) deps.overlay.closeOverlay();
 			return true;
@@ -564,9 +629,15 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		},
 	});
 
+	const headerPointer = createHeaderPointerGate(
+		deps.tui,
+		() => !search() && !leaderKeys.isPending() && canSwitchPanel(),
+	);
 	const removeReload = deps.keybindings.onReload?.(() => leaderKeys.reset());
 	controller = createApplicationController({
 		...(deps.extensionKey ? { extensionKey: deps.extensionKey } : {}),
+		canSwitchPanel,
+		allowOverlayPointer: headerPointer.allowOverlay,
 		routeComposerKey: (data) => {
 			if (deps.keybindings.matches(data, "tui.altScreen.search") && !(deps.tui instanceof TuiAltScreen)) {
 				deps.explainSearchUnavailable?.();
@@ -653,6 +724,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					),
 				);
 				deps.requestRender();
+			} else if (state === "dispatch-board" && deps.dispatchBoard.isInlineSteerOpen?.() === true) {
+				deps.handleInlineSteerInput?.("\x1b");
+				deps.requestRender();
 			} else if (focused()?.handleInput) {
 				focused()?.handleInput?.(owner().ownsCtrlC === true ? "\x03" : "\x1b");
 				deps.requestRender();
@@ -675,6 +749,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			const editable =
 				deps.overlay.getState() === "closed" ||
 				deps.overlay.getState() === "permission-confirm" ||
+				(deps.overlay.getState() === "dispatch-board" && deps.dispatchBoard.isInlineSteerOpen?.() === true) ||
 				search() !== null ||
 				owner().keyboardScope === "edit";
 			if (editable && (decodePrintableKey(data) !== undefined || deps.keybindings.matches(data, "tui.input.newLine")))
@@ -799,6 +874,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			if (deps.tui) motionClockFor(deps.tui).setFocused(focus);
 			if (focus) deps.onFocusIn?.();
 		}
+		headerPointer.track(data);
 		deps.onInputIngress?.(classifyInputAction(data, deps), data);
 		if (data.length > 0 && !isKeyRelease(data)) deps.overlay.noteOperatorPresence?.();
 		// Enter arriving before the parked card mounts must neither submit a
@@ -849,6 +925,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		tasks: "Tasks",
 		decisions: "Decisions",
 		memory: "Memory",
+		board: "Board",
 		view: "View",
 		model: "Model",
 		"model-scope": "Model cycle set",

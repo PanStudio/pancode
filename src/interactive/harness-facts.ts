@@ -343,6 +343,7 @@ export interface HarnessFactsSource {
 	contextOccupancy(): ContextOccupancyFacts;
 	loops(): ReadonlyArray<JobRecord>;
 	taskBoard(): TaskBoardSnapshot | null;
+	operatorInboxWaiting(): number;
 	liveDispatchRows(): ReadonlyArray<DispatchBoardRow>;
 	/** Lightweight O(1) stamp of the current connection's availability/health for idle chrome memoization. */
 	connectionHealthKey(): string;
@@ -923,6 +924,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		contextOccupancy,
 		loops,
 		taskBoard,
+		operatorInboxWaiting: () => producers.getOperatorInboxWaiting?.() ?? 0,
 		liveDispatchRows,
 		connectionHealthKey,
 		route,

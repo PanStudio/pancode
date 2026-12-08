@@ -447,13 +447,13 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		name: "board",
 		rank: 3,
 		acp: false,
-		description: "Show or hide the board dock: the analysis views beside the chat",
+		description: "Show or hide the Board panel: Data, Chart, and Experiment views in-process",
 		group: "PanCode",
 		kinds: ["board"],
 		args: { positionals: [{ name: "view", required: false }], subcommands: { hide: {}, close: {} } },
 		subcommandDescriptions: {
-			hide: "Park the board dock; its views keep their place",
-			close: "Close the board dock",
+			hide: "Close the Board panel and return to Chat",
+			close: "Close the Board panel and return to Chat",
 		},
 		fromArgs(parsed) {
 			if (parsed.error) return usageError("board", parsed.error);
@@ -464,22 +464,20 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		handle(command, ctx) {
 			if (command.kind !== "board") return;
-			const panes = ctx.panes;
-			if (!panes) {
-				ctx.notice("info", `${panesInactiveWords("the board dock is inactive")}. /view board shows the same views here`);
+			if (!ctx.openBoard) {
+				ctx.notice("info", "Board panel is only available in interactive mode; /view board lists the same views.");
 				return;
 			}
-			const runLocal = ctx.runLocalOperation ?? ((operation: () => Promise<void>) => void operation());
-			runLocal(async () => {
-				const result = await panes.board(command.action);
-				if (result.status === "opened" || result.status === "shown")
-					ctx.notice("success", `Board dock ${result.status}. Tab cycles views in it; /board hides it.`);
-				else if (result.status === "hidden") ctx.notice("info", "Board dock hidden; /board shows it again.");
-				else if (result.status === "closed") ctx.notice("info", "Board dock closed.");
-				else if (result.status === "not-found")
-					ctx.notice("warn", `No board view is called ${result.view}. Views: ${result.views.join(", ")}.`);
-				else ctx.notice("warn", result.reason);
-			});
+			const result = ctx.openBoard(command.action);
+			if (result.status === "not-found") {
+				ctx.notice("warn", `No board view is called ${result.view}. Views: ${result.views.join(", ")}.`);
+			} else if (result.status === "not-open") {
+				ctx.notice("warn", "The Board panel is not open.");
+			} else if (result.status === "busy") {
+				ctx.notice("info", "Close the active dialog before opening Board.");
+			} else if (result.status === "closed" && (command.action === "hide" || command.action === "close")) {
+				ctx.notice("info", "Board panel closed.");
+			}
 		},
 	},
 ];

@@ -89,6 +89,14 @@ export function createDispatchSteering(deps: DispatchSteeringDeps): DispatchStee
 			deps.notify("info", "no fleet run is selected", "dispatch-board:cancel");
 			return;
 		}
+		if (row.peer !== undefined) {
+			deps.notify(
+				"info",
+				`${row.peer.label} is a peer pane; press f to focus it or close it with /panes close`,
+				`dispatch-board:cancel:${row.runId}`,
+			);
+			return;
+		}
 		if (row.plan !== undefined) {
 			cancelPlan(row);
 			return;

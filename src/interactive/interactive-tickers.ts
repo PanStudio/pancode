@@ -31,6 +31,12 @@ export interface InteractiveTickersDeps {
 	isFooterExpanded: () => boolean;
 	/** Bound to TaskBoardStore.cachedSnapshot; repaint must never fold the session ledger. */
 	getTaskBoard?: TaskBoardStore["cachedSnapshot"];
+	/** Periodic refresh hook while the Agents hub is open (polls coding-peer states). */
+	onDispatchBoardTick?: () => void;
+	/** True while at least one coding-peer pane is open so background badge polling stays active only when needed. */
+	hasLivePeers?: () => boolean;
+	/** Refresh coding-peer pane states for top-bar Needs-input badges while peers exist. */
+	refreshPeers?: () => void;
 	scheduleInterval?: (callback: () => void, intervalMs: number) => InteractiveTickerHandle;
 	clearScheduledInterval?: (handle: InteractiveTickerHandle) => void;
 }
@@ -82,13 +88,14 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 
 	const startDispatchBoardTicker = (): void => {
 		stopDispatchBoardTicker();
-		// The board renders statelessly; update its elapsed times once a second.
+		// The board renders statelessly; update its elapsed times and peer states once a second.
 		dispatchBoardTicker = scheduleInterval(() => {
 			// Opening the board starts this ticker again, so a closed board needs none.
 			if (deps.getOverlayState() !== "dispatch-board") {
 				stopDispatchBoardTicker();
 				return;
 			}
+			deps.onDispatchBoardTick?.();
 			deps.tui.requestRender();
 		}, 1_000);
 		// Process liveness belongs to the application controller's keepAlive
@@ -109,7 +116,9 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 			deps.dispatchBoardStore.reconcile();
 			const taskNeedsRender = renderTaskIsland();
 			const fleetActive = (deps.dispatchBoardStore.liveRows?.() ?? deps.dispatchBoardStore.activeRows()).length > 0;
-			if (!deps.contextActivityStore.active() && !contextIslandVisible && !fleetActive && !taskNeedsRender) {
+			const peersLive = deps.hasLivePeers?.() === true;
+			if (peersLive) deps.refreshPeers?.();
+			if (!deps.contextActivityStore.active() && !contextIslandVisible && !fleetActive && !taskNeedsRender && !peersLive) {
 				// Idle: reconciling copies every run and dispatch's whole snapshot, so the ticker sleeps.
 				// Every run event and context activity change repaints an island, and that wakes it. The
 				// reconcile this tick made still catches a retry dispatch scheduled as its run failed.

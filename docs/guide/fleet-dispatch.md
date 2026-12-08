@@ -2542,10 +2542,10 @@ hard block.
 - The context meter renders the worker's last-message context occupancy
   against the model's context window: healthy below 80 percent, warn from 80,
   critical from 95.
-- `/fleet` opens the Fleet Runs board: running, retrying and finished runs with their
-  actual host. `←` on an empty composer opens the same overlay, and so does `Alt+W` in a
-  session without a pane host. When terminal panes are active, `Alt+W` drives the
-  [workers dock](#workers-dock-and-dashboard) instead. Settings → Workers (`/settings workers`) holds
+- `/fleet`, `Alt+W` (`Ctrl+G` then `w`), and `←` on an empty composer open the in-process
+  Agents hub (grouped by Needs input, Running, and Completed, with live coding-peer rows
+  and inline `Space` steering/prompting). Pressing `w` on a selected run opens the
+  [workers dock](#workers-dock-and-dashboard) when terminal panes are active. Settings → Workers (`/settings workers`) holds
   the default worker, the standing placement preference, guided
   SSH add and optional Tailscale discovery, and host rows with readiness and capacity.
   Open an SSH row for evidence, timestamps, a recorded test, installation preview or
@@ -2600,16 +2600,7 @@ A session with terminal panes ([Panes and the Files Pane](panes-and-files.md)) c
 
 #### Workers key
 
-`Alt+W` (action `pancode.dispatchBoard.toggle`, leader suffix `w`) is the workers key. With a pane host its single tap settles to one of these:
-
-| State | Single tap |
-| --- | --- |
-| No dock | Opens the dock on the board. The keyboard stays in PanCode. When the dock cannot open (a pane narrower than 80 columns, a host that refuses the split), opens the Fleet Runs board instead and says why. |
-| Dock parked | Shows it at its remembered share, on whatever it was showing. The keyboard stays in PanCode. |
-| Dock visible | Parks it. The dashboard keeps running with its state. |
-| No pane host | Opens or closes the Fleet Runs board overlay. |
-
-A second tap within 400 ms of the first closes the dock and ends the dashboard process. A single tap has no added delay. Pressed inside the dock, `Alt+W` reaches PanCode through the tap file, so the same key parks the dock, returns the keyboard to PanCode and counts toward the double tap. `q` inside the dock also parks it and returns the keyboard, without arming the double tap. While the Fleet Runs board is open, `Alt+W` closes it.
+`Alt+W` (action `pancode.dispatchBoard.toggle`, leader suffix `w`) toggles the in-process Agents hub in any terminal, with or without a pane host. To open or retarget the external workers dock for a running worker when terminal panes are active, select the run in the Agents hub and press `w` (or run `/panes show <run>`). Pressing `q` inside the workers dock parks it and returns focus to PanCode.
 
 The dock splits to the right of PanCode's pane and takes `interface.panes.workers.ratio` of the width (default `0.34`, range `0.05` to `0.5`) but never fewer than 40 columns, which is half of an 80-column terminal. A session pane too narrow for 40 columns at half its width refuses the dock with `the workers dock needs 40 cells and at most half of <n> is available`.
 

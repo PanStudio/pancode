@@ -39,6 +39,8 @@ export interface LayoutOptions {
 	getFactsRevision?: () => number;
 	/** Cheap key for non-facts state affecting above-editor regions. */
 	getBottomRegionKey?: () => string;
+	/** Called whenever the header strip's rendered row count changes. */
+	onHeaderRows?: (rows: number) => void;
 	/**
 	 * Repaint the whole screen after this frame. The regular root asks for it when a docked surface shrinks under a
 	 * transcript taller than the terminal: the main screen cannot scroll back down, so the rows it gave up would stay
@@ -89,6 +91,7 @@ function bottomRegionManagerOf(parts: LayoutParts, options: LayoutOptions): Bott
 		...(options.getTerminalRows ? { getTerminalRows: options.getTerminalRows } : {}),
 		...(options.getFactsRevision ? { getFactsRevision: options.getFactsRevision } : {}),
 		...(options.getBottomRegionKey ? { getBottomRegionKey: options.getBottomRegionKey } : {}),
+		...(options.onHeaderRows ? { onHeaderRows: options.onHeaderRows } : {}),
 	});
 }
 

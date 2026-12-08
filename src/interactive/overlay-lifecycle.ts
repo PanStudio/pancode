@@ -188,6 +188,7 @@ export interface OverlayLifecycleController {
 	openDecisionsOverlayState(): void;
 	openMemoryOverlayState(): void;
 	openRewindOverlayState(): void;
+	openBoardOverlayState(requestedView?: string): import("../session-control/slash-command-types.js").BoardSlashOutcome;
 	openViewOverlayState(initialFilter?: string): void;
 	/** `/btw <question>`: one side-question round rendered in its own overlay. */
 	openSideQuestionOverlayState(question: string): void;
@@ -630,6 +631,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openDecisionsOverlayState: overlayGeneralOpeners.openDecisions,
 		openMemoryOverlayState: overlayGeneralOpeners.openMemory,
 		openRewindOverlayState: overlayGeneralOpeners.openRewind,
+		openBoardOverlayState: overlayGeneralOpeners.openBoard,
 		openViewOverlayState: overlayGeneralOpeners.openView,
 		openSideQuestionOverlayState: overlayGeneralOpeners.openSideQuestion,
 		openDraftOverlayState: overlayGeneralOpeners.openDraft,

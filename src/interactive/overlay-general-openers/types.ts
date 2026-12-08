@@ -24,6 +24,7 @@ import type { ResearchOpenRequest } from "../../lib/research/types.js";
 import type { ChatLoop, DraftOutcome, QueuedChatMessage } from "../../session-control/chat-loop.js";
 import type { OutOfTurnRoute } from "../../session-control/side-question.js";
 import type {
+	BoardSlashOutcome,
 	ContextClearCommandOptions,
 	FleetRunStartOptions,
 	UsageTab,
@@ -209,6 +210,7 @@ export interface OverlayGeneralOpeners {
 	openMemory(): void;
 	/** `/rewind`: this session's workspace snapshots, a preview, then a confirmed restore. */
 	openRewind(): void;
+	openBoard(requestedView?: string): BoardSlashOutcome;
 	openView(initialFilter?: string): void;
 	toggleDispatchBoard(): void;
 	/** `/fleet collectives`, or `c` on Fleet Runs: the session's collectives beside Fleet Runs, read only. */

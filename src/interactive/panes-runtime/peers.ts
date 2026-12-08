@@ -319,7 +319,11 @@ export function createPanesPeerOperations(
 			if (Buffer.byteLength(text, "utf8") > 8_192) {
 				return { status: "refused", reason: "pane input exceeds 8192 UTF-8 bytes" };
 			}
-			const match = ctx.matchOwnedPane(handoffPanes(ctx.mux.list()), request.target);
+			const ownedPeers = handoffPanes(ctx.mux.list());
+			const match =
+				request.paneId !== undefined
+					? (ownedPeers.find((record) => record.ref.paneId === request.paneId) ?? null)
+					: ctx.matchOwnedPane(ownedPeers, request.target);
 			if (!match) return { status: "not-found", target: request.target };
 			const paneId = match.ref.paneId;
 			const display = paneDisplayName(match);

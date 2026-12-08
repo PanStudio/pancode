@@ -226,7 +226,37 @@ export function createAppSlash(scope: ApplicationScope) {
 		openDecisions: () => scope.overlayLifecycle.openDecisionsOverlayState(),
 		openMemory: () => scope.overlayLifecycle.openMemoryOverlayState(),
 		...(deps.seedTaskMemory ? { seedTaskMemory: deps.seedTaskMemory } : {}),
-		openView: (filter) => scope.overlayLifecycle.openViewOverlayState(filter),
+		openBoard: (action) => {
+			const panelRouter = scope.appPresentation.panelRouter;
+			const origin = scope.slashOriginOverlay ?? null;
+			scope.slashOriginOverlay = null;
+			const boardWasOpen = scope.overlayLifecycle.getState() === "board" || origin === "board";
+			if (action === "hide" || action === "close") {
+				if (boardWasOpen) {
+					if (scope.overlayLifecycle.getState() === "board") panelRouter.select("chat");
+					return { status: "closed" };
+				}
+				return { status: "not-open" };
+			}
+			if (action === "toggle") {
+				if (boardWasOpen) {
+					if (scope.overlayLifecycle.getState() === "board") panelRouter.select("chat");
+					return { status: "closed" };
+				}
+				if (!panelRouter.canSwitch()) return { status: "busy" };
+				if (scope.overlayLifecycle.getState() !== "closed") scope.overlayLifecycle.closeOverlay();
+				return scope.overlayLifecycle.openBoardOverlayState();
+			}
+			if (!panelRouter.canSwitch()) return { status: "busy" };
+			if (scope.overlayLifecycle.getState() !== "closed" && scope.overlayLifecycle.getState() !== "board") {
+				scope.overlayLifecycle.closeOverlay();
+			}
+			return scope.overlayLifecycle.openBoardOverlayState(action.view);
+		},
+		openView: (filter) => {
+			scope.appPresentation.panelRouter.noteViewOpened(filter);
+			scope.overlayLifecycle.openViewOverlayState(filter);
+		},
 		...(deps.panes ? { panes: deps.panes } : {}),
 		attach: attachController,
 		...(loopJobs ? { jobs: loopJobs.jobs } : {}),

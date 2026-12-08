@@ -37,6 +37,15 @@ export const SURFACE_ACTION_ORDER = [
 	"pancode.output.cycle",
 ] as const satisfies ReadonlyArray<PancodeKeybinding>;
 
+/** Direct top-bar panel switches: work from Chat and from any mounted internal panel, never over blocking modals. */
+export const PANEL_ACTION_ORDER = [
+	"pancode.panel.chat",
+	"pancode.panel.agents",
+	"pancode.panel.tasks",
+	"pancode.panel.board",
+	"pancode.panel.views",
+] as const satisfies ReadonlyArray<PancodeKeybinding>;
+
 export const GLOBAL_ACTION_ORDER = [
 	"pancode.suspend",
 	"pancode.status.toggle",
@@ -50,6 +59,7 @@ export const GLOBAL_ACTION_ORDER = [
 	"pancode.dispatch.background",
 	"pancode.model.select",
 	"pancode.hub.toggle",
+	...PANEL_ACTION_ORDER,
 	// Backward stays ahead of forward so prefix-overlapping user bindings keep
 	// the same more-specific-first behavior as the original input listener.
 	"pancode.model.cycleBackward",
@@ -108,6 +118,10 @@ export interface ApplicationControllerDeps {
 	closeSearch?: () => void;
 	/** Run a pointer report through the fullscreen text selection only, past a modal overlay. */
 	selectPastOverlay?: (data: string) => void;
+	/** Allow a pointer report through to the TUI layout while an internal panel is open (headerStrip clicks). */
+	allowOverlayPointer?: (data: string) => boolean;
+	/** True while direct panel switching (`Alt+1..5`) is permitted from the active overlay. */
+	canSwitchPanel?: () => boolean;
 	forwardFocusedInput?: (data: string) => void;
 	cancelFocusedOwner?: () => void;
 	isAutocompleteVisible?: () => boolean;
@@ -456,6 +470,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		if (report === "focus") return undefined;
 		if (report === "pointer") {
 			if (!overlayOwnsInput(deps.getOverlayState())) return undefined;
+			if (deps.allowOverlayPointer?.(data) === true) return undefined;
 			deps.selectPastOverlay?.(data);
 			return { consume: true };
 		}
@@ -477,6 +492,11 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		// forwards everything to its box, so checking after them swallowed the key.
 		if (deps.isSearchFocused?.() || overlayOwnsInput(deps.getOverlayState())) {
 			for (const id of SURFACE_ACTION_ORDER) {
+				if (deps.matchesAction(data, id) && deps.dispatchAction(id)) return { consume: true };
+			}
+		}
+		if (!deps.isSearchFocused?.() && overlayOwnsInput(deps.getOverlayState()) && deps.canSwitchPanel?.() === true) {
+			for (const id of [...PANEL_ACTION_ORDER, "pancode.dispatchBoard.toggle" as const, "pancode.board.toggle" as const]) {
 				if (deps.matchesAction(data, id) && deps.dispatchAction(id)) return { consume: true };
 			}
 		}

@@ -12,10 +12,10 @@ import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { holdExitSummaryForLauncher } from "../../domains/panes/workspace/exit-summary-handoff.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
-import { TuiAltScreen } from "../../engine/tui.js";
+import { matchesKey, TuiAltScreen } from "../../engine/tui.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
-import { pressBoardKey, pressFilesKey } from "../interactive-dock-keys.js";
+import { pressFilesKey } from "../interactive-dock-keys.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
@@ -35,6 +35,7 @@ export function createAppInput(scope: ApplicationScope) {
 	const { updateAbort, extensionPane, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
 		scope.appExtensions;
 	const {
+		panelRouter,
 		presentation,
 		keybindings,
 		footer,
@@ -60,6 +61,9 @@ export function createAppInput(scope: ApplicationScope) {
 	const {
 		cancelSelectedDispatch,
 		steerSelectedDispatch,
+		openInlineSteer,
+		handleInlineSteerInput,
+		focusSelectedPeer,
 		cancelActiveRun,
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
@@ -71,7 +75,6 @@ export function createAppInput(scope: ApplicationScope) {
 		detachedBatchWake,
 		watchPane,
 		detachWatchPane,
-		pressWorkersKey,
 		cycleOutputStyle,
 		detachWorkersDockKey,
 		boardDock,
@@ -226,8 +229,16 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 			backgroundActiveDispatch,
 			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
-			toggleWorkersDock: () => pressWorkersKey("composer"),
-			toggleBoard: () => pressBoardKey(deps, notify, dockKeys, "composer"),
+			toggleWorkersDock: () => {
+				if (panelRouter.activePanel() === "agents") panelRouter.select("chat");
+				else panelRouter.select("agents");
+			},
+			toggleBoard: () => {
+				if (panelRouter.activePanel() === "board") panelRouter.select("chat");
+				else panelRouter.select("board");
+			},
+			selectPanel: (panel) => panelRouter.select(panel),
+			canSwitchPanel: () => !(scope.arcade?.isOpen() === true) && panelRouter.canSwitch(),
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),
@@ -266,10 +277,17 @@ export function createAppInput(scope: ApplicationScope) {
 			detailExpanded: () => dispatchBoard.detailExpanded(),
 			cancelArmed: () => dispatchBoard.cancelArmed(),
 			armCancel: (on) => dispatchBoard.armCancel(on),
+			isInlineSteerOpen: () => dispatchBoard.isInlineSteerOpen(),
 		},
 		watchSelectedDispatch,
 		steerSelectedDispatch,
 		cancelSelectedDispatch,
+		openInlineSteer,
+		handleInlineSteerInput,
+		focusSelectedPeer,
+		onSlashCommandFromOverlay: (from) => {
+			scope.slashOriginOverlay = from;
+		},
 		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
 		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
 		isStreaming: () =>
@@ -416,7 +434,15 @@ export function createAppInput(scope: ApplicationScope) {
 				scope.reportOffers?.poke();
 				const overlayState = scope.overlayLifecycle.getState();
 				try {
-					return listener(data);
+					const result = listener(data);
+					if (
+						scope.slashOriginOverlay != null &&
+						(scope.overlayLifecycle.getState() !== "closed" ||
+							(!matchesKey(data, "enter") && !editor.getText().startsWith("/")))
+					) {
+						scope.slashOriginOverlay = null;
+					}
+					return result;
 				} catch (error) {
 					if (overlayState === "closed") throw error;
 					scope.overlayLifecycle.closeOverlay();

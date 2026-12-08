@@ -3,6 +3,7 @@
 
 /** Keybinding dispatch: which action a matched key runs, and the harness feature it records. */
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
+import type { PanelId } from "./panel-router.js";
 
 export interface KeyBindingDeps {
 	/**
@@ -41,6 +42,8 @@ export interface KeyBindingDeps {
 	interruptWithMessage: () => void;
 	restoreQueuedFollowUps: () => void;
 	openQueueNavigator: () => void;
+	/** Switch directly to one of the five internal top-bar panels. */
+	selectPanel?: (panel: PanelId) => boolean;
 }
 
 const ACTION_FEATURES: Partial<Record<PancodeKeybinding, string>> = {
@@ -131,6 +134,16 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 			if (deps.canExit && !deps.canExit()) return false;
 			deps.requestShutdown();
 			return true;
+		case "pancode.panel.chat":
+			return deps.selectPanel?.("chat") ?? false;
+		case "pancode.panel.agents":
+			return deps.selectPanel?.("agents") ?? false;
+		case "pancode.panel.tasks":
+			return deps.selectPanel?.("tasks") ?? false;
+		case "pancode.panel.board":
+			return deps.selectPanel?.("board") ?? false;
+		case "pancode.panel.views":
+			return deps.selectPanel?.("views") ?? false;
 		case "pancode.leader":
 			return false;
 	}

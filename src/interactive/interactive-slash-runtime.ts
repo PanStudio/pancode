@@ -208,6 +208,7 @@ export interface InteractiveSlashRuntimeDeps {
 	openDecisions: () => void;
 	openMemory: () => void;
 	seedTaskMemory?: () => TaskMemorySeedCommandResult;
+	openBoard?: SlashCommandContext["openBoard"];
 	openView: (filter?: string) => void;
 	/** Pane-layer operations behind `/panes`. Absent when the mux resolved to `none`. */
 	panes?: PanesOperations;
