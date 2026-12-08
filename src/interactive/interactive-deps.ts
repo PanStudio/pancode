@@ -297,6 +297,12 @@ export interface InteractiveDeps {
 	 * as a notice than as a keypress that changes no pixel.
 	 */
 	onBackgroundDispatch?: () => { ok: boolean; message: string };
+	/**
+	 * Supplied initial expanded/collapsed state for the managed-window Projects/Fleet side rail.
+	 * Omitted while startup expanded vs collapsed remains undecided by the operator so production
+	 * never invents a startup default.
+	 */
+	initialSidebarRailExpanded?: boolean;
 	onShutdown: () => Promise<void>;
 }
 

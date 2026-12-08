@@ -804,6 +804,7 @@ Three rules cover every key:
 | `Shift+Tab` | `t` | Cycle supported thinking effort for this session | `/thinking` |
 | `Alt+O` | `o` | Cycle output detail: compact, standard, detailed | |
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
+| `Alt+H` | `h` | Expand or collapse the Projects/Fleet side rail in a managed window | |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
 | `Alt+W` | `w` | Toggle the in-process Agents hub | `/fleet` |
 | `Alt+E` | `e` | Show or hide the files pane (first tap), close it (second tap within 400 ms); bound inside Yazi too | `/files` |

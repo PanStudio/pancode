@@ -157,6 +157,7 @@ export function createAppInput(scope: ApplicationScope) {
 		tui,
 		onFocusIn: () => {
 			void scope.refreshLiveWorkspaceGit(true);
+			if (scope.sidebarRail?.isExpanded()) void scope.sidebarRail.refresh();
 		},
 		...extensionPane.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
 		hasQueuedMessages: () => {
@@ -229,6 +230,7 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 			backgroundActiveDispatch,
 			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
+			...(scope.sidebarRail ? { toggleSidebar: () => scope.sidebarRail?.toggle() ?? false } : {}),
 			toggleWorkersDock: () => {
 				if (panelRouter.activePanel() === "agents") panelRouter.select("chat");
 				else panelRouter.select("agents");

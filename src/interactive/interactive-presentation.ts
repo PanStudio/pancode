@@ -106,6 +106,8 @@ export interface InteractivePresentationDeps {
 	commandHidden?: (command: string) => boolean;
 	/** What an active extension workspace draws in place of the host's parts. */
 	workspaceSurfaces?: WorkspaceSurfaces;
+	/** Optional managed-window Projects/Fleet side rail mounted left of the fullscreen transcript/composer. */
+	sideRail?: Component;
 	getLifecycleHint?: () => string | null;
 	bus: TelemetryHub;
 	providers: ProvidersContract;

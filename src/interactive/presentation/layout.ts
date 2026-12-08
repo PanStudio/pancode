@@ -148,6 +148,7 @@ export function createPresentationLayout(
 			activity: scope.footer.activity,
 			editor,
 			footer: scope.footer.view,
+			...(deps.sideRail ? { sideRail: deps.sideRail } : {}),
 		},
 		{
 			mode: layoutMode,

@@ -20,6 +20,7 @@ import { createAppSlash } from "./application/slash.js";
 import { createAppStartup } from "./application/startup.js";
 import type { ApplicationController } from "./application-controller.js";
 import { presentContextCommands } from "./context-command-presentation.js";
+import { dockHeaderRows } from "./dock.js";
 import { createExitSummaryCollector } from "./exit-summary-collector.js";
 import type { InteractiveDeps } from "./interactive-deps.js";
 import { createProcessInteractiveShell, getActiveRenderTrace } from "./interactive-shell.js";
@@ -29,6 +30,7 @@ import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
 import { createSidebarNavController } from "./sidebar-nav.js";
+import { createSidebarRail, isManagedWindowRailEligible, type SidebarRail } from "./sidebar-rail.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
 
@@ -263,6 +265,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get sidebarNav() {
 			return sidebarNav;
 		},
+		get sidebarRail() {
+			return sidebarRail;
+		},
 		get appExtensions() {
 			return appExtensions;
 		},
@@ -311,6 +316,60 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	};
 	const appExtensions = createAppExtensions(scope);
 	const { updateAbort } = appExtensions;
+	const sidebarRail: SidebarRail | null =
+		deps.initialSidebarRailExpanded !== undefined &&
+		tui instanceof TuiAltScreen &&
+		isManagedWindowRailEligible({
+			mode: initialInterface?.mode ?? "regular",
+			panesAvailable: deps.mux?.available() === true,
+		})
+			? createSidebarRail({
+					initialExpanded: deps.initialSidebarRailExpanded,
+					getNav: () => scope.sidebarNav,
+					canInteract: () =>
+						!scope.leaderArmed &&
+						!(scope.arcade?.isOpen() === true) &&
+						!(tui instanceof TuiAltScreen && tui.isSearchFocused) &&
+						scope.overlayLifecycle?.getState() === "closed" &&
+						!scope.overlayLifecycle.isAskUserWaiting() &&
+						scope.overlayLifecycle.permissionCards().cardOnScreen() === null &&
+						deps.toolRegistry?.hasParkedCalls() !== true,
+					getToggleKeyLabel: () => scope.keybindings.actionLabel("pancode.sidebar.toggle") || null,
+					getAttentionCount: () =>
+						appPresentation.dispatchBoardStore
+							.rows()
+							.filter(
+								(row) =>
+									row.status === "running" &&
+									row.progress?.awaitingApproval === true &&
+									(row.progress.approvalWindow === undefined ||
+										(row.progress.approvalWindow.decider === "operator" && row.progress.approvalWindow.owner === undefined)),
+							).length,
+					getRefreshFingerprint: () => {
+						const cwd = deps.session?.current()?.cwd ?? process.cwd();
+						const rows = appPresentation.dispatchBoardStore.rows();
+						const runsSig = rows
+							.map(
+								(row) =>
+									`${row.runId}:${row.status}:${row.progress?.awaitingApproval ? 1 : 0}:${row.progress?.approvalWindow?.decider ?? ""}:${row.progress?.approvalWindow?.owner ?? ""}`,
+							)
+							.join(",");
+						return `${cwd}|${runsSig}`;
+					},
+					getTerminalColumns: () => terminal.columns,
+					getViewportRows: () => Math.max(1, (terminal.rows ?? process.stdout.rows ?? 24) - dockHeaderRows(tui)),
+					requestRender: () => tui.requestRender(),
+					onActionOutcome: (result) => {
+						const outcome = result.outcome;
+						if (
+							(outcome.status === "unavailable" || outcome.status === "stale" || outcome.status === "closed") &&
+							outcome.reason
+						) {
+							notify("info", outcome.reason, `sidebar:${result.kind}`);
+						}
+					},
+				})
+			: null;
 	const appPresentation = createAppPresentation(scope);
 	const { presentation, keybindings, chatPanel, notifications, notify, editor, chatRenderer } = appPresentation;
 	const appProjection = createAppProjection(scope);
@@ -332,7 +391,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			scope.overlayLifecycle.permissionCards().cardOnScreen() !== null ||
 			deps.toolRegistry?.hasParkedCalls() === true,
 		isOverlaySafeToLeave: (state) => {
-			if (state === "dispatch-board") return !appPresentation.dispatchBoard.cancelArmed();
+			if (state === "dispatch-board") {
+				return !appPresentation.dispatchBoard.cancelArmed() && !appPresentation.dispatchBoard.isInlineSteerOpen();
+			}
 			return state === "collectives" || state === "context-view" || state === "usage";
 		},
 		closeOverlay: () => scope.overlayLifecycle.closeOverlay(),
@@ -361,6 +422,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	try {
 		return await scope.applicationController.run;
 	} finally {
+		sidebarRail?.dispose();
 		workspaceFacts.dispose();
 		clearTimeout(scope.updateTimer);
 		updateAbort.abort();
