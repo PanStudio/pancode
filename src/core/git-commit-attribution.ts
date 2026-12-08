@@ -1011,15 +1011,19 @@ export function resolvePancodeCommitAuthorship(
 export function landCommitAttribution(
 	cwd: string,
 	message: string,
+	options: { agentId?: string } = {},
 ): { authorship: PancodeCommitAuthorship | null; message: string } {
 	const enabled = gitCommitAttributionEnabled();
 	const authorship = enabled && autonomousCommitAuthor() === "pancode" ? resolvePancodeCommitAuthorship(cwd) : null;
+	const agent = options.agentId === undefined ? {} : { agentId: options.agentId };
 	return {
 		authorship,
 		message:
 			authorship !== null
-				? attributeCommitMessage(message, {}, true, { pancodeAuthorFor: authorship.human })
-				: attributeCommitMessage(message, { materiallyAssisted: true, materiallyAuthored: true }, enabled),
+				? attributeCommitMessage(message, { materiallyAuthored: true, ...agent }, true, {
+						pancodeAuthorFor: authorship.human,
+					})
+				: attributeCommitMessage(message, { materiallyAssisted: true, materiallyAuthored: true, ...agent }, enabled),
 	};
 }
 

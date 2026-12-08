@@ -156,6 +156,7 @@ export async function gradeAttemptResult(
 	let changeReturnFailure: string | null = null;
 	if (remoteReturn && outcome === "succeeded") {
 		try {
+			const remoteAgentId = lifecycle.runRole === "builder" ? lifecycle.recipe?.id : undefined;
 			attempt.remoteImport = await importFleetChanges(
 				remoteReturn,
 				authoredPaths,
@@ -165,6 +166,7 @@ export async function gradeAttemptResult(
 					const rel = relative(root, artifact.path);
 					return relativePathEscapes(rel) ? artifact.path : resolvePath(remoteReturn.worktree.path, rel);
 				}),
+				remoteAgentId,
 			);
 		} catch (error) {
 			changeReturnFailure = `SSH change return failed: ${error instanceof Error ? error.message : String(error)}. Remote ${placed.id} branch ${remoteReturn.worktree.branch} at ${remoteReturn.worktree.path} is preserved.`;

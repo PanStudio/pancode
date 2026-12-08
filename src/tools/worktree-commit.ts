@@ -147,6 +147,8 @@ export function commitWorktreePath(
 		 * uncommitted. Absent, or a root that is the worktree itself, takes the whole tree.
 		 */
 		mergeRoots?: ReadonlyArray<string>;
+		/** Recipe id of the agent that materially authored this worktree's changes, when known. */
+		agentId?: string;
 	},
 ): WorktreeCommit {
 	const excludedPaths = scope.excludedPaths ?? [];
@@ -173,7 +175,11 @@ export function commitWorktreePath(
 	}
 	const committed = git(path, ["diff", "--cached", "--name-only", "-z"]).length > 0;
 	if (committed) {
-		const { authorship, message: attributed } = landCommitAttribution(path, message);
+		const { authorship, message: attributed } = landCommitAttribution(
+			path,
+			message,
+			scope.agentId === undefined ? {} : { agentId: scope.agentId },
+		);
 		git(
 			path,
 			[...hostCommitIdentity(path, identity), "commit", "-m", attributed, "--no-verify"],

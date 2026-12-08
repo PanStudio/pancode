@@ -386,10 +386,16 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 					rt.options?.operatorAsk?.available() === true,
 					rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()),
 				);
+				const acpRecipe = acpRole === "builder" ? rt.core.agents.get(req.agentId) : null;
+				const commitAgentId =
+					acpRecipe !== null && acpRecipe.capabilityClass !== "verification" && acpRecipe.capabilityClass !== "read-only"
+						? acpRecipe.id
+						: undefined;
 				worktreeReceipt = applyTaskWorktree({
 					worktree: req.taskWorktree,
 					apply: attendedMergeNeedsCard ? "preserve" : (req.apply ?? "merge"),
 					protectedPaths: getProtectedArtifactState().artifacts.map((artifact) => artifact.path),
+					...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),
 					// ACP delegation keeps no write record, so the host cannot tell the
 					// agent's new files from byproducts and commits every untracked file.
 					authoredPaths: null,
@@ -407,6 +413,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 					const landing = await rt.grants.landKeptTask({
 						ref: req.taskWorktree.branch,
 						cwd: req.taskWorktree.root,
+						...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),
 					});
 					worktreeReceipt = withWorktreeLandingOutcome(worktreeReceipt, landing);
 				}

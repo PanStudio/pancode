@@ -14,12 +14,18 @@ export function mergeWorktreeBranch(
 	identity: string,
 	/** Merge commit message; git's default names `branch`, which reads badly when it is a commit id. */
 	message?: string,
+	/** Recipe id of the agent that materially authored the merged branch, when known. */
+	agentId?: string,
 ): { ok: true } | { ok: false; reason: string; code?: typeof WORKTREE_DESTINATION_BUSY } {
 	let mergeAttempted = false;
 	let targetCommit: string | undefined;
 	let mergeHeadPath: string | undefined;
 	// Conflict-path reporting parses Git diagnostics, so merge subprocesses need a stable locale.
-	const { authorship, message: attributed } = landCommitAttribution(root, message ?? `Merge branch '${branch}'`);
+	const { authorship, message: attributed } = landCommitAttribution(
+		root,
+		message ?? `Merge branch '${branch}'`,
+		agentId === undefined ? {} : { agentId },
+	);
 	const mergeEnv = { ...withoutRepositoryEnv(), ...authorship?.env, LC_ALL: "C", LANGUAGE: "" };
 	const mergeMessage = gitCommitAttributionEnabled() ? attributed : message;
 	try {

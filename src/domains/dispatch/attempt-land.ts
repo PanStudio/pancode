@@ -89,6 +89,7 @@ export async function landAttemptWorktree(
 				options?.operatorAsk?.available() === true,
 				rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()),
 			);
+		const commitAgentId = lifecycle.runRole === "builder" ? lifecycle.recipe?.id : undefined;
 		worktreeReceipt = applyTaskWorktree({
 			worktree: req.taskWorktree,
 			apply:
@@ -97,6 +98,7 @@ export async function landAttemptWorktree(
 					: (req.apply ?? "merge"),
 			protectedPaths,
 			commitMessage: taskCommitMessage,
+			...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),
 			authoredPaths,
 			...lifecycleMergeRoots(lifecycle.envelope),
 			onAccounted,
@@ -229,6 +231,7 @@ export async function landAttemptWorktree(
 						preview,
 						shown: landPin,
 						protectedPaths: landProtectedPaths,
+						...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),
 					});
 					settling.accounted = preview;
 					operatorMerged = true;

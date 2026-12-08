@@ -455,6 +455,8 @@ export function applyTaskWorktree(input: {
 	protectedPaths?: ReadonlyArray<string>;
 	/** The worker's validated `commitMessage`; a merge lands it on the operator's branch. */
 	commitMessage?: string | null;
+	/** Recipe id of the agent that materially authored this worktree's changes, sourced from dispatch or fleet. */
+	agentId?: string;
 	/**
 	 * Absolute paths the run's successful mutation calls wrote, as the host
 	 * observed them. The only untracked files the settle commit takes beside
@@ -514,7 +516,11 @@ export function applyTaskWorktree(input: {
 			worktree.path,
 			COMMIT_IDENTITY,
 			authored !== undefined && authored.length > 0 ? `${authored}\n\n${taskLine}` : taskLine,
-			{ authoredPaths: input.authoredPaths, ...(input.mergeRoots !== undefined ? { mergeRoots: input.mergeRoots } : {}) },
+			{
+				authoredPaths: input.authoredPaths,
+				...(input.mergeRoots !== undefined ? { mergeRoots: input.mergeRoots } : {}),
+				...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
+			},
 		);
 		leftUncommitted = committed.leftUncommitted;
 		outsideRoots = committed.outsideRoots;
@@ -563,7 +569,13 @@ export function applyTaskWorktree(input: {
 	// working, so the branch may have changed since dispatch.
 	const stranded = destinationRefusal(worktree, destinationBranch);
 	if (stranded !== null) return { ...receipt, reason: WORKTREE_DESTINATION_MOVED, detail: stranded };
-	const merged = mergeWorktreeBranch(worktree.root, commit, COMMIT_IDENTITY, `Merge branch '${worktree.branch}'`);
+	const merged = mergeWorktreeBranch(
+		worktree.root,
+		commit,
+		COMMIT_IDENTITY,
+		`Merge branch '${worktree.branch}'`,
+		input.agentId,
+	);
 	if (!merged.ok) {
 		return {
 			...receipt,

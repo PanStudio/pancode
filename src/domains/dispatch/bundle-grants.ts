@@ -155,6 +155,17 @@ async function runDiscardKeptTasks(
 	return { outcome: "discarded", targets, detail: summaries.join("; ") };
 }
 
+function authoringRecipeId(
+	agents: DispatchRuntime["core"]["agents"],
+	settled: { agentId: string; executionRole: string } | null | undefined,
+): string | undefined {
+	if (settled == null || (settled.executionRole !== "builder" && settled.executionRole !== "recovery")) return undefined;
+	const recipe = agents.get(settled.agentId);
+	return recipe !== null && recipe.capabilityClass !== "verification" && recipe.capabilityClass !== "read-only"
+		? recipe.id
+		: undefined;
+}
+
 export function createGrantDesk(rt: DispatchRuntime) {
 	const { context, options } = rt;
 	const { getEffectiveSettings, getProtectedArtifactState, monotonicNow, now, withLiveAutonomy } = rt.core;
@@ -239,6 +250,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		ref: string;
 		cwd: string;
 		signal?: AbortSignal;
+		agentId?: string;
 	}): Promise<DispatchLandOutcome> => {
 		const refused = (why: string): DispatchLandOutcome => ({
 			outcome: "refused",
@@ -263,7 +275,8 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			return refused(error instanceof Error ? error.message : String(error));
 		}
 		const shown = landCardPin(plan);
-		const runResult = runResultReader()(plan.runId).record?.result;
+		const runRecord = runResultReader()(plan.runId).record;
+		const runResult = runRecord?.result;
 		const unrunPackageChecks = runResult?.state === "resolved" ? runResult.value.refusedPackageChecks : undefined;
 		let card: MergeCardOutcome;
 		try {
@@ -300,7 +313,8 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			if (refusal !== null) return { ...refused(`the operator chose Land, but ${refusal}`), branch: plan.branch };
 			await options?.beforeLandSnapshot?.(input.cwd).catch(() => undefined);
 			const remote = taskWorktreeRemote(landing.root, landing.runId);
-			const result = executeTaskLand(landing);
+			const landAgentId = input.agentId ?? authoringRecipeId(rt.core.agents, runRecord?.settled);
+			const result = executeTaskLand(landing, landAgentId === undefined ? {} : { agentId: landAgentId });
 			const stayed = await releaseKeptRemoteTaskWorktree(landing.worktree, remote);
 			return {
 				outcome: "landed",

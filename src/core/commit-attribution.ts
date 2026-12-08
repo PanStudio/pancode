@@ -54,9 +54,18 @@ export const PANCODE_COMMIT_TRAILERS = {
 } as const;
 
 export const PANCODE_DECISION_TRAILER_KEY = "PanCode-Decision";
+const PANCODE_AGENT_TRAILER_KEY = "PanCode-Agent";
 
 /** Most `PanCode-Decision:` trailers one commit carries; matches the run's decision-ref cap. */
 export const PANCODE_DECISION_TRAILER_CAP = 32;
+
+/**
+ * Recipe id shape for `PanCode-Agent:`: matches filename-derived recipe ids
+ * (ASCII identifier characters, no whitespace, slashes, colons or control
+ * characters) so a malformed id can never inject a second trailer line.
+ */
+const AGENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+const AGENT_TRAILER_LINE = /^pancode-agent[ \t]*:/iu;
 
 /**
  * A decision ref is `<interviewId>/<key>`: an `ask_user` interview id or an
@@ -97,6 +106,12 @@ export interface CommitAttributionEvidence {
 	 * `decisionRefs`. Each becomes one `PanCode-Decision:` trailer.
 	 */
 	decisions?: ReadonlyArray<string>;
+	/**
+	 * Recipe id of the agent that materially authored the committed work,
+	 * sourced from the dispatch or fleet scheduler step. Becomes one
+	 * `PanCode-Agent:` trailer when well-formed.
+	 */
+	agentId?: string;
 }
 
 const TRAILER_LINE = /^([A-Za-z0-9][A-Za-z0-9-]*):[ \t]+(.+)$/u;
@@ -124,6 +139,16 @@ function isPancodeTrailer(key: string): boolean {
 		/^pancode-evidence:run-v\d+\/sha256:/u.test(key) ||
 		key.startsWith(`${PANCODE_DECISION_TRAILER_KEY.toLowerCase()}:`)
 	);
+}
+
+/** Well-formed recipe id for `PanCode-Agent:`, or null when absent or malformed. */
+export function validCommitAgentId(agentId: string | undefined): string | null {
+	return typeof agentId === "string" && AGENT_ID_PATTERN.test(agentId) ? agentId : null;
+}
+
+function agentTrailer(agentId: string | undefined): string | null {
+	const valid = validCommitAgentId(agentId);
+	return valid === null ? null : `${PANCODE_AGENT_TRAILER_KEY}: ${valid}`;
 }
 
 /** Well-formed decision refs from the evidence, deduplicated, sorted, and capped. */
@@ -154,7 +179,7 @@ function trailerBlockStart(lines: ReadonlyArray<string>): number | null {
 	if (separator < 0 || first >= lines.length) return null;
 	let sawTrailer = false;
 	for (const line of lines.slice(first)) {
-		if (TRAILER_LINE.test(line)) {
+		if (TRAILER_LINE.test(line) || AGENT_TRAILER_LINE.test(line)) {
 			sawTrailer = true;
 			continue;
 		}
@@ -217,15 +242,40 @@ export function attributeCommitMessage(
 	const lines = normalized.replace(/\n+$/u, "").split("\n");
 	const blockStart = trailerBlockStart(lines);
 	const seenPancode = new Set<string>();
-	const retained = lines.filter((line, index) => {
-		if (blockStart === null || index < blockStart) return true;
+	const retained: string[] = [];
+	let droppingContinuation = false;
+	for (const [index, line] of lines.entries()) {
+		if (blockStart === null || index < blockStart) {
+			retained.push(line);
+			continue;
+		}
+		if (/^[ \t]+/u.test(line)) {
+			if (!droppingContinuation) retained.push(line);
+			continue;
+		}
+		droppingContinuation = false;
+		// Prefilled `PanCode-Agent:` trailers are never trusted; only trusted
+		// dispatch or scheduler step evidence may emit one below.
+		if (AGENT_TRAILER_LINE.test(line)) {
+			droppingContinuation = true;
+			continue;
+		}
 		const key = normalizedTrailer(line);
-		if (key === null || !isPancodeTrailer(key)) return true;
-		if (humanTrailer !== null && PANCODE_AUTHOR_REDUNDANT_TRAILERS.has(key)) return false;
-		if (seenPancode.has(key)) return false;
+		if (key === null || !isPancodeTrailer(key)) {
+			retained.push(line);
+			continue;
+		}
+		if (humanTrailer !== null && PANCODE_AUTHOR_REDUNDANT_TRAILERS.has(key)) {
+			droppingContinuation = true;
+			continue;
+		}
+		if (seenPancode.has(key)) {
+			droppingContinuation = true;
+			continue;
+		}
 		seenPancode.add(key);
-		return true;
-	});
+		retained.push(line);
+	}
 
 	const desired: string[] = [];
 	// Material authorship necessarily means material assistance too. Keeping the
@@ -242,16 +292,29 @@ export function attributeCommitMessage(
 	const runEvidence = runTrailer(evidence.run);
 	if (runEvidence !== null) desired.push(runEvidence);
 	for (const ref of decisionTrailerRefs(evidence.decisions)) desired.push(decisionTrailer(ref));
+	// Placed last so dropping any prefilled `PanCode-Agent:` and re-emitting from
+	// evidence stays idempotent across passes.
+	const agent =
+		evidence.materiallyAuthored === true || (humanTrailer !== null && evidence.materiallyAuthored !== false)
+			? agentTrailer(evidence.agentId)
+			: null;
+	if (agent !== null) desired.push(agent);
 
+	const hasRetainedTrailers = blockStart !== null && retained.length > blockStart;
 	const existing = new Set(
-		(blockStart === null ? [] : retained.slice(blockStart))
+		(hasRetainedTrailers ? retained.slice(blockStart) : [])
 			.map((line) => normalizedTrailer(line))
 			.filter((line): line is string => line !== null),
 	);
 	const additions = desired.filter((line) => !existing.has(normalizedTrailer(line) ?? ""));
-	if (additions.length === 0) return `${retained.join("\n")}\n`;
+	if (additions.length === 0) {
+		if (blockStart !== null && !hasRetainedTrailers) {
+			while (retained.at(-1) === "") retained.pop();
+		}
+		return `${retained.join("\n")}\n`;
+	}
 
-	if (blockStart === null) {
+	if (!hasRetainedTrailers) {
 		while (retained.at(-1) === "") retained.pop();
 		retained.push("", ...additions);
 	} else {

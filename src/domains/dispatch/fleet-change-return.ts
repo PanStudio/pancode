@@ -99,9 +99,16 @@ interface RemoteCommitIdentity {
  * for `commitWorktreePath`. The identity travels in the JSON on stdin and
  * reaches git as environment values, so no shell ever parses a name.
  */
-function remoteCommitAttribution(w: TaskWorktree): { identity: RemoteCommitIdentity; message: string } {
+function remoteCommitAttribution(
+	w: TaskWorktree,
+	agentId?: string,
+): { identity: RemoteCommitIdentity; message: string } {
 	const { author, committer } = hostCommitIdents(w.root, COMMIT_IDENTITY);
-	const { authorship, message } = landCommitAttribution(w.root, `PanCode remote task ${w.runId}`);
+	const { authorship, message } = landCommitAttribution(
+		w.root,
+		`PanCode remote task ${w.runId}`,
+		agentId === undefined ? {} : { agentId },
+	);
 	return {
 		identity: {
 			author: authorship === null ? author : { name: PANCODE_COMMIT_NAME, email: PANCODE_COMMIT_EMAIL },
@@ -143,12 +150,13 @@ async function remote(input: FleetChangeReturn, request: RemoteRequest): Promise
 async function remoteCommit(
 	input: FleetChangeReturn,
 	authoredPaths: Iterable<string> | null,
+	agentId?: string,
 ): Promise<FleetChangeImport> {
 	const value = await remote(input, {
 		op: "commit",
 		authored: authoredPaths === null ? null : [...authoredPaths],
 		listLimit: LEFT_UNCOMMITTED_LIST_LIMIT,
-		...remoteCommitAttribution(input.worktree),
+		...remoteCommitAttribution(input.worktree, agentId),
 	});
 	const { untracked, left, leftCount } = value;
 	if (
@@ -198,9 +206,10 @@ export async function importFleetChanges(
 	authoredPaths: Iterable<string> | null,
 	writeRoots: ReadonlyArray<string>,
 	protectedPaths: ReadonlyArray<string>,
+	agentId?: string,
 ): Promise<FleetChangeImport> {
 	const { host, worktree: w } = input;
-	const imported = await remoteCommit(input, authoredPaths);
+	const imported = await remoteCommit(input, authoredPaths, agentId);
 	const { commit } = imported;
 	// Drops the host, `--` and the empty command: git supplies its own host and remote command to GIT_SSH_COMMAND.
 	const sshOptions = buildSshArgs(host, "").slice(0, -3);

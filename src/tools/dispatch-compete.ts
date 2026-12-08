@@ -674,7 +674,11 @@ function captureCompeteCandidates(input: {
 				baseWriteRoots !== undefined && baseWriteRoots.length > 0
 					? baseWriteRoots.map((entry) => resolve(worktree.path, entry))
 					: undefined;
-			const committed = commitCandidateWork(worktree, commitMessage, recorded, mergeRoots);
+			const candidateAgentId =
+				candidate.receipt.executionRole === "builder" || candidate.receipt.executionRole === "recovery"
+					? candidate.receipt.agentId
+					: undefined;
+			const committed = commitCandidateWork(worktree, commitMessage, recorded, mergeRoots, candidateAgentId);
 			commitsByCandidate.set(candidateTag, committed.accounted.commit);
 			const left = leftUncommittedReport(committed.leftUncommitted);
 			if (left !== undefined) candidate.leftUncommitted = left;
@@ -1033,7 +1037,16 @@ export async function runCompete(
 				const { recorded, verdictId } = await recordVerdictDecision("winner", detail, packet, winnerRef, judge);
 				winner = { ...identity, applied: false };
 				if (autonomy !== "yolo") return finishOutcome(winner);
-				const merge = (deps.competeWorktrees?.mergeWinner ?? mergeWinnerBranch)(root, branch);
+				const winnerPosition = worktrees.indexOf(pickedWorktree);
+				const winnerRun = winnerPosition >= 0 ? candidateRuns[winnerPosition] : undefined;
+				const winnerAgentId =
+					winnerRun !== undefined &&
+					winnerRun.readOnly !== true &&
+					(winnerRun.receipt.executionRole === "builder" || winnerRun.receipt.executionRole === "recovery")
+						? winnerRun.receipt.agentId
+						: undefined;
+				const mergeWinner = deps.competeWorktrees?.mergeWinner ?? mergeWinnerBranch;
+				const merge = winnerAgentId === undefined ? mergeWinner(root, branch) : mergeWinner(root, branch, winnerAgentId);
 				if (!merge.ok)
 					return finishOutcome(
 						winner,

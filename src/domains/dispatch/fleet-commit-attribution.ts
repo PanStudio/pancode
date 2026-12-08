@@ -2,10 +2,31 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
-import type { CommitAttributionEvidence } from "../../core/commit-attribution.js";
+import { type CommitAttributionEvidence, validCommitAgentId } from "../../core/commit-attribution.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
-import type { ExecutionPlan, ExecutionPlanCodeStep } from "./execution-plan.js";
+import type {
+	ExecutionPlan,
+	ExecutionPlanAgentStep,
+	ExecutionPlanCodeStep,
+	ExecutionPlanStep,
+} from "./execution-plan.js";
 import { testRunExecutes } from "./verify-test-files.js";
+
+/**
+ * Whether a fleet step is a material authoring step whose recipe may be
+ * credited with `PanCode-Agent:`. Excludes code steps, read-only steps,
+ * loop checks, verifiers/checkers, reviewers, judges, and explorers.
+ */
+export function isMaterialAuthoringStep(step: ExecutionPlanStep | undefined): step is ExecutionPlanAgentStep {
+	return (
+		step?.kind === "agent" &&
+		step.scope === "workspace" &&
+		step.loop?.role !== "check" &&
+		(step.executionRole === "builder" || step.executionRole === "recovery") &&
+		step.requestedAuthority !== "verification" &&
+		step.requestedAuthority !== "read-only"
+	);
+}
 
 interface FleetCommitPriorResult {
 	succeeded: boolean;
@@ -31,18 +52,16 @@ export function deriveFleetCommitAttribution(input: {
 	let materiallyAuthored = false;
 	let run: CommitAttributionEvidence["run"];
 	let decisions: CommitAttributionEvidence["decisions"];
+	let agentId: CommitAttributionEvidence["agentId"];
 	for (const candidate of input.step.commitFrom ?? []) {
 		const source = byId.get(candidate);
 		const result = input.priorResults.get(candidate);
-		if (
-			source?.kind !== "agent" ||
-			source.scope !== "workspace" ||
-			result?.succeeded !== true ||
-			result.integrityValid !== true
-		) {
+		if (!isMaterialAuthoringStep(source) || result?.succeeded !== true || result.integrityValid !== true) {
 			continue;
 		}
 		materiallyAuthored = true;
+		const validAgent = validCommitAgentId(source.agentId);
+		if (validAgent !== null) agentId = validAgent;
 		if (result.decisionRefs !== undefined && result.decisionRefs.length > 0) decisions = [...result.decisionRefs];
 		if (/^[0-9a-f]{64}$/u.test(result.runDigest)) {
 			run = {
@@ -62,6 +81,7 @@ export function deriveFleetCommitAttribution(input: {
 		independentReviewPassed: input.independentReviewFresh,
 		...(run === undefined ? {} : { run }),
 		...(decisions === undefined ? {} : { decisions }),
+		...(agentId === undefined ? {} : { agentId }),
 	};
 }
 

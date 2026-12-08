@@ -340,7 +340,7 @@ function squashCommit(plan: TaskLandPlan, source: string, message: string | unde
 
 export function executeTaskLand(
 	plan: TaskLandPlan,
-	options: { message?: string; keep?: boolean } = {},
+	options: { message?: string; keep?: boolean; agentId?: string } = {},
 ): TaskLandResult {
 	if (plan.refusal !== null) throw new Error(plan.refusal);
 	const tipNow = git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]);
@@ -352,6 +352,7 @@ export function executeTaskLand(
 			// outcomes without their paths, so a run that never reached that commit has
 			// no record of what it wrote and every untracked file lands.
 			authoredPaths: landedUntrackedPaths(plan.worktree.path, plan.leftOut),
+			...(options.agentId !== undefined ? { agentId: options.agentId } : {}),
 		});
 		source = git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]);
 		recordTaskWorktreeAccounted(plan.worktree, { commit: source, untracked: plan.leftOut, ignored: plan.ignored });
@@ -372,7 +373,11 @@ export function executeTaskLand(
 			const { authorship, message } =
 				Object.keys(commit.env).length > 0
 					? { authorship: null, message: landingMessage }
-					: landCommitAttribution(plan.root, landingMessage);
+					: landCommitAttribution(
+							plan.root,
+							landingMessage,
+							options.agentId === undefined ? {} : { agentId: options.agentId },
+						);
 			landing = git(
 				plan.root,
 				[...hostCommitIdentity(plan.root, COMMIT_IDENTITY), "commit-tree", plan.tree, ...parents, "-m", message],
@@ -614,6 +619,7 @@ export function landHeldTaskBranch(input: {
 	preview: TaskWorktreePreview;
 	shown: LandCardPin;
 	protectedPaths: ReadonlyArray<string>;
+	agentId?: string;
 }): { landed: string | null; destination: string } {
 	const drift = taskWorktreeChangedSincePreview(input.worktree, input.preview);
 	if (drift !== null) throw new Error(`task worktree ${input.worktree.runId} ${drift} since the card showed it`);
@@ -628,7 +634,13 @@ export function landHeldTaskBranch(input: {
 	if (moved !== null) throw new Error(moved);
 	const refusal = hostLandRefusal(plan, input.protectedPaths);
 	if (refusal !== null) throw new Error(refusal);
-	return { landed: executeTaskLand(plan, { keep: true }).landed, destination: plan.destination };
+	return {
+		landed: executeTaskLand(plan, {
+			keep: true,
+			...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
+		}).landed,
+		destination: plan.destination,
+	};
 }
 
 interface LandableTask {

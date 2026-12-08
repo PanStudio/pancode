@@ -33,6 +33,7 @@ import {
 	type ExecutionStepResult,
 	executePlan,
 } from "./execution-scheduler.js";
+import { isMaterialAuthoringStep } from "./fleet-commit-attribution.js";
 import { createFleetEventJournal } from "./fleet-event-journal.js";
 import { reserveFleetMembers } from "./fleet-run/reserve.js";
 import { runFleetAgentStep } from "./fleet-run/run-agent.js";
@@ -108,6 +109,23 @@ function keptWorkCommitMessage(
 }
 
 /**
+ * The unique material authoring recipe that ran in a worktree-isolated fleet,
+ * or undefined when no material authoring step ran or multiple distinct recipes
+ * authored work into the same settle commit.
+ */
+function keptWorkAuthorAgentId(
+	steps: ReadonlyArray<ExecutionPlanStep>,
+	runs: ReadonlyMap<string, StepRun>,
+): string | undefined {
+	const authors = new Set<string>();
+	for (const step of steps) {
+		if (!isMaterialAuthoringStep(step) || !runs.has(step.id)) continue;
+		authors.add(step.agentId);
+	}
+	return authors.size === 1 ? [...authors][0] : undefined;
+}
+
+/**
  * Run a compiled fleet plan to completion.
  *
  * The caller has already compiled the plan, resolved every agent, and passed
@@ -131,7 +149,11 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 		remoteEligible: (input.settings?.fleet?.hosts?.length ?? 0) > 0,
 		onNotice: (text, kind) => input.onNotice?.(text, kind),
 	});
-	const keptRun = { runId: worktree.runId, recordWritten: false, commitMessage: `fleet ${input.playbookName}` };
+	const keptRun: NonNullable<FleetRunPlace["taskWorktree"]> = {
+		runId: worktree.runId,
+		recordWritten: false,
+		commitMessage: `fleet ${input.playbookName}`,
+	};
 	let completedClean = false;
 	try {
 		const outcome = await executeFleetRunIn(input, { root: worktree.path, source: worktree.root, taskWorktree: keptRun });
@@ -148,7 +170,12 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 					: null;
 		const kept = keepFleetTaskWorktree(
 			worktree,
-			{ fleetRootId: input.fleetRootId, commitMessage: keptRun.commitMessage, resumeRootId },
+			{
+				fleetRootId: input.fleetRootId,
+				commitMessage: keptRun.commitMessage,
+				...(keptRun.agentId !== undefined ? { agentId: keptRun.agentId } : {}),
+				resumeRootId,
+			},
 			(text, kind) => input.onNotice?.(text, kind),
 		);
 		if (kept !== null) input.onWorktreeKept?.(kept);
@@ -161,7 +188,7 @@ interface FleetRunPlace {
 	/** The checkout a task worktree was cut from. */
 	source?: string;
 	/** State needed to keep the worktree even when the run throws. */
-	taskWorktree?: { runId: string; recordWritten: boolean; commitMessage: string };
+	taskWorktree?: { runId: string; recordWritten: boolean; commitMessage: string; agentId?: string };
 }
 
 async function executeFleetRunIn(input: ExecuteFleetRunInput, place: FleetRunPlace): Promise<FleetRunOutcome> {
@@ -662,8 +689,11 @@ async function runFleetHoldingWorkspace(
 		throw error;
 	} finally {
 		const kept = place.taskWorktree;
-		if (kept !== undefined)
+		if (kept !== undefined) {
 			kept.commitMessage = keptWorkCommitMessage(livePlan.steps, receiptsByStep, agents) ?? kept.commitMessage;
+			const authorAgentId = keptWorkAuthorAgentId(livePlan.steps, receiptsByStep);
+			if (authorAgentId !== undefined) kept.agentId = authorAgentId;
+		}
 	}
 	// A loop is judged by whether it converged, not attempt by attempt: a red
 	// verification that a later attempt fixed is the loop working as declared,

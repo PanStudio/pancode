@@ -550,6 +550,7 @@ export function commitCandidateWork(
 	message: string,
 	authoredPaths: Iterable<string> | null,
 	mergeRoots?: ReadonlyArray<string>,
+	agentId?: string,
 ): WorktreeCommit {
 	// Context reads refresh these runtime files even in a read-only worker.
 	// The caller's pending .gitignore update is not part of the candidate base;
@@ -557,6 +558,7 @@ export function commitCandidateWork(
 	return commitWorktreePath(worktree.path, COMPETE_COMMIT_IDENTITY, message, {
 		authoredPaths,
 		...(mergeRoots !== undefined && mergeRoots.length > 0 ? { mergeRoots } : {}),
+		...(agentId !== undefined ? { agentId } : {}),
 		excludedPaths: [".pancode/codemap.json", ".pancode/codewiki.json", ".pancode/state.json"],
 	});
 }
@@ -756,8 +758,12 @@ export async function removeCandidateWorktree(
  * may have moved), so a regular merge commit is created; a conflict aborts
  * the merge and reports failure so the operator decides.
  */
-export function mergeWinnerBranch(root: string, branch: string): ReturnType<typeof mergeWorktreeBranch> {
-	return mergeWorktreeBranch(root, branch, COMPETE_COMMIT_IDENTITY);
+export function mergeWinnerBranch(
+	root: string,
+	branch: string,
+	agentId?: string,
+): ReturnType<typeof mergeWorktreeBranch> {
+	return mergeWorktreeBranch(root, branch, COMPETE_COMMIT_IDENTITY, undefined, agentId);
 }
 
 /**
