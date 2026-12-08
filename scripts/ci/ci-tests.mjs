@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { pinGateEnv } from "./gate-env.mjs";
+import { fileBoundMs } from "./test-file-bound.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -190,12 +191,8 @@ export async function runTests(tier, { skipped, shard } = {}) {
 }
 
 const summaryFields = ["tests", "suites", "pass", "fail", "cancelled", "skipped", "todo"];
-// A file whose tests all settle but which leaves a live handle (a lane, a child, a server) never exits, and
-// --test-timeout bounds tests, never the file: one such file stalled test:gui with no end. Each file runs as
-// its own `node --test` in its own process group; one still running past this bound is killed with
-// everything it started and failed, and the tier goes on. Generous: the slowest file under a loaded host
-// takes a few minutes.
-const fileBoundMs = Number(process.env.PANCODE_TEST_FILE_BOUND_MS) || 15 * 60_000;
+// Each file runs as its own `node --test` in its own process group; one still running past the file bound
+// (`test-file-bound.mjs`) is killed with everything it started and failed, and the tier goes on.
 const liveGroups = new Set();
 const killGroup = (pid) => {
 	try {
