@@ -6,7 +6,9 @@ import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { diffSettings } from "../domains/config/classify.js";
 import type { ConfigContract } from "../domains/config/contract.js";
+import { loadOperatorProfile } from "../domains/context/operator-profile.js";
 import { loadProjectRules } from "../domains/context/project-rules.js";
+import { inspectUserHandbook, resetUserHandbookCache } from "../domains/context/prompt-context.js";
 import type { InstalledExtension } from "../domains/extensions/types.js";
 import type { InstalledPlugin, PluginSnapshot } from "../domains/plugins/types.js";
 import { loadFragments } from "../lib/fragments/fragment-loader.js";
@@ -321,6 +323,11 @@ export function createReloadClasses(deps: ReloadClassesDeps): ReloadClassesContr
 						const after = fragmentInventory(deps.fragmentsRoot);
 						const cwd = deps.cwd();
 						const ruleIssues = loadProjectRules(cwd, deps).issues;
+						const profileIssues = loadOperatorProfile(cwd, deps.noContextFiles === true ? { userOnly: true } : {}).issues;
+						const userHandbook = deps.noContextFiles === true ? null : inspectUserHandbook();
+						const userHandbookIssue =
+							userHandbook !== null && "error" in userHandbook ? `${userHandbook.path}: ${userHandbook.error}` : null;
+						resetUserHandbookCache();
 						const recipeFailures: string[] = [];
 						deps.bus.emit("prompts.reload_requested", { cwd, failures: recipeFailures });
 						reportedFragments = after;
@@ -328,10 +335,21 @@ export function createReloadClasses(deps: ReloadClassesDeps): ReloadClassesContr
 						lines.push(...summary("Prompt fragments", before, after));
 						if (recipeFailures.length === 0) lines.push("  recipes: rediscovered");
 						else failure("  Agent recipes (plugin recipes withdrawn)", recipeFailures.join("; "));
-						lines.push("  session sources (handbook, project rules, catalogs) and docs index: re-read on the next request");
+						lines.push(
+							"  session sources (handbooks, project rules, operator profile, catalogs) and docs index: re-read on the next request",
+						);
 						lines.push("  prompt prefix changed; the next request re-sends it uncached");
+						if (userHandbookIssue !== null) failure("  User handbook", userHandbookIssue);
 						for (const issue of ruleIssues) failure("  Project rules", issue);
-						if (recipeFailures.length === 0 && ruleIssues.length === 0) lines.push("  failed: none");
+						for (const issue of profileIssues) failure("  Operator profile", issue);
+						if (
+							recipeFailures.length === 0 &&
+							ruleIssues.length === 0 &&
+							profileIssues.length === 0 &&
+							userHandbookIssue === null
+						) {
+							lines.push("  failed: none");
+						}
 					} catch (error) {
 						failure("Prompt fragments (previous table kept)", error);
 					}

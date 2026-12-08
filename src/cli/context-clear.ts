@@ -5,15 +5,23 @@ import { createInterface } from "node:readline/promises";
 import { formatContextOperationResult } from "../core/context-operation.js";
 import { runContextClear } from "../domains/context/index.js";
 import { clearOperationFacts } from "../domains/context/operation-result.js";
+import {
+	ACCUMULATED_CONTEXT_PATHS,
+	contextResetPreview,
+	PRESERVED_CONTEXT_PATHS,
+} from "../domains/context/reset-paths.js";
 import { createContextCliOperation } from "./context-progress.js";
+
+const REMOVED_LIST = ACCUMULATED_CONTEXT_PATHS.join(", ");
+const PRESERVED_LIST = PRESERVED_CONTEXT_PATHS.join(", ");
 
 const HELP = `Usage:
   pancode context reset [--all] [--yes]
 
 Clear accumulated project context owned by the context engine:
-.pancode/codemap.json, .pancode/state.json, .pancode/handoffs/, and .pancode/proposals/.
+${REMOVED_LIST}.
 
-Preserves by default: PANCODE.md, PANCODE.override.md, .pancode/agents/, .pancode/skills/, and .pancode/wiki/.
+Preserves by default: ${PRESERVED_LIST}.
 
 Options:
   --all       also remove the local PANCODE.md after a second confirmation; overrides stay human-owned
@@ -53,18 +61,24 @@ export async function runContextClearCommand(args: string[]): Promise<number> {
 	if (!assumeYes && !input.isTTY) {
 		process.stderr.write("pancode context reset: stdin is not a terminal; pass --yes to confirm non-interactively\n");
 	}
+	const cwd = process.cwd();
+	const preview = contextResetPreview(cwd);
+	const confirmQuestion =
+		preview.removes.length > 0
+			? `Clear ${preview.removes.join(", ")}? [y/N] `
+			: "No accumulated context found to clear; continue? [y/N] ";
 	const operation = createContextCliOperation("context-clear");
 	const answer = (question: string): Promise<boolean> => (assumeYes ? Promise.resolve(true) : confirm(question));
 	try {
 		const result = await runContextClear({
-			cwd: process.cwd(),
+			cwd,
 			all,
+			confirmedTargets: preview.removes,
 			io: {
 				stdout: (s) => process.stdout.write(s),
 				stderr: (s) => process.stderr.write(s),
 			},
-			confirmContext: () =>
-				answer("Clear .pancode/codemap.json, .pancode/state.json, .pancode/handoffs/, and .pancode/proposals/? [y/N] "),
+			confirmContext: () => answer(confirmQuestion),
 			confirmAll: () => answer("Also remove PANCODE.md? [y/N] "),
 		});
 		process.stdout.write(

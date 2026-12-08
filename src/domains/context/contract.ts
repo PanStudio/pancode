@@ -22,6 +22,12 @@ export interface ProjectPromptContext {
 	 * With no handbook file, the compiled handbook when there is one.
 	 */
 	handbookSources: ReadonlyArray<{ path: string; source: string }>;
+	/**
+	 * Operator's user handbook (`<config>/PANCODE.md`) captured in the same load
+	 * as `text`. Kept separate from `handbookSources` so workers and external
+	 * peers never receive it.
+	 */
+	userHandbook?: { path: string; source: string };
 	/** Set when `handbookSources` is the handbook compiled from the tree, not a written file. */
 	compiledHandbook?: { path: string; sources: string[]; rules: number };
 	/** Trusted renderer products, kept separate from authored Markdown. */

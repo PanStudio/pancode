@@ -331,6 +331,9 @@ export async function stopCompiledHandbookRefreshes(): Promise<void> {
 }
 
 /** The project prompt context every session surface and dispatch shares: the authored handbook, else the compiled one. */
-export function renderEffectivePromptContext(cwd: string): ProjectPromptContext {
-	return renderPromptContext(cwd, { compile: compiledProjectHandbook });
+export function renderEffectivePromptContext(
+	cwd: string,
+	options: { freshUserHandbook?: boolean } = {},
+): ProjectPromptContext {
+	return renderPromptContext(cwd, { compile: compiledProjectHandbook, ...options });
 }

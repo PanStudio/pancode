@@ -55,6 +55,8 @@ function renderText(cwd: string, graph: CustomizationGraph): string {
 			const precedence = entry.precedence ? `, ${entry.precedence}` : "";
 			out.push(`  ${entry.id}  [${entry.scope}${precedence}, reload:${entry.reloadClass}${hash}${cost}]`);
 			if (entry.sourcePath) out.push(`    from ${entry.sourcePath}`);
+			if (entry.precedence === "loser" && typeof entry.detail?.shadowedBy === "string")
+				out.push(`    shadowed by ${entry.detail.shadowedBy}`);
 			if ((entry.id === "safety.policy" || entry.id === "safety.limits") && entry.detail !== undefined)
 				out.push(`    ${JSON.stringify(entry.detail)}`);
 		}

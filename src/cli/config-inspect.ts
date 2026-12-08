@@ -18,6 +18,7 @@ import { basename, join } from "node:path";
 import { cwdHash } from "../core/cwd-hash.js";
 import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { resolvePackageRoot } from "../core/package-root.js";
+import { pancodeProjectRoot, shadowedProjectRoots } from "../core/project-root.js";
 import { formatSettingsLayerIssue } from "../core/settings-layer-diagnostics.js";
 import type { SettingsOrigin } from "../core/settings-layers.js";
 import { readLayeredSettings, settingsSourceFor, settingsValueFor } from "../core/settings-layers.js";
@@ -29,7 +30,11 @@ import { loadOperatorProfile, renderOperatorProfile } from "../domains/context/o
 // C-3: domain barrels also load execution and indexing code. Keep inspection
 // on the readers so source clients do not wait for that unrelated module graph.
 import { loadProjectPancodeMd } from "../domains/context/pancode-md.js";
-import { selectProjectPreload } from "../domains/context/preload.js";
+import {
+	FULL_PROJECT_CONTEXT_MAX_CHARS,
+	FULL_PROJECT_CONTEXT_MAX_LINES,
+	selectProjectPreload,
+} from "../domains/context/preload.js";
 import { loadProjectRules } from "../domains/context/project-rules.js";
 import { listExtensionEntries } from "../domains/extensions/listing.js";
 import { extensionSnapshotFor } from "../domains/extensions/snapshot-access.js";
@@ -56,7 +61,7 @@ export type CustomizationCategory =
 	| "safety"
 	| "memory";
 
-/** `reload` means an explicit `/reload extensions` (or a restart) publishes the change; `restart` means the next session. */
+/** `reload` means an explicit `/reload` (for example `/reload prompts` or `/reload extensions`, or a restart) publishes the change; `restart` means the next session. */
 export type ReloadClass = "hot" | "next-turn" | "reload" | "restart" | "n/a";
 
 export interface CustomizationEntry {
@@ -113,6 +118,30 @@ function inspectSettings(cwd: string, graph: CustomizationGraph): void {
 				...(note !== undefined ? { note } : {}),
 			});
 		}
+		const shadowed = shadowedProjectRoots(cwd, "settings.yaml", "settings.local.yaml");
+		if (shadowed.length > 0) {
+			const winnerRoot = pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml");
+			const winnerFiles = ["settings.yaml", "settings.local.yaml"]
+				.map((name) => join(winnerRoot, ".pancode", name))
+				.filter((file) => existsSync(file));
+			const shadowedBy = winnerFiles.join(", ");
+			for (const dir of shadowed) {
+				for (const name of ["settings.yaml", "settings.local.yaml"] as const) {
+					const shadowedFile = join(dir, ".pancode", name);
+					if (!existsSync(shadowedFile)) continue;
+					graph.entries.push({
+						category: "settings",
+						id: "settings:project-shadowed",
+						scope: "project",
+						sourcePath: shadowedFile,
+						trust: "n/a",
+						precedence: "loser",
+						reloadClass: "hot",
+						detail: { shadowedBy },
+					});
+				}
+			}
+		}
 	} catch (err) {
 		graph.issues.push(`settings: ${err instanceof Error ? err.message : String(err)}`);
 	}
@@ -135,14 +164,58 @@ function settingNote(key: string, value: unknown): string | undefined {
 function inspectPancodeMd(cwd: string, graph: CustomizationGraph): void {
 	const loaded = loadProjectPancodeMd(cwd);
 	for (const issue of loaded.errors) graph.issues.push(`pancode-md ${issue.path}: ${issue.error}`);
-	if (loaded.errors.length > 0 && loaded.files.length === 0) return;
 	try {
 		// Without PANCODE.md the one layer is the compiled handbook sessions run on, when its cache holds one.
-		const promptContext = renderEffectivePromptContext(cwd);
+		const promptContext = renderEffectivePromptContext(cwd, { freshUserHandbook: true });
+		for (const warning of promptContext.warnings) {
+			const match = /^pancode: user handbook (.+) ignored: (.+)$/.exec(warning);
+			if (match?.[1] !== undefined && match[2] !== undefined) {
+				graph.issues.push(`pancode-md ${match[1]}: ${match[2]}`);
+			}
+		}
 		const compiled = promptContext.compiledHandbook;
-		const preload = selectProjectPreload(promptContext, null).classification;
+		const preload = selectProjectPreload(promptContext, null, { cwd }).classification;
+		const preloadSources = preload.sources ?? [];
+		const userHandbook = promptContext.userHandbook;
+		const totalLayers = (userHandbook ? 1 : 0) + promptContext.handbookSources.length;
+		if (userHandbook) {
+			const coverage = preloadSources[0];
+			const userOnlyFull = preload.mode === "none" && coverage !== undefined;
+			const userPreloadLabel = userOnlyFull
+				? `all ${preload.lines} lines loaded (user handbook only; no project PANCODE.md)`
+				: preload.label;
+			const userPreloadNearLimit =
+				preload.nearLimit ||
+				(userOnlyFull &&
+					(preload.chars > FULL_PROJECT_CONTEXT_MAX_CHARS * 0.9 || preload.lines > FULL_PROJECT_CONTEXT_MAX_LINES * 0.9));
+			graph.entries.push({
+				category: "pancode-md",
+				id: basename(userHandbook.path),
+				scope: "user",
+				sourcePath: userHandbook.path,
+				hash: shortHash(userHandbook.source),
+				trust: "trusted",
+				precedence: totalLayers === 1 ? "single" : "layer",
+				reloadClass: "reload",
+				contextCostTokens: ceilChars(userHandbook.source.length),
+				detail: {
+					layer: 1,
+					layers: totalLayers,
+					preload: userPreloadLabel,
+					preloadChars: preload.chars,
+					preloadLines: preload.lines,
+					preloadIncludedChars: preload.includedChars ?? 0,
+					preloadIncludedLines: preload.includedLines ?? 0,
+					preloadSourceIncludedChars: coverage?.includedChars ?? 0,
+					preloadSourceHash: coverage?.contentHash ?? "",
+					...(userPreloadNearLimit ? { preloadNearLimit: true } : {}),
+				},
+			});
+		}
+		const projectOffset = userHandbook ? 1 : 0;
 		for (const [index, file] of promptContext.handbookSources.entries()) {
 			const text = file.source;
+			const coverage = preloadSources[projectOffset + index];
 			graph.entries.push({
 				category: "pancode-md",
 				id: basename(file.path),
@@ -150,20 +223,21 @@ function inspectPancodeMd(cwd: string, graph: CustomizationGraph): void {
 				sourcePath: file.path,
 				hash: shortHash(text),
 				trust: "trusted",
-				precedence: promptContext.handbookSources.length === 1 ? "single" : "layer",
-				// The main prompt takes a compiled handbook in when the session starts, and a new compile from the next one.
-				reloadClass: compiled ? "restart" : "next-turn",
+				precedence: totalLayers === 1 ? "single" : "layer",
+				// The main prompt captures project handbooks once per session; `/reload prompts` re-reads authored files,
+				// while a compiled handbook refreshes on the next session start.
+				reloadClass: compiled ? "restart" : "reload",
 				contextCostTokens: ceilChars(text.length),
 				detail: {
-					layer: index + 1,
-					layers: promptContext.handbookSources.length,
+					layer: (userHandbook ? 2 : 1) + index,
+					layers: totalLayers,
 					preload: preload.label,
 					preloadChars: preload.chars,
 					preloadLines: preload.lines,
 					preloadIncludedChars: preload.includedChars ?? 0,
 					preloadIncludedLines: preload.includedLines ?? 0,
-					preloadSourceIncludedChars: preload.sources?.[index]?.includedChars ?? 0,
-					preloadSourceHash: preload.sources?.[index]?.contentHash ?? "",
+					preloadSourceIncludedChars: coverage?.includedChars ?? 0,
+					preloadSourceHash: coverage?.contentHash ?? "",
 					...(preload.nearLimit ? { preloadNearLimit: true } : {}),
 					...(compiled ? { compiledFrom: compiled.sources, compiledRules: compiled.rules } : {}),
 				},
@@ -177,6 +251,8 @@ function inspectPancodeMd(cwd: string, graph: CustomizationGraph): void {
 function inspectRules(cwd: string, graph: CustomizationGraph): void {
 	try {
 		const loaded = loadProjectRules(cwd);
+		const shadowed = shadowedProjectRoots(cwd, "rules");
+		const shadowedPaths = shadowed.map((dir) => join(dir, ".pancode", "rules"));
 		for (const issue of loaded.issues) graph.issues.push(`rule: ${issue}`);
 		for (const rule of loaded.rules) {
 			graph.entries.push({
@@ -187,23 +263,30 @@ function inspectRules(cwd: string, graph: CustomizationGraph): void {
 				hash: rule.hash,
 				trust: "trusted",
 				precedence: "single",
-				reloadClass: "next-turn",
+				reloadClass: "reload",
 				contextCostTokens: rule.tokenEstimate,
 				detail: {
 					enabled: rule.enabled,
 					conditional: rule.paths !== undefined,
 					...(rule.paths ? { paths: rule.paths } : {}),
+					...(shadowedPaths.length > 0 ? { shadows: shadowedPaths } : {}),
 				},
 			});
 		}
-		if (loaded.excludes.length > 0) {
-			graph.entries.push({
-				category: "rule",
-				id: "context.excludes",
-				scope: "project",
-				reloadClass: "next-turn",
-				detail: { excludes: loaded.excludes },
-			});
+		if (shadowedPaths.length > 0) {
+			const winner = join(pancodeProjectRoot(cwd, "rules"), ".pancode", "rules");
+			for (const shadowedPath of shadowedPaths) {
+				graph.entries.push({
+					category: "rule",
+					id: "rules:project-shadowed",
+					scope: "project",
+					sourcePath: shadowedPath,
+					trust: "trusted",
+					precedence: "loser",
+					reloadClass: "reload",
+					detail: { shadowedBy: winner },
+				});
+			}
 		}
 	} catch (err) {
 		graph.issues.push(`rules: ${err instanceof Error ? err.message : String(err)}`);
@@ -213,22 +296,43 @@ function inspectRules(cwd: string, graph: CustomizationGraph): void {
 function inspectOperatorProfile(cwd: string, graph: CustomizationGraph): void {
 	try {
 		const loaded = loadOperatorProfile(cwd);
+		const shadowed = shadowedProjectRoots(cwd, "profile.yaml");
+		const shadowedPaths = shadowed.map((dir) => join(dir, ".pancode", "profile.yaml"));
 		for (const issue of loaded.issues) graph.issues.push(`operator-profile: ${issue}`);
-		if (loaded.origin === "none") return;
-		const rendered = renderOperatorProfile(loaded.profile);
-		const entry: CustomizationEntry = {
-			category: "operator-profile",
-			id: "operator-profile",
-			scope: loaded.origin,
-			trust: "trusted",
-			precedence: "single",
-			reloadClass: "next-turn",
-			contextCostTokens: rendered.tokenEstimate,
-			detail: { fields: Object.keys(loaded.profile) },
-		};
-		if (loaded.sourcePath !== undefined) entry.sourcePath = loaded.sourcePath;
-		if (loaded.hash !== undefined) entry.hash = loaded.hash;
-		graph.entries.push(entry);
+		if (loaded.origin !== "none") {
+			const rendered = renderOperatorProfile(loaded.profile);
+			const entry: CustomizationEntry = {
+				category: "operator-profile",
+				id: "operator-profile",
+				scope: loaded.origin,
+				trust: "trusted",
+				precedence: "single",
+				reloadClass: "reload",
+				contextCostTokens: rendered.tokenEstimate,
+				detail: {
+					fields: Object.keys(loaded.profile),
+					...(shadowedPaths.length > 0 ? { shadows: shadowedPaths } : {}),
+				},
+			};
+			if (loaded.sourcePath !== undefined) entry.sourcePath = loaded.sourcePath;
+			if (loaded.hash !== undefined) entry.hash = loaded.hash;
+			graph.entries.push(entry);
+		}
+		if (shadowedPaths.length > 0) {
+			const winner = join(pancodeProjectRoot(cwd, "profile.yaml"), ".pancode", "profile.yaml");
+			for (const shadowedPath of shadowedPaths) {
+				graph.entries.push({
+					category: "operator-profile",
+					id: "operator-profile:project-shadowed",
+					scope: "project",
+					sourcePath: shadowedPath,
+					trust: "trusted",
+					precedence: "loser",
+					reloadClass: "reload",
+					detail: { shadowedBy: winner },
+				});
+			}
+		}
 	} catch (err) {
 		graph.issues.push(`operator-profile: ${err instanceof Error ? err.message : String(err)}`);
 	}
@@ -365,6 +469,8 @@ function inspectResourceRoots(cwd: string, graph: CustomizationGraph): void {
 				});
 			}
 			for (const root of defaultScopedResourceRoots(kind, cwd)) {
+				const shadowedPaths =
+					root.scope === "project" ? shadowedProjectRoots(cwd, kind).map((dir) => join(dir, ".pancode", kind)) : [];
 				graph.entries.push({
 					category,
 					id: `${kind}:${root.scope}`,
@@ -377,8 +483,21 @@ function inspectResourceRoots(cwd: string, graph: CustomizationGraph): void {
 						present: existsSync(root.path),
 						source: root.source,
 						...(root.precedence === undefined ? {} : { resourcePrecedence: root.precedence }),
+						...(shadowedPaths.length > 0 ? { shadows: shadowedPaths } : {}),
 					},
 				});
+				for (const shadowedPath of shadowedPaths) {
+					graph.entries.push({
+						category,
+						id: `${kind}:project-shadowed`,
+						scope: "project",
+						sourcePath: shadowedPath,
+						trust: "trusted",
+						precedence: "loser",
+						reloadClass: "next-turn",
+						detail: { present: true, source: "project", shadowedBy: root.path },
+					});
+				}
 			}
 		} catch (err) {
 			graph.issues.push(`${kind}: ${err instanceof Error ? err.message : String(err)}`);

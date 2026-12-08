@@ -288,10 +288,19 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 			? {
 					getContextState: (cwd?: string) => contextDomain.contextState(cwd),
 					onInit: runContextInit,
-					onContextClear: async (options: { all?: boolean; confirmed?: boolean; confirmedAll?: boolean }, runIo?: RunIo) => {
+					onContextClear: async (
+						options: {
+							all?: boolean;
+							confirmed?: boolean;
+							confirmedAll?: boolean;
+							confirmedTargets?: ReadonlyArray<string>;
+						},
+						runIo?: RunIo,
+					) => {
 						await contextDomain.runContextClear({
 							cwd: process.cwd(),
 							all: options.all === true,
+							...(options.confirmedTargets !== undefined ? { confirmedTargets: options.confirmedTargets } : {}),
 							...(runIo ? { io: runIo } : {}),
 							confirmContext: () => options.confirmed === true,
 							confirmAll: () => options.confirmedAll === true,

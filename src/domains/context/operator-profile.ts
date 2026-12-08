@@ -89,12 +89,32 @@ function readProfileBlob(value: unknown, issues: string[]): OperatorProfile {
 
 function readProfileFile(path: string, issues: string[]): { profile: OperatorProfile; present: boolean } {
 	if (!existsSync(path)) return { profile: {}, present: false };
+	let raw: string;
 	try {
-		return { profile: readProfileBlob(parseYaml(readFileSync(path, "utf8")), issues), present: true };
+		raw = readFileSync(path, "utf8");
 	} catch (err) {
-		issues.push(`${path}: invalid YAML: ${err instanceof Error ? err.message : String(err)}`);
+		const code = (err as NodeJS.ErrnoException | undefined)?.code;
+		issues.push(`${path}: unreadable${typeof code === "string" && code.length > 0 ? ` (${code})` : ""}`);
 		return { profile: {}, present: false };
 	}
+	let parsed: unknown;
+	try {
+		parsed = parseYaml(raw);
+	} catch (err) {
+		// Never echo raw YAML parser text, which may quote user file lines into diagnostics.
+		const yamlErr = err as { code?: unknown; linePos?: ReadonlyArray<{ line?: unknown; col?: unknown }> };
+		const pos = yamlErr.linePos?.[0];
+		const where =
+			typeof pos?.line === "number" && typeof pos?.col === "number" ? ` at line ${pos.line}, column ${pos.col}` : "";
+		const category =
+			typeof yamlErr.code === "string" && yamlErr.code.length > 0 ? `${yamlErr.code}${where}` : `syntax error${where}`;
+		issues.push(`${path}: invalid YAML (${category})`);
+		return { profile: {}, present: false };
+	}
+	const fileIssues: string[] = [];
+	const profile = readProfileBlob(parsed, fileIssues);
+	for (const issue of fileIssues) issues.push(`${path}: ${issue}`);
+	return { profile, present: true };
 }
 
 interface LoadOperatorProfileOptions {

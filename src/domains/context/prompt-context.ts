@@ -38,35 +38,50 @@ function codewikiArtifactPresent(cwd: string): boolean {
 	}
 }
 
-type UserHandbookRead = { text: string } | { error: string } | null;
+type UserHandbookRead = { source: string } | { error: string } | null;
 const userHandbookReads = new Map<string, UserHandbookRead>();
 
-/**
- * The user handbook as this process first read it. The read is kept for the
- * process's life, so the prompt prefix it feeds stays byte-identical across
- * every turn and dispatch of a session; an edit applies from the next start.
- */
-function readUserHandbook(file: string): UserHandbookRead {
-	const cached = userHandbookReads.get(file);
-	if (cached !== undefined) return cached;
-	let read: UserHandbookRead;
+function readUserHandbookFromDisk(file: string): UserHandbookRead {
 	try {
 		const stat = statSync(file);
-		if (!stat.isFile()) read = { error: "not a regular file" };
-		else if (stat.size > USER_HANDBOOK_MAX_BYTES)
-			read = { error: `larger than ${USER_HANDBOOK_MAX_BYTES} bytes; shorten it to load it` };
-		else {
-			const text = readFileSync(file, "utf8").trim();
-			read = text.length > 0 ? { text } : null;
-		}
+		if (!stat.isFile()) return { error: "not a regular file" };
+		if (stat.size > USER_HANDBOOK_MAX_BYTES)
+			return { error: `larger than ${USER_HANDBOOK_MAX_BYTES} bytes; shorten it to load it` };
+		const raw = readFileSync(file, "utf8");
+		return raw.trim().length > 0 ? { source: raw } : null;
 	} catch (error) {
-		read =
-			(error as NodeJS.ErrnoException).code === "ENOENT"
-				? null
-				: { error: error instanceof Error ? error.message : String(error) };
+		return (error as NodeJS.ErrnoException).code === "ENOENT"
+			? null
+			: { error: error instanceof Error ? error.message : String(error) };
 	}
+}
+
+/**
+ * The user handbook as this process first read it. The read is kept until an
+ * explicit prompt reload (`/reload prompts`), so the prompt prefix it feeds
+ * stays byte-identical across every turn of a session.
+ */
+function readUserHandbook(file: string, fresh = false): UserHandbookRead {
+	if (fresh) return readUserHandbookFromDisk(file);
+	const cached = userHandbookReads.get(file);
+	if (cached !== undefined) return cached;
+	const read = readUserHandbookFromDisk(file);
 	userHandbookReads.set(file, read);
 	return read;
+}
+
+/** Read the current on-disk state of `<config>/PANCODE.md` without using or mutating the session cache. */
+export function inspectUserHandbook(
+	file = pancodeUserHandbookPath(),
+): { path: string; source: string } | { path: string; error: string } | null {
+	const read = readUserHandbookFromDisk(file);
+	if (read === null) return null;
+	return "source" in read ? { path: file, source: read.source } : { path: file, error: read.error };
+}
+
+/** Drop cached user handbook reads so the next prompt capture re-reads `<config>/PANCODE.md`. */
+export function resetUserHandbookCache(): void {
+	userHandbookReads.clear();
 }
 
 interface PromptContextOptions {
@@ -76,6 +91,8 @@ interface PromptContextOptions {
 	 * bootstrap measures a handbook it writes without a compiled one standing in.
 	 */
 	compile?: (cwd: string) => CompiledProjectHandbook | null;
+	/** Bypass the process cache for `<config>/PANCODE.md` (used by inspection surfaces). */
+	freshUserHandbook?: boolean;
 }
 
 export function renderPromptContext(cwd: string, options: PromptContextOptions = {}): ProjectPromptContext {
@@ -99,11 +116,14 @@ export function renderPromptContext(cwd: string, options: PromptContextOptions =
 	let orientationObservedAt: string | undefined;
 	// The operator's own standing instructions come first; every project handbook after them is more specific.
 	const userHandbookPath = pancodeUserHandbookPath();
-	const userHandbook = readUserHandbook(userHandbookPath);
-	if (userHandbook !== null && "text" in userHandbook)
-		pieces.push(renderUserContextFragment(userHandbook.text, userHandbookPath));
-	else if (userHandbook !== null)
-		warnings.push(`pancode: user handbook ${userHandbookPath} ignored: ${userHandbook.error}`);
+	const userHandbookRead = readUserHandbook(userHandbookPath, options.freshUserHandbook === true);
+	let userHandbook: ProjectPromptContext["userHandbook"];
+	if (userHandbookRead !== null && "source" in userHandbookRead) {
+		pieces.push(renderUserContextFragment(userHandbookRead.source, userHandbookPath));
+		userHandbook = { path: userHandbookPath, source: userHandbookRead.source };
+	} else if (userHandbookRead !== null) {
+		warnings.push(`pancode: user handbook ${userHandbookPath} ignored: ${userHandbookRead.error}`);
+	}
 	const loadedPancodeMd = loadProjectPancodeMd(cwd);
 	const pancodeMd: ParsedPancodeMd | null = loadedPancodeMd.value;
 	for (const file of loadedPancodeMd.files) pieces.push(renderProjectContextFragment(file.source, file.path));
@@ -162,6 +182,7 @@ export function renderPromptContext(cwd: string, options: PromptContextOptions =
 		warnings,
 		handbookFiles: loadedPancodeMd.files.map((file) => file.path),
 		handbookSources,
+		...(userHandbook !== undefined ? { userHandbook } : {}),
 		supportFragments,
 		...(compiledHandbook ? { compiledHandbook } : {}),
 		...(orientationObservedAt !== undefined ? { orientationObservedAt } : {}),

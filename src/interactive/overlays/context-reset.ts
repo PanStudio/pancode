@@ -7,11 +7,12 @@ import { buildHint, createChoiceList, FocusBox, showPancodeOverlayFrame } from "
 import { pancodeTheme } from "../theme/index.js";
 
 const CONTEXT_RESET_OVERLAY_WIDTH = 72;
+export type ContextResetPreview = ReturnType<typeof contextResetPreview>;
 export type ContextResetMutationChoice = "preserve-pancode-md" | "delete-pancode-md";
 
 export interface OpenContextResetOverlayDeps {
-	/** Called only for one of the two mutating choices. */
-	onReset: (choice: ContextResetMutationChoice) => void;
+	/** Called only for one of the two mutating choices, along with the preview displayed when the dialog opened. */
+	onReset: (choice: ContextResetMutationChoice, preview: ContextResetPreview) => void;
 	/** Called for both the explicit Cancel row and Esc. */
 	onCancel: () => void;
 	/** The project the reset applies to; the chooser names what is on disk there. Defaults to the process cwd. */
@@ -35,9 +36,22 @@ function previewLines(preview: ReturnType<typeof contextResetPreview>): string[]
 	];
 }
 
-/** Translate one confirmed chooser action into the existing context-domain contract. */
-export function contextResetOptions(choice: ContextResetMutationChoice): ContextClearCommandOptions {
-	return choice === "delete-pancode-md" ? { all: true, confirmed: true, confirmedAll: true } : { confirmed: true };
+/** Translate one confirmed chooser action and its displayed preview into the existing context-domain contract. */
+export function contextResetOptions(
+	choice: ContextResetMutationChoice,
+	preview: ContextResetPreview,
+): ContextClearCommandOptions {
+	if (choice === "delete-pancode-md") {
+		// Delete removes PANCODE.md only when the chooser actually displayed one; a handbook
+		// created after the preview said "There is no PANCODE.md here" was never confirmed.
+		return {
+			all: preview.handbook,
+			confirmed: true,
+			confirmedAll: preview.handbook,
+			confirmedTargets: preview.removes,
+		};
+	}
+	return { confirmed: true, confirmedTargets: preview.removes };
 }
 
 /**
@@ -82,7 +96,7 @@ export function openContextResetOverlay(tui: TUI, deps: OpenContextResetOverlayD
 		initialIndex: state.removes.length > 0 ? 0 : 2,
 		onSelect: (item) => {
 			if (item.value === "preserve-pancode-md" || item.value === "delete-pancode-md") {
-				deps.onReset(item.value);
+				deps.onReset(item.value, state);
 				return;
 			}
 			deps.onCancel();

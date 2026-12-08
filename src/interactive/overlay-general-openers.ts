@@ -34,7 +34,7 @@ import { createMemoryOpener } from "./overlay-general-openers/memory.js";
 import { createOutOfTurnOpeners } from "./overlay-general-openers/out-of-turn.js";
 import { createRewindOpener } from "./overlay-general-openers/rewind.js";
 import type { OverlayGeneralOpeners, OverlayGeneralOpenersDeps } from "./overlay-general-openers/types.js";
-import type { ContextResetMutationChoice } from "./overlays/context-reset.js";
+import type { ContextResetMutationChoice, ContextResetPreview } from "./overlays/context-reset.js";
 import { contextResetOptions, openContextResetOverlay } from "./overlays/context-reset.js";
 import { formatDecisionCorrectionTurn, openDecisionsOverlay } from "./overlays/decisions.js";
 import { openQueueNavigatorOverlay } from "./overlays/queue-navigator.js";
@@ -150,12 +150,12 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.requestRender();
 	};
 
-	const resetContext = (choice: ContextResetMutationChoice): void => {
+	const resetContext = (choice: ContextResetMutationChoice, preview: ContextResetPreview): void => {
 		deps.closeOverlay();
 		const onContextClear = deps.onContextClear;
 		if (!onContextClear) return;
 		void Promise.resolve()
-			.then(() => onContextClear(contextResetOptions(choice)))
+			.then(() => onContextClear(contextResetOptions(choice, preview)))
 			.catch((err) => {
 				const msg = err instanceof Error ? err.message : String(err);
 				deps.stderr(`[/context reset] ${msg}\n`);

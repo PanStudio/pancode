@@ -255,7 +255,7 @@ at session start for a `.pancode/` without one (`ensureProjectIgnore` in
 `src/core/project-root.ts`). It ignores everything except `settings.yaml`, `safety.yaml`,
 `hooks.yaml`, `mcp.yaml`, `verifiers.yaml`, `quality.yaml`, `validation.yaml`, `validation.yml`,
 `profile.yaml`, `hub.yaml`, `rules/`, `agents/`,
-`skills/`, `prompts/`, `playbooks/`, `extensions/`, `plugins/` and `model-catalog.d/`, and `*.local.yaml`
+`skills/`, `prompts/`, `playbooks/` and `model-catalog.d/`, and `*.local.yaml`
 stays ignored inside those too. An allow-list means a generated path added later stays
 out of Git by default. The file ignores itself, so a project with only generated files
 shows nothing in `git status`. PanCode never replaces an existing copy, so an edit is kept.
@@ -266,8 +266,10 @@ PanCode never edits the project's own `.gitignore`. A blanket `.pancode/` rule t
 wins, because Git does not descend into an excluded parent. `context init` names such a rule; remove the line to commit authored files.
 
 `pancode context reset` removes the accumulated context state
-(`.pancode/codemap.json`, `codewiki.json`, `state.json`, `handoffs/` and `proposals/`) and
-keeps `PANCODE.md`, `PANCODE.override.md`, `agents/`, `skills/` and `wiki/`.
+(`.pancode/codemap.json`, `codewiki.json`, `state.json`, `state/compiled-handbook*`,
+`state/handbook-ledger.json`, `handoffs/` and `proposals/`) and
+keeps `PANCODE.md`, `PANCODE.override.md`, `rules/`, `profile.yaml`, `agents/`, `skills/`,
+`prompts/`, `playbooks/`, `wiki/` and `artifacts/`.
 
 ## Finding what was hidden
 

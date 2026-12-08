@@ -3,9 +3,10 @@
 
 import { relative } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { relativePathEscapes } from "../../core/path-containment.js";
 import type { ProjectPreloadMode } from "../../core/telemetry/session-vocabulary.js";
 import type { ProjectPromptContext } from "./contract.js";
-import { renderProjectContextFragment } from "./pancode-md.js";
+import { renderProjectContextFragment, renderUserContextFragment } from "./pancode-md.js";
 import { safePrefixOffsets, sourceLineCount } from "./preload-prefix.js";
 
 /**
@@ -75,6 +76,14 @@ export function selectProjectPreload(
 	const exceedsSize = (text: string): boolean =>
 		text.length > maxChars || (maxBytes !== undefined && Buffer.byteLength(text, "utf8") > maxBytes);
 	const fits = (text: string): boolean => !exceedsSize(text) && renderedLines(text) <= FULL_PROJECT_CONTEXT_MAX_LINES;
+	// Delivery follows explicit source ownership on the prompt context: callers
+	// that exclude the user handbook (workers, external peers) omit `userHandbook`.
+	const preloadSources: Array<{ path: string; source: string; kind: "user" | "project" }> = [
+		...(context.userHandbook !== undefined ? [{ ...context.userHandbook, kind: "user" as const }] : []),
+		...context.handbookSources.map((entry) => ({ ...entry, kind: "project" as const })),
+	];
+	const hasUserSource = context.userHandbook !== undefined;
+	const hasProjectSources = context.handbookSources.length > 0;
 	const chars = context.text.length;
 	const lines = renderedLines(context.text);
 	let bindingReason: ProjectPreloadReason | null = null;
@@ -86,7 +95,15 @@ export function selectProjectPreload(
 	): ProjectPreloadClass => {
 		const includedChars = text.length;
 		const includedLines = renderedLines(text);
-		const omittedFiles = sources.filter((source) => source.omissionReason !== null);
+		const omittedIndices = sources
+			.map((source, index) => (source.omissionReason !== null ? index : -1))
+			.filter((index) => index !== -1);
+		const omittedFiles = omittedIndices.flatMap((index) => {
+			const source = sources[index];
+			return source !== undefined ? [source] : [];
+		});
+		const omittedUser = omittedIndices.some((index) => preloadSources[index]?.kind === "user");
+		const omittedProject = omittedIndices.some((index) => preloadSources[index]?.kind === "project");
 		const reason =
 			mode === "none"
 				? "no-pancode-md"
@@ -95,7 +112,8 @@ export function selectProjectPreload(
 					: (bindingReason ?? (exceedsSize(context.text) ? "size" : "lines"));
 		const coverageLabel = omittedFiles
 			.map((source) => {
-				const path = relative(options.cwd ?? process.cwd(), source.path) || "PANCODE.md";
+				const rel = relative(options.cwd ?? process.cwd(), source.path);
+				const path = !rel ? "PANCODE.md" : relativePathEscapes(rel) ? source.path : rel;
 				const loaded =
 					reason === "size"
 						? `${source.includedChars.toLocaleString("en-US")} of ${source.availableChars.toLocaleString("en-US")} characters`
@@ -103,6 +121,14 @@ export function selectProjectPreload(
 				return `${path}: first ${loaded} loaded; lines ${source.omittedRange?.join("-")} left out`;
 			})
 			.join("; ");
+		const shortenAdvice =
+			omittedUser && !omittedProject
+				? "Shorten the user handbook."
+				: omittedUser && omittedProject
+					? "Shorten the user and project instructions."
+					: !hasProjectSources && hasUserSource
+						? "Shorten the user handbook."
+						: "Shorten the project instructions.";
 		return {
 			mode,
 			chars,
@@ -119,76 +145,129 @@ export function selectProjectPreload(
 					? `all ${lines} lines loaded`
 					: mode === "none"
 						? "none found"
-						: `${coverageLabel || "Project support instructions left out"}${omittedSupportFragments > 0 ? `; ${omittedSupportFragments} support fragments left out` : ""} (${reason === "size" ? `${maxChars.toLocaleString("en-US")}-character` : `${FULL_PROJECT_CONTEXT_MAX_LINES}-line`} preload limit, including supporting instructions). Shorten the project instructions.`,
+						: `${coverageLabel || "Project support instructions left out"}${omittedSupportFragments > 0 ? `; ${omittedSupportFragments} support fragments left out` : ""} (${reason === "size" ? `${maxChars.toLocaleString("en-US")}-character` : `${FULL_PROJECT_CONTEXT_MAX_LINES}-line`} preload limit, including supporting instructions). ${shortenAdvice}`,
 		};
 	};
 	if (fits(context.text)) {
-		const sources = context.handbookSources.map(({ path, source }) => coverage(path, source, source));
-		// Support fragments, the absent-handbook line among them, keep the text nonempty without a handbook;
-		// the class reports the handbook, so it says none rather than every support line loaded (FW-7).
+		const sources = preloadSources.map(({ path, source }) => coverage(path, source, source));
+		// Support fragments and the user handbook keep `context.text` nonempty without a project handbook;
+		// the project preload class reports the project handbook, so it stays `none` when none loaded (FW-7).
 		return {
 			text: context.text,
-			classification: classify(context.text, sources.length === 0 ? "none" : "full", sources, 0),
+			classification: classify(context.text, context.handbookSources.length === 0 ? "none" : "full", sources, 0),
 		};
 	}
-	const retrieval =
+	const projectRetrieval =
 		providerSupportsTools === false
 			? "Remaining source text is unavailable to this connection and cannot be recovered with tools in this session. Paths are source references."
 			: options.externalReadTools
 				? "External read tools are unknown. If available and permitted, read the listed omitted physical lines with your file-reading tool. Otherwise report the missing guidance to the parent. Reads use current disk content, which may differ from the captured source."
 				: `${providerSupportsTools === null ? "If tools are available, read" : "Read"} each omitted suffix with read({path: ABSOLUTE_PATH, offset: FIRST_OMITTED_LINE, limit: 200}); continue as needed. Reads use current disk content, which may differ from the captured source.`;
-	const header = [
-		"<project-preload>",
-		"Incomplete authored prefixes/excerpts: omitted guidance is not known from this preload. Read the selected sources before relying on project guidance.",
-		retrieval,
-	];
-	const totals = context.handbookSources.map(({ source }) => sourceLineCount(source));
-	const sourceRecord = (path: string, included: string, omitted: string): string =>
-		`${JSON.stringify(path)}: included physical lines ${included}; omitted physical lines ${omitted}.`;
-	const reservedRecords = context.handbookSources.map(({ path }, index) =>
-		sourceRecord(path, `none/${totals[index]}-${totals[index]}`, `none/${totals[index]}-${totals[index]} (budget)`),
+	const mixedRetrieval =
+		providerSupportsTools === false
+			? "Remaining source text is unavailable to this connection and cannot be recovered with tools in this session. Paths are source references."
+			: options.externalReadTools
+				? "External read tools are unknown. If available and permitted, read only omitted project handbook physical lines with your file-reading tool (remaining user handbook text lies outside the workspace; shorten it to load in full). Otherwise report the missing guidance to the parent. Reads use current disk content, which may differ from the captured source."
+				: `${providerSupportsTools === null ? "If tools are available, read" : "Read"} only omitted project handbook suffixes with read({path: ABSOLUTE_PATH, offset: FIRST_OMITTED_LINE, limit: 200}); continue as needed. Remaining user handbook text lies outside the workspace and cannot be recovered with workspace read tools; shorten the user handbook to load it in full. Reads use current disk content, which may differ from the captured source.`;
+	const userOnlyRetrieval =
+		"Remaining user handbook text lies outside the workspace and cannot be recovered with workspace read tools. Shorten the user handbook to load it in full.";
+	const headerLines = (omittedUser: boolean, omittedProject: boolean): [string, string, string] => {
+		if (omittedUser && omittedProject) {
+			return [
+				"<project-preload>",
+				"Incomplete authored prefixes/excerpts: omitted guidance is not known from this preload. Read omitted project handbook sources before relying on project guidance.",
+				mixedRetrieval,
+			];
+		}
+		if (omittedUser) {
+			return [
+				"<project-preload>",
+				"Incomplete user handbook prefix/excerpt: omitted user guidance is not known from this preload.",
+				userOnlyRetrieval,
+			];
+		}
+		if (!hasProjectSources && hasUserSource) {
+			return [
+				"<project-preload>",
+				"Incomplete preload: omitted support fragments are not known from this preload.",
+				"Shorten the user handbook to leave room for all supporting instructions.",
+			];
+		}
+		return [
+			"<project-preload>",
+			"Incomplete authored prefixes/excerpts: omitted guidance is not known from this preload. Read the selected sources before relying on project guidance.",
+			projectRetrieval,
+		];
+	};
+	const reachableHeaders: Array<[string, string, string]> = !hasUserSource
+		? [headerLines(false, hasProjectSources)]
+		: hasProjectSources
+			? [headerLines(false, true), headerLines(true, false), headerLines(true, true)]
+			: [headerLines(true, false), headerLines(false, false)];
+	const reservedHeader = ([0, 1, 2] as const).map((lineIndex) =>
+		reachableHeaders.reduce((longest, candidate) => {
+			const next = candidate[lineIndex];
+			return Buffer.byteLength(next, "utf8") > Buffer.byteLength(longest, "utf8") || next.length > longest.length
+				? next
+				: longest;
+		}, reachableHeaders[0]?.[lineIndex] ?? ""),
 	);
-	const notice = (records: string[], omitted: number): string =>
+	const totals = preloadSources.map(({ source }) => sourceLineCount(source));
+	const sourceRecord = (path: string, kind: "user" | "project", included: string, omitted: string): string =>
+		kind === "user"
+			? `User handbook ${JSON.stringify(path)} (${omitted === "none" ? "outside workspace" : "outside workspace; shorten to load in full"}): included physical lines ${included}; omitted physical lines ${omitted}.`
+			: `${JSON.stringify(path)}: included physical lines ${included}; omitted physical lines ${omitted}.`;
+	const reservedRecords = preloadSources.map(({ path, kind }, index) =>
+		sourceRecord(path, kind, `none/${totals[index]}-${totals[index]}`, `none/${totals[index]}-${totals[index]} (budget)`),
+	);
+	const notice = (header: readonly string[], records: string[], omitted: number): string =>
 		[...header, ...records, `Support fragments omitted: ${omitted}.`, "</project-preload>"].join("\n");
-	const reservedNotice = notice(reservedRecords, context.supportFragments.length);
+	const reservedNotice = notice(reservedHeader, reservedRecords, context.supportFragments.length);
 	if (!fits(reservedNotice))
-		throw new Error(`project preload metadata-budget overflow for ${context.handbookSources.length} handbook sources`);
-	const excerpts = context.handbookSources.map(() => "");
-	const fragments = context.handbookSources.map(() => "");
+		throw new Error(`project preload metadata-budget overflow for ${preloadSources.length} handbook sources`);
+	const excerpts = preloadSources.map(() => "");
+	const fragments = preloadSources.map(() => "");
 	const assemble = (metadata: string, support: readonly string[] = []): string =>
 		[metadata, ...fragments.filter(Boolean), ...support].join("\n\n");
-	// Allocate nearest first, while fragments retain the original ancestor-first order.
-	for (let index = context.handbookSources.length - 1; index >= 0; index--) {
-		const entry = context.handbookSources[index];
+	// Allocate nearest first, while fragments retain the original user-then-ancestor order.
+	for (let index = preloadSources.length - 1; index >= 0; index--) {
+		const entry = preloadSources[index];
 		if (!entry) continue;
-		const { path, source } = entry;
+		const { path, source, kind } = entry;
 		for (const offset of safePrefixOffsets(source, maxChars).slice(1)) {
 			const previous = fragments[index] ?? "";
-			fragments[index] = renderProjectContextFragment(source.slice(0, offset), path);
+			const slice = source.slice(0, offset);
+			fragments[index] =
+				kind === "user" ? renderUserContextFragment(slice, path) : renderProjectContextFragment(slice, path);
 			if (!fits(assemble(reservedNotice))) {
 				bindingReason ??= exceedsSize(assemble(reservedNotice)) ? "size" : "lines";
 				fragments[index] = previous;
 				break;
 			}
-			excerpts[index] = source.slice(0, offset);
+			excerpts[index] = slice;
 		}
 	}
 	const support: string[] = [];
 	for (const fragment of context.supportFragments) {
 		if (fits(assemble(reservedNotice, [...support, fragment]))) support.push(fragment);
 	}
-	const sources = context.handbookSources.map(({ path, source }, index) =>
-		coverage(path, source, excerpts[index] ?? ""),
+	const sources = preloadSources.map(({ path, source }, index) => coverage(path, source, excerpts[index] ?? ""));
+	const omittedUser = sources.some(
+		(source, index) => source.omissionReason !== null && preloadSources[index]?.kind === "user",
 	);
-	const records = sources.map((source) =>
+	const omittedProject = sources.some(
+		(source, index) => source.omissionReason !== null && preloadSources[index]?.kind === "project",
+	);
+	const records = sources.map((source, index) =>
 		sourceRecord(
 			source.path,
+			preloadSources[index]?.kind ?? "project",
 			source.includedRange?.join("-") ?? "none",
 			source.omittedRange ? `${source.omittedRange.join("-")} (budget)` : "none",
 		),
 	);
 	const omitted = context.supportFragments.length - support.length;
-	const text = assemble(notice(records, omitted), support);
+	const text = assemble(notice(headerLines(omittedUser, omittedProject), records, omitted), support);
 	if (!fits(text)) throw new Error("project preload budget postcondition failed");
 	return { text, classification: classify(text, "partial", sources, omitted) };
 }

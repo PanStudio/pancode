@@ -307,6 +307,8 @@ export interface ContextClearCommandOptions {
 	all?: boolean;
 	confirmed?: boolean;
 	confirmedAll?: boolean;
+	/** Display paths shown in a confirmation preview; when present, reset removes nothing outside this set. */
+	confirmedTargets?: ReadonlyArray<string>;
 }
 
 export interface RunCommandOptions {

@@ -42,10 +42,11 @@ import {
 	clearOperationFacts,
 	refreshOperationFacts,
 } from "./operation-result.js";
+import { loadOperatorProfile } from "./operator-profile.js";
 import type { ProjectOrientation } from "./orientation.js";
 import { loadProjectPancodeMd } from "./pancode-md.js";
 import { loadProjectRules } from "./project-rules.js";
-import { renderPromptContext } from "./prompt-context.js";
+import { inspectUserHandbook, renderPromptContext } from "./prompt-context.js";
 import { runContextRefresh } from "./refresh.js";
 import { stopSisterRepositoryRefreshes } from "./sister-repository.js";
 import { type PancodeProjectState, readPancodeState, writePancodeState } from "./state.js";
@@ -183,7 +184,7 @@ export interface ContextBundleOptions {
 function collectStartupHints(
 	cwd: string,
 	options: ContextBundleOptions,
-	pancode = loadProjectPancodeMd(cwd),
+	pancode = options.noContextFiles === true ? { files: [], errors: [], value: null } : loadProjectPancodeMd(cwd),
 ): StartupHint[] {
 	const { initCommand, suggest } = options.startupHintHost ?? { initCommand: "/context init", suggest: true };
 	const hints: StartupHint[] = [];
@@ -211,19 +212,30 @@ function collectStartupHints(
 			text: `No PANCODE.md detected. Run ${initCommand} to explore the repo and bootstrap context.`,
 		});
 	}
+	if (options.noContextFiles !== true) {
+		const userHandbook = inspectUserHandbook();
+		if (userHandbook !== null && "error" in userHandbook) {
+			hints.push({ level: "warning", text: `user handbook ${userHandbook.path} ignored: ${userHandbook.error}` });
+		}
+	}
 	for (const issue of loadProjectRules(cwd, options).issues) {
 		hints.push({ level: "warning", text: `Project rules: ${issue}` });
 	}
-	for (const issue of pancode.errors) {
-		hints.push({ level: "warning", text: `malformed ${issue.path} ignored: ${issue.error}` });
+	for (const issue of loadOperatorProfile(cwd, options.noContextFiles === true ? { userOnly: true } : {}).issues) {
+		hints.push({ level: "warning", text: `Operator profile: ${issue}` });
 	}
-	if (suggest && pancode.files.length > 0) {
-		const { attention } = readHandbookFreshness(cwd);
-		if (attention > 0) {
-			hints.push({
-				level: "warning",
-				text: `The project handbook has ${attention} rule${attention === 1 ? "" : "s"} that no longer match the code; run pancode context init --verify`,
-			});
+	if (options.noContextFiles !== true) {
+		for (const issue of pancode.errors) {
+			hints.push({ level: "warning", text: `malformed ${issue.path} ignored: ${issue.error}` });
+		}
+		if (suggest && pancode.files.length > 0) {
+			const { attention } = readHandbookFreshness(cwd);
+			if (attention > 0) {
+				hints.push({
+					level: "warning",
+					text: `The project handbook has ${attention} rule${attention === 1 ? "" : "s"} that no longer match the code; run pancode context init --verify`,
+				});
+			}
 		}
 	}
 	// An invalid validation contract leaves rigor at normal; say so once here
@@ -266,7 +278,8 @@ export function createContextBundle(
 			.catch(() => {
 				// Indexing is best-effort; a failed refresh must not block session start.
 			});
-		const pancode = loadProjectPancodeMd(lastCwd);
+		const pancode =
+			options.noContextFiles === true ? { files: [], errors: [], value: null } : loadProjectPancodeMd(lastCwd);
 		// Compiled off the event loop; this session's prompt reads whatever cache is already on disk.
 		if (pancode.files.length === 0 && pancode.errors.length === 0 && options.noContextFiles !== true)
 			void refreshCompiledHandbook(lastCwd);
@@ -580,6 +593,7 @@ export function createContextBundle(
 			const shown = (path: string): string => relative(cwd, path) || path;
 			if (result.ok) {
 				contextState.invalidate(cwd);
+				_context.bus.emit("context.sources_changed", { cwd: resolve(cwd) });
 				if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
 				operation.finish("completed", "Proposal accepted", {
 					facts: [

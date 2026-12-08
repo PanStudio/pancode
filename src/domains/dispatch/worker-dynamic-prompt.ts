@@ -172,17 +172,30 @@ const WORKER_PROJECT_CONTEXT_MAX_CHARS = 1500;
  * fresh worktree has no compiled handbook either, since only a session compiles
  * one, so the source checkout's compiled handbook stands in for none at all.
  */
+/** Strip user-only handbook ownership before project context crosses into worker or peer prompts. */
+function withoutUserHandbook(prompt: ProjectPromptContext): ProjectPromptContext {
+	if (prompt.userHandbook === undefined) return prompt;
+	const { userHandbook: _userHandbook, ...rest } = prompt;
+	return {
+		...rest,
+		text: [
+			...prompt.supportFragments,
+			...prompt.handbookSources.map(({ source, path }) => renderProjectContextFragment(source, path)),
+		].join("\n\n"),
+	};
+}
+
 export function workerProjectPrompt(
 	context: Pick<ContextContract, "renderPromptContext">,
 	cwd: string,
 	remap: DispatchRequest["protectedArtifactRemap"],
 ): ProjectPromptContext {
-	const own = context.renderPromptContext(cwd);
+	const own = withoutUserHandbook(context.renderPromptContext(cwd));
 	// A handbook compiled in the worktree never stands in for one the source checkout keeps out of git.
 	if (remap === undefined || own.handbookFiles.length > 0) return own;
 	const inside = relative(remap.workerRoot, cwd);
 	if (relativePathEscapes(inside)) return own;
-	const source = context.renderPromptContext(resolvePath(remap.sourceRoot, inside));
+	const source = withoutUserHandbook(context.renderPromptContext(resolvePath(remap.sourceRoot, inside)));
 	return source.handbookFiles.length > 0 || (own.compiledHandbook === undefined && source.compiledHandbook !== undefined)
 		? {
 				...source,
@@ -912,9 +925,16 @@ export function buildDynamicPromptWithHandbook(
 			} else if (authored.handbookSources.length > 0) {
 				body = selectProjectPreload(
 					{
-						...authored,
 						text: authored.handbookSources.map(({ source, path }) => renderProjectContextFragment(source, path)).join("\n\n"),
+						pancodeMd: authored.pancodeMd,
+						warnings: authored.warnings,
+						handbookFiles: authored.handbookFiles,
+						handbookSources: authored.handbookSources,
 						supportFragments: [],
+						...(authored.compiledHandbook !== undefined ? { compiledHandbook: authored.compiledHandbook } : {}),
+						...(authored.orientationObservedAt !== undefined
+							? { orientationObservedAt: authored.orientationObservedAt }
+							: {}),
 					},
 					dynamicContext.projectReadTools ?? null,
 					{

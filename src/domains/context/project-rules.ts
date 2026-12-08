@@ -8,7 +8,6 @@
  *                 activates only while a matching file is already in working
  *                 context. Absent means the rule is unconditional and loads
  *                 with project context.
- *   - `excludes:` globs contributed to the project context-exclude set.
  *   - `enabled:`  defaults true.
  *   - `description:` one-line summary for the inspector.
  *
@@ -47,8 +46,6 @@ export interface ProjectRule {
 
 export interface ProjectRulesLoad {
 	rules: ProjectRule[];
-	/** Aggregated `context.excludes` globs from every rule's frontmatter. */
-	excludes: string[];
 	issues: string[];
 }
 
@@ -63,7 +60,7 @@ function readStringArray(value: unknown): string[] | undefined {
 	return out.length > 0 ? out : undefined;
 }
 
-function validateGlobArray(value: unknown, field: "paths" | "excludes", issues: string[]): string[] | undefined {
+function validateGlobArray(value: unknown, field: "paths", issues: string[]): string[] | undefined {
 	const parsed = readStringArray(value);
 	if (parsed === undefined) {
 		issues.push(`frontmatter ${field} must be a non-empty string array`);
@@ -94,18 +91,17 @@ function walkMarkdown(dir: string, root: string, out: string[]): void {
 	}
 }
 
-function parseRule(filePath: string, root: string, issues: string[]): { rule?: ProjectRule; excludes: string[] } {
+function parseRule(filePath: string, root: string, issues: string[]): ProjectRule | undefined {
 	let text: string;
 	try {
 		text = readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
 	} catch (err) {
 		issues.push(`${filePath}: ${err instanceof Error ? err.message : String(err)}`);
-		return { excludes: [] };
+		return undefined;
 	}
 	const id = relative(root, filePath).split(sep).join("/");
 	let body = text;
 	let paths: string[] | undefined;
-	let excludes: string[] = [];
 	let enabled = true;
 	let description: string | undefined;
 	const frontmatterIssues: string[] = [];
@@ -118,9 +114,6 @@ function parseRule(filePath: string, root: string, issues: string[]): { rule?: P
 			if (isRecord(front)) {
 				if (Object.hasOwn(front, "paths")) {
 					paths = validateGlobArray(front.paths, "paths", frontmatterIssues);
-				}
-				if (Object.hasOwn(front, "excludes")) {
-					excludes = validateGlobArray(front.excludes, "excludes", frontmatterIssues) ?? [];
 				}
 				if (Object.hasOwn(front, "enabled")) {
 					if (typeof front.enabled === "boolean") enabled = front.enabled;
@@ -141,7 +134,7 @@ function parseRule(filePath: string, root: string, issues: string[]): { rule?: P
 	}
 	if (frontmatterIssues.length > 0) {
 		issues.push(`${id}: ${frontmatterIssues.join("; ")}`);
-		return { excludes: [] };
+		return undefined;
 	}
 
 	const trimmedBody = body.trim();
@@ -156,15 +149,15 @@ function parseRule(filePath: string, root: string, issues: string[]): { rule?: P
 	};
 	if (paths !== undefined) rule.paths = paths;
 	if (description !== undefined) rule.description = description;
-	return { rule, excludes };
+	return rule;
 }
 
 /**
  * Load every rule under `.pancode/rules`, deterministically ordered by id. Returns
- * the rules, the aggregated exclude set, and any per-file issues.
+ * the rules and any per-file issues.
  */
 export function loadProjectRules(cwd: string, options: { noContextFiles?: boolean } = {}): ProjectRulesLoad {
-	if (options.noContextFiles) return { rules: [], excludes: [], issues: [] };
+	if (options.noContextFiles) return { rules: [], issues: [] };
 	const projectRoot = pancodeProjectRoot(cwd, "rules");
 	const root = join(projectRoot, ".pancode", "rules");
 	const pathBase = relative(projectRoot, resolve(cwd)).split(sep).join("/");
@@ -173,19 +166,17 @@ export function loadProjectRules(cwd: string, options: { noContextFiles?: boolea
 	// A linked `.pancode` or `rules` directory must not pull files from outside the project.
 	if (existsSync(root) && !realpathInside(root, projectRoot)) {
 		issues.push(".pancode/rules is a link that leaves the project; ignored");
-		return { rules: [], excludes: [], issues };
+		return { rules: [], issues };
 	}
 	walkMarkdown(root, root, files);
 	files.sort();
 	const rules: ProjectRule[] = [];
-	const excludeSet = new Set<string>();
 	for (const file of files) {
 		const parsed = parseRule(file, root, issues);
-		if (parsed.rule) rules.push(pathBase ? { ...parsed.rule, pathBase } : parsed.rule);
-		for (const glob of parsed.excludes) excludeSet.add(glob);
+		if (parsed) rules.push(pathBase ? { ...parsed, pathBase } : parsed);
 	}
 	rules.sort((a, b) => a.id.localeCompare(b.id));
-	return { rules, excludes: [...excludeSet], issues };
+	return { rules, issues };
 }
 
 function ruleMatchesAnyPath(rule: ProjectRule, workingPaths: ReadonlyArray<string>): boolean {

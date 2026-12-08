@@ -546,7 +546,7 @@ function captureCustomizationSources(
 		// Project rules are best-effort; a load failure freezes an empty set.
 	}
 	try {
-		operatorProfile = loadOperatorProfile(cwd, operatorOnly ? { userOnly: true } : {});
+		operatorProfile = loadOperatorProfile(cwd, operatorOnly || options.noContextFiles === true ? { userOnly: true } : {});
 	} catch {
 		// The operator profile is best-effort; a load failure freezes no profile.
 	}

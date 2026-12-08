@@ -80,8 +80,8 @@ function compilePointerLine(rule: ScopedReminderRule): string {
 /**
  * Compile matchers and cwd-relative pointers for all enabled path-scoped rules
  * once per snapshot. Enforces `selectActiveRules` semantics (`enabled`,
- * `paths:`, `pathBase`; `excludes:` is not a matcher) and skips JIT delivery if
- * the snapshot exceeds the glob count or pattern length ceilings.
+ * `paths:`, `pathBase`) and skips JIT delivery if the snapshot exceeds the glob
+ * count or pattern length ceilings.
  */
 export function compileScopedRules(rules: ReadonlyArray<ScopedReminderRule>): CompiledScopedRules {
 	let totalGlobs = 0;
@@ -110,10 +110,12 @@ function bareOverflow(count: number): string {
 	return count === 1 ? "+1 more rule applies." : `+${count} more rules apply.`;
 }
 
-function formatOverflowLine(count: number, relPath: string, maxChars: number): string | null {
-	const noun = count === 1 ? "rule" : "rules";
-	const byPath = `+${count} more ${noun} for ${JSON.stringify(relPath)}`;
-	if (byPath.length <= maxChars) return byPath;
+function formatOverflowLine(count: number, relPath: string | null, maxChars: number): string | null {
+	if (relPath !== null) {
+		const noun = count === 1 ? "rule" : "rules";
+		const byPath = `+${count} more ${noun} for ${JSON.stringify(relPath)}`;
+		if (byPath.length <= maxChars) return byPath;
+	}
 	const bare = bareOverflow(count);
 	return bare.length <= maxChars ? bare : null;
 }
@@ -126,7 +128,7 @@ function bodyLinesIfFits(body: string, maxLines: number, maxChars: number): stri
 
 function formatScopedRuleReminder(
 	matched: ReadonlyArray<CompiledScopedRule>,
-	relPath: string,
+	relPath: string | null,
 ): { message: string; offeredIds: string[] } | null {
 	const lines: string[] = [SCOPED_RULES_HEADER];
 	let chars = SCOPED_RULES_HEADER.length;
@@ -185,6 +187,35 @@ function resolveWorkspaceRelativePath(rawPath: string, cwd: string): string | nu
 	return posixRel.length <= MAX_PATH_CHARS ? posixRel : null;
 }
 
+function extractToolPaths(input: MiddlewareHookInput): string[] {
+	const reads = input.toolResultDetails?.reads;
+	if ((input.toolName === undefined || input.toolName === ToolNames.Read) && Array.isArray(reads)) {
+		const okPaths: string[] = [];
+		for (const item of reads) {
+			if (
+				typeof item === "object" &&
+				item !== null &&
+				(item as { status?: unknown }).status === "ok" &&
+				typeof (item as { path?: unknown }).path === "string" &&
+				!(item as { details?: { notExecuted?: unknown } }).details?.notExecuted
+			) {
+				okPaths.push((item as { path: string }).path);
+			}
+		}
+		return okPaths;
+	}
+	const out: string[] = [];
+	const rawPath = input.toolArgs?.path;
+	if (typeof rawPath === "string") out.push(rawPath);
+	const rawPaths = input.toolArgs?.paths;
+	if ((input.toolName === undefined || input.toolName === ToolNames.Read) && Array.isArray(rawPaths)) {
+		for (const entry of rawPaths) {
+			if (typeof entry === "string") out.push(entry);
+		}
+	}
+	return out;
+}
+
 export function createScopedRuleReminderRegistration(deps: ScopedRuleReminderDeps): MiddlewareHookRegistration {
 	const getCwd = deps.getCwd ?? (() => process.cwd());
 	const offeredBySession = new Map<string, Set<string>>();
@@ -198,11 +229,19 @@ export function createScopedRuleReminderRegistration(deps: ScopedRuleReminderDep
 		evaluate(input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> {
 			if (input.metadata?.resultKind !== "ok") return NONE;
 			if (input.toolResultDetails?.notExecuted) return NONE;
-			const rawPath = input.toolArgs?.path;
-			if (typeof rawPath !== "string") return NONE;
+			const rawPaths = extractToolPaths(input);
+			if (rawPaths.length === 0) return NONE;
 			const cwd = getCwd();
-			const relPath = resolveWorkspaceRelativePath(rawPath, cwd);
-			if (relPath === null) return NONE;
+			const relPaths: string[] = [];
+			const seenRel = new Set<string>();
+			for (const rawPath of rawPaths) {
+				const relPath = resolveWorkspaceRelativePath(rawPath, cwd);
+				if (relPath !== null && !seenRel.has(relPath)) {
+					seenRel.add(relPath);
+					relPaths.push(relPath);
+				}
+			}
+			if (relPaths.length === 0) return NONE;
 			const sessionKey = input.sessionId ?? "";
 			const snapshot = deps.getSnapshot(sessionKey, cwd);
 			if (snapshot === null) return NONE;
@@ -215,6 +254,7 @@ export function createScopedRuleReminderRegistration(deps: ScopedRuleReminderDep
 				offeredBySession.set(sessionKey, offered);
 			}
 			const matched: CompiledScopedRule[] = [];
+			const matchedPaths = new Set<string>();
 			for (const entry of compiled.rules) {
 				const { rule, matchers } = entry;
 				if (offered.has(rule.id)) continue;
@@ -222,14 +262,18 @@ export function createScopedRuleReminderRegistration(deps: ScopedRuleReminderDep
 					offered.add(rule.id);
 					continue;
 				}
-				const candidate = normalizeGlobInput(rule.pathBase ? `${rule.pathBase}/${relPath}` : relPath);
-				if (candidate.length > MAX_PATH_CHARS) continue;
-				if (matchers.some((regex) => regex.test(candidate))) {
+				const matchedRel = relPaths.find((relPath) => {
+					const candidate = normalizeGlobInput(rule.pathBase ? `${rule.pathBase}/${relPath}` : relPath);
+					return candidate.length <= MAX_PATH_CHARS && matchers.some((regex) => regex.test(candidate));
+				});
+				if (matchedRel !== undefined) {
 					matched.push(entry);
+					matchedPaths.add(matchedRel);
 				}
 			}
 			if (matched.length === 0) return NONE;
-			const formatted = formatScopedRuleReminder(matched, relPath);
+			const singlePath = matchedPaths.size === 1 ? ([...matchedPaths][0] ?? null) : null;
+			const formatted = formatScopedRuleReminder(matched, singlePath);
 			if (formatted === null) return NONE;
 			for (const id of formatted.offeredIds) offered.add(id);
 			return [{ kind: "inject_reminder", severity: "info", audience: "model", message: formatted.message }];

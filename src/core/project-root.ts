@@ -142,6 +142,18 @@ export function pancodeProjectRoot(cwd: string, ...entries: ReadonlyArray<string
 }
 
 /**
+ * Ancestor directories whose `.pancode/<entry>` is shadowed because a nearer
+ * directory in `projectLookupDirs(cwd)` holds one of `entries`. Empty when no
+ * ancestor entry is shadowed.
+ */
+export function shadowedProjectRoots(cwd: string, ...entries: ReadonlyArray<string>): string[] {
+	const dirs = projectLookupDirs(cwd);
+	const winnerIndex = dirs.findIndex((dir) => entries.some((entry) => existsSync(join(dir, ".pancode", entry))));
+	if (winnerIndex === -1) return [];
+	return dirs.slice(winnerIndex + 1).filter((dir) => entries.some((entry) => existsSync(join(dir, ".pancode", entry))));
+}
+
+/**
  * The repository that owns `path`: its nearest ancestor holding a `.git` entry,
  * the same boundary the handbook walk ends at, or null outside any repository.
  * The path need not exist, so a declared output resolves to the repository it

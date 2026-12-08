@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 
 import type { BootstrapIo } from "./bootstrap-types.js";
 import { coordinateCodewikiExclusive } from "./codewiki/coordinator.js";
-import { ACCUMULATED_CONTEXT_PATHS, contextPathIn, PRESERVED_CONTEXT_PATHS } from "./reset-paths.js";
+import {
+	contextPathIn,
+	PRESERVED_CONTEXT_PATHS,
+	type ResetPathKind,
+	resolveAccumulatedContextTargets,
+	resolveRemovableContextPath,
+} from "./reset-paths.js";
 
 export interface RunContextClearInput {
 	signal?: AbortSignal;
@@ -13,6 +19,12 @@ export interface RunContextClearInput {
 	all?: boolean;
 	confirmContext?: () => boolean | Promise<boolean>;
 	confirmAll?: () => boolean | Promise<boolean>;
+	/**
+	 * Display paths shown to the operator before confirmation. When omitted,
+	 * reset snapshots the accumulated targets present before `confirmContext`
+	 * so files arriving concurrently are never deleted unconfirmed.
+	 */
+	confirmedTargets?: ReadonlyArray<string>;
 }
 
 export interface RunContextClearResult {
@@ -29,16 +41,25 @@ function out(io: BootstrapIo | undefined, message: string): void {
 
 const relativeContextPath = contextPathIn;
 
-function removeIfPresent(cwd: string, relPath: string, removed: string[]): void {
-	const absPath = relativeContextPath(cwd, relPath);
-	if (!existsSync(absPath)) return;
-	rmSync(absPath, { recursive: true, force: true });
-	removed.push(relPath);
+function removeResolvedTarget(absPath: string, kind: ResetPathKind, displayPath: string, removed: string[]): void {
+	if (kind === "file") unlinkSync(absPath);
+	else rmSync(absPath, { recursive: true, force: true });
+	removed.push(displayPath);
+}
+
+function removeIfPresent(cwd: string, relPath: string, kind: ResetPathKind, removed: string[]): boolean {
+	const absPath = resolveRemovableContextPath(cwd, relPath, kind);
+	if (absPath === null) return false;
+	removeResolvedTarget(absPath, kind, relPath, removed);
+	return true;
 }
 
 export async function runContextClear(input: RunContextClearInput = {}): Promise<RunContextClearResult> {
 	input.signal?.throwIfAborted();
 	const cwd = input.cwd ?? process.cwd();
+	const allowedTargets = new Set(
+		input.confirmedTargets ?? resolveAccumulatedContextTargets(cwd).map((target) => target.displayPath),
+	);
 	const confirmed = await input.confirmContext?.();
 	input.signal?.throwIfAborted();
 	if (confirmed !== true) {
@@ -57,11 +78,27 @@ export async function runContextClear(input: RunContextClearInput = {}): Promise
 		cwd,
 		(workspace) => {
 			const removed: string[] = [];
-			for (const relPath of ACCUMULATED_CONTEXT_PATHS) removeIfPresent(workspace, relPath, removed);
+			const touchedStateRoots = new Set<string>();
+			for (const target of resolveAccumulatedContextTargets(workspace)) {
+				if (!allowedTargets.has(target.displayPath)) continue;
+				removeResolvedTarget(target.absPath, target.kind, target.displayPath, removed);
+				if (target.relPath.startsWith(".pancode/state/")) touchedStateRoots.add(target.ownerRoot);
+			}
+			for (const root of touchedStateRoots) {
+				const stateDir = resolveRemovableContextPath(root, ".pancode/state", "dir");
+				try {
+					if (stateDir !== null && readdirSync(stateDir).length === 0) rmdirSync(stateDir);
+				} catch {
+					// Best-effort cleanup of an emptied state directory only.
+				}
+			}
 
 			const preserved = [...PRESERVED_CONTEXT_PATHS];
-			if (removeHandbook) {
-				removeIfPresent(workspace, "PANCODE.md", removed);
+			if (
+				removeHandbook &&
+				(removeIfPresent(workspace, "PANCODE.md", "file", removed) ||
+					!existsSync(relativeContextPath(workspace, "PANCODE.md")))
+			) {
 				const index = preserved.indexOf("PANCODE.md");
 				if (index !== -1) preserved.splice(index, 1);
 			}
