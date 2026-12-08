@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-/** The files dock key: a first tap shows or hides the pane, a second inside the window closes it. */
+/** The files tab key: from PanCode opens or focuses the files tab; from Yazi returns to PanCode; a second tap closes it. */
 import type { DockKeyGate } from "../lib/panes/dock-keys.js";
 import { panesInactiveWords } from "../session-control/slash-commands.js";
 import type { InteractiveDeps } from "./interactive-deps.js";

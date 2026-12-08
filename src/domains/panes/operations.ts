@@ -527,11 +527,10 @@ export interface PanesOperations {
 	/** Read recent output from a command pane by exact name. */
 	readCommand(target: string, lines?: number): Promise<PanesCommandReadResult>;
 	/**
-	 * The files pane as one operator verb. `toggle` is the keybinding's single
-	 * tap: it opens or reveals the pane and moves the keyboard in, or parks it
-	 * when it is in the layout. `open`, `hide` and `close` are the explicit
-	 * halves (`close` ends the process, `hide` does not); `pick` borrows the
-	 * pane for one selection.
+	 * The dedicated files tab as one operator verb. `toggle` and `open` open,
+	 * reveal, or focus the full-window `files` tab and move the keyboard in;
+	 * `hide` parks it with Yazi still running; `close` ends the process; `pick`
+	 * borrows it for one selection.
 	 */
 	files(action: "toggle" | "open" | "hide" | "close" | "pick"): Promise<PanesFilesResult>;
 	/** Live state of every dock. */

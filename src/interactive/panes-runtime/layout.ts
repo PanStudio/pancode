@@ -517,10 +517,6 @@ export function createPanesLayoutOperations(
 		record.purpose === "files" ||
 		isDockControllerPane(record) ||
 		ctx.mux.docks().some((dock) => dock.paneId === record.ref.paneId);
-	const isManagedFilesTab = (tabId: string): boolean =>
-		ctx.mux
-			.list()
-			.some((record) => record.ref.tabId === tabId && (record.purpose === "files" || isFilesControllerPane(record)));
 
 	const closeOwnedPane = async (record: MuxPaneRecord): Promise<boolean> => {
 		if (isFilesControllerPane(record)) return await (ctx.getYazi()?.close() ?? Promise.resolve(false));
@@ -684,7 +680,7 @@ export function createPanesLayoutOperations(
 				await ctx.mux.liveSnapshot();
 				const tab = findOwnedTabByName(ctx.mux.ownedTabs(), trimmed);
 				if (tab) {
-					if (tab.managedFiles === true || isManagedFilesTab(tab.tabId)) {
+					if (tab.managedFiles === true) {
 						return { status: "refused", reason: `cannot rename reserved '${tab.name}' tab` };
 					}
 					const collision = await findNameCollision(ctx.mux, checked.name, { excludeTabId: tab.tabId });
@@ -698,7 +694,13 @@ export function createPanesLayoutOperations(
 				if (pane) {
 					const oldName = paneDisplayName(pane);
 					if (isSingletonDockPane(pane)) {
-						return { status: "refused", reason: `cannot rename reserved dock pane '${oldName}'` };
+						return {
+							status: "refused",
+							reason:
+								pane.purpose === "files"
+									? `cannot rename reserved files pane '${oldName}'`
+									: `cannot rename reserved dock pane '${oldName}'`,
+						};
 					}
 					const collision = await findNameCollision(ctx.mux, checked.name, { excludePaneId: pane.ref.paneId });
 					if (collision !== null) return { status: "refused", reason: collision };
@@ -772,7 +774,7 @@ export function createPanesLayoutOperations(
 					const res = await ctx.getYazi()?.hide();
 					return res?.status === "hidden"
 						? { status: "parked", name }
-						: { status: "refused", reason: res?.reason ?? "could not park the files pane" };
+						: { status: "refused", reason: res?.reason ?? "could not park the files tab" };
 				}
 				if (isWatchControllerPane(pane)) {
 					return (await ctx.getWatch()?.hide())

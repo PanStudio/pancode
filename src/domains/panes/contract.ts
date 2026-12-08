@@ -34,6 +34,7 @@ import {
 	type MuxOpenUtilityPaneRequest,
 	type MuxPaneOpenFailure,
 	type MuxRuntimeContext,
+	pruneOwnedTabs,
 	safeMuxFailureMessage,
 } from "./runtime/context.js";
 import { createDockAndAdoptOps } from "./runtime/docks-and-adopt.js";
@@ -269,6 +270,8 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					isManagedFilesTab: (tabId) => ownedTabs.get(tabId)?.managedFiles === true,
 					liveTabIdForName: (name) => findOwnedTabByName(ownedTabs.values(), name)?.tabId ?? null,
 					onTabRecreated: (tabId, workspaceId, name, managedFiles) => {
+						const existing = ownedTabs.get(tabId);
+						if (existing && managedFiles && existing.managedFiles !== true) return;
 						ownedTabs.set(tabId, {
 							tabId,
 							workspaceId,
@@ -677,15 +680,42 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	const start = async (): Promise<void> => {
 		if (detection.socketPath === null || client === null) return;
 		try {
-			const kinds: ("pane.closed" | "pane.exited" | "pane.moved" | "layout.updated")[] = ["pane.closed", "pane.exited"];
-			if (docks) kinds.push("pane.moved", "layout.updated");
+			// Always subscribe to `pane.moved` (even without a dock anchor) so owned
+			// tabs such as the dedicated files tab follow replacement refs immediately.
+			const kinds: ("pane.closed" | "pane.exited" | "pane.moved" | "layout.updated")[] = [
+				"pane.closed",
+				"pane.exited",
+				"pane.moved",
+			];
+			if (docks) kinds.push("layout.updated");
 			subscription = await client.subscribe(kinds, onEvent, {
 				onResync: (snapshot) => {
 					// A reconnect means events were missed. The snapshot is the authority
 					// on which panes still exist, so anything PanCode thinks it owns that is
 					// absent from it is gone.
+					pruneOwnedTabs(ownedTabs, snapshot.tabs);
 					const dropped = registry.reconcile(snapshot.panes.map((pane) => pane.paneId));
-					for (const record of dropped) docks?.notePaneGone(record.ref.paneId);
+					for (const record of dropped) {
+						docks?.notePaneGone(record.ref.paneId);
+						for (const handler of paneGoneHandlers) {
+							try {
+								handler(record);
+							} catch (error) {
+								log("debug", `mux pane-gone handler threw: ${error instanceof Error ? error.message : String(error)}`);
+							}
+						}
+					}
+					const byId = new Map(snapshot.panes.map((pane) => [pane.paneId, pane]));
+					for (const record of registry.list()) {
+						const livePane = byId.get(record.ref.paneId);
+						if (livePane && (livePane.tabId !== record.ref.tabId || livePane.workspaceId !== record.ref.workspaceId)) {
+							followMove(record.ref.paneId, {
+								paneId: livePane.paneId,
+								tabId: livePane.tabId,
+								workspaceId: livePane.workspaceId,
+							});
+						}
+					}
 					if (dropped.length > 0) {
 						log("info", `mux reconciled ${dropped.length} pane(s) closed while the socket was down`);
 					}

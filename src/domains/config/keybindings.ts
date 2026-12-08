@@ -152,7 +152,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 	"pancode.files.toggle": {
 		defaultKeys: "alt+e",
 		label: "Files",
-		description: "Files pane: show or hide (twice quickly closes)",
+		description: "Files tab: open or switch to files (twice quickly closes)",
 		command: "/files",
 		scope: "composer",
 		kind: "toggle",
