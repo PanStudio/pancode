@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createStdioTransport } from "../../src/acp/transport.js";
@@ -588,6 +588,9 @@ test("S3-01: untrusted project hooks and settings cannot acquire operator author
 test("S3-02: a registered command hook receives a safe environment and preserves attribution opt-out", async () => {
 	const home = await isolatePancodeEnv("pancode-hook-environment-");
 	try {
+		// A parent PanCode's git shim of any version is dropped from the child's PATH; every other entry reaches it.
+		const ordinaryPath = join(home.dir, "bin");
+		process.env.PATH = [join(home.dir, "git-hooks", "v12-shim"), ordinaryPath].join(delimiter);
 		process.env.ANTHROPIC_API_KEY = "fixture-anthropic-secret";
 		process.env.OPENAI_API_KEY = "fixture-openai-secret";
 		process.env.FOO_TOKEN = "fixture-token";
@@ -633,7 +636,7 @@ test("S3-02: a registered command hook receives a safe environment and preserves
 		const env = JSON.parse(effect.message) as NodeJS.ProcessEnv;
 		for (const key of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "FOO_TOKEN", "NODE_OPTIONS"])
 			strictEqual(env[key], undefined, key);
-		strictEqual(env.PATH, process.env.PATH);
+		strictEqual(env.PATH, ordinaryPath);
 		strictEqual(env.HOME, process.env.HOME);
 		strictEqual(env.PANCODE_GIT_COMMITS_ENABLED, "0");
 
@@ -684,6 +687,8 @@ test("S3-03: npm ACP recipes approve exact versions", () => {
 test("S3-03: a real ACP child excludes inherited credentials and accepts only explicit extra environment", async () => {
 	const home = await isolatePancodeEnv("pancode-acp-environment-");
 	try {
+		const ordinaryPath = join(home.dir, "bin");
+		process.env.PATH = [join(home.dir, "git-hooks", "v12-shim"), ordinaryPath].join(delimiter);
 		process.env.ANTHROPIC_API_KEY = "fixture-parent-secret";
 		process.env.OPENAI_API_KEY = "fixture-parent-openai";
 		process.env.FOO_TOKEN = "fixture-parent-token";
@@ -706,7 +711,7 @@ test("S3-03: a real ACP child excludes inherited credentials and accepts only ex
 			for (const key of ["ANTHROPIC_API_KEY", "FOO_TOKEN", "NODE_OPTIONS"]) strictEqual(env[key], undefined, key);
 			strictEqual(env.OPENAI_API_KEY, "fixture-adapter-key");
 			strictEqual(env.ADAPTER_SETTING, "explicit");
-			strictEqual(env.PATH, process.env.PATH);
+			strictEqual(env.PATH, ordinaryPath);
 			strictEqual(env.HOME, process.env.HOME);
 		} finally {
 			await transport.forceTerminate();
