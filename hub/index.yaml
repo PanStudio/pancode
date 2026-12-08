@@ -49,7 +49,10 @@ entries:
       BibTeX export and ID verification through the PanCite server when the
       pancite pack is installed. Fetches arXiv directly by default and
       dispatches the researcher shadow agent only when the user asks for a deep
-      or broad survey.
+      or broad survey. Not for decision-driven research across non-arXiv
+      sources, competing explanations, and switching values; use deep-research.
+      Not for drafting a narrative report or slide deck from findings; use
+      report-writing.
     category: research
     audit: pass
     triggers:
@@ -59,9 +62,9 @@ entries:
       - find recent research papers
       - build a literature survey
       - bibtex for this arxiv paper
-    version: 0.6.5
+    version: 0.6.6
     sourceUrl: packs/skills/research/arxiv-literature
-    sha256: 4746e059d9eb9f00a5cdee18cf5e47169dfde6fb111109c4196821b0acfcfd5e
+    sha256: abfbccfd067232ae00a33cacd461f9e5f6eff348ffb97cac7e723a6d81e3f4b3
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -351,6 +354,32 @@ entries:
           Down, each difference traced. Not for base grain; use grain-check."
   - kind: skill
     publisher: pancode
+    name: deep-research
+    description: Runs structured research from decision framing and pre-registered
+      criteria through source vetting, four-cell failure checks, competing
+      explanations, and switching values. Not for benchmarks or measurements;
+      use experiment-protocol. Not for diagnosing a failing result; use
+      scientific-debugging. Not for arXiv paper lookup or comparison; use
+      arxiv-literature. Not for drafting a report or deck from settled findings;
+      use report-writing.
+    category: research
+    audit: pass
+    triggers:
+      - run deep research on
+      - investigate this question thoroughly
+      - evaluate these sources and tradeoffs
+      - test alternative explanations for
+      - find the switching value for this decision
+    version: 0.1.0
+    sourceUrl: packs/skills/research/deep-research
+    sha256: ed8a3e3578eea29bb719c2259377d4720cbacba775c4a79aebd8357bcdb25936
+    license: LicenseRef-PanCode-1.0
+    tier: core
+    provides:
+      - kind: skill
+        name: deep-research
+  - kind: skill
+    publisher: pancode
     name: design-council
     description: Convenes several expert perspectives that challenge each other on a
       design decision with real trade-offs before code is written; quick mode
@@ -379,7 +408,10 @@ entries:
     description: "Pre-registers a performance study, numerical comparison, parameter
       sweep, or benchmark: thresholds, tolerances, environment pins, and verdict
       conditions locked into the validation contract before any measurement. Not
-      for diagnosing a stalled bug; use scientific-debugging."
+      for diagnosing a stalled bug; use scientific-debugging. Not for open
+      source-based decision research without a new measurement; use
+      deep-research. Not for writing up completed findings into a report or
+      deck; use report-writing."
     category: research
     audit: pass
     triggers:
@@ -389,9 +421,9 @@ entries:
       - define numerical tolerances
       - reproduce these results
       - compare solver accuracy
-    version: 0.3.5
+    version: 0.3.6
     sourceUrl: packs/skills/research/experiment-protocol
-    sha256: 688276ec0fce78c22a47ceef2b7926017e37423f86dd9020ab421f39c5d3974e
+    sha256: fc950e9ca4d4c4277d9e1a7e1c3400e1ac6c65e5bae7dce42db1bcc2573f57c9
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1093,6 +1125,32 @@ entries:
     provides:
       - kind: skill
         name: prototype
+  - kind: skill
+    publisher: pancode
+    name: report-writing
+    description: Structures and rewrites reports, briefs, memos, visual summaries,
+      and slide decks around one reader, upfront stakes and thesis,
+      claim-evidence-implication paragraphs, finding titles, and guided-to-open
+      visuals. Adds document craft on top of Panos's fixed Voice. Not for
+      gathering or vetting primary evidence; use deep-research. Not for typed
+      architecture contracts; use tech-spec. Not for a product requirements
+      interview; use prd.
+    category: research
+    audit: pass
+    triggers:
+      - write a report from these findings
+      - draft an executive brief or memo
+      - structure these slides and figure titles
+      - rewrite and tighten this draft
+      - turn this analysis into a visual report
+    version: 0.1.0
+    sourceUrl: packs/skills/research/report-writing
+    sha256: e20195de4c68e858133cc68085287a56e0d4de671b1e3952f6aa3efc04a61c30
+    license: LicenseRef-PanCode-1.0
+    tier: core
+    provides:
+      - kind: skill
+        name: report-writing
   - kind: extension
     publisher: pancode
     name: research
@@ -1160,7 +1218,9 @@ entries:
       nondeterministic, or unexpectedly slow scientific results through
       falsifiable hypotheses across distinct fault classes, with evidence-cited
       verdicts before any fix. Not for designing benchmarks or pre-registered
-      experiments; use experiment-protocol.
+      experiments; use experiment-protocol. Not for open decision research
+      without a failing result; use deep-research. Not for writing a postmortem
+      or report from settled findings; use report-writing.
     category: research
     audit: pass
     triggers:
@@ -1170,9 +1230,9 @@ entries:
       - diagnose NaNs
       - debug with falsifiable hypotheses
       - scientific root cause
-    version: 0.3.5
+    version: 0.3.6
     sourceUrl: packs/skills/research/scientific-debugging
-    sha256: 80a904678b014bb8ca933f59f86c02db21774b4e5db5b49e1b22b2408e574f43
+    sha256: 4855ff616d3c88ff1c384ec26c5b8db89ee84fbb47fa8df2d218a2b0d303e357
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1186,7 +1246,8 @@ entries:
       scientific oracle, settling compatibility and upstream stewardship before
       calling it complete. Not for an isolated benchmark; use
       experiment-protocol. Not for diagnosing wrong results; use
-      scientific-debugging.
+      scientific-debugging. Not for open decision research outside a software
+      migration; use deep-research.
     category: research
     audit: pass
     triggers:
@@ -1196,9 +1257,9 @@ entries:
       - migrate the scientific build system
       - create a maintained fork
       - preserve scientific parity
-    version: 0.4.6
+    version: 0.4.7
     sourceUrl: packs/skills/research/scientific-modernization
-    sha256: 917bb6e82f4b39a0fbc66b88dd1d0badd7266ee945f780a6ceb3fb8dd0ec2ae0
+    sha256: 9833e2a411d28c047a03c8c9adfd44438997b01ac0d54c0106824a6e8329c1e4
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

@@ -17,8 +17,8 @@
 		{
 			"name": "arxiv-literature",
 			"source": "./hub/packs/skills/research/arxiv-literature",
-			"description": "Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey.",
-			"version": "0.6.5",
+			"description": "Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey. Not for decision-driven research across non-arXiv sources, competing explanations, and switching values; use deep-research. Not for drafting a narrative report or slide deck from findings; use report-writing.",
+			"version": "0.6.6",
 			"category": "research",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -89,6 +89,14 @@
 			}
 		},
 		{
+			"name": "deep-research",
+			"source": "./hub/packs/skills/research/deep-research",
+			"description": "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for benchmarks or measurements; use experiment-protocol. Not for diagnosing a failing result; use scientific-debugging. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing.",
+			"version": "0.1.0",
+			"category": "research",
+			"license": "LicenseRef-PanCode-1.0"
+		},
+		{
 			"name": "design-council",
 			"source": "./hub/packs/skills/workflow/design-council",
 			"description": "Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly.",
@@ -99,8 +107,8 @@
 		{
 			"name": "experiment-protocol",
 			"source": "./hub/packs/skills/research/experiment-protocol",
-			"description": "Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging.",
-			"version": "0.3.5",
+			"description": "Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging. Not for open source-based decision research without a new measurement; use deep-research. Not for writing up completed findings into a report or deck; use report-writing.",
+			"version": "0.3.6",
 			"category": "research",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -223,6 +231,14 @@
 			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
+			"name": "report-writing",
+			"source": "./hub/packs/skills/research/report-writing",
+			"description": "Structures and rewrites reports, briefs, memos, visual summaries, and slide decks around one reader, upfront stakes and thesis, claim-evidence-implication paragraphs, finding titles, and guided-to-open visuals. Adds document craft on top of Panos's fixed Voice. Not for gathering or vetting primary evidence; use deep-research. Not for typed architecture contracts; use tech-spec. Not for a product requirements interview; use prd.",
+			"version": "0.1.0",
+			"category": "research",
+			"license": "LicenseRef-PanCode-1.0"
+		},
+		{
 			"name": "resolve-merge-conflicts",
 			"source": "./hub/packs/skills/git/resolve-merge-conflicts",
 			"description": "Resolves a merge, rebase, or cherry-pick stopped on conflicts by reconstructing both sides' intent, validating with the project's own checks, and completing the operation. Not for integrating many branches; use worktree-merge.",
@@ -243,16 +259,16 @@
 		{
 			"name": "scientific-debugging",
 			"source": "./hub/packs/skills/research/scientific-debugging",
-			"description": "Diagnoses stalled or cross-system failures and wrong, NaN, nondeterministic, or unexpectedly slow scientific results through falsifiable hypotheses across distinct fault classes, with evidence-cited verdicts before any fix. Not for designing benchmarks or pre-registered experiments; use experiment-protocol.",
-			"version": "0.3.5",
+			"description": "Diagnoses stalled or cross-system failures and wrong, NaN, nondeterministic, or unexpectedly slow scientific results through falsifiable hypotheses across distinct fault classes, with evidence-cited verdicts before any fix. Not for designing benchmarks or pre-registered experiments; use experiment-protocol. Not for open decision research without a failing result; use deep-research. Not for writing a postmortem or report from settled findings; use report-writing.",
+			"version": "0.3.6",
 			"category": "research",
 			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
 			"name": "scientific-modernization",
 			"source": "./hub/packs/skills/research/scientific-modernization",
-			"description": "Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle, settling compatibility and upstream stewardship before calling it complete. Not for an isolated benchmark; use experiment-protocol. Not for diagnosing wrong results; use scientific-debugging.",
-			"version": "0.4.6",
+			"description": "Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle, settling compatibility and upstream stewardship before calling it complete. Not for an isolated benchmark; use experiment-protocol. Not for diagnosing wrong results; use scientific-debugging. Not for open decision research outside a software migration; use deep-research.",
+			"version": "0.4.7",
 			"category": "research",
 			"license": "LicenseRef-PanCode-1.0"
 		},

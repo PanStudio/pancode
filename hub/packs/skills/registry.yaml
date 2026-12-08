@@ -115,20 +115,28 @@ skills:
   # ── research ──
   - name: arxiv-literature
     path: research/arxiv-literature
-    version: 0.6.5
-    sha256: 14b1d5d545516c48a95e2f74842741790ef226e077aef7bb4fc2e99ad4541147
+    version: 0.6.6
+    sha256: b3bef9c286cee6b15250fbc25c18f68d9bb96817adc5c9287bfcd213bce17f9f
+  - name: deep-research
+    path: research/deep-research
+    version: 0.1.0
+    sha256: 912638422167adcbb8ca86488e2009ea7836034ed7a81f83230059e123c74b5e
   - name: experiment-protocol
     path: research/experiment-protocol
-    version: 0.3.5
-    sha256: 1134111f0c50185009c074b23b7c4e5dcf16479132bae24583599b4b770c5655
+    version: 0.3.6
+    sha256: 2adc7b82249a6ed4add0612cf6188c73b61aed6c2faddc63f952cba08b631891
+  - name: report-writing
+    path: research/report-writing
+    version: 0.1.0
+    sha256: 9a667d1dd6dda712ac471bbb2812401511acfc599e50bd4fdd4ee1d560d80166
   - name: scientific-debugging
     path: research/scientific-debugging
-    version: 0.3.5
-    sha256: 61feff0648b428a281cf452f7893cf275cca9474f705cb6bb88b57d56bf5aa0a
+    version: 0.3.6
+    sha256: 0c8dc0c90c3c2fe90875d838a88bdd8162bce6a1869cb23f4a432fb88ab7facb
   - name: scientific-modernization
     path: research/scientific-modernization
-    version: 0.4.6
-    sha256: fa414004bb1b84accbc4026681398a0501fb6a4c0fb3f7fca18313bfbc510037
+    version: 0.4.7
+    sha256: a80e4a17601f2e8d71fd1ccabfb61bbb822dd9ec52a031081dab193525e7d243
   # ── workflow ──
   - name: design-council
     path: workflow/design-council
