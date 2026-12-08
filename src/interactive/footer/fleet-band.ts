@@ -473,12 +473,16 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		const work = deps.facts?.work();
 		const live = (deps.getRows?.() ?? work?.liveRows ?? []).filter(isOwnBandRow);
 		const settled = (work?.settledWorkerRows ?? live).filter((row) => isOwnBandRow(row) && !acknowledged.has(row.runId));
-		const { unresolved, recoveredCount } = classifySettledFailures(live, settled, work?.lastCleanTurnSettledAt ?? null);
+		const { unresolved, earlierFailureCount } = classifySettledFailures(
+			live,
+			settled,
+			work?.lastCleanTurnSettledAt ?? null,
+		);
 		// The live council feed includes settled siblings. Their failures follow the same review and quieting rules.
 		const listed = live.filter((row) => !settledFailure(row));
 		const listedIds = new Set(listed.map((row) => row.runId));
 		const kept = unresolved.filter((row) => !listedIds.has(row.runId));
-		return { runs: bandRuns(kept.length === 0 ? listed : [...listed, ...kept]), foldedUnread: recoveredCount };
+		return { runs: bandRuns(kept.length === 0 ? listed : [...listed, ...kept]), foldedUnread: earlierFailureCount };
 	};
 
 	const isVisible = (): boolean => {
