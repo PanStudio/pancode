@@ -230,9 +230,7 @@ function withoutManagedGitConfig(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	}
 	// Only the author a PanCode seam set is PanCode's to remove; one the operator or
 	// the model set afterwards is theirs and stays.
-	const pathKey = pathEnvKey(env);
-	const pathValue = env[pathKey];
-	if (pathValue !== undefined) env[pathKey] = pathWithoutManagedShim(pathValue);
+	stripManagedShimPath(env);
 	if (env[AUTHOR_MANAGED_ENV] === "1") {
 		if (env.GIT_AUTHOR_NAME === PANCODE_COMMIT_NAME) Reflect.deleteProperty(env, "GIT_AUTHOR_NAME");
 		if (env.GIT_AUTHOR_EMAIL === PANCODE_COMMIT_EMAIL) Reflect.deleteProperty(env, "GIT_AUTHOR_EMAIL");
@@ -913,14 +911,18 @@ function managedGitShimDirectory(): { directory: string; launcherIssue: string |
 }
 
 /**
- * `pathValue` without any managed shim directory, of this or an earlier hook
- * version. Matched by shape so stripping never resolves (and so creates) the
+ * Drops every managed shim directory, of this or an earlier hook version, from
+ * `env`'s search path under the key it already has (`Path` on Windows), never
+ * adding a key. Matched by shape so stripping never resolves (and so creates) the
  * state directory. A symlink to the shim in another directory is left on
  * PATH: that directory is the operator's and holds other programs, and the
  * shim itself skips any candidate that is the same file, so it never loops.
  */
-export function pathWithoutManagedShim(pathValue: string): string {
-	return pathValue
+export function stripManagedShimPath(env: NodeJS.ProcessEnv): void {
+	const pathKey = pathEnvKey(env);
+	const pathValue = env[pathKey];
+	if (pathValue === undefined) return;
+	env[pathKey] = pathValue
 		.split(delimiter)
 		.filter((entry) => !MANAGED_SHIM_DIRECTORY_PATTERN.test(entry))
 		.join(delimiter);

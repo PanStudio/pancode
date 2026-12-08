@@ -11,8 +11,8 @@ import { AI_AGENT_NAME } from "./agent-environment.js";
 import { bashShellEnvironment, bashShellPath } from "./bash-shell.js";
 import {
 	gitCommitAttributionEnabled,
-	pathWithoutManagedShim,
 	reportCommitAttributionDiagnostic,
+	stripManagedShimPath,
 	withManagedGitCommitAttributionEnvironment,
 } from "./git-commit-attribution.js";
 import {
@@ -268,7 +268,7 @@ export { AUTONOMY_CEILING_ENV, setToolEnvAutonomy } from "./tool-env-controls.js
  */
 function baseToolEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const env = { ...source };
-	if (env.PATH !== undefined) env.PATH = pathWithoutManagedShim(env.PATH);
+	stripManagedShimPath(env);
 	for (const key of Object.keys(env)) if (key.startsWith("BASH_FUNC_")) Reflect.deleteProperty(env, key);
 	// Bash commands have always run without ENV; safe-exec children keep it for the apps that read it.
 	Reflect.deleteProperty(env, "ENV");
