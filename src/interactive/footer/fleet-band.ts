@@ -4,7 +4,7 @@
  * Hybrid B->A transient Fleet band mounted in the footer stack above the deck/status line. Loops are not
  * listed here: their one live home is the composer's bottom rail (`renderers/loop-rail.ts`).
  *
- * Auto-folds to 0 rows when no run is live, when `/fleet` overlay is open, at compact tier (which keeps
+ * Auto-folds to 0 rows when no run is live or unread, when `/fleet` overlay is open, at compact tier (which keeps
  * worker counts on its 2-row ceiling), or under H1 (< 20 terminal rows).
  */
 
@@ -55,21 +55,24 @@ export interface FleetBandDeps {
 	/** Shared harness facts source; when supplied, work rows and loops read from it. */
 	facts?: Pick<HarnessFactsSource, "work" | "currentRevision">;
 	getRows?: () => ReadonlyArray<DispatchBoardRow>;
-	/** Settled runs this session; unacknowledged failures stay visible until `/fleet` shows them. */
-	getSettledRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getLoops?: () => ReadonlyArray<JobRecord>;
 	/** True while the Alt+U deck drawer is open. Kept for callers; loops no longer ride the band. */
 	isDeckOpen?: () => boolean;
 	/** True while any modal overlay or dock owns the surface; band folds to 0 rows. */
 	isDockOpen?: () => boolean;
-	/** True while `/fleet` overlay is open, so the band folds and acknowledges settled failures. */
+	/** True while the `/fleet` overlay owns the surface, so the band folds. */
 	isFleetBoardOpen?: () => boolean;
 	getTerminalRows?: () => number;
 	now?: () => number;
 }
 
-export interface FleetBand extends Component {
-	/** O(1) visibility check for coordinating Row 1 worker counts without rendering. */
+export interface FleetFailureReview {
+	unreadFailureCount(): number;
+	acknowledgeFailure(row: DispatchBoardRow): void;
+}
+
+export interface FleetBand extends Component, FleetFailureReview {
+	/** Visibility check for coordinating Row 1 worker counts without rendering. */
 	isVisible(): boolean;
 }
 
@@ -449,6 +452,12 @@ function renderOverflowRow(hidden: readonly { row: DispatchBoardRow; fact: RunFa
 	return truncateToWidth(`${count}${sep}${theme.fg("metadata", nextDetail)}`, Math.max(1, width), GLYPH.ellipsis, false);
 }
 
+function earlierFailureCue(count: number, width: number): string[] {
+	if (count === 0) return EMPTY_BAND_LINES;
+	const text = `${count} earlier failure${count === 1 ? "" : "s"} ${GLYPH.sep} ${fleetKeyLabel()}`;
+	return [pancodeTheme().fg("annotation", truncateToWidth(text, width, GLYPH.ellipsis))];
+}
+
 interface FleetBandMemo {
 	key: string;
 	lines: string[];
@@ -460,16 +469,16 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 	const acknowledged = new Set<string>();
 	let memo: FleetBandMemo | null = null;
 
-	/** The band's runs; recovered/superseded failures leave automatically, and `/fleet` acknowledges unresolved ones. */
-	const currentFeed = (shown: boolean): { runs: DispatchBoardRow[] } => {
+	const currentFeed = () => {
 		const work = deps.facts?.work();
 		const live = (deps.getRows?.() ?? work?.liveRows ?? []).filter(isOwnBandRow);
-		const allSettled = (deps.getSettledRows?.() ?? work?.settledWorkerRows ?? []).filter(isOwnBandRow);
-		const { unresolved } = classifySettledFailures(live, allSettled, work?.lastCleanTurnSettledAt ?? null);
-		if (shown) for (const row of unresolved) acknowledged.add(row.runId);
-		const listed = new Set(live.map((row) => row.runId));
-		const kept = unresolved.filter((row) => !acknowledged.has(row.runId) && !listed.has(row.runId));
-		return { runs: bandRuns(kept.length === 0 ? live : [...live, ...kept]) };
+		const settled = (work?.settledWorkerRows ?? live).filter((row) => isOwnBandRow(row) && !acknowledged.has(row.runId));
+		const { unresolved, recoveredCount } = classifySettledFailures(live, settled, work?.lastCleanTurnSettledAt ?? null);
+		// The live council feed includes settled siblings. Their failures follow the same review and quieting rules.
+		const listed = live.filter((row) => !settledFailure(row));
+		const listedIds = new Set(listed.map((row) => row.runId));
+		const kept = unresolved.filter((row) => !listedIds.has(row.runId));
+		return { runs: bandRuns(kept.length === 0 ? listed : [...listed, ...kept]), foldedUnread: recoveredCount };
 	};
 
 	const isVisible = (): boolean => {
@@ -479,28 +488,36 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		if (terminalRows < BAND_MIN_TERMINAL_ROWS) return false;
 		if (deps.isDockOpen?.() === true || deps.isFleetBoardOpen?.() === true) return false;
 		// Loops live on the composer's bottom rail; the band is for runs only.
-		return currentFeed(false).runs.length > 0;
+		const { runs, foldedUnread } = currentFeed();
+		return runs.length > 0 || foldedUnread > 0;
 	};
 
 	return {
 		isVisible,
+		unreadFailureCount() {
+			const rows = deps.facts?.work().settledWorkerRows ?? deps.getRows?.() ?? [];
+			return rows.filter((row) => isOwnBandRow(row) && settledFailure(row) && !acknowledged.has(row.runId)).length;
+		},
+		acknowledgeFailure(row) {
+			if (isOwnBandRow(row) && settledFailure(row)) {
+				acknowledged.add(row.runId);
+				memo = null;
+			}
+		},
 		render(width) {
 			const policy = tierPolicy(presentationTier());
 			const terminalRows = deps.getTerminalRows?.() ?? 40;
-			const boardOpen = deps.isFleetBoardOpen?.() === true;
-			const dockOpen = deps.isDockOpen?.() === true || boardOpen;
+			const dockOpen = deps.isDockOpen?.() === true || deps.isFleetBoardOpen?.() === true;
 			if (!policy.hintRow || terminalRows < BAND_MIN_TERMINAL_ROWS || dockOpen) {
-				if (boardOpen) currentFeed(true);
 				memo = null;
 				return EMPTY_BAND_LINES;
 			}
-			const { runs } = currentFeed(false);
+			const { runs, foldedUnread } = currentFeed();
+			const safeWidth = Math.max(1, Math.floor(width));
 			if (runs.length === 0) {
 				memo = null;
-				return EMPTY_BAND_LINES;
+				return earlierFailureCue(foldedUnread, safeWidth);
 			}
-
-			const safeWidth = Math.max(1, Math.floor(width));
 			const now = deps.now?.() ?? Date.now();
 			const secondBucket = Math.floor(now / 1000);
 			const factsRev = deps.facts?.currentRevision;
@@ -524,6 +541,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 				header,
 				...listed.map((entry) => renderWorkerRow(entry.row, entry.fact, safeWidth, showTelemetry)),
 				...(hidden.length > 0 ? [renderOverflowRow(hidden, safeWidth)] : []),
+				...earlierFailureCue(foldedUnread, safeWidth),
 			];
 
 			if (memoKey !== null) memo = { key: memoKey, lines };

@@ -9,10 +9,12 @@ import { setPresentationTier } from "../../src/core/presentation-tier.js";
 import { spendSumsOf, unobservedRunUsageFacts } from "../../src/core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { createRunFoldCache, successorRunFromLedger } from "../../src/domains/dispatch/index.js";
+import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { TelemetryContract } from "../../src/domains/telemetry/index.js";
 import { createWorkerProgressFold } from "../../src/domains/telemetry/worker-progress.js";
 import type { Component, TUI } from "../../src/engine/tui.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
+import type { AgentMessage } from "../../src/engine/types.js";
 import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
 import { createDispatchTakeoverController } from "../../src/interactive/dispatch-feed-stream.js";
 import { renderFleetPlanCard } from "../../src/interactive/dispatch-plan-card.js";
@@ -21,12 +23,15 @@ import { runTable } from "../../src/interactive/dispatch-run-table.js";
 import { dockTop } from "../../src/interactive/dock.js";
 import type { FleetPlanRunView } from "../../src/interactive/fleet-plan-runs.js";
 import { classifySettledFailures, createFleetBand } from "../../src/interactive/footer/fleet-band.js";
+import { createHarnessFactsSource } from "../../src/interactive/harness-facts.js";
 import { healthLines } from "../../src/interactive/health-overlay.js";
 import { renderDoctorReport } from "../../src/interactive/renderers/doctor-report.js";
 import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-entry.js";
+import { reduceStatus } from "../../src/interactive/status/state-machine.js";
 import { GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import { openUsageOverlay } from "../../src/interactive/usage-overlay.js";
+import { type AgentStatus, INITIAL_STATUS } from "../../src/session-control/status-types.js";
 import { footerState } from "../harness/footer-fixture.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 import { telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
@@ -48,14 +53,21 @@ test("fleet band follows live tiers, folds at compact, prioritizes approval wait
 	];
 	let settled: DispatchBoardRow[] = [];
 	let boardOpen = false;
+	let status: AgentStatus = INITIAL_STATUS;
+	const facts = createHarnessFactsSource({
+		providers: {} as ProvidersContract,
+		getAgentStatus: () => status,
+		getLiveDispatchRows: () => rows,
+		getSettledWorkerRows: () => settled,
+	});
 	const band = createFleetBand({
-		getRows: () => rows,
-		getSettledRows: () => settled,
+		facts,
 		isFleetBoardOpen: () => boardOpen,
 		getTerminalRows: () => 40,
 	});
 	const at = (tier: OutputStyle, width: number) => {
 		setPresentationTier(tier);
+		facts.bump();
 		return band.render(width);
 	};
 	try {
@@ -116,13 +128,14 @@ test("fleet band follows live tiers, folds at compact, prioritizes approval wait
 			},
 		});
 		strictEqual(at("compact", 120).length, 0);
-		// A failed run is no longer live, yet the band keeps it until the operator opens Fleet Runs.
+		// A failed run is no longer live, yet the band keeps it until review or a clean parent finish.
 		const failed: DispatchBoardRow = {
 			...first,
 			runId: "refused",
 			agentId: "pusher",
 			status: "failed",
 			outcomeDetail: "git push --force refused",
+			settledAtMs: 1_000,
 		};
 		const done: DispatchBoardRow = { ...first, runId: "clean", agentId: "finisher", status: "completed" };
 		const stopped: DispatchBoardRow = { ...first, runId: "stopped", agentId: "stopper", status: "aborted" };
@@ -137,12 +150,103 @@ test("fleet band follows live tiers, folds at compact, prioritizes approval wait
 			match(lines[3] ?? "", /pusher/);
 			doesNotMatch(lines.join("\n"), /finisher|stopper/);
 		}
+		const finish = (...messages: AgentMessage[]) => {
+			status = reduceStatus(
+				{ ...INITIAL_STATUS, phase: "preparing", since: 500 },
+				{ type: "agent_end", messages },
+				{ now: 2_500, localRuntime: false },
+			);
+			return status.summary?.stopReason;
+		};
+		const toolUse = {
+			role: "assistant",
+			stopReason: "toolUse",
+			content: [{ type: "toolCall", id: "read-1", name: "read", arguments: {} }],
+		} as AgentMessage;
+		const answer = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Fixed." }] } as AgentMessage;
+		rows = [];
+		for (const [last, reason] of [
+			[toolUse, "toolUse"],
+			[{ ...answer, content: [] }, "no_answer"],
+			[{ ...answer, stopReason: "error" }, "error"],
+			[{ ...answer, stopReason: "length" }, "length"],
+			[{ ...answer, stopReason: "aborted" }, "aborted"],
+			[{ ...answer, stopReason: "aborted", pancodeAbortReason: "repetition" }, "generation_guard"],
+		] as const) {
+			strictEqual(finish(toolUse, last as AgentMessage), reason);
+			match(plain(at("standard", 120)), /pusher/);
+		}
+		strictEqual(finish(toolUse, answer), "stop");
+		match(plain(at("standard", 120)), /^1 earlier failure · Alt\+W$/);
+		ok(band.isVisible());
+
+		const later = { ...failed, runId: "later", agentId: "later-pusher", settledAtMs: 3_000 };
+		const board = createDispatchBoardView(
+			() => settled,
+			() => undefined,
+			{ failureReview: band },
+		);
 		boardOpen = true;
 		strictEqual(plain(at("standard", 120)), "");
+		match(plain(board.render(120)), /1 unread failure\b/);
+		settled = [later, failed, done, stopped];
+		strictEqual(plain(at("standard", 120)), "");
+		board.setBodyRows(2);
+		board.toggleDetail(); // At this height the selected row cannot be reviewed.
+		match(plain(board.render(120)), /2 unread failures/);
+		board.setBodyRows(16);
+		match(plain(board.render(120)), /2 unread failures/);
 		boardOpen = false;
-		rows = [];
-		settled = [first, failed, { ...failed, runId: "later", agentId: "later-pusher" }];
 		match(plain(at("standard", 120)).split("\n")[1] ?? "", /later-p.*✗/);
+		boardOpen = true;
+		ok(board.selectRun("refused"));
+		board.setBodyRows(3);
+		board.render(120);
+		board.toggleDetail();
+		board.render(120);
+		strictEqual(band.unreadFailureCount(), 2, "Enter displayed no detail in the three-row board");
+		board.setBodyRows(16);
+		board.setDisplayedBodyRows(3);
+		board.render(120);
+		strictEqual(band.unreadFailureCount(), 2, "detail is still below the visible canvas");
+		board.setDisplayedBodyRows(16);
+		board.render(120);
+		match(plain(board.render(120)), /1 unread failure\b/);
+		boardOpen = false;
+		match(plain(at("standard", 120)), /later-p.*✗/);
+		boardOpen = true;
+		board.setDisplayedBodyRows(4);
+		board.selectPrevious();
+		strictEqual(board.selectedRow()?.runId, "later");
+		board.render(120);
+		strictEqual(band.unreadFailureCount(), 1, "moving the cursor did not reveal the next detail");
+		ok(board.selectRun("later", { expandDetail: true }));
+		strictEqual(band.unreadFailureCount(), 1, "sidebar selection precedes layout");
+		board.setDisplayedBodyRows(16);
+		board.render(120);
+		doesNotMatch(plain(board.render(120)), /unread failure/);
+		boardOpen = false;
+		strictEqual(plain(at("standard", 120)), "");
+		strictEqual(band.isVisible(), false);
+
+		settled = ["alpha", "bravo", "charlie"].map((label) => ({
+			...failed,
+			runId: label,
+			council: { group: "review", label, round: 1 },
+		}));
+		facts.bump();
+		board.resetSelection();
+		board.setBodyRows(12);
+		board.setDisplayedBodyRows(7);
+		ok(board.selectRun("charlie", { expandDetail: true }));
+		board.render(60);
+		const clipped = plain(board.render(60).slice(0, 7));
+		match(clipped, /alpha/);
+		doesNotMatch(clipped, /charlie/);
+		strictEqual(band.unreadFailureCount(), 3, "another council member's detail is not a review");
+		board.setDisplayedBodyRows(12);
+		match(plain(board.render(60)), /charlie/);
+		strictEqual(band.unreadFailureCount(), 2);
 	} finally {
 		setPresentationTier("standard");
 	}

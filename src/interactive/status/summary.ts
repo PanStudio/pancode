@@ -134,7 +134,8 @@ export function buildSummary(input: BuildSummaryInput): TurnSummary {
 		tally = foldMessageIntoRunTally(tally, message);
 		if (message.role === "assistant") {
 			const reason = assistantStopReason((message as { stopReason?: unknown }).stopReason);
-			if (reason && reason !== "stop") {
+			// toolUse ends one model round. A later answer ends the turn without masking an abort or error.
+			if (reason && (reason !== "stop" || (stopReason === "toolUse" && !input.cancelled))) {
 				stopReason =
 					reason === "aborted" && isGenerationGuardAbort(recordAbortSource(message)) ? "generation_guard" : reason;
 			}

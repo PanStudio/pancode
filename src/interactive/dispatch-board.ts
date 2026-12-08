@@ -58,6 +58,7 @@ import {
 } from "./dispatch-run-table.js";
 import { dispatchCardBody, evidenceCardLine, progressActionLine, trustCardLines } from "./dispatch-worker-card.js";
 import { DOCK_BODY_ROWS_MAX } from "./dock.js";
+import type { FleetFailureReview } from "./footer/fleet-band.js";
 import {
 	centeredWindow,
 	cutRowWithEllipsis,
@@ -538,6 +539,8 @@ function emptyFleetPage(theme: PancodeTheme, width: number, rows: number): strin
 interface FormattedDispatchBoardBody {
 	lines: string[];
 	selectedLineIndex: number;
+	/** First displayed fact from the selected run, not the table cursor or the detail title. */
+	detailLineIndex?: number;
 }
 
 function formatDispatchBoardBody(
@@ -549,6 +552,7 @@ function formatDispatchBoardBody(
 	detailExpanded: boolean,
 	budgetKnown: boolean,
 	detailWindow: { offset: number; pageRows: number },
+	unread: string | null,
 ): FormattedDispatchBoardBody {
 	const theme = pancodeTheme();
 	const page = roomyWorkPage(width, budget);
@@ -591,9 +595,15 @@ function formatDispatchBoardBody(
 	const head = table.header === null ? 0 : 1;
 	// On a short board the note would cost the selected run's status row, which says more than which columns left.
 	const notes = table.note === null || (budgetKnown && room <= 4) || (!split && budget < 10) ? [] : [table.note];
+	if (unread !== null) {
+		notes.unshift(
+			theme.fg("annotation", truncateToWidth(`${unread}${SEP}open detail to review`, listWidth, GLYPH.ellipsis)),
+		);
+	}
 	const groupCount = new Set(items.map((entry) => itemAgentGroup(entry))).size;
 	const dividerRows = groupCount + (items.some(itemFromEarlierSession) ? 1 : 0);
 	const item = items[selectedIndex];
+	const selectedRows = { start: 0, end: item?.kind === "council" ? 0 : Infinity };
 	const detail = ((): BoardDetail | null => {
 		if (item === undefined) return null;
 		if (item.kind === "council") {
@@ -602,7 +612,13 @@ function formatDispatchBoardBody(
 				meta: item.group.round > 1 ? `round ${item.group.round} ${GLYPH.sep} ${item.group.elapsed}` : item.group.elapsed,
 				runId: item.group.selectedRunId ?? item.group.members[0]?.runId ?? "",
 				// The table keeps its selected row and position row, and the detail its rule, whatever the council's size.
-				body: councilGroupBody(theme, item.group, factsWidth, Math.max(3, room - notes.length - dividerRows - head - 3)),
+				body: councilGroupBody(
+					theme,
+					item.group,
+					factsWidth,
+					Math.max(3, room - notes.length - dividerRows - head - 3),
+					selectedRows,
+				),
 				hidden: 0,
 				plan: false,
 			};
@@ -665,6 +681,17 @@ function formatDispatchBoardBody(
 		detail === null
 			? []
 			: detailSection(theme, detail, rule, factsWidth, rows, detailExpanded, budgetKnown, detailWindow, marker);
+	const detailLineIndex = (facts: string[], top: number): number => {
+		if (!detailExpanded || !detail) return -1;
+		const start = detailWindow.offset;
+		const first = Math.max(start, selectedRows.start);
+		const index = Number(rule !== null) + first - start;
+		// The page counter is not a fact, nor are other council members' rows on the same page.
+		return first < Math.min(selectedRows.end, detail.body.length, start + (detailWindow.pageRows || Infinity)) &&
+			index < facts.length
+			? top + index
+			: -1;
+	};
 	const detailCard = (lines: string[]) => ({
 		...(borderHeading ?? { title: detailLabel }),
 		...(detailExpanded ? { titleToken: "workerIdentity" as const } : {}),
@@ -694,6 +721,7 @@ function formatDispatchBoardBody(
 			return {
 				lines,
 				selectedLineIndex: tableSlice.selectedLineIndex < 0 ? -1 : tableSlice.selectedLineIndex + 1 + topOffset,
+				detailLineIndex: detailLineIndex(facts, 1 + topOffset),
 			};
 		}
 		const height = Math.max(list.length, facts.length);
@@ -703,6 +731,7 @@ function formatDispatchBoardBody(
 				(_, index) => `${padAnsi(list[index] ?? "", listWidth)}${" ".repeat(BOARD_GAP)}${facts[index] ?? ""}`,
 			),
 			selectedLineIndex: tableSlice.selectedLineIndex,
+			detailLineIndex: detailLineIndex(facts, 0),
 		};
 	}
 	// An open detail leaves the table what its body and rule do not need, and never less than the selected row. A
@@ -738,9 +767,14 @@ function formatDispatchBoardBody(
 		return {
 			lines,
 			selectedLineIndex: tableSlice.selectedLineIndex < 0 ? -1 : tableSlice.selectedLineIndex + 1 + topOffset,
+			detailLineIndex: detailLineIndex(facts, lines.length - facts.length - 1),
 		};
 	}
-	return { lines: [...list, ...facts], selectedLineIndex: tableSlice.selectedLineIndex };
+	return {
+		lines: [...list, ...facts],
+		selectedLineIndex: tableSlice.selectedLineIndex,
+		detailLineIndex: detailLineIndex(facts, list.length),
+	};
 }
 
 /**
@@ -950,6 +984,7 @@ function renderShortBoardFallback(
 	currentRows: ReadonlyArray<DispatchBoardRow>,
 	inlineSteer: InlineSteerState,
 	width: number,
+	unread: string | null,
 ): string[] {
 	const theme = pancodeTheme();
 	if (inlineSteer !== null) {
@@ -960,7 +995,7 @@ function renderShortBoardFallback(
 		return [truncateToWidth(` ${theme.fg("warning", note)}`, width, GLYPH.ellipsis, false)];
 	}
 	const count = `${currentRows.length} ${currentRows.length === 1 ? "agent" : "agents"}`;
-	const note = `${count}${SEP}enlarge terminal to view agents`;
+	const note = `${unread ?? count}${SEP}enlarge terminal to view agents`;
 	return [truncateToWidth(` ${theme.fg("annotation", note)}`, width, GLYPH.ellipsis, false)];
 }
 
@@ -985,10 +1020,34 @@ function renderInlineSteerBarLines(inlineSteer: InlineSteerState, inlineInput: I
 	];
 }
 
+/**
+ * The failed run whose detail the operator asked for, held until a row of that detail is on screen. It is captured at
+ * input time, so a failure that arrives later in an already open detail stays unread.
+ */
+function pendingFailureReview(review: FleetFailureReview | undefined) {
+	return {
+		target: null as DispatchBoardRow | null,
+		/** The first row of the selected run's own detail in the last layout, or -1 when none was laid out. */
+		detailLine: -1,
+		unreadNote(): string | null {
+			const count = review?.unreadFailureCount() ?? 0;
+			return count === 0 ? null : `${count} unread failure${count === 1 ? "" : "s"}`;
+		},
+		/** Acknowledges the target once `line` is inside the displayed rows (0 when unknown), and says whether it did. */
+		shown(runId: string | null, line: number, displayedRows: number): boolean {
+			if (this.target === null || this.target.runId !== runId) return false;
+			if (line < 0 || line >= (displayedRows || Infinity)) return false;
+			review?.acknowledgeFailure(this.target);
+			this.target = null;
+			return true;
+		},
+	};
+}
+
 export function createDispatchBoardView(
 	rows: () => ReadonlyArray<DispatchBoardRow>,
 	telemetry: () => TelemetrySnapshot | undefined,
-	options?: DispatchTakeoverControllerOptions,
+	options?: DispatchTakeoverControllerOptions & { failureReview?: FleetFailureReview },
 ): DispatchBoardView {
 	const takeover = createDispatchTakeoverController(options);
 	let armedCancelRunId: string | null = null;
@@ -1005,6 +1064,7 @@ export function createDispatchBoardView(
 	const inlineInput = new Input();
 	let bodyRows = 0;
 	let displayedBodyRows = 0;
+	const review = pendingFailureReview(options?.failureReview);
 	let renderedSelectedLine: { runId: string; lineIndex: number } | null = null;
 	let renderedInlineEndRow: number | null = null;
 	let memo: { key: string; lines: string[]; selectedLineIndex: number; inlineEndRow: number | null } | null = null;
@@ -1053,9 +1113,7 @@ export function createDispatchBoardView(
 	};
 
 	const canOpenInlineSteer = (): boolean =>
-		inlineSteer === null &&
-		hasVisibleTarget() &&
-		(displayedBodyRows === 0 || bodyRows === 0 || displayedBodyRows >= bodyRows);
+		inlineSteer === null && hasVisibleTarget() && (displayedBodyRows === 0 || displayedBodyRows >= bodyRows);
 
 	const canSubmitInlineSteer = (): boolean => {
 		if (inlineSteer === null || inlineSteer.status !== "active") return false;
@@ -1099,9 +1157,6 @@ export function createDispatchBoardView(
 		memo = null;
 	};
 
-	const renderShortFallback = (currentRows: ReadonlyArray<DispatchBoardRow>, width: number): string[] =>
-		renderShortBoardFallback(currentRows, inlineSteer, width);
-
 	const renderInlineSteerBar = (width: number): string[] => renderInlineSteerBarLines(inlineSteer, inlineInput, width);
 
 	const normalizeSelection = (
@@ -1142,6 +1197,7 @@ export function createDispatchBoardView(
 		selectedRunId = visibleRows[nextIndex]?.runId ?? selected.runId;
 		chosen = true;
 		detailWindow.offset = 0;
+		review.target = expanded ? (visibleRows[nextIndex] ?? selected) : null;
 	};
 
 	const view: DispatchBoardView = {
@@ -1171,6 +1227,8 @@ export function createDispatchBoardView(
 				const combined = [...lines.slice(0, bodyBudget), ...inlineRows];
 				renderedSelectedLine = targetRow !== null ? { runId: targetRow.runId, lineIndex: 0 } : null;
 				renderedInlineEndRow = inlineRows.length > 0 ? combined.length : null;
+				const shownRows = Math.min(lines.length, budget - inlineRows.length, displayedBodyRows || Infinity);
+				review.shown(targetRow?.runId ?? null, 2, shownRows);
 				return combined;
 			}
 			// At 1-2 granted target body rows, table + inline steer would be sliced off-screen; render a single-line fallback.
@@ -1182,11 +1240,12 @@ export function createDispatchBoardView(
 						: inlineSteer.status === "target-gone"
 							? `gone:${inlineSteer.row.runId}:${inlineSteer.message}`
 							: `active:${inlineSteer.row.runId}:${inlineSteer.kind}`;
-				const fallbackKey = `short|${safeWidth}|${budget}|${skinEpoch()}|${currentRows.length}|${inlineShortKey}`;
+				const unread = review.unreadNote();
+				const fallbackKey = `short|${safeWidth}|${budget}|${skinEpoch()}|${currentRows.length}|${unread}|${inlineShortKey}`;
 				renderedSelectedLine = null;
 				renderedInlineEndRow = null;
 				if (memo?.key === fallbackKey) return memo.lines;
-				const lines = renderShortFallback(currentRows, safeWidth);
+				const lines = renderShortBoardFallback(currentRows, inlineSteer, safeWidth, unread);
 				memo = { key: fallbackKey, lines, selectedLineIndex: -1, inlineEndRow: null };
 				return lines;
 			}
@@ -1212,6 +1271,9 @@ export function createDispatchBoardView(
 						? `gone:${inlineSteer.row.runId}:${inlineSteer.message}`
 						: `active:${inlineSteer.row.runId}:${inlineSteer.row.peer?.paneId ?? ""}:${inlineInput.getValue()}`;
 			const key = `${safeWidth}|${budget}|${selectedRunId}|${detailExpanded()}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
+			// The reveal animation reuses a layout, so its detail can come into view without a new one. A review drops the
+			// layout, because the unread note is part of it.
+			if (memo?.key === key && review.shown(selectedRunId, review.detailLine, displayedBodyRows)) memo = null;
 			if (memo?.key === key) {
 				renderedSelectedLine =
 					selectedRunId !== null && memo.selectedLineIndex >= 0
@@ -1220,6 +1282,8 @@ export function createDispatchBoardView(
 				renderedInlineEndRow = memo.inlineEndRow;
 				return memo.lines;
 			}
+			// A row that fails changes its signature, so the count is taken only with a layout.
+			const unread = review.unreadNote();
 			const bodyAt = (rowsUsed: number): FormattedDispatchBoardBody =>
 				formatDispatchBoardBody(
 					currentRows,
@@ -1230,6 +1294,7 @@ export function createDispatchBoardView(
 					detailExpanded(),
 					bodyRows > 0,
 					detailWindow,
+					unread,
 				);
 			let body = bodyAt(keyRows.length);
 			// The detail's fold marker already names Enter, so the dropped-key row does not name it again (fleet finding 20).
@@ -1276,6 +1341,9 @@ export function createDispatchBoardView(
 				selectedRunId !== null && selectedLineIndex >= 0 ? { runId: selectedRunId, lineIndex: selectedLineIndex } : null;
 			renderedInlineEndRow = inlineEndRow;
 			memo = { key, lines, selectedLineIndex, inlineEndRow };
+			const bodyCap = bodyRows > 0 ? budget - reservedRows - keyRows.length : Infinity;
+			review.detailLine = (body.detailLineIndex ?? -1) < bodyCap ? (body.detailLineIndex ?? -1) : -1;
+			if (review.shown(selectedRunId, review.detailLine, displayedBodyRows)) memo = null;
 			return lines;
 		},
 		setBodyRows(next: number): void {
@@ -1297,6 +1365,7 @@ export function createDispatchBoardView(
 			armedCancelRunId = null;
 			detailWindow.offset = 0;
 			if (options?.expandDetail !== undefined) expanded = options.expandDetail;
+			review.target = expanded ? match : null;
 			memo = null;
 			return true;
 		},
@@ -1312,6 +1381,7 @@ export function createDispatchBoardView(
 			selectedRunId = null;
 			chosen = false;
 			expanded = false;
+			review.target = null;
 			takeover.reset();
 			inlineSteer = null;
 			displayedBodyRows = 0;
@@ -1328,6 +1398,7 @@ export function createDispatchBoardView(
 			const row = normalizeSelection(rows());
 			if (row === null) return;
 			expanded = !detailExpanded();
+			review.target = expanded ? row : null;
 			detailWindow.offset = 0;
 		},
 		scrollDetail(direction): void {
@@ -1338,11 +1409,14 @@ export function createDispatchBoardView(
 		canTakeover: () => hasVisibleTarget() && takeover.canOpen(normalizeSelection(rows())),
 		openTakeover(): boolean {
 			if (!hasVisibleTarget()) return false;
-			const opened = takeover.open(normalizeSelection(rows()));
-			if (opened) memo = null;
-			return opened;
+			const row = normalizeSelection(rows());
+			if (!takeover.open(row)) return false;
+			review.target = row;
+			memo = null;
+			return true;
 		},
 		closeTakeover(): void {
+			review.target = null;
 			const followed = takeover.close();
 			if (followed !== null) selectedRunId = followed;
 			memo = null;

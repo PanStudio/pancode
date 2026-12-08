@@ -207,12 +207,21 @@ export function councilGroupBody(
 	group: CouncilGroupView,
 	contentWidth: number,
 	maxRows?: number,
+	selectedRows?: { start: number; end: number },
 ): string[] {
-	const full = councilFullBody(theme, group, contentWidth);
+	const full = councilFullBody(theme, group, contentWidth, selectedRows);
 	// A short board cut the stack after its first member, hiding the rest and the cursor with them. When the whole body
 	// cannot fit, each member keeps one row instead, so every member and the selection stay in view.
 	if (maxRows === undefined || full.length <= maxRows || group.members.length < 2) return full;
-	return councilCompactBody(theme, group, contentWidth);
+	const compact = councilCompactBody(theme, group, contentWidth);
+	if (selectedRows) {
+		selectedRows.start =
+			group.synthesis !== null && group.synthesis.runId === group.selectedRunId
+				? compact.length - 1
+				: group.members.findIndex((member) => member.runId === group.selectedRunId);
+		selectedRows.end = selectedRows.start + 1;
+	}
+	return compact;
 }
 
 /** One row per member: cursor, label, outcome, then the first line of what it said or why it said nothing. */
@@ -242,26 +251,30 @@ function councilCompactBody(theme: PancodeTheme, group: CouncilGroupView, conten
 	];
 }
 
-function councilFullBody(theme: PancodeTheme, group: CouncilGroupView, contentWidth: number): string[] {
+function councilFullBody(
+	theme: PancodeTheme,
+	group: CouncilGroupView,
+	contentWidth: number,
+	selectedRows?: { start: number; end: number },
+): string[] {
 	const layout = councilGridLayout(group.members.length, contentWidth);
 	const body: string[] = [];
+	const memberLines = (member: CouncilMemberView, width: number, maxAnswerRows = COUNCIL_ANSWER_ROWS) => {
+		const selected = member.runId === group.selectedRunId;
+		const lines = councilMemberLines(theme, member, width, { selected, showRound: group.round > 1, maxAnswerRows });
+		if (selected && selectedRows) {
+			selectedRows.start = body.length;
+			selectedRows.end = body.length + lines.length;
+		}
+		return lines;
+	};
 	if (layout.mode === "grid") {
-		const columns = group.members.map((member) =>
-			councilMemberLines(theme, member, layout.columnWidth, {
-				selected: member.runId === group.selectedRunId,
-				showRound: group.round > 1,
-			}),
-		);
+		const columns = group.members.map((member) => memberLines(member, layout.columnWidth));
 		body.push(...zipColumns(columns, layout.columnWidth));
 	} else {
 		for (const member of group.members) {
 			if (body.length > 0) body.push(innerDivider(theme, contentWidth));
-			body.push(
-				...councilMemberLines(theme, member, layout.columnWidth, {
-					selected: member.runId === group.selectedRunId,
-					showRound: group.round > 1,
-				}),
-			);
+			body.push(...memberLines(member, layout.columnWidth));
 		}
 	}
 	if (group.collectedNote !== undefined) {
@@ -270,13 +283,7 @@ function councilFullBody(theme: PancodeTheme, group: CouncilGroupView, contentWi
 	}
 	if (group.synthesis !== null) {
 		body.push(innerDivider(theme, contentWidth));
-		body.push(
-			...councilMemberLines(theme, group.synthesis, contentWidth, {
-				selected: group.synthesis.runId === group.selectedRunId,
-				maxAnswerRows: COUNCIL_ANSWER_ROWS + 2,
-				showRound: group.round > 1,
-			}),
-		);
+		body.push(...memberLines(group.synthesis, contentWidth, COUNCIL_ANSWER_ROWS + 2));
 	}
 	return body;
 }
