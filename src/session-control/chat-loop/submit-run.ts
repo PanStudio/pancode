@@ -306,14 +306,16 @@ export async function runSubmittedTurn(
 				const pinnedRetryOptions = anchoredRetry !== null ? { pancodeInputTokens: anchoredRetry } : undefined;
 				const anchoredBaseContext = anchorContextAtInputTokens(baseContext, pinnedBaseInput);
 				const anchoredRetryContext = anchorContextAtInputTokens(retryContext, pinnedRetryInput);
-				// Pi omits max_output_tokens on ChatGPT OAuth sign-in against public openai-responses,
-				// and APIs outside establishesMainTurnWireCap use Pi's model.maxTokens default rather than
-				// PanCode's chat cap. Decline raise-cap whenever the actual prior wire cap cannot be established.
+				// Pi omits max_output_tokens on ChatGPT sign-in (any non-sk- token on public
+				// openai-responses), and APIs outside establishesMainTurnWireCap use Pi's
+				// model.maxTokens default rather than PanCode's chat cap. Conservatively decline
+				// raise-cap whenever the prior wire cap cannot be established.
+				const lastAuth = agentRuntime.lastAuthResolution;
 				const chatGptOAuthOmitsCap =
 					model.api === "openai-responses" &&
 					model.provider === "openai" &&
 					model.baseUrl === "https://api.openai.com/v1" &&
-					agentRuntime.lastAuthResolution?.source === "stored-oauth";
+					(lastAuth?.source === "stored-oauth" || lastAuth?.apiKey === undefined || !lastAuth.apiKey.startsWith("sk-"));
 				const canEstablishPriorCap = establishesMainTurnWireCap(sizingModel) && !chatGptOAuthOmitsCap;
 				const actualSentCap = canEstablishPriorCap
 					? Math.max(
@@ -321,8 +323,14 @@ export async function runSubmittedTurn(
 							resolvedWireMaxTokens(sizingModel, anchoredBaseContext, pinnedBaseOptions),
 						)
 					: null;
+				const boundWindow =
+					model.contextWindow > 0 && effectiveWindow > 0
+						? Math.min(model.contextWindow, effectiveWindow)
+						: effectiveWindow > 0
+							? effectiveWindow
+							: model.contextWindow;
 				const remainingContext = canEstablishPriorCap
-					? knownRemainingContextTokens(sizingModel, retryContext, pinnedRetryOptions, effectiveWindow)
+					? knownRemainingContextTokens(sizingModel, retryContext, pinnedRetryOptions, boundWindow)
 					: 0;
 				const lowerOptions = recoveryLowerThinkingOptions(agentRuntime);
 				let plan = planReasoningExhaustionRecovery({
@@ -339,15 +347,20 @@ export async function runSubmittedTurn(
 						...(pinnedRetryOptions ?? {}),
 						pancodeMaxOutputTokens: plan.nextCap,
 					};
-					const wireCap = resolvedWireMaxTokens(sizingModel, anchoredRetryContext, candidateOptions);
+					const wireCap = Math.min(
+						resolvedWireMaxTokens(model, anchoredRetryContext, candidateOptions),
+						resolvedWireMaxTokens(sizingModel, anchoredRetryContext, candidateOptions),
+					);
 					const finalOptions = {
 						...(pinnedRetryOptions ?? {}),
 						pancodeMaxOutputTokens: wireCap,
 					};
-					const shortfall = outputBudgetShortfall(sizingModel, anchoredRetryContext, finalOptions);
+					const shortfall =
+						outputBudgetShortfall(model, anchoredRetryContext, finalOptions) ??
+						outputBudgetShortfall(sizingModel, anchoredRetryContext, finalOptions);
 					const fitsAdmission =
-						effectiveWindow > 0 &&
-						requestFits(pinnedRetryInput, resolveFitOutputReserve(agentRuntime, pinnedRetryInput, wireCap), effectiveWindow);
+						boundWindow > 0 &&
+						requestFits(pinnedRetryInput, resolveFitOutputReserve(agentRuntime, pinnedRetryInput, wireCap), boundWindow);
 					if (wireCap > actualSentCap && shortfall === null && fitsAdmission) {
 						plan = { ...plan, nextCap: wireCap };
 					} else {

@@ -388,7 +388,6 @@ function nearestSupportedLevel(
 function familyKwargsForLevel(
 	quirks: LocalModelQuirks | undefined,
 	effectiveLevel: ThinkingLevel,
-	requestedLevel: ThinkingLevel,
 ): Record<string, boolean | string | number> {
 	const block = quirks?.chatTemplateKwargs ?? quirks?.thinking?.chatTemplateKwargs;
 	if (!block) return {};
@@ -397,9 +396,10 @@ function familyKwargsForLevel(
 		for (const [k, v] of Object.entries(block.static)) out[k] = v;
 	}
 	if (block.byLevel) {
-		const value =
-			block.byLevel.values[effectiveLevel] ??
-			(requestedLevel === "off" && effectiveLevel !== "off" ? undefined : block.byLevel.values[requestedLevel]);
+		// Read only the route-clamped effective level so an unsupported requested
+		// level (such as xhigh on a route ending at high, or unattainable off)
+		// cannot leak into chat_template_kwargs.
+		const value = block.byLevel.values[effectiveLevel];
 		if (value !== undefined) out[block.byLevel.key] = value;
 	}
 	return out;
@@ -443,26 +443,23 @@ export function translateReasoningIntent(
 	const rejectedEfforts = new Set(record.probeEvidence?.rejectedEfforts ?? []);
 	const effortMap = options?.effortByLevel ?? quirks?.thinking?.effortByLevel;
 	const harmony = options?.harmony === true;
-	const explicitMappedActive =
-		record.mechanism === "effort-levels" &&
-		!harmony &&
-		requestedLevel !== "off" &&
-		typeof effortMap?.[requestedLevel] === "string";
 	const effectiveLevel =
 		requestedLevel === "off" && record.offReachable === "unattainable"
 			? nearestSupportedLevel("off", record.effortEnum, record.defaultLevel)
-			: explicitMappedActive
-				? requestedLevel
-				: nearestSupportedLevel(requestedLevel, record.effortEnum, record.defaultLevel);
+			: nearestSupportedLevel(requestedLevel, record.effortEnum, record.defaultLevel);
 	const thinkingActive =
 		effectiveLevel !== "off" || (requestedLevel === "off" && record.offReachable === "unattainable");
 	const effortOnly = EFFORT_ONLY_CONTROL_RUNTIMES.has(record.controlRuntime);
 
 	// 1. chat_template_kwargs (only when transport supports them)
 	const templateKwargs: Record<string, boolean | string | number> = {};
-	const familyKwargs = familyKwargsForLevel(quirks, effectiveLevel, requestedLevel);
+	const familyKwargs = familyKwargsForLevel(quirks, effectiveLevel);
 	if (record.chatTemplateKwargsAllowed) {
 		Object.assign(templateKwargs, familyKwargs);
+		if (typeof templateKwargs.reasoning_effort === "string" && rejectedEfforts.has(templateKwargs.reasoning_effort)) {
+			delete templateKwargs.reasoning_effort;
+			omittedParameters.push("chat_template_kwargs.reasoning_effort");
+		}
 		if (record.preserveThinking && thinkingActive) {
 			templateKwargs.preserve_thinking = true;
 		}
@@ -479,6 +476,8 @@ export function translateReasoningIntent(
 			(record.mechanism === "on-off" || options?.thinkingFormat === "qwen-chat-template")
 		) {
 			templateKwargs.enable_thinking = true;
+		} else if (record.mechanism === "always-on") {
+			omittedParameters.push("chat_template_kwargs.enable_thinking");
 		}
 	} else if (Object.keys(familyKwargs).length > 0 || record.mechanism === "on-off" || record.preserveThinking) {
 		omittedParameters.push("chat_template_kwargs");
@@ -487,7 +486,7 @@ export function translateReasoningIntent(
 	// 2. reasoning_effort (only when transport allows it and the spelling is not ignored/rejected)
 	let resolvedEffort: string | undefined;
 	if (record.mechanism === "always-on") {
-		if (requestedLevel !== "off") omittedParameters.push("reasoning_effort");
+		omittedParameters.push("reasoning_effort");
 	} else if (harmony) {
 		resolvedEffort =
 			effectiveLevel === "high" || effectiveLevel === "xhigh" || effectiveLevel === "max"
@@ -507,14 +506,12 @@ export function translateReasoningIntent(
 			resolvedEffort = "none";
 		} else {
 			const explicitOff = thinkingEffortFromMap(effortMap, "off");
-			if (explicitOff !== undefined && !rejectedEfforts.has(explicitOff)) {
-				resolvedEffort = explicitOff;
-			} else if (
-				record.probeEvidence?.workingOffControl !== "enable_thinking_false" &&
-				effortOnly &&
-				!rejectedEfforts.has("none")
-			) {
-				resolvedEffort = "none";
+			if (explicitOff !== undefined) {
+				if (!rejectedEfforts.has(explicitOff)) resolvedEffort = explicitOff;
+				else omittedParameters.push("reasoning_effort");
+			} else if (record.probeEvidence?.workingOffControl !== "enable_thinking_false" && effortOnly) {
+				if (!rejectedEfforts.has("none")) resolvedEffort = "none";
+				else omittedParameters.push("reasoning_effort:none");
 			}
 		}
 	} else if (record.mechanism === "effort-levels") {
@@ -531,8 +528,10 @@ export function translateReasoningIntent(
 						: "max"
 					: effectiveLevel);
 		if (!rejectedEfforts.has(candidate)) resolvedEffort = candidate;
+		else omittedParameters.push("reasoning_effort");
 	} else if (record.mechanism === "on-off" && effortOnly) {
 		if (!rejectedEfforts.has("low")) resolvedEffort = "low";
+		else omittedParameters.push("reasoning_effort");
 	}
 
 	if (resolvedEffort !== undefined) {

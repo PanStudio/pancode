@@ -659,7 +659,6 @@ function onOffReasoningEffort(thinkingActive: boolean): string {
 function resolveFamilyChatTemplateKwargs(
 	quirks: LocalModelQuirks | undefined,
 	effectiveLevel: ThinkingLevel,
-	configuredLevel: ThinkingLevel,
 ): Record<string, boolean | string | number> | undefined {
 	const block = quirks?.chatTemplateKwargs ?? quirks?.thinking?.chatTemplateKwargs;
 	if (!block) return undefined;
@@ -671,9 +670,7 @@ function resolveFamilyChatTemplateKwargs(
 	}
 	if (block.byLevel) {
 		const byLevel = block.byLevel;
-		const val =
-			byLevel.values[effectiveLevel] ??
-			(configuredLevel === "off" && effectiveLevel !== "off" ? undefined : byLevel.values[configuredLevel]);
+		const val = byLevel.values[effectiveLevel];
 		if (val !== undefined) {
 			out[byLevel.key] = val;
 		}
@@ -695,7 +692,7 @@ function resolveRequestCapability(
 ): ResolvedRequestCapability {
 	const request: ResolvedRequestCapability = { budgetEnforcement: thinking.budgetEnforcement };
 	const effortOnly = REASONING_EFFORT_ONLY_RUNTIMES.has(runtimeId);
-	const familyKwargs = resolveFamilyChatTemplateKwargs(quirks, thinking.effectiveLevel, thinking.configuredLevel);
+	const familyKwargs = resolveFamilyChatTemplateKwargs(quirks, thinking.effectiveLevel);
 	if (familyKwargs && effortOnly) {
 		request.undeliverableChatTemplateKwargs = {
 			keys: Object.keys(familyKwargs),
@@ -761,6 +758,18 @@ export function resolveModelRuntimeCapabilities(
 			chatTemplateKwargs: _staleKwargs,
 			...cleanRaw
 		} = rawThinking;
+		const alwaysOnNotice =
+			rawThinking.configuredLevel === "off"
+				? {
+						noticeKind: "always-on" as const,
+						notice: "Thinking off is unattainable on this route; model always reasons.",
+					}
+				: rawThinking.configuredLevel !== "low"
+					? {
+							noticeKind: "always-on" as const,
+							notice: `${rawThinking.configuredLevel} was ignored because thinking is always on`,
+						}
+					: { noticeKind: "applied" as const, notice: "" };
 		return {
 			...cleanRaw,
 			mechanism: "always-on",
@@ -768,11 +777,7 @@ export function resolveModelRuntimeCapabilities(
 			effectiveLevel: "low",
 			supportedLevels: ["low"],
 			display: thinkingLevelDisplayWord("always-on", "low"),
-			noticeKind: rawThinking.configuredLevel === "off" ? "always-on" : rawThinking.noticeKind,
-			notice:
-				rawThinking.configuredLevel === "off"
-					? "Thinking off is unattainable on this route; model always reasons."
-					: rawThinking.notice,
+			...alwaysOnNotice,
 		};
 	})();
 	const mergedEffortByLevel =

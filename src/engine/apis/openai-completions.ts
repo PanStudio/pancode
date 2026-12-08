@@ -839,11 +839,17 @@ function lmStudioWireEffort(model: Model<Api>, resolved: ResolvedModelRuntimeCap
 	const rejected = new Set(resolved.routeControl.probeEvidence?.rejectedEfforts ?? []);
 	const allow = (value: string | undefined): string | undefined =>
 		value !== undefined && !rejected.has(value) ? value : undefined;
+	const probeOffEffort =
+		resolved.routeControl.probeEvidence?.workingOffControl === "reasoning_effort_off"
+			? "off"
+			: resolved.routeControl.probeEvidence?.workingOffControl === "reasoning_effort_none"
+				? "none"
+				: undefined;
 	switch (setting) {
 		case "off":
 			return resolved.routeControl.offReachable === "unattainable"
 				? undefined
-				: allow(lmStudioReasoningEffort("off", options));
+				: allow(probeOffEffort ?? lmStudioReasoningEffort("off", options));
 		case "on":
 			return allow(lmStudioReasoningEffort("low", options));
 		case "low":
@@ -851,6 +857,9 @@ function lmStudioWireEffort(model: Model<Api>, resolved: ResolvedModelRuntimeCap
 		case "high":
 			return allow(lmStudioReasoningEffort(setting, options));
 		default:
+			if (resolved.thinking.effectiveLevel === "off" && probeOffEffort !== undefined) {
+				return allow(probeOffEffort);
+			}
 			return options
 				? allow(lmStudioReasoningEffort(resolved.thinking.effectiveLevel, options))
 				: allow(
@@ -923,8 +932,11 @@ function runtimeBodyFields(
 			kwargs.preserve_thinking = true;
 		}
 		if (Object.keys(kwargs).length > 0) fields.chat_template_kwargs = kwargs;
-		else if (translated.omittedParameters.includes("chat_template_kwargs.enable_thinking")) {
-			// Clear Pi's compat-emitted enable_thinking:false when off is proven unattainable.
+		else if (
+			translated.omittedParameters.includes("chat_template_kwargs.enable_thinking") ||
+			translated.omittedParameters.includes("chat_template_kwargs.reasoning_effort")
+		) {
+			// Clear Pi's compat-emitted chat_template_kwargs when thinking control is omitted.
 			fields.chat_template_kwargs = undefined;
 		}
 	}
