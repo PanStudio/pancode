@@ -276,6 +276,9 @@ jobs:
             --target x86_64-unknown-linux-gnu \
             --work-dir "$RUNNER_TEMP/panterm-work" \
             --out-dir "$RUNNER_TEMP/panterm-out"
+          # Operator-approved: accepts the Microsoft Visual Studio CRT and Windows SDK license via
+          # --accept-ms-crt-sdk-license. The VS channel URL moves, and build.sh checks its SHA-256 against
+          # apps/panterm/upstream.lock before cargo-xwin fetches anything, so a channel update fails closed.
           apps/panterm/build.sh \
             --target x86_64-pc-windows-msvc \
             --work-dir "$RUNNER_TEMP/panterm-work" \
