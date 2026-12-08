@@ -214,9 +214,11 @@ export interface TaskBoardStore {
 	takeOperatorEdits(): string[];
 	/**
 	 * Link an in-flight dispatch run to the board and to a task: the row the first run of the same dispatch `call`
-	 * linked to, else the row started last while it is active. A no-op without a board or such a row.
+	 * linked to, else the row started last while it is active. A no-op without a board or such a row, and for a run
+	 * whose root request `origin` is `internal`: a watchdog review, an `/oracle` answer or a retry of either is the
+	 * harness's work, not the row's, and falling back to the focus would file it there.
 	 */
-	attachRun(runId: string, agent?: string, call?: string): void;
+	attachRun(runId: string, agent?: string, call?: string, origin?: string): void;
 	/** Unlink a finished dispatch run and record its outcome on its task; a no-op when it was never attached. */
 	detachRun(runId: string, outcome?: string): void;
 	/**
@@ -729,7 +731,8 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			board = nextBoard;
 			return { ok: true, board: nextBoard, notes: result.notes };
 		},
-		attachRun(runId: string, agent = "worker", call?: string): void {
+		attachRun(runId: string, agent = "worker", call?: string, origin?: string): void {
+			if (origin === "internal") return;
 			syncToSession();
 			if (!board || !runId || board.activeRunIds.includes(runId)) return;
 			const first = call ? firstRunOfCall.get(call) : undefined;

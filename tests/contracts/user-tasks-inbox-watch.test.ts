@@ -352,6 +352,22 @@ describe("task board start", () => {
 	});
 });
 
+describe("task board run links", () => {
+	it("files no internal run on the active row, while the agent's own run still links there", () => {
+		const board = createTaskBoardStore();
+		assert.equal(board.apply({ op: "plan", title: "Review", tasks: ["build"] }).ok, true);
+		assert.equal(board.apply({ op: "start", id: "t1" }).ok, true);
+		board.attachRun("watchdog-run", "verifier", undefined, "internal");
+		board.attachRun("agent-run", "scout", "call-1", "agent");
+		const after = board.snapshot();
+		assert.deepEqual(
+			after?.tasks[0]?.runs?.map((run) => run.id),
+			["agent-run"],
+		);
+		assert.deepEqual(after?.activeRunIds, ["agent-run"]);
+	});
+});
+
 describe("operator task blocked status and tasks tool sync", () => {
 	it("tasks tool action=block syncs blockedReason, unblock restores picked status, and invalid transitions are refused", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "pancode-task-block-sync-"));
