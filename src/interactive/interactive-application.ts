@@ -24,6 +24,7 @@ import { dockHeaderRows } from "./dock.js";
 import { createExitSummaryCollector } from "./exit-summary-collector.js";
 import type { InteractiveDeps } from "./interactive-deps.js";
 import { createProcessInteractiveShell, getActiveRenderTrace } from "./interactive-shell.js";
+import { focusedComponent, keyboardOwner } from "./keyboard-owner.js";
 import { returnToLiveEdge } from "./layout.js";
 import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
@@ -316,22 +317,26 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	};
 	const appExtensions = createAppExtensions(scope);
 	const { updateAbort } = appExtensions;
-	const isSidebarSurfaceFree = (): boolean =>
-		!(scope.arcade?.isOpen() === true) &&
-		!(tui instanceof TuiAltScreen && tui.isSearchFocused) &&
-		scope.overlayLifecycle?.getState() === "closed" &&
-		!scope.overlayLifecycle.isAskUserWaiting() &&
-		scope.overlayLifecycle.permissionCards().cardOnScreen() === null &&
-		deps.toolRegistry?.hasParkedCalls() !== true;
+	const isSidebarSurfaceFree = (): boolean => {
+		const overlays = scope.overlayLifecycle;
+		return (
+			overlays !== undefined &&
+			!(scope.arcade?.isOpen() === true) &&
+			!(tui instanceof TuiAltScreen && tui.isSearchFocused) &&
+			!overlays.isAskUserWaiting() &&
+			overlays.permissionCards().cardOnScreen() === null &&
+			deps.toolRegistry?.hasParkedCalls() !== true &&
+			(scope.appPresentation?.panelRouter.canSwitch() ?? overlays.getState() === "closed")
+		);
+	};
 	const sidebarRail: SidebarRail | null =
-		deps.initialSidebarRailExpanded !== undefined &&
 		tui instanceof TuiAltScreen &&
 		isManagedWindowRailEligible({
 			mode: initialInterface?.mode ?? "regular",
 			panesAvailable: deps.mux?.available() === true,
 		})
 			? createSidebarRail({
-					initialExpanded: deps.initialSidebarRailExpanded,
+					initialExpanded: deps.initialSidebarRailExpanded ?? false,
 					getNav: () => scope.sidebarNav,
 					canInteract: () => !scope.leaderArmed && isSidebarSurfaceFree(),
 					canToggleFromLeader: isSidebarSurfaceFree,
@@ -363,7 +368,11 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					onActionOutcome: (result) => {
 						const outcome = result.outcome;
 						if (
-							(outcome.status === "unavailable" || outcome.status === "stale" || outcome.status === "closed") &&
+							(outcome.status === "unavailable" ||
+								outcome.status === "stale" ||
+								outcome.status === "closed" ||
+								outcome.status === "refused" ||
+								outcome.status === "blocked") &&
 							outcome.reason
 						) {
 							notify("info", outcome.reason, `sidebar:${result.kind}`);
@@ -395,10 +404,20 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			if (state === "dispatch-board") {
 				return !appPresentation.dispatchBoard.cancelArmed() && !appPresentation.dispatchBoard.isInlineSteerOpen();
 			}
-			return state === "collectives" || state === "context-view" || state === "usage";
+			if (state === "board" || state === "collectives" || state === "context-view" || state === "usage") {
+				return true;
+			}
+			if (state === "tasks" || state === "view" || state === "memory") {
+				return keyboardOwner(focusedComponent(tui)).hasPendingInput !== true;
+			}
+			return false;
 		},
 		closeOverlay: () => scope.overlayLifecycle.closeOverlay(),
-		openFleetRuns: () => scope.overlayLifecycle.toggleDispatchBoardOverlay(),
+		openFleetRuns: () => {
+			appPresentation.agentsPeers.refresh();
+			scope.overlayLifecycle.toggleDispatchBoardOverlay();
+		},
+		selectRun: (runId, options) => appPresentation.dispatchBoard.selectRun(runId, options),
 		openSettings: (area) => scope.overlayLifecycle.openSettingsOverlayState(area),
 		canOpenSettings: () => deps.getSettings !== undefined && deps.writeSettings !== undefined,
 		...(deps.panes ? { panes: { handoff: deps.panes.handoff } } : {}),

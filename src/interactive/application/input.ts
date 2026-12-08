@@ -230,7 +230,12 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 			backgroundActiveDispatch,
 			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
-			...(scope.sidebarRail ? { toggleSidebar: (options) => scope.sidebarRail?.toggle(options) ?? false } : {}),
+			...(scope.sidebarRail
+				? {
+						toggleSidebar: (options) => scope.sidebarRail?.toggle(options) ?? false,
+						getSideRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
+					}
+				: {}),
 			toggleWorkersDock: () => {
 				if (panelRouter.activePanel() === "agents") panelRouter.select("chat");
 				else panelRouter.select("agents");
@@ -240,7 +245,7 @@ export function createAppInput(scope: ApplicationScope) {
 				else panelRouter.select("board");
 			},
 			selectPanel: (panel) => panelRouter.select(panel),
-			canSwitchPanel: () => !(scope.arcade?.isOpen() === true) && panelRouter.canSwitch(),
+			canSwitchPanel: () => panelRouter.canSwitch(),
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),

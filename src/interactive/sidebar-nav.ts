@@ -37,6 +37,7 @@ import {
  * unless the caller explicitly certifies them safe via `isOverlaySafeToLeave`.
  */
 const DEFAULT_SAFE_READONLY_OVERLAYS: ReadonlySet<OverlayState> = new Set<OverlayState>([
+	"board",
 	"collectives",
 	"context-view",
 	"usage",

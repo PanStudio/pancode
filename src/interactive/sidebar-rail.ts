@@ -5,8 +5,8 @@
  * Managed-window Projects/Fleet side rail (Sidebar C).
  *
  * Renders Projects and Fleet runs drawn by PanCode inside the Panos anchor while
- * leaving the host's process tab strip untouched. Initial expanded/collapsed
- * visibility is supplied explicitly by the caller (never defaulted here), and
+ * leaving the host's process tab strip untouched. Starts collapsed by default in
+ * eligible managed windows unless explicitly overridden by the caller, and
  * expand/collapse works through both a dedicated mouse control and the
  * `pancode.sidebar.toggle` keyboard action.
  */
@@ -76,8 +76,8 @@ export type SidebarRailMenuTarget =
 	| { readonly kind: "rail" };
 
 export interface SidebarRailOptions {
-	/** Required initial visibility: caller supplies true or false without an invented startup default. */
-	readonly initialExpanded: boolean;
+	/** Initial visibility; defaults to collapsed (`false`) when omitted. */
+	readonly initialExpanded?: boolean;
 	readonly getNav: () => SidebarNavController;
 	/** True while the rail may accept mouse clicks or direct expand/collapse toggles (never over modals, search, or open leader menu). */
 	readonly canInteract: () => boolean;
@@ -105,6 +105,8 @@ export interface SidebarRail {
 	isExpanded(): boolean;
 	setExpanded(expanded: boolean): void;
 	toggle(options?: { readonly fromLeader?: boolean }): boolean;
+	/** Currently visible width in columns (`0` when disposed or hidden at narrow terminal widths). */
+	renderedWidth(): number;
 	openMenu(): SidebarRailMenuTarget | null;
 	closeMenu(): void;
 	snapshot(): SidebarNavSnapshot | null;
@@ -484,10 +486,10 @@ function renderExpandedRail(
 
 /**
  * Create the managed-window Projects/Fleet side rail controller and MouseRegion component.
- * Initial visibility (`initialExpanded`) is required and never defaulted.
+ * Defaults to collapsed (`false`) unless the caller explicitly passes `initialExpanded`.
  */
 export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
-	let expanded = options.initialExpanded;
+	let expanded = options.initialExpanded ?? false;
 	let currentSnapshot: SidebarNavSnapshot | null = null;
 	let openMenuTarget: SidebarRailMenuTarget | null = null;
 	let loading = false;
@@ -730,6 +732,12 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		isExpanded: () => expanded,
 		setExpanded,
 		toggle,
+		renderedWidth(): number {
+			if (disposed) return 0;
+			const cols = options.getTerminalColumns?.();
+			if (cols !== undefined && cols < MIN_SIDEBAR_RAIL_TERMINAL_WIDTH) return 0;
+			return renderedWidth;
+		},
 		openMenu: () => openMenuTarget,
 		closeMenu,
 		snapshot: () => currentSnapshot,

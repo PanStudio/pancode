@@ -92,6 +92,8 @@ export interface InteractiveInputRuntimeDeps {
 		toggleFilesPane(): void;
 		/** Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. */
 		toggleSidebar?(options?: { readonly fromLeader?: boolean }): boolean;
+		/** Currently rendered column width of the pinned side rail (`0` when hidden or unmounted). */
+		getSideRailWidth?(): number;
 		/** The workers key: the workers dock with a pane host, the Fleet Runs board without one. */
 		toggleWorkersDock?(): void;
 		toggleBoard?(): void;
@@ -361,10 +363,15 @@ function buildOverlayKeyDeps(
 
 const SGR_POINTER = new RegExp(`^${String.fromCharCode(27)}\\[<(\\d+);(\\d+);(\\d+)([Mm])$`);
 
-/** Allow left-button clicks on the fullscreen top panel bar (`row === 1`) through panel overlays while keeping drag-selection intact. */
-function createHeaderPointerGate(
+/**
+ * Allow unmodified clicks on pinned fullscreen chrome (`headerStrip` on row 1,
+ * plus the mounted `sideRail` column below it) through internal panel overlays
+ * while keeping drag-selection over the panel body intact.
+ */
+function createChromePointerGate(
 	tui: ApplicationInputTui | undefined,
 	canSwitchPanel: () => boolean,
+	getSideRailWidth?: () => number,
 ): { track(data: string): void; allowOverlay(data: string): boolean } {
 	let active = false;
 	return {
@@ -374,8 +381,30 @@ function createHeaderPointerGate(
 			if (!match) return;
 			const button = Number(match[1]);
 			if ((button & 64) !== 0 || match[4] === "m" || (button & 32) !== 0) return;
-			const visible = tui.terminal.rows >= 20 && tui.terminal.columns >= 44;
-			active = visible && Number(match[3]) === 1 && (button & 3) === 0 && canSwitchPanel();
+			if ((button & 28) !== 0) {
+				active = false;
+				return;
+			}
+			const col = Number(match[2]);
+			const row = Number(match[3]);
+			const buttonKind = button & 3;
+			const headerVisible = tui.terminal.rows >= 20 && tui.terminal.columns >= 44;
+			const headerRows = headerVisible ? 1 : 0;
+			if (headerVisible && row === 1 && buttonKind === 0 && canSwitchPanel()) {
+				active = true;
+				return;
+			}
+			if (
+				getSideRailWidth !== undefined &&
+				(buttonKind === 0 || buttonKind === 2) &&
+				row > headerRows &&
+				canSwitchPanel()
+			) {
+				const railWidth = getSideRailWidth();
+				active = railWidth > 0 && col >= 1 && col <= railWidth;
+				return;
+			}
+			active = false;
 		},
 		allowOverlay(data: string): boolean {
 			if (!(tui instanceof TuiAltScreen)) return false;
@@ -506,7 +535,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 	const panelAction = (id: Keybinding | undefined): boolean =>
 		(PANEL_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "") ||
 		id === "pancode.board.toggle" ||
-		id === "pancode.dispatchBoard.toggle";
+		id === "pancode.dispatchBoard.toggle" ||
+		(id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar !== undefined);
 	const canSwitchPanel = (): boolean => deps.actions.canSwitchPanel?.() === true;
 	const targets = (): ReadonlyArray<LeaderTarget> => {
 		// Viewport actions work only in the fullscreen layout, and the Home rail toggle only when mounted.
@@ -632,7 +662,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			return true;
 		}
 		if (surfaceAction(id)) return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
-		if (panelAction(id) && canSwitchPanel()) return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
+		if (panelAction(id) && canSwitchPanel()) {
+			return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps(id === "pancode.sidebar.toggle"));
+		}
 		if (deps.overlay.getState() !== "closed") {
 			if (id === ownerAction() && canToggleOwner()) deps.overlay.closeOverlay();
 			return true;
@@ -653,15 +685,16 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		},
 	});
 
-	const headerPointer = createHeaderPointerGate(
+	const chromePointer = createChromePointerGate(
 		deps.tui,
 		() => !search() && !leaderKeys.isPending() && canSwitchPanel(),
+		deps.actions.getSideRailWidth,
 	);
 	const removeReload = deps.keybindings.onReload?.(() => leaderKeys.reset());
 	controller = createApplicationController({
 		...(deps.extensionKey ? { extensionKey: deps.extensionKey } : {}),
 		canSwitchPanel,
-		allowOverlayPointer: headerPointer.allowOverlay,
+		allowOverlayPointer: chromePointer.allowOverlay,
 		routeComposerKey: (data) => {
 			if (deps.keybindings.matches(data, "tui.altScreen.search") && !(deps.tui instanceof TuiAltScreen)) {
 				deps.explainSearchUnavailable?.();
@@ -906,7 +939,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			if (deps.tui) motionClockFor(deps.tui).setFocused(focus);
 			if (focus) deps.onFocusIn?.();
 		}
-		headerPointer.track(data);
+		chromePointer.track(data);
 		deps.onInputIngress?.(classifyInputAction(data, deps), data);
 		if (data.length > 0 && !isKeyRelease(data)) deps.overlay.noteOperatorPresence?.();
 		// Enter arriving before the parked card mounts must neither submit a

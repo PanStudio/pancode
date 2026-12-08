@@ -19,7 +19,6 @@ export function createPresentationLayout(
 		PresentationScope,
 		| "deps"
 		| "factories"
-		| "getCwd"
 		| "requestRender"
 		| "panelsStage"
 		| "factsStage"
@@ -125,14 +124,11 @@ export function createPresentationLayout(
 		interactive: layoutMode === "fullscreen",
 		snapshot: () => {
 			const badges = readPanelBadges();
-			const workspace = deps.workspaceFacts.getLiveWorkspaceSnapshot();
 			return {
 				active: deps.getActivePanel?.() ?? "chat",
 				agentsRunning: badges.agentsRunning,
 				agentsNeedsInput: badges.agentsNeedsInput,
 				tasksOpen: badges.tasksOpen,
-				cwd: scope.getCwd(),
-				branch: workspace.branch,
 			};
 		},
 		...(deps.onSelectPanel ? { onSelect: deps.onSelectPanel } : {}),
@@ -160,8 +156,7 @@ export function createPresentationLayout(
 				const liveCtxTick = ctx !== null && ctx.completedAtMs === null ? animationStep(Date.now()) : 0;
 				const dockFlag = dockTop(deps.tui) !== null ? 1 : 0;
 				const badges = readPanelBadges();
-				const branch = deps.workspaceFacts.getLiveWorkspaceSnapshot().branch ?? "";
-				return `${scope.footer.isExpanded() ? 1 : 0}|${dockFlag}|${deps.getOverlayState?.() ?? "closed"}|${deps.getActivePanel?.() ?? "chat"}|${badges.agentsRunning}:${badges.agentsNeedsInput}:${badges.tasksOpen}|${branch}|${deps.chat.isStreaming() ? 1 : 0}|${liveCtxTick}`;
+				return `${scope.footer.isExpanded() ? 1 : 0}|${dockFlag}|${deps.getOverlayState?.() ?? "closed"}|${deps.getActivePanel?.() ?? "chat"}|${badges.agentsRunning}:${badges.agentsNeedsInput}:${badges.tasksOpen}|${deps.chat.isStreaming() ? 1 : 0}|${liveCtxTick}`;
 			},
 			onHeaderRows: (rows) => {
 				if (setDockHeaderRows(deps.tui, rows)) requestRender();

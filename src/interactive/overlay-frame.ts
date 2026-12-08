@@ -102,6 +102,9 @@ export class FocusBox extends Box {
 	get keyboardScope() {
 		return keyboardOwner(this.inputTarget).keyboardScope;
 	}
+	get hasPendingInput() {
+		return keyboardOwner(this.inputTarget).hasPendingInput;
+	}
 	get ownsCtrlC() {
 		return keyboardOwner(this.inputTarget).ownsCtrlC;
 	}
@@ -1011,6 +1014,9 @@ export class PancodeOverlayFrame implements Component {
 	get keyboardScope() {
 		return keyboardOwner(this.child).keyboardScope;
 	}
+	get hasPendingInput() {
+		return keyboardOwner(this.child).hasPendingInput;
+	}
 	get ownsCtrlC() {
 		return keyboardOwner(this.child).ownsCtrlC;
 	}
@@ -1107,12 +1113,20 @@ export function showPancodeOverlayFrame(
 	// The engine keeps this overlay for focus and input routing only. It paints
 	// nothing: the composer draws the frame inline, in normal flow, so the
 	// transcript keeps its rows and its mouse selection.
-	const proxy: Component & { keyboardScope?: unknown; ownsCtrlC?: unknown; undoInput(): boolean } = {
+	const proxy: Component & {
+		keyboardScope?: unknown;
+		hasPendingInput?: unknown;
+		ownsCtrlC?: unknown;
+		undoInput(): boolean;
+	} = {
 		render: () => [],
 		invalidate: () => frame.invalidate(),
 		handleInput: (data: string) => frame.handleInput(data),
 		get keyboardScope() {
 			return frame.keyboardScope;
+		},
+		get hasPendingInput() {
+			return frame.hasPendingInput;
 		},
 		get ownsCtrlC() {
 			return frame.ownsCtrlC;

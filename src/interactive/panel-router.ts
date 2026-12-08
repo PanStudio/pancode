@@ -47,6 +47,8 @@ function isBoardFilter(initialFilter: string | undefined): boolean {
 
 export interface PanelRouterDeps {
 	getOverlayState: () => OverlayState;
+	/** Guard leaving the current panel when pending modal/search/inline input owns focus. */
+	canLeaveCurrent?: (state: OverlayState) => boolean;
 	closeOverlay: () => void;
 	openAgents: () => void;
 	openTasks: () => void;
@@ -72,7 +74,8 @@ export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
 
 	const canSwitch = (): boolean => {
 		const state = deps.getOverlayState();
-		return state === "closed" || PANEL_OVERLAY_STATES.has(state);
+		if (state !== "closed" && !PANEL_OVERLAY_STATES.has(state)) return false;
+		return deps.canLeaveCurrent?.(state) !== false;
 	};
 
 	const activePanel = (): PanelId => {
@@ -121,8 +124,8 @@ export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
 	};
 
 	const select = (target: PanelId): boolean => {
+		if (!canSwitch()) return false;
 		const state = deps.getOverlayState();
-		if (state !== "closed" && !PANEL_OVERLAY_STATES.has(state)) return false;
 		if (isAlreadyAt(target, state)) return true;
 		if (state !== "closed") deps.closeOverlay();
 		// Closing a panel retries any parked approval card; never clobber a card that just opened.

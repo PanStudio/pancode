@@ -763,6 +763,8 @@ type InlineSteerInputOutcome =
 
 export interface DispatchBoardView extends Component, RowBudgetedBody, DisplayedRowAwareBody, GrowableBody {
 	selectedRow(): DispatchBoardRow | null;
+	/** Select an exact run id among selectable rows; returns false when absent without moving selection. */
+	selectRun(runId: string, options?: { readonly expandDetail?: boolean }): boolean;
 	selectPrevious(): void;
 	selectNext(): void;
 	resetSelection(): void;
@@ -1222,6 +1224,19 @@ export function createDispatchBoardView(
 		},
 		selectedRow(): DispatchBoardRow | null {
 			return normalizeSelection(rows());
+		},
+		selectRun(runId: string, options?: { readonly expandDetail?: boolean }): boolean {
+			const currentRows = rows();
+			const visibleRows = selectableBoardRows(currentRows);
+			const match = visibleRows.find((row) => row.runId === runId);
+			if (match === undefined) return false;
+			selectedRunId = match.runId;
+			chosen = true;
+			armedCancelRunId = null;
+			detailWindow.offset = 0;
+			if (options?.expandDetail !== undefined) expanded = options.expandDetail;
+			memo = null;
+			return true;
 		},
 		selectPrevious(): void {
 			if (!hasVisibleTarget()) return;

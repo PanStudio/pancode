@@ -497,7 +497,12 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			}
 		}
 		if (!deps.isSearchFocused?.() && overlayOwnsInput(deps.getOverlayState()) && deps.canSwitchPanel?.() === true) {
-			for (const id of [...PANEL_ACTION_ORDER, "pancode.dispatchBoard.toggle" as const, "pancode.board.toggle" as const]) {
+			for (const id of [
+				...PANEL_ACTION_ORDER,
+				"pancode.dispatchBoard.toggle" as const,
+				"pancode.board.toggle" as const,
+				"pancode.sidebar.toggle" as const,
+			]) {
 				if (deps.matchesAction(data, id) && deps.dispatchAction(id)) return { consume: true };
 			}
 		}

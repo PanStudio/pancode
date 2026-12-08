@@ -13,6 +13,8 @@ import {
 /** Internal focus contract for PanCode's existing components and frame wrappers. */
 export interface KeyboardOwner {
 	readonly keyboardScope?: "browse" | "edit" | "review";
+	/** True while the focused surface holds an active inline input draft or armed confirmation. */
+	readonly hasPendingInput?: boolean;
 	/** Ctrl+C means something of its own here, so it arrives as itself rather than as Esc. */
 	readonly ownsCtrlC?: boolean;
 	undoInput?(): boolean;
