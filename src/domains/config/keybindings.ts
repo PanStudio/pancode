@@ -26,6 +26,7 @@ export interface PancodeAppKeybindings {
 	"pancode.exit": true;
 	"pancode.suspend": true;
 	"pancode.status.toggle": true;
+	"pancode.sidebar.toggle": true;
 	"pancode.session.tree": true;
 	"pancode.dispatchBoard.toggle": true;
 	"pancode.files.toggle": true;
@@ -119,6 +120,15 @@ export const PANCODE_APP_KEYBINDINGS = {
 		kind: "toggle",
 		repeat: false,
 		leader: "l",
+	},
+	"pancode.sidebar.toggle": {
+		defaultKeys: "alt+h",
+		label: "Home rail",
+		description: "Expand or collapse the Projects/Fleet side rail in a managed window",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "h",
 	},
 	"pancode.status.toggle": {
 		defaultKeys: "alt+u",

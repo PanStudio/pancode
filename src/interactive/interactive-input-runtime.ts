@@ -90,6 +90,8 @@ export interface InteractiveInputRuntimeDeps {
 		backgroundActiveDispatch(): void;
 		/** Toggle the files pane; the application decides what "inactive" says. */
 		toggleFilesPane(): void;
+		/** Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. */
+		toggleSidebar?(options?: { readonly fromLeader?: boolean }): boolean;
 		/** The workers key: the workers dock with a pane host, the Fleet Runs board without one. */
 		toggleWorkersDock?(): void;
 		toggleBoard?(): void;
@@ -391,6 +393,67 @@ function createHeaderPointerGate(
 	};
 }
 
+function buildKeyActionDeps(
+	deps: InteractiveInputRuntimeDeps,
+	getController: () => ApplicationController,
+	fromLeader = false,
+): InteractiveInputKeyActionDeps {
+	return {
+		matches: (input, id) => deps.keybindings.matches(input, id),
+		canExit: deps.actions.canExit,
+		cycleThinking: () => {
+			const available = deps.actions.availableThinkingLevels();
+			if (!(available.length === 1 && available[0] === "off")) deps.actions.onCycleThinking();
+			else deps.explainThinkingUnavailable?.();
+			deps.refreshFooter();
+			deps.requestRender();
+		},
+		requestShutdown: () => void getController().shutdown(),
+		...(deps.actions.suspendProcess ? { suspendProcess: deps.actions.suspendProcess } : {}),
+		toggleStatus: deps.overlay.toggleFooterDashboardState,
+		...(deps.actions.toggleSidebar
+			? { toggleSidebar: () => deps.actions.toggleSidebar?.(fromLeader ? { fromLeader: true } : undefined) ?? false }
+			: {}),
+		toggleDispatchBoard: deps.actions.toggleWorkersDock ?? deps.overlay.toggleDispatchBoardOverlay,
+		openTasks: deps.overlay.openTasksOverlayState,
+		openDecisions: deps.overlay.openDecisionsOverlayState,
+		backgroundDispatch: deps.actions.backgroundActiveDispatch,
+		toggleFilesPane: deps.actions.toggleFilesPane,
+		...(deps.actions.toggleBoard ? { toggleBoard: deps.actions.toggleBoard } : {}),
+		openModelSelector: deps.overlay.openModelOverlayState,
+		openHub: deps.overlay.openSkillsHubState,
+		openTree: deps.overlay.openTreeOverlayState,
+		cycleScopedModelForward: () => {
+			deps.actions.cycleScopedModelForward();
+			deps.refreshFooter();
+			deps.requestRender();
+		},
+		cycleScopedModelBackward: () => {
+			deps.actions.cycleScopedModelBackward();
+			deps.refreshFooter();
+			deps.requestRender();
+		},
+		dismissNotifications: () => getController().dismissNotifications(),
+		cycleOutputStyle: deps.actions.cycleOutputStyle,
+		...(deps.actions.toggleAutonomy ? { toggleAutonomy: deps.actions.toggleAutonomy } : {}),
+		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
+		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
+		clearDraft: () => {
+			if (deps.editor.getText().length === 0) return false;
+			// The editor's setText keeps an undo snapshot, pasted blocks included, so undo restores the draft whole.
+			deps.editor.setText("");
+			deps.noteDraftCleared?.(deps.keybindings.actionLabel?.("tui.editor.undo") ?? "Ctrl+_");
+			deps.refreshFooter();
+			deps.requestRender();
+			return true;
+		},
+		interruptWithMessage: deps.editorSubmit.interruptFromEditor,
+		restoreQueuedFollowUps: deps.editorSubmit.restoreQueuedFollowUpsToEditor,
+		openQueueNavigator: deps.actions.openQueueNavigator,
+		...(deps.actions.selectPanel ? { selectPanel: deps.actions.selectPanel } : {}),
+	};
+}
+
 /** Compose the main-editor input boundary without booting a terminal or provider. */
 export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps): ApplicationController {
 	let controller: ApplicationController;
@@ -416,57 +479,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			else localSteerFocused = focused && deps.overlay.getState() === "permission-confirm";
 		},
 	};
-	const keyActionDeps = (): InteractiveInputKeyActionDeps => ({
-		matches: (input, id) => deps.keybindings.matches(input, id),
-		canExit: deps.actions.canExit,
-		cycleThinking: () => {
-			const available = deps.actions.availableThinkingLevels();
-			if (!(available.length === 1 && available[0] === "off")) deps.actions.onCycleThinking();
-			else deps.explainThinkingUnavailable?.();
-			deps.refreshFooter();
-			deps.requestRender();
-		},
-		requestShutdown: () => void controller.shutdown(),
-		...(deps.actions.suspendProcess ? { suspendProcess: deps.actions.suspendProcess } : {}),
-		toggleStatus: deps.overlay.toggleFooterDashboardState,
-		toggleDispatchBoard: deps.actions.toggleWorkersDock ?? deps.overlay.toggleDispatchBoardOverlay,
-		openTasks: deps.overlay.openTasksOverlayState,
-		openDecisions: deps.overlay.openDecisionsOverlayState,
-		backgroundDispatch: deps.actions.backgroundActiveDispatch,
-		toggleFilesPane: deps.actions.toggleFilesPane,
-		...(deps.actions.toggleBoard ? { toggleBoard: deps.actions.toggleBoard } : {}),
-		openModelSelector: deps.overlay.openModelOverlayState,
-		openHub: deps.overlay.openSkillsHubState,
-		openTree: deps.overlay.openTreeOverlayState,
-		cycleScopedModelForward: () => {
-			deps.actions.cycleScopedModelForward();
-			deps.refreshFooter();
-			deps.requestRender();
-		},
-		cycleScopedModelBackward: () => {
-			deps.actions.cycleScopedModelBackward();
-			deps.refreshFooter();
-			deps.requestRender();
-		},
-		dismissNotifications: () => controller.dismissNotifications(),
-		cycleOutputStyle: deps.actions.cycleOutputStyle,
-		...(deps.actions.toggleAutonomy ? { toggleAutonomy: deps.actions.toggleAutonomy } : {}),
-		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
-		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
-		clearDraft: () => {
-			if (deps.editor.getText().length === 0) return false;
-			// The editor's setText keeps an undo snapshot, pasted blocks included, so undo restores the draft whole.
-			deps.editor.setText("");
-			deps.noteDraftCleared?.(deps.keybindings.actionLabel?.("tui.editor.undo") ?? "Ctrl+_");
-			deps.refreshFooter();
-			deps.requestRender();
-			return true;
-		},
-		interruptWithMessage: deps.editorSubmit.interruptFromEditor,
-		restoreQueuedFollowUps: deps.editorSubmit.restoreQueuedFollowUpsToEditor,
-		openQueueNavigator: deps.actions.openQueueNavigator,
-		...(deps.actions.selectPanel ? { selectPanel: deps.actions.selectPanel } : {}),
-	});
+	const keyActionDeps = (fromLeader = false): InteractiveInputKeyActionDeps =>
+		buildKeyActionDeps(deps, () => controller, fromLeader);
 	const focused = () => (deps.tui ? focusedComponent(deps.tui) : null);
 	const search = () => (deps.tui instanceof TuiAltScreen && deps.tui.isSearchFocused ? deps.tui : null);
 	const owner = () => keyboardOwner(focused());
@@ -495,10 +509,14 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		id === "pancode.dispatchBoard.toggle";
 	const canSwitchPanel = (): boolean => deps.actions.canSwitchPanel?.() === true;
 	const targets = (): ReadonlyArray<LeaderTarget> => {
-		// Viewport actions work only in the fullscreen layout, so the default layout does not list them.
+		// Viewport actions work only in the fullscreen layout, and the Home rail toggle only when mounted.
 		const all = deps.keybindings
 			.leaderTargets()
-			.filter(({ id }) => deps.tui instanceof TuiAltScreen || !id?.startsWith("tui.altScreen."));
+			.filter(
+				({ id }) =>
+					(deps.tui instanceof TuiAltScreen || !id?.startsWith("tui.altScreen.")) &&
+					(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined),
+			);
 		const filtered = search()
 			? all.filter(({ id }) => id === "tui.editor.undo" || id === "tui.altScreen.search" || surfaceAction(id))
 			: deps.overlay.getState() === "closed"
@@ -555,7 +573,13 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		);
 		return [...builtins, ...extra];
 	};
-	const quickHelp = deps.tui ? createQuickHelp(deps.tui, deps.keybindings) : undefined;
+	const quickHelp = deps.tui
+		? createQuickHelp(
+				deps.tui,
+				deps.keybindings,
+				(id) => id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar === undefined,
+			)
+		: undefined;
 	const menu = deps.tui
 		? createLeaderMenu(
 				deps.tui,
@@ -613,7 +637,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			if (id === ownerAction() && canToggleOwner()) deps.overlay.closeOverlay();
 			return true;
 		}
-		return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
+		return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps(true));
 	};
 	const leaderKeys = createLeaderKeyController({
 		matchesLeader: (input) => deps.keybindings.matches(input, "pancode.leader"),
@@ -734,7 +758,14 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		},
 		matchesRepeatableInput: (data) => {
 			// Safety takes precedence over hostile user collisions.
-			if (PANCODE_APP_KEYBINDING_IDS.some((id) => id !== "pancode.exit" && deps.keybindings.matches(data, id)))
+			if (
+				PANCODE_APP_KEYBINDING_IDS.some(
+					(id) =>
+						id !== "pancode.exit" &&
+						(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
+						deps.keybindings.matches(data, id),
+				)
+			)
 				return false;
 			if (deps.keybindings.matches(data, "pancode.exit"))
 				return matchesKey(data, "ctrl+d") && deps.editor.getText().length > 0 && deps.overlay.getState() === "closed";
@@ -819,7 +850,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		matchesEditorHistory: (data) =>
 			deps.keybindings.matches(data, "tui.editor.historyPrevious") ||
 			deps.keybindings.matches(data, "tui.editor.historyNext"),
-		matchesAction: (data, id) => deps.keybindings.matches(data, id),
+		matchesAction: (data, id) =>
+			(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) && deps.keybindings.matches(data, id),
 		dispatchAction: (id) => deps.dispatchAction(id, keyActionDeps()),
 		cancelActiveEditorBash: deps.cancelActiveEditorBash,
 		isStreaming: deps.isStreaming,

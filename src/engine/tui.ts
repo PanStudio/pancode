@@ -89,6 +89,7 @@ export {
 } from "@earendil-works/pi-tui/dist/colors.js";
 export { Box } from "@earendil-works/pi-tui/dist/components/box.js";
 export { Editor } from "@earendil-works/pi-tui/dist/components/editor.js";
+export { HStack } from "@earendil-works/pi-tui/dist/components/h-stack.js";
 export { Image } from "@earendil-works/pi-tui/dist/components/image.js";
 export { Input } from "@earendil-works/pi-tui/dist/components/input.js";
 export { MouseRegion } from "@earendil-works/pi-tui/dist/components/mouse-region.js";

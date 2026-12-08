@@ -25,6 +25,7 @@ import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
 import type { createSessionFileRecorder } from "../session-file.js";
 import type { SessionTranscript } from "../session-transcript.js";
 import type { SidebarNavController } from "../sidebar-nav.js";
+import type { SidebarRail } from "../sidebar-rail.js";
 import type { TerminalLease } from "../terminal-lease.js";
 import type { WorkspaceFacts } from "../workspace-facts.js";
 import type { createAppEditor } from "./editor.js";
@@ -112,6 +113,8 @@ export interface ApplicationScope {
 	readonly watchPane: PanesWatchController | null;
 	/** Layout-independent Sidebar C controller shared by future rail/drawer views and keyboard/menu paths. */
 	readonly sidebarNav: SidebarNavController;
+	/** Managed-window Projects/Fleet side rail when explicitly supplied and host-eligible; null otherwise. */
+	readonly sidebarRail: SidebarRail | null;
 
 	readonly appExtensions: ReturnType<typeof createAppExtensions>;
 	readonly appPresentation: ReturnType<typeof createAppPresentation>;

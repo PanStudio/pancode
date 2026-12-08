@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Component, ScrollViewScrollbar, TUI, TuiMode } from "../engine/tui.js";
-import { ScrollView, TuiAltScreen, truncateToWidth, VStack, visibleWidth } from "../engine/tui.js";
+import { HStack, ScrollView, TuiAltScreen, truncateToWidth, VStack, visibleWidth } from "../engine/tui.js";
 import { type BottomRegionManager, type BottomRegionSlot, createBottomRegionManager } from "./bottom-region.js";
 import { afterCanvasImage, isGraphicsRow } from "./canvas-image-boundary.js";
 import type { ChatPanelRegions } from "./chat-panel.js";
@@ -20,6 +20,8 @@ export interface LayoutParts {
 	chat: TranscriptComponent;
 	/** Optional header strip slot: pinned at top in fullscreen, top of the live region in inline mode. */
 	headerStrip?: Component;
+	/** Optional managed-window left side rail (fullscreen only; never mounted in regular mode). */
+	sideRail?: Component;
 	/** An extension workspace's board band; empty unless a workspace places one there. */
 	workspace?: Component;
 	pending?: Component;
@@ -346,8 +348,24 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	const root = new VStack();
 	const headerSlot = manager.createFullscreenHeaderSlot();
 	if (headerSlot) root.addChild(headerSlot, { basis: "auto", grow: 0, shrink: 0, minSize: 0 });
-	root.addChild(transcript, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
-	root.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
+	if (parts.sideRail) {
+		const body = new VStack();
+		body.addChild(transcript, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
+		body.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
+		const columns = new HStack();
+		columns.addChild(parts.sideRail, {
+			basis: "auto",
+			grow: 0,
+			shrink: 0,
+			minSize: 0,
+			visible: (viewport) => viewport.width >= 30,
+		});
+		columns.addChild(body, { basis: 0, grow: 1, shrink: 1, minSize: 20 });
+		root.addChild(columns, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
+	} else {
+		root.addChild(transcript, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
+		root.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
+	}
 	return { root, transcript };
 }
 

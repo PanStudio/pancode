@@ -18,6 +18,8 @@ export interface KeyBindingDeps {
 	requestShutdown: () => void;
 	suspendProcess?: () => void;
 	toggleStatus: () => void;
+	/** Managed-window Projects/Fleet side rail: expand or collapse on demand. */
+	toggleSidebar?: () => boolean;
 	toggleDispatchBoard: () => void;
 	/** `/files` as a key: open the files pane when closed, close it when open. */
 	toggleFilesPane: () => void;
@@ -93,6 +95,8 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 		case "pancode.status.toggle":
 			deps.toggleStatus();
 			return true;
+		case "pancode.sidebar.toggle":
+			return deps.toggleSidebar?.() ?? false;
 		case "pancode.thinking.cycle":
 			deps.cycleThinking();
 			return true;

@@ -212,6 +212,10 @@ export function setDockHeaderRows(tui: object, rows: number): boolean {
 	return true;
 }
 
+export function dockHeaderRows(tui: object): number {
+	return headerHeights.get(tui) ?? 0;
+}
+
 /**
  * The terminal height a body that lays itself out from the screen should use:
  * the dock's rows plus the two rails, so a body that subtracts its frame rows
