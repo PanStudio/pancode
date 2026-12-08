@@ -32,6 +32,7 @@ import {
 	MUTATION_PREVIEW_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
+	permissionCopyKeyLabel,
 	permissionKeyLabel,
 } from "./permission-hint.js";
 import { permissionInspectionLines, permissionTermsRows, windowReadingRows } from "./permission-inspection.js";
@@ -251,6 +252,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			settling,
 			this.copyStatus ?? "",
 			permissionKeyLabel(PERMISSION_STOP_KEY),
+			permissionCopyKeyLabel() ?? "",
 			skinEpoch(),
 			// A held card redraws at the new tier on the next frame (3.1).
 			tierRevision(),

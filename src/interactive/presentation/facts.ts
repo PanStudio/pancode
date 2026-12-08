@@ -9,7 +9,6 @@
 import type { NotificationLevel } from "../../core/views/notice-words.js";
 import { waitingOperatorTasks } from "../../domains/user-tasks/watch.js";
 import { createBackgroundCallTracker } from "../background-calls.js";
-import { CLIPBOARD_NOTICE_KEY } from "../command-clipboard.js";
 import { createContextProgressRail } from "../context-activity.js";
 import { admissionHint } from "../context-operation-view.js";
 import { dockTop } from "../dock.js";
@@ -57,7 +56,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 		stillTrue: routeNoticeStands,
 	});
 	const notify = (level: NotificationLevel, text: string, key?: string, ttlMs?: number): void => {
-		if (key !== CLIPBOARD_NOTICE_KEY) deps.observeSuggestedCommandText?.(text, "notice");
 		notifications.add({ level, text, ...(key ? { key } : {}), ...(ttlMs === undefined ? {} : { ttlMs }) });
 	};
 	const dismissContextBootstrapNotices = (): void => {

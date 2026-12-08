@@ -78,9 +78,6 @@ export function createPresentationLayout(
 		appendReplayBlock: (renderBlock) =>
 			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock), "command-output"),
 		requestRender: () => {},
-		...(deps.observeSuggestedCommandText
-			? { observeText: (text: string) => deps.observeSuggestedCommandText?.(text, "command-output") }
-			: {}),
 	});
 	const pending: Component = deps.bootPending
 		? {

@@ -156,10 +156,6 @@ export function createAppInput(scope: ApplicationScope) {
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
-		hasSuggestedCommand: () => commandClipboard.latest() !== null,
-		copySuggestedCommand: () => {
-			void commandClipboard.copyLatest();
-		},
 		onFocusIn: () => {
 			void scope.refreshLiveWorkspaceGit(true);
 			if (scope.sidebarRail?.isExpanded()) void scope.sidebarRail.refresh();
@@ -251,6 +247,10 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 			selectPanel: (panel) => panelRouter.select(panel),
 			canSwitchPanel: () => panelRouter.canSwitch(),
+			hasApprovalCommand: () => commandClipboard.latest() !== null,
+			copyCommand: () => {
+				void commandClipboard.copyLatest();
+			},
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),

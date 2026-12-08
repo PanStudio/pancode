@@ -22,6 +22,7 @@ export const CLOSED_ACTION_ORDER = [
 	"pancode.notifications.dismiss",
 	"pancode.editor.external",
 	"pancode.editor.clear",
+	"pancode.command.copy",
 	"pancode.message.interrupt",
 	"pancode.message.dequeue",
 	"pancode.queue.open",

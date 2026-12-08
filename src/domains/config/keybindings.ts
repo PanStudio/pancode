@@ -40,6 +40,7 @@ export interface PancodeAppKeybindings {
 	"pancode.model.cycleBackward": true;
 	"pancode.editor.external": true;
 	"pancode.editor.clear": true;
+	"pancode.command.copy": true;
 	"pancode.message.interrupt": true;
 	"pancode.message.dequeue": true;
 	"pancode.queue.open": true;
@@ -199,6 +200,15 @@ export const PANCODE_APP_KEYBINDINGS = {
 		kind: "edit",
 		repeat: false,
 		leader: "g",
+	},
+	"pancode.command.copy": {
+		defaultKeys: "alt+c",
+		label: "Copy command",
+		description: "Copy the proposed approval command to the system clipboard",
+		scope: "composer",
+		kind: "edit",
+		repeat: false,
+		leader: "c",
 	},
 	"pancode.editor.clear": {
 		// Ctrl+X: no pi editor action, no tty control character, and no default in tmux, screen, zellij or Herdr.

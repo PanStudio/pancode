@@ -35,7 +35,7 @@ import { motionClockFor } from "./motion.js";
 import type { OverlayState } from "./overlay-lifecycle.js";
 import { routeOverlayKey } from "./overlay-lifecycle.js";
 import type { PanelId } from "./panel-router.js";
-import { PERMISSION_COPY_KEY, permissionEscapeLayers } from "./permission-hint.js";
+import { PERMISSION_COPY_ACTION, permissionEscapeLayers } from "./permission-hint.js";
 import { createQuickHelp } from "./quick-help.js";
 import type { RenderInputAction } from "./render-trace.js";
 import { terminalFocusState, terminalReportKind } from "./terminal-reports.js";
@@ -103,6 +103,10 @@ export interface InteractiveInputRuntimeDeps {
 		selectPanel?(panel: PanelId): boolean;
 		/** True while top-bar panel switches are allowed from the current screen. */
 		canSwitchPanel?(): boolean;
+		/** Whether a structured approval command has been recorded for composer copy. */
+		hasApprovalCommand?(): boolean;
+		/** Copy the latest structured approval command to the system clipboard (write-only). */
+		copyCommand?(): void;
 	};
 	overlay: {
 		getState(): OverlayState;
@@ -141,10 +145,6 @@ export interface InteractiveInputRuntimeDeps {
 		openTasksOverlayState(): void;
 		openDecisionsOverlayState(): void;
 	};
-	/** Optional explicit operator trigger to copy the latest suggested command to the system clipboard. */
-	copySuggestedCommand?: () => void;
-	/** Whether a suggested command has been observed in this session (for the leader action menu). */
-	hasSuggestedCommand?: () => boolean;
 	refreshFooter: () => void;
 	/** Armed/disarmed transitions of the Ctrl+G leader, for the footer indicator. */
 	onLeaderStateChange?: (pending: boolean) => void;
@@ -479,6 +479,7 @@ function buildKeyActionDeps(
 		...(deps.actions.toggleAutonomy ? { toggleAutonomy: deps.actions.toggleAutonomy } : {}),
 		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
 		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
+		...(deps.actions.copyCommand ? { copyCommand: deps.actions.copyCommand } : {}),
 		clearDraft: () => {
 			if (deps.editor.getText().length === 0) return false;
 			// The editor's setText keeps an undo snapshot, pasted blocks included, so undo restores the draft whole.
@@ -568,6 +569,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 							surfaceAction(id) ||
 							(canSwitchPanel() && panelAction(id)) ||
 							(id === ownerAction() && canToggleOwner()) ||
+							(id === PERMISSION_COPY_ACTION &&
+								deps.overlay.getState() === "permission-confirm" &&
+								deps.overlay.canCopyPermissionCommand?.() === true) ||
 							(id === "tui.editor.undo" &&
 								(owner().keyboardScope === "edit" || deps.overlay.getState() === "permission-confirm")),
 					);
@@ -579,7 +583,11 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				...(entry.id === "pancode.thinking.cycle" &&
 				deps.actions.availableThinkingLevels().every((level) => level === "off")
 					? { disabledReason: "Not adjustable on this model" }
-					: {}),
+					: entry.id === PERMISSION_COPY_ACTION &&
+							deps.overlay.getState() === "closed" &&
+							deps.actions.hasApprovalCommand?.() === false
+						? { disabledReason: "No approval command yet" }
+						: {}),
 			};
 		});
 		if (deps.overlay.getState() === "permission-confirm") {
@@ -605,23 +613,15 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				...(deps.overlay.canInspectMutation()
 					? [{ key: "v", label: "Inspect details", run: deps.overlay.toggleMutationInspection }]
 					: []),
-				...(deps.overlay.canCopyPermissionCommand?.() === true
-					? [{ key: "c", label: "Copy command", run: () => deps.overlay.copyPermissionCommand?.() }]
-					: []),
 			];
 		}
 		if (search() || deps.overlay.getState() !== "closed") return builtins;
 		// Host entries join only while the composer has the keyboard; a built-in suffix always wins.
 		const taken = new Set(builtins.map((entry) => entry.key).filter(Boolean));
-		const clipboardTarget: LeaderTarget[] =
-			deps.copySuggestedCommand !== undefined && deps.hasSuggestedCommand?.() === true && !taken.has("c")
-				? [{ key: "c", label: "Copy suggested command", run: () => deps.copySuggestedCommand?.() }]
-				: [];
-		for (const entry of clipboardTarget) taken.add(entry.key);
 		const extra = (deps.extraLeaderTargets?.() ?? []).map(
 			(entry): LeaderTarget => (taken.has(entry.key) ? { ...entry, disabledReason: "key taken by PanCode" } : entry),
 		);
-		return [...builtins, ...clipboardTarget, ...extra];
+		return [...builtins, ...extra];
 	};
 	const quickHelp = deps.tui
 		? createQuickHelp(
@@ -685,6 +685,10 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		if (panelAction(id) && canSwitchPanel()) {
 			return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps(id === "pancode.sidebar.toggle"));
 		}
+		if (id === PERMISSION_COPY_ACTION && deps.overlay.getState() === "permission-confirm") {
+			if (deps.overlay.canCopyPermissionCommand?.() === true) deps.overlay.copyPermissionCommand?.();
+			return true;
+		}
 		if (deps.overlay.getState() !== "closed") {
 			if (id === ownerAction() && canToggleOwner()) deps.overlay.closeOverlay();
 			return true;
@@ -730,14 +734,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			// macOS Option characters apply only here (composer with no overlay or search active).
 			if (dispatchComposerOptionAlias(data, deps.keybindings, (id) => deps.dispatchAction(id, keyActionDeps())))
 				return true;
-			// Explicit operator Alt+C copies the latest suggested command to the system clipboard (write-only).
-			if (
-				deps.copySuggestedCommand !== undefined &&
-				(deps.keybindings.matchesKey?.(data, PERMISSION_COPY_KEY) ?? matchesKey(data, PERMISSION_COPY_KEY))
-			) {
-				deps.copySuggestedCommand();
-				return true;
-			}
 			// Keys that mean something only on an empty composer. With a draft in
 			// the buffer they are text or cursor movement, as pi delivers them.
 			if (deps.editor.getText().length > 0 || (deps.editor.isShowingAutocomplete?.() ?? false)) return false;

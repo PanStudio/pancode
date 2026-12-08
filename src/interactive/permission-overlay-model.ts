@@ -24,13 +24,13 @@ import { approvedWorkers, readDispatchPlan } from "./dispatch-plan-summary.js";
 import { fitHintEntries } from "./overlay-frame.js";
 import {
 	MUTATION_PREVIEW_KEY,
-	PERMISSION_COPY_KEY,
 	PERMISSION_SESSION_SCOPE_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
 	type PermissionChoicesHint,
 	type PermissionInspectionHint,
 	type PermissionTermsHint,
+	permissionCopyKeyLabel,
 	permissionHintEntries,
 	permissionKeyLabel,
 } from "./permission-hint.js";
@@ -167,6 +167,7 @@ export function permissionOverlayHint(
 						? []
 						: [entry],
 	);
+	const copyKey = copyable ? permissionCopyKeyLabel() : null;
 	const onCard = new Set<string>([
 		// The island's bottom edge names the terms key on the card face in every form, the reading form included.
 		...(layer ? [] : [permissionKeyLabel(PERMISSION_TERMS_KEY)]),
@@ -176,9 +177,7 @@ export function permissionOverlayHint(
 					"Esc",
 					permissionKeyLabel(PERMISSION_STOP_KEY),
 					GLYPH.upDown,
-					...(readingKeysShown
-						? [permissionKeyLabel(MUTATION_PREVIEW_KEY), ...(copyable ? [permissionKeyLabel(PERMISSION_COPY_KEY)] : [])]
-						: []),
+					...(readingKeysShown ? [permissionKeyLabel(MUTATION_PREVIEW_KEY), ...(copyKey !== null ? [copyKey] : [])] : []),
 				]
 			: []),
 	]);

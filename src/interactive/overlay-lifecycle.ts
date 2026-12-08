@@ -97,8 +97,8 @@ export interface OverlayLifecycleRuntimeDeps {
 	chatRenderer: { applyEvent(event: import("../session-control/chat-loop.js").ToolApprovalStateEvent): void };
 	notify: (level: import("../core/views/notice-words.js").NotificationLevel, text: string, key?: string) => void;
 	dismissNotification?: (key: string) => void;
-	/** Shared write-only operator clipboard seam for copying suggested/proposed commands. */
-	commandClipboard?: Pick<import("./command-clipboard.js").SuggestedCommandClipboard, "copy" | "record">;
+	/** Shared write-only operator clipboard seam for copying structured approval commands. */
+	commandClipboard?: Pick<import("./command-clipboard.js").CommandClipboard, "copy" | "recordApproval">;
 	/** The report offer on screen; `/report` consumes it to pre-fill the draft. */
 	takeReportOffer?: () => import("../domains/report/index.js").ReportOfferPrefill | null;
 	onToolResumed?: (toolCallId: string) => void;
@@ -416,7 +416,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.onToolJudging ? { onToolJudging: deps.onToolJudging } : {}),
 		...(deps.onOperatorParked ? { onOperatorParked: deps.onOperatorParked } : {}),
 		...(deps.commandClipboard
-			? { observeCommand: (command: string) => void deps.commandClipboard?.record(command, "approval") }
+			? { observeCommand: (command: string) => void deps.commandClipboard?.recordApproval(command) }
 			: {}),
 	});
 

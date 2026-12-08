@@ -11,9 +11,9 @@ import { displaySafe } from "../display-safe.js";
 import type { PancodeKeybindingManager } from "../keybinding-manager.js";
 import {
 	MUTATION_PREVIEW_KEY,
-	PERMISSION_COPY_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
+	permissionCopyKeyLabel,
 	permissionKeyLabel,
 } from "../permission-hint.js";
 import { compactArgumentHint } from "../slash-autocomplete.js";
@@ -335,6 +335,7 @@ export function openHelpOverlay(
 						["pancode.message.interrupt", "send now"],
 						["pancode.queue.open", "queue"],
 						["pancode.editor.external", "external editor"],
+						["pancode.command.copy", "copy command"],
 					] as const
 				)
 					.map(([id, name]) => `${manager.actionLabel(id)} ${name}`)
@@ -424,7 +425,7 @@ export function openHelpOverlay(
 					"Workers resolve asks per `fleet.permissions.mode` (Fleet approvals routing in /settings); headless runs deny what the safety judge does not allow.",
 				"**Inspecting a mutation**: a parked `write` or `edit` card carries the target, the byte count, and a `sha256` digest of the exact call arguments. " +
 					`Press ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} to read the complete proposed content, or the complete effective diff against the file on disk, and ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} again to put it away; ${GLYPH.up}/${GLYPH.down} and PgUp/PgDn scroll it. ${permissionKeyLabel(PERMISSION_TERMS_KEY)} opens the standing terms of the decision the same way. ` +
-					`Enter still allows and ${permissionKeyLabel(PERMISSION_STOP_KEY)} still stops while either view is open; ${permissionKeyLabel(PERMISSION_COPY_KEY)} copies a proposed shell command to the clipboard without allowing or running it. The action menu also offers x stop, c copy, v inspect and t terms while the permission card owns input. Esc closes the view and the card is as it was, and only Esc on the card itself denies. The mutation text is shown locally and never enters the transcript, a notice, a desktop notification, or the render trace. ` +
+					`Enter still allows and ${permissionKeyLabel(PERMISSION_STOP_KEY)} still stops while either view is open${permissionCopyKeyLabel() !== null ? `; ${permissionCopyKeyLabel()} copies a proposed shell command to the clipboard without allowing or running it` : ""}. The action menu also offers x stop, c copy (when enabled on a command card), v inspect and t terms while the permission card owns input. Esc closes the view and the card is as it was, and only Esc on the card itself denies. The mutation text is shown locally and never enters the transcript, a notice, a desktop notification, or the render trace. ` +
 					"A worker escalation has no preview because the call's arguments never leave the worker, and its card says so.",
 			],
 		},

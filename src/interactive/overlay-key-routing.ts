@@ -7,7 +7,7 @@ import { backOutOneLayer } from "./escape-layers.js";
 import { SCROLL_PAGE } from "./overlay-frame.js";
 import {
 	MUTATION_PREVIEW_KEY,
-	PERMISSION_COPY_KEY,
+	PERMISSION_COPY_ACTION,
 	PERMISSION_SESSION_SCOPE_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
@@ -191,10 +191,23 @@ function matchesPermissionViewKey(
 	return aliased !== null && matchesKeyId(aliased, keyId);
 }
 
+function matchesPermissionAction(
+	data: string,
+	action: PancodeKeybinding,
+	matches: (data: string, id: PancodeKeybinding) => boolean,
+	optionAliases: boolean,
+): boolean {
+	if (matches(data, action)) return true;
+	if (!optionAliases) return false;
+	const aliased = optionAliasInput(data);
+	return aliased !== null && matches(aliased, action);
+}
+
 /** Pure permission overlay key router: returns true when the input was consumed. */
 function routePermissionOverlayKey(
 	data: string,
 	deps: PermissionOverlayKeyDeps,
+	matches: (data: string, id: PancodeKeybinding) => boolean,
 	matchesKeyId: (data: string, keyId: KeyId) => boolean,
 	optionAliases: boolean,
 ): boolean {
@@ -233,7 +246,7 @@ function routePermissionOverlayKey(
 	// means to go back, not to deny; the card is then as it was and a second Esc
 	// denies. A card with nothing local to inspect leaves the key inert.
 	if (
-		matchesPermissionViewKey(data, PERMISSION_COPY_KEY, matchesKeyId, optionAliases) &&
+		matchesPermissionAction(data, PERMISSION_COPY_ACTION, matches, optionAliases) &&
 		!isKeyRelease(data) &&
 		(deps.canCopyPermissionCommand?.() ?? false) &&
 		deps.copyPermissionCommand
@@ -418,7 +431,7 @@ export function routeOverlayKey(
 		return true;
 	}
 	if (overlayState === "permission-confirm") {
-		routePermissionOverlayKey(data, deps, matchesKeyId, optionAliases);
+		routePermissionOverlayKey(data, deps, matches, matchesKeyId, optionAliases);
 		return true;
 	}
 	// Auth overlays own their Esc: the dialog backs out of a typed field before it cancels the sign-in, so the key goes

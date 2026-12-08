@@ -38,7 +38,7 @@ import {
 } from "./dispatch-plan-summary.js";
 import { shellCommandRows, targetRows } from "./island-command.js";
 import { mutationFactsLine, targetWithoutPayloadSize } from "./mutation-preview.js";
-import { MUTATION_PREVIEW_KEY, PERMISSION_COPY_KEY, permissionKeyLabel } from "./permission-hint.js";
+import { MUTATION_PREVIEW_KEY, permissionCopyKeyLabel, permissionKeyLabel } from "./permission-hint.js";
 import type { CardCountdown } from "./permission-overlay-model.js";
 import {
 	escapeScopeWords,
@@ -371,6 +371,7 @@ export function islandParts(
 	const choices = permissionChoices(view, presentation, mainTurn).map((choice) =>
 		settling && choice.key === "Enter" ? { ...choice, dimmed: true } : choice,
 	);
+	const copyKey = copyable ? permissionCopyKeyLabel() : null;
 	const buttons = islandButtons(
 		theme,
 		choices.map((choice) => ({
@@ -381,7 +382,7 @@ export function islandParts(
 		})),
 		permissionRiskTone(view),
 		[
-			...(copyable ? [{ key: permissionKeyLabel(PERMISSION_COPY_KEY), verb: "copy" }] : []),
+			...(copyKey !== null ? [{ key: copyKey, verb: "copy" }] : []),
 			...(inspectable
 				? [{ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: view.mutation !== undefined ? "diff" : "raw" }]
 				: []),

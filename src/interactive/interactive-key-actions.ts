@@ -39,6 +39,8 @@ export interface KeyBindingDeps {
 	/** Note a harness feature the operator used, so its tip retires. */
 	recordFeature?: (feature: string) => void;
 	openExternalEditor: () => void;
+	/** Copy the latest structured approval command to the system clipboard (write-only). */
+	copyCommand?: () => void;
 	/** Empty the composer; false when there is no draft to clear. */
 	clearDraft?: () => boolean;
 	interruptWithMessage: () => void;
@@ -80,6 +82,10 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 			return true;
 		case "pancode.editor.external":
 			deps.openExternalEditor();
+			return true;
+		case "pancode.command.copy":
+			if (!deps.copyCommand) return false;
+			deps.copyCommand();
 			return true;
 		case "pancode.editor.clear":
 			return deps.clearDraft?.() ?? false;
