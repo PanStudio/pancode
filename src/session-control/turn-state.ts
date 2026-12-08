@@ -310,6 +310,8 @@ export interface ChatTurnState {
 	repetitionRepromptStages: number;
 	/** The operator turn that already spent its one recovery from a thinking-only length stop (`thinking-length-recovery.ts`). */
 	thinkingLengthRecoveryTurnId: string | null;
+	/** Per-turn output cap override active during a single raise-cap thinking-length recovery retry. */
+	thinkingLengthRecoveryMaxOutputTokens: number | null;
 	/** Reason the stall watchdog aborted a silent stream. Set just before `agent.abort()` and consumed by `reclassifyStallAbort` once the run settles, which is what separates a watchdog abort from an operator Esc. */
 	streamStallReason: string | null;
 	/** A route pick the waiting request is moving to. Pinned at the pick, so a later pick changes the next turn only. */
@@ -394,6 +396,7 @@ export type TurnRuntimeState = TurnStateView<
 	| "runEvidence"
 	| "streaming"
 	| "synthesisToolLock"
+	| "thinkingLengthRecoveryMaxOutputTokens"
 	| "toolBudgetLock",
 	| "modelRequest"
 	| "refreshModelRequest"
@@ -495,6 +498,7 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "repetitionRepromptTurnId"
 	| "runEvidence"
 	| "streaming"
+	| "thinkingLengthRecoveryMaxOutputTokens"
 	| "thinkingLengthRecoveryTurnId"
 	| "turnSharedWorkerNote",
 	| "activeUserTurnId"
@@ -582,6 +586,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "streamStallReason"
 	| "streamStallStage"
 	| "streaming"
+	| "thinkingLengthRecoveryMaxOutputTokens"
 	| "thinkingLengthRecoveryTurnId"
 	| "toolMarkupReprompt"
 	| "toolProseAbortReason"
@@ -699,6 +704,7 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		repetitionRepromptTurnId: null,
 		repetitionRepromptStages: 0,
 		thinkingLengthRecoveryTurnId: null,
+		thinkingLengthRecoveryMaxOutputTokens: null,
 		streamStallReason: null,
 		routeMove: null,
 		routeMoveSeat: false,

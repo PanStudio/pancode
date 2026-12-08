@@ -8,11 +8,7 @@ import {
 	recoveryAttemptHasOutput,
 } from "../../domains/session/retry.js";
 import { effortChangeKeepsCache } from "../../engine/apis/cache-family.js";
-import {
-	configuredMaxOutputTokens,
-	remainingContextMaxTokens,
-	setGlobalDefaultMaxOutputTokens,
-} from "../../engine/apis/output-budget.js";
+import { configuredMaxOutputTokens, remainingContextMaxTokens } from "../../engine/apis/output-budget.js";
 import { isLockedSynthesisFallbackOnly, lockedSynthesisRepromptMessages } from "../../engine/loop-guard-synthesis.js";
 import type { AgentMessage, ImageContent } from "../../engine/types.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
@@ -204,10 +200,10 @@ export async function runSubmittedTurn(
 			}
 		}
 		// The output cap ran out while the model was still thinking. Once per
-		// operator turn the cut-off reply is replaced by a reminder and the
-		// model runs one bounded retry lowering effort or raising the output
-		// cap when possible; otherwise it escalates immediately without wasting
-		// an unadjusted retry. A second exhaustion ends the turn.
+		// operator turn the cut-off reply is dropped and replaced by a concise
+		// reminder, lowering effort or raising the per-request output cap when
+		// headroom allows (or issuing one bounded reprompt at route bounds).
+		// A second exhaustion in the same turn escalates without another retry.
 		if (
 			admissionCurrent() &&
 			state.activeInterruptReason === null &&
@@ -215,15 +211,16 @@ export async function runSubmittedTurn(
 		) {
 			const turnId = state.activeUserTurnId;
 			let escalatedDirectly = false;
-			if (turnId !== null && state.thinkingLengthRecoveryTurnId !== turnId) {
-				if (capBlocksRecovery()) return;
-				state.thinkingLengthRecoveryTurnId = turnId;
+			if (turnId !== null) {
+				const priorRetries = state.thinkingLengthRecoveryTurnId === turnId ? 1 : 0;
 				const model = agentRuntime.agent.state.model;
 				const priorLevel = agentRuntime.agent.state.thinkingLevel;
 				const priorConfiguredCap = configuredMaxOutputTokens();
+				// Size headroom after dropping the exhausted thinking-only reply that will not be replayed.
+				const retryMessages = agentRuntime.agent.state.messages.slice(0, -1);
 				const reqContext = {
 					systemPrompt: agentRuntime.agent.state.systemPrompt,
-					messages: agentRuntime.agent.state.messages,
+					messages: retryMessages,
 					tools: agentRuntime.agent.state.tools,
 				};
 				const actualSentCap = remainingContextMaxTokens(model, reqContext, undefined);
@@ -236,18 +233,17 @@ export async function runSubmittedTurn(
 					currentCap: priorConfiguredCap ?? actualSentCap,
 					modelMaxTokens: model.maxTokens,
 					remainingContextTokens: remainingContext,
+					priorRetries,
 				});
 				if (plan.action === "escalate") {
 					escalatedDirectly = true;
-					emitNotice(
-						`[PanCode] the model spent its output budget thinking before answering, and ${plan.reason}. Adjust --thinking or chat.maxOutputTokens and resume.`,
-						"error",
-						THINKING_LENGTH_STOP_NOTICE_KEY,
-					);
+					emitNotice(THINKING_LENGTH_STOP_REASON, "error", THINKING_LENGTH_STOP_NOTICE_KEY);
 				} else {
+					if (capBlocksRecovery()) return;
+					state.thinkingLengthRecoveryTurnId = turnId;
 					// The cut-off reply is in the ledger; replaying it would resend the deliberation.
 					const stopped = agentRuntime.agent.state.messages.at(-1);
-					agentRuntime.agent.state.messages = agentRuntime.agent.state.messages.slice(0, -1);
+					agentRuntime.agent.state.messages = retryMessages;
 					if (plan.action === "lower-effort") {
 						emitNotice(
 							`[PanCode] The model ran out of output while thinking; retrying once with thinking ${plan.nextLevel} instead of ${agentRuntime.runtimeResolution.requestedThinkingLevel}.`,
@@ -273,7 +269,7 @@ export async function runSubmittedTurn(
 							"warning",
 							THINKING_LENGTH_RECOVERY_NOTICE_KEY,
 						);
-						setGlobalDefaultMaxOutputTokens(plan.nextCap);
+						state.thinkingLengthRecoveryMaxOutputTokens = plan.nextCap;
 						try {
 							await agentRuntime.agent.prompt(
 								recordRecovery(
@@ -283,7 +279,7 @@ export async function runSubmittedTurn(
 								),
 							);
 						} finally {
-							setGlobalDefaultMaxOutputTokens(priorConfiguredCap ?? 0);
+							state.thinkingLengthRecoveryMaxOutputTokens = null;
 						}
 					} else {
 						emitNotice(

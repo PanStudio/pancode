@@ -23,6 +23,7 @@ import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
 import { randomUUID } from "node:crypto";
 import { assistantOutputChars } from "../../core/assistant-output.js";
 import { settingsPath } from "../../core/config.js";
+import { messageHasReasoning } from "../../core/reasoning-outcome.js";
 import {
 	addResponseModelIdObservationCount,
 	differingResponseModelId,
@@ -608,7 +609,7 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	if (stripDeadToolCallMarkup(thinking) !== thinking || dropped.pancodeReasoningToolMarkup === true) {
 		return { kind: "no_answer", cause: "tool_call_in_reasoning", toolsRan };
 	}
-	const reasoned = thinking.trim().length > 0 || dropped.pancodeReasoningNotRetained === true;
+	const reasoned = messageHasReasoning(last);
 	return { kind: "no_answer", cause: reasoned ? "reasoning_only" : "empty", toolsRan };
 }
 

@@ -9,6 +9,7 @@ import type {
 	StreamOptions,
 } from "@earendil-works/pi-ai";
 import { calculateCost, createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { classifyReasoningOutcome } from "../core/reasoning-outcome.js";
 import type { CallUsage } from "../core/token-split.js";
 import { normalizeCallUsage } from "../core/token-split.js";
 import { type PinnedInputTokens, remainingContextMaxTokens } from "./apis/output-budget.js";
@@ -49,13 +50,11 @@ export function boundWorkerResponse<T extends StreamOptions>(
 				: maxTokens === contextLimit
 					? "remaining context"
 					: "requested output budget";
-		const thinkingOnly =
-			message?.content.some((block) => block.type === "thinking" && block.thinking.trim().length > 0) === true &&
-			!message.content.some((block) => block.type === "toolCall") &&
-			message.content
-				.filter((block) => block.type === "text")
-				.map((block) => block.text.trim())
-				.join("").length === 0;
+		const forClassification =
+			message && !normalizeCallUsage({ ...message.usage }).observed && reportedUsage
+				? { ...message, usage: reportedUsage }
+				: message;
+		const thinkingOnly = classifyReasoningOutcome(forClassification).kind === "reasoning_exhaustion";
 		const cause = thinkingOnly ? "; reasoning exhausted output cap before answering" : "";
 		return `worker_output_cap_exhausted: round ${limits.round} exhausted the ${maxTokens} token output limit (${source}${cause})`;
 	};

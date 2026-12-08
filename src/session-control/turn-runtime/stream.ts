@@ -75,11 +75,16 @@ export function createTranscriptStream(
 	const { clearStallTimer, armStallTimer } = watchdog;
 
 	return (currentModel, currentContext, options) => {
+		const recoveryMaxTokens = state.thinkingLengthRecoveryMaxOutputTokens;
+		const effectiveOptions =
+			recoveryMaxTokens !== null && options?.maxTokens === undefined
+				? { ...options, maxTokens: recoveryMaxTokens }
+				: options;
 		const middlewareChoice = middlewareToolChoice.current();
 		const controlled = applyToolRounds(
 			currentModel,
 			currentContext,
-			options,
+			effectiveOptions,
 			attemptToolRounds(state.synthesisToolLock, middlewareChoice),
 			scope.localRuntime.connectionId,
 		);
