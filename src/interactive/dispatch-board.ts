@@ -1056,6 +1056,8 @@ function pendingFailureReview(review: FleetFailureReview | undefined) {
 			if (line < 0 || line >= (displayedRows || Infinity)) return false;
 			review?.acknowledgeFailure(this.target);
 			this.target = null;
+			// The rail's `r` reads this count before the next layout recounts it.
+			this.unread = review?.unreadFailureCount() ?? 0;
 			return true;
 		},
 	};
