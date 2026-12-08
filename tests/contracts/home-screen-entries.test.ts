@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import {
 	buildHomeEntries,
@@ -23,6 +24,7 @@ import {
 	homeScreenEligible,
 } from "../../src/cli/home-entries.js";
 import { runHomeScreen } from "../../src/cli/home-screen.js";
+import { runHomeWithFocusRelaunch } from "../../src/cli/pancode.js";
 import {
 	promptSelect,
 	type SelectChoice,
@@ -989,5 +991,171 @@ test("promptSelect budgets every line on 40x12 across top, middle, and bottom vi
 				`40x12 wide-unicode line exceeded 40 display cells (${displayWidth(line)}): ${JSON.stringify(line)}`,
 			);
 		}
+	}
+});
+
+test("runHomeWithFocusRelaunch enables DEC 1004, latches failed versions, returns to Home on launch failure, and resets DEC 1004 on error", async () => {
+	const root = mkdtempSync(join(tmpdir(), "pancode-home-focus-"));
+	try {
+		const home = join(root, "home");
+		const project = join(root, "proj");
+		mkdirSync(home, { recursive: true });
+		mkdirSync(project, { recursive: true });
+
+		const makeFocusTty = () => {
+			const input = Object.assign(new PassThrough(), {
+				isTTY: true,
+				isRaw: false,
+				setRawMode(mode: boolean) {
+					this.isRaw = mode;
+				},
+			});
+			const writes: string[] = [];
+			const output = {
+				isTTY: true,
+				columns: 80,
+				rows: 24,
+				write(chunk: string): boolean {
+					writes.push(chunk);
+					return true;
+				},
+			};
+			return {
+				input: input as unknown as NodeJS.ReadStream & PassThrough,
+				output: output as unknown as NodeJS.WriteStream,
+				writes,
+			};
+		};
+
+		// Real Home gate: failed preflights latch per version across rollbacks, failed start returns to Home, healthy build relaunches.
+		const ttys: Array<ReturnType<typeof makeFocusTty>> = [];
+		const preflightCalls: string[] = [];
+		const relaunchCalls: Array<{ version: string | null | undefined; preserve: boolean }> = [];
+		let activeVersion: string | null = "0.9.9";
+		let firstHomeOpened!: () => void;
+		let secondHomeOpened!: () => void;
+		const onFirstHome = new Promise<void>((r) => {
+			firstHomeOpened = r;
+		});
+		const onSecondHome = new Promise<void>((r) => {
+			secondHomeOpened = r;
+		});
+
+		const gatePromise = runHomeWithFocusRelaunch(
+			{
+				cwd: home,
+				home,
+				env: { NO_COLOR: "1" },
+				launcherWindow: true,
+				sources: {
+					workspaces: () => [{ cwd: project, sessions: 1, lastActivityAt: "2026-12-07T12:00:00.000Z" }],
+					sessionsForCwd: () => [],
+					discover: () => [],
+				},
+			},
+			true,
+			{
+				runHome: (opts) => {
+					const tty = makeFocusTty();
+					ttys.push(tty);
+					if (ttys.length === 1) firstHomeOpened();
+					if (ttys.length === 2) secondHomeOpened();
+					return runHomeScreen({
+						...opts,
+						select: (selectOpts) => promptSelect({ ...selectOpts, input: tty.input, output: tty.output }),
+						output: tty.output,
+					});
+				},
+				pendingVersion: () => activeVersion,
+				resolveTarget: () => ({
+					root: join(root, activeVersion ?? "none"),
+					probeScript: join(root, activeVersion ?? "none", "index.js"),
+					script: join(root, activeVersion ?? "none", "index.js"),
+					execPath: process.execPath,
+					switched: activeVersion !== null,
+					version: activeVersion,
+				}),
+				preflight: (target) => {
+					preflightCalls.push(target.version ?? "");
+					return target.version === "0.9.9" || target.version === "0.9.10" ? "broken build" : null;
+				},
+				relaunch: async (target, preserve) => {
+					relaunchCalls.push({ version: target.version, preserve });
+					if (target.version === "0.9.11") return { started: false, code: 1 };
+					return { started: true, code: 0 };
+				},
+			},
+		);
+
+		await onFirstHome;
+		const tty1 = ttys[0];
+		ok(tty1);
+		tty1.input.write("\u001B[O");
+		tty1.input.write("\u001B[I"); // 0.9.9 fails preflight -> latched
+		activeVersion = "0.9.10";
+		tty1.input.write("\u001B[I"); // 0.9.10 fails preflight -> latched
+		activeVersion = "0.9.9";
+		tty1.input.write("\u001B[I"); // rolled back to 0.9.9 -> still latched, no second preflight
+		activeVersion = "0.9.11";
+		tty1.input.write("\u001B[I"); // 0.9.11 passes preflight, relaunch fails to start -> returns to Home
+
+		await onSecondHome;
+		const tty2 = ttys[1];
+		ok(tty2);
+		tty2.input.write("\u001B[I"); // 0.9.11 now latched after start failure -> no re-probe
+		activeVersion = "0.9.12";
+		tty2.input.write("\u001B[I"); // 0.9.12 passes preflight and starts -> exits 0
+
+		deepStrictEqual(await gatePromise, { exited: 0 });
+		deepStrictEqual(preflightCalls, ["0.9.9", "0.9.10", "0.9.11", "0.9.12"]);
+		deepStrictEqual(relaunchCalls, [
+			{ version: "0.9.11", preserve: true },
+			{ version: "0.9.12", preserve: true },
+		]);
+		for (const tty of [tty1, tty2]) {
+			const stream = tty.writes.join("");
+			ok(stream.includes("\u001B[?1004h"), "enables DEC 1004 focus reporting while Home is open");
+			ok(stream.includes("\u001B[?1004l"), "disables DEC 1004 focus reporting before leaving Home");
+			ok(stream.indexOf("\u001B[?1004h") < stream.indexOf("\u001B[?1004l"));
+		}
+
+		// Listener exception inside onFocusIn routes through finally so DEC 1004 and raw mode are always reset.
+		const ttyErr = makeFocusTty();
+		const errPromise = promptSelect({
+			heading: "Pick",
+			choices: [{ value: "a", label: "Alpha" }],
+			input: ttyErr.input,
+			output: ttyErr.output,
+			onFocusIn: () => {
+				throw new Error("focus handler boom");
+			},
+		});
+		ttyErr.input.write("\u001B[I");
+		let caught: unknown;
+		try {
+			await errPromise;
+		} catch (error) {
+			caught = error;
+		}
+		ok(caught instanceof Error && caught.message.includes("focus handler boom"));
+		const errStream = ttyErr.writes.join("");
+		ok(errStream.includes("\u001B[?1004h"));
+		ok(errStream.includes("\u001B[?1004l"), "DEC 1004 disabled on listener exception");
+		ok(errStream.includes("\u001B[?25h"), "cursor restored on listener exception");
+		strictEqual(ttyErr.input.isRaw, false, "raw mode restored on listener exception");
+
+		// Without onFocusIn, promptSelect does not enable DEC 1004.
+		const ttyPlain = makeFocusTty();
+		const plainPromise = promptSelect({
+			heading: "Pick",
+			choices: [{ value: "a", label: "Alpha" }],
+			input: ttyPlain.input,
+			output: ttyPlain.output,
+		});
+		ttyPlain.input.write("q");
+		deepStrictEqual(await plainPromise, { kind: "quit" });
+		strictEqual(ttyPlain.writes.join("").includes("\u001B[?1004h"), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
 	}
 });

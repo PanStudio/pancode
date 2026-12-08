@@ -268,7 +268,7 @@ export function createAppProjection(scope: ApplicationScope) {
 				shuttingDown: scope.shutdownArmed !== false || getTerminationCoordinator().getPhase() !== "idle",
 			}),
 		settle: () => deps.chat.whenSettled(),
-		armHandoff: () => deps.armRestartHandoff?.(),
+		armHandoff: (target) => deps.armRestartHandoff?.(target),
 		shutdown: () => scope.applicationController.shutdown(),
 		notify,
 	});

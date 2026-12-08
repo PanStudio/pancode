@@ -73,6 +73,11 @@ export interface SelectOptions<T> {
 	 * input typed ahead of a consequential prompt cannot answer it before it is read.
 	 */
 	settleMs?: number;
+	/**
+	 * Enable terminal focus reporting (DEC 1004) while this prompt is open and call this handler on focus-in
+	 * (`CSI I`). Returning `true` exits the prompt cleanly so the caller can act (e.g. Home build relaunch).
+	 */
+	onFocusIn?: () => boolean;
 	input?: NodeJS.ReadStream;
 	output?: NodeJS.WriteStream;
 }
@@ -118,6 +123,10 @@ export function canSelect(
 const ESC = "\u001B";
 const CURSOR_HIDE = `${ESC}[?25l`;
 const CURSOR_SHOW = `${ESC}[?25h`;
+const FOCUS_REPORT_ON = `${ESC}[?1004h`;
+const FOCUS_REPORT_OFF = `${ESC}[?1004l`;
+const FOCUS_IN = `${ESC}[I`;
+const FOCUS_OUT = `${ESC}[O`;
 const ANSI_PATTERN = new RegExp(`${ESC}\\[[0-9;?]*[A-Za-z]`, "gu");
 const LEADING_STYLE = new RegExp(`^(?:${ESC}\\[[0-9;]*m)+`, "u");
 const TRAILING_STYLE = new RegExp(`(?:${ESC}\\[[0-9;]*m)+$`, "u");
@@ -182,32 +191,50 @@ async function readKeys<R>(
 	onStart: () => void,
 	onKey: (str: string, key: Keypress, finish: (result: R) => void) => void,
 	onEnd: () => R,
+	reportFocus = false,
 ): Promise<R> {
 	const wasRaw = input.isRaw === true;
 	emitKeypressEvents(input);
 	input.setRawMode(true);
 	input.resume();
 	if (hideCursor) output.write(CURSOR_HIDE);
-	onStart();
+	let focusOn = false;
 	try {
-		return await new Promise<R>((resolve) => {
-			const finish = (result: R): void => {
+		if (reportFocus) {
+			output.write(FOCUS_REPORT_ON);
+			focusOn = true;
+		}
+		onStart();
+		return await new Promise<R>((resolve, reject) => {
+			const detach = (): void => {
 				input.off("keypress", handleKey);
 				input.off("end", handleEnd);
 				input.off("close", handleEnd);
+			};
+			const finish = (result: R): void => {
+				detach();
 				resolve(result);
 			};
+			const guarded = (fn: () => void): void => {
+				try {
+					fn();
+				} catch (error) {
+					detach();
+					reject(error);
+				}
+			};
 			function handleEnd(): void {
-				finish(onEnd());
+				guarded(() => finish(onEnd()));
 			}
 			function handleKey(str: string, key: Keypress): void {
-				onKey(str, key ?? {}, finish);
+				guarded(() => onKey(str, key ?? {}, finish));
 			}
 			input.on("keypress", handleKey);
 			input.once("end", handleEnd);
 			input.once("close", handleEnd);
 		});
 	} finally {
+		if (focusOn) output.write(FOCUS_REPORT_OFF);
 		if (hideCursor) output.write(CURSOR_SHOW);
 		if (!wasRaw) input.setRawMode(false);
 		input.pause();
@@ -594,6 +621,11 @@ export async function promptSelect<T>(options: SelectOptions<T>): Promise<Select
 			render();
 		},
 		(str, key, finish) => {
+			if (key.sequence === FOCUS_IN || str === FOCUS_IN) {
+				if (options.onFocusIn?.()) finish({ kind: "quit" });
+				return;
+			}
+			if (key.sequence === FOCUS_OUT || str === FOCUS_OUT) return;
 			if (key.ctrl && (key.name === "c" || key.name === "d")) {
 				finish({ kind: "quit", cancelled: true });
 				return;
@@ -680,6 +712,7 @@ export async function promptSelect<T>(options: SelectOptions<T>): Promise<Select
 			}
 		},
 		() => ({ kind: "quit", cancelled: true }),
+		options.onFocusIn !== undefined,
 	);
 	if (options.clearOnExit) frame.erase();
 	return result;

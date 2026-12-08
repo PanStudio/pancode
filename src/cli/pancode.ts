@@ -14,6 +14,7 @@ import {
 	isLaunchedInPancodePaneHost,
 } from "../core/pane-host-socket.js";
 import { presetRoute } from "../core/presets.js";
+import type { RestartTarget } from "../core/restart-handoff.js";
 import { hasPendingRestartIntent } from "../core/restart-intent.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { withRunOverrides } from "../core/run-overrides.js";
@@ -31,6 +32,7 @@ import {
 	homeIsReturning,
 	type RuntimeComponentInspector,
 } from "./default-connection.js";
+import type { HomeScreenResult, RunHomeScreenOptions } from "./home-screen.js";
 import { precheckProjectTrust } from "./project-trust-precheck.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
 
@@ -218,6 +220,65 @@ async function evaluateInteractiveRouteGate(
 		}
 	}
 	return null;
+}
+
+export async function runHomeWithFocusRelaunch(
+	homeOptions: RunHomeScreenOptions,
+	launcherWindow: boolean,
+	hooks: {
+		runHome?: typeof import("./home-screen.js").runHomeScreen;
+		pendingVersion?: () => string | null;
+		resolveTarget?: () => RestartTarget;
+		preflight?: (target: RestartTarget) => string | null;
+		relaunch?: (target: RestartTarget, preserveLauncherWindow: boolean) => Promise<{ started: boolean; code: number }>;
+	} = {},
+): Promise<{ outcome: Exclude<HomeScreenResult, { kind: "relaunch" }> } | { exited: number }> {
+	const [{ runHomeScreen }, { readPancodeVersion }, { pendingInstalledVersion }, handoff] = await Promise.all([
+		import("./home-screen.js"),
+		import("../core/package-root.js"),
+		import("../core/running-build.js"),
+		import("../core/restart-handoff.js"),
+	]);
+	if (!hooks.pendingVersion) {
+		try {
+			readPancodeVersion();
+		} catch {
+			/* Unreadable package.json defers version check. */
+		}
+	}
+	const failed = new Set<string>();
+	const armed: { value: { version: string; target: RestartTarget } | null } = { value: null };
+	const { notice: initialNotice, ...rest } = homeOptions;
+	let notice = initialNotice;
+	for (;;) {
+		const outcome = await (hooks.runHome ?? runHomeScreen)({
+			...rest,
+			...(notice !== undefined ? { notice } : {}),
+			onFocusIn: () => {
+				const target = (hooks.resolveTarget ?? handoff.resolveRestartTarget)();
+				const pending = target.switched
+					? (target.version ?? target.root)
+					: (hooks.pendingVersion ?? pendingInstalledVersion)();
+				if (pending === null || failed.has(pending)) return false;
+				if ((hooks.preflight ?? handoff.restartPreflight)(target) !== null) {
+					failed.add(pending);
+					return false;
+				}
+				armed.value = { version: pending, target };
+				return true;
+			},
+		});
+		notice = undefined;
+		if (outcome.kind !== "relaunch") return { outcome };
+		const pending = armed.value;
+		armed.value = null;
+		if (!pending) continue;
+		const launched = hooks.relaunch
+			? await hooks.relaunch(pending.target, launcherWindow)
+			: await handoff.relaunchCurrentProcess({ target: pending.target, preserveLauncherWindow: launcherWindow });
+		if (launched.started) return { exited: launched.code };
+		failed.add(pending.version);
+	}
 }
 
 export async function runPancodeCommand(
@@ -477,15 +538,19 @@ export async function runPancodeCommand(
 		canonicalCwd !== undefined &&
 		canonicalHome !== undefined
 	) {
-		const { runHomeScreen } = await import("./home-screen.js");
 		const beforeHome = process.cwd();
-		const outcome = await runHomeScreen({
-			cwd: canonicalCwd,
-			home: canonicalHome,
+		const homeResult = await runHomeWithFocusRelaunch(
+			{
+				cwd: canonicalCwd,
+				home: canonicalHome,
+				launcherWindow,
+				...(pendingLauncherNotice !== null ? { notice: pendingLauncherNotice } : {}),
+			},
 			launcherWindow,
-			...(pendingLauncherNotice !== null ? { notice: pendingLauncherNotice } : {}),
-		});
+		);
 		pendingLauncherNotice = null;
+		if ("exited" in homeResult) return homeResult.exited;
+		const outcome = homeResult.outcome;
 		if (outcome.kind === "exit") return 0;
 		if (outcome.kind === "cancel") return 1;
 		homeHandled = true;

@@ -34,7 +34,11 @@ import {
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { incompleteInstallationAcpAdvice } from "../../src/core/incomplete-installation.js";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
+import { relaunchScript } from "../../src/core/relaunch-script.js";
+import { relaunchCurrentProcess, resolveRestartTarget, restartPreflight } from "../../src/core/restart-handoff.js";
+import { activatedNativeSwitch } from "../../src/core/running-build.js";
 import { packageManagerLaunch } from "../../src/core/self-update.js";
+import { LAUNCHER_WINDOW_ENV } from "../../src/core/terminal-host.js";
 import { parseTomlDocument, tomlTableAt } from "../../src/core/toml.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { fleetPackLaunch } from "../../src/domains/dispatch/fleet-host-install.js";
@@ -46,6 +50,7 @@ import {
 	type Installation,
 } from "../../src/domains/install/install-method.js";
 import { ApplicationInputTuiMainScreen, type ProcessTerminal, type Terminal, VStack } from "../../src/engine/tui.js";
+import { createStaleBuildNotice } from "../../src/interactive/stale-build.js";
 import { createProcessTerminalLease } from "../../src/interactive/terminal-lease.js";
 import { findPanterm, pantermConfigFiles, pantermShell } from "../../src/lib/panterm/config.js";
 import { resolveProgramBinary } from "../../src/lib/programs/resolve.js";
@@ -536,6 +541,175 @@ describe("stale-build-replaced", () => {
 		handlers.get("unhandledRejection")?.(gone, Promise.resolve());
 		assert.equal(notices.length, 1, "the advice reaches the operator as a notice");
 		assert.deepEqual(shutdowns, [], "the session keeps running");
+	});
+
+	it("follows activated native installs for stale-build notices, preflight, and switched exec without retargeting relaunchScript", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-native-switch-"));
+		cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+		const oldVer = join(root, "versions", "0.9.8");
+		const newVer = join(root, "versions", "0.9.9");
+		const oldPkg = join(oldVer, "lib", "node_modules", "pancode");
+		const newPkg = join(newVer, "lib", "node_modules", "pancode");
+		const oldEntry = join(oldPkg, "dist", "cli", "index.js");
+		const newEntry = join(newPkg, "dist", "cli", "index.js");
+		mkdirSync(join(oldPkg, "dist", "cli"), { recursive: true });
+		mkdirSync(join(oldPkg, "bin"), { recursive: true });
+		mkdirSync(join(newPkg, "dist", "cli"), { recursive: true });
+		writeFileSync(join(oldPkg, "package.json"), JSON.stringify({ name: "@panstudio/pancode", version: "0.9.8" }));
+		writeFileSync(join(oldPkg, "bin", "pancode.cjs"), "// launcher\n");
+		writeFileSync(oldEntry, "console.log('0.9.8');\n");
+		writeFileSync(join(newPkg, "package.json"), JSON.stringify({ name: "@panstudio/pancode", version: "0.9.9" }));
+
+		// Non-native install keeps probeScript as argv[1] (not bin/pancode.cjs) and never triggers native switch notice.
+		const plainPkg = join(root, "plain-pkg");
+		const plainEntry = join(plainPkg, "dist", "cli", "index.js");
+		const plainLauncher = join(plainPkg, "bin", "pancode.cjs");
+		mkdirSync(join(plainPkg, "dist", "cli"), { recursive: true });
+		mkdirSync(join(plainPkg, "bin"), { recursive: true });
+		writeFileSync(join(plainPkg, "package.json"), JSON.stringify({ name: "@panstudio/pancode", version: "9.9.9" }));
+		writeFileSync(plainEntry, "console.log('plain');\n");
+		writeFileSync(plainLauncher, "// launcher\n");
+		strictEqual(activatedNativeSwitch(plainPkg), null);
+		const plainTarget = resolveRestartTarget(plainPkg, plainEntry, process.execPath);
+		strictEqual(plainTarget.switched, false);
+		strictEqual(plainTarget.probeScript, plainEntry, "no-switch preflight keeps argv[1], not bin/pancode.cjs");
+		strictEqual(plainTarget.script, plainLauncher, "no-switch handoff still uses bin/pancode.cjs");
+
+		// Before upgrade: native relaunchScript keeps dist/cli/index.js (4-parent versions/ depth fix).
+		writeFileSync(
+			join(root, "install.json"),
+			JSON.stringify({ schema: 3, kind: "pancode-installer", current: oldVer, node: process.execPath }),
+		);
+		strictEqual(activatedNativeSwitch(oldPkg), null);
+		strictEqual(relaunchScript(oldEntry), oldEntry);
+
+		// Switched native install with missing/unowned Node must be refused instead of falling back to process.execPath.
+		writeFileSync(
+			join(root, "install.json"),
+			JSON.stringify({
+				schema: 3,
+				kind: "pancode-installer",
+				current: newVer,
+				node: join(root, "versions", "node-missing", "bin", "node"),
+			}),
+		);
+		// relaunchScript still keeps the running native install (workspace/peer callers stay on current install).
+		strictEqual(relaunchScript(oldEntry), oldEntry);
+		const missingNodeTarget = resolveRestartTarget(oldPkg, oldEntry, process.execPath);
+		strictEqual(missingNodeTarget.switched, true);
+		strictEqual(missingNodeTarget.execPath, null);
+		match(restartPreflight(missingNodeTarget) ?? "", /Node runtime is missing/);
+		let execCalls = 0;
+		const refused = await relaunchCurrentProcess({
+			target: missingNodeTarget,
+			execve: () => {
+				execCalls += 1;
+				return undefined as never;
+			},
+		});
+		deepStrictEqual(refused, { started: false, code: 1 });
+		strictEqual(execCalls, 0);
+
+		// Valid managed Node inside versions/: incomplete build fails preflight, then broken entry fails, then healthy passes.
+		const managedNode =
+			process.platform !== "win32" ? join(root, "versions", "node-22", "bin", "node") : process.execPath;
+		if (process.platform !== "win32") {
+			mkdirSync(dirname(managedNode), { recursive: true });
+			writeFileSync(managedNode, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+			chmodSync(managedNode, 0o755);
+		}
+		writeFileSync(
+			join(root, "install.json"),
+			JSON.stringify({ schema: 3, kind: "pancode-installer", current: newVer, node: managedNode }),
+		);
+		const switchedTarget = resolveRestartTarget(oldPkg, oldEntry, process.execPath);
+		strictEqual(switchedTarget.root, newPkg);
+		strictEqual(switchedTarget.probeScript, newEntry);
+		strictEqual(switchedTarget.script, newEntry);
+		strictEqual(switchedTarget.switched, true);
+		strictEqual(switchedTarget.version, "0.9.9");
+		if (process.platform !== "win32") strictEqual(switchedTarget.execPath, managedNode);
+
+		if (process.platform !== "win32") {
+			match(restartPreflight(switchedTarget) ?? "", /incomplete/);
+			writeFileSync(
+				join(newPkg, "dist", "build.json"),
+				JSON.stringify({ id: "11111111-1111-4111-8111-111111111111", files: ["cli/index.js"] }),
+			);
+			writeFileSync(newEntry, 'console.error("broken new build"); process.exit(1);\n');
+			match(restartPreflight(switchedTarget) ?? "", /does not start.*broken new build/);
+
+			writeFileSync(newEntry, 'if (process.argv.includes("--version")) console.log("0.9.9");\n');
+			strictEqual(restartPreflight(switchedTarget), null);
+			// Even with healthy 0.9.9 active, relaunchScript keeps running install's oldEntry.
+			strictEqual(relaunchScript(oldEntry), oldEntry);
+
+			// Mutating install.json after preflight must not retarget the already-probed execve handoff.
+			const thirdVer = join(root, "versions", "0.9.10");
+			mkdirSync(join(thirdVer, "lib", "node_modules", "pancode"), { recursive: true });
+			writeFileSync(
+				join(thirdVer, "lib", "node_modules", "pancode", "package.json"),
+				JSON.stringify({ name: "@panstudio/pancode", version: "0.9.10" }),
+			);
+			writeFileSync(
+				join(root, "install.json"),
+				JSON.stringify({ schema: 3, kind: "pancode-installer", current: thirdVer, node: managedNode }),
+			);
+
+			const savedPkgRoot = process.env.PANCODE_PACKAGE_ROOT;
+			process.env.PANCODE_PACKAGE_ROOT = oldPkg;
+			try {
+				const calls: Array<{ file: string; args: readonly string[] | undefined; env: NodeJS.ProcessEnv | undefined }> = [];
+				const fakeExecve = (file: string, args?: readonly string[], env?: NodeJS.ProcessEnv): never => {
+					calls.push({ file, args, env });
+					return undefined as never;
+				};
+				deepStrictEqual(
+					await relaunchCurrentProcess({ target: switchedTarget, preserveLauncherWindow: true, execve: fakeExecve }),
+					{ started: true, code: 0 },
+				);
+				deepStrictEqual(
+					await relaunchCurrentProcess({ target: switchedTarget, preserveLauncherWindow: false, execve: fakeExecve }),
+					{ started: true, code: 0 },
+				);
+				strictEqual(calls[0]?.file, managedNode, "execve launches the activated managed Node");
+				strictEqual(calls[0]?.args?.[0], managedNode);
+				ok(calls[0]?.args?.includes(newEntry), "execve argv targets the probed activated dist/cli/index.js");
+				strictEqual(calls[0]?.env?.[LAUNCHER_WINDOW_ENV], "1");
+				strictEqual(calls[0]?.env?.PANCODE_PACKAGE_ROOT, undefined, "strips PANCODE_PACKAGE_ROOT on switched handoff");
+				strictEqual(calls[1]?.env?.[LAUNCHER_WINDOW_ENV], undefined);
+			} finally {
+				if (savedPkgRoot === undefined) delete process.env.PANCODE_PACKAGE_ROOT;
+				else process.env.PANCODE_PACKAGE_ROOT = savedPkgRoot;
+			}
+		}
+
+		// Stale-build notice triggers once for native prefix switches and does not trigger for non-native packages.
+		const plainNotices: Array<{ key: string }> = [];
+		createStaleBuildNotice(
+			(notice) => plainNotices.push(notice),
+			() => {
+				const next = activatedNativeSwitch(plainPkg);
+				return next !== null ? { stale: true, nativeVersion: next.version } : { stale: false };
+			},
+		)();
+		strictEqual(plainNotices.length, 0, "in-place package.json change without native prefix switch emits nothing");
+
+		const emitted: Array<{ level: "warning"; text: string; key: string; ttlMs?: number }> = [];
+		const checkStale = createStaleBuildNotice(
+			(notice) => emitted.push(notice),
+			() => {
+				const next = activatedNativeSwitch(oldPkg);
+				return next !== null ? { stale: true, nativeVersion: next.version } : { stale: false };
+			},
+		);
+		checkStale();
+		checkStale();
+		strictEqual(emitted.length, 2, "emits one announcement and one pinned footer notice once");
+		strictEqual(emitted[0]?.key, "build:stale");
+		match(emitted[0]?.text ?? "", /0\.9\.10.*\/restart/);
+		strictEqual(emitted[1]?.key, "build:stale:pin");
+		strictEqual(emitted[1]?.ttlMs, 0);
 	});
 });
 

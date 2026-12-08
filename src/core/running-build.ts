@@ -78,6 +78,47 @@ function sameDirectory(left: string, right: string): boolean {
 	return canonical(left) === canonical(right);
 }
 
+/** Native prefix switch from one `install.json` read: root, entry, managed Node (null if missing), version. */
+export function activatedNativeSwitch(
+	root = resolvePackageRoot(),
+): { root: string; entry: string; node: string | null; version: string | null } | null {
+	const suffix = join("lib", "node_modules", "pancode");
+	if (!root.endsWith(`${sep}${suffix}`)) return null;
+	const versions = dirname(root.slice(0, -(suffix.length + 1)));
+	try {
+		const record = JSON.parse(readFileSync(join(dirname(versions), "install.json"), "utf8"));
+		if (record.kind !== "pancode-installer" || typeof record.current !== "string" || dirname(record.current) !== versions)
+			return null;
+		const nextRoot = join(record.current, suffix);
+		if (sameDirectory(nextRoot, root) || !existsSync(join(nextRoot, "package.json"))) return null;
+		const fold = (p: string): string => {
+			let v = resolve(p);
+			try {
+				v = realpathSync(p);
+			} catch {
+				/* Keep resolved path when realpath fails. */
+			}
+			return process.platform === "win32" ? v.toLowerCase() : v;
+		};
+		const node =
+			typeof record.node === "string" &&
+			isAbsolute(record.node) &&
+			existsSync(record.node) &&
+			fold(record.node).startsWith(`${fold(versions)}${sep}`)
+				? record.node
+				: null;
+		const pkg = JSON.parse(readFileSync(join(nextRoot, "package.json"), "utf8"));
+		return {
+			root: nextRoot,
+			entry: join(nextRoot, "dist", "cli", "index.js"),
+			node,
+			version: typeof pkg.version === "string" ? pkg.version : null,
+		};
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Read on every status request, so an already running GUI sees upgrade and rollback activation: a native
  * install that activated another version prefix, or an in-place install or checkout whose package.json

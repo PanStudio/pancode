@@ -17,7 +17,7 @@ export function relaunchScript(script: string): string {
 		return script;
 	const root = path.dirname(dist);
 	// A native install's bootstrap runs dist under its managed Node; keep that.
-	const versions = path.dirname(path.dirname(path.dirname(path.dirname(path.dirname(root)))));
+	const versions = path.dirname(path.dirname(path.dirname(path.dirname(root))));
 	if (path.basename(versions) === "versions" && existsSync(path.join(path.dirname(versions), "install.json")))
 		return script;
 	const launcher = path.join(root, "bin", "pancode.cjs");

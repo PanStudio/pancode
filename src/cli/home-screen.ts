@@ -32,6 +32,7 @@ export type HomeScreenResult =
 	| { kind: "open"; dir: string }
 	| { kind: "resume"; dir: string; id: string }
 	| { kind: "start-here"; dir: string }
+	| { kind: "relaunch" }
 	| { kind: "exit" }
 	| { kind: "cancel" };
 
@@ -44,6 +45,8 @@ export interface RunHomeScreenOptions {
 	sources?: HomeEntriesInput["sources"];
 	/** Validate a resume pick before leaving Home; returns an error message or null when readable. */
 	validateResume?: (id: string, dir: string, recordedCwd?: string) => string | null;
+	/** Called on top-level Home focus-in; returns true when the host should relaunch onto an activated build. */
+	onFocusIn?: () => boolean;
 	select?: typeof promptSelect;
 	text?: typeof promptText;
 	chdir?: (dir: string) => void;
@@ -238,6 +241,7 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 		const heading = banner ? [...baseHeading, "", banner] : baseHeading;
 		lastError = null;
 		startupNotice = null;
+		let relaunch = false;
 		const result = await select<HomeEntry>({
 			heading,
 			choices,
@@ -247,7 +251,17 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 			formatSection: palette.section,
 			formatSelected: palette.selected,
 			formatMarker: palette.marker,
+			...(options.onFocusIn
+				? {
+						onFocusIn: () => {
+							if (!options.onFocusIn?.()) return false;
+							relaunch = true;
+							return true;
+						},
+					}
+				: {}),
 		});
+		if (relaunch) return { kind: "relaunch" };
 		if (result.kind === "quit" && result.cancelled === true) return { kind: "cancel" };
 		if (result.kind !== "selected") return { kind: "exit" };
 		const picked = result.value;

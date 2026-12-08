@@ -4,6 +4,7 @@
 /** What the interactive application is given: the InteractiveDeps contract startInteractive fills, and the submit expansion it names. */
 import type { PancodeSettings } from "../core/config.js";
 import type { FlowRestrictionSet } from "../core/flow-restrictions.js";
+import type { RestartTarget } from "../core/restart-handoff.js";
 import type { SettingsOrigin } from "../core/settings-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
@@ -96,7 +97,7 @@ export interface InteractiveDeps {
 	reloadPlugins?: SlashCommandContext["reloadPlugins"];
 	mcpStatuses?: SlashCommandContext["mcpStatuses"];
 	reloadClasses?: ReloadClassesController;
-	armRestartHandoff?: () => void;
+	armRestartHandoff?: (target?: RestartTarget) => void;
 	interop?: InteropContract;
 	share?: ShareArchiver;
 	/**
