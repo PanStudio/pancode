@@ -126,8 +126,6 @@ function isProvenRetry(failed: DispatchBoardRow, candidate: DispatchBoardRow): b
 
 export interface SettledFailureClassification {
 	readonly unresolved: DispatchBoardRow[];
-	/** Total quieted failures (`succeededRetryCount + retryingCount + earlierFailureCount`). */
-	readonly recoveredCount: number;
 	/** Failures superseded by a terminally successful retry of the same work item (matches `/fleet` recovered). */
 	readonly succeededRetryCount: number;
 	/** Failures currently being retried by an active same-work-item attempt. */
@@ -152,7 +150,7 @@ export function classifySettledFailures(
 ): SettledFailureClassification {
 	const failed = settledRows.filter(settledFailure);
 	if (failed.length === 0) {
-		return { unresolved: [], recoveredCount: 0, succeededRetryCount: 0, retryingCount: 0, earlierFailureCount: 0 };
+		return { unresolved: [], succeededRetryCount: 0, retryingCount: 0, earlierFailureCount: 0 };
 	}
 
 	const succeeded = settledRows.filter((row) => row.status === "completed" && !settledFailure(row));
@@ -176,7 +174,6 @@ export function classifySettledFailures(
 	}
 	return {
 		unresolved,
-		recoveredCount: succeededRetryCount + retryingCount + earlierFailureCount,
 		succeededRetryCount,
 		retryingCount,
 		earlierFailureCount,

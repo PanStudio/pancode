@@ -317,7 +317,6 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 		null,
 	);
 	strictEqual(recoveredByRetry.unresolved.length, 0);
-	strictEqual(recoveredByRetry.recoveredCount, 1);
 
 	// Explicit plain single dispatch with bare assignmentId + strictly greater attempt recovers.
 	const recoveredSingle = classifySettledFailures(
@@ -337,7 +336,6 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 		null,
 	);
 	strictEqual(recoveredSingle.unresolved.length, 0);
-	strictEqual(recoveredSingle.recoveredCount, 1);
 
 	// Bare fleet root (no member/step) must STAY RED even with a strictly greater attempt.
 	const bareFleetRoot = classifySettledFailures(
@@ -366,7 +364,6 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 		null,
 	);
 	strictEqual(bareFleetRoot.unresolved.length, 1);
-	strictEqual(bareFleetRoot.recoveredCount, 0);
 
 	// Unclassified bare root (no assignmentScope, no member/step) also stays red even with a greater attempt.
 	const unclassifiedBareRoot = classifySettledFailures(
@@ -393,7 +390,6 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 		null,
 	);
 	strictEqual(unclassifiedBareRoot.unresolved.length, 1);
-	strictEqual(unclassifiedBareRoot.recoveredCount, 0);
 
 	// Same fleet assignmentId + SAME attempt must NOT recover (peer settling later).
 	const sameAttemptPeer = classifySettledFailures(
@@ -405,7 +401,6 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 		null,
 	);
 	strictEqual(sameAttemptPeer.unresolved.length, 1);
-	strictEqual(sameAttemptPeer.recoveredCount, 0);
 
 	// Different fleet steps sharing fleet root must NOT recover each other even with higher attempt.
 	const differentFleetStep = classifySettledFailures(
@@ -432,7 +427,6 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 		null,
 	);
 	strictEqual(differentFleetStep.unresolved.length, 1);
-	strictEqual(differentFleetStep.recoveredCount, 0);
 
 	// Unrelated later success on the same agentId must NOT clear the failure.
 	const unrelatedSuccess = classifySettledFailures(
@@ -461,7 +455,6 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 		null,
 	);
 	strictEqual(unrelatedSuccess.unresolved.length, 1);
-	strictEqual(unrelatedSuccess.recoveredCount, 0);
 
 	// Missing assignmentId with matching taskSummary alone must NOT recover (task summary never proves retry).
 	const summaryOnly = classifySettledFailures(
@@ -473,7 +466,6 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 		null,
 	);
 	strictEqual(summaryOnly.unresolved.length, 1);
-	strictEqual(summaryOnly.recoveredCount, 0);
 
 	// Earlier success on the same assignment must NOT clear a later failure.
 	const earlierSuccess = classifySettledFailures(
@@ -485,15 +477,12 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 		null,
 	);
 	strictEqual(earlierSuccess.unresolved.length, 1);
-	strictEqual(earlierSuccess.recoveredCount, 0);
 
 	const recoveredByTurn = classifySettledFailures([], [{ ...failed, runId: "f-turn", settledAtMs: 1_000 }], 2_500);
 	strictEqual(recoveredByTurn.unresolved.length, 0);
-	strictEqual(recoveredByTurn.recoveredCount, 1);
 
 	const stillUnresolved = classifySettledFailures([], [{ ...failed, runId: "f-live", settledAtMs: 3_000 }], 2_500);
 	strictEqual(stillUnresolved.unresolved.length, 1);
-	strictEqual(stillUnresolved.recoveredCount, 0);
 });
 
 test("fleet run table mutes a failed row's status and detail only for a later successful retry of the same work item", () => {
