@@ -1,6 +1,6 @@
 ---
 name: experiment-protocol
-description: "Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging."
+description: "Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging. Not for open source-based decision research without a new measurement; use deep-research. Not for writing up completed findings into a report or deck; use report-writing."
 triggers:
   - benchmark these implementations
   - pre-register a performance experiment
@@ -8,7 +8,7 @@ triggers:
   - define numerical tolerances
   - reproduce these results
   - compare solver accuracy
-version: 0.3.5
+version: 0.3.6
 license: LicenseRef-PanCode-1.0
 allowed-tools:
   - read
@@ -34,8 +34,10 @@ happens after the first measurement is worthless: it can only ratify what was
 already seen. Moving the threshold after seeing results is the exact failure
 mode this protocol exists to prevent.
 
-Anti-trigger: if the question is "why is this output wrong", that is a
-diagnosis, not an experiment; use scientific-debugging.
+Anti-trigger: if the question is "why is this output wrong", use
+scientific-debugging. For open research across sources and trade-offs without
+a new measurement, use deep-research; to turn settled findings into a report
+or slide deck, use report-writing.
 
 ## Arguments
 

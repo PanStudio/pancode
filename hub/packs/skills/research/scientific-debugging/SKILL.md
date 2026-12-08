@@ -1,6 +1,6 @@
 ---
 name: scientific-debugging
-description: Diagnoses stalled or cross-system failures and wrong, NaN, nondeterministic, or unexpectedly slow scientific results through falsifiable hypotheses across distinct fault classes, with evidence-cited verdicts before any fix. Not for designing benchmarks or pre-registered experiments; use experiment-protocol.
+description: Diagnoses stalled or cross-system failures and wrong, NaN, nondeterministic, or unexpectedly slow scientific results through falsifiable hypotheses across distinct fault classes, with evidence-cited verdicts before any fix. Not for designing benchmarks or pre-registered experiments; use experiment-protocol. Not for open decision research without a failing result; use deep-research. Not for writing a postmortem or report from settled findings; use report-writing.
 triggers:
   - wrong scientific results
   - nondeterministic HPC code
@@ -8,7 +8,7 @@ triggers:
   - diagnose NaNs
   - debug with falsifiable hypotheses
   - scientific root cause
-version: 0.3.5
+version: 0.3.6
 license: LicenseRef-PanCode-1.0
 allowed-tools:
   - read
@@ -32,9 +32,9 @@ Debug by falsification, not by trying fixes. A fix attempted before a confirmed
 diagnosis is an experiment run without a hypothesis; when it "works" you have
 learned nothing, and when it does not you have contaminated the evidence.
 
-Anti-trigger: if the failure is a typo, a missing import, or an error message
-that names its own cause, fix it directly and skip this workflow. The loop
-below is for failures that survived the first obvious fix.
+Anti-trigger: fix typos, missing imports, or self-explanatory errors directly.
+For open decision research without a failing result, use deep-research; to
+draft a postmortem or report from settled findings, use report-writing.
 
 ## Arguments
 

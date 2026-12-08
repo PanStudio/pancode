@@ -1,6 +1,6 @@
 ---
 name: scientific-modernization
-description: Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle, settling compatibility and upstream stewardship before calling it complete. Not for an isolated benchmark; use experiment-protocol. Not for diagnosing wrong results; use scientific-debugging.
+description: Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle, settling compatibility and upstream stewardship before calling it complete. Not for an isolated benchmark; use experiment-protocol. Not for diagnosing wrong results; use scientific-debugging. Not for open decision research outside a software migration; use deep-research.
 triggers:
   - modernize this scientific code
   - rewrite this scientific software in Rust
@@ -8,7 +8,7 @@ triggers:
   - migrate the scientific build system
   - create a maintained fork
   - preserve scientific parity
-version: 0.4.6
+version: 0.4.7
 license: LicenseRef-PanCode-1.0
 allowed-tools:
   - read
@@ -30,9 +30,9 @@ pancode:
 # Scientific Modernization
 
 Modernization preserves scientific behavior and stewardship; it is not source
-translation. Faster code, a clean build, and passing self-authored unit tests
-do not establish scientific equivalence. Work the stages below in order; each
-has an explicit exit condition.
+translation. Faster code, a clean build, and self-authored unit tests never
+prove parity. Work the stages in order; for an open research study outside a
+migration, use deep-research.
 
 ## Arguments
 
