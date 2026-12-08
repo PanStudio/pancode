@@ -523,19 +523,20 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 			}
 			const { runs, foldedUnread } = currentFeed();
 			const safeWidth = Math.max(1, Math.floor(width));
-			if (runs.length === 0) {
-				memo = null;
-				return earlierFailureCue(foldedUnread, safeWidth);
-			}
 			const now = deps.now?.() ?? Date.now();
 			const secondBucket = Math.floor(now / 1000);
-			const factsRev = deps.facts?.currentRevision;
+			const factsRev = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
 
 			const memoKey =
 				factsRev !== undefined
 					? [safeWidth, terminalRows, policy.tier, tierRevision(), skinEpoch(), factsRev, secondBucket].join("|")
 					: null;
 			if (memoKey !== null && memo !== null && memo.key === memoKey) return memo.lines;
+			if (runs.length === 0) {
+				const cue = earlierFailureCue(foldedUnread, safeWidth);
+				if (memoKey !== null) memo = { key: memoKey, lines: cue };
+				return cue;
+			}
 
 			// Live workers hold the listed rows; a settled failure waiting for `/fleet` follows them (fleet finding 14).
 			const ordered = runs
