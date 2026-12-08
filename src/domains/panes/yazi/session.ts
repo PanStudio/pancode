@@ -66,7 +66,13 @@ export interface YaziSession {
 	hide(): Promise<string | null>;
 	/** Restore a parked files tab to its own full-window tab without focusing it. Null on success, else why not. */
 	show(): Promise<string | null>;
-	close(): Promise<void>;
+	/**
+	 * Close the pane on the host and clean up its transport. Returns false (keeping
+	 * monitoring and transport intact) if the host could not close a still-tracked pane;
+	 * `detachOnUnreachable` stops local watchers during process teardown without deleting
+	 * transport files that a surviving pane may still write to.
+	 */
+	close(options?: { detachOnUnreachable?: boolean }): Promise<boolean>;
 }
 
 export type YaziSessionOpenResult =
@@ -337,16 +343,19 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 		return found ? currentPane : null;
 	};
 	const alive = (): boolean => refreshPane() !== null;
+	let unsubscribeGone: (() => void) | undefined;
 	const stop = (reason: string): void => {
 		if (stopped) return;
 		stopped = true;
 		unsubscribeMoved?.();
+		unsubscribeGone?.();
 		if (chooserTimer) clearInterval(chooserTimer);
 		chooserTimer = null;
 		options.onStopped?.(reason);
 		removeTransportFiles();
 	};
 
+	let pollChooser: (() => void) | null = null;
 	if (options.mode === "companion") {
 		stream = createYaziEventStream({
 			path: streamPath,
@@ -367,7 +376,7 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 			stop(reason);
 		});
 	} else {
-		const pollChooser = (): void => {
+		pollChooser = (): void => {
 			if (stopped || alive()) return;
 			const raw = readOptional(chooserPath);
 			const cwd = readOptional(cwdPath).trim() || paneCwd;
@@ -379,6 +388,15 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 		chooserTimer = setInterval(pollChooser, options.pollMs ?? YAZI_STREAM_POLL_MS);
 		chooserTimer.unref();
 	}
+	unsubscribeGone = options.mux.onPaneGone?.((record) => {
+		if (stopped || record.ref.paneId !== currentPane.paneId) return;
+		if (options.mode === "companion") {
+			stream?.stop("pane-gone");
+			stop("pane-gone");
+		} else {
+			pollChooser?.();
+		}
+	});
 
 	const session: YaziSession = {
 		mode: options.mode,
@@ -437,11 +455,27 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 			refreshPane();
 			return null;
 		},
-		async close(): Promise<void> {
+		async close(closeOptions?: { detachOnUnreachable?: boolean }): Promise<boolean> {
+			if (stopped) return true;
+			const closed = await options.mux.closePane(currentPane.paneId);
+			if (!closed && alive()) {
+				if (closeOptions?.detachOnUnreachable) {
+					// Process teardown: stop local watchers without removing transport files
+					// while the remote pane is not confirmed closed; stale sweep reclaims them
+					// after this process exits.
+					stopped = true;
+					unsubscribeMoved?.();
+					unsubscribeGone?.();
+					stream?.stop();
+					if (chooserTimer) clearInterval(chooserTimer);
+					chooserTimer = null;
+				}
+				return false;
+			}
 			stream?.stop();
 			stop("stopped");
-			await options.mux.closePane(currentPane.paneId);
 			removeTransportFiles();
+			return true;
 		},
 	};
 	return { status: "opened", session };

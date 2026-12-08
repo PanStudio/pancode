@@ -349,6 +349,51 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		}
 	};
 
+	const notifyPaneGone = (record: MuxPaneRecord): void => {
+		for (const handler of paneGoneHandlers) {
+			try {
+				handler(record);
+			} catch (error) {
+				log("debug", `mux pane-gone handler threw: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+	};
+
+	/**
+	 * Reconcile tracked ownership against one authoritative host snapshot.
+	 * Shared by reconnect resync and explicit successful `liveSnapshot()` calls:
+	 * drops confirmed absent records (notifying owners once), updates live
+	 * tab/workspace moves, and prunes retired owned tabs.
+	 */
+	const reconcileSnapshot = (snapshot: MuxSnapshot, source: "resync" | "snapshot"): void => {
+		pruneOwnedTabs(ownedTabs, snapshot.tabs);
+		const dropped = registry.reconcile(snapshot.panes.map((pane) => pane.paneId));
+		for (const record of dropped) {
+			docks?.notePaneGone(record.ref.paneId);
+			failedUtilityPanes.delete(record.ref.paneId);
+			notifyPaneGone(record);
+		}
+		const byId = new Map(snapshot.panes.map((pane) => [pane.paneId, pane]));
+		for (const record of registry.list()) {
+			const livePane = byId.get(record.ref.paneId);
+			if (livePane && (livePane.tabId !== record.ref.tabId || livePane.workspaceId !== record.ref.workspaceId)) {
+				followMove(record.ref.paneId, {
+					paneId: livePane.paneId,
+					tabId: livePane.tabId,
+					workspaceId: livePane.workspaceId,
+				});
+			}
+		}
+		if (dropped.length > 0) {
+			log(
+				"info",
+				source === "resync"
+					? `mux reconciled ${dropped.length} pane(s) closed while the socket was down`
+					: `mux reconciled ${dropped.length} absent pane(s) from live snapshot`,
+			);
+		}
+	};
+
 	const closePane = async (paneId: string): Promise<boolean> => {
 		// The ownership rule, restated for the operator-facing path: `/panes
 		// close` addresses panes by id and must refuse anything the registry
@@ -382,6 +427,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		failedUtilityPanes,
 		attempt,
 		followMove,
+		reconcileSnapshot,
 	};
 	const dockAndAdoptOps = createDockAndAdoptOps(runtimeCtx, closePane);
 
@@ -418,13 +464,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 				exitedPanes.delete(name.toLowerCase());
 			}
 			log("debug", `mux pane ${event.paneId} left on ${event.kind}; dropped from the registry`);
-			for (const handler of paneGoneHandlers) {
-				try {
-					handler(dropped);
-				} catch (error) {
-					log("debug", `mux pane-gone handler threw: ${error instanceof Error ? error.message : String(error)}`);
-				}
-			}
+			notifyPaneGone(dropped);
 		}
 	};
 
@@ -693,32 +733,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					// A reconnect means events were missed. The snapshot is the authority
 					// on which panes still exist, so anything PanCode thinks it owns that is
 					// absent from it is gone.
-					pruneOwnedTabs(ownedTabs, snapshot.tabs);
-					const dropped = registry.reconcile(snapshot.panes.map((pane) => pane.paneId));
-					for (const record of dropped) {
-						docks?.notePaneGone(record.ref.paneId);
-						for (const handler of paneGoneHandlers) {
-							try {
-								handler(record);
-							} catch (error) {
-								log("debug", `mux pane-gone handler threw: ${error instanceof Error ? error.message : String(error)}`);
-							}
-						}
-					}
-					const byId = new Map(snapshot.panes.map((pane) => [pane.paneId, pane]));
-					for (const record of registry.list()) {
-						const livePane = byId.get(record.ref.paneId);
-						if (livePane && (livePane.tabId !== record.ref.tabId || livePane.workspaceId !== record.ref.workspaceId)) {
-							followMove(record.ref.paneId, {
-								paneId: livePane.paneId,
-								tabId: livePane.tabId,
-								workspaceId: livePane.workspaceId,
-							});
-						}
-					}
-					if (dropped.length > 0) {
-						log("info", `mux reconciled ${dropped.length} pane(s) closed while the socket was down`);
-					}
+					reconcileSnapshot(snapshot, "resync");
 				},
 			});
 		} catch (error) {

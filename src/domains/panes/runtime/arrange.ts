@@ -241,7 +241,8 @@ interface MuxTabLayoutOps {
 
 /** Tab ownership, live snapshot, resize, park/wake, rename and arrange operations for `createMuxRuntime`. */
 export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
-	const { detection, registry, anchorPaneId, docks, ownedTabs, exitedPanes, attempt, followMove } = ctx;
+	const { detection, registry, anchorPaneId, docks, ownedTabs, exitedPanes, attempt, followMove, reconcileSnapshot } =
+		ctx;
 	return {
 		async zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean> {
 			if (anchorPaneId === null) return false;
@@ -452,18 +453,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 				"liveSnapshot",
 				async (live) => {
 					const snap = await live.snapshot();
-					pruneOwnedTabs(ownedTabs, snap.tabs);
-					const byId = new Map(snap.panes.map((pane) => [pane.paneId, pane]));
-					for (const record of registry.list()) {
-						const livePane = byId.get(record.ref.paneId);
-						if (livePane && (livePane.tabId !== record.ref.tabId || livePane.workspaceId !== record.ref.workspaceId)) {
-							followMove(record.ref.paneId, {
-								paneId: livePane.paneId,
-								tabId: livePane.tabId,
-								workspaceId: livePane.workspaceId,
-							});
-						}
-					}
+					reconcileSnapshot(snap, "snapshot");
 					return snap;
 				},
 				null,

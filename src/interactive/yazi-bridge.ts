@@ -375,29 +375,49 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		clearLiveness();
 		livenessTimer = setTimeout(() => {
 			if (disposed || ownGeneration !== generation || sawLine || active === null) return;
-			const stale = active;
-			active = null;
-			if (stale.visibility() === "hidden" || !explicitlyShown || !deps.mux?.available()) {
-				// Nobody asked to switch into this tab yet (or it was hidden again, or the host dropped),
-				// so a silent failure closes it quietly; the next explicit open reports what went wrong.
+			if (!deps.mux?.available()) {
+				// Transient host loss cannot prove the process died or close its pane;
+				// preserve the existing session and transport until authoritative host evidence.
 				explicitlyShown = false;
-				void stale.close();
 				return;
 			}
-			deps.notice("warning", "the files pane did not report back in time; reopening it in pick mode");
-			void stale.close().finally(() => {
-				if (disposed || ownGeneration !== generation) return;
+			const stale = active;
+			if (stale.visibility() === "hidden" || !explicitlyShown) {
+				// Nobody asked to switch into this tab yet (or it was hidden again), so a silent
+				// failure closes it quietly; the next explicit open reports what went wrong.
+				explicitlyShown = false;
 				void serial(async () => {
-					if (disposed || ownGeneration !== generation) return;
+					if (disposed || ownGeneration !== generation || sawLine || active !== stale) return;
+					if ((await stale.close()) !== false && active === stale) {
+						active = null;
+					}
+				});
+				return;
+			}
+			void serial(async () => {
+				if (disposed || ownGeneration !== generation || sawLine || active !== stale) return;
+				if (!deps.mux?.available()) {
+					explicitlyShown = false;
+					return;
+				}
+				const closed = await stale.close();
+				if (closed === false) {
+					explicitlyShown = false;
+					return;
+				}
+				if (active === stale) active = null;
+				if (disposed || ownGeneration !== generation) return;
+				deps.notice("warning", "the files pane did not report back in time; reopening it in pick mode");
+				try {
 					const reopened = await start("chooser", profileMode, false, true);
 					if (reopened.status === "missing-binary") deps.notice("warning", reopened.detail);
 					else if (reopened.status === "profile-error" || reopened.status === "unavailable") {
 						deps.notice("warning", `files pane could not reopen in pick mode: ${reopened.reason}`);
 					}
-				}).catch((error: unknown) => {
+				} catch (error: unknown) {
 					const reason = error instanceof Error ? error.message : String(error);
 					deps.notice("warning", `files pane could not reopen in pick mode: ${reason}`);
-				});
+				}
 			});
 		}, deps.livenessMs ?? YAZI_LIVENESS_MS);
 		livenessTimer.unref();
@@ -441,16 +461,6 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 				`${batch.truncated} file-pane path${batch.truncated === 1 ? " was" : "s were"} omitted by the pick limits`,
 			);
 		}
-	};
-
-	const dropUnreachableSession = (): void => {
-		const stale = active;
-		if (stale === null) return;
-		generation += 1;
-		clearLiveness();
-		explicitlyShown = false;
-		active = null;
-		void stale.close();
 	};
 
 	const runFallbackChooser = async (profileMode: YaziProfileMode): Promise<YaziBridgeOpenResult> => {
@@ -526,7 +536,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		});
 		if (result.status !== "opened") return result;
 		if (disposed || ownGeneration !== generation) {
-			await result.session.close();
+			await result.session.close({ detachOnUnreachable: disposed });
 			return { status: "unavailable", reason: "the file pane was closed while it was opening" };
 		}
 		active = result.session;
@@ -535,11 +545,16 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		if (!hidden && focus) {
 			const focused = await mux.focusPane(result.session.pane.paneId);
 			if (!focused) {
+				explicitlyShown = false;
 				if (!mux.available()) {
-					dropUnreachableSession();
+					// Transient host loss right after creating the pane: keep `active` and its
+					// transport intact so explicit fallback does not destroy a live Files process.
 					return { status: "unavailable", reason: "the pane host is not reachable" };
 				}
-				explicitlyShown = false;
+				await mux.liveSnapshot?.();
+				if (!mux.available()) {
+					return { status: "unavailable", reason: "the pane host is not reachable" };
+				}
 				if (mode === "companion" && active === result.session) {
 					armLiveness(ownGeneration, profileMode);
 				}
@@ -553,16 +568,17 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 	};
 
 	/**
-	 * The pane host is the authority on whether the pane exists. `active` lags
-	 * it by one event at most, but a caller deciding between open and close
-	 * must not be told a pane is open when herdr already reported it gone or
-	 * the host is unreachable.
+	 * Authoritative host state governs whether `active` still exists. A transient
+	 * transport drop leaves the tracked record in `mux.list()` so monitoring and
+	 * transport stay intact until a close event, reconnect resync, or successful
+	 * `liveSnapshot()` confirms the pane left.
 	 */
-	const liveSession = (): YaziSession | null => {
+	const trackedSession = (): YaziSession | null => {
 		if (active === null) return null;
 		const mux = deps.mux;
-		if (!mux?.available()) return null;
-		if (!mux.list().some((record) => record.ref.paneId === active?.pane.paneId)) {
+		if (mux && !mux.list().some((record) => record.ref.paneId === active?.pane.paneId)) {
+			clearLiveness();
+			explicitlyShown = false;
 			active = null;
 			return null;
 		}
@@ -572,15 +588,17 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 	const closeActive = async (): Promise<boolean> => {
 		explicitTouched = true;
 		explicitlyShown = false;
-		const session = liveSession() ?? active;
+		const session = trackedSession();
 		if (session === null) return false;
+		if (!deps.mux?.available()) return false;
+		const closed = await session.close();
+		if (closed === false) return false;
 		generation += 1;
 		clearLiveness();
-		active = null;
-		await session.close();
-		// Closing the dock the operator was looking at would otherwise leave
+		if (active === session) active = null;
+		// Closing the tab the operator was looking at would otherwise leave
 		// focus wherever herdr puts it after a close, which is not the composer.
-		await deps.mux?.focusSelf();
+		await deps.mux.focusSelf();
 		return true;
 	};
 
@@ -588,9 +606,9 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		options: { once?: boolean; hidden?: boolean; focus?: boolean; ifClosed?: boolean } = {},
 	): Promise<YaziBridgeOpenResult> => {
 		if (disposed) return { status: "unavailable", reason: "the files pane bridge is closed" };
-		const existing = liveSession();
-		if (options.ifClosed && (explicitTouched || existing !== null)) {
-			return existing
+		const existing = trackedSession();
+		if (options.ifClosed && explicitTouched) {
+			return existing && deps.mux?.available()
 				? { status: "opened", mode: existing.mode, paneId: existing.pane.paneId, existing: true }
 				: { status: "unavailable", reason: "the files tab was already managed by the operator", skipped: true };
 		}
@@ -601,11 +619,15 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		if (!deps.mux?.available()) {
 			// Boot preparation, background opens, and non-focus wakes must never fall through
 			// to a blocking full-screen chooser if the host dropped after scheduling.
+			// Transient host loss does not prove an existing Files pane died: preserve
+			// `active` and its transport across explicit fallback until authoritative host evidence.
 			if (nonblocking) {
 				return { status: "unavailable", reason: "a background or boot files tab needs a connected pane host" };
 			}
-			dropUnreachableSession();
 			return await runFallbackChooser(settings.profile);
+		}
+		if (options.ifClosed && existing !== null) {
+			return { status: "opened", mode: existing.mode, paneId: existing.pane.paneId, existing: true };
 		}
 		if (existing) {
 			if (options.hidden) {
@@ -620,54 +642,73 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 			const wantsExplicitWatch = !options.ifClosed && focus;
 			const needsLivenessUpgrade = wantsExplicitWatch && !sawLine && existing.mode === "companion" && !explicitlyShown;
 			if (revealed || needsLivenessUpgrade) clearLiveness();
+			let confirmedGone = false;
 			if (revealed) {
 				const reason = await existing.show();
 				if (reason !== null) {
 					if (!deps.mux.available()) {
-						dropUnreachableSession();
 						if (!nonblocking) return await runFallbackChooser(settings.profile);
 						return { status: "unavailable", reason: "a background or boot files tab needs a connected pane host" };
 					}
-					if (!sawLine && existing.mode === "companion" && active === existing) {
-						armLiveness(generation, settings.profile);
+					await deps.mux.liveSnapshot?.();
+					if (!deps.mux.available()) {
+						if (!nonblocking) return await runFallbackChooser(settings.profile);
+						return { status: "unavailable", reason: "a background or boot files tab needs a connected pane host" };
 					}
-					return { status: "unavailable", reason };
+					if (trackedSession() === null) {
+						confirmedGone = true;
+					} else {
+						if (!sawLine && existing.mode === "companion" && active === existing) {
+							armLiveness(generation, settings.profile);
+						}
+						return { status: "unavailable", reason };
+					}
 				}
 			}
-			if (focus) {
+			if (!confirmedGone && focus) {
 				const focused = await deps.mux.focusPane(existing.pane.paneId);
 				if (!focused) {
 					if (!deps.mux.available()) {
-						dropUnreachableSession();
 						if (!nonblocking) return await runFallbackChooser(settings.profile);
 						return { status: "unavailable", reason: "a background or boot files tab needs a connected pane host" };
 					}
-					if ((revealed || needsLivenessUpgrade) && !sawLine && existing.mode === "companion" && active === existing) {
-						armLiveness(generation, settings.profile);
+					await deps.mux.liveSnapshot?.();
+					if (!deps.mux.available()) {
+						if (!nonblocking) return await runFallbackChooser(settings.profile);
+						return { status: "unavailable", reason: "a background or boot files tab needs a connected pane host" };
 					}
-					return { status: "unavailable", reason: "could not focus the files tab" };
+					if (trackedSession() === null) {
+						confirmedGone = true;
+					} else {
+						if ((revealed || needsLivenessUpgrade) && !sawLine && existing.mode === "companion" && active === existing) {
+							armLiveness(generation, settings.profile);
+						}
+						return { status: "unavailable", reason: "could not focus the files tab" };
+					}
 				}
 			}
-			if (wantsExplicitWatch) {
-				explicitlyShown = true;
+			if (!confirmedGone) {
+				if (wantsExplicitWatch) {
+					explicitlyShown = true;
+				}
+				if ((revealed || needsLivenessUpgrade) && !sawLine && existing.mode === "companion" && active === existing) {
+					armLiveness(generation, settings.profile);
+				}
+				const cwd = deps.getCwd();
+				// Follow PanCode's directory only when it moved: a reveal keeps Yazi where
+				// the operator left it.
+				if (settings.followCwd && cwd !== syncedCwd && (await existing.pushCwd(cwd))) {
+					paneCwd = cwd;
+					syncedCwd = cwd;
+				}
+				return {
+					status: "opened",
+					mode: existing.mode,
+					paneId: existing.pane.paneId,
+					existing: true,
+					...(revealed ? { revealed: true } : {}),
+				};
 			}
-			if ((revealed || needsLivenessUpgrade) && !sawLine && existing.mode === "companion" && active === existing) {
-				armLiveness(generation, settings.profile);
-			}
-			const cwd = deps.getCwd();
-			// Follow PanCode's directory only when it moved: a reveal keeps Yazi where
-			// the operator left it.
-			if (settings.followCwd && cwd !== syncedCwd && (await existing.pushCwd(cwd))) {
-				paneCwd = cwd;
-				syncedCwd = cwd;
-			}
-			return {
-				status: "opened",
-				mode: existing.mode,
-				paneId: existing.pane.paneId,
-				existing: true,
-				...(revealed ? { revealed: true } : {}),
-			};
 		}
 		const mode = options.once || settings.profile === "user" ? "chooser" : settings.mode;
 		const started = await start(mode, settings.profile, options.hidden === true, focus);
@@ -680,12 +721,12 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 	const hideNow = async (): Promise<YaziBridgeHideResult> => {
 		explicitTouched = true;
 		explicitlyShown = false;
-		const session = liveSession();
+		const session = trackedSession();
 		if (session === null) {
-			if (active !== null && !deps.mux?.available()) {
-				return { status: "unavailable", reason: "the pane host is not reachable" };
-			}
 			return { status: "unavailable", reason: "the files tab is not open" };
+		}
+		if (!deps.mux?.available()) {
+			return { status: "unavailable", reason: "the pane host is not reachable" };
 		}
 		const reason = await session.hide();
 		return reason === null ? { status: "hidden" } : { status: "unavailable", reason };
@@ -699,13 +740,13 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 			return serial(closeActive);
 		},
 		isOpen(): boolean {
-			return liveSession() !== null;
+			return trackedSession() !== null;
 		},
 		visibility(): "visible" | "hidden" | "closed" {
-			return liveSession()?.visibility() ?? "closed";
+			return trackedSession()?.visibility() ?? "closed";
 		},
 		status(): Readonly<YaziBridgeStatus> {
-			const current = liveSession();
+			const current = trackedSession();
 			const snapshot = current?.snapshot();
 			return {
 				mode: current?.mode ?? "closed",
@@ -723,7 +764,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 			clearLiveness();
 			const closing = active;
 			active = null;
-			if (closing) void closing.close();
+			if (closing) void closing.close({ detachOnUnreachable: true });
 		},
 	};
 }

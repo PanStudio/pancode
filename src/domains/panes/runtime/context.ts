@@ -13,6 +13,7 @@ import {
 	type MuxPanePlacement,
 	type MuxPanePurpose,
 	type MuxPaneRef,
+	type MuxSnapshot,
 } from "../types.js";
 
 /** Metadata source for everything PanCode's pane layer writes. */
@@ -96,6 +97,7 @@ export interface MuxRuntimeContext {
 		onError?: (error: unknown) => void,
 	) => Promise<T>;
 	followMove: (previousPaneId: string, ref: MuxPaneRef) => void;
+	reconcileSnapshot: (snapshot: MuxSnapshot, source: "resync" | "snapshot") => void;
 }
 
 /** Drop entries from `ownedTabs` that are no longer present in `liveTabs`. */
