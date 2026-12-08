@@ -11,6 +11,7 @@ import type {
 	TaskBoardTask,
 } from "../domains/session/task-board.js";
 import {
+	hasRunInFlight,
 	observedTaskChecks,
 	taskBoardCounts,
 	taskCompletionStanding,
@@ -25,7 +26,7 @@ import type { RowBudgetedBody } from "./overlay-frame.js";
 import { buildHint, cutRowWithEllipsis, fitRow, selectionMark, showPancodeOverlayFrame } from "./overlay-frame.js";
 import { confirmOnceRail } from "./overlays/confirm-once.js";
 import type { PancodeToken } from "./theme/index.js";
-import { fitUnits, GLYPH, onRaisedTheme, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
+import { GLYPH, onRaisedTheme, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import { roomyWorkPage, WORK_CARD_GAP, workPageDeck, workPageTop } from "./work-page.js";
 
@@ -62,18 +63,23 @@ function taskOriginLabel(task: TaskBoardTask): string | null {
 	return task.origin === "user" ? `operator ${task.userTaskId ?? "step"}` : null;
 }
 
+/** An active row whose dispatched runs are still going: its work is with them until they report. */
+function taskIsWaiting(task: TaskBoardTask): boolean {
+	return task.status === "active" && hasRunInFlight(task);
+}
+
 /**
- * Current work first, then what stands in its way and what is next, then what
- * settled, with a claim the record does not back above one it does. Ids keep the
- * plan's order, so a row can still be placed in it.
+ * Current work first, then work waiting on its runs, what stands in its way and what is next, then what settled,
+ * with a claim the record does not back above one it does. Ids keep the plan's order, so a row can still be placed
+ * in it.
  */
 function taskReadingRank(task: TaskBoardTask): number {
-	if (task.status === "active") return 0;
-	if (task.status === "blocked") return 1;
-	if (task.status === "pending") return 2;
-	if (task.status === "cancelled") return 6;
+	if (task.status === "active") return taskIsWaiting(task) ? 1 : 0;
+	if (task.status === "blocked") return 2;
+	if (task.status === "pending") return 3;
+	if (task.status === "cancelled") return 7;
 	const standing = taskCompletionStanding(task);
-	return standing === "unverified" ? 3 : standing === "claim only" ? 4 : 5;
+	return standing === "unverified" ? 4 : standing === "claim only" ? 5 : 6;
 }
 
 /** A row the operator can still drop: not yet settled. */
@@ -88,22 +94,41 @@ function tasksInReadingOrder(tasks: ReadonlyArray<TaskBoardTask>): TaskBoardTask
 		.map(({ task }) => task);
 }
 
-/** A done task's standing in the words a person reads: whether a check PanCode saw backs it, not the record's term. */
-const STANDING_WORDS: Readonly<Record<ReturnType<typeof taskCompletionStanding> & string, string>> = {
-	checked: "checked",
-	"claim only": "not checked",
-	unverified: "unverified",
-};
+/** `waiting on 2 scout runs`: what an active row waits for while its dispatched runs are still going. */
+function waitingWords(task: TaskBoardTask): string {
+	const running = (task.runs ?? []).filter((run) => !run.outcome);
+	const agents = new Set(running.map((run) => run.agent));
+	const [only] = agents;
+	const who = agents.size === 1 && only ? `${only} ` : "";
+	return `waiting on ${running.length} ${who}${running.length === 1 ? "run" : "runs"}`;
+}
 
-/** The words after a task's title: its state, what the record says of a done one, and whose it is. */
+/** A live row's runs in a few words; a settled row names them only when one ended other than succeeded. */
+function taskRunsClause(task: TaskBoardTask): string | null {
+	if (!taskIsLive(task) && (task.runs ?? []).every((run) => run.outcome === "succeeded")) return null;
+	return taskRunsSummary(task);
+}
+
+/**
+ * The words after a task's title: its state, a check that backs or contradicts a done one, and whose it is. A done
+ * row no check backs says only `done`: on a board whose checks run elsewhere every row would repeat `not checked`,
+ * and the selected row's receipt still says no check is on record.
+ */
 function taskStateClause(task: TaskBoardTask): string {
 	const standing = taskCompletionStanding(task);
 	const contradicted = standing === "unverified" && observedTaskChecks(task).failed.length > 0;
+	const waiting = taskIsWaiting(task);
 	return [
-		standing === "unverified" ? "claimed done" : STATUS_PRESENTATION[task.status].label,
-		contradicted ? "check failed" : standing === null ? null : STANDING_WORDS[standing],
+		waiting ? waitingWords(task) : standing === "unverified" ? "claimed done" : STATUS_PRESENTATION[task.status].label,
+		standing === "checked"
+			? "checked"
+			: standing === "unverified"
+				? contradicted
+					? "check failed"
+					: "unverified"
+				: null,
 		taskOriginLabel(task),
-		taskRunsSummary(task),
+		waiting ? null : taskRunsClause(task),
 	]
 		.filter((part): part is string => part !== null)
 		.join(` ${GLYPH.sep} `);
@@ -125,6 +150,9 @@ function taskPresentation(task: TaskBoardTask): { glyph: string; token: PancodeT
 /** A row a tight width cuts in its title, so the state beside the title stays readable. */
 const TASK_TITLE_FLOOR = 12;
 
+/** Where the rows under a task start: under its title, past the selection mark, the glyph and the id. */
+const UNDER_ROW = " ".repeat(9);
+
 function taskTitle(text: string, selected: boolean, settled = false): string {
 	if (selected) return pancodeTheme().style("selectedOption", text, { bold: true, bg: "selectionBackground" });
 	return settled ? dim(text) : muted(text);
@@ -138,15 +166,28 @@ function entryRows(prefix: string, value: string, width: number, page: boolean):
 	return visibleWidth(prefix) < width ? wrapTaskProse(prefix, value, width) : wrapTextWithAnsi(row, width);
 }
 
-function taskRows(task: TaskBoardTask, width: number, selected: boolean, page: boolean): string[] {
-	const presentation = taskPresentation(task);
-	const glyph = pancodeTheme().fg(presentation.token, presentation.glyph);
-	const lead = `${selectionMark(selected)} ${glyph} ${dim(task.id.padEnd(4))} `;
-	const clause = ` ${GLYPH.sep} ${taskStateClause(task)}`;
-	const room = Math.max(TASK_TITLE_FLOOR, width - visibleWidth(lead) - visibleWidth(clause));
-	const title = page ? task.title : truncateToWidth(task.title, room, GLYPH.ellipsis, false);
-	const value = taskTitle(title, selected, task.status === "completed" || task.status === "cancelled");
-	return entryRows(lead, `${value}${dim(clause)}`, width, page);
+interface TaskRowParts {
+	/** The state glyph, already inked. */
+	glyph: string;
+	id: string;
+	title: string;
+	/** The plain words after the title. */
+	clause: string;
+	selected: boolean;
+	settled: boolean;
+}
+
+/**
+ * One row for every kind of task: agent, operator and history. The title is cut so the state after it always shows;
+ * only the selected row wraps the whole title.
+ */
+function taskRow({ glyph, id, title, clause, selected, settled }: TaskRowParts, width: number): string[] {
+	const lead = `${selectionMark(selected)} ${glyph} ${dim(id.padEnd(4))} `;
+	const after = dim(` ${GLYPH.sep} ${clause}`);
+	if (selected) return wrapTaskProse(lead, `${taskTitle(title, true)}${after}`, width);
+	const room = Math.max(TASK_TITLE_FLOOR, width - visibleWidth(lead) - visibleWidth(after));
+	const cut = truncateToWidth(title, room, GLYPH.ellipsis, false);
+	return [fitRow(`${lead}${taskTitle(cut, false, settled)}${after}`, width)];
 }
 
 function wrapTaskProse(prefix: string, prose: string, width: number): string[] {
@@ -167,42 +208,145 @@ function observedCheckRows(task: TaskBoardTask, width: number, passed = true): s
 			theme.fg("success", `${check.name} passed at ${stampLocal(check.observedAt)}`),
 		),
 	];
-	return facts.flatMap((fact) => wrapTaskProse(`       ${dim("check")} `, fact, width));
+	return facts.flatMap((fact) => wrapTaskProse(`${UNDER_ROW}${dim("check")} `, fact, width));
+}
+
+/** A required check a done row has no recorded pass for; a failed one already reads on its own observed row. */
+function owedCheckRows(task: TaskBoardTask, width: number): string[] {
+	const owed = unverifiedTaskChecks(task)?.noRecordedPass ?? [];
+	if (owed.length === 0) return [];
+	const theme = pancodeTheme();
+	const words = owed.map((check) => `${check} has no recorded pass`).join("; ");
+	return wrapTaskProse(`${UNDER_ROW}${theme.fg("warning", "unverified")} `, theme.fg("warning", words), width);
+}
+
+/** A note as one line, its runs of whitespace one space. */
+function oneLine(text: string): string {
+	return text.replace(/\s+/g, " ").trim();
+}
+
+/** The newest line of a note kept as a log: lines are appended, so the last one is the latest. */
+function latestNoteLine(note: string | undefined): string | null {
+	return (
+		(note ?? "")
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0)
+			.at(-1) ?? null
+	);
+}
+
+/** The latest word on a row: a blocked reason, which reads in warning ink, or any other note, which stays quiet. */
+interface TaskNote {
+	text: string;
+	blocked: boolean;
+}
+
+/** Why a board row is blocked or dropped, what its done note says, or the newest line of its operator task's note. */
+function boardTaskNote(task: TaskBoardTask, userTasks: ReadonlyArray<UserTask>): TaskNote | null {
+	if (task.status === "blocked") return task.reason ? { text: task.reason, blocked: true } : null;
+	if (task.status === "completed") return task.evidence ? { text: task.evidence, blocked: false } : null;
+	if (task.status === "cancelled") return task.reason ? { text: task.reason, blocked: false } : null;
+	const linked = task.userTaskId === undefined ? undefined : userTasks.find((item) => item.id === task.userTaskId);
+	const latest = latestNoteLine(linked?.note);
+	return latest === null ? null : { text: latest, blocked: false };
+}
+
+/** Why an operator task is blocked, or the newest line of its note. */
+function userTaskNote(task: UserTask): TaskNote | null {
+	if (task.status === "blocked" && task.blockedReason) return { text: task.blockedReason, blocked: true };
+	const latest = latestNoteLine(task.note);
+	return latest === null ? null : { text: latest, blocked: false };
+}
+
+/** The note under a row: one line cut to the width, or all of it wrapped when the row shows its receipt. */
+function noteRows(note: TaskNote | null, width: number, whole: boolean, label?: string): string[] {
+	if (note === null) return [];
+	const head = note.blocked ? "blocked" : label;
+	const prefix = `${UNDER_ROW}${head ? `${dim(head)} ` : ""}`;
+	const ink = (text: string): string => (note.blocked ? pancodeTheme().fg("warning", text) : muted(text));
+	return whole ? wrapTaskProse(prefix, ink(note.text), width) : [fitRow(`${prefix}${ink(oneLine(note.text))}`, width)];
+}
+
+/** Each dispatched run of a task: its id, its agent and how it ended. */
+function runRows(task: TaskBoardTask, width: number): string[] {
+	return (task.runs ?? []).map((run) =>
+		fitRow(
+			`${UNDER_ROW}${dim("run")} ${muted(run.id)} ${dim(`${run.agent} ${GLYPH.sep} ${run.outcome ?? "running"}`)}`,
+			width,
+		),
+	);
 }
 
 /**
- * The rows under a task. `full` is the evidence a reader trusts the row by: passed checks, the agent's own words, why
- * it was dropped. Without it only what stands in the way stays, because state is never tier-gated: a failed check, a
- * claim no check backs, and the reason a task is blocked.
+ * The receipt under a board task: the evidence a reader trusts the row by. Every check the tier's evidence budget
+ * admits (a failed or owed one always shows), the agent's own words, why it was blocked or dropped, its operator
+ * task's note and its runs.
  */
-function taskReceiptRows(task: TaskBoardTask, width: number, full = true, showPassedChecks = full): string[] {
-	const theme = pancodeTheme();
+function boardTaskReceiptRows(
+	task: TaskBoardTask,
+	userTasks: ReadonlyArray<UserTask>,
+	width: number,
+	passedChecks: boolean,
+): string[] {
+	const checks = [...observedCheckRows(task, width, passedChecks), ...owedCheckRows(task, width)];
+	const recorded = observedTaskChecks(task);
+	const noneRecorded =
+		recorded.passed.length === 0 && recorded.failed.length === 0 && unverifiedTaskChecks(task) === null;
+	const note = boardTaskNote(task, userTasks);
+	const rows: string[] = [];
 	if (task.status === "completed") {
-		const rows = observedCheckRows(task, width, showPassedChecks);
-		const unverified = unverifiedTaskChecks(task);
-		// A failed check already reads on its own observed row with its time.
-		if (unverified && unverified.noRecordedPass.length > 0) {
-			const owed = unverified.noRecordedPass.map((check) => `${check} has no recorded pass`).join("; ");
-			rows.push(...wrapTaskProse(`       ${theme.fg("warning", "unverified")} `, theme.fg("warning", owed), width));
-		}
-		if (!full) return rows;
-		if (!unverified && rows.length === 0)
-			rows.push(...wrapTaskProse(`       ${dim("check")} `, dim("none on record"), width));
+		rows.push(...checks);
+		if (noneRecorded) rows.push(...wrapTaskProse(`${UNDER_ROW}${dim("check")} `, dim("none on record"), width));
 		// The completion claim already carries any run id it mentions, so no derived
 		// `evidence:<runId>` suffix is appended; it would repeat that id on one line.
-		if (task.evidence) rows.push(...wrapTaskProse(`       ${dim("agent said")} `, muted(task.evidence), width));
-		return rows;
-	}
-	if (task.status === "blocked" && task.reason) {
-		return [
-			...wrapTaskProse(`       ${dim("blocked")} `, theme.fg("warning", task.reason), width),
-			...observedCheckRows(task, width, showPassedChecks),
-		];
-	}
-	if (task.status === "cancelled" && task.reason && full) {
-		return wrapTaskProse(`       ${dim("dropped")} `, muted(task.reason), width);
-	}
-	return [];
+		if (task.evidence) rows.push(...wrapTaskProse(`${UNDER_ROW}${dim("agent said")} `, muted(task.evidence), width));
+	} else if (task.status === "blocked") rows.push(...noteRows(note, width, true), ...checks);
+	else rows.push(...noteRows(note, width, true, task.status === "cancelled" ? "dropped" : "note"));
+	return [...rows, ...runRows(task, width)];
+}
+
+type ReceiptScope = ReturnType<typeof receiptScope>;
+
+/** How much shows under a row at this tier: whose receipt, and whether a passed check earns a row in it. */
+interface RowDetail {
+	scope: ReceiptScope;
+	/** The tier's evidence budget; a failed or owed check is state and shows at every tier. */
+	passedChecks: boolean;
+}
+
+function rowDetail(): RowDetail {
+	return { scope: receiptScope(), passedChecks: tierPolicy().evidence };
+}
+
+/**
+ * A board task and the rows under it. Its receipt shows by the tier's scope; without it the row keeps one line of its
+ * latest note (at compact only while it is live) and what contradicts its record, because state is never tier-gated.
+ */
+function boardTaskRows(
+	task: TaskBoardTask,
+	userTasks: ReadonlyArray<UserTask>,
+	width: number,
+	selected: boolean,
+	{ scope, passedChecks }: RowDetail,
+	overrides: boolean,
+): string[] {
+	const presentation = taskPresentation(task);
+	const live = taskIsLive(task);
+	const glyph = pancodeTheme().fg(presentation.token, presentation.glyph);
+	const row = taskRow(
+		{ glyph, id: task.id, title: task.title, clause: taskStateClause(task), selected, settled: !live },
+		width,
+	);
+	const under =
+		scope === "all" || (scope === "selected" && selected)
+			? boardTaskReceiptRows(task, userTasks, width, passedChecks)
+			: [
+					...(scope !== "adverse" || live ? noteRows(boardTaskNote(task, userTasks), width, false) : []),
+					...observedCheckRows(task, width, false),
+					...owedCheckRows(task, width),
+				];
+	return [...row, ...(overrides ? overrideRows(task, userTasks, width) : []), ...under];
 }
 
 /** An operator's call on a linked task that the agent's row has not caught up with: done or dropped while the row is still open. */
@@ -217,7 +361,7 @@ function overrideRows(task: TaskBoardTask, userTasks: ReadonlyArray<UserTask>, w
 	if (override === null) return [];
 	const words = `you marked ${override.id} ${override.status === "done" ? "done" : "dropped"}; this row is the agent's and stays open until it acts`;
 	return wrapTaskProse(
-		`       ${pancodeTheme().fg("warning", "overridden")} `,
+		`${UNDER_ROW}${pancodeTheme().fg("warning", "overridden")} `,
 		pancodeTheme().fg("warning", words),
 		width,
 	);
@@ -258,18 +402,20 @@ function formatTasksOverlayBodyLines(
 		board.tasks.filter((task) => taskCompletionStanding(task) === standing).length;
 	const unverifiedCount = standingCount("unverified");
 	const checkedCount = standingCount("checked");
-	const claimCount = standingCount("claim only");
+	const waitingCount = board.tasks.filter(taskIsWaiting).length;
+	// Live work first, in the board's reading order, each count only when it is not zero; then what settled.
 	const chips = [
+		counts.active > waitingCount ? theme.fg("activity", `${counts.active - waitingCount} active`) : null,
+		waitingCount > 0 ? theme.fg("activity", `${waitingCount} waiting`) : null,
+		counts.blocked > 0 ? theme.fg("warning", `${counts.blocked} blocked`) : null,
+		counts.pending > 0 ? theme.fg("menuDescription", `${counts.pending} pending`) : null,
 		theme.fg(
 			counts.open > 0 || unverifiedCount > 0 ? "menuDescription" : "success",
 			`${counts.completed}/${counts.total} done`,
 		),
 		unverifiedCount > 0 ? theme.fg("warning", `${unverifiedCount} unverified`) : null,
-		counts.active > 0 ? theme.fg("activity", `${counts.active} active`) : null,
-		counts.blocked > 0 ? theme.fg("warning", `${counts.blocked} blocked`) : null,
 		counts.cancelled > 0 ? dim(`${counts.cancelled} dropped`) : null,
 		policy.provenance && checkedCount > 0 ? theme.fg("success", `${checkedCount} checked`) : null,
-		policy.provenance && claimCount > 0 ? dim(`${claimCount} ${STANDING_WORDS["claim only"]}`) : null,
 	].filter((chip): chip is string => chip !== null);
 	const sep = dim(` ${GLYPH.sep} `);
 	const chipsText = chips.join(sep);
@@ -291,22 +437,11 @@ function formatTasksOverlayBodyLines(
 								Math.max(1, width - SECTION_GUTTER.length),
 							).map((line) => fitRow(`${SECTION_GUTTER}${line}`, width))),
 				];
-	// The in-flight run ids render once, right under the title: full ids
-	// in muted, fitted so overflow drops whole ids behind a dim ellipsis.
-	const activeRuns = board.activeRunIds.map((runId) => runId.trim()).filter((runId) => runId.length > 0);
-	if (activeRuns.length > 0) {
-		lines.push(fitUnits(theme, `${dim("in flight")} `, activeRuns.map(muted), width));
-	}
 	const spans: TasksRowSpan[] = [];
-	const scope = receiptScope();
+	const detail = rowDetail();
 	for (const task of tasksInReadingOrder(board.tasks)) {
 		const line = lines.length;
-		const isSelected = selectedTaskId === task.id;
-		lines.push(...taskRows(task, width, isSelected, page));
-		lines.push(
-			...overrideRows(task, userTasks, width),
-			...taskReceiptRows(task, width, scope === "all" || (scope === "selected" && isSelected), policy.evidence),
-		);
+		lines.push(...boardTaskRows(task, userTasks, width, selectedTaskId === task.id, detail, true));
 		// The first task carries the board's title, counts and proof above it.
 		spans.push({ line, start: spans.length === 0 ? 0 : line, end: lines.length });
 	}
@@ -317,7 +452,9 @@ type TasksOverlaySelection =
 	| { kind: "current"; boardId: string; task: TaskBoardTask }
 	| { kind: "history"; board: SessionTaskHistoryBoard; task: TaskBoardTask }
 	| { kind: "artifact"; artifact: SessionArtifact }
-	| { kind: "user"; task: UserTask };
+	| { kind: "user"; task: UserTask }
+	/** The one row that folds the done and dropped operator tasks; Enter opens or closes it. */
+	| { kind: "settled" };
 
 export interface CompositeTasksOverlayState {
 	board: TaskBoardSnapshot | null;
@@ -326,6 +463,8 @@ export interface CompositeTasksOverlayState {
 	userTasks: ReadonlyArray<UserTask>;
 	selectedIndex?: number;
 	workspace?: string;
+	/** Whether the done and dropped operator tasks list under their folded row. */
+	showSettled?: boolean;
 }
 
 function terminalHistoryRows(
@@ -341,6 +480,39 @@ function terminalHistoryRows(
 	);
 }
 
+/** Live operator tasks by state, each state in the order the operator gave it; done and dropped fold below them. */
+const USER_TASK_RANK: Readonly<Record<UserTask["status"], number>> = {
+	open: 0,
+	handed: 1,
+	picked: 2,
+	blocked: 3,
+	done: 4,
+	dropped: 4,
+};
+
+function userTaskIsSettled(task: UserTask): boolean {
+	return task.status === "done" || task.status === "dropped";
+}
+
+type OperatorRow = Extract<TasksOverlaySelection, { kind: "user" | "settled" }>;
+
+/**
+ * The operator's tasks as their section lists them: the live ones first, then one row that folds the done and dropped
+ * ones, which list newest first while it is open. The sort is stable, so the operator's own order holds within a state.
+ */
+function operatorRows(tasks: ReadonlyArray<UserTask>, showSettled: boolean): OperatorRow[] {
+	const live: OperatorRow[] = tasks
+		.filter((task) => !userTaskIsSettled(task))
+		.sort((left, right) => USER_TASK_RANK[left.status] - USER_TASK_RANK[right.status])
+		.map((task) => ({ kind: "user", task }));
+	const settled = tasks.filter(userTaskIsSettled);
+	if (settled.length === 0) return live;
+	const newest = showSettled
+		? settled.sort((left, right) => (left.updatedAt < right.updatedAt ? 1 : left.updatedAt > right.updatedAt ? -1 : 0))
+		: [];
+	return [...live, { kind: "settled" }, ...newest.map((task): OperatorRow => ({ kind: "user", task }))];
+}
+
 function selectableRows(state: CompositeTasksOverlayState): TasksOverlaySelection[] {
 	return [
 		...tasksInReadingOrder(state.board?.tasks ?? []).map((task) => ({
@@ -349,7 +521,7 @@ function selectableRows(state: CompositeTasksOverlayState): TasksOverlaySelectio
 			task,
 		})),
 		// Current work first, the agent's and then the operator's own, then what earlier boards and runs left.
-		...state.userTasks.map((task) => ({ kind: "user" as const, task })),
+		...operatorRows(state.userTasks, state.showSettled === true),
 		...terminalHistoryRows(state.board, state.history).map(({ board, task }) => ({
 			kind: "history" as const,
 			board,
@@ -421,6 +593,7 @@ function isSameSelection(left: TasksOverlaySelection | undefined, right: TasksOv
 		return left.board.boardId === right.board.boardId && left.task.id === right.task.id;
 	}
 	if (left.kind === "artifact" && right.kind === "artifact") return left.artifact.path === right.artifact.path;
+	if (left.kind === "settled") return true;
 	return left.kind === "user" && right.kind === "user" && left.task.id === right.task.id;
 }
 
@@ -446,6 +619,35 @@ interface TaskSectionInfo {
 	remedy: string;
 }
 
+/**
+ * An operator task and the rows under it: its receipt (the blocked reason and the whole note) by the tier's scope,
+ * else one line of its latest word, at compact only while it is live.
+ */
+function userTaskRows(task: UserTask, width: number, selected: boolean, scope: ReceiptScope): string[] {
+	const presentation = USER_TASK_PRESENTATION[task.status];
+	const settled = userTaskIsSettled(task);
+	const glyph = pancodeTheme().fg(presentation.token, presentation.glyph);
+	const row = taskRow({ glyph, id: task.id, title: task.title, clause: task.status, selected, settled }, width);
+	if (scope === "all" || (scope === "selected" && selected)) {
+		const blocked = task.status === "blocked" && task.blockedReason ? { text: task.blockedReason, blocked: true } : null;
+		const note = task.note ? { text: task.note, blocked: false } : null;
+		return [...row, ...noteRows(blocked, width, true), ...noteRows(note, width, true, "note")];
+	}
+	return [...row, ...(scope !== "adverse" || !settled ? noteRows(userTaskNote(task), width, false) : [])];
+}
+
+/** The folded done and dropped operator tasks: how many, and the key that lists them. */
+function settledRow(tasks: ReadonlyArray<UserTask>, open: boolean, selected: boolean, width: number): string {
+	const done = tasks.filter((task) => task.status === "done").length;
+	const dropped = tasks.filter((task) => task.status === "dropped").length;
+	const facts = open
+		? ["newest first", "Enter hides them"]
+		: [...(done > 0 ? [`${done} done`] : []), ...(dropped > 0 ? [`${dropped} dropped`] : []), "Enter shows them"];
+	const lead = `${selectionMark(selected)} ${dim(GLYPH.submenu)} `;
+	const label = taskTitle(`${done + dropped} settled`, selected, true);
+	return fitRow(`${lead}${label}${dim(` ${GLYPH.sep} ${facts.join(` ${GLYPH.sep} `)}`)}`, width);
+}
+
 const TASK_SECTIONS = {
 	current: {
 		label: "Agent board",
@@ -459,7 +661,7 @@ const TASK_SECTIONS = {
 		missing: "none recorded",
 		remedy: "files the agent writes land here",
 	},
-} satisfies Record<TasksOverlaySelection["kind"], TaskSectionInfo>;
+} satisfies Record<Exclude<TasksOverlaySelection["kind"], "settled">, TaskSectionInfo>;
 
 interface TaskSection extends TasksOverlayLayout {
 	info: TaskSectionInfo;
@@ -574,27 +776,17 @@ function formatTaskSections(
 		section.spans.push({ line: start + headingRows, start: section.spans.length ? start : 0, end: section.lines.length });
 	};
 
-	const policy = tierPolicy();
 	const user = openSection(TASK_SECTIONS.user, userTasksSummary(state.userTasks));
-	const scope = receiptScope();
-	for (const task of state.userTasks) {
-		const rowSelection: TasksOverlaySelection = { kind: "user", task };
-		const presentation = USER_TASK_PRESENTATION[task.status];
-		const isSelected = isSameSelection(selected, rowSelection);
-		pushRow(user, [
-			...entryRows(
-				`${selectionMark(isSelected)} ${theme.fg(presentation.token, presentation.glyph)} ${dim(task.id.padEnd(4))} `,
-				`${taskTitle(task.title, isSelected)} ${dim(`${GLYPH.sep} ${task.status}`)}`,
-				width,
-				page,
-			),
-			...(task.status === "blocked" && task.blockedReason
-				? wrapTaskProse(`       ${dim("blocked")} `, theme.fg("warning", task.blockedReason), width)
-				: []),
-			...(task.note && (scope === "all" || (scope === "selected" && isSelected))
-				? wrapTaskProse(`       ${dim("note")} `, muted(task.note), width)
-				: []),
-		]);
+	const detail = rowDetail();
+	const showSettled = state.showSettled === true;
+	for (const row of operatorRows(state.userTasks, showSettled)) {
+		const isSelected = isSameSelection(selected, row);
+		pushRow(
+			user,
+			row.kind === "settled"
+				? [settledRow(state.userTasks, showSettled, isSelected, width)]
+				: userTaskRows(row.task, width, isSelected, detail.scope),
+		);
 	}
 
 	const historyRows = terminalHistoryRows(state.board, state.history);
@@ -604,23 +796,13 @@ function formatTaskSections(
 	let lastBoard: SessionTaskHistoryBoard | null = null;
 	for (const row of historyRows) {
 		const rowSelection: TasksOverlaySelection = { kind: "history", board: row.board, task: row.task };
-		const presentation = taskPresentation(row.task);
 		const isSelected = isSameSelection(selected, rowSelection);
 		const boardTitle =
 			row.board === lastBoard ? [] : entryRows(SECTION_GUTTER, theme.fg("sectionHeading", row.board.title), width, page);
 		lastBoard = row.board;
 		pushRow(
 			history,
-			[
-				...boardTitle,
-				...entryRows(
-					`${selectionMark(isSelected)} ${theme.fg(presentation.token, presentation.glyph)} ${dim(row.task.id.padEnd(4))} `,
-					`${taskTitle(row.task.title, isSelected)} ${dim(`${GLYPH.sep} ${taskStateClause(row.task)}`)}`,
-					width,
-					page,
-				),
-				...taskReceiptRows(row.task, width, scope === "all" || (scope === "selected" && isSelected), policy.evidence),
-			],
+			[...boardTitle, ...boardTaskRows(row.task, [], width, isSelected, detail, false)],
 			boardTitle.length,
 		);
 	}
@@ -709,10 +891,13 @@ function selectionAfterPage(
 
 /** The first row of the next or previous section that has rows, wrapping around. */
 function sectionJumpIndex(rows: ReadonlyArray<TasksOverlaySelection>, selected: number, direction: 1 | -1): number {
-	const kinds = [...new Set(rows.map((row) => row.kind))];
-	const at = Math.max(0, kinds.indexOf(rows[selected]?.kind ?? "current"));
+	// The folded settled row belongs to the operator tasks it folds.
+	const sectionOf = (row: TasksOverlaySelection): string => (row.kind === "settled" ? "user" : row.kind);
+	const kinds = [...new Set(rows.map(sectionOf))];
+	const current = rows[selected];
+	const at = Math.max(0, kinds.indexOf(current ? sectionOf(current) : "current"));
 	const target = kinds[(at + direction + kinds.length) % kinds.length];
-	const index = rows.findIndex((row) => row.kind === target);
+	const index = rows.findIndex((row) => sectionOf(row) === target);
 	return index === -1 ? selected : index;
 }
 
@@ -745,7 +930,6 @@ function boardRenderKey(board: TaskBoardSnapshot | null): string {
 	return [
 		board.boardId,
 		board.title,
-		board.activeRunIds.join(","),
 		board.tasks
 			.map((task) => {
 				const checks = task.requiredValidationEvidence
@@ -754,7 +938,8 @@ function boardRenderKey(board: TaskBoardSnapshot | null): string {
 							`${entry.id}:${entry.status}:${entry.description}:${entry.command ?? ""}:${entry.artifactPath ?? ""}:${entry.notes ?? ""}`,
 					)
 					.join(",");
-				return `${task.id}:${task.status}:${task.title}:${task.origin ?? ""}:${task.userTaskId ?? ""}:${task.reason ?? ""}:${task.evidence ?? ""}:${checks ?? ""}:${taskRunsSummary(task) ?? ""}`;
+				const runs = task.runs?.map((run) => `${run.id}/${run.agent}/${run.outcome ?? ""}`).join(",");
+				return `${task.id}:${task.status}:${task.title}:${task.origin ?? ""}:${task.userTaskId ?? ""}:${task.reason ?? ""}:${task.evidence ?? ""}:${checks ?? ""}:${runs ?? ""}`;
 			})
 			.join(";"),
 	].join("|");
@@ -766,6 +951,8 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	private userTasks: ReadonlyArray<UserTask> = [];
 	private capturedEpoch = 0;
 	private selectedIndex = 0;
+	/** Whether the done and dropped operator tasks list under their folded row; Enter on that row flips it. */
+	private showSettled = false;
 	/** Includes the board generation: a replacement plan can reuse the same row id. */
 	private armedDrop: TasksOverlaySelection | undefined;
 	private addInput: Input | null = null;
@@ -814,6 +1001,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 				tierRevision(),
 				this.capturedEpoch,
 				this.selectedIndex,
+				this.showSettled ? 1 : 0,
 				this.armedDrop ? 1 : 0,
 				this.status,
 				offset,
@@ -931,7 +1119,14 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			return;
 		}
 		const selected = rows[this.selectedIndex];
-		if (selected?.kind === "artifact" && this.options.onOpenArtifact && (matchesKey(data, "enter") || data === "\n")) {
+		const enter = matchesKey(data, "enter") || data === "\n";
+		if (selected?.kind === "settled" && enter) {
+			this.showSettled = !this.showSettled;
+			this.followSelection = true;
+			this.requestRender();
+			return;
+		}
+		if (selected?.kind === "artifact" && this.options.onOpenArtifact && enter) {
 			this.options.onClose?.();
 			this.options.onOpenArtifact(selected.artifact.path);
 			return;
@@ -983,6 +1178,9 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			...(this.windowRows > 0 ? [{ key: "PgUp/PgDn", verb: "page" }] : []),
 			{ key: "Tab", verb: "section" },
 			...(selected?.kind === "artifact" && this.options.onOpenArtifact ? [{ key: "Enter", verb: "view" }] : []),
+			...(selected?.kind === "settled"
+				? [{ key: "Enter", verb: this.showSettled ? "hide settled" : "show settled" }]
+				: []),
 			{ key: "a", verb: keptDraft ? "resume draft" : "add" },
 			...(current ? [{ key: "i", verb: "insert step" }] : []),
 			...(current?.status === "pending" ? [{ key: "J/K", verb: "reorder" }] : []),
@@ -1025,6 +1223,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			artifacts: this.artifacts,
 			userTasks: this.userTasks,
 			selectedIndex: this.selectedIndex,
+			showSettled: this.showSettled,
 			...(this.options.workspace ? { workspace: this.options.workspace } : {}),
 		};
 	}

@@ -297,6 +297,75 @@ describe("live operator inbox: /tasks overlay", () => {
 			handle.hide();
 		}
 	});
+
+	it("lists open operator tasks before settled ones, which fold behind one row that Enter opens newest first", () => {
+		const userTasks: UserTask[] = [
+			task("u1", "done", { title: "Finished earlier", updatedAt: "2026-12-06T01:00:00.000Z" }),
+			task("u2", "open", { title: "Open work" }),
+			task("u3", "dropped", { title: "Dropped later", updatedAt: "2026-12-06T02:00:00.000Z" }),
+		];
+		let input: { handleInput?(data: string): void } | undefined;
+		const tui = {
+			terminal: { columns: 100, rows: 40, setTitle() {} },
+			requestRender: () => {},
+			showOverlay: (component: { handleInput?(data: string): void }) => {
+				input = component;
+				return { hide() {} };
+			},
+		};
+		const handle = openTasksOverlay(tui as never, () => null, { getUserTasks: () => userTasks, requestRender: () => {} });
+		try {
+			const frame = dockTop(tui)?.frame as unknown as { render(width: number): string[] } | undefined;
+			assert.ok(frame);
+			assert.ok(input?.handleInput);
+			const folded = stripVTControlCharacters(frame.render(100).join("\n"));
+			assert.equal(folded.includes("Open work"), true, folded);
+			assert.equal(folded.indexOf("Open work") < folded.indexOf("2 settled"), true, folded);
+			assert.equal(folded.includes("Finished earlier"), false, folded);
+			assert.equal(folded.includes("Dropped later"), false, folded);
+
+			input.handleInput("\x1b[B");
+			input.handleInput("\r");
+			const opened = stripVTControlCharacters(frame.render(100).join("\n"));
+			const settled = opened.indexOf("2 settled");
+			assert.equal(opened.indexOf("Open work") < settled, true, opened);
+			assert.equal(settled < opened.indexOf("Dropped later"), true, opened);
+			assert.equal(opened.indexOf("Dropped later") < opened.indexOf("Finished earlier"), true, opened);
+		} finally {
+			handle.hide();
+		}
+	});
+});
+
+describe("task board start", () => {
+	it("leaves an earlier active row active when another row starts", () => {
+		const board = createTaskBoardStore();
+		assert.equal(board.apply({ op: "plan", title: "Two lanes", tasks: ["first lane", "second lane"] }).ok, true);
+		assert.equal(board.apply({ op: "start", id: "t1" }).ok, true);
+		const second = board.apply({ op: "start", id: "t2" });
+		assert.equal(second.ok, true);
+		assert.deepEqual(second.ok ? second.board.tasks.map((item) => `${item.id}:${item.status}`) : [], [
+			"t1:active",
+			"t2:active",
+		]);
+		assert.deepEqual(second.ok ? second.notes : null, []);
+	});
+});
+
+describe("task board run links", () => {
+	it("files no internal run on the active row, while the agent's own run still links there", () => {
+		const board = createTaskBoardStore();
+		assert.equal(board.apply({ op: "plan", title: "Review", tasks: ["build"] }).ok, true);
+		assert.equal(board.apply({ op: "start", id: "t1" }).ok, true);
+		board.attachRun("watchdog-run", "verifier", undefined, "internal");
+		board.attachRun("agent-run", "scout", "call-1", "agent");
+		const after = board.snapshot();
+		assert.deepEqual(
+			after?.tasks[0]?.runs?.map((run) => run.id),
+			["agent-run"],
+		);
+		assert.deepEqual(after?.activeRunIds, ["agent-run"]);
+	});
 });
 
 describe("operator task blocked status and tasks tool sync", () => {

@@ -377,10 +377,13 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	// Link in-flight dispatch runs to the live board via the ledger's
 	// activeRunIds field: a run is tracked from the moment its child process is
 	// live until it finalizes either way. attach/detach are no-ops when no board
-	// is declared, so an ambient dispatch never forces a board into existence.
+	// is declared, so an ambient dispatch never forces a board into existence. A
+	// failover retry is stamped internal, so the root origin says who asked for the
+	// work: a retry of the agent's own run still lands on its row.
 	bus.subscribe("run.started", (payload) => {
 		if (typeof payload?.runId === "string") {
-			taskBoard.attachRun(payload.runId, payload.agentId, payload.parentToolCallId);
+			const origin = payload.rootRequestOrigin ?? payload.requestOrigin;
+			taskBoard.attachRun(payload.runId, payload.agentId, payload.parentToolCallId, origin);
 		}
 	});
 	// The receipt's flow label is absorbed the moment a run settles (its landed record, then its live end), so any
