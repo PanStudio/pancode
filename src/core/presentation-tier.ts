@@ -145,7 +145,7 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		invocationRows: 8,
 		resultRows: 0,
 		liveResultRows: 6,
-		bashRows: 3,
+		bashRows: 6,
 		operatorBashRows: 6,
 		diffRows: 8,
 		errorRows: 4,

@@ -3416,12 +3416,13 @@ describe("transcript block grammar", () => {
 
 	it("keeps header facts off argument rows, hides settled mutation payloads, and states change facts", () => {
 		const policy = transcriptDetail("standard");
+		const output = ["one", "two", "three", "four", "five", "six"];
 		const bash = renderToolPreview(
-			{ toolCallId: "b", toolName: "bash", args: { command: "pnpm test" }, result: "ok", isError: false },
+			{ toolCallId: "b", toolName: "bash", args: { command: "pnpm test" }, result: output.join("\n"), isError: false },
 			80,
 			policy,
 		).map(stripTerminalSequences);
-		deepStrictEqual(bash, ["$ ran `pnpm test` ✓", "  │ ok"]);
+		deepStrictEqual(bash, ["$ ran `pnpm test` · 6 lines ✓", ...output.map((line) => `  │ ${line}`)]);
 		const edit = {
 			toolCallId: "e",
 			toolName: "edit",
