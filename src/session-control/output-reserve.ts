@@ -36,7 +36,11 @@ type ReserveRuntime = {
 	agent: { state: { model: AgentRuntime["agent"]["state"]["model"] } };
 };
 
-export function resolveTurnOutputReserve(agentRuntime: ReserveRuntime, inputTokens: number): number {
+export function resolveTurnOutputReserve(
+	agentRuntime: ReserveRuntime,
+	inputTokens: number,
+	overrideMaxOutputTokens?: number | null,
+): number {
 	// A runtime resolution always carries capability decisions in production. The
 	// optional read is for a partially built runtime: an absent cap is the
 	// resolver's own "no advertised limit" case, which falls back to the
@@ -47,6 +51,7 @@ export function resolveTurnOutputReserve(agentRuntime: ReserveRuntime, inputToke
 		agentRuntime.runtimeResolution.capabilityDecisions?.maxTokens,
 		agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow,
 		inputTokens,
+		overrideMaxOutputTokens,
 	);
 }
 
@@ -58,13 +63,21 @@ export function resolveTurnOutputReserve(agentRuntime: ReserveRuntime, inputToke
  * so the fit line sits above the automatic trigger the turn reserve still drives
  * (ContextFold A5).
  */
-export function resolveFitOutputReserve(agentRuntime: ReserveRuntime, inputTokens: number): number {
+export function resolveFitOutputReserve(
+	agentRuntime: ReserveRuntime,
+	inputTokens: number,
+	overrideMaxOutputTokens?: number | null,
+): number {
 	const window = agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow;
+	const hasOverride =
+		typeof overrideMaxOutputTokens === "number" &&
+		Number.isFinite(overrideMaxOutputTokens) &&
+		overrideMaxOutputTokens > 0;
 	return fitOutputReserve({
 		window,
-		turnReserve: resolveTurnOutputReserve(agentRuntime, inputTokens),
+		turnReserve: resolveTurnOutputReserve(agentRuntime, inputTokens, overrideMaxOutputTokens),
 		admissibleReserve: admissibleOutputReserve(window, agentRuntime.agent.state.model?.api),
-		hardReserve: configuredMaxOutputTokens() !== null,
+		hardReserve: configuredMaxOutputTokens() !== null || hasOverride,
 	});
 }
 

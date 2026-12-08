@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { ThinkingLevel } from "../../core/defaults.js";
+import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { toContextOverflowError } from "../../domains/providers/errors.js";
 import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/autonomy-window.js";
 import {
@@ -8,17 +10,27 @@ import {
 	recoveryAttemptHasOutput,
 } from "../../domains/session/retry.js";
 import { effortChangeKeepsCache } from "../../engine/apis/cache-family.js";
-import { configuredMaxOutputTokens, remainingContextMaxTokens } from "../../engine/apis/output-budget.js";
+import {
+	anchorContextAtInputTokens,
+	configuredMaxOutputTokens,
+	estimateInputTokensFromContext,
+	knownRemainingContextTokens,
+	outputBudgetShortfall,
+	resolvedWireMaxTokens,
+	takesOutputCap,
+} from "../../engine/apis/output-budget.js";
 import { isLockedSynthesisFallbackOnly, lockedSynthesisRepromptMessages } from "../../engine/loop-guard-synthesis.js";
 import type { AgentMessage, ImageContent } from "../../engine/types.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
 import type { PathMessage } from "../message-path.js";
+import { resolveFitOutputReserve } from "../output-reserve.js";
 import {
 	REPETITION_REPROMPT_NOTICE_KEY,
 	repetitionRecoveryStage,
 	repetitionRepromptMessages,
 } from "../repetition-detector.js";
 import {
+	type LowerThinkingOptions,
 	lowerThinkingLevel,
 	planReasoningExhaustionRecovery,
 	THINKING_LENGTH_RECOVERY_NOTICE_KEY,
@@ -45,6 +57,23 @@ const ACTIVE_PROMPT_NOTICE =
 
 function operatorFacingEngineError(message: string): string {
 	return message.includes(ENGINE_ACTIVE_PROMPT_ERROR) ? ACTIVE_PROMPT_NOTICE : message;
+}
+
+/** Combine catalog `model.thinkingLevelMap`, route quirks, and route control for reachable, wire-distinct lowering. */
+function recoveryLowerThinkingOptions(agentRuntime: AgentRuntime): LowerThinkingOptions {
+	const modelMap = (
+		agentRuntime.agent.state.model as {
+			thinkingLevelMap?: Partial<Record<ThinkingLevel, string | null>>;
+		}
+	).thinkingLevelMap;
+	const quirks = agentRuntime.runtimeResolution.modelRuntime.quirks;
+	const quirkMap = quirks?.thinking?.effortByLevel;
+	const effortByLevel = modelMap || quirkMap ? { ...(modelMap ?? {}), ...(quirkMap ?? {}) } : undefined;
+	return {
+		...(effortByLevel ? { effortByLevel } : {}),
+		routeControl: agentRuntime.runtimeResolution.modelRuntime.routeControl,
+		...(quirks ? { quirks } : {}),
+	};
 }
 
 /** What `submit` hands its prompt run: the admitted turn's runtime, the prompt it sends and the commit that records it. */
@@ -173,7 +202,13 @@ export async function runSubmittedTurn(
 			if (stopped) agentRuntime.agent.state.messages = agentRuntime.agent.state.messages.slice(0, -1);
 			const priorLevel = agentRuntime.agent.state.thinkingLevel;
 			const recoveryLevel =
-				stage === 1 ? priorLevel : lowerThinkingLevel(priorLevel, agentRuntime.runtimeResolution.modelRuntime.thinking);
+				stage === 1
+					? priorLevel
+					: lowerThinkingLevel(
+							priorLevel,
+							agentRuntime.runtimeResolution.modelRuntime.thinking,
+							recoveryLowerThinkingOptions(agentRuntime),
+						);
 			emitNotice(
 				stage === 1
 					? "[PanCode] Asking the model to act or answer instead of repeating."
@@ -216,25 +251,96 @@ export async function runSubmittedTurn(
 				const model = agentRuntime.agent.state.model;
 				const priorLevel = agentRuntime.agent.state.thinkingLevel;
 				const priorConfiguredCap = configuredMaxOutputTokens();
-				// Size headroom after dropping the exhausted thinking-only reply that will not be replayed.
-				const retryMessages = agentRuntime.agent.state.messages.slice(0, -1);
-				const reqContext = {
+				const origin = { provider: model.provider, api: model.api, model: model.id };
+				// Size headroom on the actual reminder-bearing retry request after dropping
+				// the cut-off reply, using the provider-measured input pin when present.
+				const priorMessages = agentRuntime.agent.state.messages;
+				const retryMessages = priorMessages.slice(0, -1);
+				const raiseCapReminder = thinkingLengthRecoveryMessages(origin, "raise-cap");
+				const retryMessagesWithReminder = [...retryMessages, ...raiseCapReminder];
+				let anchoredBase: number | null = null;
+				let anchoredRetry: number | null = null;
+				if (context.anchoredInputTokens) {
+					try {
+						agentRuntime.agent.state.messages = retryMessages;
+						anchoredBase = context.anchoredInputTokens(agentRuntime);
+						agentRuntime.agent.state.messages = retryMessagesWithReminder;
+						anchoredRetry = context.anchoredInputTokens(agentRuntime);
+					} finally {
+						agentRuntime.agent.state.messages = priorMessages;
+					}
+				}
+				const baseContext = {
 					systemPrompt: agentRuntime.agent.state.systemPrompt,
 					messages: retryMessages,
 					tools: agentRuntime.agent.state.tools,
 				};
-				const actualSentCap = remainingContextMaxTokens(model, reqContext, undefined);
-				const remainingContext = remainingContextMaxTokens(model, reqContext, { maxTokens: Number.POSITIVE_INFINITY });
-				const effortByLevel = agentRuntime.runtimeResolution.modelRuntime.quirks?.thinking?.effortByLevel;
-				const plan = planReasoningExhaustionRecovery({
+				const retryContext = {
+					...baseContext,
+					messages: retryMessagesWithReminder,
+				};
+				const effectiveWindow =
+					agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow > 0
+						? agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow
+						: model.contextWindow;
+				const capabilityMaxTokens = agentRuntime.runtimeResolution.capabilityDecisions?.maxTokens;
+				const effectiveModelMaxTokens =
+					typeof capabilityMaxTokens === "number" && Number.isFinite(capabilityMaxTokens) && capabilityMaxTokens > 0
+						? model.maxTokens > 0
+							? Math.min(model.maxTokens, capabilityMaxTokens)
+							: capabilityMaxTokens
+						: model.maxTokens;
+				const sizingModel = {
+					...model,
+					...(effectiveWindow > 0 && effectiveWindow !== model.contextWindow ? { contextWindow: effectiveWindow } : {}),
+					...(effectiveModelMaxTokens > 0 && effectiveModelMaxTokens !== model.maxTokens
+						? { maxTokens: effectiveModelMaxTokens }
+						: {}),
+				};
+				const pinnedBaseInput = anchoredBase ?? estimateInputTokensFromContext(baseContext);
+				const pinnedRetryInput = anchoredRetry ?? estimateInputTokensFromContext(retryContext);
+				const pinnedBaseOptions = anchoredBase !== null ? { pancodeInputTokens: anchoredBase } : undefined;
+				const pinnedRetryOptions = anchoredRetry !== null ? { pancodeInputTokens: anchoredRetry } : undefined;
+				const anchoredBaseContext = anchorContextAtInputTokens(baseContext, pinnedBaseInput);
+				const anchoredRetryContext = anchorContextAtInputTokens(retryContext, pinnedRetryInput);
+				const actualSentCap = resolvedWireMaxTokens(sizingModel, anchoredBaseContext, pinnedBaseOptions);
+				const remainingContext = takesOutputCap(model.api)
+					? knownRemainingContextTokens(sizingModel, retryContext, pinnedRetryOptions, effectiveWindow)
+					: 0;
+				const lowerOptions = recoveryLowerThinkingOptions(agentRuntime);
+				let plan = planReasoningExhaustionRecovery({
 					currentLevel: priorLevel,
 					thinking: agentRuntime.runtimeResolution.modelRuntime.thinking,
-					...(effortByLevel ? { effortByLevel } : {}),
-					currentCap: priorConfiguredCap ?? actualSentCap,
-					modelMaxTokens: model.maxTokens,
+					...lowerOptions,
+					currentCap: priorConfiguredCap !== null ? Math.min(priorConfiguredCap, actualSentCap) : actualSentCap,
+					modelMaxTokens: effectiveModelMaxTokens,
 					remainingContextTokens: remainingContext,
 					priorRetries,
 				});
+				if (plan.action === "raise-cap") {
+					const candidateOptions = {
+						...(pinnedRetryOptions ?? {}),
+						pancodeMaxOutputTokens: plan.nextCap,
+					};
+					const wireCap = resolvedWireMaxTokens(sizingModel, anchoredRetryContext, candidateOptions);
+					const finalOptions = {
+						...(pinnedRetryOptions ?? {}),
+						pancodeMaxOutputTokens: wireCap,
+					};
+					const shortfall = outputBudgetShortfall(sizingModel, anchoredRetryContext, finalOptions);
+					const fitsAdmission =
+						effectiveWindow > 0 &&
+						requestFits(pinnedRetryInput, resolveFitOutputReserve(agentRuntime, pinnedRetryInput, wireCap), effectiveWindow);
+					if (wireCap > actualSentCap && shortfall === null && fitsAdmission) {
+						plan = { ...plan, nextCap: wireCap };
+					} else {
+						plan = {
+							action: "reprompt",
+							reason:
+								"raised output cap would not fit remaining context after reminder; asking once to act or answer concisely",
+						};
+					}
+				}
 				if (plan.action === "escalate") {
 					escalatedDirectly = true;
 					emitNotice(THINKING_LENGTH_STOP_REASON, "error", THINKING_LENGTH_STOP_NOTICE_KEY);
@@ -242,7 +348,7 @@ export async function runSubmittedTurn(
 					if (capBlocksRecovery()) return;
 					state.thinkingLengthRecoveryTurnId = turnId;
 					// The cut-off reply is in the ledger; replaying it would resend the deliberation.
-					const stopped = agentRuntime.agent.state.messages.at(-1);
+					const stopped = priorMessages.at(-1);
 					agentRuntime.agent.state.messages = retryMessages;
 					if (plan.action === "lower-effort") {
 						emitNotice(
@@ -254,11 +360,7 @@ export async function runSubmittedTurn(
 						agentRuntime.agent.state.thinkingLevel = plan.nextLevel;
 						try {
 							await agentRuntime.agent.prompt(
-								recordRecovery(
-									"thinking-length-recovery",
-									thinkingLengthRecoveryMessages({ provider: model.provider, api: model.api, model: model.id }, "lower-effort"),
-									stopped,
-								),
+								recordRecovery("thinking-length-recovery", thinkingLengthRecoveryMessages(origin, "lower-effort"), stopped),
 							);
 						} finally {
 							agentRuntime.agent.state.thinkingLevel = priorLevel;
@@ -271,13 +373,7 @@ export async function runSubmittedTurn(
 						);
 						state.thinkingLengthRecoveryMaxOutputTokens = plan.nextCap;
 						try {
-							await agentRuntime.agent.prompt(
-								recordRecovery(
-									"thinking-length-recovery",
-									thinkingLengthRecoveryMessages({ provider: model.provider, api: model.api, model: model.id }, "raise-cap"),
-									stopped,
-								),
-							);
+							await agentRuntime.agent.prompt(recordRecovery("thinking-length-recovery", raiseCapReminder, stopped));
 						} finally {
 							state.thinkingLengthRecoveryMaxOutputTokens = null;
 						}
@@ -288,11 +384,7 @@ export async function runSubmittedTurn(
 							THINKING_LENGTH_RECOVERY_NOTICE_KEY,
 						);
 						await agentRuntime.agent.prompt(
-							recordRecovery(
-								"thinking-length-recovery",
-								thinkingLengthRecoveryMessages({ provider: model.provider, api: model.api, model: model.id }, "reprompt"),
-								stopped,
-							),
+							recordRecovery("thinking-length-recovery", thinkingLengthRecoveryMessages(origin, "reprompt"), stopped),
 						);
 					}
 				}

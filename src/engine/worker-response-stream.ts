@@ -11,7 +11,7 @@ import type {
 import { calculateCost, createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { classifyReasoningOutcome } from "../core/reasoning-outcome.js";
 import type { CallUsage } from "../core/token-split.js";
-import { normalizeCallUsage } from "../core/token-split.js";
+import { normalizeCallUsage, tokenUsageCounts } from "../core/token-split.js";
 import { type PinnedInputTokens, remainingContextMaxTokens } from "./apis/output-budget.js";
 import { RESPONSE_DEADLINE } from "./response-deadline.js";
 import { zeroUsage } from "./types.js";
@@ -50,10 +50,19 @@ export function boundWorkerResponse<T extends StreamOptions>(
 				: maxTokens === contextLimit
 					? "remaining context"
 					: "requested output budget";
-		const forClassification =
-			message && !normalizeCallUsage({ ...message.usage }).observed && reportedUsage
-				? { ...message, usage: reportedUsage }
-				: message;
+		const forClassification = (() => {
+			if (!message) return undefined;
+			const base =
+				!normalizeCallUsage({ ...message.usage }).observed && reportedUsage
+					? { ...message, usage: reportedUsage }
+					: message;
+			// Retain streamed provider reasoning evidence for classification even when
+			// final observed usage omits reasoning, without mutating message.usage or
+			// inventing billed tokens.
+			const baseReasoning = tokenUsageCounts(base.usage as unknown as Record<string, unknown>).reasoning ?? 0;
+			if (baseReasoning > 0 || observedStreamReasoningTokens <= 0) return base;
+			return { ...base, usage: { ...base.usage, reasoning: observedStreamReasoningTokens } };
+		})();
 		const thinkingOnly = classifyReasoningOutcome(forClassification).kind === "reasoning_exhaustion";
 		const cause = thinkingOnly ? "; reasoning exhausted output cap before answering" : "";
 		return `worker_output_cap_exhausted: round ${limits.round} exhausted the ${maxTokens} token output limit (${source}${cause})`;
@@ -61,6 +70,7 @@ export function boundWorkerResponse<T extends StreamOptions>(
 	let settled = false;
 	let partial: AssistantMessage | undefined;
 	let reportedUsage: CallUsage | undefined;
+	let observedStreamReasoningTokens = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const cleanup = (): void => {
 		clearTimeout(timer);
@@ -144,7 +154,12 @@ export function boundWorkerResponse<T extends StreamOptions>(
 					data.usage !== null &&
 					typeof data.usage === "object"
 				) {
-					const usage = normalizeCallUsage(data.usage as Record<string, unknown>);
+					const rawUsage = data.usage as Record<string, unknown>;
+					const counts = tokenUsageCounts(rawUsage);
+					if (counts.reasoning !== undefined && counts.reasoning > observedStreamReasoningTokens) {
+						observedStreamReasoningTokens = counts.reasoning;
+					}
+					const usage = normalizeCallUsage(rawUsage);
 					if (usage.observed) reportedUsage = usage;
 				}
 				await options?.onProviderStreamEvent?.(data, eventModel);

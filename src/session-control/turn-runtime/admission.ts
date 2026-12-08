@@ -115,7 +115,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 		scope.pinnedInputTokens = input;
 		hold.inputTokens = input;
 		hold.anchored = anchored !== null;
-		const output = resolveFitOutputReserve(scope.localRuntime, input);
+		const output = resolveFitOutputReserve(scope.localRuntime, input, state.thinkingLengthRecoveryMaxOutputTokens);
 		hold.outputReserveTokens = output;
 		if (view.effectiveWindow !== null && !requestFits(input, output, view.effectiveWindow))
 			return {

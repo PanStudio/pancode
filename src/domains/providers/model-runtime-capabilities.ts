@@ -784,16 +784,16 @@ export function resolveModelRuntimeCapabilities(
 		harmony: parser === "harmony",
 		...(effectiveCapabilities.thinkingFormat ? { thinkingFormat: effectiveCapabilities.thinkingFormat } : {}),
 	});
-	// When route metadata or probe evidence proves `off` cannot disable reasoning
-	// and base resolution thought `off` succeeded, never present `off` as obeyed:
-	// reflect the actual active thinking state.
-	const thinking: ResolvedThinkingCapability =
-		baseThinking.configuredLevel === "off" &&
-		!baseThinking.thinkingActive &&
+	// When route metadata or probe evidence proves `off` cannot disable reasoning,
+	// never advertise `off` as a reachable level (at any configured level) and
+	// never present `off` as obeyed when the operator requested `off`.
+	const offUnattainable =
 		routeControl.offReachable === "unattainable" &&
 		baseThinking.mechanism !== "none" &&
 		baseThinking.mechanism !== "always-on" &&
-		parser !== "harmony"
+		parser !== "harmony";
+	const thinking: ResolvedThinkingCapability =
+		offUnattainable && baseThinking.configuredLevel === "off" && !baseThinking.thinkingActive
 			? {
 					...baseThinking,
 					thinkingActive: true,
@@ -803,7 +803,12 @@ export function resolveModelRuntimeCapabilities(
 					noticeKind: "always-on",
 					notice: baseThinking.notice || wireTranslation.notice,
 				}
-			: baseThinking;
+			: offUnattainable && baseThinking.supportedLevels.includes("off")
+				? {
+						...baseThinking,
+						supportedLevels: routeControl.effortEnum,
+					}
+				: baseThinking;
 	const result: ResolvedModelRuntimeCapabilities = {
 		connectionId: effectiveInput.connectionId ?? null,
 		runtimeId: effectiveInput.runtimeId,

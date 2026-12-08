@@ -396,7 +396,6 @@ export type TurnRuntimeState = TurnStateView<
 	| "runEvidence"
 	| "streaming"
 	| "synthesisToolLock"
-	| "thinkingLengthRecoveryMaxOutputTokens"
 	| "toolBudgetLock",
 	| "modelRequest"
 	| "refreshModelRequest"
@@ -404,6 +403,7 @@ export type TurnRuntimeState = TurnStateView<
 	| "streamStallReason"
 	| "streamStallStage"
 	| "repetitionAbortReason"
+	| "thinkingLengthRecoveryMaxOutputTokens"
 	| "toolMarkupReprompt"
 	| "toolProseAbortReason"
 	| "toolProseAssessedChars"
@@ -498,7 +498,6 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "repetitionRepromptTurnId"
 	| "runEvidence"
 	| "streaming"
-	| "thinkingLengthRecoveryMaxOutputTokens"
 	| "thinkingLengthRecoveryTurnId"
 	| "turnSharedWorkerNote",
 	| "activeUserTurnId"
@@ -520,6 +519,7 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "streamStallReason"
 	| "streamStallStage"
 	| "synthesisToolLock"
+	| "thinkingLengthRecoveryMaxOutputTokens"
 	| "toolBudgetLock"
 	| "toolMarkupReprompt"
 	| "toolProseAbortReason"

@@ -2,6 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/defaults.js";
 import { markHostAuthored } from "../core/message-accounting.js";
+import {
+	type RouteReasoningCapabilityRecord,
+	thinkingEffortFromMap,
+	translateReasoningIntent,
+} from "../domains/providers/index.js";
 import type { ResolvedThinkingCapability } from "../domains/providers/model-runtime-capabilities.js";
 import { type AgentMessage, zeroUsage } from "../engine/types.js";
 
@@ -41,10 +46,18 @@ const MIN_CAP_RAISE_STEP_TOKENS = 4_096;
  * 4. Otherwise issue the single bounded reminder reprompt asking the model to answer concisely;
  *    if that retry also exhausts reasoning, governed escalation stops the turn.
  */
+export interface LowerThinkingOptions {
+	effortByLevel?: Partial<Record<ThinkingLevel, string | null>>;
+	routeControl?: RouteReasoningCapabilityRecord;
+	quirks?: Parameters<typeof translateReasoningIntent>[2];
+}
+
 export function planReasoningExhaustionRecovery(input: {
 	currentLevel: ThinkingLevel;
 	thinking: Pick<ResolvedThinkingCapability, "mechanism" | "supportedLevels">;
 	effortByLevel?: Partial<Record<ThinkingLevel, string | null>>;
+	routeControl?: RouteReasoningCapabilityRecord;
+	quirks?: Parameters<typeof translateReasoningIntent>[2];
 	currentCap: number | null;
 	modelMaxTokens: number;
 	remainingContextTokens: number;
@@ -56,7 +69,11 @@ export function planReasoningExhaustionRecovery(input: {
 			reason: "bounded recovery retry already ran in this turn and hit reasoning exhaustion again",
 		};
 	}
-	const lowered = lowerThinkingLevel(input.currentLevel, input.thinking, input.effortByLevel);
+	const lowered = lowerThinkingLevel(input.currentLevel, input.thinking, {
+		...(input.effortByLevel ? { effortByLevel: input.effortByLevel } : {}),
+		...(input.routeControl ? { routeControl: input.routeControl } : {}),
+		...(input.quirks ? { quirks: input.quirks } : {}),
+	});
 	if (lowered !== input.currentLevel) {
 		return {
 			action: "lower-effort",
@@ -64,10 +81,17 @@ export function planReasoningExhaustionRecovery(input: {
 			reason: `lowering thinking effort from ${input.currentLevel} to ${lowered}`,
 		};
 	}
-	const ceiling = Math.min(
-		input.modelMaxTokens > 0 ? input.modelMaxTokens : Number.POSITIVE_INFINITY,
-		input.remainingContextTokens > 0 ? input.remainingContextTokens : Number.POSITIVE_INFINITY,
-	);
+	// Require known finite positive retry headroom; 0, negative, NaN, or non-finite
+	// remaining context must never fall back to modelMaxTokens and claim a cap raise.
+	const hasKnownHeadroom =
+		typeof input.remainingContextTokens === "number" &&
+		Number.isFinite(input.remainingContextTokens) &&
+		input.remainingContextTokens > 0;
+	const modelLimit =
+		typeof input.modelMaxTokens === "number" && Number.isFinite(input.modelMaxTokens) && input.modelMaxTokens > 0
+			? input.modelMaxTokens
+			: Number.POSITIVE_INFINITY;
+	const ceiling = hasKnownHeadroom ? Math.min(modelLimit, input.remainingContextTokens) : 0;
 	if (
 		input.currentCap !== null &&
 		Number.isFinite(input.currentCap) &&
@@ -134,26 +158,68 @@ export function thinkingLengthRecoveryMessages(
 	] as unknown as ReadonlyArray<AgentMessage>;
 }
 
+function effectiveWireEffort(
+	level: ThinkingLevel,
+	effortByLevel: Partial<Record<ThinkingLevel, string | null>> | undefined,
+): string {
+	if (level === "off") {
+		return thinkingEffortFromMap(effortByLevel, "off") ?? "off";
+	}
+	return thinkingEffortFromMap(effortByLevel, level) ?? level;
+}
+
+function wireTranslationSignature(
+	level: ThinkingLevel,
+	routeControl: RouteReasoningCapabilityRecord | undefined,
+	quirks: Parameters<typeof translateReasoningIntent>[2],
+): string | null {
+	if (!routeControl) return null;
+	const translated = translateReasoningIntent(routeControl, level, quirks);
+	const wire = translated.wire;
+	const hasWireControl =
+		wire.reasoningEffort !== undefined ||
+		wire.budgetTokens !== undefined ||
+		(wire.chatTemplateKwargs !== undefined && Object.keys(wire.chatTemplateKwargs).length > 0);
+	if (!hasWireControl && translated.thinkingActive) return null;
+	const kwargsEntries = wire.chatTemplateKwargs
+		? Object.entries(wire.chatTemplateKwargs).sort(([a], [b]) => a.localeCompare(b))
+		: [];
+	return JSON.stringify({
+		thinkingActive: translated.thinkingActive,
+		reasoningEffort: wire.reasoningEffort ?? null,
+		budgetTokens: wire.budgetTokens ?? null,
+		chatTemplateKwargs: kwargsEntries,
+	});
+}
+
 /**
- * The next supported level below `level`, skipping any intermediate alias that
- * maps to the exact same wire effort as `level` (for example Qwen4's `medium`
- * -> `high`), or `level` itself when the route has no thinking control
- * (`none`, `always-on`) or nothing lower to offer.
+ * The next reachable supported level below `level`, skipping unattainable `off`
+ * and any intermediate alias that resolves to the exact same wire effort as
+ * `level` (for example Qwen4's `medium` -> `high` or Codex's `minimal` ->
+ * `low`), or `level` itself when the route has no thinking control (`none`,
+ * `always-on`) or nothing lower to offer.
  */
 export function lowerThinkingLevel(
 	level: ThinkingLevel,
 	thinking: Pick<ResolvedThinkingCapability, "mechanism" | "supportedLevels">,
-	effortByLevel?: Partial<Record<ThinkingLevel, string | null>>,
+	options?: LowerThinkingOptions,
 ): ThinkingLevel {
 	if (thinking.mechanism === "none" || thinking.mechanism === "always-on") return level;
-	const currentWire = effortByLevel?.[level];
+	const { effortByLevel, routeControl, quirks } = options ?? {};
+	const currentWire = effectiveWireEffort(level, effortByLevel);
+	const currentSignature = wireTranslationSignature(level, routeControl, quirks);
 	const rank = THINKING_LEVELS.indexOf(level);
 	for (let index = rank - 1; index >= 0; index--) {
 		const candidate = THINKING_LEVELS[index];
 		if (candidate === undefined || !thinking.supportedLevels.includes(candidate)) continue;
-		const candidateWire = effortByLevel?.[candidate];
-		if (typeof currentWire === "string" && typeof candidateWire === "string" && candidateWire === currentWire) {
+		if (candidate === "off" && routeControl?.offReachable === "unattainable") continue;
+		if (routeControl && routeControl.effortEnum.length > 0 && !routeControl.effortEnum.includes(candidate)) {
 			continue;
+		}
+		if (effectiveWireEffort(candidate, effortByLevel) === currentWire) continue;
+		if (currentSignature !== null) {
+			const candidateSignature = wireTranslationSignature(candidate, routeControl, quirks);
+			if (candidateSignature !== null && candidateSignature === currentSignature) continue;
 		}
 		return candidate;
 	}

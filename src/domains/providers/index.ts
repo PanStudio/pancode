@@ -144,6 +144,7 @@ export {
 	resolveProviderReference,
 	supportGroupLabel,
 } from "./support.js";
+export { thinkingEffortFromMap } from "./thinking-control-policy.js";
 export type {
 	CapabilityFlags,
 	ThinkingLevel,

@@ -23,7 +23,7 @@ import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
 import { randomUUID } from "node:crypto";
 import { assistantOutputChars } from "../../core/assistant-output.js";
 import { settingsPath } from "../../core/config.js";
-import { messageHasReasoning } from "../../core/reasoning-outcome.js";
+import { classifyReasoningOutcome, messageHasReasoning } from "../../core/reasoning-outcome.js";
 import {
 	addResponseModelIdObservationCount,
 	differingResponseModelId,
@@ -49,7 +49,6 @@ import { ceilChars } from "../../domains/session/context-accounting.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type { AskUserToolPolicy, ToolRegistry } from "../../tools/registry/contract.js";
 import { attachedToolSchemaBytes, attachedToolSchemasFromState } from "../prompt-cache-identity.js";
-import { classifyReasoningOutcome } from "../thinking-length-recovery.js";
 
 /** Minimal structural view of the engine agent used by state-inspection helpers. */
 export interface AgentStateView {
