@@ -78,10 +78,7 @@ export function createAppInput(scope: ApplicationScope) {
 		detachWatchPane,
 		cycleOutputStyle,
 		detachWorkersDockKey,
-		boardDock,
-		detachBoardDock,
-		detachBoardDockKey,
-		stopBoardTurnWatch,
+		stopWatchSessionWatch,
 		watchSelectedDispatch,
 		followBoardSelection,
 		interactiveSubscriptions,
@@ -371,11 +368,8 @@ export function createAppInput(scope: ApplicationScope) {
 				yaziBridge?.dispose();
 				detachWorkersDockKey?.();
 				detachWatchPane?.();
+				for (const stop of stopWatchSessionWatch) stop();
 				watchPane?.dispose();
-				detachBoardDockKey?.();
-				detachBoardDock?.();
-				for (const stop of stopBoardTurnWatch) stop();
-				boardDock?.dispose();
 				muxBridge?.dispose();
 				peerInbox?.dispose();
 				userTasksInbox?.dispose();

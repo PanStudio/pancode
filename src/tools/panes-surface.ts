@@ -147,7 +147,7 @@ export const panesToolSurface = {
 		),
 		view: Type.Optional(
 			StringEnum([...PANES_VIEWS], {
-				description: "open: PanCode view to open (files, workers, board, logs, shell). Exclusive with command.",
+				description: "open: PanCode view to open (files, workers, logs, shell). Exclusive with command.",
 			}),
 		),
 		command: Type.Optional(

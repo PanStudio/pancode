@@ -1,8 +1,7 @@
 # Board views and board facts
 
-The board shows analysis views beside a session: in the board dock of a pane
-session ([The board dock](../guide/panes-and-files.md#the-board-dock)) and in
-`/view board` everywhere else. This page is the reference for the two JSON
+The board shows analysis views inside the in-process Board panel (`Alt+K` / `Alt+4` / `/board`),
+in `/view board`, and in the desktop app's Board drill-in. This page is the reference for the two JSON
 contracts behind it: the view document every view arrives as,
 `pancode.board.view/v1`, and the fact file analysis code writes for PanCode's
 own views, `pancode.board.fact/v1`. The [analytics guide](../guide/analytics.md)
@@ -11,14 +10,13 @@ shows them in use.
 ## How a view reaches the screen
 
 ```text
-core builder ─> BoardViewSource.load() ─> pancode.board.view/v1 ─> layout ─> dock pane, /view
+core builder ─> BoardViewSource.load() ─> pancode.board.view/v1 ─> layout ─> Board panel, /view, desktop app
 ```
 
-- **Sources.** A view is a `BoardViewSource` ([board-source.ts](../../src/core/views/board-source.ts)): an id, a title and `load(arg?)`, which returns a document and never throws. `boardViewSources` ([board-views.ts](../../src/session-control/board-views.ts)) is the one list the dock, `/view` and the desktop app read: the core views Data, Chart and Experiment.
+- **Sources.** A view is a `BoardViewSource` ([board-source.ts](../../src/core/views/board-source.ts)): an id, a title and `load(arg?)`, which returns a document and never throws. `boardViewSources` ([board-views.ts](../../src/session-control/board-views.ts)) is the one list the Board panel, `/view` and the desktop app read: the core views Data, Chart and Experiment.
 - **Core views.** `boardFactViews` ([views.ts](../../src/domains/board-facts/views.ts)) builds Data, Chart and Experiment from the session's board-facts store and the project's fact files on every load; see [The core views](#the-core-views).
 - **Failures.** A load that cannot produce a valid document returns `boardFailureDocument`: the view's title and one `fail` status row whose detail names the reason.
-- **Layout.** `layoutBoardView` ([board-layout.ts](../../src/core/views/board-layout.ts)) turns a document and a width into rows of spans tagged with theme roles. It imports no terminal or React code, so the dock pane (`pancode board view`, [board-view.ts](../../src/cli/board-view.ts)), `/view` ([board-render.ts](../../src/interactive/board-render.ts)) and other surfaces paint the same rows with their own colors.
-- **The dock.** The TUI host ([board-dock.ts](../../src/interactive/board-dock.ts)) runs the sources and writes `board-selection.json` (the view list and the requested view) and one file per view under `board/<first 32 hex digits of the SHA-256 of the JSON-encoded session id>/` in the state directory, each named by the first 24 hex digits of the SHA-256 of the view id ([board-files.ts](../../src/domains/panes/board-files.ts)). The pane process reads those files, validates each document again, and sends back one tap line per request: show a view, refresh it, open a row one level down, hide, or the board key. It never runs a view itself.
+- **Layout.** `layoutBoardView` ([board-layout.ts](../../src/core/views/board-layout.ts)) turns a document and a width into rows of spans tagged with theme roles. It imports no terminal or React code, so the in-process Board panel ([board-panel.ts](../../src/interactive/board-panel.ts)), `/view` ([board-render.ts](../../src/interactive/board-render.ts)) and other surfaces paint the same rows with their own colors.
 
 ## The view document: `pancode.board.view/v1`
 
@@ -63,9 +61,9 @@ The validator is `validateBoardView` in [board-view.ts](../../src/core/views/boa
 | `image` | `path`: relative to the session's working directory, forward slashes, no leading `/`, drive letter, `..` or empty part (at most 400 characters). `alt`: required text (at most 400). `output`: for a notebook path, `{cell, index}`, both counted from 1: which image output of which cell. |
 | `text` | `text`: at most 16,000 characters, newlines allowed. |
 
-`/view board` lists each view, and once a view is opened it lists every distinct `open` word of its status and table rows as a child entry titled `<view> › <row label or first cell>`, so every level is reachable without the dock ([board-views.ts](../../src/session-control/board-views.ts)).
+`/view board` lists each view, and once a view is opened it lists every distinct `open` word of its status and table rows as a child entry titled `<view> › <row label or first cell>`, so every level is reachable from `/view` as well as the Board panel ([board-views.ts](../../src/session-control/board-views.ts)).
 
-The layout draws an image section as its `alt` text, wrapped, above its path (and cell and output for a notebook), also wrapped. The first `alt` row carries the image's locator and how many rows the `alt` text takes, so a surface that can draw pictures puts the picture in place of those rows and keeps the path rows under it as the caption. The dock pane decodes the PNG, JPEG, GIF or WebP file (at most 8 MiB), or the notebook output, off the render path and redraws when it lands, at most 18 rows tall ([board-images.ts](../../src/cli/board-images.ts)). It sends Kitty graphics when pi-tui reports Kitty and, inside herdr, the terminal around herdr draws them (Kitty or Ghostty); otherwise it draws half-block cells in the terminal's colors. SVG, and a 16-color or colorless terminal, keep the text rows. `/view board` keeps the text rows. The desktop app draws the picture itself ([PanCode on the desktop](../guide/gui.md#board)).
+The layout draws an image section as its `alt` text, wrapped, above its path (and cell and output for a notebook), also wrapped. The first `alt` row carries the image's locator and how many rows the `alt` text takes, so a surface that can draw pictures puts the picture in place of those rows and keeps the path rows under it as the caption. The terminal Board panel and `/view board` render the text rows; the desktop app draws the picture itself ([PanCode on the desktop](../guide/gui.md#board)).
 
 ## Board facts
 
@@ -73,7 +71,7 @@ PanCode keeps two kinds of board facts. Neither holds cell values: only paths, c
 
 ### The session store
 
-The `observer.board-facts` middleware (registered in `src/entry/boot/turn-hooks.ts` for the main session on every surface; workers never run it) records each turn of the session in `board-facts.json` in the session directory ([store.ts](../../src/domains/board-facts/store.ts), [collector.ts](../../src/domains/board-facts/collector.ts)), whether or not a board has opened. The store file is created lazily: a pass that found no figure, dataset or query and has no store yet writes nothing. It emits no effects and the turn never waits for it. Each pass that writes the store publishes `board.facts_stored`, and the board dock then reruns a shown core view and marks the other loaded core views stale, so the board shows the turn that just ended.
+The `observer.board-facts` middleware (registered in `src/entry/boot/turn-hooks.ts` for the main session on every surface; workers never run it) records each turn of the session in `board-facts.json` in the session directory ([store.ts](../../src/domains/board-facts/store.ts), [collector.ts](../../src/domains/board-facts/collector.ts)), whether or not a board has opened. The store file is created lazily: a pass that found no figure, dataset or query and has no store yet writes nothing. It emits no effects and the turn never waits for it. Each pass that writes the store publishes `board.facts_stored`, and the Board panel then reruns a shown core view and marks the other loaded core views stale, so the board shows the turn that just ended.
 
 - **During the turn**, after each tool call: the paths `read`, `write` and `edit` named, the scripts and notebooks a shell command ran (the same parser that decides whether a turn checked its files), dataset and image paths named on a shell command line (a leading `$TMPDIR` or `${TMPDIR}` expands to the session's temporary directory, and a named image is checked by modification time after the turn without a walk), the `data` tool's path, the dataset files any other MCP call named: the host files its server's declared path arguments resolve to (`toolPathArguments` in the pack's `mcp.json`, such as the Excel server's `read_range` and `write_range` workbook), read or written as declared, or, for a server that declares none, the string arguments of a read-class call that end in a dataset extension; and the files and text of a query to a DuckDB MCP server (`mcp_<id>__execute_query` or `__query` on a server whose id holds `duckdb`).
 - **After the turn**, in one pass that yields to the event loop: when a call that can write files PanCode cannot name ran (`bash`, `run_script`, `dispatch`, whose workers write in the workspace, or an MCP tool not classed `read`), a bounded walk of the working directory (hidden folders, `node_modules`, `__pycache__`, `venv` and `site-packages` skipped; at most 20,000 entries, 8 levels and 1.5 seconds) finds images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`), notebooks and datasets (`.csv`, `.tsv`, `.parquet`, `.xlsx`, `.xls`, `.jsonl`, `.feather`) written since the turn started.

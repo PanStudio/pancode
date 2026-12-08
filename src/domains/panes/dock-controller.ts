@@ -46,7 +46,7 @@ import {
 } from "./types.js";
 
 /** The managed dock positions, in the order the dock report lists them. */
-export const DOCK_SLOTS = ["workers", "board", "extension"] as const;
+export const DOCK_SLOTS = ["workers", "extension"] as const;
 export type DockSlot = (typeof DOCK_SLOTS)[number];
 
 interface DockSpec {
@@ -68,8 +68,6 @@ const DOCK_SPECS: Readonly<Record<DockSlot, DockSpec>> = {
 	// task, then the model, never the state or clock), which is half of an
 	// 80-column terminal.
 	workers: { slot: "workers", direction: "right", defaultShare: 0.34, minCells: 40 },
-	// The board pane reads at 40 columns too: a status row sheds its detail onto the next line first.
-	board: { slot: "board", direction: "right", defaultShare: 0.34, minCells: 40 },
 	// Views need rows; splitting down preserves the workers dock to the right.
 	extension: { slot: "extension", direction: "down", defaultShare: 0.3, minCells: 12 },
 };
@@ -255,8 +253,7 @@ interface DockOpenPlan {
 function dockRefusalRemedy(spec: DockSpec): string {
 	const unit = spec.direction === "right" ? "columns" : "rows";
 	const minAnchor = Math.ceil(spec.minCells / DOCK_MAX_SHARE);
-	const inlineHint = spec.slot === "board" ? ", or use /view board in this pane" : "";
-	return `enlarge the anchor pane to at least ${minAnchor} ${unit} before trying again${inlineHint}`;
+	return `enlarge the anchor pane to at least ${minAnchor} ${unit} before trying again`;
 }
 
 /**

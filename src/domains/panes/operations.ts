@@ -20,7 +20,7 @@ import type { PanePeerId } from "../../core/pane-peers.js";
 import type { DockSlot } from "./dock-controller.js";
 import type { MuxPaneKind, MuxPanePlacement, MuxPanePurpose, MuxTabLayout, PanesShareCapReason } from "./types.js";
 
-export const PANES_VIEWS = ["files", "workers", "board", "logs", "shell"] as const;
+export const PANES_VIEWS = ["files", "workers", "logs", "shell"] as const;
 export type PanesViewId = (typeof PANES_VIEWS)[number];
 
 /**
@@ -225,31 +225,6 @@ export interface PanesWatchController {
 	 * `key` is Alt+W, `tier` is Alt+O. Returns the unsubscribe.
 	 */
 	onDockKey(handler: (key: "hide" | "key" | "tier") => void): () => void;
-	dispose(): void;
-}
-
-export type PanesBoardResult =
-	| { status: "opened" }
-	| { status: "shown" }
-	| { status: "hidden" }
-	| { status: "closed" }
-	| { status: "not-found"; view: string; views: ReadonlyArray<string> }
-	| { status: "unavailable"; reason: string };
-
-/** Interactive-only board dock controller, structural here for the reason {@link PanesWatchController} gives. */
-export interface PanesBoardController {
-	/** Open (or adopt) the board; `hidden` starts it parked without changing layout or focus. */
-	ensureOpen(options?: { hidden?: boolean; share?: number }): Promise<boolean>;
-	/** The board key's single tap: open or show the dock, or park a visible one. The keyboard stays in PanCode. */
-	toggle(): Promise<PanesBoardResult>;
-	/** Bring the dock into the layout on one view. */
-	show(viewId: string): Promise<PanesBoardResult>;
-	hide(): Promise<boolean>;
-	close(): Promise<boolean>;
-	visibility(): "visible" | "hidden" | "closed";
-	views(): ReadonlyArray<{ id: string; title: string }>;
-	/** A key meant for PanCode was pressed in the pane: `hide` is its `q`, `key` is the board key. */
-	onDockKey(handler: (key: "hide" | "key") => void): () => void;
 	dispose(): void;
 }
 
@@ -539,7 +514,4 @@ export interface PanesOperations {
 	attachYazi(controller: PanesYaziController): () => void;
 	/** Bind the workers-view watch controller; `show` routes runs through it. */
 	attachWatch(controller: PanesWatchController): () => void;
-	/** The board dock as one operator verb: toggle, hide, close, or show one view. */
-	board(action: "toggle" | "hide" | "close" | { view: string }): Promise<PanesBoardResult>;
-	attachBoard(controller: PanesBoardController): () => void;
 }

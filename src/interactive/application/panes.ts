@@ -10,11 +10,10 @@ import type { PancodeSettings } from "../../core/config.js";
 import { nextOutputStyle } from "../../core/defaults.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
-import { boardViewSources, toolMayChangeFiles } from "../../session-control/board-views.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
 import { appendNotice, appendOperatorAside } from "../command-output.js";
 import { createDetachedBatchWake, detachedBatchDecisions } from "../detached-batch-wake.js";
-import { type DockKeyOrigin, pressBoardKey } from "../interactive-dock-keys.js";
+import type { DockKeyOrigin } from "../interactive-dock-keys.js";
 import { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
 import { paneWatchDecision } from "../pane-policy.js";
 import { renderContextOperationResult } from "../renderers/context-operation.js";
@@ -120,8 +119,6 @@ export function createAppPanes(scope: ApplicationScope) {
 					getCwd: () => process.cwd(),
 					getWorkersRatio: () => deps.getSettings?.().interface.panes.workers.ratio ?? 0.34,
 					getSessionId: () => deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
-					// The board shares the right-hand column: it parks before the workers dock comes in.
-					yieldSlot: async (): Promise<boolean> => boardDock?.visibility() !== "visible" || (await boardDock.hide()),
 					onVisibilityChange: () => {
 						presentation.harnessFacts.bump();
 						footer.refresh();
@@ -131,63 +128,13 @@ export function createAppPanes(scope: ApplicationScope) {
 			: null;
 	scope.watchPaneRef = watchPane;
 	const detachWatchPane = watchPane ? deps.attachWatchPane?.(watchPane) : undefined;
-	// The board dock: the analysis views in the right-hand column, which the workers dock parks to give it.
-	const boardDock =
-		muxActive && deps.createBoardDock
-			? deps.createBoardDock({
-					mux,
-					getCwd: () => process.cwd(),
-					getBoardRatio: () => deps.getSettings?.().interface.panes.board.ratio ?? 0.34,
-					getSessionId: () => deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
-					sources: () =>
-						boardViewSources({
-							cwd: process.cwd(),
-							stateDir: deps.stateDir,
-							sessionId: deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
-						}),
-					yieldSlot: async (): Promise<boolean> => watchPane?.visibility() !== "visible" || (await watchPane.hide()),
-					onVisibilityChange: () => {
-						footer.refresh();
-						tui.requestRender();
-					},
-					log: (message) => notify("warning", message, "board:log"),
-					stateDir: deps.stateDir,
-				})
-			: null;
-	const detachBoardDock = boardDock ? deps.attachBoardDock?.(boardDock) : undefined;
-	const detachBoardDockKey = boardDock?.onDockKey((key) => {
-		if (key === "key") {
-			pressBoardKey(deps, notify, dockKeys, "dock");
-			return;
-		}
-		void boardDock.hide().then(() => mux?.focusSelf());
-	});
-	// A turn whose main agent ran a tool that can change files reruns the board's shown view at turn end.
-	let turnMayHaveWritten = false;
-	const stopBoardTurnWatch: Array<() => void> = [];
-	if (boardDock) {
-		stopBoardTurnWatch.push(
-			deps.bus.subscribe("tool.settled", (payload, context) => {
-				if (context?.agent.role === "main" && payload.outcome === "ok" && toolMayChangeFiles(payload.tool))
-					turnMayHaveWritten = true;
-			}),
-			deps.bus.subscribe("turn.settled", (_payload, context) => {
-				if (context?.agent.role !== "main" || !turnMayHaveWritten) return;
-				turnMayHaveWritten = false;
-				boardDock.turnChangedFiles();
-			}),
-			// The core views read what the board-facts pass stored, which lands after turn.settled.
-			deps.bus.subscribe("board.facts_stored", () => boardDock.factsStored()),
-		);
-	}
-	if (boardDock || watchPane) {
-		// A new or resumed session owns its own board documents and workers selection; both docks follow it.
+	const stopWatchSessionWatch: Array<() => void> = [];
+	if (watchPane) {
+		// A new or resumed session owns its own workers selection; the workers dock follows it.
 		for (const channel of ["session.started", "session.reattached", "session.parked"] as const) {
-			stopBoardTurnWatch.push(
+			stopWatchSessionWatch.push(
 				deps.bus.subscribe(channel, () => {
-					turnMayHaveWritten = false;
-					boardDock?.reloadViews();
-					watchPane?.refreshPresentation?.();
+					watchPane.refreshPresentation?.();
 				}),
 			);
 		}
@@ -248,23 +195,14 @@ export function createAppPanes(scope: ApplicationScope) {
 		// a double tap on the workers key.
 		void watchPane.hide().then(() => mux?.focusSelf());
 	});
-	// Boot composition per `interface.panes.layout`: `workers` opens the workers
-	// dock; `board` opens the board dock; `cockpit` opens the workers dock (the
-	// full-window `files` tab for `files` and `cockpit` opens once in `startup.ts`
-	// `afterPaint` after orphan reaping so it never races a hidden prepare or
-	// steals focus from the composer). Fire and forget against a live pane host
-	// only, with explicit error handling so an optional dock failure never turns
-	// into an unhandled rejection that exits the TUI.
+	// Boot composition per `interface.panes.layout`: `workers` and `cockpit` open
+	// the workers dock (the full-window `files` tab for `files` and `cockpit`
+	// opens once in `startup.ts` `afterPaint` after orphan reaping). Fire and
+	// forget against a live pane host only, with explicit error handling.
 	{
 		const bootSettings = deps.getSettings?.();
 		const layout = bootSettings?.interface.panes.layout ?? "off";
-		if (layout === "board" && mux?.available()) {
-			void boardDock?.ensureOpen().catch((error: unknown) => {
-				const reason = error instanceof Error ? error.message : String(error);
-				notify("warning", `board dock could not open at startup: ${reason}`, "panes:boot");
-				tui.requestRender();
-			});
-		} else if ((layout === "workers" || layout === "cockpit") && mux?.available()) {
+		if ((layout === "workers" || layout === "cockpit") && mux?.available()) {
 			void watchPane?.ensureOpen().catch((error: unknown) => {
 				const reason = error instanceof Error ? error.message : String(error);
 				notify("warning", `workers dock could not open at startup: ${reason}`, "panes:boot");
@@ -382,10 +320,7 @@ export function createAppPanes(scope: ApplicationScope) {
 		detachedBatchWake,
 		watchPane,
 		detachWatchPane,
-		boardDock,
-		detachBoardDock,
-		detachBoardDockKey,
-		stopBoardTurnWatch,
+		stopWatchSessionWatch,
 		pressWorkersKey,
 		cycleOutputStyle,
 		detachWorkersDockKey,

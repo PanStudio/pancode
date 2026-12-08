@@ -35,8 +35,6 @@ import {
 import {
 	PANES_PRESETS,
 	PANES_VIEWS,
-	type PanesBoardController,
-	type PanesBoardResult,
 	type PanesDockReport,
 	type PanesFilesResult,
 	type PanesInventoryEntry,
@@ -100,9 +98,9 @@ function inventory(records: ReadonlyArray<MuxPaneRecord>): ReadonlyArray<PanesIn
 	}));
 }
 
-type SingletonDockView = "files" | "workers" | "board";
+type SingletonDockView = "files" | "workers";
 
-/** Validate and open one of the singleton views (`files` full-window tab, `workers` or `board` dock). */
+/** Validate and open one of the singleton views (`files` full-window tab or `workers` dock). */
 async function openSingletonDockView(
 	view: SingletonDockView,
 	request: Parameters<PanesOperations["open"]>[0],
@@ -116,7 +114,6 @@ async function openSingletonDockView(
 			options?: { hidden?: boolean },
 		) => Promise<Exclude<PanesFilesResult, { status: "closed" } | { status: "hidden" }>>;
 		watchController: PanesWatchController | null;
-		boardController: PanesBoardController | null;
 	},
 ): Promise<PanesOpenResult> {
 	if (view === "files") {
@@ -184,14 +181,11 @@ async function openSingletonDockView(
 			? (deps.mux.docks().find((d) => d.slot === view)?.targetShare ?? clampedDockShare)
 			: undefined;
 	if (!deps.mux.available()) return { status: "unavailable", reason: deps.unavailableReason() };
-	const controller = view === "workers" ? deps.watchController : deps.boardController;
+	const controller = deps.watchController;
 	if (controller === null) {
 		return {
 			status: "unavailable",
-			reason:
-				view === "workers"
-					? "the workers pane is not wired in this session"
-					: "the board dock is not wired in this session",
+			reason: "the workers pane is not wired in this session",
 		};
 	}
 	if (hidden && deps.mux.detection().self.paneId === null) {
@@ -220,7 +214,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	const stateDir = deps.stateDir ?? pancodeStateDir;
 	let yaziController: PanesYaziController | null = null;
 	let watchController: PanesWatchController | null = null;
-	let boardController: PanesBoardController | null = null;
 	let nextPendingOpen = 0;
 	const pendingOpens = new Map<string, PanesInventoryEntry>();
 	const beginPendingOpen = (label: string): string => {
@@ -451,7 +444,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		serializeNamespace,
 		getYazi: () => yaziController,
 		getWatch: () => watchController,
-		getBoard: () => boardController,
 		getExitedCommandSummary: commandPane.getExitedSummary,
 		pruneExitedSummaries: commandPane.pruneExitedSummaries,
 	});
@@ -522,14 +514,13 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				if (request.command !== undefined && (requestedView !== undefined || request.argv !== undefined)) {
 					return { status: "refused", reason: "specify either command or view, not both" };
 				}
-				if (requestedView === "files" || requestedView === "workers" || requestedView === "board") {
+				if (requestedView === "files" || requestedView === "workers") {
 					return await openSingletonDockView(requestedView, request, cwd, {
 						mux: deps.mux,
 						baseCwd,
 						unavailableReason: () => unavailableReason(deps.mux),
 						openFiles,
 						watchController,
-						boardController,
 					});
 				}
 
@@ -680,31 +671,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			watchController = controller;
 			return () => {
 				if (watchController === controller) watchController = null;
-			};
-		},
-
-		async board(action): Promise<PanesBoardResult> {
-			if (!deps.mux.available()) return { status: "unavailable", reason: unavailableReason(deps.mux) };
-			if (boardController === null)
-				return { status: "unavailable", reason: "the board dock is not wired in this session" };
-			if (action === "toggle") return boardController.toggle();
-			if (action === "hide") {
-				return (await boardController.hide())
-					? { status: "hidden" }
-					: { status: "unavailable", reason: "the board dock is not open" };
-			}
-			if (action === "close") {
-				return (await boardController.close())
-					? { status: "closed" }
-					: { status: "unavailable", reason: "the board dock is not open" };
-			}
-			return boardController.show(action.view);
-		},
-
-		attachBoard(controller: PanesBoardController): () => void {
-			boardController = controller;
-			return () => {
-				if (boardController === controller) boardController = null;
 			};
 		},
 	};
