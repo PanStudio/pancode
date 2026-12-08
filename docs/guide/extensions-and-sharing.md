@@ -449,6 +449,28 @@ Skill bodies never enter the prompt uninvited. The model discovers skills only t
 
 ---
 
+## Layering style on Panos's voice
+
+Panos's built-in voice governs what it says to you in main sessions, both interactive and headless. It is fixed: there is no setting, flag, or override file that replaces it. You can still layer your own preferences on top of it, and you choose the mechanism by whether the preference applies everywhere or only when you ask for it.
+
+### Standing preferences: the user handbook
+
+Put preferences you want in every main session into the user handbook at `<configDir>/PANCODE.md` ([user-handbook.ts](../../src/core/user-handbook.ts)). PanCode loads it ahead of every project handbook and refuses files larger than 32 KiB rather than cutting them. Good fits include reply language, preferred level of detail, domain vocabulary, notation conventions, and formatting habits.
+
+For structured defaults that also reach workers, use `<configDir>/profile.yaml` or `.pancode/profile.yaml` ([operator-profile.ts](../../src/domains/context/operator-profile.ts)), which accepts closed choices (`responsePosture`: `concise`, `balanced`, or `thorough`; `validationPreference`; `commitMessageStyle`) and `localOnlyPaths` within a 700-character budget. Put repository-specific conventions in the project's `PANCODE.md` or `.pancode/rules/*.md`.
+
+### Switchable styles: skills
+
+Put a style or document format you only want for some tasks into a skill under `<configDir>/skills/<name>/SKILL.md` (user scope) or `.pancode/skills/<name>/SKILL.md` (project scope), or install a hub skill such as `skill:report-writing`. Activate it on demand with `/skill <name>`, and add `disable-model-invocation: true` in frontmatter when you want it to load only when you invoke it by hand. Skills work well for writing modes such as executive briefs, slide decks, postmortems, or formal papers, because they stay out of the prompt on ordinary coding turns.
+
+### What neither can replace
+
+No handbook, profile, skill, or request can replace Panos's voice or identity in chat replies, suppress its evidence and uncertainty rules, or weaken safety and tool-admission boundaries. When an added preference contradicts Panos's voice (for example, asking it to adopt a different persona, skip caveats, add flattery, or treat unchecked claims as verified), Panos keeps its voice and says so once.
+
+Files Panos writes are a separate surface: code, documentation, reports, and decks follow the project's conventions and any loaded writing skill such as `report-writing`, while Panos's replies to you stay in its own voice.
+
+---
+
 ## Share archives
 
 Share archives are single JSON files for moving loose project and user PanCode resources between machines or collaborators. They carry the files under the prompt, skill, agent, playbook, and extension roots, project context files, and a settings fragment. Packages installed through `pancode hub` live under `plugins/` and are not exported; distribute those through their source directory or a hub index.
