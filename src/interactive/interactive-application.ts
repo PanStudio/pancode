@@ -4,6 +4,7 @@ import { installDiagnosticSink } from "../core/diagnostics.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { TuiAltScreen } from "../engine/tui.js";
 import { updateSessionLiveActivity } from "../lib/heartbeat/heartbeat.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../session-control/worker-run-results.js";
@@ -325,6 +326,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getRows: () => appPresentation.dispatchBoardStore.rows(),
 		getSelectedRunId: () => appPresentation.dispatchBoard.selectedRow()?.runId ?? null,
 		getOverlayState: () => scope.overlayLifecycle.getState(),
+		isSearchFocused: () => tui instanceof TuiAltScreen && tui.isSearchFocused,
 		hasPendingModalInput: () =>
 			scope.overlayLifecycle.isAskUserWaiting() ||
 			scope.overlayLifecycle.permissionCards().cardOnScreen() !== null ||

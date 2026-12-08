@@ -47,6 +47,7 @@ export type SidebarRunGroup = "needs-input" | "running" | "completed";
 
 /** Shared action union dispatched identically by keyboard paths and PanCode menus. */
 export type SidebarMenuAction =
+	| { kind: "focus-or-open-project"; dir: string; label: string }
 	| { kind: "focus-project-tab"; dir: string; tabId: string; paneId: string | null; isSelf: boolean }
 	| { kind: "open-project-tab"; dir: string; label: string }
 	| { kind: "inspect-run"; runId: string }
@@ -69,7 +70,7 @@ export interface SidebarProjectItem {
 	openTab: SidebarLiveProjectTab | null;
 	sessions: number | null;
 	lastActivityAt: string | null;
-	/** Default activation (Enter / primary click): focus open pane if live, else open in new tab. */
+	/** Default activation (Enter / primary click): focus known live pane or recheck live tabs before opening a new tab. */
 	primaryAction: SidebarMenuAction;
 	/** Explicit row actions for menus and keyboard action pickers. */
 	menu: ReadonlyArray<SidebarMenuItem>;
@@ -173,16 +174,10 @@ function projectRowItem(input: {
 }): SidebarProjectItem {
 	const label = projectLabel(input.dir);
 	const display = sanitizeCallTargetText(displayProjectPath(input.dir, input.home));
+	const activateAction: SidebarMenuAction = { kind: "focus-or-open-project", dir: input.dir, label };
 	const openTabAction: SidebarMenuAction = { kind: "open-project-tab", dir: input.dir, label };
-	const focusAction: SidebarMenuAction | null = input.current
-		? {
-				kind: "focus-project-tab",
-				dir: input.dir,
-				tabId: input.openTab?.tabId ?? "self",
-				paneId: input.openTab?.paneId ?? null,
-				isSelf: true,
-			}
-		: input.openTab !== null
+	const focusAction: SidebarMenuAction | null =
+		input.openTab !== null
 			? {
 					kind: "focus-project-tab",
 					dir: input.dir,
@@ -216,7 +211,7 @@ function projectRowItem(input: {
 		openTab: input.openTab,
 		sessions: input.sessions,
 		lastActivityAt: input.lastActivityAt,
-		primaryAction: focusAction ?? openTabAction,
+		primaryAction: focusAction ?? activateAction,
 		menu,
 	};
 }
