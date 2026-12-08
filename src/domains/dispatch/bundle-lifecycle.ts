@@ -468,7 +468,12 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			return {
 				dynamicPromptMessages: messages,
 				...(scopedRules.length > 0 ? { scopedRules } : {}),
-				projectContext: projectContextProvenanceFor(tier, messages, delivered),
+				projectContext: {
+					...projectContextProvenanceFor(tier, messages, delivered),
+					...(scopedRules.length > 0
+						? { scopedRules: { count: scopedRules.length, contentHash: sha256Hex(JSON.stringify(scopedRules)) } }
+						: {}),
+				},
 				compiledPromptHash: hash,
 				promptSignature: hash,
 				dynamicHash: messages.length > 0 ? sha256Hex(text) : sha256Hex(""),

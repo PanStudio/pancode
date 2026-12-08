@@ -155,6 +155,11 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				}
 			},
 			onChannelFailure: (fact: EventPayload<"worker.channel_failed">) => attempt.runJournal?.channel(fact),
+			onScopedRulesDropped: () => {
+				const context = lifecycle.projectContext;
+				if (context.scopedRules !== undefined)
+					lifecycle.projectContext = { ...context, scopedRules: { ...context.scopedRules, dropped: true } };
+			},
 			...(agentLedgerId !== null ? { onLedgerPropose } : {}),
 			...(grantAttempt !== undefined ? { onGrantRequest } : {}),
 			...(attempt.spec.extensionHooks !== undefined ? { onHookRequest } : {}),

@@ -73,6 +73,10 @@ const DECLARATIONS: ReadonlyArray<DeclarationRow> = [
 	},
 	{ path: /^projectContext\.contentHash$/u, declaration: commitment("project-context", "hash-lines-v1") },
 	{
+		path: /^projectContext\.scopedRules\.contentHash$/u,
+		declaration: commitment("project-context", "json-insertion-order"),
+	},
+	{
 		path: /^plan\.(?:hash|approvalCarry\.(?:approved|rewritten)PlanHash)$/u,
 		declaration: commitment("plan-text", "utf8-text"),
 	},

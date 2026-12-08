@@ -219,6 +219,11 @@ export interface WorkerProcessOptions {
 	 */
 	onChannelFailure?: (fact: EventPayload<"worker.channel_failed">) => void;
 	/**
+	 * Told when the worker's first frame left out the spec's scoped rules to fit its byte budget, so the run's context
+	 * record can say the worker never had them.
+	 */
+	onScopedRulesDropped?: () => void;
+	/**
 	 * Consume the worker's attestation. Remote transports use the announced
 	 * remote pid and process-group id for their kill fallback. Attestation is
 	 * unconditional on the wire; this callback only observes it.
@@ -338,7 +343,11 @@ function launchWorkerChild(
  * `detach`, and `isolatedSandbox` have been added. Drops optional `scopedRules` first if trimming
  * them brings a `WorkerSpec` back within budget.
  */
-function serializeInitialStdinFrame(spec: WorkerSpec, attach: WorkerProcessOptions["attachHandshake"]): string {
+function serializeInitialStdinFrame(
+	spec: WorkerSpec,
+	attach: WorkerProcessOptions["attachHandshake"],
+	onScopedRulesDropped?: () => void,
+): string {
 	if (attach !== undefined) {
 		const line = `${JSON.stringify(attach.initialFrame)}\n`;
 		if (Buffer.byteLength(line, "utf8") > WORKER_STDIN_FRAME_MAX_BYTES) {
@@ -351,7 +360,10 @@ function serializeInitialStdinFrame(spec: WorkerSpec, attach: WorkerProcessOptio
 	if (spec.scopedRules !== undefined) {
 		const { scopedRules: _dropped, ...withoutScopedRules } = spec;
 		line = `${JSON.stringify(withoutScopedRules)}\n`;
-		if (Buffer.byteLength(line, "utf8") <= WORKER_STDIN_FRAME_MAX_BYTES) return line;
+		if (Buffer.byteLength(line, "utf8") <= WORKER_STDIN_FRAME_MAX_BYTES) {
+			onScopedRulesDropped?.();
+			return line;
+		}
 	}
 	throw new Error("worker context: complete WorkerSpec exceeds the stdin frame budget; use a smaller splice");
 }
@@ -362,7 +374,7 @@ export function spawnWorkerProcess(
 	spec: WorkerSpec,
 	opts?: WorkerProcessOptions,
 ): SpawnedWorker {
-	const initialLine = serializeInitialStdinFrame(spec, opts?.attachHandshake);
+	const initialLine = serializeInitialStdinFrame(spec, opts?.attachHandshake, opts?.onScopedRulesDropped);
 	return attachWorkerChannel(launchWorkerChild(command, args, opts), command, args, spec, initialLine, opts);
 }
 
@@ -853,7 +865,11 @@ export function spawnNativeWorker(spec: WorkerSpec, opts?: SpawnOptions): Spawne
 		sandbox: isolatedChildPolicy(isolation.policy),
 		isolatedSandbox: { executable: launch.executable },
 	};
-	const initialLine = serializeInitialStdinFrame(isolated, processOptions.attachHandshake);
+	const initialLine = serializeInitialStdinFrame(
+		isolated,
+		processOptions.attachHandshake,
+		processOptions.onScopedRulesDropped,
+	);
 	const child = launchWorkerChild(launch.file, launch.args, { cwd, env: launch.env }, true);
 	serveIsolatedWorker(child, isolation.policy, isolation.serveModelRoute);
 	return attachWorkerChannel(

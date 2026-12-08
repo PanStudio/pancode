@@ -165,6 +165,14 @@ export interface RunProjectContextProvenance {
 		reason?: "setting" | "switch-unsupported" | "over-bound";
 		discarded?: string[];
 	};
+	/**
+	 * The path-scoped project rules and handbook units the dispatch left out of the prompt and handed to the worker in its
+	 * spec: how many, and `contentHash` over them as packed. Which of them the model was later shown is not recorded.
+	 * The packed rules are not an input to `compiledPromptHash` or `promptSignature`, which hash the system prompt, the
+	 * dynamic messages and any context seed. `dropped` when the worker's first frame left them out to fit its byte
+	 * budget, so the worker never had them.
+	 */
+	scopedRules?: { count: number; contentHash: string; dropped?: true };
 }
 
 /** Host and user identity captured at run start. */
