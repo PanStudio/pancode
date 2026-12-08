@@ -902,7 +902,6 @@ function runtimeBodyFields(
 		fields.chat_template_kwargs = undefined;
 	} else {
 		const kwargs: Record<string, boolean | string | number> = {
-			...(resolved.request.chatTemplateKwargs ?? {}),
 			...(translated.wire.chatTemplateKwargs ?? {}),
 		};
 		if (routeControl.preserveThinking && translated.thinkingActive && kwargs.preserve_thinking === undefined) {

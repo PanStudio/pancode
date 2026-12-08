@@ -185,6 +185,7 @@ const MIN_CAP_RAISE_STEP_TOKENS = 4_096;
 export function planReasoningExhaustionRecovery(input: {
 	currentLevel: ThinkingLevel;
 	thinking: Pick<ResolvedThinkingCapability, "mechanism" | "supportedLevels">;
+	effortByLevel?: Partial<Record<ThinkingLevel, string | null>>;
 	currentCap: number | null;
 	modelMaxTokens: number;
 	remainingContextTokens: number;
@@ -196,7 +197,7 @@ export function planReasoningExhaustionRecovery(input: {
 			reason: "bounded recovery retry already ran in this turn and hit reasoning exhaustion again",
 		};
 	}
-	const lowered = lowerThinkingLevel(input.currentLevel, input.thinking);
+	const lowered = lowerThinkingLevel(input.currentLevel, input.thinking, input.effortByLevel);
 	if (lowered !== input.currentLevel) {
 		return {
 			action: "lower-effort",
@@ -275,18 +276,27 @@ export function thinkingLengthRecoveryMessages(
 }
 
 /**
- * The next supported level below `level`, or `level` itself when the route has
- * no thinking control (`none`, `always-on`) or nothing lower to offer.
+ * The next supported level below `level`, skipping any intermediate alias that
+ * maps to the exact same wire effort as `level` (for example Qwen4's `medium`
+ * -> `high`), or `level` itself when the route has no thinking control
+ * (`none`, `always-on`) or nothing lower to offer.
  */
 export function lowerThinkingLevel(
 	level: ThinkingLevel,
 	thinking: Pick<ResolvedThinkingCapability, "mechanism" | "supportedLevels">,
+	effortByLevel?: Partial<Record<ThinkingLevel, string | null>>,
 ): ThinkingLevel {
 	if (thinking.mechanism === "none" || thinking.mechanism === "always-on") return level;
+	const currentWire = effortByLevel?.[level];
 	const rank = THINKING_LEVELS.indexOf(level);
 	for (let index = rank - 1; index >= 0; index--) {
 		const candidate = THINKING_LEVELS[index];
-		if (candidate !== undefined && thinking.supportedLevels.includes(candidate)) return candidate;
+		if (candidate === undefined || !thinking.supportedLevels.includes(candidate)) continue;
+		const candidateWire = effortByLevel?.[candidate];
+		if (typeof currentWire === "string" && typeof candidateWire === "string" && candidateWire === currentWire) {
+			continue;
+		}
+		return candidate;
 	}
 	return level;
 }

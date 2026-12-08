@@ -228,9 +228,11 @@ export async function runSubmittedTurn(
 				};
 				const actualSentCap = remainingContextMaxTokens(model, reqContext, undefined);
 				const remainingContext = remainingContextMaxTokens(model, reqContext, { maxTokens: Number.POSITIVE_INFINITY });
+				const effortByLevel = agentRuntime.runtimeResolution.modelRuntime.quirks?.thinking?.effortByLevel;
 				const plan = planReasoningExhaustionRecovery({
 					currentLevel: priorLevel,
 					thinking: agentRuntime.runtimeResolution.modelRuntime.thinking,
+					...(effortByLevel ? { effortByLevel } : {}),
 					currentCap: priorConfiguredCap ?? actualSentCap,
 					modelMaxTokens: model.maxTokens,
 					remainingContextTokens: remainingContext,

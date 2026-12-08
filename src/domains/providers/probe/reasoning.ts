@@ -25,7 +25,7 @@ import {
 } from "./reasoning-cache.js";
 
 const PROMPT = "What is 2+2? Think briefly, then answer.";
-const PAIRED_PROBE_PROMPT = "Reply with OK.";
+const PAIRED_PROBE_PROMPT = "Compute 17 * 23. Answer with just the number.";
 
 interface ProbeReasoningOptions {
 	baseUrl: string;

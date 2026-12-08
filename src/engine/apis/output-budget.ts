@@ -157,7 +157,7 @@ export function answerOutputCap(model: Model<Api>, level: ModelThinkingLevel, an
 		effectiveWireLevel === "off" &&
 		model.reasoning === true &&
 		mechanism !== "none" &&
-		(mechanism === "always-on" || offReachable === "unattainable");
+		(mechanism === "always-on" || offReachable === "unattainable" || offReachable === "unknown");
 	const room = unstoppablyReasoning ? reasoningRoomTokens("low") : reasoningRoomTokens(effectiveWireLevel);
 	if (room === 0) return answerTokens;
 	const sharedCeiling =

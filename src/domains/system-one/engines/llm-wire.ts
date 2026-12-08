@@ -315,15 +315,16 @@ export function createHttpChannel(input: HttpChannelInput): Channel {
 	return {
 		wire: "http",
 		async batch(prompt, schema, maxTokens) {
-			// Leave reasoning room inside max_tokens when off is known unattainable on this route.
+			// Leave reasoning room inside max_tokens when the route is known to reason
+			// and off is not verified to disable thinking (unattainable or unknown).
 			const cap = input.capabilities?.maxTokens;
-			const effectiveMaxTokens =
-				offTranslation.offReachable === "unattainable"
-					? Math.min(
-							Math.max(maxTokens * 2, UNSTOPPABLE_REASONING_MIN_MAX_TOKENS),
-							typeof cap === "number" && cap > 0 ? cap : Number.POSITIVE_INFINITY,
-						)
-					: maxTokens;
+			const reserveReasoningRoom = input.capabilities?.reasoning === true && offTranslation.offReachable !== "supported";
+			const effectiveMaxTokens = reserveReasoningRoom
+				? Math.min(
+						Math.max(maxTokens * 2, UNSTOPPABLE_REASONING_MIN_MAX_TOKENS),
+						typeof cap === "number" && cap > 0 ? cap : Number.POSITIVE_INFINITY,
+					)
+				: maxTokens;
 			const data = await postBound(
 				{ model, messages: messages(prompt), max_tokens: effectiveMaxTokens, temperature: 0 },
 				schema,

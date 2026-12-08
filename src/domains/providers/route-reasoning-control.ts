@@ -350,7 +350,8 @@ function nearestSupportedLevel(
 		if (defaultLevel !== undefined && defaultLevel !== "off" && supported.includes(defaultLevel)) return defaultLevel;
 		return supported.find((level) => level !== "off") ?? supported[0] ?? "low";
 	}
-	if ((requested === "max" || requested === "high") && supported.includes("xhigh") && !supported.includes("high")) {
+	if (requested === "max" && supported.includes("xhigh")) return "xhigh";
+	if (requested === "high" && supported.includes("xhigh") && !supported.includes("high")) {
 		return "xhigh";
 	}
 	if ((requested === "max" || requested === "xhigh") && supported.includes("high")) return "high";
@@ -468,13 +469,15 @@ export function translateReasoningIntent(
 			resolvedEffort = "off";
 		} else if (record.probeEvidence?.workingOffControl === "reasoning_effort_none") {
 			resolvedEffort = "none";
-		} else if (record.probeEvidence?.workingOffControl === "enable_thinking_false") {
-			resolvedEffort = undefined;
 		} else {
 			const explicitOff = thinkingEffortFromMap(quirks?.thinking?.effortByLevel, "off");
 			if (explicitOff !== undefined && !rejectedEfforts.has(explicitOff)) {
 				resolvedEffort = explicitOff;
-			} else if (effortOnly && !rejectedEfforts.has("none")) {
+			} else if (
+				record.probeEvidence?.workingOffControl !== "enable_thinking_false" &&
+				effortOnly &&
+				!rejectedEfforts.has("none")
+			) {
 				resolvedEffort = "none";
 			}
 		}
