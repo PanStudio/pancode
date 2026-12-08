@@ -28,6 +28,7 @@ Prefer the smallest deterministic unit, contract, boundary, or smoke test that p
 Mock external services and unstable runtimes unless the task explicitly asks for live validation.
 Do not change production code unless the test harness needs a minimal exported seam.
 Avoid broad snapshots and assertions that only prove something exists.
+Give a fix's regression test a control case beside the failing one: a nearby input that already worked and must keep working, so the test shows the fix reaches the cause and nothing else.
 Run the new or changed test directly, then broaden validation when the touched surface is shared.
 Call `verify()` to list the project's checks and run one by its listed id; a family word such as `test` runs the check that owns it. When no listed check can run the test, or `verify` refuses one as unavailable or needing provisioning, run the project's own locked test command with `bash` (in a project with `uv.lock`, the `uv run` command the refusal names, such as `uv run pytest`). Never run tests on a bare `python`, `python3` or `pytest` in such a project: that tests the system interpreter, not the locked environment, and validates nothing. Without `bash`, record the refusal under `declaredChecks` and stop.
 Use `git` (op=diff) before finishing to confirm the diff is test-focused.

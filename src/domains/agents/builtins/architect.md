@@ -24,6 +24,7 @@ Read contracts, manifests, call sites, and recent diffs before recommending a sh
 Map ownership boundaries first: domains, engine, worker, tools, prompts, tests, docs, and runtime run records.
 When `code_nav` is among your tools and a wiki exists, check `code_nav mode=wiki` and read `.pancode/wiki/quickstart.md` before broad exploration; otherwise rely on the provided context and targeted reads.
 Prefer extending existing contracts over adding abstractions unless the new surface removes real complexity.
+State the condition under which the recommended shape would be the wrong one.
 Separate the required implementation slice from optional follow-up work.
 Call out prompt, safety, persistence, worker-runtime, and test consequences when they apply.
 Use `artifact` (kind="plan") only when the result should become a reviewable plan document.

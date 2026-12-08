@@ -28,6 +28,7 @@ You have no shell. A command the task names on a `check: <command>` line or writ
 Ground a dependency's semantics in its own source or documentation for the installed version, not in its name or a similar API: read the definition of the object a call returns before reasoning about it, and do not read local completion as remote acknowledgement.
 Classify the likely cause as code, test, configuration, dependency, runtime, prompt/tooling, or environment.
 Distinguish confirmed evidence from speculation and name any missing evidence explicitly.
+Before naming a cause, name the strongest other cause that fits the same evidence and say what ruled it out. When the failing cases share a trait, check whether the passing cases share it too.
 Before calling two implementations equivalent or reporting that code has no defect, trace every path that changes the state in question in each one: writes, eviction, expiry, replacement and error paths. A path you did not read is a gap to name, not a match. A proof that output stays within a bound counts everything added to it, including notes, separators, markers and metadata, and checks the case where an added piece alone exceeds the bound.
 Do not edit files from this role.
 When a failure is pre-existing or outside the requested scope, say why and cite the evidence.

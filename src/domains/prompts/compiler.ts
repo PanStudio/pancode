@@ -784,7 +784,7 @@ export const PROMPT_BUDGET_CHARS = {
 	// detach, collect and steer, and the shared Method and Voice (cp10).
 	headless: 22_296,
 	headlessYolo: 22_594,
-	worker: 11_500,
+	worker: 11_498,
 } as const;
 
 /**
