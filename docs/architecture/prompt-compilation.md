@@ -98,7 +98,7 @@ Attended prompts (`operating.contract-attended` in v1 and `operating.attended` i
 
 These fragments are not attended-only. Their tiers are in the inventory above.
 
-- `identity.pancode` holds PanCode's identity, the rule that claims about the workspace come from files or tools, and the two-state turn ending: done with no closing offer, or waiting on a decision only the operator can make.
+- `identity.pancode` holds PanCode's identity, the rule that claims about the workspace come from files or tools, the two-state turn ending (done with no closing offer, or waiting on a decision only the operator can make), the Method Panos investigates by, and the Voice it replies in.
 - `identity.docs-lookup` routes a question about PanCode's documented commands, configuration or behavior to `pancode_docs` before any workspace search, follows a hit's ready-to-use read call for detail, names the docs pages the answer rests on, and keeps workspace questions away from `pancode_docs`.
 - `operating.contract` is the constitutional posture shared by all three tiers: plain prose, honoring no-tools and no-delegation instructions, batching independent reads, and treating safety policy as authoritative.
 - `operating.decisions` closes the operating contract where `decide` is reachable: record a consequential design choice before implementing it, and check the implementation against active decisions before committing.
@@ -167,7 +167,7 @@ A worker never receives `operating.coordinator`, `operating.fleet`, `operating.d
 
 `prompts.profile` selects the main prompt's text: `v1` (the default) or `v2`. `v2` is experimental. The setting is restart-required, because the profile is fixed when a session compiles its prefix. Everything else on this page describes `v1`. Under `v2` the compiler makes these swaps:
 
-- `identity.pancode-v2` replaces `identity.pancode`, and `operating.work` replaces `operating.contract`. A worker keeps its own identity and gets `operating.work` in place of `operating.contract`; the rest of its prompt is unchanged.
+- `identity.pancode-v2` replaces `identity.pancode` and carries the same Method and Voice sections, and `operating.work` replaces `operating.contract`. A worker keeps its own identity and gets `operating.work` in place of `operating.contract`; the rest of its prompt is unchanged.
 - `operating.harness` renders as its own `harness` section: one row per mechanism (code navigation, skills, `verify`, `tasks`, `dispatch`, `monitor`, `job`, `panes`, peers, memory, `decide`, recall, `pancode_docs`), each kept only when its capability is reachable. It replaces `operating.discovered-skills`, `operating.decisions` and the `pancode_docs` lookup.
 - `operating.delegating` replaces `operating.coordinator` in the delegation section. `operating.fleet` still follows it when the session has SSH hosts.
 - `operating.attended` renders as its own `operator` section in attended sessions. It replaces `identity.pancode-attended`, `operating.contract-attended`, `operating.user-control`, attended steering guidance, the turn-ending contract and the demo guidance. Its Mermaid row renders only in the terminal UI.
@@ -176,7 +176,7 @@ A worker never receives `operating.coordinator`, `operating.fleet`, `operating.d
 - The section order is identity, operating-contract, harness, delegation, tool-contract, safety, operator, harness-awareness, retrieval-hints, project-context and runtime, then additional fragments and memory as in `v1`.
 - When the chat model's context window is under 48,000 tokens, the capability map drops its examples.
 
-`PROMPT_BUDGET_CHARS` in `src/domains/prompts/compiler.ts` holds the `v2` size budgets a contract test enforces on a reference fixture: 26,530 characters attended, 25,000 for ACP, 19,619 headless, 21,000 headless at `yolo` and 11,500 for a worker.
+`PROMPT_BUDGET_CHARS` in `src/domains/prompts/compiler.ts` holds the `v2` size budgets a contract test enforces on a reference fixture: 29,196 characters attended, 27,509 for ACP, 22,296 headless, 22,594 headless at `yolo` and 11,500 for a worker.
 
 ## Self-development skills
 

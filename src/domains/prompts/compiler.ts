@@ -775,14 +775,15 @@ const COMPACT_CONTEXT_WINDOW_TOKENS = 48_000;
  */
 export const PROMPT_BUDGET_CHARS = {
 	// Measured total once the single turn-ending rule sits in the shared Tool Contract (item 1) and the harness
-	// teaches detach, collect and steer, and delegating names the review loop, playbooks and compete.
-	attended: 26_530,
-	acp: 25_000,
+	// teaches detach, collect and steer, delegating names the review loop, playbooks and compete, and the v2
+	// identity carries the same Method and Voice as identity.pancode (cp10). attended-yolo sets the row.
+	attended: 29_196,
+	acp: 27_509,
 	// Measured total once the sandbox text states the escape reason and operator card (sandbox D9), the egress
-	// proxy with servers unreachable from outside (sandbox D2), the unified turn-ending rule (item 1), and the
-	// detach, collect and steer.
-	headless: 19_619,
-	headlessYolo: 21_000,
+	// proxy with servers unreachable from outside (sandbox D2), the unified turn-ending rule (item 1), the
+	// detach, collect and steer, and the shared Method and Voice (cp10).
+	headless: 22_296,
+	headlessYolo: 22_594,
 	worker: 11_500,
 } as const;
 

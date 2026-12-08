@@ -50,7 +50,7 @@ Cover these fields per paper when the work is paper research. This is what each 
 <what was searched or compared>
 
 ### Best Matches / Papers
-1. **Title** — authors, date, `arxiv:id`
+1. **Title**, authors, date, `arxiv:id`
    - Problem:
    - Method:
    - Evidence:
