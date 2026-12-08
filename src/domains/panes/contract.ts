@@ -115,9 +115,8 @@ export interface MuxContract extends DomainContract {
 	/**
 	 * Re-adopt one pane of the given purpose that outlived the process that made
 	 * it. A fresh `session.snapshot` is scanned for a pane carrying PanCode's owner
-	 * token and a matching `role` token; the first hit is recorded and returned.
-	 * This is what stops a restarted session's Enter-in-the-workers-view from
-	 * opening a second watch pane beside the surviving one.
+	 * token and a matching `role` token; the first hit is recorded and returned,
+	 * stopping a restarted session from opening a duplicate pane beside a surviving one.
 	 */
 	adoptPane(request: { purpose: MuxPanePurpose; label: string; dock?: DockSlot }): Promise<MuxPaneRef | null>;
 	/**

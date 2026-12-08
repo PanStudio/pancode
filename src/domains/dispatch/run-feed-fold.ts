@@ -29,7 +29,7 @@ const TEXT_ROW_MAX_CHARS = 8000;
 /** Bytes one poll folds from a single feed, so a huge backlog cannot stall a frame. */
 const FOLD_READ_MAX_BYTES = 512 * 1024;
 
-export type StreamRowKind = "tool" | "text" | "thinking" | "approval" | "decision" | "error" | "note";
+type StreamRowKind = "tool" | "text" | "thinking" | "approval" | "decision" | "error" | "note";
 
 /** One row of a worker's live stream, in the order it happened. */
 export interface StreamRow {
@@ -47,7 +47,7 @@ export interface StreamRow {
 }
 
 /** `verification-queued` and `verifying` follow the worker: its checks wait for, then hold, the verification slot. */
-export type WorkerPhase =
+type WorkerPhase =
 	| "starting"
 	| "thinking"
 	| "writing"
@@ -63,14 +63,6 @@ export interface RunFold {
 	truncated: boolean;
 	rows: StreamRow[];
 	droppedRows: number;
-	/** The feed lost events this fold never saw, at the writer's size cap or a head this reader skipped. */
-	eventsUnread: boolean;
-	/** The call running now, if any. */
-	current: StreamRow | null;
-	/** The call that finished last. */
-	last: StreamRow | null;
-	/** The permission ask the worker escalated to the operator and nobody has answered yet. */
-	asking: StreamRow | null;
 	phase: WorkerPhase;
 	terminal: { outcome: string; detail?: string } | null;
 }
@@ -97,10 +89,6 @@ function emptyFold(): RunFold {
 		truncated: false,
 		rows: [],
 		droppedRows: 0,
-		eventsUnread: false,
-		current: null,
-		last: null,
-		asking: null,
 		phase: "starting",
 		terminal: null,
 	};
@@ -139,12 +127,8 @@ function lastPendingFor(fold: RunFold, tool: string): StreamRow | undefined {
 	return undefined;
 }
 
-function latestPending(fold: RunFold): StreamRow | null {
-	for (let index = fold.rows.length - 1; index >= 0; index -= 1) {
-		const row = fold.rows[index];
-		if (row?.kind === "tool" && row.pending === true) return row;
-	}
-	return null;
+function hasPendingTool(fold: RunFold): boolean {
+	return fold.rows.some((row) => row.kind === "tool" && row.pending === true);
 }
 
 function appendText(cursor: FoldCursor, at: string, text: string): void {
@@ -210,7 +194,6 @@ function applyEvent(cursor: FoldCursor, line: Extract<RunFeedLine, { kind: "even
 				pending: true,
 			});
 			if (line.callId !== undefined) cursor.pendingById.set(line.callId, row);
-			fold.current = row;
 			fold.phase = "tool";
 			return;
 		}
@@ -234,9 +217,7 @@ function applyEvent(cursor: FoldCursor, line: Extract<RunFeedLine, { kind: "even
 			if (outcome !== undefined) row.outcome = outcome;
 			if (line.durationMs !== undefined) row.durationMs = line.durationMs;
 			if (line.reason !== undefined) row.reason = line.reason;
-			fold.last = row;
-			fold.current = latestPending(fold);
-			fold.phase = fold.current === null ? "waiting" : "tool";
+			fold.phase = hasPendingTool(fold) ? "tool" : "waiting";
 			return;
 		}
 		case "message_end":
@@ -250,7 +231,7 @@ function applyEvent(cursor: FoldCursor, line: Extract<RunFeedLine, { kind: "even
 			if (fold.phase === "writing" || fold.phase === "thinking") fold.phase = "waiting";
 			return;
 		case "pancode_permission_escalated":
-			fold.asking = pushRow(cursor, {
+			pushRow(cursor, {
 				at: line.at,
 				kind: "approval",
 				text: detail,
@@ -258,7 +239,6 @@ function applyEvent(cursor: FoldCursor, line: Extract<RunFeedLine, { kind: "even
 			});
 			return;
 		case "pancode_permission_resolved":
-			fold.asking = null;
 			pushRow(cursor, {
 				at: line.at,
 				kind: "decision",
@@ -292,11 +272,9 @@ function applyEvent(cursor: FoldCursor, line: Extract<RunFeedLine, { kind: "even
 			return;
 		case "agent_end":
 			settleReportRow(cursor);
-			fold.current = null;
 			fold.phase = "waiting";
 			return;
 		case HOST_VERIFICATION_EVENT:
-			fold.current = null;
 			fold.phase =
 				detail === ("waiting for a verification slot" satisfies VerificationSlotState)
 					? "verification-queued"
@@ -318,7 +296,6 @@ function applyLine(cursor: FoldCursor, line: RunFeedLine): void {
 			return;
 		case "journal_truncated":
 			fold.truncated = true;
-			fold.eventsUnread = true;
 			pushRow(cursor, { at: line.at, kind: "note", text: "the feed reached its size cap; later events were dropped" });
 			return;
 		case "result":
@@ -331,8 +308,6 @@ function applyLine(cursor: FoldCursor, line: RunFeedLine): void {
 				if (row.pending === true) row.pending = false;
 			}
 			cursor.pendingById.clear();
-			fold.current = null;
-			fold.asking = null;
 			fold.phase = "settled";
 	}
 }
@@ -359,7 +334,6 @@ function advance(cursor: FoldCursor): FoldCursor {
 		current.offset = size - RUN_FEED_READ_TAIL_BYTES;
 		current.skipFirst = true;
 		current.fold.truncated = true;
-		current.fold.eventsUnread = true;
 	}
 	const length = Math.min(size - current.offset, FOLD_READ_MAX_BYTES);
 	const buffer = Buffer.allocUnsafe(length);

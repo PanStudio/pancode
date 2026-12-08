@@ -142,7 +142,7 @@ interface ValueColumn {
 
 /**
  * The value column a block of padded rows shares, the one most of its label rows agree on. A label padded to exactly
- * its column width leaves one space before the value (`Workers dock shown`), so a row at the same indent is read
+ * its column width leaves one space before the value (`Files tab shown`), so a row at the same indent is read
  * against this column as well as its own run of spaces.
  */
 function sharedValueColumn(lines: ReadonlyArray<string>): ValueColumn | null {

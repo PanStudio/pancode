@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The run row: one grammar for a dispatched run on every surface (dispatch card, worker card, fleet dock, Fleet Runs
- * board, the workers pane, `/usage` Workers).
+ * The run row: one grammar for a dispatched run on every surface (dispatch card, worker card, fleet dock, Agents
+ * panel, `/usage` Workers).
  *
  *     <state> <identity> <elapsed>  <words> · <activity or reason> · <task>
  *

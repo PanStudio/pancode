@@ -75,7 +75,7 @@ export interface InteractiveSubscriptionsDeps {
 	/** Run record reader, injected by tests. Defaults to the run's sealed scope. */
 	readWorkerRunResult?: WorkerRunResultReader;
 	/**
-	 * True while the transient Fleet band or visible Watch pane owns live per-worker progress, so live progress
+	 * True while the transient Fleet band owns live per-worker progress, so live progress
 	 * deltas avoid repainting calm transcript launch anchors unless approval or council state changes.
 	 */
 	fleetOwnsLiveProgress?: () => boolean;
@@ -328,7 +328,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			const awaitingApproval = change.entry.progress?.awaitingApproval === true;
 			if (awaitingApproval) approvalPainted.add(change.entry.assignmentId);
 			const approvalCleared = !awaitingApproval && approvalPainted.delete(change.entry.assignmentId);
-			// While the transient Fleet band or visible Watch pane owns per-worker progress, keep the transcript
+			// While the transient Fleet band owns per-worker progress, keep the transcript
 			// launch anchor calm instead of repainting per delta, except for council rounds or live approvals.
 			if (
 				deps.fleetOwnsLiveProgress?.() === true &&

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Panes, Agents, and Board
+
+- The Agents panel (`Alt+W` / `/fleet`) now includes a full-panel live `feed.jsonl` stream takeover (`l`/Right to open, Esc/Left/`h`/Backspace to return, `t` to expand the task, automatic retry and fleet-step successor follow).
+- Removed the side-by-side workers dock, board dock, `pancode board view`, `/panes show`, `panes(action="show")`, `fleet view --watch`, and the `w` watch-in-pane shortcut. `Alt+W` and `Alt+K` now always toggle the in-process Agents hub and Board panel directly inside PanCode; `/panes open logs` and the `extension` bottom dock remain.
+- Removed `interface.panes.layout`, `interface.panes.workers.ratio`, and `interface.panes.board.ratio` (old keys are reported as unknown). When `interface.panes.files.enabled` is `true` and a pane host is live, PanCode now opens the dedicated `files` tab visibly on boot while keeping keyboard focus in PanCode.
+
 ## 0.9.8 - 2026-12-05
 
 ### Presets

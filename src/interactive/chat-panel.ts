@@ -146,7 +146,7 @@ export interface ChatPanelOptions {
 	 * receipt reads the same.
 	 */
 	recordTurnTiming?: (fields: TurnTimingRecord) => void;
-	/** True while the transient Fleet band or visible Watch pane owns live per-worker progress. */
+	/** True while the transient Fleet band owns live per-worker progress. */
 	fleetOwnsLiveProgress?: () => boolean;
 	/** The host's seal of the turn that just ended: what `finish` claimed beside what the turn's facts assessed. */
 	getTurnCompletion?: () => SealedCompletion | null;

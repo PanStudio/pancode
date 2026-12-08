@@ -484,8 +484,7 @@ export function controlInstructions(control: SettingControl, surface: "configure
 	const fractional =
 		control.path === "context.compaction.threshold" ||
 		control.path === "context.workingSet.target" ||
-		control.path === "context.workingSet.rearmFraction" ||
-		control.path.endsWith(".ratio");
+		control.path === "context.workingSet.rearmFraction";
 	let entry = "";
 	if (control.kind === "json") entry = "Enter JSON for this collection.";
 	else if (control.kind === "list") entry = "Enter comma-separated values; clear the field for an empty list.";
@@ -493,7 +492,6 @@ export function controlInstructions(control: SettingControl, surface: "configure
 	else if (control.path === "chat.replyLanguage") entry = "Enter a BCP 47 language tag, such as el, en, or pt-BR.";
 	else if (control.path === "fleet.worktrees.root")
 		entry = "Enter disk, tmpfs for memory storage, auto, or an absolute directory.";
-	else if (control.path.endsWith(".ratio")) entry = "Enter a fraction up to 0.5, such as 0.3 for 30%.";
 	else if (fractional) entry = "Enter a fraction, such as 0.6 for 60%.";
 	else if (control.path.endsWith("Ms")) entry = "Enter milliseconds; 1000 means one second.";
 	else if (control.path.endsWith("Bytes")) entry = "Enter bytes; 1024 means one KB.";

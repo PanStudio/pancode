@@ -1234,7 +1234,7 @@ With an empty composer, press `?` for the docked key card, `←` for Fleet Runs,
 
 `/usage` opens the docked Activity tab with workspace session history and current consumption. Its six tabs are Activity (`1`), Accounts (`2`), Session (`3`), Models (`4`), Workers (`5`) and Health (`6`); `/usage <tab>` opens on one. Use Tab to switch tabs and PgUp/PgDn, Home or End to read a long tab.
 
-Live Fleet runs reserve a section just above the composer. This summary never covers transcript text and disappears when no run is live. Open Fleet Runs with `/fleet` to inspect additional runs; `←` on an empty composer opens it too, and so does `Alt+W` in a session without a pane host.
+Live Fleet runs reserve a section just above the composer. This summary never covers transcript text and disappears when no run is live. Open the in-process Agents hub with `/fleet`, `Alt+W`, or `←` on an empty composer in any terminal (with or without a pane host).
 
 Open `/settings models` (or `/config`, or `/login`) to add or edit connections inside the TUI. Choose **Add a connection**, or select a connection and choose **Edit URL, runtime and default model**. The shared configure connection wizard runs in a TUI overlay. Use arrows to select, type to edit or filter a model list, Enter to continue, Esc to go back, and Ctrl+C to cancel setup. Connection settings remain a draft until **Save connection**, which writes global settings; credentials are stored when browser sign-in succeeds. Editing a connection preserves explicit chat, fleet and memory model defaults.
 

@@ -270,7 +270,7 @@ export function dispatchCardBody(
 	options: {
 		expanded?: boolean;
 		style?: OutputStyle;
-		/** The key that opens detail on this row, because Enter opens the watch pane under a pane host. */
+		/** The key that toggles detail on this row (e.g. `Enter` on the Agents list, `t` in takeover). */
 		detailKey?: string;
 		endpointActive?: number;
 		endpointQueued?: number;

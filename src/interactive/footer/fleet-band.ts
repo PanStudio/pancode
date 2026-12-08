@@ -5,8 +5,7 @@
  * listed here: their one live home is the composer's bottom rail (`renderers/loop-rail.ts`).
  *
  * Auto-folds to 0 rows when no run is live, when `/fleet` overlay is open, at compact tier (which keeps
- * worker counts on its 2-row ceiling), or under H1 (< 20 terminal rows). Collapses to a
- * single quiet summary rule when the Herdr Watch pane is visible.
+ * worker counts on its 2-row ceiling), or under H1 (< 20 terminal rows).
  */
 
 import { formatCount, formatElapsed } from "../../core/format-time.js";

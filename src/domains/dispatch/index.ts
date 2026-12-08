@@ -32,8 +32,6 @@ export type {
 	RunFold,
 	RunFoldCache,
 	StreamRow,
-	StreamRowKind,
-	WorkerPhase,
 } from "./run-feed-fold.js";
 export {
 	cleanStreamText,

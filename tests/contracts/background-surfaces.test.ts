@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { OutputStyle } from "../../src/core/defaults.js";
 import { setPresentationTier } from "../../src/core/presentation-tier.js";
+import { spendSumsOf, unobservedRunUsageFacts } from "../../src/core/telemetry/pricing.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
+import { createRunFoldCache, successorRunFromLedger } from "../../src/domains/dispatch/index.js";
 import type { TelemetryContract } from "../../src/domains/telemetry/index.js";
 import { createWorkerProgressFold } from "../../src/domains/telemetry/worker-progress.js";
 import type { Component, TUI } from "../../src/engine/tui.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
+import { createDispatchTakeoverController } from "../../src/interactive/dispatch-feed-stream.js";
 import { renderFleetPlanCard } from "../../src/interactive/dispatch-plan-card.js";
 import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
 import { runTable } from "../../src/interactive/dispatch-run-table.js";
@@ -22,6 +28,7 @@ import { GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import { openUsageOverlay } from "../../src/interactive/usage-overlay.js";
 import { footerState } from "../harness/footer-fixture.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 import { telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
 
 const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
@@ -700,4 +707,136 @@ test("minimal health folds routine connections but retains failures and recovery
 	transport.websocketFailures.fact = { kind: "measured", value: 2, source: "provider" };
 	transport.websocketFailures.display = "2";
 	match(plain(healthLines(data, 80, "compact")), /WebSocket failures\s+2/);
+});
+
+test("feed fold cache advances incrementally on a growing feed.jsonl and takeover follows only lineage successors", async () => {
+	const env = await isolatePancodeEnv("pancode-feed-fold-");
+	try {
+		const stateDir = pancodeStateDir();
+		const runDir = join(stateDir, "runs", "r1");
+		const feedFile = join(runDir, "feed.jsonl");
+		const cache = createRunFoldCache(stateDir);
+
+		// Absent feed reports present=false.
+		strictEqual(cache.fold("r1").present, false);
+		strictEqual(cache.peek("r1").present, false);
+
+		// First write: open + pending tool call + first prose chunk.
+		mkdirSync(runDir, { recursive: true });
+		const t0 = "2026-12-08T05:00:00.000Z";
+		const t1 = "2026-12-08T05:00:01.000Z";
+		const t2 = "2026-12-08T05:00:02.000Z";
+		writeFileSync(
+			feedFile,
+			`${[
+				JSON.stringify({ v: 1, seq: 1, at: t0, kind: "open", runId: "r1", agentId: "coder" }),
+				JSON.stringify({
+					v: 1,
+					seq: 2,
+					at: t0,
+					kind: "event",
+					type: "pancode_tool_start",
+					callId: "c1",
+					tool: "read",
+					verb: "reading",
+					detail: "src/a.ts",
+				}),
+				JSON.stringify({ v: 1, seq: 3, at: t1, kind: "event", type: "text", detail: "Inspecting " }),
+			].join("\n")}\n`,
+			"utf8",
+		);
+		const first = cache.fold("r1");
+		strictEqual(first.present, true);
+		strictEqual(first.rows.length, 2);
+		strictEqual(first.rows[0]?.kind, "tool");
+		strictEqual(first.rows[0]?.pending, true);
+		strictEqual(first.rows[1]?.kind, "text");
+		strictEqual(first.rows[1]?.text, "Inspecting ");
+
+		// Second append: finish the pending tool, add prose, and close with terminal.
+		appendFileSync(
+			feedFile,
+			`${[
+				JSON.stringify({
+					v: 1,
+					seq: 4,
+					at: t1,
+					kind: "event",
+					type: "pancode_tool_finish",
+					callId: "c1",
+					tool: "read",
+					verb: "reading",
+					detail: "src/a.ts",
+					outcome: "ok",
+					durationMs: 42,
+				}),
+				JSON.stringify({ v: 1, seq: 5, at: t2, kind: "event", type: "text", detail: "Done." }),
+				JSON.stringify({ v: 1, seq: 6, at: t2, kind: "terminal", outcome: "failed", detail: "retry needed" }),
+			].join("\n")}\n`,
+			"utf8",
+		);
+		// peek() returns the prior in-memory fold without touching disk.
+		strictEqual(cache.peek("r1").rows.length, 2);
+		strictEqual(cache.peek("r1").phase, "writing");
+
+		const second = cache.fold("r1");
+		strictEqual(second.rows.length, 3);
+		strictEqual(second.rows[0]?.pending, false);
+		strictEqual(second.rows[0]?.outcome, "ok");
+		strictEqual(second.rows[0]?.durationMs, 42);
+		strictEqual(second.rows[2]?.kind, "text");
+		strictEqual(second.rows[2]?.text, "Done.");
+		strictEqual(second.phase, "settled");
+		strictEqual(second.terminal?.outcome, "failed");
+
+		// Lineage successor lookup: follows parentRunId retries and fleet rootRunId steps, ignores unrelated runs.
+		const spend = unobservedRunUsageFacts();
+		const spendSums = spendSumsOf(spend);
+		const ledgerRow = (
+			id: string,
+			startedAt: string,
+			endedAt: string | null,
+			lineage: { rootRunId: string; parentRunId?: string },
+		) => ({
+			version: 1,
+			id,
+			agentId: "coder",
+			executionRole: "builder",
+			connectionId: "test",
+			ledgerLocator: null,
+			spend,
+			spendSums,
+			startedAt,
+			endedAt,
+			lineage,
+		});
+		const ledgerRuns = [
+			ledgerRow("r-unrelated", t2, null, { rootRunId: "r-unrelated" }),
+			ledgerRow("r2", t2, null, { parentRunId: "r1", rootRunId: "r1" }),
+			ledgerRow("r1", t0, t1, { rootRunId: "r1" }),
+			ledgerRow("r-step2", t2, null, { rootRunId: "fleet-1" }),
+			ledgerRow("r-step1", t0, t1, { rootRunId: "fleet-1" }),
+		];
+		writeFileSync(join(stateDir, "runs.json"), `${JSON.stringify(ledgerRuns, null, 2)}\n`, "utf8");
+		strictEqual(successorRunFromLedger("r1", stateDir), "r2");
+		strictEqual(successorRunFromLedger("r-step1", stateDir), "r-step2");
+		strictEqual(successorRunFromLedger("r-unrelated", stateDir), null);
+
+		// Takeover controller opens on live r1, then follows r2 via lineage once r1 finishes.
+		const baseRow = footerState().dispatchRows[0];
+		ok(baseRow);
+		const r1Live: DispatchBoardRow = { ...baseRow, runId: "r1", status: "running", assignmentId: "a1" };
+		const r1Failed: DispatchBoardRow = { ...r1Live, status: "failed" };
+		const r2Live: DispatchBoardRow = { ...baseRow, runId: "r2", status: "running", assignmentId: "a1" };
+		const takeover = createDispatchTakeoverController({ stateDir });
+		strictEqual(takeover.open(r1Live), true);
+		strictEqual(takeover.snapshot()?.view.runId, "r1");
+		strictEqual(takeover.snapshot()?.fold.rows.length, 3);
+		const poll = takeover.poll([r1Failed, r2Live]);
+		strictEqual(poll.changed, true);
+		strictEqual(poll.followedRunId, "r2");
+		strictEqual(takeover.snapshot()?.view.runId, "r2");
+	} finally {
+		env.restore();
+	}
 });

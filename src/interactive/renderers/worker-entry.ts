@@ -171,7 +171,7 @@ export interface WorkerEntryRenderOptions {
 	 */
 	siblings?: ReadonlyArray<WorkerEntryState>;
 	/**
-	 * True while the transient Fleet band or visible Watch pane owns live per-worker progress, so live
+	 * True while the transient Fleet band owns live per-worker progress, so live
 	 * transcript entries collapse to a single calm launch anchor until settlement.
 	 */
 	fleetOwnsLiveProgress?: boolean;
@@ -1045,8 +1045,8 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 }
 
 /**
- * Calm single-line transcript launch anchor rendered while a worker or batch is live and the transient Fleet band or
- * visible Watch pane owns per-worker progress: omits ticking elapsed time (owned by the Fleet band / Watch pane) so
+ * Calm single-line transcript launch anchor rendered while a worker or batch is live and the transient Fleet band
+ * owns per-worker progress: omits ticking elapsed time (owned by the Fleet band) so
  * the transcript never displays a frozen clock beside the live one.
  */
 function calmLiveAnchor(

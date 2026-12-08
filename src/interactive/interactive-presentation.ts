@@ -213,7 +213,7 @@ export interface InteractivePresentation {
 	dispatchBoardStore: DispatchBoardStore;
 	contextActivityStore: ContextActivityStore;
 	harnessFacts: HarnessFactsSource;
-	/** True while the transient Fleet band or Herdr Watch pane owns live per-worker progress. */
+	/** True while the transient Fleet band owns live per-worker progress. */
 	fleetOwnsLiveProgress(): boolean;
 	footer: FooterDashboardPanel;
 	notifications: NotificationCenter;

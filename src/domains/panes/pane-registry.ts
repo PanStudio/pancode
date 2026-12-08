@@ -19,7 +19,7 @@ export interface MuxPaneRegistry {
 	byPaneId(paneId: string): MuxPaneRecord | null;
 	/** Match one owned pane by its name (exact, then case-insensitive). */
 	byName(name: string): MuxPaneRecord | null;
-	/** Newest pane of one purpose, e.g. the watch pane. */
+	/** Newest pane of one purpose, e.g. the logs or extension pane. */
 	byPurpose(purpose: MuxPanePurpose): MuxPaneRecord | null;
 	/** Whether PanCode created this pane, and therefore may act on it. */
 	owns(paneId: string): boolean;

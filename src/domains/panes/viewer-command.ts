@@ -32,18 +32,30 @@ interface ViewerCommandOptions {
 	execPath?: string;
 	/** Exact parent-process layout; pinned on argv so a new pane cannot re-resolve it. */
 	dirs?: Readonly<PancodeDirs>;
-	/** The file the dashboard reports `q` and Alt+W to; absent, `q` quits it. */
+	/** The file an extension or arena viewer reports its dock key to. */
 	tapPath?: string;
 	/**
 	 * The launching PanCode's color depth. A pane inherits the multiplexer's environment, not PanCode's, so `NO_COLOR` and
-	 * the terminal's depth reach the dashboard only on argv.
+	 * the terminal's depth reach the viewer only on argv.
 	 */
 	colorDepth?: ColorDepth;
 }
 
 /** The argv the logs pane executes: one run's events, one clipped row each, at the pane's width. */
-export function logsViewerCommand(runId: string, options: ViewerCommandOptions = {}): ReadonlyArray<string> {
-	return viewerCommand("fleet", [runId, "--follow", "--pane"], options);
+export function logsViewerCommand(
+	runId: string,
+	options: Pick<ViewerCommandOptions, "entryPath" | "execPath" | "dirs"> = {},
+): ReadonlyArray<string> {
+	return [
+		options.execPath ?? process.execPath,
+		options.entryPath ?? pancodeCliEntryPath(),
+		"fleet",
+		"view",
+		...layoutArgs(options.dirs),
+		runId,
+		"--follow",
+		"--pane",
+	];
 }
 
 function layoutArgs(dirs: Readonly<PancodeDirs> | undefined): ReadonlyArray<string> {
@@ -51,25 +63,21 @@ function layoutArgs(dirs: Readonly<PancodeDirs> | undefined): ReadonlyArray<stri
 	return ["--config-dir", dirs.config, "--data-dir", dirs.data, "--state-dir", dirs.state, "--cache-dir", dirs.cache];
 }
 
-function viewerCommand(
-	command: "fleet" | "extensions",
-	target: ReadonlyArray<string>,
-	options: ViewerCommandOptions,
+/** The host-rendered extension dock, pinned to this installation and layout. */
+export function extensionViewerCommand(
+	frameFile: string,
+	options: Pick<ViewerCommandOptions, "entryPath" | "execPath" | "dirs" | "tapPath"> = {},
 ): ReadonlyArray<string> {
 	return [
 		options.execPath ?? process.execPath,
 		options.entryPath ?? pancodeCliEntryPath(),
-		command,
+		"extensions",
 		"view",
 		...layoutArgs(options.dirs),
-		...target,
+		"--watch",
+		frameFile,
 		...(options.tapPath === undefined ? [] : ["--dock-taps", options.tapPath]),
 	];
-}
-
-/** The host-rendered extension dock, pinned to this installation and layout. */
-export function extensionViewerCommand(frameFile: string, options: ViewerCommandOptions = {}): ReadonlyArray<string> {
-	return viewerCommand("extensions", ["--watch", frameFile], options);
 }
 
 /** The argv a command pane executes: this install's own CLI running one-shot spec file `specPath`. */
