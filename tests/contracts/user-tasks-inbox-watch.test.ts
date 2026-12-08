@@ -448,4 +448,35 @@ describe("operator task blocked status and tasks tool sync", () => {
 			rmSync(cwd, { recursive: true, force: true });
 		}
 	});
+
+	it("tasks hand re-addresses a picked task and the session that picked it is refused", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "pancode-task-rehand-"));
+		try {
+			const store = createUserTasksStore({ cwd });
+			const ledger: unknown[] = [];
+			const board = createTaskBoardStore({
+				getSessionId: () => "sess-1",
+				readEntries: () => ledger,
+				appendEntry: (entry) => ledger.push(entry),
+			});
+			const tool = createTasksTool({ board, userTasks: store, getSessionId: () => "sess-1" });
+			const added = store.add("Move me");
+			const picked = await tool.run({ action: "pick", id: added.id });
+			assert.equal(picked.kind, "ok", picked.kind === "error" ? picked.message : undefined);
+
+			const moved = store.hand(added.id, "sess-2");
+			assert.equal(moved.status, "handed");
+			assert.equal(moved.handedSessionId, "sess-2");
+			assert.equal(moved.boardTaskId, undefined);
+
+			const stale = await tool.run({ action: "done", id: "t1", note: "finished anyway" });
+			assert.equal(stale.kind, "error");
+			assert.match(stale.kind === "error" ? stale.message : "", /reassigned u1 to session sess-2/);
+			const durable = createUserTasksStore({ cwd }).get(added.id);
+			assert.equal(durable?.status, "handed");
+			assert.equal(durable?.handedSessionId, "sess-2");
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
 });

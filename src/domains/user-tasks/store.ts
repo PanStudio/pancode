@@ -293,11 +293,19 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 	const OPEN_STATUSES: ReadonlyArray<UserTaskStatus> = ["open", "handed", "picked", "blocked"];
 	const PICKABLE_STATUSES: ReadonlyArray<UserTaskStatus> = ["open", "handed", "picked"];
 
+	type StatusPatch = {
+		handedSessionId?: string;
+		clearHandedSessionId?: true;
+		boardTaskId?: string;
+		clearBoardTaskId?: true;
+		blockedReason?: string;
+	};
+
 	const mutate = (
 		id: string,
 		allowed: ReadonlyArray<UserTaskStatus>,
 		status: UserTaskStatus,
-		patch?: { handedSessionId?: string; clearHandedSessionId?: true; boardTaskId?: string; blockedReason?: string },
+		patch?: StatusPatch,
 		ownerSessionId?: string,
 	): UserTask => locked(() => mutateUnlocked(id, allowed, status, patch, ownerSessionId), notFound(id));
 
@@ -305,7 +313,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		id: string,
 		allowed: ReadonlyArray<UserTaskStatus>,
 		status: UserTaskStatus,
-		patch?: { handedSessionId?: string; clearHandedSessionId?: true; boardTaskId?: string; blockedReason?: string },
+		patch?: StatusPatch,
 		ownerSessionId?: string,
 	): UserTask => {
 		const file = load();
@@ -335,6 +343,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			...(patch?.blockedReason !== undefined ? { blockedReason: patch.blockedReason } : {}),
 		};
 		if (patch?.clearHandedSessionId) delete updated.handedSessionId;
+		if (patch?.clearBoardTaskId) delete updated.boardTaskId;
 		if (status !== "blocked") delete updated.blockedReason;
 		file.tasks[index] = updated;
 		save(file);
@@ -643,12 +652,12 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			}, notFound(id));
 		},
 		hand(id: string, sessionId?: string): UserTask {
-			return mutate(
-				id,
-				["open", "handed"],
-				"handed",
-				sessionId ? { handedSessionId: sessionId } : { clearHandedSessionId: true },
-			);
+			// A picked task can be handed on: the hand drops the old board link, and the session that picked it is then
+			// refused when it completes or blocks its stale row, so a session that went away no longer strands the task.
+			return mutate(id, ["open", "handed", "picked"], "handed", {
+				...(sessionId ? { handedSessionId: sessionId } : { clearHandedSessionId: true as const }),
+				clearBoardTaskId: true,
+			});
 		},
 		edit(id: string, patch: UserTaskEdit): UserTask {
 			return locked(() => editUnlocked(id, patch), notFound(id));
