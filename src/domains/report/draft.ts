@@ -4,7 +4,13 @@ import { randomBytes } from "node:crypto";
 import type { ReportEnvironment } from "./environment.js";
 import type { ReportObservation } from "./observe.js";
 import type { LocalIdentity } from "./scrub.js";
-import type { ReportArea, ReportKind, ReportTrigger } from "./vocabulary.js";
+import {
+	REPORT_TITLE_MAX,
+	REPORT_TITLE_MIN,
+	type ReportArea,
+	type ReportKind,
+	type ReportTrigger,
+} from "./vocabulary.js";
 
 /**
  * A report before it is sent. What the person said, what the harness recorded and what is not known are separate
@@ -67,8 +73,6 @@ export function newReportId(now = Date.now()): string {
 	return `rpt_${time}${random}`;
 }
 
-const REPORT_TITLE_MIN = 10;
-const REPORT_TITLE_MAX = 120;
 const REPORT_HAPPENED_MIN = 40;
 const REPORT_BODY_MAX = 60_000;
 
@@ -92,6 +96,11 @@ function holdsHiddenText(text: string): boolean {
 	return text.replace(/\r\n/gu, "\n").search(HIDDEN_CHARACTER) >= 0;
 }
 
+/** One-line, trimmed form of a report title, without hidden characters or escape sequences. */
+export function normalizeReportTitle(title: string): string {
+	return stripHiddenText(title).replace(/\s+/gu, " ").trim();
+}
+
 const CONVENTIONAL_PREFIX = /^(?:fix|feat)(?:\([^)\n]{0,40}\))?:\s*/iu;
 
 /** The title without a conventional prefix the writer may already have typed. */
@@ -99,13 +108,19 @@ export function titleCore(title: string): string {
 	return title.trim().replace(CONVENTIONAL_PREFIX, "").trim();
 }
 
-/** The gate failures that keep a draft from being sent; empty when it may go. */
-export function validateDraft(draft: ReportDraft, rendered?: { body: string }): string[] {
+/** Canonical gate failures for a report title; empty when it passes the send gate's title rules. */
+export function validateReportTitle(raw: string): string[] {
 	const failures: string[] = [];
-	const title = draft.title.trim();
+	const title = normalizeReportTitle(raw);
 	if (title.length < REPORT_TITLE_MIN || title.length > REPORT_TITLE_MAX)
 		failures.push(`The title needs ${REPORT_TITLE_MIN} to ${REPORT_TITLE_MAX} characters.`);
-	if (titleCore(draft.title).length === 0) failures.push("The title needs more than its prefix.");
+	if (title.length > 0 && titleCore(title).length === 0) failures.push("The title needs more than its prefix.");
+	return failures;
+}
+
+/** The gate failures that keep a draft from being sent; empty when it may go. */
+export function validateDraft(draft: ReportDraft, rendered?: { body: string }): string[] {
+	const failures: string[] = validateReportTitle(draft.title);
 	const { happened, operatorWords, expected, reproduce, notKnown } = draft.sections;
 	if ([draft.title, happened, operatorWords, expected, reproduce, ...notKnown].some(holdsHiddenText))
 		failures.push("The text holds control or hidden characters a terminal does not show; edit them out.");

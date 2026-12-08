@@ -197,7 +197,10 @@ export interface OverlayLifecycleController {
 	/** `/handoff <goal>`: extract, review, and seed a successor session. */
 	startHandoffState(goal: string): void;
 	/** `/report`: review a report, and send it only on the send step's key. */
-	openReportState(request: import("../session-control/slash-command-types.js").SlashReportRequest): void;
+	openReportState(
+		request: import("../session-control/slash-command-types.js").SlashReportRequest,
+		options?: import("./report-flow.js").OpenReportOptions,
+	): void;
 	/** `/report status`: the reports and drafts on this machine. */
 	showReportStatusState(): void;
 	/** `/report forget <id>`: delete a local draft. */
@@ -592,7 +595,10 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 
 	// The report host and the domain behind it load on the first /report, never at boot.
 	let reportHost: Promise<import("./report-flow.js").ReportHost> | null = null;
-	const withReportHost = (use: (host: import("./report-flow.js").ReportHost) => void): void => {
+	const withReportHost = (
+		use: (host: import("./report-flow.js").ReportHost) => void,
+		onLoadError?: (error: unknown) => void,
+	): void => {
 		reportHost ??= loadReportHost(deps, overlayTransitions);
 		const report = (error: unknown, what: string): void =>
 			notify("error", `/report ${what}: ${error instanceof Error ? error.message : String(error)}`);
@@ -602,12 +608,14 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 				try {
 					use(host);
 				} catch (error) {
-					report(error, "failed");
+					if (onLoadError) onLoadError(error);
+					else report(error, "failed");
 				}
 			},
 			(error: unknown) => {
 				reportHost = null;
-				report(error, "could not be loaded");
+				if (onLoadError) onLoadError(error);
+				else report(error, "could not be loaded");
 			},
 		);
 	};
@@ -637,7 +645,13 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openDraftOverlayState: overlayGeneralOpeners.openDraft,
 		startFleetRunState: overlayGeneralOpeners.startFleetRun,
 		startHandoffState: overlaySessions.startHandoff,
-		openReportState: (request) => withReportHost((host) => host.open(request)),
+		openReportState: (request, options) =>
+			withReportHost(
+				(host) => host.open(request, options),
+				options?.onUnavailable
+					? (error) => options.onUnavailable?.(error instanceof Error ? error.message : String(error))
+					: undefined,
+			),
 		showReportStatusState: () => withReportHost((host) => host.status()),
 		forgetReportState: (id) => withReportHost((host) => host.forget(id)),
 		openModelOverlayState: overlayModelSelectors.openModelOverlayState,

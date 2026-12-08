@@ -80,22 +80,39 @@ export interface ReportHostDeps {
 	telemetryProcess?: () => string | null;
 }
 
+export interface OpenReportOptions {
+	/** Extra guard for host-triggered review; non-null blocks opening and triggers `onUnavailable`. */
+	canOpen?: () => string | null;
+	/** Called instead of the slash-command refusal notice when a host-triggered review cannot take the screen. */
+	onUnavailable?: (reason: string) => void;
+}
+
 export interface ReportHost {
-	open(request: SlashReportRequest): void;
+	open(request: SlashReportRequest, options?: OpenReportOptions): void;
 	status(): void;
 	forget(id: string): void;
 }
 
 /** Why `/report` cannot open now, or null when it can. An approval waiting on the operator always wins. */
-function refusal(transitions: OverlayTransitions): string | null {
+function refusal(transitions: OverlayTransitions, request?: SlashReportRequest): string | null {
 	if (transitions.state === "closed") return null;
-	if (transitions.state === "permission-confirm") return "an approval is waiting; answer it, then run /report again";
-	return "close the open panel first, then run /report again";
+	const retry = request?.kind === "draft" ? `/report send ${request.draftId}` : "/report again";
+	if (transitions.state === "permission-confirm") return `an approval is waiting; answer it, then run ${retry}`;
+	return `close the open panel first, then run ${retry}`;
+}
+
+/** Short block reason when a host-triggered review yields to an active modal or approval. */
+function overlayBlockReason(transitions: OverlayTransitions): string | null {
+	if (transitions.state === "closed") return null;
+	if (transitions.state === "permission-confirm") return "an approval is waiting";
+	if (transitions.state === "ask-user") return "a question is waiting";
+	return "another panel is open";
 }
 
 export function createReportHost(deps: ReportHostDeps): ReportHost {
 	const env = deps.env ?? process.env;
 	const cwd = (): string => deps.session?.()?.cwd ?? deps.cwd ?? process.cwd();
+	let opening = false;
 
 	const findGh = async (): Promise<string | null> => {
 		if (deps.findGh) return deps.findGh();
@@ -135,107 +152,124 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 		else deps.notify(outcome.result.status === "failed" ? "warning" : "success", `report: ${sentLine(outcome.result)}`);
 	};
 
-	async function review(composed: ReportDraft): Promise<void> {
-		const identity: LocalIdentity = await localIdentity(cwd(), deps.identitySettings?.() ?? {}, { env });
-		const draft = rememberIdentity(composed, identity);
-		// Opened against what is on this machine. Who gh is signed in as is asked only after `s`, the reporter's consent.
-		const gh = await findGh();
-		let shown: ReportPlanTransport =
-			gh !== null ? { kind: "gh", login: null } : canOpenBrowser(env) ? { kind: "browser" } : { kind: "file" };
-		let detected: ReportTransport | null = null;
-		let detection: Promise<ReportTransport> | null = null;
-		const prepare = async (): Promise<boolean> => {
-			detection ??= (deps.detect ?? ((e) => detectTransport(e, { findGh: () => gh })))(env).catch(
-				(): ReportTransport => ({ kind: "file" }),
-			);
-			const transport = await detection;
-			const planned = shown.kind;
-			detected = transport;
-			shown = transport;
-			// gh is not signed in, so the report would go another way than the send step said: show that first.
-			return transport.kind === planned;
-		};
-		// The awaits above leave room for an approval to arrive first; it keeps the screen.
-		const refused = refusal(deps.transitions);
-		if (refused !== null) {
-			deps.notify("warning", `report: ${refused}`, "report:refused");
-			return;
-		}
-		// The attach step's bundle: built by the one bundle builder with the consent the ticks grant, written only on send.
-		const bundles = new Map<string, BuiltBundle>();
-		const bundle = async (choice: ReportBundleChoice): Promise<ReportBundleView> => {
-			const scope = deps.telemetryProcess?.() ?? null;
-			const built = await buildBundle(draft, {
-				consent: { scopes: choice.dataset ? ["debug", "dataset"] : ["debug"] },
-				...(choice.transcript ? { transcript: {} } : {}),
-				identity,
-				stateDir: deps.stateDir,
-				models: choice.anonymizeModels ? "anonymize" : "keep",
-				write: false,
-				...(deps.flushTelemetry ? { flush: deps.flushTelemetry } : {}),
-				...(scope !== null ? { process: scope } : {}),
-			});
-			bundles.set(built.sha256, built);
-			return {
-				sha256: built.sha256,
-				summary: formatBundleSummary(built, reportBundlePath(deps.stateDir, draft.id)).trimEnd().split("\n"),
-				pages: renderBundlePreview(previewBundle(built.bytes)).trimEnd().split("\n"),
+	const checkBlocked = (request: SlashReportRequest, options?: OpenReportOptions): string | null => {
+		if (options?.onUnavailable) return overlayBlockReason(deps.transitions) ?? options.canOpen?.() ?? null;
+		return refusal(deps.transitions, request) ?? options?.canOpen?.() ?? null;
+	};
+
+	const rejectOpen = (reason: string, options?: OpenReportOptions): void => {
+		if (options?.onUnavailable) options.onUnavailable(reason);
+		else deps.notify("warning", `report: ${reason}`, "report:refused");
+	};
+
+	async function review(composed: ReportDraft, request: SlashReportRequest, options?: OpenReportOptions): Promise<void> {
+		opening = true;
+		try {
+			const identity: LocalIdentity = await localIdentity(cwd(), deps.identitySettings?.() ?? {}, { env });
+			const draft = rememberIdentity(composed, identity);
+			// Opened against what is on this machine. Who gh is signed in as is asked only after `s`, the reporter's consent.
+			const gh = await findGh();
+			let shown: ReportPlanTransport =
+				gh !== null ? { kind: "gh", login: null } : canOpenBrowser(env) ? { kind: "browser" } : { kind: "file" };
+			let detected: ReportTransport | null = null;
+			let detection: Promise<ReportTransport> | null = null;
+			const prepare = async (): Promise<boolean> => {
+				detection ??= (deps.detect ?? ((e) => detectTransport(e, { findGh: () => gh })))(env).catch(
+					(): ReportTransport => ({ kind: "file" }),
+				);
+				const transport = await detection;
+				const planned = shown.kind;
+				detected = transport;
+				shown = transport;
+				// gh is not signed in, so the report would go another way than the send step said: show that first.
+				return transport.kind === planned;
 			};
-		};
-		const open = deps.openReview ?? openReportReviewOverlay;
-		deps.transitions.state = "report-review";
-		const session = open(deps.tui, {
-			draft,
-			columns: deps.terminal?.columns ?? 80,
-			plan: (current) => planReport(current, { identity, transport: shown, stateDir: deps.stateDir }),
-			prepare,
-			edit,
-			...(draft.sessionId !== null ? { bundle } : {}),
-			send: (current, plan, choose, choices) => {
-				if (detected === null) throw new Error("the send step did not learn how to send");
-				const kept = choices.bundle !== null ? bundles.get(choices.bundle.sha256) : undefined;
-				if (choices.bundle !== null && kept === undefined) throw new Error("the attached bundle was not built here");
-				if (kept !== undefined) saveBuiltBundle(deps.stateDir, current, kept);
-				return runReportSend(current, plan.rendered, {
-					stateDir: deps.stateDir,
+			// The awaits above leave room for an approval, modal, or typing to arrive first; it keeps the screen.
+			const refused = checkBlocked(request, options);
+			if (refused !== null) {
+				rejectOpen(refused, options);
+				return;
+			}
+			// The attach step's bundle: built by the one bundle builder with the consent the ticks grant, written only on send.
+			const bundles = new Map<string, BuiltBundle>();
+			const bundle = async (choice: ReportBundleChoice): Promise<ReportBundleView> => {
+				const scope = deps.telemetryProcess?.() ?? null;
+				const built = await buildBundle(draft, {
+					consent: { scopes: choice.dataset ? ["debug", "dataset"] : ["debug"] },
+					...(choice.transcript ? { transcript: {} } : {}),
 					identity,
-					transport: detected,
-					env,
-					replyCheck: choices.replyCheck,
-					chooseDuplicate: choose,
+					stateDir: deps.stateDir,
+					models: choice.anonymizeModels ? "anonymize" : "keep",
+					write: false,
+					...(deps.flushTelemetry ? { flush: deps.flushTelemetry } : {}),
+					...(scope !== null ? { process: scope } : {}),
 				});
-			},
-			onCancel: (current, plan) => {
-				deps.transitions.close();
-				try {
-					keepDraft(current, plan.rendered.title);
-				} catch (error) {
-					// The overlay's key handler has no try, so a damaged or newer outbox would end the TUI here.
-					const why = error instanceof Error ? error.message : String(error);
-					deps.notify("warning", `report: nothing sent; the draft was not fully kept: ${why}`, "report:cancelled");
-					return;
-				}
-				deps.notify("info", `report: nothing sent; ${REPORT_DRAFT_SAVED}`, "report:cancelled");
-			},
-			onDone: (done) => {
-				deps.transitions.close();
-				announce(done);
-			},
-		});
-		deps.transitions.handle = session;
+				bundles.set(built.sha256, built);
+				return {
+					sha256: built.sha256,
+					summary: formatBundleSummary(built, reportBundlePath(deps.stateDir, draft.id)).trimEnd().split("\n"),
+					pages: renderBundlePreview(previewBundle(built.bytes)).trimEnd().split("\n"),
+				};
+			};
+			const open = deps.openReview ?? openReportReviewOverlay;
+			deps.transitions.state = "report-review";
+			const session = open(deps.tui, {
+				draft,
+				columns: deps.terminal?.columns ?? 80,
+				plan: (current) => planReport(current, { identity, transport: shown, stateDir: deps.stateDir }),
+				prepare,
+				edit,
+				...(draft.sessionId !== null ? { bundle } : {}),
+				send: (current, plan, choose, choices) => {
+					if (detected === null) throw new Error("the send step did not learn how to send");
+					const kept = choices.bundle !== null ? bundles.get(choices.bundle.sha256) : undefined;
+					if (choices.bundle !== null && kept === undefined) throw new Error("the attached bundle was not built here");
+					if (kept !== undefined) saveBuiltBundle(deps.stateDir, current, kept);
+					return runReportSend(current, plan.rendered, {
+						stateDir: deps.stateDir,
+						identity,
+						transport: detected,
+						env,
+						replyCheck: choices.replyCheck,
+						chooseDuplicate: choose,
+					});
+				},
+				onCancel: (current, plan) => {
+					deps.transitions.close();
+					try {
+						keepDraft(current, plan.rendered.title);
+					} catch (error) {
+						// The overlay's key handler has no try, so a damaged or newer outbox would end the TUI here.
+						const why = error instanceof Error ? error.message : String(error);
+						deps.notify("warning", `report: nothing sent; the draft was not fully kept: ${why}`, "report:cancelled");
+						return;
+					}
+					deps.notify("info", `report: nothing sent; ${REPORT_DRAFT_SAVED}`, "report:cancelled");
+				},
+				onDone: (done) => {
+					deps.transitions.close();
+					announce(done);
+				},
+			});
+			deps.transitions.handle = session;
+		} finally {
+			opening = false;
+		}
 	}
 
-	function start(task: () => Promise<void>): void {
+	function start(task: () => Promise<void>, onUnavailable?: (reason: string) => void): void {
 		void task().catch((error: unknown) => {
 			if (deps.transitions.state === "report-review") deps.transitions.close();
-			deps.notify("error", `report: ${error instanceof Error ? error.message : String(error)}`, "report:error");
+			const message = error instanceof Error ? error.message : String(error);
+			if (onUnavailable) onUnavailable(message);
+			else deps.notify("error", `report: ${message}`, "report:error");
 		});
 	}
 
-	function open(request: SlashReportRequest): void {
-		const refused = refusal(deps.transitions);
+	function open(request: SlashReportRequest, options?: OpenReportOptions): void {
+		const refused = opening ? "a report review is already opening" : checkBlocked(request, options);
 		if (refused !== null) {
-			deps.notify("warning", `report: ${refused}`, "report:refused");
+			rejectOpen(refused, options);
 			return;
 		}
 		if (request.kind === "security") {
@@ -252,15 +286,17 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 		if (request.kind === "draft") {
 			const entry = outboxEntry(deps.stateDir, request.draftId);
 			if (entry !== null && (entry.state === "sent" || entry.state === "withdrawn")) {
-				deps.notify("info", `report: ${request.draftId} is already ${entry.state}${entry.url ? `: ${entry.url}` : ""}`);
+				if (!options?.onUnavailable)
+					deps.notify("info", `report: ${request.draftId} is already ${entry.state}${entry.url ? `: ${entry.url}` : ""}`);
 				return;
 			}
 			const saved = readReportDraft(deps.stateDir, request.draftId);
 			if (saved === null) {
-				deps.notify("warning", `report: no saved draft ${request.draftId}; /report status lists them`);
+				if (!options?.onUnavailable)
+					deps.notify("warning", `report: no saved draft ${request.draftId}; /report status lists them`);
 				return;
 			}
-			start(() => review(saved));
+			start(() => review(saved, request, options), options?.onUnavailable);
 			return;
 		}
 		const current = deps.session?.() ?? null;
@@ -282,8 +318,8 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 								facts: current.facts,
 							},
 			});
-			await review(draft);
-		});
+			await review(draft, request, options);
+		}, options?.onUnavailable);
 	}
 
 	function status(): void {
