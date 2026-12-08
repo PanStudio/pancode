@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "c604e10b6925cf83da1de96b6b71f591f8728837a555e3f7637d683a520dd205",
+		"sha256": "41f2e7ee1b6aa55bd3bd6e4e925e834e6c52605a227556482645eff1e6933b6f",
 		"rows": 53,
 		"revoked": 0
 	},
@@ -303,7 +303,7 @@
 			"source": {
 				"path": "hub/packs/skills/research/arxiv-literature"
 			},
-			"sha256": "abfbccfd067232ae00a33cacd461f9e5f6eff348ffb97cac7e723a6d81e3f4b3",
+			"sha256": "ade2caadc7433fda6b23829b6423d7e9a05a333190a06f554e32d24e8716dcd4",
 			"install": "pancode hub install skill:arxiv-literature"
 		},
 		{
@@ -423,7 +423,7 @@
 			"source": {
 				"path": "hub/packs/skills/research/deep-research"
 			},
-			"sha256": "ed8a3e3578eea29bb719c2259377d4720cbacba775c4a79aebd8357bcdb25936",
+			"sha256": "562d5c51b10ee318b1a5f82bd31ade552c5116ffed67fb6c744f9f3153addbda",
 			"install": "pancode hub install skill:deep-research"
 		},
 		{
@@ -453,7 +453,7 @@
 			"source": {
 				"path": "hub/packs/skills/research/experiment-protocol"
 			},
-			"sha256": "fc950e9ca4d4c4277d9e1a7e1c3400e1ac6c65e5bae7dce42db1bcc2573f57c9",
+			"sha256": "de516c09c9f287e343b9bdec3277e8e01bcf7ca3460a21f2d53d446d02280512",
 			"install": "pancode hub install skill:experiment-protocol"
 		},
 		{
@@ -633,7 +633,7 @@
 			"source": {
 				"path": "hub/packs/skills/research/report-writing"
 			},
-			"sha256": "e20195de4c68e858133cc68085287a56e0d4de671b1e3952f6aa3efc04a61c30",
+			"sha256": "e5dbe703e114dd531f82448e816e221280227c8f0aca01f1c61ed32afa89c2ed",
 			"install": "pancode hub install skill:report-writing"
 		},
 		{
@@ -678,7 +678,7 @@
 			"source": {
 				"path": "hub/packs/skills/research/scientific-modernization"
 			},
-			"sha256": "9833e2a411d28c047a03c8c9adfd44438997b01ac0d54c0106824a6e8329c1e4",
+			"sha256": "d457517c5b0505e249d858f902055f702234dde0cc33fc97a1a3c211551c2b91",
 			"install": "pancode hub install skill:scientific-modernization"
 		},
 		{

@@ -30,9 +30,9 @@ pancode:
 # Scientific Modernization
 
 Modernization preserves scientific behavior and stewardship; it is not source
-translation. Faster code, a clean build, and self-authored unit tests never
-prove parity. Work the stages in order; for an open research study outside a
-migration, use deep-research.
+translation. Faster code, a clean build, and passing self-authored unit tests
+do not establish scientific equivalence. Work the stages below in order; each
+has an explicit exit condition.
 
 ## Arguments
 
@@ -59,7 +59,7 @@ stop at the current stage, state exactly which stage you reached and why you
 stopped, and report the work as an incomplete prototype; never fabricate
 completion of stages you did not actually reach.
 
-## Stage 1 — Decide whether this work should exist
+## Stage 1: Decide whether this work should exist
 
 Identify the upstream project: active maintainers, license, release cadence,
 supported users, contribution path. Prefer improving the original project when
@@ -77,7 +77,7 @@ Do not start a rewrite whose only durable plan is "the community can maintain
 it later." Exit: the four bullets above are written down and the user has seen
 them.
 
-## Stage 2 — Establish an independent scientific oracle
+## Stage 2: Establish an independent scientific oracle
 
 Write the acceptance contract in `.pancode/validation.yaml` before changing
 behavior; a `VALIDATION.md` is advisory prose and does not raise rigor. Pick at least one oracle that does
@@ -93,7 +93,7 @@ velocity cannot repair an undefined truth condition. Keep performance
 acceptance separate: pre-register speed claims through `experiment-protocol`.
 Exit: the contract file exists and names its oracle(s).
 
-## Stage 3 — Freeze the compatibility envelope
+## Stage 3: Freeze the compatibility envelope
 
 Inventory observable behavior before migrating anything. When writing the
 inventory, read references/compatibility-envelope.md.
@@ -103,7 +103,7 @@ only the source checkout: mature tools carry user trust and conventions a
 line-by-line translation misses. Exit: reference outputs and the envelope
 inventory are stored as artifacts.
 
-## Stage 4 — Deliver in independently valid stages
+## Stage 4: Deliver in independently valid stages
 
 Split the work into the smallest stages that can each be checked against the
 oracle. Every stage gets a before/after boundary, an acceptance command, a
@@ -122,7 +122,7 @@ An agent's confidence is not evidence. If a reviewer cannot reconstruct the
 comparison from retained artifacts, the stage is unverified; say so. Exit per
 stage: oracle checks pass or every mismatch is classified in writing.
 
-## Stage 5 — Budget explicitly for the last mile
+## Stage 5: Budget explicitly for the last mile
 
 Initial implementation is faster than convergence. Reserve work for: edge
 cases, subtle numerical differences, nondeterminism, fresh environments,
@@ -133,7 +133,7 @@ proven before an optimization is not inherited by the optimized code.
 Use `scientific-debugging` when a mismatch needs causal diagnosis. Never widen
 tolerances or drop inconvenient corpus entries to obtain parity.
 
-## Stage 6 — Ship only with evidence and stewardship
+## Stage 6: Ship only with evidence and stewardship
 
 A completion claim must include all of:
 

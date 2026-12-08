@@ -58,7 +58,7 @@ Never use `$(...)` or backticks; they trigger an approval gate that ends a
 headless run. Capture checksums and environment facts with direct calls
 (`sha256sum data/mesh.h5`), never command substitution.
 
-## Phase 0 - Pre-register
+## Phase 0: Pre-register
 
 Before any measurement, write the protocol into the repository validation
 contract, `.pancode/validation.yaml` at the repo root. A contract that parses
@@ -86,13 +86,13 @@ The pre-registration must contain:
 - **Verdict conditions**: what observation makes the result CONFIRMED, REFUTED,
   or INCONCLUSIVE. Committed now, immutable after the first measurement.
 
-## Phase 1 - Baseline
+## Phase 1: Baseline
 
 Capture current behavior under the pinned environment before changing
 anything. Store raw outputs and timings as artifacts; never edit them. A
 speedup claim without a baseline captured under the same pin is a guess.
 
-## Phase 2 - Experiment
+## Phase 2: Experiment
 
 - One independent variable per run. A run that changes the algorithm and the
   compiler flags answers no question.
@@ -100,14 +100,14 @@ speedup claim without a baseline captured under the same pin is a guess.
   more repetitions and a reported variance, not a single lucky run.
 - Record scheduler identity (job id, node list) alongside every measurement.
 
-## Phase 3 - Analysis
+## Phase 3: Analysis
 
 Compare against the pre-registered thresholds only. If the protocol was
 deviated from, log the deviation next to the result; do not silently absorb
 it. Findings outside the registered outcome are marked exploratory and get
 their own pre-registration if pursued.
 
-## Phase 4 - Iterate
+## Phase 4: Iterate
 
 Keep a dead-ends ledger in the contract's `notes` or beside it: one line per
 rejected approach with the reason it was rejected. Read it before proposing

@@ -32,9 +32,9 @@ pancode:
 
 # ArXiv Literature
 
-Find, summarize, or compare academic papers as compact cards; raw results stay
-compressed. Not for broader decision research (use `deep-research`) or
-writing a narrative report or deck (use `report-writing`).
+Find, summarize, or compare academic papers without flooding the main context
+window. Raw search results and paper text stay in a worker or get compressed
+immediately; only paper cards reach the user.
 
 ## Arguments
 
@@ -50,7 +50,7 @@ proceed; never stall waiting for clarification. `tasks` sits outside this
 skill's tool surface and is refused; the steps below are the whole plan, do
 not open a task list for them.
 
-## Step 1 — Classify the request
+## Step 1: Classify the request
 
 Pick exactly one:
 
@@ -59,7 +59,7 @@ Pick exactly one:
 - **Compare**: two or more paper URLs/IDs, "compare these papers".
 - **Survey**: "what is the literature on X", "best papers for X".
 
-## Step 2 — Pick the vehicle
+## Step 2: Pick the vehicle
 
 Default every request (single paper, search, compare, and survey alike) to
 `web_fetch` directly against arXiv:
@@ -98,7 +98,7 @@ prompt itself: read references/dispatch-prompt.md and send that prompt.
 
 If dispatch is unavailable, fall back to the direct `web_fetch` path above.
 
-## Step 3 — Return paper cards only
+## Step 3: Return paper cards only
 
 Never paste raw Atom XML or full paper text into the response. Output format:
 
@@ -109,7 +109,7 @@ Never paste raw Atom XML or full paper text into the response. Output format:
 ...
 
 ### Best Matches / Papers
-1. **Title** — authors, date, `arxiv:id`
+1. **Title**: authors, date, `arxiv:id`
    - Problem:
    - Method:
    - Evidence:

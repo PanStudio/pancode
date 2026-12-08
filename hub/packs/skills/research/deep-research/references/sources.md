@@ -1,80 +1,48 @@
-# Source vetting, independence, and citation tracing
+# Source vetting and tracing
 
-Read this reference before Phase 5 fetches URLs or dispatches `researcher`.
+Read this before Phase 5 fetches a URL or dispatches `researcher`.
 
-## Reachable vs unreachable sources
+## Relevance before reputation
 
-Never fabricate URLs or treat model memory as retrieved evidence.
+A respected source can still be the wrong one for this question. Before citing
+a report, check that its authors had data covering your population and that
+their method measured the quantity your decision depends on. Use summaries only
+to learn the terms and find primary pointers.
 
-- **Reachable directly:** workspace files and history (`read`, `grep`, `find`,
-  `ls`, `code_nav`, `git`), local tabular and scientific data (`data`), exact
-  URLs given by the user, exact reference URLs extracted from retrieved pages
-  or files (`web_read`, `web_fetch`), and arXiv queries after loading
-  `arxiv-literature` via `context`.
-- **Unreachable directly:** open-web discovery for unknown URLs, paywalled
-  pages, private sites, and forward citation counts when no citation index or
-  MCP server (such as `pancite`) is installed. Call `limitation` for each gap
-  and ask the user for specific URLs or exported records if the gap can flip
-  the decision.
+## Check a source from outside first
 
-## Relevance and source tier
+1. Identify the publisher, author, funder or vendor tie from the domain, the
+   repository owner, an organization page or the document's metadata.
+2. Look for what independent material already in reach says about that
+   producer: workspace files, documents the source links, URLs the user gave.
+3. Drop a weak or self-interested source before reading it whole.
 
-Use secondary and tertiary summaries (blog posts, overview articles, release
-digests) only to map terminology and find primary pointers. Answer kept
-sub-questions from primary evidence: raw data, source code, specifications,
-official changelogs, financial filings, or original measurements.
+Without web search, outside corroboration is often unreachable. Then record the
+producer's affiliation and mark its reputation unchecked.
 
-Prestige does not settle relevance. Before citing any report, check two things:
-whether its authors had access to data covering your population, and whether
-their method measured the same quantity your decision depends on.
+## Ledger and independence
 
-## Lateral reading before deep reading
+Give each underlying dataset, experiment or primary author one origin id, and
+record one row per key claim:
 
-Before spending context reading an unfamiliar external document, check it from
-outside first:
-
-1. Identify the publisher, author, funding, or vendor tie (domain, repository
-   owner, org page, or metadata headers).
-2. Check whether independent sources already in the workspace, linked docs, or
-   user-supplied URLs corroborate or dispute the producer's track record.
-3. Separate marketing or AI-generated summaries from primary technical records.
-4. Drop weak or self-interested sources early instead of reading them whole.
-
-When no external corroboration URL is reachable without web search, note the
-producer's affiliation and mark external reputation unchecked.
-
-## Independence over source count
-
-Trace every key statistic or claim back to the underlying dataset, experiment,
-or primary author, and assign one origin id per underlying source. Give
-parallel `researcher` workers disjoint questions or distinct source sets when
-you want independent checks; workers sharing one source list or briefing yield
-one confirmation.
-
-Record one row per key claim in your source ledger:
-
-| Claim | Source | Tier (primary/secondary) | Origin id | Lateral check | Status |
+| Claim | Source | Primary or secondary | Origin id | Outside check | Status |
 |---|---|---|---|---|---|
 
-## Bidirectional citation chasing
+When parallel `researcher` workers are meant as independent checks, give them
+disjoint questions or disjoint source sets.
 
-From each strong primary source, trace in both directions:
+## Tracing both directions
 
-- **Backward.** Pull referenced primary URLs, DOIs, commits, specs, or issue
-  links to inspect the foundational data behind key assumptions.
-- **Forward.** Where a citation index (such as `pancite` via `arxiv-literature`),
-  issue tracker thread, changelog, or repository `code_nav` (`mode="dependents"`)
-  exists, check newer work that confirmed, narrowed, or refuted the source.
-  When no forward index is reachable, record that limit explicitly.
+- Back: open the URLs, DOIs, commits, specifications or issues a source cites
+  and inspect the data under its key assumptions.
+- Forward: where a citation index (the `pancite` server through
+  `arxiv-literature`), an issue thread, a changelog or `code_nav`
+  `mode="dependents"` reaches newer work, check whether it confirmed, narrowed
+  or refuted the source. Where none does, record that with `limitation`.
 
-## Bounded `researcher` dispatch
+## Briefing `researcher`
 
-Dispatch `researcher` only when reading multiple sources would crowd main
-context. Batch independent sub-questions in one `dispatch(mode="parallel", ...)`
-call (fall back to `mode="sequential"` if denied for capacity); declare
-relative `intent.read_roots` for local work and pass exact URLs for external
-reads. State in each task:
-- the exact sub-question and locked Phase 4 definitions;
-- explicit URLs or workspace paths only (no open web search);
-- trace every claim to its primary origin id and note any lateral-read flags;
-- return compact cited findings and missing gaps only.
+Send independent sub-questions in one `dispatch(mode="parallel")` call, with
+`intent.read_roots` for local paths. Each task states the sub-question, the
+Phase 4 definitions, the exact URLs or paths to read, and asks for compact
+cited findings traced to an origin id plus the gaps.

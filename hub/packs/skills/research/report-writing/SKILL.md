@@ -34,10 +34,12 @@ pancode:
 
 # Report Writing
 
-Turn settled findings, notes, or a rough draft into a report, memo, visual
-summary, or slide deck built for a specific reader. This skill layers document,
-visual, and editing craft on top of Panos's fixed Voice; chat replies to the
-operator still keep that Voice.
+Turn settled findings, notes or a rough draft into a report, memo, visual
+summary or slide deck. Hold the document to the rules of the Voice section in
+your system prompt, with the document's reader in place of the operator. This
+skill adds only what a document needs beyond a reply. Where the project has its
+own document conventions, they hold. Your replies in chat keep the Voice
+unchanged.
 
 ## Arguments and limits
 
@@ -46,84 +48,69 @@ operator still keep that Voice.
 ```
 
 There is no operator in a headless run without an `--answers` file: `ask_user`
-is not registered, so calling it returns an unregistered-tool error. When
-audience, format, or target length is unstated, record the sharpest defensible
-choice as an explicit assumption and complete all six phases; never stall.
+is not registered, so calling it returns an unregistered-tool error. When the
+audience, format or length is unstated, record the sharpest defensible choice
+as an explicit assumption and complete all five phases.
 
-Output defaults to inline chat text. Write a file with `write` or `edit`, or
-emit a terminal document with `artifact`, only when the user asks for one or
-names a path.
+The phases are the plan, so do not open a task list: `tasks`, `bash`,
+`web_read` and `web_fetch` sit outside this skill's surface and are refused.
+Return the text in the reply; write a file with `write` or `edit`, or a terminal
+document with `artifact`, only when the user asks for one or names a path.
 
-The six phases are the plan; do not open a task list (`tasks` is outside this
-skill's tool surface and is refused). `bash`, `web_read`, and `web_fetch` are
-also outside this surface: inspect local datasets with `data`, check HTML
-deliverables with `verify(check="frontend", path=...)`, and load
-`deep-research` via `context` if primary evidence still needs investigation.
+## Phase 1: Reader, stakes and thesis
 
-## Phase 1: Define the reader, stakes, and thesis
+Name one reader by role and moment, and write three lines: what they already
+hold, what in that picture is stale or wrong, and what they need to act. State
+what is at stake for them now and the one thesis the document argues. Check the
+local sources (`read`, `grep`, `code_nav`, `git`, `data`) first; if the reader
+or format is still open in a live session, call `ask_user` once. When a key
+claim has no evidence, load `deep-research` through `context` or name the gap
+before drafting.
+Exit: reader, gap, stakes, format and thesis.
 
-Picture one concrete reader by role and moment. Write down what they already
-hold, what is stale or wrong in their picture, and what context they need.
-State why the question matters to them now and compress the whole piece into
-one arguable central thesis (a claim a peer could dispute, never a broad
-subject label). Check local source files (`read`, `grep`, `code_nav`, `git`,
-`data`) before asking; if audience or deliverable format stays open in a live
-session, call `ask_user` once. If key claims lack evidence, load
-`deep-research` via `context` or flag the content gap before drafting.
-Exit: one reader, the knowledge gap, the stakes, the format, and one thesis.
+## Phase 2: Open on the stakes
 
-## Phase 2: Lead with stakes and defer background
+The opening carries the context, the stakes and the thesis, and leads with a
+fact, number, scene or claim, never a definition of the topic or a statement of
+intent. Move each piece of background next to the finding it explains.
+Exit: an opening that states the stakes and the thesis, with background moved
+down.
 
-Open with a concrete fact, number, scene, claim, or leading question that pulls
-the reader into the stakes and central thesis immediately. Never open with a
-topic definition or an announcement of intent ("this report covers..."). Move
-background explanations out of the introduction and place each piece beside the
-specific finding that needs it.
-Exit: opening establishes problem context, stakes, and thesis with background
-deferred to supporting sections.
+## Phase 3: Claim, evidence, what it shows
 
-## Phase 3: Build argument paragraphs with old-to-new links
+Build each substantive paragraph as a claim, the evidence you checked with
+`read`, `grep`, `data` or `git`, and what that evidence shows for the thesis.
+Open each sentence on something the reader already has from the one before,
+then add the new point; references/argument-and-flow.md shows a broken and a
+repaired pair. Record a missing fact with `limitation` instead of writing
+around it.
+Exit: every body paragraph has its evidence and its implication.
 
-Read references/argument-and-flow.md before drafting body sections. Build every
-substantive paragraph in three moves: claim, cited evidence checked through
-`read`, `grep`, `data`, or `git`, and explicit analysis of what that evidence
-shows for the thesis. Apply the old-to-new information order: open each
-sentence and paragraph from a concept the reader already holds before adding
-the new point. Never glue disconnected thoughts with bare transition words;
-fix the underlying link first. Record missing facts with `limitation` instead
-of padding around them.
-Exit: every body paragraph links from prior context, cites verifiable evidence,
-and states its implication.
+## Phase 4: Visuals and slides
 
-## Phase 4: Make visuals and slides carry the argument
+Title every figure, table and slide with the finding, not the variables:
+"Throughput plateaus past 8 workers because flushes saturate the disk (n=20)",
+not "Throughput vs worker count". Read in sequence, the titles alone carry the
+argument. A slide holds one idea; split one that asks for two conclusions. When
+the data has several patterns that different readers care about, guide the
+reader through the two to four findings that drive the decision first,
+explaining how to read each chart, then say what remains open and offer
+per-segment tables or filters for their own exploration.
+Exit: finding titles throughout and a guided path before open exploration.
 
-When the deliverable includes charts, tables, slides, or a multi-pattern
-dataset, read references/visuals-and-decks.md. Give every figure and table a
-finding title that states what the data reveals rather than naming the axes.
-Keep slides to one main idea each so reading titles alone yields the entire
-argument. For complex datasets or interactive visual reports, follow the
-martini-glass structure: guide the reader through key findings and chart
-reading first, then open structured tables or filters for free exploration.
-Exit: every title states a finding, slides hold one idea each, and guided
-narrative precedes open exploration.
+## Phase 5: Rewrite, then deliver
 
-## Phase 5: Rewrite by reorganizing, not smoothing
+Rewriting moves structure; it does not polish sentences. Find the real thesis,
+often buried in the third paragraph or the conclusion, and move it to the
+opening. Cut the passage written to impress. Ask of each paragraph whether it
+could be pasted unchanged into someone else's report on the topic, and cut it
+to what only this work has: the measurement, the failure case, the
+counterargument, the changed mind. If little survives, report a content gap
+instead of polishing. After cutting, restore the concrete example or number
+that made the draft alive, and break up any three sentences in a row built the
+same way.
 
-Read references/rewriting-pass.md before finalizing. Reorganize structure
-first: pull any buried thesis up to the opening, cut the most self-indulgent
-passage, and run the copy-paste test on every paragraph. If cutting generic
-paragraphs leaves little behind, report a content gap rather than polishing
-empty prose. Check that concrete cases and named actors survived the cuts so
-the draft is clear without turning cold. Scan for repeated sentence shapes and
-close on a concrete consequence or open threshold, never a recap checklist.
-Exit: structural rewrite, copy-paste audit, title scan, and clean ending done.
-
-## Phase 6: Deliver and verify
-
-Return the final text inline unless the user requested a file (`write`, `edit`)
-or terminal document (`artifact`). When writing an HTML visual report or slide
-deck, validate it with `verify(check="frontend", path=...)`. Cross-check every
-number, file path, and threshold against local records (`read`, `data`) and
-list every `limitation` that remains.
-Exit: deliverable emitted in the requested format with all local citations and
-frontend checks verified.
+Then cross-check every number, path and threshold against its source with
+`read` or `data`. Check an HTML report or deck with
+`verify(check="frontend", path=<file>)`, and list each remaining `limitation`.
+Exit: the document in the requested form, its figures checked against source.
