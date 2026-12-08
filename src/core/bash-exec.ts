@@ -11,6 +11,7 @@ import { AI_AGENT_NAME } from "./agent-environment.js";
 import { bashShellEnvironment, bashShellPath } from "./bash-shell.js";
 import {
 	gitCommitAttributionEnabled,
+	pathWithoutManagedShim,
 	reportCommitAttributionDiagnostic,
 	withManagedGitCommitAttributionEnvironment,
 } from "./git-commit-attribution.js";
@@ -261,9 +262,13 @@ export function createBashOutputProgressController(
 
 export { AUTONOMY_CEILING_ENV, setToolEnvAutonomy } from "./tool-env-controls.js";
 
-/** What every bash command's environment drops, sandboxed or not: exported functions and PanCode's control keys. */
+/**
+ * What every bash command's environment drops, sandboxed or not: exported functions, PanCode's control keys and a
+ * parent PanCode's git shim, so admission resolves names on the PATH the command runs with.
+ */
 function baseToolEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const env = { ...source };
+	if (env.PATH !== undefined) env.PATH = pathWithoutManagedShim(env.PATH);
 	for (const key of Object.keys(env)) if (key.startsWith("BASH_FUNC_")) Reflect.deleteProperty(env, key);
 	// Bash commands have always run without ENV; safe-exec children keep it for the apps that read it.
 	Reflect.deleteProperty(env, "ENV");

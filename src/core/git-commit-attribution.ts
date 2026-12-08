@@ -919,7 +919,7 @@ function managedGitShimDirectory(): { directory: string; launcherIssue: string |
  * PATH: that directory is the operator's and holds other programs, and the
  * shim itself skips any candidate that is the same file, so it never loops.
  */
-function pathWithoutManagedShim(pathValue: string): string {
+export function pathWithoutManagedShim(pathValue: string): string {
 	return pathValue
 		.split(delimiter)
 		.filter((entry) => !MANAGED_SHIM_DIRECTORY_PATTERN.test(entry))
