@@ -517,8 +517,8 @@ export function startSessionHeartbeat(input: {
 	let activity: LiveSessionActivity | undefined;
 	let liveName: string | undefined;
 
-	const publish = (): void => {
-		if (stopped || ending || writer.fenced || stateRootRemoved()) return;
+	const publish = (): boolean => {
+		if (stopped || ending || writer.fenced || stateRootRemoved()) return false;
 		const effectiveName = liveName ?? meta.name;
 		const record: LiveSessionRecord = {
 			...base,
@@ -530,8 +530,10 @@ export function startSessionHeartbeat(input: {
 		};
 		try {
 			safeResourceWrite(liveRecordPath(meta.id), `${JSON.stringify(record)}\n`, { durable: false });
+			return true;
 		} catch {
 			// See the doc comment: a beat that cannot land is retried on the next one.
+			return false;
 		}
 	};
 
@@ -572,6 +574,14 @@ export function startSessionHeartbeat(input: {
 		publish();
 	};
 
+	// Publish this owner's live record before clearing prior control files and
+	// installing the fence probe: resuming after a dead owner leaves that owner's
+	// stale live/<id>.json on disk, and checking writer.fenced inside publish()
+	// would otherwise probe that stale record and latch fenced=true (#420, #439).
+	if (!publish() && !stopped && !ending && !writer.fenced && !stateRootRemoved()) {
+		const existing = readLiveRecord(meta.id);
+		if (existing !== null && !sameOwner(existing, owner)) removeQuietly(liveRecordPath(meta.id));
+	}
 	// A request or fence left by an earlier owner of this id does not apply to this open.
 	removeQuietly(terminateRequestPath(meta.id));
 	removeQuietly(releasedFencePath(meta.id));
@@ -594,7 +604,6 @@ export function startSessionHeartbeat(input: {
 		if (current !== null && !sameOwner(current, owner)) return;
 		publish();
 	};
-	publish();
 	heldSessions.set(writer, { id: meta.id, updateActivity });
 	const timer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
 	timer.unref();
