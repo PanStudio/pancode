@@ -273,7 +273,10 @@ function observeProviderChunk(payload: unknown, capture: ResponseModelIdCapture)
 	}
 	if (capture.backendTimingsSource !== null) {
 		const timings = backendCompletionTimings(payload.timings, capture.backendTimingsSource);
-		if (timings !== null) capture.backendTimings = timings;
+		if (timings !== null) {
+			capture.backendTimings = timings;
+			capture.reportedCompletionTokens = Math.max(capture.reportedCompletionTokens, timings.predictedTokens);
+		}
 	}
 }
 
@@ -1417,7 +1420,10 @@ function degradedWatchOptions(
 function withLocalResidency(
 	model: Model<"openai-completions">,
 	options: LocalRequestOptions,
-	sourceFactory: (requestModel: Model<"openai-completions">) => AssistantMessageEventStream,
+	sourceFactory: (
+		requestModel: Model<"openai-completions">,
+		reportReportedUsage?: (usage: { completionTokens?: number; reasoningTokens?: number }) => void,
+	) => AssistantMessageEventStream,
 ): AssistantMessageEventStream {
 	if (!isManagedLlamaCppModel(model) && !isLmStudioModel(model) && !routedLmStudioProfile(model)) {
 		return sourceFactory(model);
@@ -1434,7 +1440,7 @@ function withLocalResidency(
 			options.signal?.throwIfAborted();
 			reportAdmission?.({ stage: "admitted" });
 			startResponseDeadline();
-			for await (const event of sourceFactory(residency.model)) {
+			for await (const event of sourceFactory(residency.model, stream.reportReportedUsage)) {
 				if (event.type === "error" && isLmStudioModel(model)) {
 					invalidateLmStudioCatalog({
 						id: runtimeMetadata(model)?.connectionId ?? model.provider,
@@ -1491,12 +1497,14 @@ function streamCompletions<TOptions extends StreamOptions>(
 	const requestOptions = withLiteLLMRequestOptions(model, transportOptions ?? ({} as TOptions));
 	const harmony = resolved.response.parser === "harmony";
 	const attempt = (): AssistantMessageEventStream => {
+		let watchdogUsageSink: ((usage: { completionTokens?: number; reasoningTokens?: number }) => void) | undefined;
 		const source = withResponseModelIdCapture(
 			model,
 			requestOptions,
 			resolved.routeControl.toolCallArgumentsFormat,
 			(capturedOptions) =>
-				withLocalResidency(model, options ?? {}, (requestModel) => {
+				withLocalResidency(model, options ?? {}, (requestModel, reportReportedUsage) => {
+					watchdogUsageSink = reportReportedUsage;
 					const sampled = withSamplingOverrides(requestModel, capturedOptions, resolved, diffusion);
 					const shortfall = outputBudgetShortfall(requestModel, effectiveContext, sampled);
 					if (shortfall !== null) {
@@ -1510,6 +1518,7 @@ function streamCompletions<TOptions extends StreamOptions>(
 						withRemainingContextBudget(requestModel, effectiveContext, sampled),
 					);
 				}),
+			(usage) => watchdogUsageSink?.(usage),
 		);
 		const advised = withLiteLLMRouteFailureAdvice(model, source);
 		const channels = filterGemmaChannelStream(advised, usesGemmaChannelMarkers(resolved.modelId), (stream, error) =>

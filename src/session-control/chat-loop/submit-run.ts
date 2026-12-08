@@ -8,6 +8,11 @@ import {
 	recoveryAttemptHasOutput,
 } from "../../domains/session/retry.js";
 import { effortChangeKeepsCache } from "../../engine/apis/cache-family.js";
+import {
+	configuredMaxOutputTokens,
+	remainingContextMaxTokens,
+	setGlobalDefaultMaxOutputTokens,
+} from "../../engine/apis/output-budget.js";
 import { isLockedSynthesisFallbackOnly, lockedSynthesisRepromptMessages } from "../../engine/loop-guard-synthesis.js";
 import type { AgentMessage, ImageContent } from "../../engine/types.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
@@ -19,6 +24,7 @@ import {
 } from "../repetition-detector.js";
 import {
 	lowerThinkingLevel,
+	planReasoningExhaustionRecovery,
 	THINKING_LENGTH_RECOVERY_NOTICE_KEY,
 	THINKING_LENGTH_STOP_NOTICE_KEY,
 	thinkingLengthRecoveryMessages,
@@ -199,46 +205,102 @@ export async function runSubmittedTurn(
 		}
 		// The output cap ran out while the model was still thinking. Once per
 		// operator turn the cut-off reply is replaced by a reminder and the
-		// model runs again one thinking step lower; a second such stop ends
-		// the turn naming the cause and the fix.
+		// model runs one bounded retry lowering effort or raising the output
+		// cap when possible; otherwise it escalates immediately without wasting
+		// an unadjusted retry. A second exhaustion ends the turn.
 		if (
 			admissionCurrent() &&
 			state.activeInterruptReason === null &&
 			isThinkingOnlyLengthStop(agentRuntime.agent.state.messages.at(-1))
 		) {
 			const turnId = state.activeUserTurnId;
+			let escalatedDirectly = false;
 			if (turnId !== null && state.thinkingLengthRecoveryTurnId !== turnId) {
 				if (capBlocksRecovery()) return;
 				state.thinkingLengthRecoveryTurnId = turnId;
-				// The cut-off reply is in the ledger; replaying it would resend the deliberation.
-				const stopped = agentRuntime.agent.state.messages.at(-1);
-				agentRuntime.agent.state.messages = agentRuntime.agent.state.messages.slice(0, -1);
-				const priorLevel = agentRuntime.agent.state.thinkingLevel;
-				const recoveryLevel = lowerThinkingLevel(priorLevel, agentRuntime.runtimeResolution.modelRuntime.thinking);
-				emitNotice(
-					recoveryLevel === priorLevel
-						? "[PanCode] The model ran out of output while thinking; asking it once to act or answer."
-						: // The operator's level, not the route's clamp of it: an on/off route runs "high" as "low".
-							`[PanCode] The model ran out of output while thinking; asking it once to act or answer, with thinking ${recoveryLevel} instead of ${agentRuntime.runtimeResolution.requestedThinkingLevel}.`,
-					"warning",
-					THINKING_LENGTH_RECOVERY_NOTICE_KEY,
-				);
 				const model = agentRuntime.agent.state.model;
-				if (recoveryLevel !== priorLevel && !effortChangeKeepsCache(model)) context.noteColdReason("thinking_change");
-				agentRuntime.agent.state.thinkingLevel = recoveryLevel;
-				try {
-					await agentRuntime.agent.prompt(
-						recordRecovery(
-							"thinking-length-recovery",
-							thinkingLengthRecoveryMessages({ provider: model.provider, api: model.api, model: model.id }),
-							stopped,
-						),
+				const priorLevel = agentRuntime.agent.state.thinkingLevel;
+				const priorConfiguredCap = configuredMaxOutputTokens();
+				const reqContext = {
+					systemPrompt: agentRuntime.agent.state.systemPrompt,
+					messages: agentRuntime.agent.state.messages,
+					tools: agentRuntime.agent.state.tools,
+				};
+				const actualSentCap = remainingContextMaxTokens(model, reqContext, undefined);
+				const remainingContext = remainingContextMaxTokens(model, reqContext, { maxTokens: Number.POSITIVE_INFINITY });
+				const plan = planReasoningExhaustionRecovery({
+					currentLevel: priorLevel,
+					thinking: agentRuntime.runtimeResolution.modelRuntime.thinking,
+					currentCap: priorConfiguredCap ?? actualSentCap,
+					modelMaxTokens: model.maxTokens,
+					remainingContextTokens: remainingContext,
+				});
+				if (plan.action === "escalate") {
+					escalatedDirectly = true;
+					emitNotice(
+						`[PanCode] the model spent its output budget thinking before answering, and ${plan.reason}. Adjust --thinking or chat.maxOutputTokens and resume.`,
+						"error",
+						THINKING_LENGTH_STOP_NOTICE_KEY,
 					);
-				} finally {
-					agentRuntime.agent.state.thinkingLevel = priorLevel;
+				} else {
+					// The cut-off reply is in the ledger; replaying it would resend the deliberation.
+					const stopped = agentRuntime.agent.state.messages.at(-1);
+					agentRuntime.agent.state.messages = agentRuntime.agent.state.messages.slice(0, -1);
+					if (plan.action === "lower-effort") {
+						emitNotice(
+							`[PanCode] The model ran out of output while thinking; retrying once with thinking ${plan.nextLevel} instead of ${agentRuntime.runtimeResolution.requestedThinkingLevel}.`,
+							"warning",
+							THINKING_LENGTH_RECOVERY_NOTICE_KEY,
+						);
+						if (!effortChangeKeepsCache(model)) context.noteColdReason("thinking_change");
+						agentRuntime.agent.state.thinkingLevel = plan.nextLevel;
+						try {
+							await agentRuntime.agent.prompt(
+								recordRecovery(
+									"thinking-length-recovery",
+									thinkingLengthRecoveryMessages({ provider: model.provider, api: model.api, model: model.id }, "lower-effort"),
+									stopped,
+								),
+							);
+						} finally {
+							agentRuntime.agent.state.thinkingLevel = priorLevel;
+						}
+					} else if (plan.action === "raise-cap") {
+						emitNotice(
+							`[PanCode] The model ran out of output while thinking; retrying once with output cap raised to ${plan.nextCap} tokens.`,
+							"warning",
+							THINKING_LENGTH_RECOVERY_NOTICE_KEY,
+						);
+						setGlobalDefaultMaxOutputTokens(plan.nextCap);
+						try {
+							await agentRuntime.agent.prompt(
+								recordRecovery(
+									"thinking-length-recovery",
+									thinkingLengthRecoveryMessages({ provider: model.provider, api: model.api, model: model.id }, "raise-cap"),
+									stopped,
+								),
+							);
+						} finally {
+							setGlobalDefaultMaxOutputTokens(priorConfiguredCap ?? 0);
+						}
+					} else {
+						emitNotice(
+							"[PanCode] The model ran out of output while thinking; asking it once to act or answer.",
+							"warning",
+							THINKING_LENGTH_RECOVERY_NOTICE_KEY,
+						);
+						await agentRuntime.agent.prompt(
+							recordRecovery(
+								"thinking-length-recovery",
+								thinkingLengthRecoveryMessages({ provider: model.provider, api: model.api, model: model.id }, "reprompt"),
+								stopped,
+							),
+						);
+					}
 				}
 			}
 			if (
+				!escalatedDirectly &&
 				admissionCurrent() &&
 				state.activeInterruptReason === null &&
 				isThinkingOnlyLengthStop(agentRuntime.agent.state.messages.at(-1))

@@ -48,6 +48,7 @@ import { ceilChars } from "../../domains/session/context-accounting.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type { AskUserToolPolicy, ToolRegistry } from "../../tools/registry/contract.js";
 import { attachedToolSchemaBytes, attachedToolSchemasFromState } from "../prompt-cache-identity.js";
+import { classifyReasoningOutcome } from "../thinking-length-recovery.js";
 
 /** Minimal structural view of the engine agent used by state-inspection helpers. */
 export interface AgentStateView {
@@ -214,17 +215,14 @@ export function isLengthStopAssistantMessage(message: AgentMessage | undefined):
 }
 
 /**
- * A reply cut off by the output cap while it was still thinking: thinking, but
- * no text and no tool call. The chat loop recovers from the first one in an
- * operator turn and a headless run fails on the next one, so both ask this.
+ * A reply cut off by the output cap while it was still thinking: reasoning
+ * exhausted the output cap with empty or incomplete-stub visible content and
+ * no tool call. Valid short answers, normal empty replies, and tool calls are
+ * excluded. The chat loop recovers from the first one in an operator turn and
+ * a headless run fails on the next one, so both ask this.
  */
 export function isThinkingOnlyLengthStop(message: AgentMessage | undefined): boolean {
-	return (
-		isLengthStopAssistantMessage(message) &&
-		extractThinking(message).trim().length > 0 &&
-		extractText(message).trim().length === 0 &&
-		!hasStructuredToolCall(message)
-	);
+	return classifyReasoningOutcome(message).kind === "reasoning_exhaustion";
 }
 
 /** Why a turn ended on a second thinking-only length stop, and what changes the outcome. */

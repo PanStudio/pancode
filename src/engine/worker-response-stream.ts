@@ -36,7 +36,7 @@ export function boundWorkerResponse<T extends StreamOptions>(
 	const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
 	const seconds = limits.responseSeconds;
 	const maxTokens = remainingContextMaxTokens(model, context, options);
-	const outputLimitDetail = (): string => {
+	const outputLimitDetail = (message?: AssistantMessage): string => {
 		// The same pinned input count admission sized, so a fitted request's label names the window it ran into.
 		const pinned = (options as PinnedInputTokens | undefined)?.pancodeInputTokens;
 		const contextLimit = remainingContextMaxTokens(model, context, {
@@ -49,7 +49,15 @@ export function boundWorkerResponse<T extends StreamOptions>(
 				: maxTokens === contextLimit
 					? "remaining context"
 					: "requested output budget";
-		return `worker_output_cap_exhausted: round ${limits.round} exhausted the ${maxTokens} token output limit (${source})`;
+		const thinkingOnly =
+			message?.content.some((block) => block.type === "thinking" && block.thinking.trim().length > 0) === true &&
+			!message.content.some((block) => block.type === "toolCall") &&
+			message.content
+				.filter((block) => block.type === "text")
+				.map((block) => block.text.trim())
+				.join("").length === 0;
+		const cause = thinkingOnly ? "; reasoning exhausted output cap before answering" : "";
+		return `worker_output_cap_exhausted: round ${limits.round} exhausted the ${maxTokens} token output limit (${source}${cause})`;
 	};
 	let settled = false;
 	let partial: AssistantMessage | undefined;
@@ -155,7 +163,7 @@ export function boundWorkerResponse<T extends StreamOptions>(
 				if (event.type === "done" || event.type === "error") {
 					partial = event.type === "done" ? event.message : event.error;
 					if (limits.locked && partial.stopReason === "length") {
-						stop(outputLimitDetail(), "worker_output_cap_exhausted");
+						stop(outputLimitDetail(partial), "worker_output_cap_exhausted");
 						return;
 					}
 					if (event.type === "error") settleUsage(event.error);
@@ -175,7 +183,7 @@ export function boundWorkerResponse<T extends StreamOptions>(
 				return;
 			}
 			if (limits.locked && message.stopReason === "length") {
-				stop(outputLimitDetail(), "worker_output_cap_exhausted");
+				stop(outputLimitDetail(message), "worker_output_cap_exhausted");
 				return;
 			}
 			settled = true;
