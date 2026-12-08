@@ -38,7 +38,7 @@ export function checkCiScripts(): void {
 		fail("ci-scripts", "ci.yml defaults to read-only contents");
 	const releaseJobs = ["tested-run", "publish"];
 	const releaseOnly = `\${{ github.event_name == 'workflow_dispatch' && inputs.release }}`;
-	const pushOnlyJobs = new Set(["test", "panterm-macos", "build", "install"]);
+	const pushOnlyJobs = new Set(["test", "panterm-macos", "panterm-linux-win", "build", "install"]);
 	const requiredChecks = new Set(["ci-22", "ci-24"]);
 	const nonReleaseIf = `\${{ !inputs.release }}`;
 	const pushOnlyIf = `\${{ !inputs.release && github.event_name != 'pull_request' }}`;
@@ -98,20 +98,48 @@ export function checkCiScripts(): void {
 		)
 	)
 		fail("ci-scripts", "panterm-macos must upload the panterm-macos artifact");
+	const pantermLinuxWin = jobs["panterm-linux-win"];
+	if (pantermLinuxWin?.name !== "panterm (linux, windows)")
+		fail("ci-scripts", "preserve the panterm (linux, windows) job name that tested-run.mjs requires");
+	if (
+		!pantermLinuxWin?.steps?.some(
+			(step) =>
+				step.run?.includes("apps/panterm/build.sh") &&
+				step.run.includes("x86_64-unknown-linux-gnu") &&
+				step.run.includes("x86_64-pc-windows-msvc") &&
+				step.run.includes("--accept-ms-crt-sdk-license") &&
+				step.run.includes("apps/panterm/scripts/pack-archive.py") &&
+				step.run.includes("linux-x64.tar.gz") &&
+				step.run.includes("win-x64.zip"),
+		)
+	)
+		fail("ci-scripts", "panterm-linux-win must build, pack and check both linux-x64 and win-x64 archives");
+	if (
+		!pantermLinuxWin?.steps?.some(
+			(step) => step.uses?.startsWith("actions/upload-artifact@") && step.with?.name === "panterm-linux-win",
+		)
+	)
+		fail("ci-scripts", "panterm-linux-win must upload the panterm-linux-win artifact");
 	const buildNeeds = Array.isArray(jobs.build?.needs) ? jobs.build.needs : jobs.build?.needs ? [jobs.build.needs] : [];
 	if (!buildNeeds.includes("panterm-macos")) fail("ci-scripts", "build must consume panterm-macos");
+	if (!buildNeeds.includes("panterm-linux-win")) fail("ci-scripts", "build must consume panterm-linux-win");
+	for (const artifact of ["panterm-macos", "panterm-linux-win"]) {
+		if (
+			!jobs.build?.steps?.some(
+				(step) => step.uses?.startsWith("actions/download-artifact@") && step.with?.name === artifact,
+			)
+		)
+			fail("ci-scripts", `build must download the ${artifact} artifact`);
+	}
 	if (
 		!jobs.build?.steps?.some(
-			(step) => step.uses?.startsWith("actions/download-artifact@") && step.with?.name === "panterm-macos",
+			(step) =>
+				step.run?.includes("scripts/release/build.mjs") &&
+				step.run.includes('--panterm-dir "$RUNNER_TEMP/panterm-macos"') &&
+				step.run.includes('--panterm-dir "$RUNNER_TEMP/panterm-linux-win"'),
 		)
 	)
-		fail("ci-scripts", "build must download the panterm-macos artifact");
-	if (
-		!jobs.build?.steps?.some(
-			(step) => step.run?.includes("scripts/release/build.mjs") && step.run.includes("--panterm-dir"),
-		)
-	)
-		fail("ci-scripts", "build must pass --panterm-dir to scripts/release/build.mjs");
+		fail("ci-scripts", "build must pass both panterm-macos and panterm-linux-win --panterm-dir flags to build.mjs");
 	const tested = jobs["tested-run"];
 	const publish = jobs.publish;
 	if (tested?.name !== "tested run" || publish?.name !== "publish")
