@@ -58,6 +58,7 @@ import {
 	type RunWindowsPowerShell,
 	uninstallWindowsLauncher,
 	type WindowsFolders,
+	windowsDriveUnmounted,
 	windowsLauncherStatus,
 	windowsMenuOwnedBySibling,
 } from "./windows.js";
@@ -487,7 +488,10 @@ export async function backgroundStatus(
 	const network = state.config.listen ? new URL(networkOrigin(state.config.listen, port)) : null;
 	const networkReady =
 		network && report.port !== undefined && (await networkListenerReady(report.port, state.config.token, network.host));
-	const windows = await windowsLauncherStatus(directory, platform, wsl);
+	const windows = await windowsLauncherStatus(directory, platform, wsl, {
+		...state.config.launch,
+		background: directory,
+	});
 	const desktop =
 		platform === "linux"
 			? (await desktopOwned(state.config, directory, platform))
@@ -559,6 +563,7 @@ export async function inspectBackground(
 	const windowsUnreadable = status.windows === "unreadable";
 	const windowsBlocked = windowsModified || windowsUnreadable;
 	const windowsNeedsRepair = status.windows === "absent" || status.windows === "missing" || status.windows === "invalid";
+	const windowsStale = status.windows === "stale";
 	const windowsSiblingState =
 		platform === "linux" && !windowsBlocked
 			? await windowsMenuOwnedBySibling(directory, {
@@ -571,12 +576,15 @@ export async function inspectBackground(
 			: "none";
 	const windowsOwnedBySibling = windowsSiblingState === "sibling";
 	const windowsOwnerUnknown = windowsSiblingState === "unknown";
-	const windowsCandidateForRepair = windowsNeedsRepair || ((foreign || moved) && status.windows !== "unsupported");
+	const windowsCandidateForRepair =
+		windowsNeedsRepair || windowsStale || ((foreign || moved) && status.windows !== "unsupported");
 	const repairWindows = !windowsBlocked && !windowsOwnedBySibling && !windowsOwnerUnknown && windowsCandidateForRepair;
 	const desktopNeedsRepair = platform !== "win32" && status.desktop !== "installed";
 	const otherNeedsRepair = foreign || moved || desktopNeedsRepair || !status.ready;
 	const needsRepair = otherNeedsRepair || repairWindows;
 	const repairWarnings: string[] = [];
+	// A Windows repair that ended in a warning (failed refresh, unmounted drive) is not reported as repaired.
+	let windowsDeferred = false;
 	if (fix && needsRepair) {
 		if (otherNeedsRepair || (platform === "win32" && repairWindows)) {
 			const installResult = await installBackground(directory, config, control, waitReady, {
@@ -588,7 +596,29 @@ export async function inspectBackground(
 			});
 			if (installResult.warning) repairWarnings.push(installResult.warning);
 		}
-		if (platform === "linux" && repairWindows) {
+		if (platform === "linux" && repairWindows && windowsStale) {
+			const warning = await refreshStaleWindowsLauncher(
+				directory,
+				{ ...config.launch, background: directory },
+				options.windowsFolders,
+				platform,
+				options.runWindowsPowerShell,
+				options.env,
+				options.wslOptions,
+			);
+			if (warning) {
+				repairWarnings.push(warning);
+				windowsDeferred = true;
+			}
+		} else if (
+			platform === "linux" &&
+			repairWindows &&
+			status.windows === "missing" &&
+			(await windowsDriveUnmounted(directory))
+		) {
+			repairWarnings.push(WINDOWS_MISSING_WARNING);
+			windowsDeferred = true;
+		} else if (platform === "linux" && repairWindows) {
 			const winResult = await installWindowsLauncher(
 				directory,
 				{ ...config.launch, background: directory },
@@ -604,7 +634,7 @@ export async function inspectBackground(
 	}
 	const latest = getVersionInfo().pancode;
 	const pending = Boolean(status.running && (status.running !== latest || status.stale));
-	const repaired = fix && needsRepair;
+	const repaired = fix && (otherNeedsRepair || (repairWindows && !windowsDeferred));
 	const windowsNotice = windowsModified
 		? "Windows Start Menu launcher files were modified; restore or remove them, then run `pancode doctor --fix`"
 		: windowsUnreadable
@@ -646,6 +676,39 @@ export async function inspectBackground(
 		},
 	];
 }
+const WINDOWS_MISSING_WARNING =
+	"Windows Start Menu launcher files are missing or the Windows drive is not mounted; run `pancode doctor --fix` when Windows is reachable.";
+/**
+ * Rewrite an owned WSL Start Menu launcher this build would write differently. Its status read, the ownership check
+ * under the menu lock and the write share one catch: a launcher that cannot be refreshed is a warning, and the next
+ * upgrade or doctor --fix tries again.
+ */
+async function refreshStaleWindowsLauncher(
+	directory: string,
+	launch: LaunchPaths,
+	folders: WindowsFolders | undefined,
+	platform: NodeJS.Platform,
+	runPs: RunWindowsPowerShell | undefined,
+	env: NodeJS.ProcessEnv = process.env,
+	wslOptions?: { mountRoot?: string; wsl?: boolean },
+): Promise<string | undefined> {
+	// Only a WSL launcher is refreshed; a native one keeps its earlier upgrade behavior.
+	if (platform !== "linux") return undefined;
+	try {
+		const status = await windowsLauncherStatus(directory, platform, wslOptions?.wsl, launch, env);
+		if (status === "missing") return WINDOWS_MISSING_WARNING;
+		if (status !== "stale") return undefined;
+		const result = await installWindowsLauncher(directory, launch, folders, platform, runPs, env, {
+			...wslOptions,
+			refresh: true,
+		});
+		if (result.status === "unsupported")
+			return "Windows Start Menu launcher is out of date and Windows interop is unavailable; run `pancode doctor --fix` when Windows is reachable.";
+		return "warning" in result ? result.warning : undefined;
+	} catch (error) {
+		return `Windows Start Menu launcher could not be refreshed (${error instanceof Error ? error.message : String(error)}); run \`pancode doctor --fix\` to retry.`;
+	}
+}
 type Installed = Extract<Awaited<ReturnType<typeof owned>>, { status: "installed" }>;
 async function pinCurrentLaunch(
 	state: Installed,
@@ -655,13 +718,27 @@ async function pinCurrentLaunch(
 	platform: NodeJS.Platform = process.platform,
 	runPs?: RunWindowsPowerShell,
 	windowsFolders?: WindowsFolders,
+	env?: NodeJS.ProcessEnv,
+	wslOptions?: { mountRoot?: string; wsl?: boolean },
 ): Promise<{ state: Installed; warning?: string }> {
 	const proposed = await newBackgroundConfig(state.config.port, launch, state.config.desktopPrefix);
 	if (!(await sameInstallation(state.config.packageRoot, proposed.packageRoot)))
 		throw new Error(
 			"Background setup belongs to another installation and its launch paths were left unchanged. Finish active work, then run: pancode gui background install --handover",
 		);
-	if (sameLaunch(state.config.launch, proposed.launch)) return { state };
+	if (sameLaunch(state.config.launch, proposed.launch)) {
+		// Unchanged launch paths still leave a Windows launcher an earlier build wrote out of date.
+		const warning = await refreshStaleWindowsLauncher(
+			directory,
+			{ ...state.config.launch, background: directory },
+			windowsFolders,
+			platform,
+			runPs,
+			env,
+			wslOptions,
+		);
+		return { state, ...(warning ? { warning } : {}) };
+	}
 	await serviceState(state.files, control);
 	const hasLinuxDesktop = await desktopOwned(state.config, directory, platform);
 	if (hasLinuxDesktop) await uninstallLauncher(state.config.desktopPrefix, "linux");
@@ -683,7 +760,9 @@ async function pinCurrentLaunch(
 			await installMacosApp(directory, config.desktopPrefix, { ...config.launch, background: directory }, "darwin");
 	}
 	let warning: string | undefined;
-	if ((await windowsLauncherStatus(directory, platform)) === "installed") {
+	const winStatus = await windowsLauncherStatus(directory, platform);
+	if (winStatus === "missing" && platform === "linux") warning = WINDOWS_MISSING_WARNING;
+	if (winStatus === "installed") {
 		const winResult = await installWindowsLauncher(
 			directory,
 			{ ...config.launch, background: directory },
@@ -846,6 +925,8 @@ export async function restartBackgroundIfIdle(
 	platform: NodeJS.Platform = process.platform,
 	runPs?: RunWindowsPowerShell,
 	windowsFolders?: WindowsFolders,
+	env?: NodeJS.ProcessEnv,
+	wslOptions?: { mountRoot?: string; wsl?: boolean },
 ) {
 	let state = await owned(directory, true, platform);
 	if (state.status === "absent") return { status: "absent" as const };
@@ -856,7 +937,17 @@ export async function restartBackgroundIfIdle(
 		// A stopped service starts the upgraded version at its next start, so its launch paths move now.
 		let warning: string | undefined;
 		if (!active && launch) {
-			const pinned = await pinCurrentLaunch(state, directory, launch, control, platform, runPs, windowsFolders);
+			const pinned = await pinCurrentLaunch(
+				state,
+				directory,
+				launch,
+				control,
+				platform,
+				runPs,
+				windowsFolders,
+				env,
+				wslOptions,
+			);
 			warning = pinned.warning;
 		}
 		return {
@@ -874,7 +965,17 @@ export async function restartBackgroundIfIdle(
 		};
 	let warning: string | undefined;
 	if (launch) {
-		const pinned = await pinCurrentLaunch(state, directory, launch, control, platform, runPs, windowsFolders);
+		const pinned = await pinCurrentLaunch(
+			state,
+			directory,
+			launch,
+			control,
+			platform,
+			runPs,
+			windowsFolders,
+			env,
+			wslOptions,
+		);
 		state = pinned.state;
 		warning = pinned.warning;
 	}

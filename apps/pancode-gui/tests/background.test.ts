@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,6 +47,7 @@ import {
 	windowsArgument,
 } from "../server/launcher/service-model.js";
 import {
+	headlessPowerShellArguments,
 	installWindowsLauncher,
 	windowsLauncherStatus,
 	windowsMenuOwnedBySibling,
@@ -1153,6 +1154,19 @@ test("doctor --fix (inspectBackground) repairs deleted Linux launch.sh/config.to
 	assert.equal(winInvalidFix.find((row) => row.name === "GUI background")?.repaired, true);
 	assert.equal((await backgroundStatus(winDir, winSvc.control, ready, "win32")).windows, "installed");
 
+	// A native launcher keeps its earlier upgrade behavior: a missing file is doctor's to repair, with no upgrade warning.
+	await rm(menuPath);
+	const nativeUpgrade = await restartBackgroundIfIdle(
+		winDir,
+		winSvc.control,
+		ready,
+		ready,
+		winLaunch,
+		"win32",
+		winRunPs,
+	);
+	assert.equal("warning" in nativeUpgrade ? nativeUpgrade.warning : undefined, undefined);
+
 	// Tampered PanCode.lnk must warn and never be overwritten by doctor --fix.
 	await writeFile(menuPath, "user-hand-edited-lnk");
 	const winTampered = await inspectBackground(winDir, winLaunch, true, "win32", {
@@ -1576,4 +1590,157 @@ test("doctor --fix (inspectBackground) still repairs Linux config.toml when Wind
 	assert.doesNotMatch(unreadableOwnerRow?.detail ?? "", /panterm|herdr|\brio\b/iu);
 	assert.ok(await stat(linuxPantermCfg));
 	assert.equal(psCalls, callsBeforeUnreadableOwner);
+});
+
+test("upgrade and doctor --fix rewrite a WSL Start Menu launcher this build would write differently and leave a current one alone", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-bg-win-current-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const versionDir = join(root, "install", "versions/0.9.9");
+	const entry = join(versionDir, "lib/node_modules/pancode/dist/gui/server.js");
+	const nodeBin = join(versionDir, "bin/node");
+	const launcherBin = join(root, "bin/pancode");
+	for (const d of [join(versionDir, "lib/node_modules/pancode/dist/gui"), join(versionDir, "bin"), join(root, "bin")])
+		await mkdir(d, { recursive: true });
+	await writeFile(entry, "export {};\n");
+	for (const bin of [nodeBin, launcherBin]) {
+		await writeFile(bin, "#!/bin/sh\n");
+		await chmod(bin, 0o755);
+	}
+	await writeFile(
+		join(root, "install", "install.json"),
+		JSON.stringify({ schema: 3, kind: "pancode-installer", current: versionDir, node: nodeBin, launcher: launcherBin }),
+	);
+	const mountRoot = join(root, "mnt");
+	const user = join(mountRoot, "c", "Users", "dev");
+	for (const d of ["Programs", "Startup", join("Local", "PanCode", "PanTerm")])
+		await mkdir(join(user, d), { recursive: true });
+	await writeFile(join(user, "Local", "PanCode", "PanTerm", "panterm.exe"), "MZ-panterm");
+	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const wslLaunch = { node: nodeBin, entry, icon };
+	const wslDir = join(root, "wsl-bg");
+	const wslConfig = await newBackgroundConfig(4332, wslLaunch, join(root, "wsl-desktop"));
+	const wslSvc = fakeService(backgroundPaths(wslDir, "linux").unitFile);
+	const ready = async () => ({ pancode: "0.9.9", idle: true });
+	const wslFolders = ["C:\\Users\\dev\\Programs", "C:\\Users\\dev\\Startup", "C:\\Users\\dev\\Local", ""] as const;
+	const wslEnv = { WSL_DISTRO_NAME: "Ubuntu-24.04", PATH: "" };
+	const resolveWsl = (p: string) => (/^[A-Za-z]:\\/u.test(p) ? windowsToWsl(p, mountRoot) : p);
+	// Stands in for WScript.Shell: a shortcut file holds the fields PowerShell was given.
+	const wslRunPs = async (_script: string, values: Record<string, string> = {}) => {
+		if (values.PANCODE_WIN_MENU_PATH) {
+			const { PANCODE_WIN_TARGET: target, PANCODE_WIN_MENU_ARGS: args, PANCODE_WIN_MENU_STYLE: style } = values;
+			const fields = { target, args, style, appId: values.PANCODE_WIN_APP_ID, icon: values.PANCODE_WIN_ICON };
+			await writeFile(resolveWsl(values.PANCODE_WIN_MENU_PATH), JSON.stringify(fields));
+		}
+		if (values.PANCODE_WIN_STARTUP_PATH) await writeFile(resolveWsl(values.PANCODE_WIN_STARTUP_PATH), "startup");
+		return "";
+	};
+	const launch = { ...wslConfig.launch, background: wslDir };
+	await installBackground(wslDir, wslConfig, wslSvc.control, ready, { platform: "linux" });
+	await installWindowsLauncher(wslDir, launch, wslFolders, "linux", wslRunPs, wslEnv, { mountRoot, wsl: true });
+
+	const manifestPath = join(wslDir, "windows.json");
+	type Manifest = { appDirectory: string; appLocalDirectory: string; files: Array<{ path: string; sha256: string }> };
+	const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Manifest;
+	const menu = join(user, "Programs", "PanCode.lnk");
+	const cfg = join(manifest.appLocalDirectory, "panterm", "config.toml");
+	const launchScript = join(manifest.appLocalDirectory, "launch.ps1");
+	const currentCfg = await readFile(cfg, "utf8");
+	const currentLaunchScript = await readFile(launchScript, "utf8");
+	const status = () => windowsLauncherStatus(wslDir, "linux", true, launch, wslEnv);
+	const upgrade = (runPs = wslRunPs) =>
+		restartBackgroundIfIdle(wslDir, wslSvc.control, ready, ready, wslLaunch, "linux", runPs, wslFolders, wslEnv, {
+			mountRoot,
+			wsl: true,
+		});
+	const doctor = async (fix: boolean) =>
+		(
+			await inspectBackground(wslDir, wslLaunch, fix, "linux", {
+				control: wslSvc.control,
+				ready,
+				waitReady: ready,
+				runWindowsPowerShell: wslRunPs,
+				windowsFolders: wslFolders,
+				env: wslEnv,
+				wslOptions: { mountRoot, wsl: true },
+			})
+		).find((row) => row.name === "GUI background");
+	const warningOf = (result: object) =>
+		"warning" in result && typeof result.warning === "string" ? result.warning : undefined;
+	const menuFile = async () => (await stat(menu)).ino;
+	/** Leave the owned, hash-verified launcher as an earlier build wrote it. */
+	const earlierBuild = async (change: { file: string; text: string } | { launch: unknown }) => {
+		const record = JSON.parse(await readFile(manifestPath, "utf8")) as Manifest;
+		if ("launch" in change) {
+			await writeFile(manifestPath, JSON.stringify({ ...record, launch: change.launch }));
+			return;
+		}
+		await writeFile(change.file, change.text);
+		const sha256 = createHash("sha256").update(change.text).digest("hex");
+		const files = record.files.map((file) => (file.path === change.file ? { ...file, sha256 } : file));
+		await writeFile(manifestPath, JSON.stringify({ ...record, files }));
+	};
+	const assertCurrent = async () => {
+		const shortcut = JSON.parse(await readFile(menu, "utf8")) as Record<string, string>;
+		assert.equal(shortcut.target, "C:\\Windows\\System32\\conhost.exe");
+		assert.equal(shortcut.args, headlessPowerShellArguments(`${manifest.appDirectory}\\launch.ps1`));
+		assert.equal(shortcut.style, "7");
+		assert.equal(shortcut.appId, "dev.pancode.PanCode");
+		assert.match(shortcut.icon ?? "", /^C:\\Users\\dev\\Local\\pancode\\gui\\[a-f0-9]{16}\\pancode-[a-f0-9]{8}\.ico,0$/u);
+		assert.equal(await readFile(cfg, "utf8"), currentCfg);
+		assert.equal(await readFile(launchScript, "utf8"), currentLaunchScript);
+		assert.equal(await status(), "installed");
+	};
+	assert.match(currentCfg, /PANCODE_LAUNCHER_WINDOW=1/u);
+	await assertCurrent();
+
+	// A current launcher: neither an upgrade nor doctor --fix replaces the shortcut.
+	const written = await menuFile();
+	assert.equal(warningOf(await upgrade()), undefined);
+	assert.equal((await doctor(true))?.repaired, undefined);
+	assert.equal(await menuFile(), written);
+
+	// A shortcut an earlier template wrote (another description, style or app id) reads stale and is rewritten.
+	await earlierBuild({ launch: "0".repeat(64) });
+	assert.equal(await status(), "stale");
+	assert.equal(warningOf(await upgrade()), undefined);
+	assert.notEqual(await menuFile(), written);
+	await assertCurrent();
+
+	// The operator's 12-07 launcher: PanTerm settings without PANCODE_LAUNCHER_WINDOW=1.
+	const earlierCfg = currentCfg.replace('"PANCODE_LAUNCHER_WINDOW=1", ', "");
+	assert.notEqual(earlierCfg, currentCfg);
+	await earlierBuild({ file: cfg, text: earlierCfg });
+	assert.equal(await status(), "stale");
+	assert.match((await doctor(false))?.detail ?? "", /run `pancode doctor --fix`/u);
+	// A refresh that fails is a warning, rolls its writes back and stays stale for the next try.
+	const failed = await upgrade(async () => {
+		throw new Error("powershell unavailable");
+	});
+	assert.match(warningOf(failed) ?? "", /powershell unavailable/u);
+	assert.equal(await readFile(cfg, "utf8"), earlierCfg);
+	assert.equal(await status(), "stale");
+	assert.equal((await doctor(true))?.repaired, true);
+	await assertCurrent();
+
+	// With the Windows drive unmounted the upgrade and doctor --fix warn instead of skipping in silence or throwing.
+	await rename(join(mountRoot, "c"), join(mountRoot, "unmounted"));
+	assert.match(warningOf(await upgrade()) ?? "", /not mounted/u);
+	const unmounted = await doctor(true);
+	assert.match(unmounted?.detail ?? "", /not mounted/u);
+	assert.equal(unmounted?.repaired, undefined);
+	await rename(join(mountRoot, "unmounted"), join(mountRoot, "c"));
+	await assertCurrent();
+
+	// A file the user edited stays theirs.
+	const edited = `${currentCfg}# mine\n`;
+	await writeFile(cfg, edited);
+	assert.equal(await status(), "modified");
+	await upgrade();
+	assert.equal((await doctor(true))?.level, "warn");
+	assert.equal(await readFile(cfg, "utf8"), edited);
+	// A record whose launch key is missing or malformed is still held to its file hashes.
+	await earlierBuild({ launch: 42 });
+	assert.equal(await status(), "modified");
+	await doctor(true);
+	assert.equal(await readFile(cfg, "utf8"), edited);
 });

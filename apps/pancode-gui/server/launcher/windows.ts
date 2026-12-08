@@ -175,7 +175,8 @@ type JumpListRecord = {
 type BaseManifest = {
 	v: 1;
 	owner: typeof owner;
-	launch: string;
+	/** Decides freshness only: a missing or malformed key reads stale, never invalid, so file hashes still guard writes. */
+	launch?: unknown;
 	files: Owned[];
 	menuPath: string;
 	target: string;
@@ -205,6 +206,7 @@ export type WindowsLauncherState =
 	| "unsupported"
 	| "absent"
 	| "installed"
+	| "stale"
 	| "missing"
 	| "invalid"
 	| "unreadable"
@@ -944,7 +946,6 @@ async function readManifestStateAt(file: string): Promise<ManifestRead> {
 		if (
 			value?.v === 1 &&
 			value.owner === owner &&
-			typeof value.launch === "string" &&
 			typeof value.menuPath === "string" &&
 			typeof value.target === "string" &&
 			typeof value.menuArgs === "string" &&
@@ -1208,19 +1209,77 @@ async function inspectManifest(manifest: Manifest) {
 	return { changed, missing: missingAny, menuHandedToSibling };
 }
 
+/** Whether a WSL launcher holds what this build would write for these launch paths; no PowerShell call. */
+async function wslLauncherCurrent(
+	directory: string,
+	manifest: WslManifest,
+	launch: LaunchPaths,
+	env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+	const appDir = manifestLocalAppDir(manifest);
+	let content: Awaited<ReturnType<typeof wslLauncherContent>>;
+	try {
+		content = await wslLauncherContent(
+			directory,
+			launch,
+			{
+				distro: manifest.distro,
+				user: userInfo().username,
+				windowsDirectory: manifest.appDirectory,
+				local: manifest.folders[2],
+				startup: manifest.folders[1],
+				mountRoot: deriveWslMountRoot(manifest.appDirectory, manifest.appLocalDirectory),
+			},
+			env,
+		);
+	} catch {
+		// What this build would write cannot be worked out (an unreadable icon or launcher), so it is not current.
+		return false;
+	}
+	const recorded = new Map(manifest.files.map((file) => [file.path, file.sha256]));
+	const panterm = content.pantermShell === null ? {} : pantermConfigFiles(content.pantermShell);
+	const expected = [
+		...Object.entries(content.scripts).map(([name, text]) => [join(appDir, name), text] as const),
+		...Object.entries(panterm).map(([relative, text]) => [join(appDir, "panterm", relative), text] as const),
+	];
+	return (
+		manifest.launch === content.launchKey && expected.every(([path, text]) => recorded.get(path) === sha256Hex(text))
+	);
+}
+
+/** Whether a WSL launcher's Windows drive is unavailable: its mount directory is absent or empty. */
+export async function windowsDriveUnmounted(directory: string): Promise<boolean> {
+	const state = await readManifestState(directory);
+	if (state.kind !== "valid" || state.manifest.mode !== "wsl") return false;
+	const { appDirectory, appLocalDirectory } = state.manifest;
+	const drive = join(deriveWslMountRoot(appDirectory, appLocalDirectory), appDirectory.slice(0, 1).toLowerCase());
+	return (await readdir(drive).catch(() => [])).length === 0;
+}
+
+/**
+ * With `launch`, a WSL launcher this build would write differently (scripts, PanTerm settings or shortcut fields)
+ * reads `stale`, so upgrade and doctor --fix rewrite it. A native launcher is not compared.
+ */
 export async function windowsLauncherStatus(
 	directory: string,
 	platform: NodeJS.Platform = process.platform,
 	wsl = isWsl(),
+	launch?: LaunchPaths,
+	env: NodeJS.ProcessEnv = process.env,
 ): Promise<WindowsLauncherState> {
 	const state = await readManifestState(directory);
 	if (state.kind === "absent") return platform === "win32" || (platform === "linux" && wsl) ? "absent" : "unsupported";
 	if (state.kind === "unreadable") return "unreadable";
 	if (state.kind === "invalid") return "invalid";
 	try {
-		const { changed, missing: gone } = await inspectManifest(state.manifest);
+		const { changed, missing: gone, menuHandedToSibling } = await inspectManifest(state.manifest);
 		if (changed) return "modified";
-		return gone ? "missing" : "installed";
+		if (gone) return "missing";
+		// A Start Menu entry a sibling launcher took over is that launcher's to refresh.
+		const manifest = state.manifest;
+		if (launch && manifest.mode === "wsl" && !menuHandedToSibling)
+			return (await wslLauncherCurrent(directory, manifest, launch, env)) ? "installed" : "stale";
+		return "installed";
 	} catch (error) {
 		if (error instanceof UnreadableMenuOwnerError) return "unreadable";
 		throw error;
@@ -1315,11 +1374,15 @@ async function loadInstallManifest(directory: string): Promise<InstallManifest> 
 	return { manifest: state.manifest, repairing: false };
 }
 
-async function writeWindowsIcon(iconDir: string, iconPath: string | undefined, rollback: FileRollback) {
+async function windowsIcon(iconPath: string | undefined) {
 	if (!iconPath) throw new Error("The app icon path is required for the Windows launcher.");
 	const icoBytes = icoFromPng(await readFile(iconPath));
 	// Content-hashed icon name busts Windows Start Menu and Explorer icon caches on icon updates.
-	const iconName = `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico`;
+	return { icoBytes, iconName: `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico` };
+}
+
+async function writeWindowsIcon(iconDir: string, iconPath: string | undefined, rollback: FileRollback) {
+	const { icoBytes, iconName } = await windowsIcon(iconPath);
 	const icon = join(iconDir, iconName);
 	const prior = await rollback.capture(icon);
 	if (prior?.bytes.equals(icoBytes)) return { icon, iconName };
@@ -1932,6 +1995,68 @@ async function installNativeWindowsLauncher(
 	);
 }
 
+/**
+ * What the WSL installer writes for these launch paths: its scripts, the PanTerm shell its settings render from, and the
+ * shortcut fields. The launch key hashes the shortcut script with every field it is given, so a changed template,
+ * target, style, app id or icon changes it. The installer writes from this and the launcher status compares with it.
+ */
+async function wslLauncherContent(
+	directory: string,
+	launch: LaunchPaths,
+	place: { distro: string; user: string; windowsDirectory: string; local: string; startup: string; mountRoot: string },
+	env: NodeJS.ProcessEnv,
+) {
+	const { distro, user, windowsDirectory, local, startup, mountRoot } = place;
+	const launcher = await resolveStableLauncher(launch.entry);
+	const { iconName } = await windowsIcon(launch.icon);
+	const appId = `${launcherId}.${win32.basename(windowsDirectory)}`;
+	const target = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+	// With PanTerm at the Windows install-location contract (or Windows PATH as fallback), the Start Menu entry points
+	// at a stable PowerShell launcher (`launch.ps1`) that runs PanTerm on Windows into this WSL distro and falls back
+	// to a native Windows console running WSL PanCode if PanTerm is later removed, without reinstall; the Startup entry
+	// still wakes WSL for the background app.
+	const panterm = findWindowsPanterm(env, local, mountRoot);
+	const terminal = await terminalCommand(launch);
+	const viaPanterm = panterm !== null && terminal !== null ? { panterm, terminal } : null;
+	const scripts: Record<string, string> = {
+		"open.ps1": visibleWslScript(wslLaunchArguments(distro, user, launch, directory, "open", launcher)),
+		"start.ps1": visibleWslScript(wslLaunchArguments(distro, user, launch, directory, "start", launcher)),
+		"identity.cs": windowsIdentitySource,
+		"app.ps1": `\uFEFF${windowsAppScript}`,
+		"app-id": appId,
+	};
+	if (terminal !== null)
+		scripts["launch.ps1"] = windowsEmbeddedLaunchScript({
+			mode: "wsl",
+			pantermDir: `${windowsDirectory}\\panterm`,
+			localAppData: local,
+			fallbackCommand: ["C:\\Windows\\System32\\wsl.exe", "-d", distro, "-u", user, "--cd", "~", "--exec", ...terminal],
+			wslShell: { distro, user, command: terminal },
+		});
+	const shortcut = {
+		PANCODE_WIN_STARTUP_PATH: `${startup}\\${startupName}`,
+		PANCODE_WIN_TARGET: viaPanterm === null ? target : nativeWindowsHostTarget(env),
+		PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
+		PANCODE_WIN_STARTUP_TARGET: target,
+		PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
+		PANCODE_WIN_APP_ID: viaPanterm === null ? appId : launcherId,
+		PANCODE_WIN_MENU_ARGS:
+			viaPanterm === null
+				? visibleWslArguments(`${windowsDirectory}\\open.ps1`)
+				: headlessPowerShellArguments(`${windowsDirectory}\\launch.ps1`, env),
+		PANCODE_WIN_STARTUP_ARGS: visibleWslArguments(`${windowsDirectory}\\start.ps1`),
+		PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
+	};
+	return {
+		appId,
+		terminal,
+		scripts,
+		pantermShell: viaPanterm === null ? null : pantermShell({ kind: "wsl", distro, user, command: viaPanterm.terminal }),
+		shortcut,
+		launchKey: sha256Hex(JSON.stringify([wslShortcutScript, shortcut])),
+	};
+}
+
 export async function installWindowsLauncher(
 	directory: string,
 	launch: LaunchPaths,
@@ -1939,7 +2064,8 @@ export async function installWindowsLauncher(
 	platform: NodeJS.Platform = process.platform,
 	runPs: RunWindowsPowerShell = runWindowsPowerShell,
 	env: NodeJS.ProcessEnv = process.env,
-	wslOptions?: { mountRoot?: string; wsl?: boolean; recentFolders?: readonly string[] },
+	/** `refresh`: an automatic rewrite of a stale launcher, which leaves an entry a sibling launcher claimed alone. */
+	wslOptions?: { mountRoot?: string; wsl?: boolean; recentFolders?: readonly string[]; refresh?: boolean },
 ) {
 	if (platform === "win32")
 		return installNativeWindowsLauncher(directory, launch, folders, runPs, env, wslOptions?.recentFolders);
@@ -1947,9 +2073,6 @@ export async function installWindowsLauncher(
 	if (platform !== "linux" || !(wslOptions?.wsl ?? isWsl(env, platform))) return { status: "unsupported" as const };
 	const distro = env.WSL_DISTRO_NAME ?? "",
 		user = userInfo().username;
-	const launcher = await resolveStableLauncher(launch.entry);
-	const rawMenuArgs = wslLaunchArguments(distro, user, launch, directory, "open", launcher),
-		rawStartupArgs = wslLaunchArguments(distro, user, launch, directory, "start", launcher);
 	const { manifest: existing, repairing } = await loadInstallManifest(directory);
 	const [programs, startup, local, pinFolder] =
 		folders ??
@@ -1965,22 +2088,22 @@ export async function installWindowsLauncher(
 		throw new Error(
 			"The Windows app path is too long for the shell relaunch command; use a shorter Windows profile path.",
 		);
-	const target = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-	// With PanTerm at the Windows install-location contract (or Windows PATH as fallback), the Start Menu entry points
-	// at a stable PowerShell launcher (`launch.ps1`) that runs PanTerm on Windows into this WSL distro and falls back
-	// to a native Windows console running WSL PanCode if PanTerm is later removed, without reinstall; the Startup entry
-	// still wakes WSL for the background app.
-	const panterm = findWindowsPanterm(env, local, mountRoot);
-	const terminal = await terminalCommand(launch);
-	const viaPanterm = panterm !== null && terminal !== null ? { panterm, terminal } : null;
+	const content = await wslLauncherContent(
+		directory,
+		launch,
+		{ distro, user, windowsDirectory, local, startup, mountRoot },
+		env,
+	);
+	const { terminal, shortcut, appId } = content;
+	const viaPanterm = content.pantermShell;
+	const {
+		PANCODE_WIN_TARGET: menuTarget,
+		PANCODE_WIN_MENU_ARGS: menuArgs,
+		PANCODE_WIN_STARTUP_TARGET: target,
+		PANCODE_WIN_STARTUP_ARGS: startupArgs,
+		PANCODE_WIN_APP_ID: jumpListAppId,
+	} = shortcut;
 	const pantermDirectory = `${windowsDirectory}\\panterm`;
-	const menuTarget = viaPanterm === null ? target : nativeWindowsHostTarget(env);
-	const menuArgs =
-			viaPanterm === null
-				? visibleWslArguments(`${windowsDirectory}\\open.ps1`)
-				: headlessPowerShellArguments(`${windowsDirectory}\\launch.ps1`, env),
-		startupArgs = visibleWslArguments(`${windowsDirectory}\\start.ps1`);
-	const launchKey = sha256Hex(`${menuTarget}\n${menuArgs}\n${startupArgs}`);
 	const menu = join(windowsToWsl(programs, mountRoot), menuName),
 		legacyMenu = join(windowsToWsl(programs, mountRoot), legacyNativeMenuName),
 		boot = join(windowsToWsl(startup, mountRoot), startupName);
@@ -1991,6 +2114,9 @@ export async function installWindowsLauncher(
 	return withMenuOwnerLock(
 		guiRoot,
 		async () => {
+			// Under the lock, so a sibling that claimed the entry since the status read keeps it.
+			if (wslOptions?.refresh && (await isOwnedBySiblingPancodeLauncher(menu, guiRoot, selfId, mountRoot)))
+				return { status: "sibling" as const };
 			const localAppDirectoryExisted = await isDirectoryPresent(localAppDirectory);
 			const localPantermDirectoryExisted = await isDirectoryPresent(localPantermDirectory);
 			const localPantermThemesExisted = await isDirectoryPresent(join(localPantermDirectory, "themes"));
@@ -2033,22 +2159,12 @@ export async function installWindowsLauncher(
 				runPs,
 			);
 			const rollback = createFileRollback();
-			const identitySource = join(localAppDirectory, "identity.cs");
 			const jumpListFile = join(localAppDirectory, jumpListFileName);
 			try {
 				const { icon, iconName } = await writeWindowsIcon(localAppDirectory, launch.icon, rollback);
-				const openScript = join(dirname(icon), "open.ps1"),
-					startScript = join(dirname(icon), "start.ps1"),
-					launchScript = join(dirname(icon), "launch.ps1");
-				await rollback.publish(openScript, visibleWslScript(rawMenuArgs));
-				await rollback.publish(startScript, visibleWslScript(rawStartupArgs));
-				const appScript = join(dirname(icon), "app.ps1"),
-					identityFile = join(dirname(icon), "app-id");
-				const appId = `dev.pancode.PanCode.${selfId}`;
-				await rollback.publish(identitySource, windowsIdentitySource);
-				await rollback.publish(appScript, `\uFEFF${windowsAppScript}`);
-				await rollback.publish(identityFile, appId);
-				const jumpListAppId = viaPanterm === null ? appId : launcherId;
+				const scriptFiles = Object.keys(content.scripts).map((name) => join(localAppDirectory, name));
+				for (const [name, text] of Object.entries(content.scripts))
+					await rollback.publish(join(localAppDirectory, name), text);
 				const stateDirFromEnv = env.PANCODE_STATE_DIR?.trim()
 					? env.PANCODE_STATE_DIR.trim()
 					: env.PANCODE_HOME?.trim()
@@ -2076,33 +2192,8 @@ export async function installWindowsLauncher(
 					env,
 				});
 				const extraFiles: string[] = [jumpListFile];
-				if (viaPanterm !== null) {
-					const wslPantermShell = pantermShell({ kind: "wsl", distro, user, command: viaPanterm.terminal });
-					extraFiles.push(...(await writeTrackedPantermConfig(localPantermDirectory, wslPantermShell, rollback)));
-				}
-				if (terminal !== null) {
-					extraFiles.push(launchScript);
-					await rollback.publish(
-						launchScript,
-						windowsEmbeddedLaunchScript({
-							mode: "wsl",
-							pantermDir: pantermDirectory,
-							localAppData: local,
-							fallbackCommand: [
-								"C:\\Windows\\System32\\wsl.exe",
-								"-d",
-								distro,
-								"-u",
-								user,
-								"--cd",
-								"~",
-								"--exec",
-								...terminal,
-							],
-							wslShell: { distro, user, command: terminal },
-						}),
-					);
-				}
+				if (viaPanterm !== null)
+					extraFiles.push(...(await writeTrackedPantermConfig(localPantermDirectory, viaPanterm, rollback)));
 				await rollback.publish(jumpListFile, `${JSON.stringify(jumpListPayload, null, 2)}\n`);
 				const jumpListRecord: JumpListRecord = {
 					appId: jumpListAppId,
@@ -2127,18 +2218,7 @@ export async function installWindowsLauncher(
 				const stagedLocal = join(dirname(menu), stagedName);
 				const priorBoot = await rollback.capture(boot);
 				try {
-					await runPs(wslShortcutScript, {
-						PANCODE_WIN_MENU_PATH: stagedWin,
-						PANCODE_WIN_STARTUP_PATH: `${startup}\\${startupName}`,
-						PANCODE_WIN_TARGET: menuTarget,
-						PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
-						PANCODE_WIN_STARTUP_TARGET: target,
-						PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
-						PANCODE_WIN_APP_ID: jumpListAppId,
-						PANCODE_WIN_MENU_ARGS: menuArgs,
-						PANCODE_WIN_STARTUP_ARGS: startupArgs,
-						PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
-					});
+					await runPs(wslShortcutScript, { PANCODE_WIN_MENU_PATH: stagedWin, ...shortcut });
 				} finally {
 					rollback.recordMaybeMutated(stagedLocal, null, "staged Start Menu shortcut");
 					rollback.recordMaybeMutated(boot, priorBoot, "Startup shortcut");
@@ -2196,17 +2276,13 @@ export async function installWindowsLauncher(
 					if (removedLegacy && priorLegacy !== null)
 						rollback.recordMutation(supersededLegacy.path, priorLegacy, "legacy Start Menu shortcut");
 				}
-				const files = await recordOwnedFiles(
-					[menu, boot, icon, openScript, startScript, identitySource, appScript, identityFile, ...extraFiles],
-					existing,
-					rollback,
-				);
+				const files = await recordOwnedFiles([menu, boot, icon, ...scriptFiles, ...extraFiles], existing, rollback);
 				const record: WslManifest = {
 					v: 1,
 					owner,
 					mode: "wsl",
 					distro,
-					launch: launchKey,
+					launch: content.launchKey,
 					files,
 					menuPath: menu,
 					pinFolder: pinFolder ?? "",
