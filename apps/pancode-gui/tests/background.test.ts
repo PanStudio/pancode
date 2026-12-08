@@ -47,7 +47,6 @@ import {
 	windowsArgument,
 } from "../server/launcher/service-model.js";
 import {
-	headlessPowerShellArguments,
 	installWindowsLauncher,
 	windowsLauncherStatus,
 	windowsMenuOwnedBySibling,
@@ -1681,9 +1680,9 @@ test("upgrade and doctor --fix rewrite a WSL Start Menu launcher this build woul
 	};
 	const assertCurrent = async () => {
 		const shortcut = JSON.parse(await readFile(menu, "utf8")) as Record<string, string>;
-		assert.equal(shortcut.target, "C:\\Windows\\System32\\conhost.exe");
-		assert.equal(shortcut.args, headlessPowerShellArguments(`${manifest.appDirectory}\\launch.ps1`));
-		assert.equal(shortcut.style, "7");
+		assert.equal(shortcut.target, "C:\\Users\\dev\\Local\\PanCode\\PanTerm\\panterm.exe");
+		assert.equal(shortcut.args?.replaceAll('"', ""), `--config-dir ${manifest.appDirectory}\\panterm`);
+		assert.equal(shortcut.style, "1");
 		assert.equal(shortcut.appId, "dev.pancode.PanCode");
 		assert.match(shortcut.icon ?? "", /^C:\\Users\\dev\\Local\\pancode\\gui\\[a-f0-9]{16}\\pancode-[a-f0-9]{8}\.ico,0$/u);
 		assert.equal(await readFile(cfg, "utf8"), currentCfg);

@@ -41,6 +41,8 @@ const menuOwnerFileName = "menu-owner.json";
 const jumpListFileName = "jump-list.json";
 /** WScript.Shell window style 7, minimized without focus, for a shortcut whose target is a hidden script host. */
 const hiddenHostStyle = "7";
+/** PanTerm is the window itself, so an entry that opens it directly starts it normal, not minimized like a console host. */
+const pantermWindowStyle = "1";
 
 export type RunWindowsPowerShell = typeof runWindowsPowerShell;
 
@@ -2011,10 +2013,10 @@ async function wslLauncherContent(
 	const { iconName } = await windowsIcon(launch.icon);
 	const appId = `${launcherId}.${win32.basename(windowsDirectory)}`;
 	const target = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-	// With PanTerm at the Windows install-location contract (or Windows PATH as fallback), the Start Menu entry points
-	// at a stable PowerShell launcher (`launch.ps1`) that runs PanTerm on Windows into this WSL distro and falls back
-	// to a native Windows console running WSL PanCode if PanTerm is later removed, without reinstall; the Startup entry
-	// still wakes WSL for the background app.
+	// With PanTerm at the Windows install-location contract (or Windows PATH as fallback), the Start Menu entry opens that
+	// panterm.exe on this launcher's settings, without a PowerShell start; without PanTerm it opens the console launcher.
+	// Jump List items keep `launch.ps1`. The PanTerm path is a shortcut field, so PanTerm installed, moved or removed
+	// since reads stale and an upgrade or doctor --fix retargets the entry; the Startup entry still wakes WSL.
 	const panterm = findWindowsPanterm(env, local, mountRoot);
 	const terminal = await terminalCommand(launch);
 	const viaPanterm = panterm !== null && terminal !== null ? { panterm, terminal } : null;
@@ -2035,15 +2037,15 @@ async function wslLauncherContent(
 		});
 	const shortcut = {
 		PANCODE_WIN_STARTUP_PATH: `${startup}\\${startupName}`,
-		PANCODE_WIN_TARGET: viaPanterm === null ? target : nativeWindowsHostTarget(env),
-		PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
+		PANCODE_WIN_TARGET: viaPanterm === null ? target : viaPanterm.panterm,
+		PANCODE_WIN_MENU_STYLE: viaPanterm === null ? hiddenHostStyle : pantermWindowStyle,
 		PANCODE_WIN_STARTUP_TARGET: target,
 		PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
 		PANCODE_WIN_APP_ID: viaPanterm === null ? appId : launcherId,
 		PANCODE_WIN_MENU_ARGS:
 			viaPanterm === null
 				? visibleWslArguments(`${windowsDirectory}\\open.ps1`)
-				: headlessPowerShellArguments(`${windowsDirectory}\\launch.ps1`, env),
+				: nativePantermArguments(`${windowsDirectory}\\panterm`),
 		PANCODE_WIN_STARTUP_ARGS: visibleWslArguments(`${windowsDirectory}\\start.ps1`),
 		PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
 	};
@@ -2099,6 +2101,7 @@ export async function installWindowsLauncher(
 	const {
 		PANCODE_WIN_TARGET: menuTarget,
 		PANCODE_WIN_MENU_ARGS: menuArgs,
+		PANCODE_WIN_MENU_STYLE: menuStyle,
 		PANCODE_WIN_STARTUP_TARGET: target,
 		PANCODE_WIN_STARTUP_ARGS: startupArgs,
 		PANCODE_WIN_APP_ID: jumpListAppId,
@@ -2241,7 +2244,7 @@ export async function installWindowsLauncher(
 						],
 						{
 							PANCODE_WIN_TARGET: menuTarget,
-							PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
+							PANCODE_WIN_MENU_STYLE: menuStyle,
 							PANCODE_WIN_MENU_ARGS: menuArgs,
 							PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
 							PANCODE_WIN_PIN_FOLDER: pinFolder,
