@@ -73,6 +73,8 @@ export function responseSchemaDialectFor(runtimeId: string): ResponseSchemaDiale
 	if (runtimeId === RESPONSE_SCHEMA_RUNTIME_ID) return "llamacpp-json-object";
 	if (runtimeId === OPENAI_SCHEMA_RUNTIME_ID) return "openai-json-schema";
 	if (runtimeId === MODEL_ROUTER_SCHEMA_RUNTIME_ID) return "openai-json-schema";
+	// Lemonade forwards standard OpenAI response_format unchanged.
+	if (runtimeId === "lemonade") return "openai-json-schema";
 	return null;
 }
 

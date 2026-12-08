@@ -15,6 +15,8 @@ import { estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai
 import { PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../core/context-floor.js";
 import { defaultOutputLimit } from "../../core/output-bound.js";
 import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
+import type { ReasoningOffReachable } from "../../domains/providers/types/capability-flags.js";
+import type { ThinkingMechanism } from "../../domains/providers/types/local-model-quirks.js";
 import { ceilChars, estimateAgentMessageTokens, toolSchemaChars } from "../../domains/session/context-accounting.js";
 import { normalizeContext, resolvedRequestContext } from "../context.js";
 
@@ -79,6 +81,17 @@ function probeAssistantAt(inputTokens: number): AssistantMessage {
  */
 const RESPONSES_OUTPUT_APIS: ReadonlySet<string> = new Set(["openai-codex-responses", "openai-responses"]);
 
+/**
+ * APIs whose reasoning tokens are drawn from the same `max_tokens` / `max_output_tokens`
+ * ceiling as the visible answer (with no separate thinking budget added on top).
+ */
+const SHARED_REASONING_OUTPUT_APIS: ReadonlySet<string> = new Set([
+	"openai-codex-responses",
+	"openai-responses",
+	"openai-completions",
+	"ollama-native",
+]);
+
 /** Whether PanCode sets this API's output cap on a request that names none ({@link RESPONSES_OUTPUT_APIS}). */
 export function budgetsResponsesOutput(api: string): boolean {
 	return RESPONSES_OUTPUT_APIS.has(api);
@@ -120,16 +133,40 @@ function wireReasoningLevel(model: Model<Api>, level: ModelThinkingLevel): Model
 
 /**
  * The output cap of a call whose own cap sizes only its answer (a side question, a draft, a judge's verdict). On an
- * API where reasoning spends the same cap ({@link RESPONSES_OUTPUT_APIS}) it adds the room of the effort the wire
- * sends, so a reasoning model cannot spend the whole cap thinking and answer nothing; never above the model's limit.
+ * API where reasoning spends the same cap ({@link SHARED_REASONING_OUTPUT_APIS}) it adds the room of the effort the
+ * wire sends, and also reserves room when `off` cannot disable thinking on that route (`always-on` or
+ * `reasoningOffReachable === "unattainable"`), so a reasoning model cannot spend the whole cap thinking and answer
+ * nothing; never above the model's limit (or half the serving window when `maxTokens` is a shared-context ceiling).
  * Other APIs get `answerTokens` unchanged.
  */
 export function answerOutputCap(model: Model<Api>, level: ModelThinkingLevel, answerTokens: number): number {
-	if (!RESPONSES_OUTPUT_APIS.has(model.api)) return answerTokens;
-	const room = reasoningRoomTokens(wireReasoningLevel(model, level));
+	if (!SHARED_REASONING_OUTPUT_APIS.has(model.api)) return answerTokens;
+	const pancodeMeta = (
+		model as {
+			pancode?: {
+				reasoningOffReachable?: ReasoningOffReachable;
+				outputLimitSource?: string;
+				quirks?: { thinking?: { mechanism?: ThinkingMechanism } };
+			};
+		}
+	).pancode;
+	const mechanism = pancodeMeta?.quirks?.thinking?.mechanism;
+	const offReachable = pancodeMeta?.reasoningOffReachable;
+	const effectiveWireLevel = wireReasoningLevel(model, level);
+	const unstoppablyReasoning =
+		effectiveWireLevel === "off" &&
+		model.reasoning === true &&
+		mechanism !== "none" &&
+		(mechanism === "always-on" || offReachable === "unattainable");
+	const room = unstoppablyReasoning ? reasoningRoomTokens("low") : reasoningRoomTokens(effectiveWireLevel);
 	if (room === 0) return answerTokens;
-	const limit = model.maxTokens > 0 ? model.maxTokens : Number.POSITIVE_INFINITY;
-	return Math.max(answerTokens, Math.min(answerTokens + room, limit));
+	const sharedCeiling =
+		pancodeMeta?.outputLimitSource === "shared-context-ceiling" ||
+		(model.contextWindow > 0 && model.maxTokens >= model.contextWindow);
+	const windowBound =
+		model.contextWindow > 0 ? Math.max(answerTokens, Math.floor(model.contextWindow * 0.5)) : Number.POSITIVE_INFINITY;
+	const modelCap = model.maxTokens > 0 && !sharedCeiling ? model.maxTokens : windowBound;
+	return Math.max(answerTokens, Math.min(answerTokens + room, modelCap));
 }
 
 /**

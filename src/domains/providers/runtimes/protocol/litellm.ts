@@ -36,7 +36,13 @@ import { PANCODE_MIN_CONTEXT_WINDOW, PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../..
 import { BOOLEAN_CAPABILITY_KEYS } from "../../../../core/runtime-vocabulary.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import { probeJson } from "../../probe/http.js";
-import type { CapabilityFlags } from "../../types/capability-flags.js";
+import {
+	type CapabilityFlags,
+	type OutputLimitSource,
+	type RouteSamplingSpec,
+	THINKING_LEVELS,
+	type ThinkingLevel,
+} from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
@@ -76,7 +82,7 @@ function bearerHeaders(connection: ConnectionDescriptor, ctx: ProbeContext): Rec
 
 interface LiteLLMModelInfoRow {
 	model_name?: unknown;
-	litellm_params?: { model?: unknown; api_base?: unknown };
+	litellm_params?: { model?: unknown; api_base?: unknown; allowed_openai_params?: unknown };
 	model_info?: Record<string, unknown>;
 }
 
@@ -96,6 +102,58 @@ function boolean(value: unknown): boolean | undefined {
 	return typeof value === "boolean" ? value : undefined;
 }
 
+const THINKING_LEVEL_SET = new Set<string>(THINKING_LEVELS);
+
+function normalizeThinkingLevelToken(value: unknown): ThinkingLevel | undefined {
+	if (typeof value !== "string") return undefined;
+	const lower = value.trim().toLowerCase();
+	if (lower === "none" || lower === "off") return "off";
+	if (THINKING_LEVEL_SET.has(lower)) return lower as ThinkingLevel;
+	return undefined;
+}
+
+function stringList(value: unknown): string[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const items = value
+		.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+		.map((entry) => entry.trim());
+	return items.length > 0 ? [...new Set(items)] : undefined;
+}
+
+function finiteNumber(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function parseSamplingSpec(raw: unknown): RouteSamplingSpec | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const obj = raw as Record<string, unknown>;
+	const out: RouteSamplingSpec = {};
+	const temperature = finiteNumber(obj.temperature);
+	if (temperature !== undefined && temperature >= 0) out.temperature = temperature;
+	const topP = finiteNumber(obj.top_p ?? obj.topP);
+	if (topP !== undefined && topP >= 0) out.topP = topP;
+	const topK = finiteNumber(obj.top_k ?? obj.topK);
+	if (topK !== undefined && topK >= 0 && Number.isInteger(topK)) out.topK = topK;
+	const minP = finiteNumber(obj.min_p ?? obj.minP);
+	if (minP !== undefined && minP >= 0) out.minP = minP;
+	const repeatPenalty = finiteNumber(obj.repeat_penalty ?? obj.repetition_penalty ?? obj.repeatPenalty);
+	if (repeatPenalty !== undefined) out.repeatPenalty = repeatPenalty;
+	const presencePenalty = finiteNumber(obj.presence_penalty ?? obj.presencePenalty);
+	if (presencePenalty !== undefined) out.presencePenalty = presencePenalty;
+	const frequencyPenalty = finiteNumber(obj.frequency_penalty ?? obj.frequencyPenalty);
+	if (frequencyPenalty !== undefined) out.frequencyPenalty = frequencyPenalty;
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseOutputLimitSource(value: unknown): OutputLimitSource | undefined {
+	if (typeof value !== "string") return undefined;
+	const lower = value.trim().toLowerCase();
+	if (lower === "shared-context-ceiling" || lower === "shared_context_ceiling") return "shared-context-ceiling";
+	if (lower === "explicit" || lower === "model-limit" || lower === "server-limit") return "explicit";
+	if (lower === "unknown") return "unknown";
+	return undefined;
+}
+
 /**
  * Project one LiteLLM `model_info` block onto PanCode's capability flags.
  *
@@ -104,7 +162,10 @@ function boolean(value: unknown): boolean | undefined {
  * so the caller can tell "the gateway says this model has no vision" apart from
  * "the gateway did not say", and merge accordingly.
  */
-export function capabilitiesFromLiteLLMModelInfo(info: Record<string, unknown>): Partial<CapabilityFlags> {
+export function capabilitiesFromLiteLLMModelInfo(
+	info: Record<string, unknown>,
+	litellmParams?: { allowed_openai_params?: unknown },
+): Partial<CapabilityFlags> {
 	const caps: Partial<CapabilityFlags> = {};
 	// This is a deployment declaration, never inferred from a URL, port or alias.
 	const controlRuntime = info.thinking_control_runtime ?? info.runtime;
@@ -115,10 +176,19 @@ export function capabilitiesFromLiteLLMModelInfo(info: Record<string, unknown>):
 	// max_input_tokens is the serving limit PanCode can admit a request against.
 	const contextWindow = positiveInteger(info.max_input_tokens);
 	if (contextWindow !== undefined) caps.contextWindow = contextWindow;
-	// An output limit as large as the whole window is a filler a gateway writes for every model, not a limit; the
+	const outputLimitSource = parseOutputLimitSource(info.output_limit_source);
+	if (outputLimitSource !== undefined) caps.outputLimitSource = outputLimitSource;
+	// An output limit as large as the whole window (or explicitly tagged as a
+	// shared-context ceiling) is not a distinct per-request output limit; the
 	// model's known or default output limit then holds (PV-7).
 	const maxTokens = positiveInteger(info.max_output_tokens);
-	if (maxTokens !== undefined && (contextWindow === undefined || maxTokens < contextWindow)) caps.maxTokens = maxTokens;
+	if (
+		maxTokens !== undefined &&
+		outputLimitSource !== "shared-context-ceiling" &&
+		(contextWindow === undefined || maxTokens < contextWindow)
+	) {
+		caps.maxTokens = maxTokens;
+	}
 	const tools = boolean(info.supports_function_calling);
 	if (tools !== undefined) caps.tools = tools;
 	const vision = boolean(info.supports_vision);
@@ -127,6 +197,55 @@ export function capabilitiesFromLiteLLMModelInfo(info: Record<string, unknown>):
 	if (reasoning !== undefined) caps.reasoning = reasoning;
 	const audio = boolean(info.supports_audio_input);
 	if (audio !== undefined) caps.audio = audio;
+	// Optional route-declared reasoning/control metadata when a gateway publishes it.
+	const rawLevels = info.supported_reasoning_efforts ?? info.reasoning_levels;
+	if (Array.isArray(rawLevels)) {
+		const levels = [
+			...new Set(
+				rawLevels.map(normalizeThinkingLevelToken).filter((level): level is ThinkingLevel => level !== undefined),
+			),
+		];
+		if (levels.length > 0) caps.reasoningLevels = levels;
+	}
+	const defaultLevel = normalizeThinkingLevelToken(info.default_reasoning_effort ?? info.reasoning_default_level);
+	if (defaultLevel !== undefined) caps.reasoningDefaultLevel = defaultLevel;
+	const offBool = boolean(info.supports_thinking_off);
+	const offRaw = info.reasoning_off_reachable;
+	if (offRaw === "supported" || offRaw === "unattainable" || offRaw === "unknown") {
+		caps.reasoningOffReachable = offRaw;
+	} else if (offBool !== undefined) {
+		caps.reasoningOffReachable = offBool ? "supported" : "unattainable";
+	}
+	const numericEffort = boolean(info.supports_thinking_budget ?? info.reasoning_numeric_effort);
+	if (numericEffort !== undefined) caps.reasoningNumericEffort = numericEffort;
+	const budgetCap = positiveInteger(info.reasoning_budget_cap ?? info.max_thinking_tokens);
+	if (budgetCap !== undefined) caps.reasoningBudgetCap = budgetCap;
+	const preserveThinking = boolean(info.preserve_thinking);
+	if (preserveThinking !== undefined) caps.preserveThinking = preserveThinking;
+	if (info.tool_call_arguments_format === "object" || info.tool_call_arguments_format === "json-string") {
+		caps.toolCallArgumentsFormat = info.tool_call_arguments_format;
+	}
+	const allowedParams = stringList(
+		litellmParams?.allowed_openai_params ?? info.allowed_openai_params ?? info.supported_openai_params,
+	);
+	if (allowedParams !== undefined) caps.allowedOpenAIParams = allowedParams;
+	const servedDefaults = parseSamplingSpec(info.served_sampling_defaults ?? info.default_sampling);
+	if (servedDefaults !== undefined) caps.servedSamplingDefaults = servedDefaults;
+	if (
+		info.recommended_sampling &&
+		typeof info.recommended_sampling === "object" &&
+		!Array.isArray(info.recommended_sampling)
+	) {
+		const rec = info.recommended_sampling as Record<string, unknown>;
+		const thinking = parseSamplingSpec(rec.thinking);
+		const instruct = parseSamplingSpec(rec.instruct ?? rec.non_thinking);
+		if (thinking !== undefined || instruct !== undefined) {
+			caps.recommendedSampling = {
+				...(thinking !== undefined ? { thinking } : {}),
+				...(instruct !== undefined ? { instruct } : {}),
+			};
+		}
+	}
 	// `mode` is LiteLLM's own surface discriminator. An embedding deployment is
 	// not a chat deployment, and admitting it as one produces a run that fails
 	// at the first completion rather than at selection.
@@ -156,7 +275,7 @@ export function capabilitiesFromLiteLLMModelInfo(info: Record<string, unknown>):
 export function aggregateLiteLLMCapabilities(rows: ReadonlyArray<Partial<CapabilityFlags>>): Partial<CapabilityFlags> {
 	if (rows.length === 0) return {};
 	const aggregate: Partial<CapabilityFlags> = {};
-	for (const key of ["contextWindow", "maxTokens"] as const) {
+	for (const key of ["contextWindow", "maxTokens", "reasoningBudgetCap"] as const) {
 		const values = rows.map((row) => row[key]);
 		if (values.every((value): value is number => typeof value === "number")) {
 			aggregate[key] = Math.min(...values);
@@ -171,9 +290,55 @@ export function aggregateLiteLLMCapabilities(rows: ReadonlyArray<Partial<Capabil
 	if (controlRuntime !== undefined && rows.every((row) => row.thinkingControlRuntime === controlRuntime)) {
 		aggregate.thinkingControlRuntime = controlRuntime;
 	}
+	const outputLimitSource = rows[0]?.outputLimitSource;
+	if (outputLimitSource !== undefined && rows.every((row) => row.outputLimitSource === outputLimitSource)) {
+		aggregate.outputLimitSource = outputLimitSource;
+	} else if (rows.some((row) => row.outputLimitSource === "shared-context-ceiling")) {
+		aggregate.outputLimitSource = "shared-context-ceiling";
+	}
+	const offStates = rows.map((row) => row.reasoningOffReachable).filter((v) => v !== undefined);
+	if (offStates.length === rows.length && offStates.length > 0) {
+		if (offStates.some((v) => v === "unattainable")) aggregate.reasoningOffReachable = "unattainable";
+		else if (offStates.every((v) => v === "supported")) aggregate.reasoningOffReachable = "supported";
+		else aggregate.reasoningOffReachable = "unknown";
+	}
+	const levelRows = rows.map((row) => row.reasoningLevels);
+	if (levelRows.every((list): list is ReadonlyArray<ThinkingLevel> => Array.isArray(list) && list.length > 0)) {
+		const first = levelRows[0] ?? [];
+		const intersected = first.filter((level) => levelRows.every((list) => list.includes(level)));
+		if (intersected.length > 0) aggregate.reasoningLevels = intersected;
+	}
+	const defaultLevel = rows[0]?.reasoningDefaultLevel;
+	if (defaultLevel !== undefined && rows.every((row) => row.reasoningDefaultLevel === defaultLevel)) {
+		aggregate.reasoningDefaultLevel = defaultLevel;
+	}
+	const paramRows = rows.map((row) => row.allowedOpenAIParams);
+	if (paramRows.every((list): list is ReadonlyArray<string> => Array.isArray(list))) {
+		const first = paramRows[0] ?? [];
+		const intersected = first.filter((param) => paramRows.every((list) => list.includes(param)));
+		if (intersected.length > 0) aggregate.allowedOpenAIParams = intersected;
+	}
+	const argFormat = rows[0]?.toolCallArgumentsFormat;
+	if (argFormat !== undefined && rows.every((row) => row.toolCallArgumentsFormat === argFormat)) {
+		aggregate.toolCallArgumentsFormat = argFormat;
+	}
+	const preserveThinking = rows.map((row) => row.preserveThinking);
+	if (preserveThinking.some((v) => v === false)) aggregate.preserveThinking = false;
+	else if (preserveThinking.every((v) => v === true)) aggregate.preserveThinking = true;
+	const numericEffort = rows.map((row) => row.reasoningNumericEffort);
+	if (numericEffort.some((v) => v === false)) aggregate.reasoningNumericEffort = false;
+	else if (numericEffort.every((v) => v === true)) aggregate.reasoningNumericEffort = true;
 	const structuredOutputs = rows.map((row) => row.structuredOutputs);
 	if (structuredOutputs.some((value) => value === "none")) aggregate.structuredOutputs = "none";
 	else if (structuredOutputs.every((value) => value === "json-schema")) aggregate.structuredOutputs = "json-schema";
+	if (rows.length === 1) {
+		if (rows[0]?.servedSamplingDefaults !== undefined) {
+			aggregate.servedSamplingDefaults = rows[0].servedSamplingDefaults;
+		}
+		if (rows[0]?.recommendedSampling !== undefined) {
+			aggregate.recommendedSampling = rows[0].recommendedSampling;
+		}
+	}
 	return aggregate;
 }
 
@@ -254,7 +419,9 @@ async function fetchCatalog(base: string, ctx: ProbeContext, headers: Record<str
 			catalog.deployments[alias] = [];
 			capabilityRows[alias] = [];
 		}
-		capabilityRows[alias]?.push(row.model_info ? capabilitiesFromLiteLLMModelInfo(row.model_info) : {});
+		capabilityRows[alias]?.push(
+			row.model_info ? capabilitiesFromLiteLLMModelInfo(row.model_info, row.litellm_params) : {},
+		);
 		const upstream = row.litellm_params?.model;
 		const apiBase = row.litellm_params?.api_base;
 		catalog.deployments[alias]?.push({

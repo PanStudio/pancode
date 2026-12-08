@@ -91,6 +91,17 @@ export {
 	resolveModelReference,
 } from "./resolver.js";
 export {
+	buildRouteReasoningCapabilityRecord,
+	type CanonicalReasoningIntent,
+	needsReasoningAnswerHeadroom,
+	type RouteProbeEvidence,
+	type RouteReasoningCapabilityRecord,
+	type RouteReasoningOffTranslation,
+	type TranslatedReasoningIntent,
+	translateReasoningIntent,
+	translateThinkingOffForRoute,
+} from "./route-reasoning-control.js";
+export {
 	type ContextWindowDetails,
 	type ContextWindowSource,
 	firstRuntimeResolutionError,

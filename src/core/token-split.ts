@@ -80,13 +80,34 @@ export type CacheReadField = "sent" | "omitted";
  */
 export type CacheWriteField = "sent" | "omitted" | "not-applicable";
 
-/** Per-call usage; `cacheReadField` is absent when the adapter does not check the field. */
-export type CallUsage = NormalizedTokenUsage & { cacheReadField?: CacheReadField };
+/**
+ * Whether reasoning token usage was explicitly reported by the provider ("sent", including 0),
+ * omitted by the provider ("omitted", where missing is never 0), or heuristically estimated from
+ * streamed thinking blocks ("estimated").
+ */
+export type ReasoningTokensField = "sent" | "omitted" | "estimated";
 
-/** Normalize one call's usage and carry `cacheReadField` through on observed usage. */
+/** Per-call usage; field presence tags are absent when the adapter did not inspect them. */
+export type CallUsage = NormalizedTokenUsage & {
+	cacheReadField?: CacheReadField;
+	reasoningTokensField?: ReasoningTokensField;
+};
+
+/** Normalize one call's usage and carry field-presence tags through on observed usage. */
 export function normalizeCallUsage(raw: Record<string, unknown>): CallUsage {
 	const usage = normalizeTokenUsage(raw);
-	return usage.observed && (raw.cacheReadField === "sent" || raw.cacheReadField === "omitted")
-		? { ...usage, cacheReadField: raw.cacheReadField }
-		: usage;
+	if (!usage.observed) return usage;
+	const cacheReadField =
+		raw.cacheReadField === "sent" || raw.cacheReadField === "omitted" ? raw.cacheReadField : undefined;
+	const reasoningTokensField =
+		raw.reasoningTokensField === "sent" ||
+		raw.reasoningTokensField === "omitted" ||
+		raw.reasoningTokensField === "estimated"
+			? raw.reasoningTokensField
+			: undefined;
+	return {
+		...usage,
+		...(cacheReadField !== undefined ? { cacheReadField } : {}),
+		...(reasoningTokensField !== undefined ? { reasoningTokensField } : {}),
+	};
 }

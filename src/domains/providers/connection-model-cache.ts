@@ -58,7 +58,23 @@ export interface ConnectionModelSnapshot {
 export type CachedModelCapabilities = Partial<
 	Pick<
 		CapabilityFlags,
-		"reasoning" | "reasoningLevels" | "reasoningDefaultLevel" | "vision" | "contextWindow" | "maxTokens"
+		| "tools"
+		| "reasoning"
+		| "reasoningLevels"
+		| "reasoningDefaultLevel"
+		| "reasoningOffReachable"
+		| "reasoningNumericEffort"
+		| "reasoningBudgetCap"
+		| "thinkingControlRuntime"
+		| "allowedOpenAIParams"
+		| "chatTemplateKwargsAllowed"
+		| "preserveThinking"
+		| "toolCallArgumentsFormat"
+		| "outputLimitSource"
+		| "structuredOutputs"
+		| "vision"
+		| "contextWindow"
+		| "maxTokens"
 	>
 >;
 
@@ -124,10 +140,54 @@ function cachedCapabilities(value: unknown): CachedModelCapabilities | null {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
 	const row = value as Record<string, unknown>;
 	const out: CachedModelCapabilities = {};
+	if (typeof row.tools === "boolean") out.tools = row.tools;
 	if (typeof row.reasoning === "boolean") out.reasoning = row.reasoning;
 	if (Array.isArray(row.reasoningLevels) && row.reasoningLevels.length > 0 && row.reasoningLevels.every(isThinkingLevel))
 		out.reasoningLevels = [...new Set(row.reasoningLevels)];
 	if (isThinkingLevel(row.reasoningDefaultLevel)) out.reasoningDefaultLevel = row.reasoningDefaultLevel;
+	if (
+		row.reasoningOffReachable === "supported" ||
+		row.reasoningOffReachable === "unattainable" ||
+		row.reasoningOffReachable === "unknown"
+	) {
+		out.reasoningOffReachable = row.reasoningOffReachable;
+	}
+	if (typeof row.reasoningNumericEffort === "boolean") out.reasoningNumericEffort = row.reasoningNumericEffort;
+	if (positiveInteger(row.reasoningBudgetCap)) out.reasoningBudgetCap = row.reasoningBudgetCap;
+	if (
+		row.thinkingControlRuntime === "lmstudio" ||
+		row.thinkingControlRuntime === "llamacpp" ||
+		row.thinkingControlRuntime === "flm"
+	) {
+		out.thinkingControlRuntime = row.thinkingControlRuntime;
+	}
+	if (
+		Array.isArray(row.allowedOpenAIParams) &&
+		row.allowedOpenAIParams.length > 0 &&
+		row.allowedOpenAIParams.every((p): p is string => typeof p === "string" && p.length > 0)
+	) {
+		out.allowedOpenAIParams = [...new Set(row.allowedOpenAIParams)];
+	}
+	if (typeof row.chatTemplateKwargsAllowed === "boolean") out.chatTemplateKwargsAllowed = row.chatTemplateKwargsAllowed;
+	if (typeof row.preserveThinking === "boolean") out.preserveThinking = row.preserveThinking;
+	if (row.toolCallArgumentsFormat === "json-string" || row.toolCallArgumentsFormat === "object") {
+		out.toolCallArgumentsFormat = row.toolCallArgumentsFormat;
+	}
+	if (
+		row.outputLimitSource === "explicit" ||
+		row.outputLimitSource === "shared-context-ceiling" ||
+		row.outputLimitSource === "unknown"
+	) {
+		out.outputLimitSource = row.outputLimitSource;
+	}
+	if (
+		row.structuredOutputs === "json-schema" ||
+		row.structuredOutputs === "gbnf" ||
+		row.structuredOutputs === "xgrammar" ||
+		row.structuredOutputs === "none"
+	) {
+		out.structuredOutputs = row.structuredOutputs;
+	}
 	if (typeof row.vision === "boolean") out.vision = row.vision;
 	if (positiveInteger(row.contextWindow)) out.contextWindow = row.contextWindow;
 	if (positiveInteger(row.maxTokens)) out.maxTokens = row.maxTokens;

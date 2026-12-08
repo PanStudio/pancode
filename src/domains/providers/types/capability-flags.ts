@@ -24,10 +24,31 @@ export const STRUCTURED_OUTPUT_MODES = ["json-schema", "gbnf", "xgrammar", "none
 
 export type StructuredOutputMode = (typeof STRUCTURED_OUTPUT_MODES)[number];
 
+export type OutputLimitSource = "explicit" | "shared-context-ceiling" | "unknown";
+export type ReasoningOffReachable = "supported" | "unattainable" | "unknown";
+export type ToolCallArgumentsFormat = "json-string" | "object";
+
+export interface RouteSamplingSpec {
+	temperature?: number;
+	topP?: number;
+	topK?: number;
+	minP?: number;
+	repeatPenalty?: number;
+	presencePenalty?: number;
+	frequencyPenalty?: number;
+}
+
+export interface RouteRecommendedSampling {
+	thinking?: RouteSamplingSpec;
+	instruct?: RouteSamplingSpec;
+}
+
 export interface CapabilityFlags {
 	chat: boolean;
 	tools: boolean;
 	toolCallFormat?: ToolCallFormat;
+	/** How tool call arguments travel on this route: OpenAI JSON string (default) or object. */
+	toolCallArgumentsFormat?: ToolCallArgumentsFormat;
 	reasoning: boolean;
 	thinkingFormat?: ThinkingFormat;
 	/** Probe-declared upstream control dialect only; never changes gateway routing or residency. */
@@ -40,6 +61,24 @@ export interface CapabilityFlags {
 	reasoningLevels?: ReadonlyArray<ThinkingLevel>;
 	/** The level the server runs at when no effort is sent, when it names one (Copilot `defaultReasoningEffort`). */
 	reasoningDefaultLevel?: ThinkingLevel;
+	/** Whether turning reasoning off is attainable on this route, unattainable (always reasons), or unknown. */
+	reasoningOffReachable?: ReasoningOffReachable;
+	/** Whether this route accepts numeric effort / thinking budget controls. */
+	reasoningNumericEffort?: boolean;
+	/** Maximum thinking token budget advertised for this route, if any. */
+	reasoningBudgetCap?: number;
+	/** OpenAI parameter names explicitly forwarded/supported by this gateway route. */
+	allowedOpenAIParams?: ReadonlyArray<string>;
+	/** Whether this route's transport accepts `chat_template_kwargs`. */
+	chatTemplateKwargsAllowed?: boolean;
+	/** Whether this route/template supports `preserve_thinking` replay. */
+	preserveThinking?: boolean;
+	/** Whether the published output limit is distinct from the shared context ceiling. */
+	outputLimitSource?: OutputLimitSource;
+	/** Actual served sampling defaults published for this route, when known. */
+	servedSamplingDefaults?: RouteSamplingSpec;
+	/** Route-published recommended sampling by mode, when available. */
+	recommendedSampling?: RouteRecommendedSampling;
 	structuredOutputs?: StructuredOutputMode;
 	vision: boolean;
 	audio: boolean;

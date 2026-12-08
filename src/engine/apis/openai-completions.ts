@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { TextDecoder } from "node:util";
+import { TextDecoder, TextEncoder } from "node:util";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import {
 	type Api,
@@ -28,7 +28,7 @@ import {
 	type ModelRoutingObservation,
 } from "../../core/model-router-routing.js";
 import type { ResponseModelIdObservation } from "../../core/response-model-id.js";
-import type { CacheReadField, CacheWriteField } from "../../core/token-split.js";
+import type { CacheReadField, CacheWriteField, ReasoningTokensField } from "../../core/token-split.js";
 import { stripDeadToolCallMarkup } from "../../core/tool-call-markup.js";
 import { isRecord } from "../../core/type-guards.js";
 import { normalizeModelIdForFamily } from "../../domains/providers/model-family.js";
@@ -76,7 +76,7 @@ import {
 import { estimateReasoningTokens, outputBudgetShortfall, remainingContextMaxTokens } from "./output-budget.js";
 import { withProxyConnectionNote } from "./proxy-connection-error.js";
 import { residencyManagedFor } from "./residency.js";
-import { pickSamplingProfile, samplingParamsFromProfile } from "./sampling-overrides.js";
+import { pickSamplingProfile, samplingOverridesOverDefaults } from "./sampling-overrides.js";
 import type { EngineApiProvider } from "./types.js";
 
 declare module "@earendil-works/pi-ai" {
@@ -85,6 +85,8 @@ declare module "@earendil-works/pi-ai" {
 		cacheReadField?: CacheReadField;
 		/** Whether the wire response sent a cache-write count or omitted it; absent when the adapter does not check. */
 		cacheWriteField?: CacheWriteField;
+		/** Whether reasoning token usage was sent (including 0), omitted (missing != 0), or estimated from thinking text. */
+		reasoningTokensField?: ReasoningTokensField;
 	}
 	interface AssistantMessage {
 		/** Direct observation of model-id presence in an OpenAI-compatible response. */
@@ -129,6 +131,9 @@ interface ResponseModelIdCapture {
 	promptTokensObserved: boolean;
 	cacheReadField: CacheReadField;
 	cacheWriteField: CacheWriteField;
+	reasoningTokensField: ReasoningTokensField;
+	reportedCompletionTokens: number;
+	reportedReasoningTokens: number;
 	backendTimings: BackendCompletionTimings | null;
 	backendTimingsSource: BackendTimingsSource | null;
 	gatewayRouting: ModelRoutingObservation | null;
@@ -247,6 +252,17 @@ function observeProviderChunk(payload: unknown, capture: ResponseModelIdCapture)
 				? "sent"
 				: "omitted";
 		capture.cacheWriteField = nonnegativeFiniteNumber(details.cache_write_tokens) !== null ? "sent" : "omitted";
+		const completionDetails = isRecord(usage.completion_tokens_details) ? usage.completion_tokens_details : {};
+		const reportedReasoning =
+			nonnegativeFiniteNumber(completionDetails.reasoning_tokens) ?? nonnegativeFiniteNumber(usage.reasoning_tokens);
+		capture.reasoningTokensField = reportedReasoning !== null ? "sent" : "omitted";
+		if (reportedReasoning !== null) {
+			capture.reportedReasoningTokens = Math.max(capture.reportedReasoningTokens, reportedReasoning);
+		}
+		const reportedCompletion = nonnegativeFiniteNumber(usage.completion_tokens);
+		if (reportedCompletion !== null) {
+			capture.reportedCompletionTokens = Math.max(capture.reportedCompletionTokens, reportedCompletion);
+		}
 	}
 	if (!capture.modelIdDone) {
 		const model = payload.model;
@@ -380,19 +396,104 @@ async function captureResponseModelId(
 	return observeEventStream(response, capture);
 }
 
+function adaptOutgoingToolArgumentsFormat(
+	init: RequestInit | undefined,
+	format: "json-string" | "object",
+): RequestInit | undefined {
+	if (format !== "object" || typeof init?.body !== "string" || !init.body.includes('"tool_calls"')) return init;
+	try {
+		const parsed = JSON.parse(init.body) as Record<string, unknown>;
+		if (!Array.isArray(parsed.messages)) return init;
+		let mutated = false;
+		for (const msg of parsed.messages) {
+			if (!isRecord(msg) || !Array.isArray(msg.tool_calls)) continue;
+			for (const tc of msg.tool_calls) {
+				if (!isRecord(tc) || !isRecord(tc.function) || typeof tc.function.arguments !== "string") continue;
+				try {
+					const obj = JSON.parse(tc.function.arguments) as unknown;
+					if (isRecord(obj)) {
+						tc.function.arguments = obj;
+						mutated = true;
+					}
+				} catch {
+					// Leave malformed or partial JSON arguments untouched as strings.
+				}
+			}
+		}
+		return mutated ? { ...init, body: JSON.stringify(parsed) } : init;
+	} catch {
+		return init;
+	}
+}
+
+/**
+ * Some OpenAI-compatible upstreams emit `tool_calls[].function.arguments` as a
+ * JSON object instead of a JSON string. Normalize those chunks into JSON strings
+ * before Pi's incremental string-delta parser sees them so object-format routes
+ * never throw or drop arguments.
+ */
+function normalizeIncomingToolArgsPayload(payload: unknown): { payload: unknown; changed: boolean } {
+	if (!isRecord(payload) || !Array.isArray(payload.choices)) return { payload, changed: false };
+	let changed = false;
+	for (const choice of payload.choices) {
+		if (!isRecord(choice)) continue;
+		for (const container of [choice.delta, choice.message]) {
+			if (!isRecord(container) || !Array.isArray(container.tool_calls)) continue;
+			for (const tc of container.tool_calls) {
+				if (!isRecord(tc) || !isRecord(tc.function)) continue;
+				if (tc.function.arguments !== undefined && typeof tc.function.arguments !== "string") {
+					tc.function.arguments = JSON.stringify(tc.function.arguments);
+					changed = true;
+				}
+			}
+		}
+	}
+	return { payload, changed };
+}
+
+function normalizeSseToolArgumentsChunk(
+	chunk: Uint8Array | undefined,
+	sse: SseDecoder,
+	encoder: TextEncoder,
+): Uint8Array | null {
+	const events = chunk ? sse.push(chunk) : sse.end();
+	if (events.length === 0) return null;
+	let out = "";
+	for (const event of events) {
+		if (event.data === "[DONE]" || !event.data.includes('"tool_calls"')) {
+			out += `${event.event ? `event: ${event.event}\n` : ""}data: ${event.data}\n\n`;
+			continue;
+		}
+		try {
+			const parsed = JSON.parse(event.data) as unknown;
+			const { payload, changed } = normalizeIncomingToolArgsPayload(parsed);
+			const serialized = changed ? JSON.stringify(payload) : event.data;
+			out += `${event.event ? `event: ${event.event}\n` : ""}data: ${serialized}\n\n`;
+		} catch {
+			out += `${event.event ? `event: ${event.event}\n` : ""}data: ${event.data}\n\n`;
+		}
+	}
+	return encoder.encode(out);
+}
+
 function observeEventStream(response: Response, capture: ResponseModelIdCapture): Response {
 	// Each HTTP response owns its own decoder so a retry inside one capture starts clean.
 	const sse = new SseDecoder();
+	const argSse = new SseDecoder();
+	const encoder = new TextEncoder();
 	const body = (response.body as ReadableStream<Uint8Array>).pipeThrough(
 		new TransformStream<Uint8Array, Uint8Array>({
 			transform(chunk, controller) {
 				capture.observed = true;
 				observeErrorFrameBytes(chunk, sse, capture);
-				controller.enqueue(chunk);
+				const normalized = normalizeSseToolArgumentsChunk(chunk, argSse, encoder);
+				if (normalized !== null) controller.enqueue(normalized);
 			},
-			flush() {
+			flush(controller) {
 				capture.observed = true;
 				observeErrorFrameBytes(undefined, sse, capture);
+				const tail = normalizeSseToolArgumentsChunk(undefined, argSse, encoder);
+				if (tail !== null) controller.enqueue(tail);
 			},
 		}),
 	);
@@ -413,7 +514,9 @@ function diffusionFramesActive(model: Model<Api>): boolean {
 function withResponseModelIdCapture<TOptions extends StreamOptions>(
 	model: Model<Api>,
 	options: TOptions,
+	toolCallArgumentsFormat: "json-string" | "object",
 	sourceFactory: (capturedOptions: TOptions) => AssistantMessageEventStream,
+	onReportedUsage?: (usage: { completionTokens?: number; reasoningTokens?: number }) => void,
 ): AssistantMessageEventStream {
 	const capture: ResponseModelIdCapture = {
 		reportedModelId: null,
@@ -422,6 +525,9 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 		promptTokensObserved: false,
 		cacheReadField: "omitted",
 		cacheWriteField: "omitted",
+		reasoningTokensField: "omitted",
+		reportedCompletionTokens: 0,
+		reportedReasoningTokens: 0,
 		backendTimings: null,
 		backendTimingsSource: backendTimingsSourceForModel(model),
 		gatewayRouting: null,
@@ -435,10 +541,23 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 		options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 	const capturedOptions = {
 		...options,
-		fetch: async (input, init) =>
-			captureResponseModelId(await fetchImpl(input, init), capture, model, isStreamingRequest(init)),
+		fetch: async (input, init) => {
+			const adapted = adaptOutgoingToolArgumentsFormat(init, toolCallArgumentsFormat);
+			return captureResponseModelId(await fetchImpl(input, adapted), capture, model, isStreamingRequest(adapted));
+		},
 		onProviderStreamEvent: async (data: unknown, eventModel: Model<Api>) => {
+			const prevCompletion = capture.reportedCompletionTokens;
+			const prevReasoning = capture.reportedReasoningTokens;
 			observeProviderChunk(data, capture);
+			if (
+				onReportedUsage &&
+				(capture.reportedCompletionTokens > prevCompletion || capture.reportedReasoningTokens > prevReasoning)
+			) {
+				onReportedUsage({
+					...(capture.reportedCompletionTokens > 0 ? { completionTokens: capture.reportedCompletionTokens } : {}),
+					...(capture.reportedReasoningTokens > 0 ? { reasoningTokens: capture.reportedReasoningTokens } : {}),
+				});
+			}
 			await options.onProviderStreamEvent?.(data, eventModel);
 		},
 	} as TOptions;
@@ -456,6 +575,7 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 				if (event.type === "done") {
 					event.message.usage.cacheReadField = capture.cacheReadField;
 					event.message.usage.cacheWriteField = capture.cacheWriteField;
+					event.message.usage.reasoningTokensField = capture.reasoningTokensField;
 					event.message.responseModelIdObservation = observation;
 					if (capture.gatewayRouting !== null) event.message.gatewayRouting = capture.gatewayRouting;
 					if (capture.backendTimings !== null) event.message.backendTimings = capture.backendTimings;
@@ -492,6 +612,7 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 					}
 					event.error.usage.cacheReadField = capture.cacheReadField;
 					event.error.usage.cacheWriteField = capture.cacheWriteField;
+					event.error.usage.reasoningTokensField = capture.reasoningTokensField;
 					event.error.responseModelIdObservation = observation;
 					if (capture.gatewayRouting !== null) event.error.gatewayRouting = capture.gatewayRouting;
 					if (capture.backendTimings !== null) event.error.backendTimings = capture.backendTimings;
@@ -753,37 +874,39 @@ function runtimeBodyFields(
 	const fields: Record<string, unknown> = {};
 	if (metadata?.runtimeId === undefined) return fields;
 	const lmstudio = isLmStudioModel(model);
+	const routeControl = resolved.routeControl;
+	const translated = resolved.wireTranslation;
 	const { mechanism } = resolved.thinking;
 	const controlled = mechanism !== "none" && mechanism !== "always-on";
 	const effort = controlled
 		? lmstudio
 			? lmStudioWireEffort(model, resolved)
-			: resolved.request.reasoningEffort
+			: (translated.wire.reasoningEffort ??
+				(routeControl.reasoningEffortAllowed ? resolved.request.reasoningEffort : undefined))
 		: undefined;
-	if (effort !== undefined) fields.reasoning_effort = effort;
-	// LiteLLM generic openai/<local model> routes otherwise drop this standard
-	// parameter. Allow only the effort this model/runtime actually resolved.
-	if (
-		resolved.runtimeId === "litellm" &&
-		controlled &&
-		effort !== undefined &&
-		effort === resolved.request.reasoningEffort
-	) {
-		fields.allowed_openai_params = ["reasoning_effort"];
+	if (effort !== undefined && routeControl.reasoningEffortAllowed) {
+		fields.reasoning_effort = effort;
 	}
-	const requested = options?.reasoning ?? options?.reasoningEffort;
-	const kwargs = {
-		// samplingParams replaces the whole chat_template_kwargs value, so Pi's
-		// two-key qwen-chat-template spelling is repeated here for the family
-		// kwargs to extend. Re-run the local wire matrix after a Pi bump.
-		...(model.compat?.thinkingFormat === "qwen-chat-template" && model.reasoning
-			? { enable_thinking: requested !== undefined && requested !== "off", preserve_thinking: true }
-			: {}),
-		...(chatTemplateKwargsUnsupported(model) ? {} : resolved.request.chatTemplateKwargs),
-	};
-	// LM Studio ignores chat_template_kwargs; undefined removes Pi's own field.
-	if (lmstudio) fields.chat_template_kwargs = undefined;
-	else if (Object.keys(kwargs).length > 0) fields.chat_template_kwargs = kwargs;
+	// LiteLLM generic openai/<local model> routes otherwise drop this standard
+	// parameter. Allow only the effort this route actually resolved and allows.
+	if (resolved.runtimeId === "litellm" && controlled && effort !== undefined && routeControl.reasoningEffortAllowed) {
+		fields.allowed_openai_params = translated.wire.allowedOpenAIParams ?? ["reasoning_effort"];
+	}
+	const kwargsAllowed = routeControl.chatTemplateKwargsAllowed && !chatTemplateKwargsUnsupported(model);
+	if (!kwargsAllowed) {
+		// LM Studio, FLM, and routes that reject chat_template_kwargs drop or refuse
+		// this field; undefined also removes Pi's own compat-emitted field.
+		fields.chat_template_kwargs = undefined;
+	} else {
+		const kwargs: Record<string, boolean | string | number> = {
+			...(resolved.request.chatTemplateKwargs ?? {}),
+			...(translated.wire.chatTemplateKwargs ?? {}),
+		};
+		if (routeControl.preserveThinking && translated.thinkingActive && kwargs.preserve_thinking === undefined) {
+			kwargs.preserve_thinking = true;
+		}
+		if (Object.keys(kwargs).length > 0) fields.chat_template_kwargs = kwargs;
+	}
 	if (model.provider === "llamacpp" && metadata.runtimeId === "llamacpp")
 		fields.cache_prompt = options?.cacheRetention !== "none";
 	if (lmstudio) {
@@ -801,14 +924,33 @@ function withSamplingOverrides<TOptions extends StreamOptions>(
 	diffusion: boolean,
 ): TOptions {
 	const quirks = pancodeQuirks(model);
-	const profile = pickSamplingProfile(quirks, resolved.thinking.thinkingActive);
+	const routeControl = resolved.routeControl;
+	const targetProfile =
+		(resolved.thinking.thinkingActive
+			? routeControl.sampling.recommendedThinking
+			: routeControl.sampling.recommendedInstruct) ?? pickSamplingProfile(quirks, resolved.thinking.thinkingActive);
+	// When served defaults are not explicitly published, treat the model's
+	// thinking profile as the served baseline on non-thinking mode switches so
+	// only mode-delta keys (not general sampler overwrites) travel on the wire.
+	const baseline =
+		routeControl.sampling.servedDefaults === undefined && !resolved.thinking.thinkingActive
+			? (routeControl.sampling.recommendedThinking ?? quirks?.sampling?.thinking)
+			: undefined;
+	const samplingDelta = samplingOverridesOverDefaults({
+		target: targetProfile,
+		...(baseline !== undefined ? { baseline } : {}),
+		servedDefaults: routeControl.sampling.servedDefaults,
+		controlRuntime: routeControl.controlRuntime,
+	});
 	const vllmThinkingBudgets = resolved.runtimeId === "vllm" ? quirks?.thinking?.budgetByLevel : undefined;
 	const merged: Record<string, unknown> = { ...(options ?? {}) };
-	if (profile?.temperature !== undefined && merged.temperature === undefined) merged.temperature = profile.temperature;
+	if (samplingDelta.temperature !== undefined && merged.temperature === undefined) {
+		merged.temperature = samplingDelta.temperature;
+	}
 	merged.samplingParams = {
 		...(diffusion ? { diffusing: true } : {}),
 		...runtimeBodyFields(model, resolved, options),
-		...(profile ? samplingParamsFromProfile(profile, resolved.runtimeId) : {}),
+		...samplingDelta.samplingParams,
 		...options?.samplingParams,
 	};
 	if (vllmThinkingBudgets) {
@@ -992,7 +1134,8 @@ function hasReportedReasoningUsage(usage: Usage): boolean {
  * three field spellings for cross-agent compatibility.
  */
 function applyOpenAICompatReasoningEstimate(message: AssistantMessage): void {
-	if (hasReportedReasoningUsage(message.usage)) return;
+	// Never overwrite a provider-reported reasoning token count, including 0.
+	if (message.usage.reasoningTokensField === "sent" || hasReportedReasoningUsage(message.usage)) return;
 	const estimated = estimateReasoningTokens(message.content);
 	const reportedOutput = message.usage.output;
 	const reasoningTokens =
@@ -1001,6 +1144,7 @@ function applyOpenAICompatReasoningEstimate(message: AssistantMessage): void {
 			: estimated;
 	if (reasoningTokens > 0) {
 		(message.usage as UsageWithReasoningAliases).reasoningTokens = reasoningTokens;
+		message.usage.reasoningTokensField = "estimated";
 	}
 }
 
@@ -1347,21 +1491,25 @@ function streamCompletions<TOptions extends StreamOptions>(
 	const requestOptions = withLiteLLMRequestOptions(model, transportOptions ?? ({} as TOptions));
 	const harmony = resolved.response.parser === "harmony";
 	const attempt = (): AssistantMessageEventStream => {
-		const source = withResponseModelIdCapture(model, requestOptions, (capturedOptions) =>
-			withLocalResidency(model, options ?? {}, (requestModel) => {
-				const sampled = withSamplingOverrides(requestModel, capturedOptions, resolved, diffusion);
-				const shortfall = outputBudgetShortfall(requestModel, effectiveContext, sampled);
-				if (shortfall !== null) {
-					const refused = createAssistantMessageEventStream();
-					failStream(refused, requestModel, new Error(shortfall));
-					return refused;
-				}
-				return start(
-					requestModel,
-					normalizeContext(preserveInterruptedReasoning(effectiveContext, requestModel, resolved)),
-					withRemainingContextBudget(requestModel, effectiveContext, sampled),
-				);
-			}),
+		const source = withResponseModelIdCapture(
+			model,
+			requestOptions,
+			resolved.routeControl.toolCallArgumentsFormat,
+			(capturedOptions) =>
+				withLocalResidency(model, options ?? {}, (requestModel) => {
+					const sampled = withSamplingOverrides(requestModel, capturedOptions, resolved, diffusion);
+					const shortfall = outputBudgetShortfall(requestModel, effectiveContext, sampled);
+					if (shortfall !== null) {
+						const refused = createAssistantMessageEventStream();
+						failStream(refused, requestModel, new Error(shortfall));
+						return refused;
+					}
+					return start(
+						requestModel,
+						normalizeContext(preserveInterruptedReasoning(effectiveContext, requestModel, resolved)),
+						withRemainingContextBudget(requestModel, effectiveContext, sampled),
+					);
+				}),
 		);
 		const advised = withLiteLLMRouteFailureAdvice(model, source);
 		const channels = filterGemmaChannelStream(advised, usesGemmaChannelMarkers(resolved.modelId), (stream, error) =>

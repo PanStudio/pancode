@@ -6,6 +6,14 @@ import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { resolveModelCapabilities } from "./model-capabilities.js";
 import { inferLocalModelFamily, isHarmonyModelId } from "./model-family.js";
 import {
+	buildRouteReasoningCapabilityRecord,
+	needsReasoningAnswerHeadroom,
+	type RouteProbeEvidence,
+	type RouteReasoningCapabilityRecord,
+	type TranslatedReasoningIntent,
+	translateReasoningIntent,
+} from "./route-reasoning-control.js";
+import {
 	defaultAnthropicBudgetForLevel,
 	defaultAnthropicEffortForLevel,
 	type ThinkingEffortByLevel,
@@ -101,6 +109,10 @@ export interface ResolvedModelRuntimeCapabilities {
 	thinking: ResolvedThinkingCapability;
 	request: ResolvedRequestCapability;
 	response: ResolvedResponseCapability;
+	/** Per-route intersected capability record (transport + model_info + family + cached probe). */
+	routeControl: RouteReasoningCapabilityRecord;
+	/** Translated wire intent derived purely from `routeControl` without emitting ignored knobs. */
+	wireTranslation: TranslatedReasoningIntent;
 }
 
 interface ResolveRuntimeCapabilitiesInput {
@@ -114,6 +126,8 @@ interface ResolveRuntimeCapabilitiesInput {
 	configuredThinkingLevel?: ThinkingLevel;
 	adaptiveThinking?: boolean;
 	thinkingLevelMap?: ThinkingEffortByLevel;
+	chatTemplateKwargsUnsupported?: boolean;
+	probeEvidence?: RouteProbeEvidence;
 }
 
 interface CapabilityHints {
@@ -150,6 +164,18 @@ interface PancodeRuntimeMetadata {
 		thinkingControlRuntime?: CapabilityFlags["thinkingControlRuntime"];
 		reasoningLevels?: CapabilityFlags["reasoningLevels"];
 		reasoningDefaultLevel?: CapabilityFlags["reasoningDefaultLevel"];
+		reasoningOffReachable?: CapabilityFlags["reasoningOffReachable"];
+		reasoningNumericEffort?: CapabilityFlags["reasoningNumericEffort"];
+		reasoningBudgetCap?: CapabilityFlags["reasoningBudgetCap"];
+		allowedOpenAIParams?: CapabilityFlags["allowedOpenAIParams"];
+		chatTemplateKwargsAllowed?: CapabilityFlags["chatTemplateKwargsAllowed"];
+		chatTemplateKwargsUnsupported?: boolean;
+		preserveThinking?: CapabilityFlags["preserveThinking"];
+		toolCallArgumentsFormat?: CapabilityFlags["toolCallArgumentsFormat"];
+		outputLimitSource?: CapabilityFlags["outputLimitSource"];
+		servedSamplingDefaults?: CapabilityFlags["servedSamplingDefaults"];
+		recommendedSampling?: CapabilityFlags["recommendedSampling"];
+		probeEvidence?: RouteProbeEvidence;
 		quirks?: LocalModelQuirks;
 	};
 	compat?: {
@@ -223,14 +249,18 @@ const MEMORY_ALWAYS_ON_MODEL_MIN_OUTPUT_TOKENS = 4_000;
 export function memoryInterventionModelMaxTokens(input: {
 	configuredMaxTokens: number;
 	thinkingMechanism: ThinkingMechanism;
+	offReachable?: CapabilityFlags["reasoningOffReachable"];
 	modelMaxTokens?: number;
 }): number {
 	const configured =
 		Number.isSafeInteger(input.configuredMaxTokens) && input.configuredMaxTokens > 0 ? input.configuredMaxTokens : 1;
-	const requested =
-		input.thinkingMechanism === "always-on"
-			? Math.max(configured * 2, MEMORY_ALWAYS_ON_MODEL_MIN_OUTPUT_TOKENS)
-			: configured;
+	const needsHeadroom = needsReasoningAnswerHeadroom({
+		reasoning: input.thinkingMechanism !== "none",
+		thinkingLevel: "off",
+		mechanism: input.thinkingMechanism,
+		...(input.offReachable ? { offReachable: input.offReachable } : {}),
+	});
+	const requested = needsHeadroom ? Math.max(configured * 2, MEMORY_ALWAYS_ON_MODEL_MIN_OUTPUT_TOKENS) : configured;
 	const modelCap = input.modelMaxTokens;
 	return typeof modelCap === "number" && Number.isSafeInteger(modelCap) && modelCap > 0
 		? Math.min(requested, modelCap)
@@ -701,7 +731,43 @@ export function resolveModelRuntimeCapabilities(
 	const family = capabilityFamily(input);
 	const quirks = resolveQuirks(input);
 	const parser = resolveResponseParser(input, family);
-	const thinking = resolveThinkingCapability(input, quirks, parser);
+	const baseThinking = resolveThinkingCapability(input, quirks, parser);
+	const routeControl = buildRouteReasoningCapabilityRecord({
+		runtimeId: input.runtimeId,
+		apiFamily: input.apiFamily ?? null,
+		capabilities: input.capabilities,
+		mechanism: baseThinking.mechanism,
+		supportedLevels: baseThinking.supportedLevels,
+		budgetEnforcement: baseThinking.budgetEnforcement,
+		harmony: parser === "harmony",
+		...(quirks ? { quirks } : {}),
+		...(input.chatTemplateKwargsUnsupported !== undefined
+			? { chatTemplateKwargsUnsupported: input.chatTemplateKwargsUnsupported }
+			: {}),
+		...(input.probeEvidence ? { probeEvidence: input.probeEvidence } : {}),
+	});
+	const wireTranslation = translateReasoningIntent(routeControl, baseThinking.configuredLevel, quirks, {
+		harmony: parser === "harmony",
+		...(input.capabilities.thinkingFormat ? { thinkingFormat: input.capabilities.thinkingFormat } : {}),
+	});
+	// When route metadata or probe evidence proves `off` cannot disable reasoning,
+	// never present `off` as obeyed: reflect the actual active thinking state.
+	const thinking: ResolvedThinkingCapability =
+		baseThinking.configuredLevel === "off" &&
+		routeControl.offReachable === "unattainable" &&
+		baseThinking.mechanism !== "none" &&
+		baseThinking.mechanism !== "always-on" &&
+		parser !== "harmony"
+			? {
+					...baseThinking,
+					thinkingActive: true,
+					effectiveLevel: wireTranslation.effectiveLevel,
+					supportedLevels: routeControl.effortEnum,
+					display: thinkingLevelDisplayWord(baseThinking.mechanism, wireTranslation.effectiveLevel),
+					noticeKind: "always-on",
+					notice: wireTranslation.notice || baseThinking.notice,
+				}
+			: baseThinking;
 	const result: ResolvedModelRuntimeCapabilities = {
 		connectionId: input.connectionId ?? null,
 		runtimeId: input.runtimeId,
@@ -723,6 +789,8 @@ export function resolveModelRuntimeCapabilities(
 				? { recoveredReasoningField: resolveRecoveredReasoningField(quirks, input.runtimeId) }
 				: {}),
 		},
+		routeControl,
+		wireTranslation,
 	};
 	if (quirks) result.quirks = quirks;
 	return result;
@@ -830,9 +898,7 @@ function thinkingFormatFromModelApi(api: Api): CapabilityFlags["thinkingFormat"]
 
 function capabilitiesFromModel(model: Model<Api> & PancodeRuntimeMetadata): CapabilityFlags {
 	const format = model.compat?.thinkingFormat ?? thinkingFormatFromModelApi(model.api);
-	const controlRuntime = model.pancode?.thinkingControlRuntime;
-	const reasoningLevels = model.pancode?.reasoningLevels;
-	const reasoningDefaultLevel = model.pancode?.reasoningDefaultLevel;
+	const p = model.pancode;
 	const caps: CapabilityFlags = {
 		chat: true,
 		tools: true,
@@ -844,9 +910,19 @@ function capabilitiesFromModel(model: Model<Api> & PancodeRuntimeMetadata): Capa
 		fim: false,
 		contextWindow: model.contextWindow,
 		maxTokens: model.maxTokens,
-		...(controlRuntime ? { thinkingControlRuntime: controlRuntime } : {}),
-		...(reasoningLevels ? { reasoningLevels } : {}),
-		...(reasoningDefaultLevel ? { reasoningDefaultLevel } : {}),
+		...(p?.thinkingControlRuntime ? { thinkingControlRuntime: p.thinkingControlRuntime } : {}),
+		...(p?.reasoningLevels ? { reasoningLevels: p.reasoningLevels } : {}),
+		...(p?.reasoningDefaultLevel ? { reasoningDefaultLevel: p.reasoningDefaultLevel } : {}),
+		...(p?.reasoningOffReachable ? { reasoningOffReachable: p.reasoningOffReachable } : {}),
+		...(p?.reasoningNumericEffort !== undefined ? { reasoningNumericEffort: p.reasoningNumericEffort } : {}),
+		...(p?.reasoningBudgetCap !== undefined ? { reasoningBudgetCap: p.reasoningBudgetCap } : {}),
+		...(p?.allowedOpenAIParams ? { allowedOpenAIParams: p.allowedOpenAIParams } : {}),
+		...(p?.chatTemplateKwargsAllowed !== undefined ? { chatTemplateKwargsAllowed: p.chatTemplateKwargsAllowed } : {}),
+		...(p?.preserveThinking !== undefined ? { preserveThinking: p.preserveThinking } : {}),
+		...(p?.toolCallArgumentsFormat ? { toolCallArgumentsFormat: p.toolCallArgumentsFormat } : {}),
+		...(p?.outputLimitSource ? { outputLimitSource: p.outputLimitSource } : {}),
+		...(p?.servedSamplingDefaults ? { servedSamplingDefaults: p.servedSamplingDefaults } : {}),
+		...(p?.recommendedSampling ? { recommendedSampling: p.recommendedSampling } : {}),
 	};
 	if (
 		format === "qwen-chat-template" ||
@@ -877,6 +953,10 @@ export function resolveModelRuntimeCapabilitiesForModel<TApi extends Api>(
 		capabilities: caps,
 		...thinkingHintsForModel(model),
 		...(metadata?.quirks ? { quirks: metadata.quirks } : {}),
+		...(metadata?.chatTemplateKwargsUnsupported !== undefined
+			? { chatTemplateKwargsUnsupported: metadata.chatTemplateKwargsUnsupported }
+			: {}),
+		...(metadata?.probeEvidence ? { probeEvidence: metadata.probeEvidence } : {}),
 		kbHit: metadata?.family
 			? {
 					matchKind: "family",
