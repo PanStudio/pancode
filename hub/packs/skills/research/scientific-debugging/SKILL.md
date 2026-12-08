@@ -33,9 +33,8 @@ diagnosis is an experiment run without a hypothesis; when it "works" you have
 learned nothing, and when it does not you have contaminated the evidence.
 
 Anti-trigger: fix typos, missing imports, or self-explanatory errors directly.
-The loop below is for failures that survived the first obvious fix. For open
-decision research without a failing result, use deep-research; to draft a
-postmortem or report from settled findings, use report-writing.
+The loop below is for failures that survived the first obvious fix. Use
+deep-research when nothing failed, and report-writing for the postmortem.
 
 ## Arguments
 
@@ -43,11 +42,12 @@ postmortem or report from settled findings, use report-writing.
 /skill scientific-debugging <failure description>
 ```
 
-Everything after the skill name is the failure report: the observed wrong behavior and whatever has
-already been tried. There is no operator in a headless run without an `--answers` file: `ask_user` is
-not registered, so any call is refused as an unregistered tool rather than answered. If the goal, a
-fault-class split, or a ranking call is ambiguous, state your best reading in Step 1 or Step 3 and
-proceed; never stall a step waiting for confirmation.
+Everything after the skill name is the failure report: the observed wrong
+behavior and whatever has already been tried. There is no operator in a
+headless run without an `--answers` file: `ask_user` is not registered, so any call is refused as an
+unregistered tool rather than answered. If the goal,
+a fault-class split, or a ranking call is ambiguous, state your best reading
+in Step 1 or Step 3 and proceed; never stall a step waiting for confirmation.
 
 The Loop below is the plan; do not open a task list for it. `tasks` sits
 outside this skill's tool surface and any call to it is refused.

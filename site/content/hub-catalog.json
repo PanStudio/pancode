@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "092c0060fcc82742126b758b022cc01905f8b8cda08ea0da1ade52eadd648809",
+		"sha256": "4b56c3bf5277a836082805736bbca8e77c41dc012ecfea8a4c5289c3c99e01e0",
 		"rows": 53,
 		"revoked": 0
 	},
@@ -663,7 +663,7 @@
 			"source": {
 				"path": "hub/packs/skills/research/scientific-debugging"
 			},
-			"sha256": "c219b563a56aadca06080e8f877c8fb121f9ae90e953564a01347ab608ceead7",
+			"sha256": "f18a60d90c58938992e469743ec955a012e6db4c4d54f54204679c6b8eb5015d",
 			"install": "pancode hub install skill:scientific-debugging"
 		},
 		{

@@ -132,7 +132,7 @@ skills:
   - name: scientific-debugging
     path: research/scientific-debugging
     version: 0.3.6
-    sha256: 4f5366310dd9b8a2d2518637e609ba4eba95e58a7692a8cfa31db657d66f9caa
+    sha256: 490824cb1bb180502a30f12235a5413586b48f70a11cadbc97373bcad6422698
   - name: scientific-modernization
     path: research/scientific-modernization
     version: 0.4.7

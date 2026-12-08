@@ -1232,7 +1232,7 @@ entries:
       - scientific root cause
     version: 0.3.6
     sourceUrl: packs/skills/research/scientific-debugging
-    sha256: c219b563a56aadca06080e8f877c8fb121f9ae90e953564a01347ab608ceead7
+    sha256: f18a60d90c58938992e469743ec955a012e6db4c4d54f54204679c6b8eb5015d
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
