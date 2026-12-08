@@ -371,10 +371,14 @@ function buildOverlayKeyDeps(
 		...(deps.overlay.openCollectivesOverlayState
 			? { openCollectives: () => deps.overlay.openCollectivesOverlayState?.() }
 			: {}),
-		markDispatchFailuresRead: () => {
-			deps.dispatchBoard.markFailuresRead?.();
-			deps.requestRender();
-		},
+		...(deps.dispatchBoard.markFailuresRead
+			? {
+					markDispatchFailuresRead: () => {
+						deps.dispatchBoard.markFailuresRead?.();
+						deps.requestRender();
+					},
+				}
+			: {}),
 		startSlashCommand: (data, fromOverlay) => {
 			if (fromOverlay !== undefined) deps.onSlashCommandFromOverlay?.(fromOverlay);
 			typeIntoEditor(data);
