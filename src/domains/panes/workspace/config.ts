@@ -15,17 +15,31 @@
  * launch wrote this config.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { OutputStyle } from "../../../core/defaults.js";
+import { sha256Hex } from "../../../core/hash.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { renderHerdrThemeBlock } from "../yazi/theme.js";
 import { pancodeHostSessionOf } from "./exit-marker.js";
 import { type MuxHostPlatform, muxHostPlatform, type PaneShellSettings } from "./platform.js";
 
+export interface WorkspaceTerminalSize {
+	columns: number;
+	rows: number;
+}
+
 interface WorkspaceConfigInput {
 	shell: PaneShellSettings;
 	outputStyle: OutputStyle;
+	/** Outer terminal dimensions so herdr spawns the first pane at the real size before the client attaches. */
+	terminalSize?: WorkspaceTerminalSize;
+}
+
+function validTerminalSize(size: WorkspaceTerminalSize | undefined): WorkspaceTerminalSize | null {
+	if (size === undefined) return null;
+	const { columns, rows } = size;
+	return Number.isInteger(columns) && columns > 0 && Number.isInteger(rows) && rows > 0 ? { columns, rows } : null;
 }
 
 /** The prefix for PanCode's private pane host: tmux's and herdr's own default. */
@@ -80,6 +94,8 @@ const toml = (value: string): string => JSON.stringify(value);
  */
 export function renderWorkspaceConfig(input: WorkspaceConfigInput): string {
 	const chrome = CHROME[input.outputStyle];
+	const size = validTerminalSize(input.terminalSize);
+	const serverBlock = size === null ? "" : `\n[server]\nheadless_cols = ${size.columns}\nheadless_rows = ${size.rows}\n`;
 	const terminal = [
 		"[terminal]",
 		...(input.shell.defaultShell === null ? [] : [`default_shell = ${toml(input.shell.defaultShell)}`]),
@@ -95,7 +111,7 @@ manifest_check = false
 
 [session]
 resume_agents_on_restore = false
-
+${serverBlock}
 ${terminal.join("\n")}
 
 [keys]
@@ -132,16 +148,54 @@ function launchInputsPath(configPath: string): string {
 	return join(dirname(configPath), "pancode-workspace.json");
 }
 
-/** Write the managed config and the launch inputs a later re-render needs. */
-export function writeWorkspaceConfig(configPath: string, input: WorkspaceConfigInput): void {
-	// Atomic, because a host starting or reloading while another launcher
-	// rewrites this must read the whole file or the previous whole file.
-	safeResourceWrite(configPath, renderWorkspaceConfig(input), { mode: 0o644 });
-	safeResourceWrite(
-		launchInputsPath(configPath),
-		`${JSON.stringify({ version: 1, outputStyle: input.outputStyle }, null, 2)}\n`,
-		{ mode: 0o600 },
-	);
+function loadedConfigHashPath(configPath: string): string {
+	return join(dirname(configPath), "config-loaded.sha256");
+}
+
+function readTextOrNull(path: string): string | null {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return null;
+	}
+}
+
+/** Whether the live host for `configPath` is recorded as having loaded these exact config bytes. */
+export function isWorkspaceConfigLoaded(configPath: string, configHash: string): boolean {
+	return readTextOrNull(loadedConfigHashPath(configPath))?.trim() === configHash;
+}
+
+/** Record that the live host for `configPath` started on or successfully reloaded these config bytes. */
+export function recordLoadedWorkspaceConfig(configPath: string, configHash: string): void {
+	safeResourceWrite(loadedConfigHashPath(configPath), `${configHash}\n`, { mode: 0o600 });
+}
+
+/** Drop any loaded-config record, e.g. before starting a fresh server or after rewriting `config.toml`. */
+export function clearLoadedWorkspaceConfig(configPath: string): void {
+	rmSync(loadedConfigHashPath(configPath), { force: true });
+}
+
+/**
+ * Write the managed config and the launch inputs a later re-render needs. Atomic, because a host starting or reloading
+ * while another launcher rewrites this must read the whole file or the previous whole file; identical bytes are left
+ * alone. Returns the SHA-256 digest of the config bytes on disk.
+ */
+export function writeWorkspaceConfig(configPath: string, input: WorkspaceConfigInput): string {
+	const configText = renderWorkspaceConfig(input);
+	const configHash = sha256Hex(configText);
+	if (readTextOrNull(configPath) !== configText) {
+		clearLoadedWorkspaceConfig(configPath);
+		safeResourceWrite(configPath, configText, { mode: 0o644 });
+	}
+	const size = validTerminalSize(input.terminalSize);
+	const inputsPath = launchInputsPath(configPath);
+	const inputsText = `${JSON.stringify(
+		{ version: 1, outputStyle: input.outputStyle, ...(size !== null ? { terminalSize: size } : {}) },
+		null,
+		2,
+	)}\n`;
+	if (readTextOrNull(inputsPath) !== inputsText) safeResourceWrite(inputsPath, inputsText, { mode: 0o600 });
+	return configHash;
 }
 
 /**
@@ -154,13 +208,26 @@ export function rerenderWorkspaceConfig(
 	shell: PaneShellSettings,
 	outputStyle: OutputStyle,
 ): boolean {
+	let terminalSize: WorkspaceTerminalSize | undefined;
 	try {
-		const parsed = JSON.parse(readFileSync(launchInputsPath(configPath), "utf8")) as { version?: unknown } | null;
+		const parsed = JSON.parse(readFileSync(launchInputsPath(configPath), "utf8")) as {
+			version?: unknown;
+			terminalSize?: { columns?: unknown; rows?: unknown };
+		} | null;
 		if (parsed === null || typeof parsed !== "object" || parsed.version !== 1) return false;
+		const cols = parsed.terminalSize?.columns;
+		const rows = parsed.terminalSize?.rows;
+		if (typeof cols === "number" && typeof rows === "number") {
+			terminalSize = validTerminalSize({ columns: cols, rows }) ?? undefined;
+		}
 	} catch {
 		return false;
 	}
-	writeWorkspaceConfig(configPath, { shell, outputStyle });
+	writeWorkspaceConfig(configPath, {
+		shell,
+		outputStyle,
+		...(terminalSize !== undefined ? { terminalSize } : {}),
+	});
 	return true;
 }
 

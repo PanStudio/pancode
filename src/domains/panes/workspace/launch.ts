@@ -43,7 +43,7 @@
  * reason PanCode does not.
  */
 
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
@@ -65,8 +65,14 @@ import { LAUNCHER_WINDOW_ENV } from "../../../core/terminal-host.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import type { MuxClient } from "../socket-client.js";
 import { createMuxClient } from "../socket-client.js";
-import { MuxError, type MuxPane, type MuxServerInfo } from "../types.js";
-import { writeWorkspaceConfig } from "./config.js";
+import { MuxError, type MuxPane, type MuxServerInfo, type MuxWorkspace } from "../types.js";
+import {
+	clearLoadedWorkspaceConfig,
+	isWorkspaceConfigLoaded,
+	recordLoadedWorkspaceConfig,
+	type WorkspaceTerminalSize,
+	writeWorkspaceConfig,
+} from "./config.js";
 import {
 	exitMarkerPath,
 	exitMarkerStem,
@@ -86,7 +92,7 @@ const SERVER_START_TIMEOUT_MS = 8_000;
 /** How long a server told to stop gets to let go of its socket. */
 const SERVER_STOP_TIMEOUT_MS = 5_000;
 const SERVER_POLL_MS = 100;
-/** A startup ping before the socket listens fails at connect, so a short gap costs little and finds it sooner. */
+/** A startup connect before the socket listens fails at connect, so a short gap costs little and finds it sooner. */
 const SERVER_START_POLL_MS = 15;
 /** The agent name PanCode reports for its own pane (src/domains/panes/contract.ts). */
 const PANCODE_AGENT = "pancode";
@@ -140,6 +146,13 @@ export interface WorkspaceLaunchOptions {
 	approvedWorkspace?: string;
 	/** One line for the operator's terminal, written before herdr takes it over. */
 	notice?: (line: string) => void;
+	/** Outer terminal dimensions written to herdr's `[server]` headless size so the first pane starts at the real size. */
+	terminalSize?: WorkspaceTerminalSize;
+	/**
+	 * The outer terminal probe, started by the CLI launcher so its round trip overlaps the host probe. Awaited before
+	 * the server starts, a pane is created, or anything is written to the terminal.
+	 */
+	prepareTerminalEnv?: () => Promise<{ outerEnv: Record<string, string>; paneEnv: Record<string, string> }>;
 }
 
 type WorkspaceLaunchResult =
@@ -214,6 +227,8 @@ interface Host {
 	/** The project directory with every symlink resolved. */
 	cwd: string;
 	socketPath: string;
+	/** SHA-256 digest of the `config.toml` bytes prepared for this launch. */
+	configHash: string;
 }
 
 /**
@@ -228,9 +243,10 @@ function resolveHost(
 ): Host {
 	const env = options.env ?? process.env;
 	const layout = platform.hostLayout({ session: identity.session, env });
-	writeWorkspaceConfig(layout.configPath, {
+	const configHash = writeWorkspaceConfig(layout.configPath, {
 		shell: layout.shell,
 		outputStyle: options.outputStyle,
+		...(options.terminalSize !== undefined ? { terminalSize: options.terminalSize } : {}),
 	});
 	return {
 		options,
@@ -240,12 +256,15 @@ function resolveHost(
 		session: identity.session,
 		cwd: identity.cwd,
 		socketPath: layout.socketPath,
+		configHash,
 	};
 }
 
-function openClient(host: Host): MuxClient {
+function openClient(host: Host, timeouts?: { requestTimeoutMs?: number; connectTimeoutMs?: number }): MuxClient {
 	return createMuxClient({
 		socketPath: host.socketPath,
+		...(timeouts?.requestTimeoutMs !== undefined ? { requestTimeoutMs: timeouts.requestTimeoutMs } : {}),
+		...(timeouts?.connectTimeoutMs !== undefined ? { connectTimeoutMs: timeouts.connectTimeoutMs } : {}),
 		// The launcher polls; the client's own backoff would turn a server that
 		// is 200ms from listening into a multi-second wait.
 		backoff: { initialDelayMs: 0, maxDelayMs: 0, factor: 1 },
@@ -260,6 +279,40 @@ async function pingOnce(host: Host): Promise<{ client: MuxClient; server: MuxSer
 		await client.close();
 		return null;
 	}
+}
+
+interface RunningServerProbe {
+	client: MuxClient;
+	server: MuxServerInfo;
+	/** Every pane from `session.snapshot`, or null when the server answered only `ping`. */
+	panes: ReadonlyArray<MuxPane> | null;
+}
+
+/**
+ * A running server and its pane table from one `session.snapshot`. herdr's idle server answers API requests on a
+ * ~100 ms tick, and `ping`, `workspace.list` and one `pane.list` per workspace cost a tick each. Only a snapshot from
+ * the herdr release this PanCode runs is trusted for its pane table. Anything less, from another release, a timeout,
+ * a dropped connection or a malformed reply, falls back to `ping`, which every release answers and which alone says
+ * there is no server.
+ */
+async function probeRunningServer(host: Host): Promise<RunningServerProbe | null> {
+	const probe = openClient(host, { requestTimeoutMs: 500, connectTimeoutMs: 500 });
+	try {
+		const snap = await probe.snapshot();
+		if (
+			snap.server.version.length > 0 &&
+			host.options.herdrVersion !== null &&
+			snap.server.version === host.options.herdrVersion
+		) {
+			return { client: openClient(host), server: snap.server, panes: snap.panes };
+		}
+	} catch {
+		// No snapshot to trust; `ping` below decides whether a server is there at all.
+	} finally {
+		await probe.close();
+	}
+	const pinged = await pingOnce(host);
+	return pinged === null ? null : { client: pinged.client, server: pinged.server, panes: null };
 }
 
 /** Why a running server cannot host this launch, or null when it can. */
@@ -285,42 +338,102 @@ async function stopServer(host: Host, client: MuxClient): Promise<boolean> {
 	return false;
 }
 
-/**
- * A reachable, compatible server, started if there was none. Call under the
- * session lock. A running server that does not match is replaced only when it
- * holds nothing; one with live workspaces is somebody's work and is left alone.
- */
-async function ensureServer(host: Host): Promise<{ client: MuxClient; started: boolean } | { refused: string }> {
-	const running = await pingOnce(host);
-	if (running !== null) {
-		const mismatch = serverMismatch(running.server, host.options.herdrVersion);
-		if (mismatch === null) {
-			// The config was just rewritten for this launch (prefix, chrome); a
-			// host that refuses to reload keeps its previous look, which is harmless.
-			await running.client.serverReloadConfig().catch(() => undefined);
-			return { client: running.client, started: false };
-		}
-		let live: number;
-		try {
-			live = (await running.client.workspaceList()).length;
-		} catch {
-			// A server that will not say what it holds is treated as holding something.
-			live = -1;
-		}
-		if (live !== 0) {
-			await running.client.close();
-			const held = live < 0 ? "workspaces it would not list" : `${live} open workspace${live === 1 ? "" : "s"}`;
-			return {
-				refused: `this project's PanCode workspace is already running with ${held}, and ${mismatch}; quit PanCode there first`,
-			};
-		}
-		const stopped = await stopServer(host, running.client);
-		await running.client.close();
-		if (!stopped) return { refused: `an idle pane host that does not match did not stop (${mismatch})` };
-	}
+type RunningServerCheck =
+	| { kind: "running"; client: MuxClient; panes: ReadonlyArray<MuxPane> | null }
+	| { kind: "cold" }
+	| { kind: "refused"; refused: string };
 
+/**
+ * Check for a reachable, compatible server under the session lock. A running server that does not match is replaced
+ * only when it holds nothing; one with live workspaces is somebody's work and is left alone.
+ */
+async function ensureRunningServer(host: Host): Promise<RunningServerCheck> {
+	const running = await probeRunningServer(host);
+	if (running === null) return { kind: "cold" };
+	const mismatch = serverMismatch(running.server, host.options.herdrVersion);
+	if (mismatch === null) {
+		return { kind: "running", client: running.client, panes: running.panes };
+	}
+	let live: number;
+	try {
+		live = (await running.client.workspaceList()).length;
+	} catch {
+		// A server that will not say what it holds is treated as holding something.
+		live = -1;
+	}
+	if (live !== 0) {
+		await running.client.close();
+		const held = live < 0 ? "workspaces it would not list" : `${live} open workspace${live === 1 ? "" : "s"}`;
+		return {
+			kind: "refused",
+			refused: `this project's PanCode workspace is already running with ${held}, and ${mismatch}; quit PanCode there first`,
+		};
+	}
+	const stopped = await stopServer(host, running.client);
+	await running.client.close();
+	if (!stopped) return { kind: "refused", refused: `an idle pane host that does not match did not stop (${mismatch})` };
+	return { kind: "cold" };
+}
+
+async function reapSpawnedServer(
+	host: Host,
+	server: ChildProcess,
+	isExited: () => boolean,
+	serverExited: Promise<void>,
+	hadSocket: boolean,
+): Promise<void> {
+	if (!isExited()) {
+		// This child has not been handed over to any workspace. Reap it before
+		// releasing the lifecycle lock, or it can become ready behind plain PanCode.
+		const signal = (name: NodeJS.Signals): void => {
+			try {
+				if (process.platform !== "win32" && server.pid !== undefined) process.kill(-server.pid, name);
+				else server.kill(name);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+			}
+		};
+		server.ref();
+		signal("SIGTERM");
+		await Promise.race([serverExited, sleep(1_000, undefined, { ref: false })]);
+		if (!isExited()) signal("SIGKILL");
+		await serverExited;
+	}
+	if (!hadSocket) {
+		rmSync(host.socketPath, { force: true });
+		cleanupHostFiles(host);
+	}
+}
+
+/**
+ * Reload the host's config before creating or reattaching a pane unless this host is already recorded as having loaded
+ * these exact bytes. A failed reload leaves the record absent so the next launch retries.
+ */
+async function ensureConfigLoaded(host: Host, client: MuxClient): Promise<void> {
+	if (isWorkspaceConfigLoaded(host.layout.configPath, host.configHash)) return;
+	try {
+		await client.serverReloadConfig();
+		recordLoadedWorkspaceConfig(host.layout.configPath, host.configHash);
+	} catch {
+		// A host that refuses to reload keeps its previous look, which is harmless; leaving the record absent ensures
+		// a later launch retries.
+	}
+}
+
+/**
+ * Start a fresh server and send `workspace.create` as its very first RPC. herdr binds its API socket before its
+ * headless main loop finishes bootstrapping and then drains queued API requests on tick 0; sending `workspace.create`
+ * directly instead of `ping` avoids waiting an extra ~100 ms idle tick before spawning the pane.
+ */
+async function startServerAndCreateWorkspace(
+	host: Host,
+	createParams: { cwd: string; label: string; focus: true; env?: Readonly<Record<string, string>> },
+): Promise<{ client: MuxClient; created: { workspace: MuxWorkspace; rootPane: MuxPane } } | { refused: string }> {
 	// No server is running, so whatever an earlier one saved is dead panes.
 	rmSync(host.layout.sessionFile, { force: true });
+	clearLoadedWorkspaceConfig(host.layout.configPath);
+	// Pane ids begin again on a freshly started server, so sweep stale markers before creating the pane.
+	sweepExitMarkers(host);
 	const hadSocket = existsSync(host.socketPath);
 	const server = spawn(host.options.herdrPath, [...host.layout.herdrArgs, "server"], {
 		cwd: host.cwd,
@@ -343,33 +456,41 @@ async function ensureServer(host: Host): Promise<{ client: MuxClient; started: b
 	server.unref();
 
 	const deadline = performance.now() + SERVER_START_TIMEOUT_MS;
+	let failure: unknown = null;
 	while (performance.now() < deadline && !exited) {
-		const started = await pingOnce(host);
-		if (started !== null) return { client: started.client, started: true };
-		await sleep(SERVER_START_POLL_MS);
-	}
-	if (!exited) {
-		// This child has not been handed over to any workspace. Reap it before
-		// releasing the lifecycle lock, or it can become ready behind plain PanCode.
-		const signal = (name: NodeJS.Signals): void => {
+		// Retry only a connect failure before any request bytes are sent: once connected, a lost reply may already have
+		// created the workspace, so keep the rest of the startup budget on that single attempt.
+		const remaining = Math.max(250, Math.ceil(deadline - performance.now()));
+		const startupClient = openClient(host, {
+			requestTimeoutMs: remaining,
+			connectTimeoutMs: Math.min(500, remaining),
+		});
+		try {
+			const created = await startupClient.workspaceCreate(createParams);
 			try {
-				if (process.platform !== "win32" && server.pid !== undefined) process.kill(-server.pid, name);
-				else server.kill(name);
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+				recordLoadedWorkspaceConfig(host.layout.configPath, host.configHash);
+			} catch {
+				// Best-effort record; a missing record only causes one conservative reload on the next warm launch.
 			}
-		};
-		server.ref();
-		signal("SIGTERM");
-		await Promise.race([serverExited, sleep(1_000, undefined, { ref: false })]);
-		if (!exited) signal("SIGKILL");
-		await serverExited;
+			return { client: openClient(host), created };
+		} catch (error) {
+			if (error instanceof MuxError && error.kind === "transport" && error.beforeSend) {
+				if (!exited) await Promise.race([serverExited, sleep(SERVER_START_POLL_MS)]);
+				continue;
+			}
+			failure = error;
+			break;
+		} finally {
+			await startupClient.close();
+		}
 	}
-	if (!hadSocket) {
-		rmSync(host.socketPath, { force: true });
-		cleanupHostFiles(host);
-	}
-	return { refused: "the pane host did not start" };
+	await reapSpawnedServer(host, server, () => exited, serverExited, hadSocket);
+	return {
+		refused:
+			failure instanceof MuxError && failure.kind !== "timeout"
+				? workspaceOpenFailureReason(failure)
+				: "the pane host did not start",
+	};
 }
 
 /**
@@ -377,15 +498,20 @@ async function ensureServer(host: Host): Promise<{ client: MuxClient; started: b
  * marker exists is a PanCode that has quit and whose agent record the host has
  * not cleared yet, not a running one.
  */
-async function findRunningPancode(host: Host, client: MuxClient): Promise<MuxPane | null> {
-	for (const workspace of await client.workspaceList()) {
-		const panes = await client.paneList(workspace.workspaceId);
-		const pancode = panes.find(
+function findRunningPancodeInPanes(host: Host, panes: ReadonlyArray<MuxPane>): MuxPane | null {
+	return (
+		panes.find(
 			(pane) =>
 				(pane.agent === PANCODE_AGENT || WORKSPACE_NONCE.test(pane.tokens[WORKSPACE_TOKEN] ?? "")) &&
 				pane.cwd === host.cwd &&
 				!existsSync(exitMarkerPath(host.socketPath, pane.paneId)),
-		);
+		) ?? null
+	);
+}
+
+async function findRunningPancode(host: Host, client: MuxClient): Promise<MuxPane | null> {
+	for (const workspace of await client.workspaceList()) {
+		const pancode = findRunningPancodeInPanes(host, await client.paneList(workspace.workspaceId));
 		if (pancode) return pancode;
 	}
 	return null;
@@ -582,98 +708,71 @@ async function undoLaunch(
 	if (own.startedServer) await stopServerIfEmpty(host, client);
 }
 
-/** Server, workspace and PanCode, as one step under the session lock. */
-async function openWorkspace(host: Host): Promise<Opened> {
-	const ensured = await ensureServer(host);
-	if ("refused" in ensured) return ensured;
-	const client = ensured.client;
-	const startedServer = ensured.started;
-	let createdWorkspaceId: string | null = null;
-	let approval: { token: string; cleanup: () => void } | null = null;
-	try {
-		// A server this launch just started, on a session file it just deleted and
-		// under the lock every workspace creator takes, holds no PanCode to find.
-		const running = startedServer ? null : await findRunningPancode(host, client);
-		if (running) {
-			if (host.options.reattach === false) {
-				await client.close();
-				return {
-					refused: "this folder's pane host already holds another PanCode session; starting this session in its own panes",
-					skipSlot: true,
-				};
-			}
-			// Another terminal still shows that PanCode. Joining it would share one
-			// conversation and steering queue between two terminals (#420).
-			const holder = heldByLauncher(running);
-			if (holder !== null) {
-				await client.close();
-				// Only an SSH launch takes a session over, from an SSH holder (SIGHUP) or a local terminal (SIGUSR2), so a
-				// session started at the machine can continue from another one. A local launch never takes a session and
-				// keeps multi-slot separation (#420). Windows has neither signal, so there a held session is never taken.
-				if (holder.detachSignal !== null && host.options.ssh && process.platform !== "win32") {
-					return { detachHolder: holder };
-				}
-				return {
-					refused: `this folder's pane host is in use by another terminal, pid ${holder.pid}, so this terminal starts its own session`,
-					heldBy: holder.pid,
-				};
-			}
-			const workspaceNonce = await tagWorkspace(client, running, host.options.ssh);
-			await client.workspaceFocus(running.workspaceId);
-			return {
-				client,
-				pancodePane: running,
-				workspaceId: running.workspaceId,
-				createdWorkspace: false,
-				startedServer,
-				workspaceNonce,
-			};
-		}
-		// Issue the one-shot broad-workspace approval only once we know a fresh PanCode pane is being created, bound to
-		// this exact private host socket so it is never created on reattach or early refusal.
-		if (host.options.approvedWorkspace !== undefined) {
-			const canonicalHostCwd = realpathSync(host.cwd);
-			if (canonicalHostCwd === host.options.approvedWorkspace) {
-				approval = issueApprovedWorkspaceToken(canonicalHostCwd, { socketPath: host.socketPath });
-			}
-		}
-		const clearEnv = [
-			...TERMINAL_HANDOVER_VARS,
-			LAUNCHER_WINDOW_ENV,
-			LAUNCHER_NOTICE_ENV,
-			...(approval !== null ? [APPROVED_WORKSPACE_ENV] : []),
-		];
-		const launch = host.platform.paneLaunch(host.options.pancodeArgv, { clearEnv });
-		const paneEnv = {
-			[PANCODE_PRIVATE_HOST_ENV]: "1",
-			...host.options.pancodeEnv,
-			...(approval !== null ? { [APPROVED_WORKSPACE_ENV]: approval.token } : {}),
-			...launch.env,
-		};
-		// A pane that starts PanCode itself does so the moment it exists, and a PanCode that ends at once writes its marker
-		// before this launcher hears back. Stale markers therefore go before the pane exists: all of them on a server
-		// this launch started, whose pane ids begin again.
-		if (startedServer) sweepExitMarkers(host);
-		const createdAt = Date.now();
-		const created = await client.workspaceCreate({
+/** Build the workspace creation inputs once we know a fresh PanCode pane is being opened. */
+async function prepareWorkspaceCreation(host: Host): Promise<{
+	approval: { token: string; cleanup: () => void } | null;
+	launch: { env: Record<string, string>; line: string | null };
+	createParams: { cwd: string; label: string; focus: true; env?: Readonly<Record<string, string>> };
+}> {
+	const terminalEnv = host.options.prepareTerminalEnv ? await host.options.prepareTerminalEnv() : null;
+	if (terminalEnv !== null) Object.assign(host.hostEnv, terminalEnv.outerEnv);
+	// The one-shot broad-workspace approval is issued only once we know a fresh PanCode pane is being created, bound to
+	// this exact private host socket so it is never created on reattach or early refusal, and after the last step that
+	// can throw before the caller holds it to clean up.
+	const approvedCwd =
+		host.options.approvedWorkspace !== undefined && realpathSync(host.cwd) === host.options.approvedWorkspace
+			? host.options.approvedWorkspace
+			: null;
+	const clearEnv = [
+		...TERMINAL_HANDOVER_VARS,
+		LAUNCHER_WINDOW_ENV,
+		LAUNCHER_NOTICE_ENV,
+		...(approvedCwd !== null ? [APPROVED_WORKSPACE_ENV] : []),
+	];
+	const launch = host.platform.paneLaunch(host.options.pancodeArgv, { clearEnv });
+	const approval =
+		approvedCwd === null ? null : issueApprovedWorkspaceToken(approvedCwd, { socketPath: host.socketPath });
+	const paneEnv = {
+		[PANCODE_PRIVATE_HOST_ENV]: "1",
+		...host.options.pancodeEnv,
+		...(terminalEnv !== null ? terminalEnv.paneEnv : {}),
+		...(approval !== null ? { [APPROVED_WORKSPACE_ENV]: approval.token } : {}),
+		...launch.env,
+	};
+	return {
+		approval,
+		launch,
+		createParams: {
 			cwd: host.cwd,
 			label: workspaceLabel(host.cwd),
 			focus: true,
 			...(Object.keys(paneEnv).length > 0 ? { env: paneEnv } : {}),
-		});
-		const pancodePane = created.rootPane;
-		createdWorkspaceId = created.workspace.workspaceId;
+		},
+	};
+}
+
+/** Tag a freshly created workspace and start PanCode in it when the pane does not start it itself. */
+async function finishCreatedWorkspace(
+	host: Host,
+	client: MuxClient,
+	created: { workspace: MuxWorkspace; rootPane: MuxPane },
+	startedServer: boolean,
+	createdAt: number,
+	launch: { env: Record<string, string>; line: string | null },
+	approval: { token: string; cleanup: () => void } | null,
+): Promise<Opened> {
+	const pancodePane = created.rootPane;
+	const createdWorkspaceId = created.workspace.workspaceId;
+	// On a server that was already running, only a marker older than the pane can be a leftover from an earlier
+	// lifecycle: a newer one is this pane's own PanCode, already gone.
+	if (!startedServer) removeMarkerOlderThan(exitMarkerPath(host.socketPath, pancodePane.paneId), createdAt);
+	try {
 		// Tag before starting PanCode: another launcher must see the pending child even before its first self-report.
 		// Each request has its own connection, so the rename rides the same server tick; its failure is ignored.
 		const [workspaceNonce] = await Promise.all([
 			tagWorkspace(client, pancodePane, host.options.ssh),
 			client.tabRename(pancodePane.tabId, "pancode").catch(() => undefined),
 		]);
-		// This pane id is new in this server's life, so nobody can be waiting on
-		// its marker; one left by an earlier server would end the launch at once.
-		// On a server that was already running, only a marker older than the pane
-		// can be that leftover: a newer one is this pane's own PanCode, already gone.
-		if (!startedServer) removeMarkerOlderThan(exitMarkerPath(host.socketPath, pancodePane.paneId), createdAt);
 		// `pane run` is herdr's own "type this and press enter", so the launcher
 		// inherits whatever shell-readiness handling the installed release has.
 		// A null line means the pane's first process starts PanCode from its environment.
@@ -696,6 +795,96 @@ async function openWorkspace(host: Host): Promise<Opened> {
 		approval?.cleanup();
 		await undoLaunch(host, client, { workspaceId: createdWorkspaceId, startedServer });
 		await client.close();
+		return { refused: workspaceOpenFailureReason(error) };
+	}
+}
+
+/** Server, workspace and PanCode, as one step under the session lock. */
+async function openWorkspace(host: Host): Promise<Opened> {
+	const serverState = await ensureRunningServer(host);
+	if (serverState.kind === "refused") return { refused: serverState.refused };
+
+	if (serverState.kind === "running") {
+		const client = serverState.client;
+		let approval: { token: string; cleanup: () => void } | null = null;
+		try {
+			const running =
+				serverState.panes !== null
+					? findRunningPancodeInPanes(host, serverState.panes)
+					: await findRunningPancode(host, client);
+			if (running) {
+				if (host.options.reattach === false) {
+					await client.close();
+					return {
+						refused: "this folder's pane host already holds another PanCode session; starting this session in its own panes",
+						skipSlot: true,
+					};
+				}
+				// Another terminal still shows that PanCode. Joining it would share one
+				// conversation and steering queue between two terminals (#420).
+				const holder = heldByLauncher(running);
+				if (holder !== null) {
+					await client.close();
+					// Only an SSH launch takes a session over, from an SSH holder (SIGHUP) or a local terminal (SIGUSR2), so a
+					// session started at the machine can continue from another one. A local launch never takes a session and
+					// keeps multi-slot separation (#420). Windows has neither signal, so there a held session is never taken.
+					if (holder.detachSignal !== null && host.options.ssh && process.platform !== "win32") {
+						return { detachHolder: holder };
+					}
+					return {
+						refused: `this folder's pane host is in use by another terminal, pid ${holder.pid}, so this terminal starts its own session`,
+						heldBy: holder.pid,
+					};
+				}
+				await ensureConfigLoaded(host, client);
+				// Focus only a workspace whose tag was accepted.
+				const workspaceNonce = await tagWorkspace(client, running, host.options.ssh);
+				await client.workspaceFocus(running.workspaceId);
+				return {
+					client,
+					pancodePane: running,
+					workspaceId: running.workspaceId,
+					createdWorkspace: false,
+					startedServer: false,
+					workspaceNonce,
+				};
+			}
+			await ensureConfigLoaded(host, client);
+			const prepared = await prepareWorkspaceCreation(host);
+			approval = prepared.approval;
+			const createdAt = Date.now();
+			const created = await client.workspaceCreate(prepared.createParams);
+			return await finishCreatedWorkspace(host, client, created, false, createdAt, prepared.launch, approval);
+		} catch (error) {
+			approval?.cleanup();
+			await client.close();
+			return { refused: workspaceOpenFailureReason(error) };
+		}
+	}
+
+	// Cold server: prepare creation inputs (awaiting any in-flight outer terminal probe first so the server inherits
+	// `PANCODE_OUTER_TERMINAL`), then spawn the server and send `workspace.create` as tick 0.
+	let approval: { token: string; cleanup: () => void } | null = null;
+	try {
+		const prepared = await prepareWorkspaceCreation(host);
+		approval = prepared.approval;
+		const createdAt = Date.now();
+		const started = await startServerAndCreateWorkspace(host, prepared.createParams);
+		if ("refused" in started) {
+			approval?.cleanup();
+			return started;
+		}
+		return await finishCreatedWorkspace(
+			host,
+			started.client,
+			started.created,
+			true,
+			createdAt,
+			prepared.launch,
+			approval,
+		);
+	} catch (error) {
+		approval?.cleanup();
 		return { refused: workspaceOpenFailureReason(error) };
 	}
 }
@@ -854,14 +1043,19 @@ async function launchWorkspaceSlots(
 			continue;
 		}
 		if (host === null) return { status: "fallback", reason: refusal };
-		if (slot > 0) {
-			options.notice?.(
-				options.reattach === false
-					? "this folder already has a running PanCode session; this one has its own panes"
-					: "this folder already has a PanCode in another terminal; this one has its own panes",
-			);
-		}
 		try {
+			// A reattach never awaited the outer terminal probe; it must give the terminal back before anything is written.
+			if (!opened.createdWorkspace && options.prepareTerminalEnv !== undefined) {
+				const terminalEnv = await options.prepareTerminalEnv().catch(() => null);
+				if (terminalEnv !== null) Object.assign(host.hostEnv, terminalEnv.outerEnv);
+			}
+			if (slot > 0) {
+				options.notice?.(
+					options.reattach === false
+						? "this folder already has a running PanCode session; this one has its own panes"
+						: "this folder already has a PanCode in another terminal; this one has its own panes",
+				);
+			}
 			return await attachWorkspace(host, opened, lockTarget, takeover);
 		} finally {
 			opened.cleanupApproval?.();

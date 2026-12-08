@@ -180,13 +180,20 @@ export class MuxError extends Error {
 	/** The server's raw error code, when the failure came back over the wire. */
 	readonly wireCode: string | null;
 	readonly method: string | null;
+	/** True when the failure happened before a connection opened or any request bytes were written. */
+	readonly beforeSend: boolean;
 
-	constructor(kind: MuxErrorKind, message: string, options: { wireCode?: string; method?: string } = {}) {
+	constructor(
+		kind: MuxErrorKind,
+		message: string,
+		options: { wireCode?: string; method?: string; beforeSend?: boolean } = {},
+	) {
 		super(message);
 		this.name = "MuxError";
 		this.kind = kind;
 		this.wireCode = options.wireCode ?? null;
 		this.method = options.method ?? null;
+		this.beforeSend = options.beforeSend === true;
 	}
 }
 

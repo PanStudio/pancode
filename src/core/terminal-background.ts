@@ -285,6 +285,16 @@ async function probeUntilDa1(
 	}
 }
 
+function parseRefreshReply(reply: string): number | null {
+	REFRESH_REPORT_REPLY.lastIndex = 0;
+	let lastMilliHertz: number | null = null;
+	for (const [, raw = ""] of reply.matchAll(REFRESH_REPORT_REPLY)) {
+		const parsed = Number(raw);
+		if (Number.isFinite(parsed)) lastMilliHertz = parsed;
+	}
+	return lastMilliHertz;
+}
+
 async function probeTerminalRefreshRate(
 	options: { stdin?: NodeJS.ReadStream; stdout?: NodeJS.WriteStream; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
 ): Promise<number | null> {
@@ -303,12 +313,7 @@ async function probeTerminalRefreshRate(
 		options.timeoutMs ?? 200,
 		`\u001b[?${PANTERM_REFRESH_MODE}l`,
 	);
-	REFRESH_REPORT_REPLY.lastIndex = 0;
-	let lastMilliHertz: number | null = null;
-	for (const [, raw = ""] of reply.matchAll(REFRESH_REPORT_REPLY)) {
-		const parsed = Number(raw);
-		if (Number.isFinite(parsed)) lastMilliHertz = parsed;
-	}
+	const lastMilliHertz = parseRefreshReply(reply);
 	const rest = reply.replace(REFRESH_REPORT_REPLY, "").replace(DA1_REPLY, "");
 	if (rest.length > 0) stdin.unshift(Buffer.from(rest, "latin1"));
 	if (lastMilliHertz !== null) reportRefreshRate(lastMilliHertz);
@@ -373,24 +378,34 @@ export async function probeTerminalBackground(
 		return terminalBackground(env);
 	}
 	// With a forced theme, skip OSC 11 and ask XTVERSION and DA1 alone for PanTerm identity (and VS Code image support).
+	// When PanTerm is already known from the environment (outside herdr), fold CSI ? 7701 h into the same query so we
+	// pay one terminal round trip instead of two; otherwise probe refresh only if XTVERSION discovers PanTerm.
+	const initialHost = terminalHost(env);
+	const probeRefreshInline = initialHost.panterm !== null && initialHost.herdr === null;
+	const query = `${themeForced ? "" : "\u001b]11;?\u0007"}\u001b[>0q${probeRefreshInline ? `\u001b[?${PANTERM_REFRESH_MODE}h` : ""}\u001b[c`;
 	const reply = await probeUntilDa1(
 		stdin,
 		stdout,
-		themeForced ? "\u001b[>0q\u001b[c" : "\u001b]11;?\u0007\u001b[>0q\u001b[c",
+		query,
 		options.timeoutMs ?? 200,
+		probeRefreshInline ? `\u001b[?${PANTERM_REFRESH_MODE}l` : undefined,
 	);
 	if (!themeForced || vscode) {
 		const sixel = da1SupportsSixel(reply);
 		if (sixel !== null) reportedSixel = sixel;
 	}
 	for (const [, version = ""] of reply.matchAll(XTVERSION_REPLY)) reportTerminalVersion(version);
-	const rest = reply.replace(OSC11_REPLY, "").replace(XTVERSION_REPLY, "").replace(DA1_REPLY, "");
+	const refreshMilliHertz = probeRefreshInline ? parseRefreshReply(reply) : null;
+	const withoutRefresh = probeRefreshInline ? reply.replace(REFRESH_REPORT_REPLY, "") : reply;
+	const rest = withoutRefresh.replace(OSC11_REPLY, "").replace(XTVERSION_REPLY, "").replace(DA1_REPLY, "");
 	if (rest.length > 0) stdin.unshift(Buffer.from(rest, "latin1"));
 	if (!themeForced) {
 		const color = colorFromOsc11(reply);
 		if (color !== null) reportTerminalColors({ background: color });
 	}
-	if (terminalHost(env).panterm !== null && terminalHost(env).herdr === null) {
+	if (probeRefreshInline) {
+		if (refreshMilliHertz !== null) reportRefreshRate(refreshMilliHertz);
+	} else if (terminalHost(env).panterm !== null && terminalHost(env).herdr === null) {
 		await probeTerminalRefreshRate(options);
 	}
 	return terminalBackground(env);

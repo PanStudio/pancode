@@ -537,9 +537,11 @@ function attachedHost(
 	t: TestContext,
 	scratch: string,
 	socketPath: string,
-	handle: (request: FixtureRequest, reply: (result: unknown) => void) => void,
+	handle: (request: FixtureRequest, reply: (result: unknown) => void, socket: Socket) => void,
 ) {
 	const methods: string[] = [];
+	/** `methods.length` when each fake client attached, so a test can read the requests sent before it. */
+	const attachedAt: number[] = [];
 	const attached = new Set<Socket>();
 	const pids = new Set<number>();
 	const connections = new Set<Socket>();
@@ -553,11 +555,12 @@ function attachedHost(
 		onRequest(socket, (request) => {
 			if (request.method === "test.attach") {
 				attached.add(socket);
+				attachedAt.push(methods.length);
 				pids.add(request.params.pid);
 				return;
 			}
 			methods.push(request.method);
-			handle(request, (result) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`));
+			handle(request, (result) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`), socket);
 		});
 	});
 	t.after(async () => {
@@ -575,6 +578,7 @@ function attachedHost(
 	return {
 		server,
 		attached,
+		attachedAt,
 		methods,
 		sawClient: () => pids.size > 0,
 		listen: () =>
@@ -1045,6 +1049,204 @@ describe("private host after the PanCode pane's shell exits", () => {
 		}
 		ok(host.methods.includes("server.stop"), "the replacement workspace must not keep the host running");
 		equal(host.methods.includes("workspace.close"), false);
+	});
+});
+
+describe("private host launch round trips", () => {
+	it("sends a fixed set of requests before the client attaches, cold and warm, and reloads the config before the pane starts", {
+		skip: process.platform === "win32",
+	}, async (t) => {
+		const scratch = mkdtempSync(join(tmpdir(), "host-trips-"));
+		const sockDir = makeShortSocketDir("m-", Buffer.byteLength(`/${SESSION}.sock`));
+		const socketPath = join(sockDir, `${SESSION}.sock`);
+		const binary = join(scratch, "herdr");
+		const serverPid = join(scratch, "server.pid");
+		// One fake herdr: `herdr server` only says it started and stays up while the fixture below answers its socket;
+		// any other start is the client, which attaches and holds its socket.
+		writeNodeProgram(
+			binary,
+			[
+				'import { writeFileSync } from "node:fs";',
+				'import { createConnection } from "node:net";',
+				'if (process.argv.includes("server")) {',
+				`\twriteFileSync(${JSON.stringify(serverPid)}, String(process.pid));`,
+				"\tsetInterval(() => {}, 1000);",
+				"} else {",
+				"\tconst socket = createConnection(process.env.HERDR_SOCKET_PATH);",
+				'\tsocket.on("connect", () => socket.write(JSON.stringify({ method: "test.attach", params: { pid: process.pid } }) + "\\n"));',
+				'\tsocket.on("end", () => process.exit(0));',
+				'\tsocket.on("error", () => process.exit(1));',
+				'\tprocess.on("SIGHUP", () => { socket.end(); process.exit(0); });',
+				"}",
+			].join("\n"),
+		);
+		t.after(() => {
+			try {
+				process.kill(Number(readFileSync(serverPid, "utf8")), "SIGKILL");
+			} catch {
+				// The fake server never started or is already gone.
+			}
+			rmSync(sockDir, { recursive: true, force: true });
+		});
+		// Another folder's workspace keeps the host running after each launch closes its own.
+		const kept = fakePane(join(scratch, "elsewhere"), "kept", {});
+		let ours = false;
+		let nonce = "";
+		let failNextReload = false;
+		const ourPane = () => fakePane(scratch, "w1", { pancode_workspace: nonce });
+		const host = attachedHost(t, scratch, socketPath, (request, reply, socket) => {
+			if (request.method === "server.reload_config" && failNextReload) {
+				failNextReload = false;
+				socket.end(`${JSON.stringify({ id: request.id, error: { code: "unknown", message: "reload busy" } })}\n`);
+				return;
+			}
+			let result: unknown = {};
+			if (request.method === "ping") result = ping;
+			if (request.method === "session.snapshot") {
+				result = { snapshot: { ...ping, panes: [kept, ...(ours ? [ourPane()] : [])], tabs: [] } };
+			}
+			if (request.method === "workspace.list") {
+				result = { workspaces: [{ workspace_id: "kept" }, ...(ours ? [{ workspace_id: "w1" }] : [])] };
+			}
+			if (request.method === "pane.list") result = { panes: request.params.workspace_id === "w1" ? [ourPane()] : [kept] };
+			if (request.method === "workspace.create") {
+				ours = true;
+				result = { workspace: { workspace_id: "w1" }, root_pane: fakePane(scratch, "w1", {}) };
+			}
+			if (request.method === "pane.report_metadata") nonce = request.params.tokens.pancode_workspace;
+			if (request.method === "workspace.close" && request.params.workspace_id === "w1") ours = false;
+			reply(result);
+		});
+		const options = hostOptions(scratch, socketPath, binary, { line: null, detach: (child) => child.kill("SIGHUP") });
+		/** The requests a launch sent before its client attached, in order. */
+		const launchAndQuit = async (launchOptions: WorkspaceLaunchOptions, whileLaunching = async () => {}) => {
+			for (let attempt = 0; attempt < 400 && host.attached.size > 0; attempt++) await sleep(25);
+			const from = host.methods.length;
+			const attaches = host.attachedAt.length;
+			const launch = host.launch(launchOptions);
+			await whileLaunching();
+			for (let attempt = 0; attempt < 400 && host.attachedAt.length === attaches; attempt++) await sleep(25);
+			ok(host.attachedAt.length > attaches, "fixture client did not attach");
+			const beforeAttach = host.methods.slice(from, host.attachedAt[attaches]);
+			markWorkspaceExit({ HERDR_ENV: "1", HERDR_SOCKET_PATH: socketPath, HERDR_PANE_ID: "w1:p1" }, 0);
+			equal((await launch).status, "closed");
+			return beforeAttach;
+		};
+		// The tag and the tab name ride one server tick on two connections, so only their set is fixed.
+		const tagged = (requests: string[], first: string[]) => {
+			equal(requests.length, first.length + 2);
+			deepStrictEqual(requests.slice(0, first.length), first);
+			deepStrictEqual(requests.slice(first.length).sort(), ["pane.report_metadata", "tab.rename"]);
+		};
+
+		// Cold: nothing answers until the launcher has started `herdr server`, so its first request is the workspace,
+		// sent once, on a server that read this launch's config at start.
+		const cold = await launchAndQuit(options, async () => {
+			for (let attempt = 0; attempt < 400 && !existsSync(serverPid); attempt++) await sleep(25);
+			await host.listen();
+		});
+		tagged(cold, ["workspace.create"]);
+
+		// Warm with the same config the cold start loaded: one snapshot replaces ping/list and skips reload.
+		tagged(await launchAndQuit(options), ["session.snapshot", "workspace.create"]);
+
+		// A launch that rewrites the config reloads it strictly before its pane starts.
+		const configPath = join(scratch, "config.toml");
+		const standard = readFileSync(configPath, "utf8");
+		const restyled = await launchAndQuit({ ...options, outputStyle: "compact" });
+		notEqual(readFileSync(configPath, "utf8"), standard);
+		tagged(restyled, ["session.snapshot", "server.reload_config", "workspace.create"]);
+
+		// A failed reload leaves the loaded-config record absent so the next identical launch retries before create,
+		// and only a launch after that successful reload skips it again.
+		failNextReload = true;
+		tagged(await launchAndQuit({ ...options, outputStyle: "detailed" }), [
+			"session.snapshot",
+			"server.reload_config",
+			"workspace.create",
+		]);
+		tagged(await launchAndQuit({ ...options, outputStyle: "detailed" }), [
+			"session.snapshot",
+			"server.reload_config",
+			"workspace.create",
+		]);
+		tagged(await launchAndQuit({ ...options, outputStyle: "detailed" }), ["session.snapshot", "workspace.create"]);
+		equal(host.methods.includes("server.stop"), false);
+	});
+
+	it("falls back to ping when snapshot disconnects or lacks a pane table so version and live-workspace checks still run", {
+		skip: process.platform === "win32",
+	}, async (t) => {
+		for (const mode of ["disconnect", "missing-panes"] as const) {
+			const scratch = mkdtempSync(join(tmpdir(), `host-snap-${mode}-`));
+			const sockDir = makeShortSocketDir("m-", Buffer.byteLength(`/${SESSION}.sock`));
+			const socketPath = join(sockDir, `${SESSION}.sock`);
+			t.after(() => rmSync(sockDir, { recursive: true, force: true }));
+			const host = attachedHost(t, scratch, socketPath, (request, reply, socket) => {
+				if (request.method === "session.snapshot") {
+					if (mode === "disconnect") {
+						socket.destroy();
+						return;
+					}
+					reply({ snapshot: { version: "0.9.5", protocol: 17 } });
+					return;
+				}
+				if (request.method === "ping") {
+					reply({ version: "0.8.0", protocol: 15 });
+					return;
+				}
+				if (request.method === "workspace.list") {
+					reply({ workspaces: [{ workspace_id: "kept" }] });
+					return;
+				}
+				reply({});
+			});
+			await host.listen();
+			const options = hostOptions(scratch, socketPath, join(scratch, "unused-herdr"), {
+				line: null,
+				detach: () => {},
+			});
+			const result = await host.launch({ ...options, herdrVersion: "0.9.5" });
+			equal(result.status, "fallback");
+			if (result.status === "fallback") match(result.reason, /0\.8\.0.*0\.9\.5/u);
+			deepStrictEqual(host.methods, ["session.snapshot", "ping", "workspace.list"]);
+		}
+	});
+
+	it("never retries cold workspace.create after a post-send disconnect", {
+		skip: process.platform === "win32",
+	}, async (t) => {
+		const scratch = mkdtempSync(join(tmpdir(), "host-noretry-"));
+		const sockDir = makeShortSocketDir("m-", Buffer.byteLength(`/${SESSION}.sock`));
+		const socketPath = join(sockDir, `${SESSION}.sock`);
+		const binary = join(scratch, "herdr");
+		const serverPid = join(scratch, "server.pid");
+		writeNodeProgram(
+			binary,
+			[
+				'import { writeFileSync } from "node:fs";',
+				`\twriteFileSync(${JSON.stringify(serverPid)}, String(process.pid));`,
+				"\tsetInterval(() => {}, 1000);",
+			].join("\n"),
+		);
+		t.after(() => {
+			try {
+				process.kill(Number(readFileSync(serverPid, "utf8")), "SIGKILL");
+			} catch {
+				// Fake server already reaped by launchWorkspace.
+			}
+			rmSync(sockDir, { recursive: true, force: true });
+		});
+		const host = attachedHost(t, scratch, socketPath, (request, _reply, socket) => {
+			if (request.method === "workspace.create") socket.destroy();
+		});
+		const options = hostOptions(scratch, socketPath, binary, { line: null, detach: () => {} });
+		const launch = host.launch(options);
+		for (let attempt = 0; attempt < 400 && !existsSync(serverPid); attempt++) await sleep(25);
+		await host.listen();
+		const result = await launch;
+		equal(result.status, "fallback");
+		deepStrictEqual(host.methods, ["workspace.create"]);
 	});
 });
 

@@ -288,17 +288,44 @@ export async function maybeLaunchWorkspace(
 	const herdr = await vendoredHerdr();
 	if (herdr === null) return null;
 
-	const { launchWorkspace } = await import("../domains/panes/workspace/launch.js");
-	const { pancodePaneEnv } = await import("../domains/panes/child-env.js");
+	const [
+		{ launchWorkspace },
+		{ pancodePaneEnv },
+		{ probeTerminalBackground, terminalHandover },
+		{ outerTerminalHandover },
+	] = await Promise.all([
+		import("../domains/panes/workspace/launch.js"),
+		import("../domains/panes/child-env.js"),
+		import("../core/terminal-background.js"),
+		import("../core/terminal-host.js"),
+	]);
 	// The pane starts PanCode before the host's client is attached, and until then the host cannot say what the
-	// terminal paints behind it or how large it is. This process still owns the real terminal, so it asks and
-	// hands both on.
-	const { probeTerminalBackground, terminalHandover } = await import("../core/terminal-background.js");
-	const { outerTerminalHandover } = await import("../core/terminal-host.js");
-	await probeTerminalBackground();
-	// herdr overwrites TERM_PROGRAM and answers XTVERSION in its panes, so the host's server, and with it every pane
-	// and the session, learns from this process whether the window around them is PanTerm.
-	Object.assign(process.env, outerTerminalHandover());
+	// terminal paints behind it or how large it is. This process still owns the real terminal, so it asks and hands
+	// both on; the probe starts now so its round trip overlaps the host probe.
+	const terminalProbe = probeTerminalBackground();
+	// Nothing awaits the probe until the host answers; the awaits below still see a failure.
+	void terminalProbe.catch(() => undefined);
+	let terminalEnvReady: Promise<{ outerEnv: Record<string, string>; paneEnv: Record<string, string> }> | null = null;
+	const prepareTerminalEnv = (): Promise<{ outerEnv: Record<string, string>; paneEnv: Record<string, string> }> => {
+		terminalEnvReady ??= terminalProbe.then(() => {
+			// herdr overwrites TERM_PROGRAM and answers XTVERSION in its panes, so the host's server, and with it every
+			// pane and the session, learns from this process whether the window around them is PanTerm.
+			const outerEnv = outerTerminalHandover();
+			Object.assign(process.env, outerEnv);
+			return {
+				outerEnv,
+				paneEnv: {
+					...outerEnv,
+					...terminalHandover(),
+				},
+			};
+		});
+		return terminalEnvReady;
+	};
+	const terminalSize =
+		process.stdout.columns > 0 && process.stdout.rows > 0
+			? { columns: process.stdout.columns, rows: process.stdout.rows }
+			: undefined;
 	const launchCwd = handover.launchCwd ?? process.cwd();
 	const result = await launchWorkspace({
 		herdrPath: herdr.binaryPath,
@@ -310,15 +337,20 @@ export async function maybeLaunchWorkspace(
 		pancodeArgv: pancodeArgv(options, process.argv.slice(2), launchCwd),
 		pancodeEnv: {
 			...pancodePaneEnv(process.env, settings.connections),
-			...terminalHandover(),
 			...(handover.launcherNotice !== undefined ? { [LAUNCHER_NOTICE_ENV]: handover.launcherNotice } : {}),
 		},
 		...(handover.approvedWorkspace !== undefined ? { approvedWorkspace: handover.approvedWorkspace } : {}),
 		// Explicit resume/continue launches and explicit Home actions must not reattach to an unrelated detached pane
 		// in the same folder; plain launches keep reattach.
 		reattach: handover.reattach ?? options.resume === undefined,
+		...(terminalSize !== undefined ? { terminalSize } : {}),
+		prepareTerminalEnv,
 		notice: (line) => process.stderr.write(`PanCode: ${line}.\n`),
 	});
+	// A launch that ended before it needed the probe still waits for it, so the terminal leaves raw mode before
+	// anything below prints. A probe that failed must not stop the fallback below; a launch that needed it saw the
+	// failure itself.
+	await terminalProbe.catch(() => undefined);
 	if (result.status === "refused") {
 		process.stderr.write(`PanCode: ${result.reason}.\n`);
 		return 1;

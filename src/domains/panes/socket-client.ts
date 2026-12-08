@@ -391,12 +391,15 @@ function readServerInfo(source: Record<string, unknown>): MuxServerInfo {
 function readSnapshot(value: unknown): MuxSnapshot {
 	const source = asRecord(value);
 	if (!source) throw new MuxError("protocol", "mux snapshot response is not an object");
+	if (!Array.isArray(source.panes)) {
+		throw new MuxError("protocol", "mux snapshot response is missing panes array");
+	}
 	return {
 		server: readServerInfo(source),
 		focusedPaneId: optionalString(source, "focused_pane_id"),
 		focusedTabId: optionalString(source, "focused_tab_id"),
 		focusedWorkspaceId: optionalString(source, "focused_workspace_id"),
-		panes: readArray(source, "panes").map(readPane),
+		panes: source.panes.map(readPane),
 		tabs: readArray(source, "tabs").map(readTab),
 	};
 }

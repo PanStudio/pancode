@@ -64,7 +64,7 @@ export function socketTransportPath(socketPath: string, platform: NodeJS.Platfor
 export function connectSocket(socketPath: string, timeoutMs: number, signal?: AbortSignal): Promise<net.Socket> {
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) {
-			reject(new MuxError("aborted", `mux socket connect to ${socketPath} was cancelled`));
+			reject(new MuxError("aborted", `mux socket connect to ${socketPath} was cancelled`, { beforeSend: true }));
 			return;
 		}
 		const socket = net.connect({ path: socketTransportPath(socketPath) });
@@ -82,14 +82,24 @@ export function connectSocket(socketPath: string, timeoutMs: number, signal?: Ab
 			resolve(socket);
 		};
 		const timer = setTimeout(
-			() => finish(new MuxError("transport", `mux socket connect to ${socketPath} timed out after ${timeoutMs}ms`)),
+			() =>
+				finish(
+					new MuxError("transport", `mux socket connect to ${socketPath} timed out after ${timeoutMs}ms`, {
+						beforeSend: true,
+					}),
+				),
 			timeoutMs,
 		);
 		timer.unref?.();
-		const onAbort = (): void => finish(new MuxError("aborted", `mux socket connect to ${socketPath} was cancelled`));
+		const onAbort = (): void =>
+			finish(new MuxError("aborted", `mux socket connect to ${socketPath} was cancelled`, { beforeSend: true }));
 		const onConnect = (): void => finish(null);
 		const onError = (error: Error): void =>
-			finish(new MuxError("transport", `mux socket connect to ${socketPath} failed: ${error.message}`));
+			finish(
+				new MuxError("transport", `mux socket connect to ${socketPath} failed: ${error.message}`, {
+					beforeSend: true,
+				}),
+			);
 		socket.once("connect", onConnect);
 		socket.once("error", onError);
 		signal?.addEventListener("abort", onAbort, { once: true });
