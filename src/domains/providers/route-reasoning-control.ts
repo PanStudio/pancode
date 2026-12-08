@@ -189,6 +189,7 @@ function resolveOffReachable(input: {
 	supportedLevels: ReadonlyArray<ThinkingLevel>;
 	capabilities: CapabilityFlags;
 	quirks?: LocalModelQuirks;
+	thinkingLevelMap?: Partial<Record<ThinkingLevel, string | null>>;
 	chatTemplateKwargsAllowed: boolean;
 	reasoningEffortAllowed: boolean;
 	probe?: RouteProbeEvidence;
@@ -201,6 +202,10 @@ function resolveOffReachable(input: {
 		return input.capabilities.reasoningOffReachable;
 	}
 	if (input.mechanism === "always-on" || input.harmony) return "unattainable";
+	if (input.thinkingLevelMap?.off === null && input.quirks?.thinking?.effortByLevel?.off === undefined) {
+		return "unattainable";
+	}
+	if (input.quirks?.thinking?.effortByLevel?.off === null) return "unattainable";
 	if (input.capabilities.reasoningLevels !== undefined && !input.capabilities.reasoningLevels.includes("off")) {
 		return "unattainable";
 	}
@@ -211,6 +216,9 @@ function resolveOffReachable(input: {
 		input.quirks.thinking.effortByLevel.off !== null &&
 		input.reasoningEffortAllowed
 	) {
+		return "supported";
+	}
+	if (input.thinkingLevelMap?.off !== undefined && input.thinkingLevelMap.off !== null && input.reasoningEffortAllowed) {
 		return "supported";
 	}
 	if (input.mechanism === "on-off" && (input.chatTemplateKwargsAllowed || input.reasoningEffortAllowed)) {
@@ -258,6 +266,7 @@ export function buildRouteReasoningCapabilityRecord(input: {
 	budgetEnforcement: RouteBudgetEnforcement;
 	harmony: boolean;
 	quirks?: LocalModelQuirks;
+	thinkingLevelMap?: Partial<Record<ThinkingLevel, string | null>>;
 	chatTemplateKwargsUnsupported?: boolean;
 	probeEvidence?: RouteProbeEvidence;
 }): RouteReasoningCapabilityRecord {
@@ -277,14 +286,20 @@ export function buildRouteReasoningCapabilityRecord(input: {
 		supportedLevels: input.supportedLevels,
 		capabilities: input.capabilities,
 		...(input.quirks ? { quirks: input.quirks } : {}),
+		...(input.thinkingLevelMap ? { thinkingLevelMap: input.thinkingLevelMap } : {}),
 		chatTemplateKwargsAllowed,
 		reasoningEffortAllowed,
 		...(input.probeEvidence ? { probe: input.probeEvidence } : {}),
 	});
+	const effortMap =
+		input.thinkingLevelMap || input.quirks?.thinking?.effortByLevel
+			? { ...(input.thinkingLevelMap ?? {}), ...(input.quirks?.thinking?.effortByLevel ?? {}) }
+			: undefined;
+	const filteredLevels = effortMap
+		? input.supportedLevels.filter((level) => effortMap[level] !== null)
+		: [...input.supportedLevels];
 	const effortEnum =
-		offReachable === "unattainable"
-			? input.supportedLevels.filter((level) => level !== "off")
-			: [...input.supportedLevels];
+		offReachable === "unattainable" ? filteredLevels.filter((level) => level !== "off") : filteredLevels;
 	const booleanToggle =
 		supportsReasoning &&
 		(input.mechanism === "on-off" ||
@@ -382,7 +397,9 @@ function familyKwargsForLevel(
 		for (const [k, v] of Object.entries(block.static)) out[k] = v;
 	}
 	if (block.byLevel) {
-		const value = block.byLevel.values[effectiveLevel] ?? block.byLevel.values[requestedLevel];
+		const value =
+			block.byLevel.values[effectiveLevel] ??
+			(requestedLevel === "off" && effectiveLevel !== "off" ? undefined : block.byLevel.values[requestedLevel]);
 		if (value !== undefined) out[block.byLevel.key] = value;
 	}
 	return out;
@@ -398,7 +415,11 @@ export function translateReasoningIntent(
 	record: RouteReasoningCapabilityRecord,
 	requestedLevel: ThinkingLevel,
 	quirks?: LocalModelQuirks,
-	options?: { harmony?: boolean; thinkingFormat?: string },
+	options?: {
+		harmony?: boolean;
+		thinkingFormat?: string;
+		effortByLevel?: Partial<Record<ThinkingLevel, string | null>>;
+	},
 ): TranslatedReasoningIntent {
 	const requestedIntent = canonicalIntentOf(requestedLevel);
 	const omittedParameters: string[] = [];
@@ -420,14 +441,22 @@ export function translateReasoningIntent(
 	}
 
 	const rejectedEfforts = new Set(record.probeEvidence?.rejectedEfforts ?? []);
+	const effortMap = options?.effortByLevel ?? quirks?.thinking?.effortByLevel;
+	const harmony = options?.harmony === true;
+	const explicitMappedActive =
+		record.mechanism === "effort-levels" &&
+		!harmony &&
+		requestedLevel !== "off" &&
+		typeof effortMap?.[requestedLevel] === "string";
 	const effectiveLevel =
 		requestedLevel === "off" && record.offReachable === "unattainable"
 			? nearestSupportedLevel("off", record.effortEnum, record.defaultLevel)
-			: nearestSupportedLevel(requestedLevel, record.effortEnum, record.defaultLevel);
+			: explicitMappedActive
+				? requestedLevel
+				: nearestSupportedLevel(requestedLevel, record.effortEnum, record.defaultLevel);
 	const thinkingActive =
 		effectiveLevel !== "off" || (requestedLevel === "off" && record.offReachable === "unattainable");
 	const effortOnly = EFFORT_ONLY_CONTROL_RUNTIMES.has(record.controlRuntime);
-	const harmony = options?.harmony === true;
 
 	// 1. chat_template_kwargs (only when transport supports them)
 	const templateKwargs: Record<string, boolean | string | number> = {};
@@ -469,7 +498,7 @@ export function translateReasoningIntent(
 	} else if (requestedLevel === "off") {
 		if (record.offReachable === "unattainable") {
 			// Off cannot silence this route; send the minimum supported effort if effort-levels, never an ignored "none".
-			const minEffort = thinkingEffortFromMap(quirks?.thinking?.effortByLevel, effectiveLevel);
+			const minEffort = thinkingEffortFromMap(effortMap, effectiveLevel);
 			if (minEffort && !rejectedEfforts.has(minEffort)) resolvedEffort = minEffort;
 			omittedParameters.push("reasoning_effort:none");
 		} else if (record.probeEvidence?.workingOffControl === "reasoning_effort_off") {
@@ -477,7 +506,7 @@ export function translateReasoningIntent(
 		} else if (record.probeEvidence?.workingOffControl === "reasoning_effort_none") {
 			resolvedEffort = "none";
 		} else {
-			const explicitOff = thinkingEffortFromMap(quirks?.thinking?.effortByLevel, "off");
+			const explicitOff = thinkingEffortFromMap(effortMap, "off");
 			if (explicitOff !== undefined && !rejectedEfforts.has(explicitOff)) {
 				resolvedEffort = explicitOff;
 			} else if (
@@ -489,9 +518,18 @@ export function translateReasoningIntent(
 			}
 		}
 	} else if (record.mechanism === "effort-levels") {
-		const mapped = thinkingEffortFromMap(quirks?.thinking?.effortByLevel, effectiveLevel);
+		const mapped = thinkingEffortFromMap(effortMap, effectiveLevel);
 		const candidate =
-			mapped ?? (effectiveLevel === "minimal" ? "low" : effectiveLevel === "max" ? "high" : effectiveLevel);
+			mapped ??
+			(effectiveLevel === "minimal"
+				? options?.thinkingFormat === "anthropic-extended" || !record.effortEnum.includes("minimal")
+					? "low"
+					: "minimal"
+				: effectiveLevel === "max"
+					? options?.thinkingFormat === "anthropic-extended" || !record.effortEnum.includes("max")
+						? "high"
+						: "max"
+					: effectiveLevel);
 		if (!rejectedEfforts.has(candidate)) resolvedEffort = candidate;
 	} else if (record.mechanism === "on-off" && effortOnly) {
 		if (!rejectedEfforts.has("low")) resolvedEffort = "low";

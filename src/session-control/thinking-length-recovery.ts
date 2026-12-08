@@ -50,6 +50,8 @@ export interface LowerThinkingOptions {
 	effortByLevel?: Partial<Record<ThinkingLevel, string | null>>;
 	routeControl?: RouteReasoningCapabilityRecord;
 	quirks?: Parameters<typeof translateReasoningIntent>[2];
+	harmony?: boolean;
+	thinkingFormat?: string;
 }
 
 export function planReasoningExhaustionRecovery(input: {
@@ -58,6 +60,8 @@ export function planReasoningExhaustionRecovery(input: {
 	effortByLevel?: Partial<Record<ThinkingLevel, string | null>>;
 	routeControl?: RouteReasoningCapabilityRecord;
 	quirks?: Parameters<typeof translateReasoningIntent>[2];
+	harmony?: boolean;
+	thinkingFormat?: string;
 	currentCap: number | null;
 	modelMaxTokens: number;
 	remainingContextTokens: number;
@@ -73,6 +77,8 @@ export function planReasoningExhaustionRecovery(input: {
 		...(input.effortByLevel ? { effortByLevel: input.effortByLevel } : {}),
 		...(input.routeControl ? { routeControl: input.routeControl } : {}),
 		...(input.quirks ? { quirks: input.quirks } : {}),
+		...(input.harmony ? { harmony: true } : {}),
+		...(input.thinkingFormat ? { thinkingFormat: input.thinkingFormat } : {}),
 	});
 	if (lowered !== input.currentLevel) {
 		return {
@@ -158,23 +164,55 @@ export function thinkingLengthRecoveryMessages(
 	] as unknown as ReadonlyArray<AgentMessage>;
 }
 
-function effectiveWireEffort(
+function resolveClampedLevelForNullMap(
 	level: ThinkingLevel,
+	supportedLevels: ReadonlyArray<ThinkingLevel>,
 	effortByLevel: Partial<Record<ThinkingLevel, string | null>> | undefined,
-): string {
-	if (level === "off") {
-		return thinkingEffortFromMap(effortByLevel, "off") ?? "off";
+): ThinkingLevel {
+	if (effortByLevel?.[level] !== null) return level;
+	const rank = THINKING_LEVELS.indexOf(level);
+	for (let i = rank + 1; i < THINKING_LEVELS.length; i++) {
+		const next = THINKING_LEVELS[i];
+		if (next !== undefined && supportedLevels.includes(next) && effortByLevel[next] !== null) return next;
 	}
-	return thinkingEffortFromMap(effortByLevel, level) ?? level;
+	for (let i = rank - 1; i >= 0; i--) {
+		const prev = THINKING_LEVELS[i];
+		if (prev !== undefined && supportedLevels.includes(prev) && effortByLevel[prev] !== null) return prev;
+	}
+	return level;
 }
 
-function wireTranslationSignature(
+function effectiveWireEffort(
 	level: ThinkingLevel,
-	routeControl: RouteReasoningCapabilityRecord | undefined,
-	quirks: Parameters<typeof translateReasoningIntent>[2],
-): string | null {
+	mechanism: ResolvedThinkingCapability["mechanism"],
+	options: Pick<LowerThinkingOptions, "effortByLevel" | "harmony" | "thinkingFormat">,
+): string {
+	if (options.harmony || options.thinkingFormat === "harmony") {
+		if (level === "high" || level === "xhigh" || level === "max") return "high";
+		if (level === "medium") return "medium";
+		return "low";
+	}
+	if (level === "off") {
+		return thinkingEffortFromMap(options.effortByLevel, "off") ?? "off";
+	}
+	const mapped = thinkingEffortFromMap(options.effortByLevel, level);
+	if (mapped !== undefined) return mapped;
+	if (options.thinkingFormat === "anthropic-extended") {
+		if (level === "minimal" && mechanism === "effort-levels") return "low";
+		if (level === "xhigh" || level === "max") return "high";
+	}
+	return level;
+}
+
+function wireTranslationSignature(level: ThinkingLevel, options: LowerThinkingOptions): string | null {
+	const { routeControl, quirks, effortByLevel, harmony, thinkingFormat } = options;
 	if (!routeControl) return null;
-	const translated = translateReasoningIntent(routeControl, level, quirks);
+	const isHarmony = harmony === true || thinkingFormat === "harmony";
+	const translated = translateReasoningIntent(routeControl, level, quirks, {
+		...(isHarmony ? { harmony: true } : {}),
+		...(thinkingFormat ? { thinkingFormat } : {}),
+		...(effortByLevel ? { effortByLevel } : {}),
+	});
 	const wire = translated.wire;
 	const hasWireControl =
 		wire.reasoningEffort !== undefined ||
@@ -193,11 +231,12 @@ function wireTranslationSignature(
 }
 
 /**
- * The next reachable supported level below `level`, skipping unattainable `off`
- * and any intermediate alias that resolves to the exact same wire effort as
- * `level` (for example Qwen4's `medium` -> `high` or Codex's `minimal` ->
- * `low`), or `level` itself when the route has no thinking control (`none`,
- * `always-on`) or nothing lower to offer.
+ * The next reachable supported level below `level`, skipping unattainable `off`,
+ * explicitly unsupported (`null`) catalog levels, and any intermediate alias
+ * that resolves to the exact same wire control as `level` (for example Qwen4's
+ * `medium` -> `high`, Codex's `minimal` -> `low`, or Harmony `xhigh` -> `high`),
+ * or `level` itself when the route has no thinking control (`none`, `always-on`)
+ * or nothing lower to offer.
  */
 export function lowerThinkingLevel(
 	level: ThinkingLevel,
@@ -205,20 +244,23 @@ export function lowerThinkingLevel(
 	options?: LowerThinkingOptions,
 ): ThinkingLevel {
 	if (thinking.mechanism === "none" || thinking.mechanism === "always-on") return level;
-	const { effortByLevel, routeControl, quirks } = options ?? {};
-	const currentWire = effectiveWireEffort(level, effortByLevel);
-	const currentSignature = wireTranslationSignature(level, routeControl, quirks);
+	const resolvedOptions = options ?? {};
+	const { effortByLevel, routeControl } = resolvedOptions;
+	const currentEffective = resolveClampedLevelForNullMap(level, thinking.supportedLevels, effortByLevel);
+	const currentWire = effectiveWireEffort(currentEffective, thinking.mechanism, resolvedOptions);
+	const currentSignature = wireTranslationSignature(currentEffective, resolvedOptions);
 	const rank = THINKING_LEVELS.indexOf(level);
 	for (let index = rank - 1; index >= 0; index--) {
 		const candidate = THINKING_LEVELS[index];
 		if (candidate === undefined || !thinking.supportedLevels.includes(candidate)) continue;
+		if (effortByLevel?.[candidate] === null) continue;
 		if (candidate === "off" && routeControl?.offReachable === "unattainable") continue;
 		if (routeControl && routeControl.effortEnum.length > 0 && !routeControl.effortEnum.includes(candidate)) {
 			continue;
 		}
-		if (effectiveWireEffort(candidate, effortByLevel) === currentWire) continue;
+		if (effectiveWireEffort(candidate, thinking.mechanism, resolvedOptions) === currentWire) continue;
 		if (currentSignature !== null) {
-			const candidateSignature = wireTranslationSignature(candidate, routeControl, quirks);
+			const candidateSignature = wireTranslationSignature(candidate, resolvedOptions);
 			if (candidateSignature !== null && candidateSignature === currentSignature) continue;
 		}
 		return candidate;

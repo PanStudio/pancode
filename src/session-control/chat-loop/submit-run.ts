@@ -12,12 +12,11 @@ import {
 import { effortChangeKeepsCache } from "../../engine/apis/cache-family.js";
 import {
 	anchorContextAtInputTokens,
-	configuredMaxOutputTokens,
+	establishesMainTurnWireCap,
 	estimateInputTokensFromContext,
 	knownRemainingContextTokens,
 	outputBudgetShortfall,
 	resolvedWireMaxTokens,
-	takesOutputCap,
 } from "../../engine/apis/output-budget.js";
 import { isLockedSynthesisFallbackOnly, lockedSynthesisRepromptMessages } from "../../engine/loop-guard-synthesis.js";
 import type { AgentMessage, ImageContent } from "../../engine/types.js";
@@ -59,20 +58,25 @@ function operatorFacingEngineError(message: string): string {
 	return message.includes(ENGINE_ACTIVE_PROMPT_ERROR) ? ACTIVE_PROMPT_NOTICE : message;
 }
 
-/** Combine catalog `model.thinkingLevelMap`, route quirks, and route control for reachable, wire-distinct lowering. */
+/** Combine catalog `model.thinkingLevelMap`, route quirks, route control, and format/harmony for wire-distinct lowering. */
 function recoveryLowerThinkingOptions(agentRuntime: AgentRuntime): LowerThinkingOptions {
 	const modelMap = (
 		agentRuntime.agent.state.model as {
 			thinkingLevelMap?: Partial<Record<ThinkingLevel, string | null>>;
 		}
 	).thinkingLevelMap;
-	const quirks = agentRuntime.runtimeResolution.modelRuntime.quirks;
+	const modelRuntime = agentRuntime.runtimeResolution.modelRuntime;
+	const quirks = modelRuntime.quirks;
 	const quirkMap = quirks?.thinking?.effortByLevel;
 	const effortByLevel = modelMap || quirkMap ? { ...(modelMap ?? {}), ...(quirkMap ?? {}) } : undefined;
+	const harmony = modelRuntime.response.parser === "harmony" || modelRuntime.capabilities.thinkingFormat === "harmony";
+	const thinkingFormat = harmony ? "harmony" : modelRuntime.capabilities.thinkingFormat;
 	return {
 		...(effortByLevel ? { effortByLevel } : {}),
-		routeControl: agentRuntime.runtimeResolution.modelRuntime.routeControl,
+		routeControl: modelRuntime.routeControl,
 		...(quirks ? { quirks } : {}),
+		...(harmony ? { harmony: true } : {}),
+		...(thinkingFormat ? { thinkingFormat } : {}),
 	};
 }
 
@@ -250,7 +254,6 @@ export async function runSubmittedTurn(
 				const priorRetries = state.thinkingLengthRecoveryTurnId === turnId ? 1 : 0;
 				const model = agentRuntime.agent.state.model;
 				const priorLevel = agentRuntime.agent.state.thinkingLevel;
-				const priorConfiguredCap = configuredMaxOutputTokens();
 				const origin = { provider: model.provider, api: model.api, model: model.id };
 				// Size headroom on the actual reminder-bearing retry request after dropping
 				// the cut-off reply, using the provider-measured input pin when present.
@@ -303,8 +306,22 @@ export async function runSubmittedTurn(
 				const pinnedRetryOptions = anchoredRetry !== null ? { pancodeInputTokens: anchoredRetry } : undefined;
 				const anchoredBaseContext = anchorContextAtInputTokens(baseContext, pinnedBaseInput);
 				const anchoredRetryContext = anchorContextAtInputTokens(retryContext, pinnedRetryInput);
-				const actualSentCap = resolvedWireMaxTokens(sizingModel, anchoredBaseContext, pinnedBaseOptions);
-				const remainingContext = takesOutputCap(model.api)
+				// Pi omits max_output_tokens on ChatGPT OAuth sign-in against public openai-responses,
+				// and APIs outside establishesMainTurnWireCap use Pi's model.maxTokens default rather than
+				// PanCode's chat cap. Decline raise-cap whenever the actual prior wire cap cannot be established.
+				const chatGptOAuthOmitsCap =
+					model.api === "openai-responses" &&
+					model.provider === "openai" &&
+					model.baseUrl === "https://api.openai.com/v1" &&
+					agentRuntime.lastAuthResolution?.source === "stored-oauth";
+				const canEstablishPriorCap = establishesMainTurnWireCap(sizingModel) && !chatGptOAuthOmitsCap;
+				const actualSentCap = canEstablishPriorCap
+					? Math.max(
+							resolvedWireMaxTokens(model, anchoredBaseContext, pinnedBaseOptions),
+							resolvedWireMaxTokens(sizingModel, anchoredBaseContext, pinnedBaseOptions),
+						)
+					: null;
+				const remainingContext = canEstablishPriorCap
 					? knownRemainingContextTokens(sizingModel, retryContext, pinnedRetryOptions, effectiveWindow)
 					: 0;
 				const lowerOptions = recoveryLowerThinkingOptions(agentRuntime);
@@ -312,12 +329,12 @@ export async function runSubmittedTurn(
 					currentLevel: priorLevel,
 					thinking: agentRuntime.runtimeResolution.modelRuntime.thinking,
 					...lowerOptions,
-					currentCap: priorConfiguredCap !== null ? Math.min(priorConfiguredCap, actualSentCap) : actualSentCap,
+					currentCap: actualSentCap,
 					modelMaxTokens: effectiveModelMaxTokens,
 					remainingContextTokens: remainingContext,
 					priorRetries,
 				});
-				if (plan.action === "raise-cap") {
+				if (plan.action === "raise-cap" && actualSentCap !== null) {
 					const candidateOptions = {
 						...(pinnedRetryOptions ?? {}),
 						pancodeMaxOutputTokens: plan.nextCap,

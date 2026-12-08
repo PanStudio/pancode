@@ -671,7 +671,9 @@ function resolveFamilyChatTemplateKwargs(
 	}
 	if (block.byLevel) {
 		const byLevel = block.byLevel;
-		const val = byLevel.values[effectiveLevel] ?? byLevel.values[configuredLevel];
+		const val =
+			byLevel.values[effectiveLevel] ??
+			(configuredLevel === "off" && effectiveLevel !== "off" ? undefined : byLevel.values[configuredLevel]);
 		if (val !== undefined) {
 			out[byLevel.key] = val;
 		}
@@ -745,27 +747,38 @@ export function resolveModelRuntimeCapabilities(
 	const rawThinking = resolveThinkingCapability(effectiveInput, quirks, parser);
 	// If an on-off route with no discrete effort levels is proven by explicit
 	// route/probe evidence to ignore `off`, classify it honestly as `always-on`
-	// so no ignored `enable_thinking` or `reasoning_effort` knobs are emitted.
+	// and strip stale off-control kwargs/effort/budget so no ignored knobs survive.
 	const provenAlwaysOn =
 		rawThinking.mechanism === "on-off" &&
 		parser !== "harmony" &&
 		(effectiveInput.probeEvidence?.offReachable === "unattainable" ||
 			effectiveCapabilities.reasoningOffReachable === "unattainable");
-	const baseThinking: ResolvedThinkingCapability = provenAlwaysOn
-		? {
-				...rawThinking,
-				mechanism: "always-on",
-				thinkingActive: true,
-				effectiveLevel: "low",
-				supportedLevels: ["low"],
-				display: thinkingLevelDisplayWord("always-on", "low"),
-				noticeKind: rawThinking.configuredLevel === "off" ? "always-on" : rawThinking.noticeKind,
-				notice:
-					rawThinking.configuredLevel === "off"
-						? "Thinking off is unattainable on this route; model always reasons."
-						: rawThinking.notice,
-			}
-		: rawThinking;
+	const baseThinking: ResolvedThinkingCapability = (() => {
+		if (!provenAlwaysOn) return rawThinking;
+		const {
+			effort: _staleEffort,
+			budgetTokens: _staleBudget,
+			chatTemplateKwargs: _staleKwargs,
+			...cleanRaw
+		} = rawThinking;
+		return {
+			...cleanRaw,
+			mechanism: "always-on",
+			thinkingActive: true,
+			effectiveLevel: "low",
+			supportedLevels: ["low"],
+			display: thinkingLevelDisplayWord("always-on", "low"),
+			noticeKind: rawThinking.configuredLevel === "off" ? "always-on" : rawThinking.noticeKind,
+			notice:
+				rawThinking.configuredLevel === "off"
+					? "Thinking off is unattainable on this route; model always reasons."
+					: rawThinking.notice,
+		};
+	})();
+	const mergedEffortByLevel =
+		effectiveInput.thinkingLevelMap || quirks?.thinking?.effortByLevel
+			? { ...(effectiveInput.thinkingLevelMap ?? {}), ...(quirks?.thinking?.effortByLevel ?? {}) }
+			: undefined;
 	const routeControl = buildRouteReasoningCapabilityRecord({
 		runtimeId: effectiveInput.runtimeId,
 		apiFamily: effectiveInput.apiFamily ?? null,
@@ -775,6 +788,7 @@ export function resolveModelRuntimeCapabilities(
 		budgetEnforcement: baseThinking.budgetEnforcement,
 		harmony: parser === "harmony",
 		...(quirks ? { quirks } : {}),
+		...(effectiveInput.thinkingLevelMap ? { thinkingLevelMap: effectiveInput.thinkingLevelMap } : {}),
 		...(effectiveInput.chatTemplateKwargsUnsupported !== undefined
 			? { chatTemplateKwargsUnsupported: effectiveInput.chatTemplateKwargsUnsupported }
 			: {}),
@@ -783,32 +797,47 @@ export function resolveModelRuntimeCapabilities(
 	const wireTranslation = translateReasoningIntent(routeControl, baseThinking.configuredLevel, quirks, {
 		harmony: parser === "harmony",
 		...(effectiveCapabilities.thinkingFormat ? { thinkingFormat: effectiveCapabilities.thinkingFormat } : {}),
+		...(mergedEffortByLevel ? { effortByLevel: mergedEffortByLevel } : {}),
 	});
 	// When route metadata or probe evidence proves `off` cannot disable reasoning,
 	// never advertise `off` as a reachable level (at any configured level) and
-	// never present `off` as obeyed when the operator requested `off`.
+	// clear stale pre-conversion effort/budget/kwargs when `off` was requested.
 	const offUnattainable =
 		routeControl.offReachable === "unattainable" &&
 		baseThinking.mechanism !== "none" &&
 		baseThinking.mechanism !== "always-on" &&
 		parser !== "harmony";
-	const thinking: ResolvedThinkingCapability =
-		offUnattainable && baseThinking.configuredLevel === "off" && !baseThinking.thinkingActive
-			? {
-					...baseThinking,
-					thinkingActive: true,
-					effectiveLevel: wireTranslation.effectiveLevel,
-					supportedLevels: routeControl.effortEnum,
-					display: thinkingLevelDisplayWord(baseThinking.mechanism, wireTranslation.effectiveLevel),
-					noticeKind: "always-on",
-					notice: baseThinking.notice || wireTranslation.notice,
-				}
-			: offUnattainable && baseThinking.supportedLevels.includes("off")
-				? {
-						...baseThinking,
-						supportedLevels: routeControl.effortEnum,
-					}
-				: baseThinking;
+	const thinking: ResolvedThinkingCapability = (() => {
+		if (offUnattainable && baseThinking.configuredLevel === "off") {
+			const {
+				effort: _staleEffort,
+				budgetTokens: _staleBudget,
+				chatTemplateKwargs: _staleKwargs,
+				...cleanBase
+			} = baseThinking;
+			return {
+				...cleanBase,
+				thinkingActive: true,
+				effectiveLevel: wireTranslation.effectiveLevel,
+				supportedLevels: routeControl.effortEnum,
+				display: thinkingLevelDisplayWord(baseThinking.mechanism, wireTranslation.effectiveLevel),
+				noticeKind: !baseThinking.thinkingActive ? "always-on" : baseThinking.noticeKind,
+				notice: baseThinking.notice || wireTranslation.notice,
+				...(wireTranslation.wire.reasoningEffort !== undefined ? { effort: wireTranslation.wire.reasoningEffort } : {}),
+				...(wireTranslation.wire.budgetTokens !== undefined ? { budgetTokens: wireTranslation.wire.budgetTokens } : {}),
+				...(wireTranslation.wire.chatTemplateKwargs !== undefined
+					? { chatTemplateKwargs: { ...wireTranslation.wire.chatTemplateKwargs } }
+					: {}),
+			};
+		}
+		if (offUnattainable && baseThinking.supportedLevels.includes("off")) {
+			return {
+				...baseThinking,
+				supportedLevels: routeControl.effortEnum,
+			};
+		}
+		return baseThinking;
+	})();
 	const result: ResolvedModelRuntimeCapabilities = {
 		connectionId: effectiveInput.connectionId ?? null,
 		runtimeId: effectiveInput.runtimeId,

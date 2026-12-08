@@ -197,9 +197,19 @@ export function admissibleOutputReserve(window: number, api: string | undefined)
 	return reply + outputClampMargin(api);
 }
 
-/** Whether this API accepts a per-request output cap (`max_tokens` / `max_output_tokens` / `num_predict`). */
-export function takesOutputCap(api: string | undefined): boolean {
-	return !UNCAPPED_OUTPUT_APIS.has(api ?? "");
+/**
+ * Whether PanCode's normal main-turn send path establishes the wire output cap
+ * for `model` via {@link remainingContextMaxTokens}. Only these APIs apply
+ * `chat.maxOutputTokens` / profile defaults on normal requests and may apply a
+ * per-request `pancodeMaxOutputTokens` cap raise without lowering Pi's own
+ * `model.maxTokens` default.
+ */
+export function establishesMainTurnWireCap(model: { api?: string; compat?: unknown } | null | undefined): boolean {
+	const api = model?.api;
+	if (!api || !clampsOutputAtWire(api)) return false;
+	const compat = model?.compat as { supportsMaxOutputTokens?: boolean } | undefined;
+	if (RESPONSES_OUTPUT_APIS.has(api) && compat?.supportsMaxOutputTokens === false) return false;
+	return true;
 }
 
 /**
@@ -554,7 +564,9 @@ function requestedOutputCeiling(
 		globalDefaultMaxOutputTokens,
 		recommendedOutputTokens(model, contextWindow),
 	);
-	const requested = options?.maxTokens ?? overrideMax ?? defaultLimit;
+	// A per-request recovery override may only raise above the normal default, never lower it.
+	const requested =
+		options?.maxTokens ?? (overrideMax !== undefined ? Math.max(overrideMax, defaultLimit) : defaultLimit);
 	return Math.min(requested, modelLimit);
 }
 
@@ -565,12 +577,23 @@ function requestedOutputCeiling(
  * sizing so a claimed cap raise never exceeds what the wire will actually send.
  */
 export function resolvedWireMaxTokens(
-	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { api?: string; pancode?: unknown },
+	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & {
+		api?: string;
+		compat?: unknown;
+		pancode?: unknown;
+	},
 	context: Context,
 	options: (Pick<StreamOptions, "maxTokens"> & PinnedInputTokens) | undefined,
 ): number {
+	if (model.api === "ollama-native" || UNCAPPED_OUTPUT_APIS.has(model.api ?? "")) {
+		return remainingContextMaxTokens(model, context, options);
+	}
+	if (options?.maxTokens === undefined && !establishesMainTurnWireCap(model) && model.maxTokens > 0) {
+		// APIs outside PanCode's wire-clamped set do not apply globalDefaultMaxOutputTokens
+		// on normal requests; Pi's buildBaseOptions clamps model.maxTokens directly.
+		return clampMaxTokensToContext(model as Model<Api>, normalizeContext(context), model.maxTokens);
+	}
 	const pancode = remainingContextMaxTokens(model, context, options);
-	if (model.api === "ollama-native" || UNCAPPED_OUTPUT_APIS.has(model.api ?? "")) return pancode;
 	return clampMaxTokensToContext(model as Model<Api>, normalizeContext(context), pancode);
 }
 
@@ -583,17 +606,17 @@ export const LOCAL_CONTEXT_OVERFLOW_PREFIX = "Context window exceeded before the
  * {@link remainingContextMaxTokens}: the per-request recovery cap, else chat.maxOutputTokens, else the profile, else
  * the model's limit, clamped to the room its pinned input leaves, which Pi's clamp then fits again. One whose
  * allocation falls below the usable floor is refused as a local overflow ({@link outputBudgetShortfall}), as the
- * openai-completions transport does. Any other cap-bearing API carrying a `pancodeMaxOutputTokens` override runs the
- * same shortfall check here (and non-wire-clamped APIs materialize `maxTokens` here so the raised cap reaches Pi's
- * adapter under the same guard). A request with its own explicit maxTokens (a worker, a side call, prewarm, keepalive)
- * and uncapped APIs pass as is.
+ * openai-completions transport does. Only APIs where PanCode establishes the normal main-turn wire cap
+ * ({@link establishesMainTurnWireCap}) honor `pancodeMaxOutputTokens`; other APIs keep Pi's own normal default so
+ * recovery can never lower an existing cap. A request with its own explicit maxTokens (a worker, a side call,
+ * prewarm, keepalive) passes as is.
  */
 export function withResponsesOutputBudget<T extends Pick<StreamOptions, "maxTokens"> & PinnedInputTokens>(
 	model: Model<Api>,
 	context: Context,
 	options: T | undefined,
 ): { options: T | undefined; refusal: null } | { options: undefined; refusal: string } {
-	if (options?.maxTokens !== undefined || UNCAPPED_OUTPUT_APIS.has(model.api)) return { options, refusal: null };
+	if (options?.maxTokens !== undefined || !establishesMainTurnWireCap(model)) return { options, refusal: null };
 	const isResponses = RESPONSES_OUTPUT_APIS.has(model.api);
 	const hasMainCapOverride =
 		typeof options?.pancodeMaxOutputTokens === "number" &&
@@ -601,7 +624,7 @@ export function withResponsesOutputBudget<T extends Pick<StreamOptions, "maxToke
 		options.pancodeMaxOutputTokens > 0;
 	if (!isResponses && !hasMainCapOverride) return { options, refusal: null };
 	// openai-completions runs outputBudgetShortfall inside withLocalResidency against its
-	// resolved requestModel and effectiveContext; every other API checks shortfall here.
+	// resolved requestModel and effectiveContext; Responses and ollama-native check shortfall here.
 	if (model.api === "openai-completions") return { options, refusal: null };
 	const refusal = outputBudgetShortfall(model, context, options);
 	if (refusal !== null) return { options: undefined, refusal };

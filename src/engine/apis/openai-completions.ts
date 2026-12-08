@@ -836,19 +836,28 @@ function lmStudioWireEffort(model: Model<Api>, resolved: ResolvedModelRuntimeCap
 	const metadata = runtimeMetadata(model);
 	const options = metadata?.lmstudioReasoningOptions;
 	const setting = metadata?.lmstudio?.request?.reasoning;
+	const rejected = new Set(resolved.routeControl.probeEvidence?.rejectedEfforts ?? []);
+	const allow = (value: string | undefined): string | undefined =>
+		value !== undefined && !rejected.has(value) ? value : undefined;
 	switch (setting) {
 		case "off":
-			return lmStudioReasoningEffort("off", options);
+			return resolved.routeControl.offReachable === "unattainable"
+				? undefined
+				: allow(lmStudioReasoningEffort("off", options));
 		case "on":
-			return lmStudioReasoningEffort("low", options);
+			return allow(lmStudioReasoningEffort("low", options));
 		case "low":
 		case "medium":
 		case "high":
-			return lmStudioReasoningEffort(setting, options);
+			return allow(lmStudioReasoningEffort(setting, options));
 		default:
 			return options
-				? lmStudioReasoningEffort(resolved.thinking.effectiveLevel, options)
-				: (resolved.request.reasoningEffort ?? lmStudioReasoningEffort(resolved.thinking.effectiveLevel));
+				? allow(lmStudioReasoningEffort(resolved.thinking.effectiveLevel, options))
+				: allow(
+						resolved.wireTranslation.wire.reasoningEffort ??
+							resolved.request.reasoningEffort ??
+							lmStudioReasoningEffort(resolved.thinking.effectiveLevel),
+					);
 	}
 }
 
@@ -884,11 +893,17 @@ function runtimeBodyFields(
 	const effort = controlled
 		? lmstudio
 			? lmStudioWireEffort(model, resolved)
-			: (translated.wire.reasoningEffort ??
-				(routeControl.reasoningEffortAllowed ? resolved.request.reasoningEffort : undefined))
+			: translated.wire.reasoningEffort
 		: undefined;
 	if (effort !== undefined && routeControl.reasoningEffortAllowed) {
 		fields.reasoning_effort = effort;
+	} else if (
+		!routeControl.reasoningEffortAllowed ||
+		translated.omittedParameters.includes("reasoning_effort") ||
+		translated.omittedParameters.includes("reasoning_effort:none")
+	) {
+		// Explicit undefined removes any compat-emitted reasoning_effort Pi added.
+		fields.reasoning_effort = undefined;
 	}
 	// LiteLLM generic openai/<local model> routes otherwise drop this standard
 	// parameter. Allow only the effort this route actually resolved and allows.
@@ -908,6 +923,10 @@ function runtimeBodyFields(
 			kwargs.preserve_thinking = true;
 		}
 		if (Object.keys(kwargs).length > 0) fields.chat_template_kwargs = kwargs;
+		else if (translated.omittedParameters.includes("chat_template_kwargs.enable_thinking")) {
+			// Clear Pi's compat-emitted enable_thinking:false when off is proven unattainable.
+			fields.chat_template_kwargs = undefined;
+		}
 	}
 	if (model.provider === "llamacpp" && metadata.runtimeId === "llamacpp")
 		fields.cache_prompt = options?.cacheRetention !== "none";
