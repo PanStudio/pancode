@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { accessSync, chmodSync, existsSync, constants as fsConstants, readFileSync } from "node:fs";
+import { accessSync, chmodSync, existsSync, constants as fsConstants, readFileSync, statSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { AI_AGENT_NAME } from "./agent-environment.js";
 import {
@@ -875,6 +875,8 @@ export function prepareManagedGitAttribution(): string {
 
 /** Where the managed git shim lives: a sibling of the hooks directory, so Git never reads it as a hook. */
 const MANAGED_SHIM_DIRECTORY_PATTERN = /[\\/]git-hooks[\\/]v\d+-shim[\\/]?$/iu;
+/** The header atop the POSIX `git` launcher PanCode writes into every shim directory, of any hook version. */
+const MANAGED_SHIM_HEADER = /^#!\/bin\/sh\n# PanCode managed git shim v\d+\. /u;
 
 /**
  * The installed git shim's directory, installed or repaired on use. Every
@@ -913,8 +915,10 @@ function managedGitShimDirectory(): { directory: string; launcherIssue: string |
 /**
  * Drops every managed shim directory, of this or an earlier hook version, from
  * `env`'s search path under the key it already has (`Path` on Windows), never
- * adding a key. Matched by shape so stripping never resolves (and so creates) the
- * state directory. A symlink to the shim in another directory is left on
+ * adding a key. A directory counts by its shape and the header PanCode writes
+ * atop its `git`, so an operator's directory of the same name stays; neither
+ * check resolves (and so creates) the state directory. A symlink to the shim in
+ * another directory is left on
  * PATH: that directory is the operator's and holds other programs, and the
  * shim itself skips any candidate that is the same file, so it never loops.
  */
@@ -924,8 +928,19 @@ export function stripManagedShimPath(env: NodeJS.ProcessEnv): void {
 	if (pathValue === undefined) return;
 	env[pathKey] = pathValue
 		.split(delimiter)
-		.filter((entry) => !MANAGED_SHIM_DIRECTORY_PATTERN.test(entry))
+		.filter((entry) => !(MANAGED_SHIM_DIRECTORY_PATTERN.test(entry) && holdsManagedShim(entry)))
 		.join(delimiter);
+}
+
+function holdsManagedShim(directory: string): boolean {
+	const launcher = join(directory, "git");
+	try {
+		// Bounded, so an unrelated git binary in a directory of the same shape is never read whole.
+		return statSync(launcher).size <= 65_536 && MANAGED_SHIM_HEADER.test(readFileSync(launcher, "utf8"));
+	} catch {
+		// No readable launcher: not a directory PanCode wrote.
+		return false;
+	}
 }
 
 /** The environment entries that change what `git` resolves for a cwd. */

@@ -590,7 +590,10 @@ test("S3-02: a registered command hook receives a safe environment and preserves
 	try {
 		// A parent PanCode's git shim of any version is dropped from the child's PATH; every other entry reaches it.
 		const ordinaryPath = join(home.dir, "bin");
-		process.env.PATH = [join(home.dir, "git-hooks", "v12-shim"), ordinaryPath].join(delimiter);
+		const oldShim = join(home.dir, "git-hooks", "v12-shim");
+		mkdirSync(oldShim, { recursive: true });
+		writeFileSync(join(oldShim, "git"), "#!/bin/sh\n# PanCode managed git shim v12. On PATH only in PanCode\n");
+		process.env.PATH = [oldShim, ordinaryPath].join(delimiter);
 		process.env.ANTHROPIC_API_KEY = "fixture-anthropic-secret";
 		process.env.OPENAI_API_KEY = "fixture-openai-secret";
 		process.env.FOO_TOKEN = "fixture-token";
@@ -688,7 +691,10 @@ test("S3-03: a real ACP child excludes inherited credentials and accepts only ex
 	const home = await isolatePancodeEnv("pancode-acp-environment-");
 	try {
 		const ordinaryPath = join(home.dir, "bin");
-		process.env.PATH = [join(home.dir, "git-hooks", "v12-shim"), ordinaryPath].join(delimiter);
+		const oldShim = join(home.dir, "git-hooks", "v12-shim");
+		mkdirSync(oldShim, { recursive: true });
+		writeFileSync(join(oldShim, "git"), "#!/bin/sh\n# PanCode managed git shim v12. On PATH only in PanCode\n");
+		process.env.PATH = [oldShim, ordinaryPath].join(delimiter);
 		process.env.ANTHROPIC_API_KEY = "fixture-parent-secret";
 		process.env.OPENAI_API_KEY = "fixture-parent-openai";
 		process.env.FOO_TOKEN = "fixture-parent-token";
