@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The configuration PanCode owns for PanTerm, written into the directory PanTerm is started with (`--config-dir`).
+ * Single source of PanCode's configuration for PanTerm, materialized by `pantermConfigFiles` into the `--config-dir`
+ * passed to PanTerm on Linux, macOS, and Windows.
  *
- * PanTerm compiles its own defaults in; the files here carry only what PanCode decides (contract agreed with the
- * PanTerm lane, 2026-12-06): the `[shell]` that runs PanCode, `[navigation]` `hide-if-single = true` (so a single-tab
- * window on Linux/Windows keeps full vertical space without duplicating the title bar while multi-tab stays on), and
- * PanCode's light and dark themes (the brand ground and ink, the palette's ANSI 16) that PanTerm switches between with
- * the system appearance (`[adaptive-theme]`, resolved as `themes/<name>.toml`). Window geometry and fonts are PanTerm's.
+ * `config.toml` carries every PanCode-owned brand setting (behavior, `[title]`, `[window]`, `[navigation]`,
+ * `[renderer]`, `[fonts]`, `[cursor]`, and `[adaptive-theme]`) alongside the dynamic `[shell]` that starts PanCode.
+ * Omitted keys intentionally inherit PanTerm binary defaults (notably `target-fps` left unset and first-launch
+ * maximized window geometry persisted in `<config-dir>/window-state.toml`). Color palettes come exclusively from the
+ * generated `themes/pancode-dark.toml` and `themes/pancode-light.toml` files built from `src/core/theme-token-hex.ts`.
  */
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
@@ -93,16 +94,92 @@ function themeColors(mode: ThemeBackground): Record<string, string> {
 	return colors;
 }
 
+function renderPantermConfigToml(shell: PantermShell): string {
+	const shellSection = stringifyTomlDocument({ shell: { program: shell.program, args: shell.args } }).trimEnd();
+	return [
+		"# Managed by PanCode (src/lib/panterm/config.ts); omitted keys such as target-fps inherit PanTerm defaults.",
+		"# Default fallback theme generated from PanCode's dark palette in themes/pancode-dark.toml.",
+		`theme = "${THEME_NAMES.dark}"`,
+		"# PanCode owns session exit and clean shutdown; suppress the terminal quit prompt.",
+		"confirm-before-quit = false",
+		"# PanTerm launches PanCode, not an interactive shell; skip shell-integration hook extraction.",
+		"shell-integration = false",
+		"# PanCode renders its own fullscreen TUI and scroll state; hide terminal scrollbar chrome.",
+		"enable-scroll-bar = false",
+		"# Preset DEC mode 2027 grapheme clustering so multi-codepoint emoji and PanCode glyphs align on first paint.",
+		"grapheme-clustering = true",
+		"# Keep the mouse pointer out of the way while typing in the PanCode composer.",
+		"hide-mouse-cursor-when-typing = true",
+		"# Bounded terminal scrollback when running PanCode in standard (non-alt-screen) mode.",
+		"scrollback-history-limit = 10000",
+		"# PanCode manages its own outer TUI framing; zero margin removes extra border strips.",
+		"margin = [0]",
+		"# Forward macOS Option+<key> as Alt+<key> so PanCode shortcuts work instead of dead keys.",
+		'option-as-alt = "both"',
+		"# JetBrains Mono's 1.32em hhea metrics already give symmetric line spacing at 1.0.",
+		"line-height = 1.0",
+		"",
+		"[title]",
+		"# Display the active PanCode session title emitted via OSC 0/2, never the host wrapper.",
+		'content = "{{ TITLE }}"',
+		"# Initial and fallback window title before any OSC title sequence arrives.",
+		'placeholder = "PanCode"',
+		"",
+		"# Dynamic PanCode launch target populated by PanCode for this host or WSL session.",
+		shellSection,
+		"",
+		"[window]",
+		"# Retain native title bar and borders for drag, resize, snap, and full mouse support.",
+		'decorations = "Enabled"',
+		"# Opaque surface skips alpha-capable adapter negotiation and preserves contrast-solved themes.",
+		"opacity = 1.0",
+		"# Interpret hex and ANSI colors in sRGB to match src/core/theme-token-hex.ts.",
+		'colorspace = "srgb"',
+		"",
+		"# Hide the top tab strip while only one PanCode session is open so it keeps full vertical space.",
+		"[navigation]",
+		"hide-if-single = true",
+		"# Enable PanTerm's GPU-rendered tab strip; each tab runs [shell] while splits stay refused.",
+		'mode = "Tab"',
+		"",
+		"[renderer]",
+		"# Event-driven rendering holds display refresh cadence without Game mode's extra frame latency.",
+		'strategy = "Events"',
+		"# Keep live agent and worker output updating while PanCode is visible beside another window.",
+		"disable-unfocused-render = false",
+		"# Stop GPU work when the window is minimized or completely occluded.",
+		"disable-occluded-render = true",
+		"",
+		"[fonts]",
+		"# Embedded JetBrainsMono Nerd Font Mono v3.4.0 covers PanCode glyphs and Nerd Fonts icons.",
+		'family = "JetBrainsMono Nerd Font Mono"',
+		"# 15 logical px lands on exact integer cell widths (9 px at 1x, 18 px at 2x) for JetBrains Mono.",
+		"size = 15",
+		"# Keep vertical smooth TrueType hinting enabled so horizontal stems and baselines stay crisp.",
+		"hinting = true",
+		"# Enable JetBrains Mono contextual programming ligatures (->, =>, !=, ===, <=, >=, ::).",
+		'features = ["calt", "liga"]',
+		"# Geometrically draw box-drawing, block, braille, and Powerline characters at exact cell boundaries.",
+		"use-drawable-chars = true",
+		"",
+		"[cursor]",
+		"# Match PanCode's composer block cursor shape.",
+		'shape = "Block"',
+		"# Avoid idle wakeup frames while reading output.",
+		"blinking = false",
+		"",
+		"[adaptive-theme]",
+		"# Follow the system appearance using PanCode's generated light and dark theme files.",
+		`light = "${THEME_NAMES.light}"`,
+		`dark = "${THEME_NAMES.dark}"`,
+		"",
+	].join("\n");
+}
+
 /** The files to write under PanTerm's config directory, by relative path. */
 export function pantermConfigFiles(shell: PantermShell): Record<string, string> {
 	return {
-		"config.toml": stringifyTomlDocument({
-			theme: THEME_NAMES.dark,
-			title: { content: "{{ TITLE }}", placeholder: "PanCode" },
-			shell: { program: shell.program, args: shell.args },
-			navigation: { "hide-if-single": true },
-			"adaptive-theme": { light: THEME_NAMES.light, dark: THEME_NAMES.dark },
-		}),
+		"config.toml": renderPantermConfigToml(shell),
 		[join("themes", `${THEME_NAMES.dark}.toml`)]: stringifyTomlDocument({ colors: themeColors("dark") }),
 		[join("themes", `${THEME_NAMES.light}.toml`)]: stringifyTomlDocument({ colors: themeColors("light") }),
 	};

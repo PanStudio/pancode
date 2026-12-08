@@ -35,6 +35,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { incompleteInstallationAcpAdvice } from "../../src/core/incomplete-installation.js";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
 import { packageManagerLaunch } from "../../src/core/self-update.js";
+import { parseTomlDocument, tomlTableAt } from "../../src/core/toml.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { fleetPackLaunch } from "../../src/domains/dispatch/fleet-host-install.js";
 import { missingChunkNotice } from "../../src/domains/dispatch/worker-spawn.js";
@@ -46,7 +47,7 @@ import {
 } from "../../src/domains/install/install-method.js";
 import { ApplicationInputTuiMainScreen, type ProcessTerminal, type Terminal, VStack } from "../../src/engine/tui.js";
 import { createProcessTerminalLease } from "../../src/interactive/terminal-lease.js";
-import { findPanterm } from "../../src/lib/panterm/config.js";
+import { findPanterm, pantermConfigFiles, pantermShell } from "../../src/lib/panterm/config.js";
 import { resolveProgramBinary } from "../../src/lib/programs/resolve.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -2050,5 +2051,73 @@ if (action === "activate") {
 				scope.restore();
 			}
 		}
+	});
+
+	it("pantermConfigFiles emits PanTerm brand settings and keeps the WSL shell and generated themes", () => {
+		const shell = pantermShell({
+			kind: "wsl",
+			distro: "Ubuntu-24.04",
+			user: "dev",
+			command: ["/home/dev/.local/bin/pancode"],
+		});
+		const files = pantermConfigFiles(shell);
+		const configToml = files["config.toml"];
+		ok(configToml, "config.toml is emitted");
+		const parsed = parseTomlDocument(configToml);
+		ok(parsed !== null, `config.toml must parse as valid TOML:\n${configToml}`);
+		const table = (name: string) => {
+			const entry = tomlTableAt(parsed, [name]);
+			ok(entry !== null, `missing [${name}] table`);
+			return { ...entry };
+		};
+		strictEqual(parsed.theme, "pancode-dark");
+		strictEqual(parsed["confirm-before-quit"], false);
+		strictEqual(parsed["shell-integration"], false);
+		strictEqual(parsed["enable-scroll-bar"], false);
+		strictEqual(parsed["grapheme-clustering"], true);
+		strictEqual(parsed["hide-mouse-cursor-when-typing"], true);
+		strictEqual(parsed["scrollback-history-limit"], 10000);
+		deepStrictEqual(parsed.margin, [0]);
+		strictEqual(parsed["option-as-alt"], "both");
+		strictEqual(parsed["line-height"], 1);
+		deepStrictEqual(table("title"), { content: "{{ TITLE }}", placeholder: "PanCode" });
+		deepStrictEqual(table("window"), { decorations: "Enabled", opacity: 1, colorspace: "srgb" });
+		deepStrictEqual(table("navigation"), { "hide-if-single": true, mode: "Tab" });
+		deepStrictEqual(table("renderer"), {
+			strategy: "Events",
+			"disable-unfocused-render": false,
+			"disable-occluded-render": true,
+		});
+		deepStrictEqual(table("fonts"), {
+			family: "JetBrainsMono Nerd Font Mono",
+			size: 15,
+			hinting: true,
+			features: ["calt", "liga"],
+			"use-drawable-chars": true,
+		});
+		deepStrictEqual(table("cursor"), { shape: "Block", blinking: false });
+		deepStrictEqual(table("adaptive-theme"), { light: "pancode-light", dark: "pancode-dark" });
+		deepStrictEqual(table("shell"), {
+			program: "wsl.exe",
+			args: [
+				"-d",
+				"Ubuntu-24.04",
+				"-u",
+				"dev",
+				"--cd",
+				"~",
+				"--exec",
+				"env",
+				"TERM_PROGRAM=PanTerm",
+				"COLORTERM=truecolor",
+				"PANCODE_LAUNCHER_WINDOW=1",
+				"/home/dev/.local/bin/pancode",
+			],
+		});
+		strictEqual(parsed.colors, undefined, "palette stays in generated theme files, not inline [colors]");
+		const darkTheme = parseTomlDocument(files[join("themes", "pancode-dark.toml")] ?? "");
+		const lightTheme = parseTomlDocument(files[join("themes", "pancode-light.toml")] ?? "");
+		ok(darkTheme !== null && tomlTableAt(darkTheme, ["colors"]) !== null);
+		ok(lightTheme !== null && tomlTableAt(lightTheme, ["colors"]) !== null);
 	});
 });
