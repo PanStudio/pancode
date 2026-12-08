@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, open, realpath, rename, rm, stat, unlink } from "node:fs/promises";
+import { access, lstat, open, realpath, rename, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -111,6 +111,27 @@ async function isExecutableByCurrentUser(path: string): Promise<boolean> {
 	);
 }
 
+async function unlinkIfSameIdentity(target: string, identity: { dev: number; ino: number }): Promise<void> {
+	const current = await lstat(target).catch((error: unknown) => {
+		if (missing(error)) return null;
+		throw error;
+	});
+	if (
+		current === null ||
+		current.isSymbolicLink() ||
+		!current.isFile() ||
+		current.nlink !== 1 ||
+		(process.getuid && current.uid !== process.getuid()) ||
+		current.dev !== identity.dev ||
+		current.ino !== identity.ino
+	) {
+		return;
+	}
+	await unlink(target).catch((error: NodeJS.ErrnoException) => {
+		if (!missing(error)) throw error;
+	});
+}
+
 async function writeExclusiveFile(
 	target: string,
 	payload: Buffer,
@@ -118,13 +139,16 @@ async function writeExclusiveFile(
 	exactMode = false,
 ): Promise<FileSnapshot> {
 	const handle = await open(target, "wx", mode);
+	let created: { dev: number; ino: number } | null = null;
 	let closed = false;
 	try {
+		const initial = await handle.stat();
+		created = { dev: initial.dev, ino: initial.ino };
 		await handle.writeFile(payload);
 		if (exactMode) await handle.chmod(mode);
 		const info = await handle.stat();
-		await handle.close();
 		closed = true;
+		await handle.close();
 		return {
 			bytes: payload,
 			mode: info.mode & 0o777,
@@ -133,14 +157,17 @@ async function writeExclusiveFile(
 			sha256: sha256Hex(payload),
 		};
 	} catch (error) {
-		if (!closed) {
-			await handle.close().catch(() => {
-				/* Best-effort close before removing the partial exclusive file. */
+		// Unlink only while the O_EXCL fd remains open (preventing inode reuse) and only if target still matches our created inode.
+		if (!closed && created !== null) {
+			await unlinkIfSameIdentity(target, created).catch(() => {
+				/* Best-effort cleanup of our verified partial exclusive file. */
 			});
 		}
-		await rm(target, { force: true }).catch(() => {
-			/* Best-effort cleanup of the partial exclusive file we just created. */
-		});
+		if (!closed) {
+			await handle.close().catch(() => {
+				/* Best-effort close after exclusive write failure. */
+			});
+		}
 		throw error;
 	}
 }
@@ -153,20 +180,28 @@ async function replaceAtomic(
 ): Promise<FileSnapshot> {
 	const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
 	const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+	let createdTemp: FileSnapshot | null = null;
 	let renamed = false;
 	try {
-		const snapshot = await writeExclusiveFile(temp, bytes, mode, exactMode);
+		createdTemp = await writeExclusiveFile(temp, bytes, mode, exactMode);
 		await rename(temp, target);
 		renamed = true;
-		return snapshot;
+		return createdTemp;
 	} catch (error) {
-		if (!renamed) {
+		if (!renamed && createdTemp !== null) {
 			try {
-				await rm(temp, { force: true });
+				const current = await readFileSnapshot(temp);
+				if (sameSnapshot(current, createdTemp)) {
+					await unlink(temp).catch((unlinkError: NodeJS.ErrnoException) => {
+						if (!missing(unlinkError)) throw unlinkError;
+					});
+				}
 			} catch (cleanupError) {
-				throw new Error("Desktop entry write failed (rollback also failed: could not remove temporary file)", {
-					cause: new AggregateError([error, cleanupError], "Write and temporary file cleanup failed"),
-				});
+				if (!(cleanupError instanceof UnsafeLauncherFile)) {
+					throw new Error("Desktop entry write failed (rollback also failed: could not remove temporary file)", {
+						cause: new AggregateError([error, cleanupError], "Write and temporary file cleanup failed"),
+					});
+				}
 			}
 		}
 		throw error;
