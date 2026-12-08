@@ -14,7 +14,7 @@ export function createContextToolSurface(semantic?: PancodeSettings["context"]["
 	return {
 		name: ToolNames.Context,
 		description:
-			"Environment context. scope=workspace: git/project snapshot; settings: effective settings, autonomy and limits without credentials; budget: the live request budget; skills: list ready and installable skills, load by name or release your own completed workflow; recall: an evicted/summarized result by ref or path, or a list by query." +
+			"Environment context. scope=workspace: git/project snapshot; settings: effective settings, autonomy and limits without credentials; budget: the live request budget; skills: list ready and installable skills or load one by name; recall: an evicted/summarized result by ref or path, or a list by query." +
 			(usable
 				? " semantic: opt-in bounded source search by meaning (query required); inspect returned originals before claims."
 				: "") +
@@ -31,13 +31,7 @@ export function createContextToolSurface(semantic?: PancodeSettings["context"]["
 				}),
 			),
 			name: Type.Optional(Type.String({ description: "skills: the skill to load." })),
-			release: Type.Optional(
-				Type.String({
-					minLength: 1,
-					description:
-						"skills only: name of a completed model-activated workflow to release, instead of loading one. Operator, host and recipe activations cannot be released here.",
-				}),
-			),
+			release: Type.Optional(Type.String({ description: "skills: a skill you chose to load, to release when done." })),
 			limit: Type.Optional(
 				Type.Number({
 					description:
