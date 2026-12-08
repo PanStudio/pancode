@@ -36,11 +36,12 @@ Fragments are Markdown files under `src/domains/prompts/fragments/`, loaded by `
 
 ## Fragment inventory by tier
 
-There are 43 fragment files. Five of them (`identity.pancode-v2`, `operating.work`, `operating.harness`, `operating.delegating` and `operating.attended`) render only under `prompts.profile: v2`, described under [Prompt profile v2](#prompt-profile-v2); the table below is the default `v1` profile. Sections that are not fragments (`tool-contract`, `retrieval-hints`, `runtime`, `project-context`, `memory`, and the one-line header of the safety section) are rendered inline from typed inputs. The current task scope is not a compiled section at all; it rides in the turn's reminder, as described under [Task scope](#task-scope).
+There are 44 fragment files. Five of them (`identity.pancode-v2`, `operating.work`, `operating.harness`, `operating.delegating` and `operating.attended`) render only under `prompts.profile: v2`, described under [Prompt profile v2](#prompt-profile-v2); the table below is the default `v1` profile. Sections that are not fragments (`tool-contract`, `retrieval-hints`, `runtime`, `project-context`, `memory`, and the one-line header of the safety section) are rendered inline from typed inputs. The current task scope is not a compiled section at all; it rides in the turn's reminder, as described under [Task scope](#task-scope).
 
 | Fragment | Attended main | Headless main | Worker | Renders when |
 | --- | --- | --- | --- | --- |
 | `identity.pancode` | yes | yes | no | Always for a main prompt. The prompts domain passes this identity. |
+| `identity.method-voice` | yes | yes | no | The identity is `identity.pancode` or `identity.pancode-v2`. Appended to the identity body in both profiles. |
 | `identity.pancode-attended` | yes | no | no | Attended and the identity is `identity.pancode`. |
 | `identity.pancode-worker` | no | no | yes | Always. |
 | `identity.self-awareness` | yes | yes | no | The identity is `identity.pancode`. Rendered inside the harness-awareness section. |
@@ -98,7 +99,8 @@ Attended prompts (`operating.contract-attended` in v1 and `operating.attended` i
 
 These fragments are not attended-only. Their tiers are in the inventory above.
 
-- `identity.pancode` holds PanCode's identity, the rule that claims about the workspace come from files or tools, the two-state turn ending (done with no closing offer, or waiting on a decision only the operator can make), the Method Panos investigates by, and the Voice it replies in.
+- `identity.pancode` holds PanCode's identity, the rule that claims about the workspace come from files or tools, and the two-state turn ending: done with no closing offer, or waiting on a decision only the operator can make.
+- `identity.method-voice` holds the Method Panos investigates by and the locked Voice it replies in. Both profiles append it to their identity, so `v1` and `v2` carry the same text.
 - `identity.docs-lookup` routes a question about PanCode's documented commands, configuration or behavior to `pancode_docs` before any workspace search, follows a hit's ready-to-use read call for detail, names the docs pages the answer rests on, and keeps workspace questions away from `pancode_docs`.
 - `operating.contract` is the constitutional posture shared by all three tiers: plain prose, honoring no-tools and no-delegation instructions, batching independent reads, and treating safety policy as authoritative.
 - `operating.decisions` closes the operating contract where `decide` is reachable: record a consequential design choice before implementing it, and check the implementation against active decisions before committing.
@@ -167,7 +169,7 @@ A worker never receives `operating.coordinator`, `operating.fleet`, `operating.d
 
 `prompts.profile` selects the main prompt's text: `v1` (the default) or `v2`. `v2` is experimental. The setting is restart-required, because the profile is fixed when a session compiles its prefix. Everything else on this page describes `v1`. Under `v2` the compiler makes these swaps:
 
-- `identity.pancode-v2` replaces `identity.pancode` and carries the same Method and Voice sections, and `operating.work` replaces `operating.contract`. A worker keeps its own identity and gets `operating.work` in place of `operating.contract`; the rest of its prompt is unchanged.
+- `identity.pancode-v2` replaces `identity.pancode`, and `operating.work` replaces `operating.contract`. A worker keeps its own identity and gets `operating.work` in place of `operating.contract`; the rest of its prompt is unchanged.
 - `operating.harness` renders as its own `harness` section: one row per mechanism (code navigation, skills, `verify`, `tasks`, `dispatch`, `monitor`, `job`, `panes`, peers, memory, `decide`, recall, `pancode_docs`), each kept only when its capability is reachable. It replaces `operating.discovered-skills`, `operating.decisions` and the `pancode_docs` lookup.
 - `operating.delegating` replaces `operating.coordinator` in the delegation section. `operating.fleet` still follows it when the session has SSH hosts.
 - `operating.attended` renders as its own `operator` section in attended sessions. It replaces `identity.pancode-attended`, `operating.contract-attended`, `operating.user-control`, attended steering guidance, the turn-ending contract and the demo guidance. Its Mermaid row renders only in the terminal UI.

@@ -1216,6 +1216,8 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 	// request. The flag is fixed for a session, so its prefix stays byte-stable.
 	const attended = session.headless !== true;
 	const pancodeIdentity = identity.id === "identity.pancode" || identity.id === "identity.pancode-v2";
+	// Both profiles carry one locked Method and Voice; a single file keeps them from drifting apart (cp10).
+	const methodVoice = pancodeIdentity ? picker.require("identity.method-voice", "method and voice") : undefined;
 	const selfAwareness = pancodeIdentity ? picker.pick("identity.self-awareness") : undefined;
 	// Conversation manners, in-chat memory, multi-turn and decision-board rules
 	// and skill installation only arise with an operator attached; a headless
@@ -1357,7 +1359,8 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 	]
 		.filter(Boolean)
 		.join("\n\n");
-	const identityBody = [identity.body, attendedIdentity?.body, ...inlineGuidance.map((fragment) => fragment.body)]
+	const identityText = methodVoice ? `${identity.body.trimEnd()}\n\n${methodVoice.body.trim()}\n` : identity.body;
+	const identityBody = [identityText, attendedIdentity?.body, ...inlineGuidance.map((fragment) => fragment.body)]
 		.filter(Boolean)
 		.join("\n\n");
 	const rendered = new Map<string, string>([
@@ -1417,6 +1420,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 	if (systemPrompt.length > pinnedChars) pinnedChars += 2;
 	const baseFragments = [
 		identity,
+		...(methodVoice ? [methodVoice] : []),
 		...(attendedIdentity ? [attendedIdentity] : []),
 		...inlineGuidance,
 		...(selfAwareness ? [selfAwareness] : []),
