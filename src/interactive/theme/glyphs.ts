@@ -11,11 +11,6 @@ export function assistantMarkerGlyph(): string {
 	return asciiOnly() ? "*" : "✦";
 }
 
-/** Marker pointing to where the prompt cache read ends beneath the context bar. */
-export function cacheEndGlyph(): string {
-	return asciiOnly() ? "^" : "▴";
-}
-
 const SPINNER_FRAMES = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"] as const;
 
 /** How often the one live-activity spinner steps. */

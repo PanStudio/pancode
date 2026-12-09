@@ -4,20 +4,19 @@ import { isHarnessExtensionToolName, isMcpToolName, ToolNames } from "../../core
 import type { ToolClass } from "../../tools/presentation.js";
 import type { HarnessFunction, PancodeTheme, SemanticRole } from "./tokens.js";
 
-/** Tool verbs use body weight (never accent teal); teal is reserved for live/current state. */
 const TRANSCRIPT_FUNCTION_ROLES = {
-	builtin: "body",
-	shell: "body",
-	mutation: "body",
-	network: "body",
-	dispatch: "body",
-	shadowDispatch: "body",
-	skill: "body",
-	mcp: "body",
-	extension: "body",
-	context: "body",
-	decision: "body",
-	artifact: "body",
+	builtin: "transcriptObserveAction",
+	shell: "shellAction",
+	mutation: "toolAction",
+	network: "transcriptKnowledgeAction",
+	dispatch: "dispatchAction",
+	shadowDispatch: "transcriptHelperAction",
+	skill: "transcriptKnowledgeAction",
+	mcp: "transcriptExternalAction",
+	extension: "transcriptExternalAction",
+	context: "transcriptKnowledgeAction",
+	decision: "decisionAction",
+	artifact: "transcriptExternalAction",
 } as const satisfies Record<HarnessFunction, SemanticRole>;
 
 /** Function identity comes from the tool seam, never from words in prose or paths. */

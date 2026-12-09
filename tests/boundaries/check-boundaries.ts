@@ -482,6 +482,11 @@ const SURFACE_TOTAL_EXEMPTIONS: ReadonlyArray<{ file: string; functions: readonl
 			"context-window occupancy from the context ledger's estimate, not spend: pending user text joins the conversation segment",
 	},
 	{
+		file: "src/interactive/context-board.ts",
+		functions: ["sumTokens", "observeCall", "observePrune", "paintWell"],
+		reason: "the context board's cell geometry: where each measured block's tokens sit in the window, not spend",
+	},
+	{
 		file: "src/interactive/footer/context-rail.ts",
 		functions: ["contextBreakdownForBar"],
 		reason:

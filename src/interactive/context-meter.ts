@@ -173,64 +173,6 @@ function flattenAllocation(
 	return flat.slice(0, totalCells);
 }
 
-/**
- * Allocate `totalCells` across nonzero content segments proportionally via
- * largest-remainder against `totalTokens` (from `ledger.usedTokens`, never
- * re-summed in the UI), guaranteeing at least 1 visible cell for every nonzero
- * segment whenever `totalCells >= nonzeroCount`.
- */
-function allocateUsedBarCells(
-	segments: ReadonlyArray<{ readonly category: ContextLedgerCategory; readonly tokens: number }>,
-	totalTokens: number,
-	totalCells: number,
-): Array<{ readonly category: ContextLedgerCategory; readonly cells: number }> {
-	const width = Math.max(0, Math.floor(totalCells));
-	const nonzero = segments.filter((segment) => segment.tokens > 0);
-	if (width === 0 || nonzero.length === 0 || totalTokens <= 0) return [];
-	const counts = largestRemainderCells(
-		nonzero.map((segment) => segment.tokens),
-		totalTokens,
-		width,
-	);
-	if (width >= nonzero.length) {
-		for (let i = 0; i < nonzero.length; i += 1) {
-			if ((counts[i] ?? 0) > 0) continue;
-			let donor = -1;
-			let donorCells = 1;
-			for (let j = 0; j < counts.length; j += 1) {
-				const c = counts[j] ?? 0;
-				if (c > donorCells) {
-					donorCells = c;
-					donor = j;
-				}
-			}
-			if (donor >= 0) {
-				counts[i] = 1;
-				counts[donor] = donorCells - 1;
-			}
-		}
-	}
-	return nonzero.map((segment, index) => ({ category: segment.category, cells: counts[index] ?? 0 }));
-}
-
-/** Render one contiguous stacked bar of used tokens, in segment order, with >= 1 cell per nonzero category. */
-export function renderUsedContextBar(
-	segments: ReadonlyArray<{ readonly category: ContextLedgerCategory; readonly tokens: number }>,
-	totalTokens: number,
-	cells: number,
-	theme: PancodeTheme = pancodeTheme(),
-): string {
-	const width = Math.max(0, Math.floor(cells));
-	if (width === 0) return "";
-	const allocation = allocateUsedBarCells(segments, totalTokens, width);
-	if (allocation.length === 0) return theme.fg("meterFree", contextBarGlyphs().free.repeat(width));
-	const flat: ContextLedgerCategory[] = [];
-	for (const { category, cells: count } of allocation) {
-		for (let i = 0; i < count; i += 1) flat.push(category);
-	}
-	return paintCells(theme, flat.slice(0, width));
-}
-
 /** A single-line proportional meter bar with 1/8th-block frontier precision on the rightmost filled category. */
 export function renderContextMeterBar(
 	ledger: ContextLedger,
