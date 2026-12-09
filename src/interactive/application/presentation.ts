@@ -128,6 +128,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 					return result.kind === "workspace" && result.outcome.status === "blocked" ? result.outcome.reason : null;
 				},
 				canInteract: () => !scope.leaderArmed && scope.overlayLifecycle?.getState() === "closed",
+				turnState: scope.turnState,
 				revealFolder: (path) => scope.sidebarRail?.revealFolder(path) ?? false,
 				notify: (text) => notify("info", text, "thread-header"),
 				requestRender: () => tui.requestRender(),
@@ -143,6 +144,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 	const presentation = createInteractivePresentation({
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getLastCommand: () => scope.lastSlashCommand,
+		railAnimating: () => scope.sidebarRail?.animating() === true,
 		getProjectConfigReminder: () => projectTrust.reminder(),
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		getQueuedMessageCount: () => {

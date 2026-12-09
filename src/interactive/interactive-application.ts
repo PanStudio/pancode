@@ -288,6 +288,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		},
 		leaderArmed: false,
 		shutdownArmed: false,
+		turnState: () => (waitingSessionId !== null ? "waiting" : deps.chat.isStreaming() ? "live" : "idle"),
 		updateTimer: undefined,
 		updateMonitor: undefined,
 		upgradeFlow: undefined,
@@ -424,6 +425,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 							? null
 							: scope.keybindings.actionLabel("pancode.sidebar.toggle"),
 					getAttentionCount: () => fleetAttention + Number(waitingSessionId !== null),
+					isTurnLive: () => scope.turnState() === "live",
 					getTerminalColumns: () => terminal.columns,
 					getViewportRows: () => Math.max(1, terminal.rows ?? process.stdout.rows ?? 24),
 					requestRender: () => tui.requestRender(),

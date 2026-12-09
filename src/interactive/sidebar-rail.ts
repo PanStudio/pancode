@@ -5,15 +5,13 @@
  * PanTerm's Goals/Fleet side rail (Sidebar C).
  *
  * Renders the operator's goals, their member sessions and Fleet runs beside the transcript from the navigation
- * snapshot alone; rendering never opens a store. Icons are rail sprites: pixels where Kitty graphics reach the screen,
- * glyphs elsewhere. Starts collapsed unless the caller says otherwise, and expand/collapse works through a mouse
+ * snapshot alone; rendering never opens a store. Each row leads with one glyph cell: a spinner while its work is live,
+ * else its state. Starts collapsed unless the caller says otherwise, and expand/collapse works through a mouse
  * control and the `pancode.sidebar.toggle` keyboard action. Focused (keys spec row F), Up and Down walk the same
  * targets a click reaches, Enter runs the click's action and Esc backs out one layer.
  */
 
 import { terminalHost } from "../core/terminal-host.js";
-import { asciiOnly } from "../core/terminal-preferences.js";
-import type { RailSprite } from "../domains/session/thread-contract.js";
 import {
 	type Component,
 	MouseRegion,
@@ -27,16 +25,15 @@ import { createFolderRail, type FolderHit, type FolderMenuItem, type FolderRail 
 import type { FolderNode, FolderTree } from "./folder-rail-tree.js";
 import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
 import type { SidebarActionResult, SidebarNavController } from "./sidebar-nav.js";
-import type {
-	SidebarGoalItem,
-	SidebarGoalSectionId,
-	SidebarMenuAction,
-	SidebarMenuItem,
-	SidebarNavSnapshot,
-	SidebarRunItem,
+import {
+	goalMark,
+	type SidebarGoalItem,
+	type SidebarGoalSectionId,
+	type SidebarMenuAction,
+	type SidebarMenuItem,
+	type SidebarNavSnapshot,
 } from "./sidebar-nav-model.js";
-import { GLYPH, padAnsi, pancodeTheme } from "./theme/index.js";
-import { disposeRailSprites, railSprite } from "./theme/rail-sprites.js";
+import { animationStep, GLYPH, padAnsi, pancodeTheme, RAIL_GLYPH, type RailMark, railMark } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 /** Width of the collapsed rail stub (toggle target + vertical border). */
@@ -83,6 +80,8 @@ export interface SidebarRailOptions {
 	readonly getToggleKeyLabel?: () => string | null;
 	/** Lightweight count of fleet runs needing operator attention while collapsed, avoiding disk/IPC work. */
 	readonly getAttentionCount?: () => number;
+	/** True while this process's own turn is in flight, so the current thread's row spins. */
+	readonly isTurnLive?: () => boolean;
 	readonly getTerminalColumns?: () => number;
 	readonly getViewportRows?: () => number;
 	readonly requestRender: () => void;
@@ -111,6 +110,8 @@ export interface SidebarRail extends RailFocusOwner {
 	toggle(options?: { readonly fromLeader?: boolean }): boolean;
 	/** Currently visible width in columns (`0` when disposed or hidden at narrow terminal widths). */
 	renderedWidth(): number;
+	/** True while a drawn row spins, so the presentation ticker steps frames for it. */
+	animating(): boolean;
 	openMenu(): SidebarRailMenuTarget | null;
 	closeMenu(): void;
 	snapshot(): SidebarNavSnapshot | null;
@@ -212,12 +213,13 @@ function frameRow(content: string, innerWidth: number, border: string): string {
 	return `${padAnsi(clipped, innerWidth)}${border}`;
 }
 
-/** Icon for the rail slot `placement`, stable across frames; padded with one trailing column beside text. */
-function sprite(id: RailSprite, placement: string, pad = true): string {
-	return railSprite(id, placement, asciiOnly(), pad);
+/** A row's lead: its mark in its tone and one column before the text. */
+function lead(mark: RailMark, nowMs: number): string {
+	const { glyph, tone } = railMark(mark, nowMs);
+	return `${pancodeTheme().fg(tone, glyph)} `;
 }
 
-/** `text` clipped to `width` cells, so a row is never cut through a sprite. */
+/** `text` clipped to `width` cells with one ellipsis. */
 function clip(text: string, width: number): string {
 	return truncateToWidth(text, Math.max(1, width), GLYPH.ellipsis, false);
 }
@@ -226,19 +228,6 @@ function clip(text: string, width: number): string {
 function withRight(left: string, right: string, innerWidth: number): string {
 	const gap = innerWidth - visibleWidth(left) - visibleWidth(right);
 	return gap >= 1 ? `${left}${" ".repeat(gap)}${right}` : left;
-}
-
-function runGlyph(run: SidebarRunItem): {
-	glyph: string;
-	tone: "warning" | "attention" | "success" | "error" | "annotation";
-} {
-	if (run.needsInput) return { glyph: GLYPH.warn, tone: "warning" };
-	if (run.live) return { glyph: GLYPH.running, tone: "attention" };
-	if (run.status === "completed") return { glyph: GLYPH.ok, tone: "success" };
-	if (run.status === "failed" || run.status === "aborted" || run.status === "dead") {
-		return { glyph: GLYPH.error, tone: "error" };
-	}
-	return { glyph: GLYPH.sep, tone: "annotation" };
 }
 
 function renderInlineMenuRows(
@@ -281,14 +270,15 @@ function renderCollapsedRail(
 	const theme = pancodeTheme();
 	const border = theme.fg("border", GLYPH.rail);
 	const innerWidth = Math.max(1, width - 1);
+	// The expand control, then how many threads and runs wait on the operator; a count past 9 reads `!+` in two cells.
+	const marks = [
+		theme.fg("commandHint", RAIL_GLYPH.expand),
+		attentionCount > 0 ? theme.fg("warning", `!${attentionCount > 9 ? "+" : attentionCount}`) : "",
+	];
 	const lines: string[] = [];
-	const marks: readonly RailSprite[] = ["expand", "folder", "goal", attentionCount > 0 ? "input" : "steps"];
-	for (let y = 0; y < height; y += 1) {
-		const mark = marks[y];
-		lines.push(frameRow(mark === undefined ? "" : sprite(mark, `stub:${y}`, false), innerWidth, border));
-	}
 	const hits: RailHitTarget[] = [];
 	for (let y = 0; y < height; y += 1) {
+		lines.push(frameRow(marks[y] ?? "", innerWidth, border));
 		hits.push({ kind: "toggle", y, startX: 0, endX: width });
 	}
 	return { lines, hits };
@@ -307,7 +297,7 @@ function renderHeader(
 	hits: RailHitTarget[],
 ): void {
 	const theme = pancodeTheme();
-	const collapse = sprite("collapse", "header");
+	const collapse = `${theme.fg("commandHint", RAIL_GLYPH.collapse)} `;
 	let x = visibleWidth(collapse);
 	const keyText = toggleKeyLabel?.trim() ?? "";
 	if (view === null) {
@@ -412,6 +402,8 @@ function renderExpandedRail(
 	openMenu: SidebarRailMenuTarget | null,
 	toggleKeyLabel: string | null,
 	withFolders: boolean,
+	turnLive: boolean,
+	nowMs: number,
 ): { lines: string[]; hits: RailHitTarget[] } {
 	const theme = pancodeTheme();
 	const border = theme.fg("border", GLYPH.rail);
@@ -457,9 +449,8 @@ function renderExpandedRail(
 	// Folder filter: the current folder or All folders, view-local.
 	const filter = snapshot?.goalFilter;
 	if (filter) {
-		const icon = sprite(filter.scope === "all" ? "filter" : "folder", "folder");
 		const other = theme.fg("commandHint", filter.scope === "all" ? "[folder]" : "[all]");
-		const left = `${icon}${theme.fg("secondaryDescription", clip(filter.label, innerWidth - visibleWidth(icon) - visibleWidth(other) - 2))}`;
+		const left = ` ${theme.fg("secondaryDescription", clip(filter.label, innerWidth - visibleWidth(other) - 3))}`;
 		push(withRight(left, `${other} `, innerWidth), { kind: "action", ...whole, action: filter.toggle });
 	}
 
@@ -469,16 +460,16 @@ function renderExpandedRail(
 	for (const goal of primaryGoals) {
 		if (!renderGoal(goal)) break;
 	}
-	const SECTION_META: Readonly<Record<SidebarGoalSectionId, { readonly label: string; readonly icon: RailSprite }>> = {
-		settled: { label: "Settled", icon: "check" },
-		archived: { label: "Archived", icon: "archive" },
+	const SECTION_META: Readonly<Record<SidebarGoalSectionId, { readonly label: string; readonly icon: RailMark }>> = {
+		settled: { label: "Settled", icon: "settled" },
+		archived: { label: "Archived", icon: "archived" },
 	};
 	for (const section of snapshot?.goalSections ?? []) {
 		if (section.count === 0) continue;
 		const { label: heading, icon } = SECTION_META[section.section];
 		const label = `${heading} (${section.count})`;
 		const text = theme.fg(section.shown ? "selectedOption" : "annotation", label);
-		const placed = push(`${sprite(icon, `section:${section.section}`)}${text}`, {
+		const placed = push(`${lead(icon, nowMs)}${text}`, {
 			kind: "action",
 			...whole,
 			action: section.action,
@@ -495,7 +486,7 @@ function renderExpandedRail(
 	function renderGoal(goal: SidebarGoalItem): boolean {
 		const id = goal.row.id;
 		const target: SidebarRailMenuTarget = { kind: "goal", id };
-		const goalIcon = sprite(goal.sprite, `goal:${id}`);
+		const goalIcon = lead(goal.row.current ? goalMark(goal.row, turnLive) : goal.mark, nowMs);
 		// The thread header above the transcript is the one place the current goal is named (product spec §4).
 		const label = clip(
 			goal.row.current ? "This thread" : goal.label,
@@ -513,11 +504,11 @@ function renderExpandedRail(
 		if (!placed) return false;
 		if (sameMenuTarget(openMenu, target))
 			renderInlineMenuRows(goal.menu, innerWidth, border, lines.length, goalLimit, lines, hits);
-		// Non-current collapsed goals stay strictly one row; state reads from the row sprite.
+		// Non-current collapsed goals stay strictly one row; state reads from the row's mark.
 		const showSubRows = goal.row.current || goal.expanded;
 		if (showSubRows) {
 			const tone = goal.row.state === "Needs you" ? "warning" : "annotation";
-			const toggleIcon = sprite(goal.expanded ? "collapse" : "expand", `toggle:${id}`);
+			const toggleIcon = `${theme.fg("commandHint", goal.expanded ? RAIL_GLYPH.open : RAIL_GLYPH.closed)} `;
 			push(`  ${toggleIcon}${theme.fg(tone, clip(goal.detail, innerWidth - 2 - visibleWidth(toggleIcon)))}`, {
 				kind: "action",
 				...whole,
@@ -531,8 +522,7 @@ function renderExpandedRail(
 				goal.expanded && goal.row.completedRuns > 0 ? `${goal.row.completedRuns} done` : "",
 			].filter((fact) => fact.length > 0);
 			if (facts.length > 0) {
-				const stepsIcon = sprite("steps", `steps:${id}`);
-				push(`  ${stepsIcon}${theme.fg("attention", clip(facts.join(" "), innerWidth - 2 - visibleWidth(stepsIcon)))}`, {
+				push(`    ${theme.fg("attention", clip(facts.join(" "), innerWidth - 4))}`, {
 					kind: "action",
 					...whole,
 					action: goal.toggleAction,
@@ -580,7 +570,7 @@ function renderExpandedRail(
 		for (const run of runs) {
 			if (lines.length >= bodyLimit) break;
 			const rowY = lines.length;
-			const marker = runGlyph(run);
+			const marker = railMark(run.mark, nowMs);
 			const prefix = ` ${theme.fg(marker.tone, marker.glyph)} `;
 			const prefixWidth = 3;
 			const textBudget = Math.max(1, innerWidth - prefixWidth - 1);
@@ -626,6 +616,15 @@ function renderExpandedRail(
 	if (hasFooter) renderFooter(innerWidth, border, railMenuItems, lines, hits);
 
 	return { lines, hits };
+}
+
+/** Whether any goal or run row of `snapshot` spins. */
+function spins(snapshot: SidebarNavSnapshot | null, turnLive: boolean): boolean {
+	return (
+		snapshot !== null &&
+		(snapshot.goals.some((goal) => (goal.row.current ? goalMark(goal.row, turnLive) : goal.mark) === "live") ||
+			snapshot.runs.some((run) => run.mark === "live"))
+	);
 }
 
 /** One keyboard stop: a target a click reaches, keyed by what it does so a refresh keeps the selection. */
@@ -830,13 +829,9 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	let hitTargets: RailHitTarget[] = [];
 	let renderedWidth = 0;
 	let renderedHeight = 0;
-	let cached: {
-		key: string;
-		lines: string[];
-		hits: RailHitTarget[];
-		width: number;
-		height: number;
-	} | null = null;
+	/** The last frame drew a spinning row. */
+	let spinning = false;
+	let cached: { key: string; lines: string[]; hits: RailHitTarget[]; width: number; height: number } | null = null;
 
 	const bump = (): void => {
 		revision += 1;
@@ -1212,7 +1207,10 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			const attentionCount = !effectiveExpanded ? Math.max(0, Math.floor(options.getAttentionCount?.() ?? 0)) : 0;
 			const keyLabel = effectiveExpanded ? (options.getToggleKeyLabel?.() ?? "") : "";
 			const folderView = effectiveExpanded && view === "folders" ? foldersView(false) : null;
-			const key = `${targetWidth}|${height}|${effectiveExpanded ? 1 : 0}|${revision}|${skinEpoch()}|${attentionCount}|${menuTargetKey(openMenuTarget)}|${keyLabel}|${view}|${focused ? 1 : 0}`;
+			const turnLive = effectiveExpanded && options.isTurnLive?.() === true;
+			const nowMs = Date.now();
+			spinning = effectiveExpanded && folderView === null && spins(currentSnapshot, turnLive);
+			const key = `${targetWidth}|${height}|${effectiveExpanded ? 1 : 0}|${revision}|${skinEpoch()}|${attentionCount}|${menuTargetKey(openMenuTarget)}|${keyLabel}|${view}|${focused ? 1 : 0}|${turnLive ? 1 : 0}|${spinning ? animationStep(nowMs) : 0}`;
 			if (cached !== null && cached.key === key) {
 				hitTargets = cached.hits;
 				renderedWidth = cached.width;
@@ -1231,18 +1229,14 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 								openMenuTarget,
 								keyLabel || null,
 								options.folders !== undefined,
+								turnLive,
+								nowMs,
 							)
 						: renderCollapsedRail(targetWidth, height, attentionCount);
 			hitTargets = rendered.hits;
 			renderedWidth = targetWidth;
 			renderedHeight = height;
-			cached = {
-				key,
-				lines: rendered.lines,
-				hits: rendered.hits,
-				width: targetWidth,
-				height,
-			};
+			cached = { key, ...rendered, width: targetWidth, height };
 			return withSelection(rendered.lines, effectiveExpanded);
 		},
 		invalidate(): void {
@@ -1276,6 +1270,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		setExpanded,
 		toggle,
 		renderedWidth: () => (drawable() ? renderedWidth : 0),
+		animating: () => spinning && !disposed && drawable(),
 		openMenu: () => openMenuTarget,
 		closeMenu,
 		isFocused,
@@ -1301,7 +1296,6 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			openMenuTarget = null;
 			cached = null;
 			hitTargets = [];
-			disposeRailSprites();
 		},
 	};
 }

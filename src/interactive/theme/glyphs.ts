@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GLYPH } from "../../core/glyphs.js";
 import { asciiOnly, motionEnabled } from "../../core/terminal-preferences.js";
+import type { PancodeToken } from "./tokens.js";
 
 /** The chrome glyph table lives in core so the pane process shares it; the TUI keeps the spinner. */
 export { GLYPH };
@@ -34,3 +35,26 @@ export function spinnerFrame(tick: number, animate = false): string {
 export function activityCue(nowMs: number, animate = true): string {
 	return spinnerFrame(Math.floor(nowMs / ACTIVITY_STEP_MS), animate);
 }
+
+/** What a goal or run row's lead says: live work spins, the rest is a still state mark. */
+export type RailMark = "live" | "needs" | "active" | "parked" | "settled" | "failed" | "archived";
+
+const RAIL_MARKS: Readonly<Record<Exclude<RailMark, "live">, { readonly glyph: string; readonly tone: PancodeToken }>> =
+	{
+		needs: { glyph: GLYPH.warn, tone: "warning" },
+		active: { glyph: GLYPH.running, tone: "activity" },
+		parked: { glyph: GLYPH.phaseBlocked, tone: "annotation" },
+		settled: { glyph: GLYPH.ok, tone: "success" },
+		failed: { glyph: GLYPH.error, tone: "error" },
+		archived: { glyph: GLYPH.dot, tone: "annotation" },
+	};
+
+/** One cell and the role that inks it; `live` takes the spinner frame for `nowMs`. */
+export function railMark(mark: RailMark, nowMs: number): { readonly glyph: string; readonly tone: PancodeToken } {
+	return mark === "live" ? { glyph: activityCue(nowMs), tone: "activity" } : RAIL_MARKS[mark];
+}
+
+/** The side rail's controls and FOLDERS marks, one cell each but the ASCII link forms. */
+export const RAIL_GLYPH = asciiOnly()
+	? { expand: ">", collapse: "<", closed: ">", open: "v", link: "->", branch: "git:", to: "=" }
+	: { expand: "›", collapse: "‹", closed: "▸", open: "▾", link: "↗", branch: "⎇", to: "→" };

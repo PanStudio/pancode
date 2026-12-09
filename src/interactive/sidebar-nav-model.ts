@@ -10,14 +10,7 @@
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
 import type { SessionMeta } from "../domains/session/contract.js";
-import type {
-	MemberRef,
-	RailSprite,
-	Thread,
-	ThreadLinks,
-	ThreadRow,
-	ThreadState,
-} from "../domains/session/thread-contract.js";
+import type { MemberRef, Thread, ThreadLinks, ThreadRow, ThreadState } from "../domains/session/thread-contract.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import {
 	completedRunFailure,
@@ -27,6 +20,7 @@ import {
 	isTerminalStatus,
 } from "./dispatch-row-model.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
+import type { RailMark } from "./theme/glyphs.js";
 
 /** Default cap on fleet run rows shown in a navigation rail or drawer. */
 const DEFAULT_RUN_LIMIT = 8;
@@ -83,6 +77,7 @@ export interface SidebarRunItem {
 	status: DispatchBoardStatus;
 	needsInput: boolean;
 	live: boolean;
+	mark: RailMark;
 	detail: string;
 	steps?: { done: number; total: number };
 	earlier: boolean;
@@ -106,7 +101,7 @@ export interface SidebarGoalMember {
 /** One goal row, render-ready. The renderer never opens a store. */
 export interface SidebarGoalItem {
 	row: ThreadRow;
-	sprite: RailSprite;
+	mark: RailMark;
 	/** Sanitized title. */
 	label: string;
 	/** State word and its reason, e.g. "Needs you: approve schema change". */
@@ -177,14 +172,22 @@ export interface SidebarNavSnapshotInput {
 	runLimit?: number;
 }
 
-/** Sprite for a goal row by state. */
-export const GOAL_STATE_SPRITE: Readonly<Record<ThreadState, RailSprite>> = {
-	"Needs you": "input",
-	Active: "goal",
-	Parked: "pause",
-	Settled: "check",
-	Archived: "archive",
+const GOAL_STATE_MARK: Readonly<Record<ThreadState, RailMark>> = {
+	"Needs you": "needs",
+	Active: "live",
+	Parked: "parked",
+	Settled: "settled",
+	Archived: "archived",
 };
+
+/**
+ * A goal's lead mark. Another goal is Active only while work runs in it, so it spins; the current goal is Active by
+ * being open here, so it spins only on a live run or `turnLive`, this process's own turn, and otherwise holds `●`.
+ */
+export function goalMark(row: ThreadRow, turnLive = false): RailMark {
+	if (row.state === "Active" && row.current && !turnLive && row.activeRuns === 0) return "active";
+	return GOAL_STATE_MARK[row.state];
+}
 
 const RUN_GROUP_ORDER: Readonly<Record<SidebarRunGroup, number>> = {
 	"needs-input": 0,
@@ -224,6 +227,12 @@ function runDetail(row: DispatchBoardRow, needsInput: boolean): string {
 		return failure === null ? "done" : sanitizeCallTargetText(failure.words);
 	}
 	return dispatchStatusPresentation(row.status, { compact: true }).label;
+}
+
+function runMark(row: DispatchBoardRow, needsInput: boolean): RailMark {
+	if (needsInput) return "needs";
+	if (!isTerminalStatus(row.status)) return "live";
+	return row.status === "completed" && completedRunFailure(row) === null ? "settled" : "failed";
 }
 
 const GOAL_STATE_ORDER: Readonly<Record<ThreadState, number>> = {
@@ -350,7 +359,7 @@ function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "g
 			const expanded = input.expandedGoals?.has(row.id) === true;
 			return {
 				row,
-				sprite: GOAL_STATE_SPRITE[row.state],
+				mark: goalMark(row),
 				label: sanitizeCallTargetText(row.title) || "Untitled goal",
 				// The projection's reason already leads with its state.
 				detail: sanitizeCallTargetText(row.reason) || row.state,
@@ -402,6 +411,7 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 			status: row.status,
 			needsInput,
 			live: !isTerminalStatus(row.status),
+			mark: runMark(row, needsInput),
 			detail: runDetail(row, needsInput),
 			...(row.plan && row.plan.steps.length > 0
 				? {

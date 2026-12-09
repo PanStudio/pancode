@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Goal threads: the shared contract between the store (`thread-store.ts`), the projection and evidence readers
- * (`thread-projection.ts`, `thread-evidence.ts`) and the rail sprites (`interactive/theme/rail-sprites.ts`).
+ * Goal threads: the shared contract between the store (`thread-store.ts`) and the projection and evidence readers
+ * (`thread-projection.ts`, `thread-evidence.ts`).
  * A thread is an operator goal that owns 1..n sessions. Session `meta.json` `threadId` is the sole membership
  * pointer; absent means the implicit singleton `t_<ownSessionId>`.
  */
@@ -125,18 +125,3 @@ export type ReadThreadEvidence = (
 	signal: AbortSignal,
 ) => Promise<Evidence>;
 export type ProjectThread = (thread: Thread, members: readonly SessionMeta[], signals: Signals) => ThreadRow;
-
-// D (`interactive/theme/rail-sprites.ts`): one reserved slot; placements are stable across frames and disposed with
-// the rail.
-export type RailSprite =
-	| "folder"
-	| "filter"
-	| "goal"
-	| "input"
-	| "pause"
-	| "check"
-	| "archive"
-	| "steps"
-	| "expand"
-	| "collapse";
-export type RailSpriteRenderer = (id: RailSprite, placement: string, ascii: boolean) => string;

@@ -11,7 +11,6 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { GLYPH } from "../core/glyphs.js";
 import { PRESET_SLOTS, type PresetSlot } from "../core/presets.js";
-import { asciiOnly } from "../core/terminal-preferences.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import { editMemberGoal } from "../domains/session/index.js";
@@ -29,10 +28,9 @@ import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import { type GoalEntry, openElsewhereNotice } from "./sidebar-goals.js";
-import { GOAL_STATE_SPRITE } from "./sidebar-nav-model.js";
-import { pancodeTheme } from "./theme/index.js";
+import { goalMark } from "./sidebar-nav-model.js";
+import { pancodeTheme, railMark } from "./theme/index.js";
 import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
-import { railSprite } from "./theme/rail-sprites.js";
 
 const SESSION_CHIPS = 3;
 
@@ -49,6 +47,8 @@ export interface ThreadHeaderDeps {
 	revealFolder?: (path: string) => boolean;
 	/** True while no modal, prompt or menu owns the screen. */
 	canInteract(): boolean;
+	/** This process's own turn: a wait on the operator reads as Needs you, a turn in flight spins the mark. */
+	turnState(): "waiting" | "live" | "idle";
 	notify(text: string): void;
 	requestRender(): void;
 	subscribe(listener: () => void): () => void;
@@ -286,7 +286,9 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		].join(` ${GLYPH.sep} `);
 		const chip = theme.fg(configured ? "accent" : "metadata", chipText);
 		const chipWidth = visibleWidth(chipText);
-		const glyph = railSprite(GOAL_STATE_SPRITE[row.state], "thread-header:state", asciiOnly());
+		const turn = deps.turnState();
+		const mark = railMark(turn === "waiting" ? "needs" : goalMark(row, turn === "live"), Date.now());
+		const glyph = `${theme.fg(mark.tone, mark.glyph)} `;
 		const goalRoom = Math.max(1, width - visibleWidth(glyph) - chipWidth - 2);
 		const goal = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom);
 		const left1 = `${glyph}${goal}`;

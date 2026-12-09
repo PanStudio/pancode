@@ -8,10 +8,7 @@
  */
 import { matchesKey, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { FolderNode, FolderTree } from "./folder-rail-tree.js";
-import { GLYPH, padAnsi, pancodeTheme } from "./theme/index.js";
-import { folderMarks } from "./theme/rail-sprites.js";
-
-const MARK = folderMarks();
+import { GLYPH, RAIL_GLYPH as MARK, padAnsi, pancodeTheme } from "./theme/index.js";
 
 /** The PC Menu key as xterm (`CSI 29 ~`) and the kitty keyboard protocol report it. */
 const MENU_KEYS: ReadonlySet<string> = new Set(["\x1b[29~", "\x1b[57363u"]);
