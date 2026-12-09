@@ -309,7 +309,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 				level: "info",
 				text: `Recorded vote: ${vote.choice}${vote.replaced ? " (replaced)" : ""}. Contender identities revealed.`,
 			};
-			this.deps.notify("success", `arena: recorded ${vote.choice} for ${matchId} — identities revealed`, "arena:vote");
+			this.deps.notify("success", `arena: recorded ${vote.choice} for ${matchId}; identities revealed`, "arena:vote");
 		} catch (error) {
 			if (this.disposed) return;
 			const msg = error instanceof Error ? error.message : String(error);
@@ -454,7 +454,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 						bold: true,
 					})
 				: view.status === "complete"
-					? theme.fg("guidance", "blind — press [v] to vote & reveal")
+					? theme.fg("guidance", `blind ${GLYPH.sep} press [v] to vote & reveal`)
 					: theme.fg("annotation", "blind"),
 		].join(dotSep(theme));
 		lines.push(
@@ -622,7 +622,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 		let focusLine = 0;
 		const chosenSummary =
 			this.selectedContenders.length === 0
-				? theme.fg("annotation", "none selected — pick 2 to 4 below with [Space]")
+				? theme.fg("annotation", `none selected ${GLYPH.sep} pick 2 to 4 below with [Space]`)
 				: this.selectedContenders
 						.map((c, i) => theme.style("guidance", `${i + 1}:${formatContenderSpec(c)}`, { bold: true }))
 						.join("  ");

@@ -149,7 +149,7 @@ function buildContenderPaneLines(
 				entry.status === "running" || entry.status === "pending"
 					? "Diff appears once this contender settles."
 					: view.isolation === "read-only"
-						? "Read-only match — no diff captured."
+						? "Read-only match: no diff was captured."
 						: "No file edits.";
 			lines.push(...wrapTextWithAnsi(theme.fg("annotation", msg), safeWidth));
 		}
