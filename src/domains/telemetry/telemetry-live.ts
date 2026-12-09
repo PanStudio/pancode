@@ -506,10 +506,11 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		const wildcard = binding.off.splice(0);
 		for (const owner of keep) binding.off.push(subscribePersistedTelemetry(owner, listener));
 		for (const off of wildcard) off();
-		for (const { entry, runId } of late) void readRun(binding, entry, runId, binding.cut);
+		const lateReads = Promise.all(late.map(({ entry, runId }) => readRun(binding, entry, runId, binding.cut)));
 		binding.version += 1;
 		markDirty(TELEMETRY_TOPICS);
 		binding.seeded.resolve();
+		return lateReads;
 	};
 
 	const seed = async (binding: Binding) => {
@@ -528,13 +529,14 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		if (current !== binding) return;
 		// The CLI would fail an unreadable session outright; live keeps the batches it has and calls the rest unknown. No
 		// session directory yet means a new session's writer has not opened, so the hub holds everything there is.
-		install(
+		const lateReads = install(
 			binding,
 			source ??
 				absent(source === undefined ? UNREADABLE : { present: false, records: [], modes: [], skipped: 0, damaged: 0 }),
 		);
 		// The whole-session fold runs once here, in the seed's own task, never on the first render after it.
 		if (binding.root) prepareSource(snapshot(binding, binding.root));
+		await lateReads;
 	};
 
 	const bindTo = (sessionId: string) => {
@@ -558,7 +560,14 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		markDirty(TELEMETRY_TOPICS);
 		// Started on a later turn of the event loop so binding never adds a read to the caller's path. A seed that throws
 		// before it installs still releases settled(), so budget admission reads a partial view instead of hanging (#434).
-		setImmediate(() => void seed(binding).finally(() => binding.seeded.resolve()));
+		// The cut is done once the seed and its late run reads are; a run tracked later takes its own.
+		setImmediate(
+			() =>
+				void seed(binding).finally(() => {
+					binding.seeded.resolve();
+					binding.cut.stop();
+				}),
+		);
 	};
 	const reseed = (sessionId: string) => {
 		unbind();

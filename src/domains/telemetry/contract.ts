@@ -202,8 +202,9 @@ export interface TelemetryView {
 }
 
 /**
- * The telemetry read model (#434 §11). `live()` folds exactly the batches the bound session's writers made durable,
- * so it equals a cold read of the same files; `open()` is that cold read, for any session, off the event loop.
+ * The telemetry read model (#434 §11). `live()` folds exactly the batches the bound session's writers wrote, at most
+ * one batch ahead of their fsync (TEL-3), so it equals a cold read of the same files; `open()` is that cold read, for
+ * any session, off the event loop.
  */
 export interface TelemetryReadModel {
 	/** The bound session, current with every persisted batch; null only when no session is bound. */

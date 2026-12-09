@@ -173,7 +173,8 @@ export function subscribePersistedTelemetry(owner: string, listener: PersistedLi
 }
 
 function advancePublished(owner: string, at: JournalPosition): void {
-	for (const cut of openCuts) if (!cut.has(owner)) cut.set(owner, publishedPositions.get(owner) ?? at);
+	// An open cut already holds every owner the registry holds, so one it lacks is a writer opening at `at`.
+	for (const cut of openCuts) if (!cut.has(owner)) cut.set(owner, at);
 	publishedPositions.set(owner, at);
 }
 
