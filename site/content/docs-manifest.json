@@ -60,7 +60,7 @@
     {
       "path": "guide/proactive-memory.md",
       "source": "docs/guide/proactive-memory.md",
-      "sha256": "a8e0228a042f242c3bb4fdb5992618f3de0bfdd608204137bf6d263bb85af438",
+      "sha256": "4e76ad50454a64abadc7fa94560dc248cbdada5ce4565bf592084f0d1b60461d",
       "sourceSha256": "dd44e5aa08a34ea43d9aaa7c7015df1fe3a9d9580431a7bab6cfe24e8e508e1a"
     },
     {
@@ -168,7 +168,7 @@
     {
       "path": "guide/system-one.md",
       "source": "docs/guide/system-one.md",
-      "sha256": "f1193d54f92b169a86053d3fbd62269ed0a492ae5815f82acbdac680102a31e2",
+      "sha256": "7f63162a4f10ced198bdf2408aeb12593fe07c99a849e92644f706440efe2806",
       "sourceSha256": "c2737bf776f3205bb0fed15535b6b9cd89fad6bfb7022fc2546033754f79a287"
     },
     {

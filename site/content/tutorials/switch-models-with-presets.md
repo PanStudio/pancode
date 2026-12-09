@@ -30,14 +30,16 @@ There are ten slots. Each one feeds a part of PanCode, and a slot you leave out 
 | `architect` | The architect agent | The same route as `workers` |
 | `critical` | The oracle and debugger agents | The same route as `workers` |
 | `harness` | Scout, provenance, researcher, world-knowledge, context-bootstrap and wiki-repair | The same route as `workers` |
-| `memory` | The memory side model | `context.memory`, then the chat route |
-| `compaction` | Summaries when the context is compacted | `context.compaction.model`, then the chat route |
-| `judge` | The safety judge | `safety.judge`, then the chat route |
-| `triage` | Triage of messages you send while a turn runs | `chat.steering.triage`, then the chat route |
+| `memory` | The memory side model | The chat route |
+| `compaction` | Summaries when the context is compacted | The chat route |
+| `judge` | The safety judge | The chat route |
+| `triage` | Triage of messages you send while a turn runs | The chat route |
 | `vision` | The vision tool | No vision model; the tool says the preset sets none |
 :::
 
 The verifier, tester, reviewer, coder, documenter, wiki-writer and git-master agents use the `workers` slot, and so does any agent recipe you add yourself.
+
+The `memory`, `compaction`, `judge` and `triage` slots are the only place those four roles get a route of their own. When one names a model its server has not loaded, PanCode does not wait for it: that call runs on the chat route instead.
 
 ## Four presets to start from
 
@@ -125,7 +127,9 @@ presets:
 
 ### Switch during a session
 
-`/preset` lists the presets in your settings and marks the active one. `/preset local` moves this session to `local`: chat, memory and the worker default change at once, and every agent dispatched afterwards takes its slot from the new preset. The switch lasts for this session only, and works the same in an editor connected over ACP.
+`/preset` lists the presets in your settings, marks the active one, and prints one row per slot with the route it resolves to and whether the model is loaded.
+
+`/preset local` moves this session to `local`: chat, memory and the worker default change at once, and every agent dispatched afterwards takes its slot from the new preset. The switch lasts for this session only, and works the same in an editor connected over ACP.
 
 ```text
 /preset
@@ -149,7 +153,7 @@ A name your settings do not define stops before the session starts, and the erro
 `/model` still works while a preset is active. It changes the conversation for this session. If you save that change, PanCode writes it into the active preset's `chat` slot, adding the slot when the preset had none, instead of `chat.model`. The `--connection` and `--model` flags apply on top of the preset's chat route.
 
 ::: result What you should see
-`/preset` answers with the defined names and `(active)` beside the current one, and a switch answers `active this session: preset local`. `pancode doctor` lists, for each connection, the active preset's slots routed to it. This shows where each role is routed; it does not show that the model does the role well.
+`/preset` answers with the defined names and `(active)` beside the current one, and a switch answers `active this session: preset local`. `pancode doctor` prints the same per-slot table and warns when a side slot falls back to the chat route. This shows where each role is routed; it does not show that the model does the role well.
 :::
 
 ## Change one slot

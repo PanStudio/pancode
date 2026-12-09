@@ -43,7 +43,7 @@ Tool calls that really run, followed by an answer that matches your project. If 
 
 A local chat route does not by itself make the whole session local.
 
-- Memory uses the chat route when no memory connection is set, so it stays local unless you name another. Compaction does the same unless `context.compaction.model` names another.
+- Memory and compaction use the chat route unless the active preset's `memory` or `compaction` slot names another, so they stay local by default.
 - System One is off by default. A hosted route would send data out.
 - Web tools, MCP servers, plugins, peers, and shell commands can still make network requests.
 

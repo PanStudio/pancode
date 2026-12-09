@@ -20,7 +20,7 @@ The choice takes effect on the next start. A list such as `jev,memory` is a fail
 | Route | What answers | What it needs |
 | --- | --- | --- |
 | `jev` | A hosted engine | `TYPESAFE_API_KEY` |
-| `memory` | The model in `context.memory`, as labels | A memory connection and model |
+| `memory` | The model in the active preset's `memory` slot, as labels | A memory slot with a connection and model |
 | `main` or a chat connection | A chat route, as labels | That route's credentials |
 | A declared engine | A decision server you run, with a named profile | An entry under `systemOne.engines` |
 

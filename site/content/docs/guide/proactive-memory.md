@@ -32,7 +32,7 @@ A lesson reaches the agent in the `# Memory` section of the prompt and, by defau
 
 ## Turn it off or route it elsewhere
 
-Set `context.memory.enabled: false`, or use `/settings` → **Context and memory** → **Proactive memory**. Off means off: the `# Memory` section leaves main and worker prompts, and history review reads nothing from a session that ran with memory off. To run memory on its own route, set both `context.memory.connection` and `context.memory.model`.
+Set `context.memory.enabled: false`, or use `/settings` → **Context and memory** → **Proactive memory**. Off means off: the `# Memory` section leaves main and worker prompts, and history review reads nothing from a session that ran with memory off. To run memory on its own route, set the `memory` slot of the active [preset](/docs/guide/configuration-and-connections.html).
 
 ## Settings
 
@@ -41,7 +41,6 @@ All keys live under `context.memory` in `settings.yaml`, and `/settings` → **C
 | Key | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `true` | Turns memory on or off. |
-| `connection`, `model` | `null` | Dedicated memory route; unset uses the chat route. |
 | `surfaces.lessons` | `agent` | Who writes notes: `off`, `rules`, `agent` or `side`. |
 | `surfaces.delivery` | `decision` | How lessons reach the agent: `off`, `section`, `decision` or `broadcast`. |
 | `surfaces.correct`, `surfaces.bank` | `rules` | `model` adds a model step for corrections or bank upkeep. |
@@ -55,7 +54,7 @@ All keys live under `context.memory` in `settings.yaml`, and `/settings` → **C
 
 ## Choose a cheap or local background model
 
-Memory reads a short trajectory and writes a bounded result, so a small model usually suffices. The route's thinking level is `context.memory.thinkingLevel`, which defaults to `off`.
+Memory reads a short trajectory and writes a bounded result, so a small model usually suffices. The route's thinking level is the slot's `:thinking` suffix, and a slot without one asks for thinking off.
 
 ```yaml
 context:

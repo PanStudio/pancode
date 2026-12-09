@@ -75,7 +75,7 @@ Proactive memory is separate from the working context. Open `/memory` and use it
 
 Global, procedural, runtime, and agent lessons wait for you. A repository note can become a lesson automatically once two other sessions demonstrate it with no contradiction, and a later contradiction demotes it. `pancode memory consolidate` merges duplicate claims and demotes lessons that no longer hold, with no model call.
 
-In `/settings`, under **Context and memory**, **Memory connection** and **Memory model** choose where memory's model calls run. Memory runs on rules by default, and its model steps are opt-in; with no route set, one you turn on uses your chat route. Turning **Proactive memory** off stops task memory, the memory section of the prompt and the `memory_note` tool.
+The `memory` slot of the active [preset](/tutorials/switch-models-with-presets.html) chooses where memory's model calls run. Memory runs on rules by default, and its model steps are opt-in; with no slot set, one you turn on uses your chat route. Turning **Proactive memory** off stops task memory, the memory section of the prompt and the `memory_note` tool.
 
 Stored memory is not fine-tuning of the underlying model. Its value depends on selection, scope, and whether it is still relevant.
 
