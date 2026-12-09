@@ -84,7 +84,7 @@ removed; their desktop launchers are removed using the app's ownership manifests
 
 Flags:
   --keep-config    preserve the configuration root (settings.yaml, credentials, installed
-                   packs such as music, and the record of the default packs given)
+                   packs such as data-analytics, and the record of the default packs given)
   --keep-data      preserve the data root (memory, the project store, vendored tools and
                    the programs packs pinned)
   --keep-binary    keep the launcher and, for an install.sh install, its private Node and
