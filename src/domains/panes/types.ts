@@ -248,13 +248,12 @@ export interface MuxSelfReport {
 }
 
 /**
- * Why PanCode created a pane. `files` is the dedicated full-window files tab,
- * `extension` is the host-rendered extension viewer; everything else (presets,
- * operator argv, peers) is `utility`. The purpose doubles as the pane's `role`
- * metadata token so a restarted session can adopt surviving viewer panes and
- * reap only parked docks and files tabs from dead PanCode processes.
+ * Why PanCode created a pane. `extension` is the host-rendered extension viewer;
+ * everything else (presets, operator argv, peers) is `utility`. The purpose
+ * doubles as the pane's `role` metadata token so a restarted session can adopt
+ * surviving viewer panes and reap only parked docks from dead PanCode processes.
  */
-export type MuxPanePurpose = "files" | "utility" | "extension";
+export type MuxPanePurpose = "utility" | "extension";
 
 /** High-level pane category reported by `panes list`. */
 export type MuxPaneKind = "view" | "command" | "peer" | "utility";
@@ -294,8 +293,6 @@ export interface MuxOwnedTab {
 	tabId: string;
 	workspaceId: string;
 	name: string;
-	/** True for PanCode's dedicated full-window files tab: never renamed or split by unrelated panes. */
-	managedFiles?: boolean;
 }
 
 /** Find an owned tab by name (exact case first, then case-insensitive). */

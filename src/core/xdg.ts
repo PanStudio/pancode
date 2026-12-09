@@ -165,7 +165,6 @@ const PANCODE_CACHE_ENTRIES: { names: ReadonlySet<string>; prefixes: ReadonlyArr
 		"copilot-sdk",
 		"component-npm",
 		"run",
-		"yazi",
 		"mcp-catalogs",
 		"skill-frontmatter.json",
 		"provider-connection-models",

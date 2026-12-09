@@ -238,15 +238,13 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return {
 						kind: "ok",
 						output:
-							result.paneId === null && result.label === "files"
-								? `completed the ${name} pick.`
-								: result.where === "background"
-									? `opened pane '${name}' (parked)${shareNote}.`
-									: result.revealed
-										? `the ${name} pane was parked and is now shown${shareNote}.`
-										: result.existing
-											? `the ${name} pane was already open and is now focused${shareNote}.`
-											: `opened pane '${name}'${location}${shareNote}.`,
+							result.where === "background"
+								? `opened pane '${name}' (parked)${shareNote}.`
+								: result.revealed
+									? `the ${name} pane was parked and is now shown${shareNote}.`
+									: result.existing
+										? `the ${name} pane was already open and is now focused${shareNote}.`
+										: `opened pane '${name}'${location}${shareNote}.`,
 						details: {
 							action: "open",
 							...(hasCommand ? { kind: "command" } : { view: args.view as string }),

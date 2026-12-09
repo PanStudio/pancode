@@ -91,11 +91,8 @@ export interface ProgramInstallResult {
 	message: string;
 }
 
-/** Path-free wording for a failed install of a PanCode component, named by `subject` ("pane host", "files pane"). */
-export function describePaneHostInstallFailure(
-	kind: ProgramInstallFailureKind | undefined,
-	subject = "pane host",
-): string {
+/** Path-free wording for a failed install of PanCode's pane host. */
+export function describePaneHostInstallFailure(kind: ProgramInstallFailureKind | undefined): string {
 	switch (kind) {
 		case "offline":
 			return "download failed (offline, unreachable, or timed out)";
@@ -104,9 +101,9 @@ export function describePaneHostInstallFailure(
 		case "disk":
 			return "disk is full, the install directory is not writable, or a file blocks it";
 		case "unsupported":
-			return `no ${subject} build is available for this platform`;
+			return "no pane host build is available for this platform";
 		default:
-			return `${subject} setup failed`;
+			return "pane host setup failed";
 	}
 }
 

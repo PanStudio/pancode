@@ -5,69 +5,12 @@ import { runCommandVector } from "../core/safe-exec.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { resolveOnPath } from "../domains/interop/detect.js";
 import {
-	describeYaziProfile,
-	ensureYaziProfile,
-	inspectCurrentYaziProfile,
-	userYaziConfigDir,
-	yaziProfileDir,
-} from "../domains/panes/index.js";
-import {
 	describeResolution,
 	type ProgramStatus,
 	programStatuses,
-	resolveProgramBinary,
 	resolveVendoredBinary,
 } from "../lib/programs/index.js";
 import { popplerInstallHint } from "../tools/read-documents/pdf.js";
-
-interface ProgramFindingOptions {
-	filesEnabled?: boolean;
-	fix?: boolean;
-}
-
-function yaziProfileFinding(enabled: boolean, fix: boolean): DoctorFinding {
-	if (!enabled) {
-		return {
-			ok: true,
-			name: "files pane profile",
-			detail: "disabled by settings",
-		};
-	}
-	try {
-		let profile = inspectCurrentYaziProfile();
-		let repaired = false;
-		if (fix && profile.state !== "current") {
-			const yazi = resolveProgramBinary("yazi").binaryPath;
-			const ya = resolveProgramBinary("ya").binaryPath;
-			if (yazi && ya) {
-				if (!ensureYaziProfile({ yaPath: ya })) {
-					return {
-						ok: true,
-						name: "files pane profile",
-						level: "warn",
-						detail: "managed profile regeneration failed",
-					};
-				}
-				repaired = true;
-				profile = inspectCurrentYaziProfile();
-			}
-		}
-		return {
-			ok: true,
-			name: "files pane profile",
-			detail: describeYaziProfile(profile),
-			level: profile.state === "current" ? "ok" : profile.state === "missing" ? "info" : "warn",
-			...(repaired ? { repaired: true } : {}),
-		};
-	} catch (error) {
-		return {
-			ok: true,
-			name: "files pane profile",
-			level: "warn",
-			detail: `${yaziProfileDir()} could not be inspected (${error instanceof Error ? error.message : String(error)}); user config ${userYaziConfigDir()} is separate and untouched`,
-		};
-	}
-}
 
 /**
  * One row per pinned external tool: where it resolves, and how the version
@@ -87,35 +30,17 @@ function yaziProfileFinding(enabled: boolean, fix: boolean): DoctorFinding {
  * being used, and a row that only said "not found" would send them looking for
  * a binary that is right there on their PATH.
  */
-export function programFindings(options: ProgramFindingOptions = {}): DoctorFinding[] {
-	const filesEnabled = options.filesEnabled ?? true;
-	const tools = programStatuses().map((status) =>
+export function programFindings(): DoctorFinding[] {
+	return programStatuses().map((status) =>
 		status.id === "herdr"
 			? paneHostFinding(status)
-			: status.id === "yazi"
-				? filesPaneFinding(status, filesEnabled)
-				: {
-						ok: true,
-						name: `external tool ${status.id}`,
-						detail: describeResolution(status),
-						level: status.resolution.source === "none" ? ("info" as const) : ("ok" as const),
-					},
+			: {
+					ok: true,
+					name: `external tool ${status.id}`,
+					detail: describeResolution(status),
+					level: status.resolution.source === "none" ? ("info" as const) : ("ok" as const),
+				},
 	);
-	return [...tools, yaziProfileFinding(filesEnabled, options.fix === true)];
-}
-
-/** The pinned files pane engine, never a PATH copy, sharing the resolution sentence with CLI and GUI. */
-function filesPaneFinding(status: ProgramStatus, filesEnabled: boolean): DoctorFinding {
-	const name = "files pane";
-	if (!filesEnabled) {
-		return { ok: true, name, level: "ok", detail: "disabled by settings" };
-	}
-	return {
-		ok: true,
-		name,
-		detail: describeResolution(status),
-		level: status.resolution.source !== "none" ? "ok" : status.supported ? "warn" : "info",
-	};
 }
 
 /**

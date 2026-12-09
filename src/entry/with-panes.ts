@@ -4,7 +4,7 @@
  * The panes extension's composition surface.
  *
  * This is the one module that statically imports panes-only code: the mux
- * domain (socket client, contract, yazi session machinery) and the interactive
+ * domain (socket client, contract) and the interactive
  * glue built on it. The orchestrator imports it dynamically, and only when
  * `isInsidePancodePaneHost` (src/core/pane-host-socket.ts) says the extension
  * is active, so a plain `pancode` boot never loads any of it. The built
@@ -19,4 +19,3 @@ export { createMuxDomainModule } from "../domains/panes/module.js";
 // The peer inbox rides the bridge's seam rather than opening one of its own.
 export { createMuxBridge, createPeerInbox } from "../interactive/mux-bridge.js";
 export { createPanesRuntime } from "../interactive/panes-runtime.js";
-export { createYaziBridge } from "../interactive/yazi-bridge.js";

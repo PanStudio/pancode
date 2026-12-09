@@ -254,17 +254,13 @@ export async function openUtilityPaneImpl(
 					...(env ? { env } : {}),
 					...(request.share !== undefined ? { share: request.share } : {}),
 					...(request.tab !== undefined ? { homeTabName: request.tab } : {}),
-					...(request.purpose === "files" ? { managedFiles: true } : {}),
 				});
 			} else if (request.where === "tab") {
 				const tabName = request.tab ?? request.name ?? request.label;
 				const workspaceId = detection.self.workspaceId ?? (await live.paneCurrent()).workspaceId;
 				const existingTab = await findLiveOwnedTab(live, ownedTabs, workspaceId, tabName);
-				if (existingTab?.managedFiles === true && request.purpose !== "files") {
-					return refusePlacement(`tab '${existingTab.name}' is reserved for the dedicated files view`);
-				}
 				let openedInExisting: MuxPaneRef | null = null;
-				if (existingTab && request.purpose !== "files") {
+				if (existingTab) {
 					const panes = await live.paneList(workspaceId);
 					const tabPanes = panes.filter((pane) => pane.tabId === existingTab.tabId);
 					const targetPane = tabPanes.filter((pane) => registry.owns(pane.paneId)).at(-1);
@@ -293,7 +289,6 @@ export async function openUtilityPaneImpl(
 						tabId: created.tab.tabId,
 						workspaceId,
 						name: tabName,
-						...(request.purpose === "files" ? { managedFiles: true } : {}),
 					});
 					// A brand-new tab is unsplit, so no split share was applied.
 					placement = {};
@@ -306,9 +301,6 @@ export async function openUtilityPaneImpl(
 					const workspaceId = detection.self.workspaceId ?? (await live.paneCurrent()).workspaceId;
 					const existingTab = await findLiveOwnedTab(live, ownedTabs, workspaceId, request.tab);
 					if (!existingTab) return refusePlacement(`no tab named '${request.tab}'`);
-					if (existingTab.managedFiles === true && request.purpose !== "files") {
-						return refusePlacement(`tab '${existingTab.name}' is reserved for the dedicated files view`);
-					}
 					const panes = await live.paneList(workspaceId);
 					const ownedTabPanes = panes.filter((pane) => pane.tabId === existingTab.tabId && registry.owns(pane.paneId));
 					const targetPane = ownedTabPanes.at(-1);
@@ -358,10 +350,10 @@ export async function openUtilityPaneImpl(
 						// Presentation is optional; a rename failure must not strand an otherwise healthy pane.
 					}
 				}
-				// The `role` token identifies adopted docks and the managed files tab.
-				// Owner `pid` is tagged only on docks and the managed files tab so
-				// crash-recovery orphan reaping never touches unrelated parked terminals.
-				const tagOwnerPid = request.dock !== undefined || purpose === "files";
+				// The `role` token identifies adopted docks. Owner `pid` is tagged only
+				// on docks so crash-recovery orphan reaping never touches unrelated
+				// parked terminals.
+				const tagOwnerPid = request.dock !== undefined;
 				await tagOwner(
 					live,
 					ref.paneId,

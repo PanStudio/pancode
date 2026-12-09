@@ -151,81 +151,6 @@ export const PINNED_PROGRAMS: ReadonlyArray<PinnedProgram> = [
 			},
 		],
 	},
-	{
-		id: "yazi",
-		version: "26.9.1",
-		summary: "terminal file manager; the file-picker pane preset",
-		homepage: "https://yazi-rs.github.io",
-		license: "MIT",
-		binaries: ["yazi", "ya"],
-		primaryBinary: "yazi",
-		displayName: "files pane",
-		// The files pane runs PanCode's own pinned copy only: an operator's yazi or ya
-		// on PATH is never resolved, whatever its version.
-		pinnedOnly: true,
-		// Stays at the pin. The managed profile PanCode generates (`yazi.toml`,
-		// `keymap.toml`, `init.lua`) and the DDS payload shapes a pick comes
-		// back in were driven end to end on this release only, and a profile
-		// schema mismatch degrades quietly into a file manager that opens and
-		// does the wrong thing. Never below 26.8.15 (GHSA-9g7f-j48q-ppp9).
-		minimumVersion: "26.9.1",
-		versionArgs: ["--version"],
-		downloads: {
-			"linux-x64": {
-				url: "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-x86_64-unknown-linux-gnu.zip",
-				sha256: "a02fe91d3304294048c681f010f1100856872a4e98ecf6927328e888d40a6ad2",
-				archive: "zip",
-				binaryMembers: {
-					yazi: "yazi-x86_64-unknown-linux-gnu/yazi",
-					ya: "yazi-x86_64-unknown-linux-gnu/ya",
-				},
-				documentMembers: ["yazi-x86_64-unknown-linux-gnu/LICENSE"],
-			},
-			"linux-arm64": {
-				url: "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-aarch64-unknown-linux-gnu.zip",
-				sha256: "02807f08d6b589b65b7516a4e259d83f5995d7a23bb12b3a155141385b370b3a",
-				archive: "zip",
-				binaryMembers: {
-					yazi: "yazi-aarch64-unknown-linux-gnu/yazi",
-					ya: "yazi-aarch64-unknown-linux-gnu/ya",
-				},
-				documentMembers: ["yazi-aarch64-unknown-linux-gnu/LICENSE"],
-			},
-			"darwin-x64": {
-				url: "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-x86_64-apple-darwin.zip",
-				sha256: "36e09036fcc446488d876d139a5e303f2443b82cfb6ac7dfcb43892d6fe6fa20",
-				archive: "zip",
-				binaryMembers: {
-					yazi: "yazi-x86_64-apple-darwin/yazi",
-					ya: "yazi-x86_64-apple-darwin/ya",
-				},
-				documentMembers: ["yazi-x86_64-apple-darwin/LICENSE"],
-			},
-			"darwin-arm64": {
-				url: "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-aarch64-apple-darwin.zip",
-				sha256: "3921182a21cceb0a505e5dac578e1487d48104caa5f114e9f8adf40b5a7289a9",
-				archive: "zip",
-				binaryMembers: {
-					yazi: "yazi-aarch64-apple-darwin/yazi",
-					ya: "yazi-aarch64-apple-darwin/ya",
-				},
-				documentMembers: ["yazi-aarch64-apple-darwin/LICENSE"],
-			},
-			// Same shape as the other three: two executables and a LICENSE at
-			// known member paths, so the installer needs nothing new to place it.
-			"win32-x64": {
-				url: "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-x86_64-pc-windows-msvc.zip",
-				sha256: "7c033e5f2de6355fd03d865319053fc97db780275974ed17653c057f5d0f8d21",
-				archive: "zip",
-				binaryMembers: {
-					yazi: "yazi-x86_64-pc-windows-msvc/yazi.exe",
-					ya: "yazi-x86_64-pc-windows-msvc/ya.exe",
-				},
-				documentMembers: ["yazi-x86_64-pc-windows-msvc/LICENSE"],
-			},
-		},
-		documents: [],
-	},
 ];
 
 /** The registry's platform key for the running process, or null when unmapped. */
@@ -251,28 +176,7 @@ export function findPinnedProgram(id: string): PinnedProgram | null {
 	return PINNED_PROGRAMS.find((entry) => entry.id === id) ?? null;
 }
 
-/** Normalize an executable lookup name: lowercase and strip a trailing `.exe` suffix. */
-export function normalizeProgramBinaryName(name: string): string {
-	const lower = name.toLowerCase();
-	return lower.endsWith(".exe") ? lower.slice(0, -4) : lower;
-}
-
-/**
- * The row that owns this executable name.
- *
- * Resolution is asked for by binary name (`ya` belongs to yazi), so the lookup
- * has to cover every name an entry installs, not just the tool id. Case-folding
- * and `.exe` stripping apply only to `pinnedOnly` (yazi/ya) aliases so Windows-cased
- * lookups for the files pane can never bypass the pin while non-files programs keep
- * exact matching.
- */
+/** The row that owns this executable name, so resolution covers every name an entry installs, not just the tool id. */
 export function findPinnedProgramByBinary(name: string): PinnedProgram | null {
-	const exact = PINNED_PROGRAMS.find((entry) => entry.binaries.includes(name));
-	if (exact !== undefined) return exact;
-	const normalized = normalizeProgramBinaryName(name);
-	return (
-		PINNED_PROGRAMS.find(
-			(entry) => entry.pinnedOnly === true && entry.binaries.some((bin) => bin.toLowerCase() === normalized),
-		) ?? null
-	);
+	return PINNED_PROGRAMS.find((entry) => entry.binaries.includes(name)) ?? null;
 }

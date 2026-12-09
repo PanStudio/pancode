@@ -3,7 +3,7 @@
 
 /**
  * The interactive application's presentation stage: the project trust card, the presentation and its
- * parts, the setting actions, the yazi bridge, the notice sinks and the attach controller.
+ * parts, the setting actions, the notice sinks and the attach controller.
  */
 
 import { detectEditorTerminal } from "../../core/editor-terminal.js";
@@ -12,14 +12,12 @@ import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
-import { createDockKeyGate } from "../../lib/panes/dock-keys.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
 import { createAgentsPeerRowsSource } from "../agents-peers.js";
 import { createAttachController } from "../attach-host.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, TURN_TIMING_ENTRY } from "../command-output.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
-import { pressFilesKey } from "../interactive-dock-keys.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
 import { focusedComponent, keyboardOwner } from "../keyboard-owner.js";
 import { createPanelRouter } from "../panel-router.js";
@@ -285,38 +283,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 			? { onCycleScopedModelBackward: withSettingFeedback(deps.onCycleScopedModelBackward) }
 			: {}),
 	};
-	// The dock keys. A first tap shows or hides at once and a second inside the
-	// window ends the process. A tap can also arrive from inside the dock (Alt+E in
-	// Yazi), where PanCode's own key handler is not the one that hears it; those
-	// hide the pane and hand the keyboard back to PanCode.
-	const dockKeys = createDockKeyGate();
-	// The factory arrives only when terminal panes are active (or in a test); a
-	// plain session has no deps.panes and no factory, and loads no yazi code.
-	const yaziBridge =
-		deps.panes && deps.createYaziBridge
-			? deps.createYaziBridge({
-					...(deps.mux ? { mux: deps.mux } : {}),
-					getDraft: () => editor.getText(),
-					setDraft: (text) => editor.setText(text),
-					requestRender: () => tui.requestRender(),
-					notice: (level, text) => notify(level, text, `files:${level}`),
-					getCwd: () => process.cwd(),
-					getSettings: () =>
-						deps.getSettings?.().interface.panes.files ?? {
-							mode: "companion",
-							profile: "managed",
-							followCwd: true,
-						},
-					stopUi: () => tui.stop(),
-					startUi: () => {
-						tui.start();
-						tui.requestRender(true);
-						terminalColors.refresh();
-					},
-					onDockKey: () => pressFilesKey(deps, notify, dockKeys, "dock"),
-				})
-			: null;
-	const detachYaziBridge = yaziBridge ? deps.attachYaziBridge?.(yaziBridge) : undefined;
 	scope.refreshPresentationFooter = () => footer.refresh();
 	scope.refreshOperatorUi = () => {
 		scope.scheduleOperatorMaintenance();
@@ -425,9 +391,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		io,
 		yoloActivation,
 		settingActions,
-		dockKeys,
-		yaziBridge,
-		detachYaziBridge,
 		agentProgress,
 		programStatus,
 		terminalColors,

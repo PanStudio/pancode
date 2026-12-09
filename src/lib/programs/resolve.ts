@@ -3,21 +3,13 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { programRoots, programVersionDir, statOrNull } from "./paths.js";
-import {
-	currentProgramPlatform,
-	findPinnedProgram,
-	findPinnedProgramByBinary,
-	normalizeProgramBinaryName,
-	PINNED_PROGRAMS,
-} from "./registry.js";
+import { currentProgramPlatform, findPinnedProgram, findPinnedProgramByBinary, PINNED_PROGRAMS } from "./registry.js";
 import { installedProgramVersions, verifyVendoredEntryBinary } from "./remove.js";
 import type { PinnedProgram, ProgramPathCandidate, ProgramResolution, ProgramStatus } from "./types.js";
 import { probeBinaryVersion, satisfiesMinimum } from "./version.js";
 
 /**
- * The shared resolution ladder: PATH, then the vendored pin, then nothing. A
- * row marked `pinnedOnly` (the files pane's yazi and ya) resolves only its
- * vendored pin, so the pane, doctor and profile lookups never run a PATH copy.
+ * The shared resolution ladder: PATH, then the vendored pin, then nothing.
  *
  * PATH comes first because a tool the operator installed themselves is the one
  * they maintain, and PanCode downloading a second copy of a program already on the
@@ -180,9 +172,7 @@ function findReleaseVendoredBinary(name: string): { binaryPath: string; version:
  * programs such as `panterm` then fall back to `<data>/tools/<id>/<version>/`.
  */
 export function resolveProgramBinary(name: string): ProgramResolution {
-	const normalized = normalizeProgramBinaryName(name);
-	const foldedPinned = PINNED_PROGRAMS.find((row) => row.pinnedOnly === true && row.id === normalized) ?? null;
-	const entry = findPinnedProgramByBinary(name) ?? findPinnedProgram(name) ?? foldedPinned;
+	const entry = findPinnedProgramByBinary(name) ?? findPinnedProgram(name);
 	if (entry === null) {
 		const found = findExecutableOnPath(name);
 		const vendored = findReleaseVendoredBinary(name);
@@ -216,10 +206,8 @@ export function resolveProgramBinary(name: string): ProgramResolution {
 		};
 	}
 	// An entry asked for by tool id resolves its primary binary; asked for by
-	// binary name it resolves that binary, so `ya` does not silently become `yazi`.
-	const binary =
-		entry.binaries.find((bin) => (entry.pinnedOnly === true ? bin.toLowerCase() === normalized : bin === name)) ??
-		entry.primaryBinary;
+	// binary name it resolves that binary rather than silently swapping in the primary one.
+	const binary = entry.binaries.find((bin) => bin === name) ?? entry.primaryBinary;
 	return resolveEntryBinary(entry, binary);
 }
 
@@ -236,9 +224,8 @@ function findVendoredBinary(entry: PinnedProgram, binary: string): string | null
 	return null;
 }
 
-/** The ladder for a known registry row and one of its binaries; a `pinnedOnly` row skips PATH entirely. */
+/** The ladder for a known registry row and one of its binaries. */
 function resolveEntryBinary(entry: PinnedProgram, binary: string): ProgramResolution {
-	if (entry.pinnedOnly === true) return resolvePinnedEntryBinary(entry, binary);
 	const pathCandidate = probePathCandidate(entry, binary);
 	const vendoredPath = findVendoredBinary(entry, binary);
 
@@ -309,26 +296,15 @@ export function pinnedProgramMissing(id: string): boolean {
 export function programStatus(entry: PinnedProgram): ProgramStatus {
 	const platform = currentProgramPlatform();
 	const supported = platform !== null && entry.downloads[platform] !== undefined;
-	const missingVendored = entry.binaries.filter((bin) => findVendoredBinary(entry, bin) === null);
-	const installed = missingVendored.length === 0;
-	const incomplete =
-		entry.pinnedOnly === true && missingVendored.length > 0 && missingVendored.length < entry.binaries.length;
-	const rawResolution = resolveEntryBinary(entry, entry.primaryBinary);
-	// A pinned-only multi-binary tool (e.g. yazi + ya) is only healthy when every pinned binary is present.
-	const resolution: ProgramResolution =
-		entry.pinnedOnly === true && !installed
-			? { source: "none", binaryPath: null, version: null, entry, pathCandidate: null, vendoredPath: null }
-			: rawResolution;
 	return {
 		id: entry.id,
 		version: entry.version,
 		license: entry.license,
 		platform,
 		supported,
-		installed,
+		installed: entry.binaries.every((bin) => findVendoredBinary(entry, bin) !== null),
 		installDir: programVersionDir(entry.id, entry.version),
-		resolution,
-		...(incomplete ? { missingBinaries: missingVendored } : {}),
+		resolution: resolveEntryBinary(entry, entry.primaryBinary),
 	};
 }
 
@@ -339,16 +315,15 @@ export function programStatuses(): ProgramStatus[] {
 
 /** The one command that fixes a tool PanCode cannot resolve. */
 export function installRemedy(id: string): string {
-	return id === "yazi" ? "pancode panes install" : `pancode programs install ${id}`;
+	return `pancode programs install ${id}`;
 }
 
 /**
  * What a rejected PATH copy was, and which floor it failed. Null when there is
  * no PATH copy or when the one there was accepted.
  *
- * The floors are deliberately conservative: they sit at the pin for herdr and
- * yazi because PanCode drives socket and plugin surfaces verified against only
- * that release. That is a defensible choice and a costly one, since it rejects
+ * The floors are deliberately conservative: herdr's sits at the pin because
+ * PanCode drives socket surfaces verified against only that release. That is a defensible choice and a costly one, since it rejects
  * binaries an operator installed themselves and that mostly work. The cost is
  * only payable if the rejection is legible, so every renderer of a rejection
  * names the path, the version found, and the floor it missed, and never reports
@@ -369,25 +344,6 @@ export function describeFloorRejection(status: ProgramStatus): string | null {
  */
 export function describeResolution(status: ProgramStatus): string {
 	const { resolution } = status;
-	const entry = resolution.entry;
-	if (entry?.pinnedOnly === true) {
-		const label = entry.displayName ?? status.id;
-		if (resolution.source === "vendored") {
-			return `${label} ${status.version} (PanCode's pinned copy) at ${resolution.binaryPath}`;
-		}
-		if (!status.supported) {
-			const platform = status.platform ?? `${process.platform}-${process.arch}`;
-			return `the ${label} is not available on this platform (${platform})`;
-		}
-		if (status.missingBinaries && status.missingBinaries.length > 0) {
-			return `${label} ${status.version} is incomplete (missing ${status.missingBinaries.join(", ")}); run \`${installRemedy(status.id)} --force\``;
-		}
-		const superseded = installedProgramVersions(status.id).filter((version) => version !== status.version);
-		if (superseded.length > 0) {
-			return `${label} ${superseded.join(", ")} is superseded by ${status.version}; run \`${installRemedy(status.id)}\``;
-		}
-		return `${label} ${status.version} is not installed; run \`${installRemedy(status.id)}\``;
-	}
 	const rejection = describeFloorRejection(status);
 	if (resolution.source === "path") {
 		const version = resolution.version ?? "unreadable version";

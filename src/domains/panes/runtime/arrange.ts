@@ -370,7 +370,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 
 		async renameTab(tabId: string, name: string): Promise<boolean> {
 			const owned = ownedTabs.get(tabId);
-			if (!owned || owned.managedFiles === true) return false;
+			if (!owned) return false;
 			return await attempt(
 				"renameTab",
 				async (live) => {

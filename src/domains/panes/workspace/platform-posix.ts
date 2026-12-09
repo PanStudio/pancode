@@ -190,16 +190,14 @@ function ensurePrivateDir(dir: string, uid: number): void {
 }
 
 /**
- * A candidate is usable only if the host's own subdirectory can be made in it
- * and written. An existing `$XDG_RUNTIME_DIR/pancode` under a read-only
- * fence passes the private-directory check, then fails with EROFS on the
- * session's subdirectory, which used to drop the launch to the plain terminal.
+ * A candidate is usable only if it can be written. An existing
+ * `$XDG_RUNTIME_DIR/pancode` under a read-only fence passes the private-directory
+ * check, then fails with EROFS when the host binds its socket there, which would
+ * drop the launch to the plain terminal.
  */
-function ensureWritableRuntime(candidate: string, session: string, uid: number): void {
+function ensureWritableRuntime(candidate: string, uid: number): void {
 	ensurePrivateDir(candidate, uid);
-	const own = posixHostRuntimeDir(join(candidate, `${session}.sock`));
-	ensurePrivateDir(own, uid);
-	const probe = join(own, `.probe-${process.pid}`);
+	const probe = join(candidate, `.probe-${process.pid}`);
 	writeFileSync(probe, "", { flag: "w", mode: 0o600 });
 	rmSync(probe, { force: true });
 }
@@ -219,7 +217,7 @@ function runtimeDir(
 				(r) => r !== undefined && candidate.startsWith(`${r}/`),
 			);
 			if (underPancode) makeDirectorySync(dirname(candidate), 0o700);
-			ensureWritableRuntime(candidate, session, uid);
+			ensureWritableRuntime(candidate, uid);
 			return candidate;
 		} catch {
 			// Try the next candidate runtime directory.
@@ -355,11 +353,6 @@ function hostSocketPath(
 	return socketPath;
 }
 
-/** Keep DDS sockets short enough for Unix, beside this host's socket but never shared with another host. */
-export function posixHostRuntimeDir(socketPath: string): string {
-	return join(dirname(socketPath), basename(socketPath, ".sock").replace(/^pancode-/u, ""));
-}
-
 export function createPosixHostPlatform(options: PosixHostOptions = {}): MuxHostPlatform {
 	const platform = options.platform ?? process.platform;
 	const uid = (): number => options.uid ?? process.getuid?.() ?? 0;
@@ -374,8 +367,6 @@ export function createPosixHostPlatform(options: PosixHostOptions = {}): MuxHost
 			ensurePrivateDir(root, owner);
 			const pancodeRoots = { state: stateDir(), ...(cacheDir ? { cache: cacheDir() } : {}) };
 			const socketPath = hostSocketPath(root, env, session, platform, owner, pancodeRoots);
-			const privateRuntime = posixHostRuntimeDir(socketPath);
-			ensurePrivateDir(privateRuntime, owner);
 			const configHome = join(root, "config");
 			const stateHome = join(root, "state");
 			makeDirectorySync(join(configHome, "herdr"), 0o700);
@@ -399,7 +390,7 @@ export function createPosixHostPlatform(options: PosixHostOptions = {}): MuxHost
 				configPath: join(configHome, "herdr", "config.toml"),
 				shell: { defaultShell: shim, shellMode: "non_login" },
 				sessionFile: join(configHome, "herdr", "session.json"),
-				disposableDirs: [root, privateRuntime],
+				disposableDirs: [root],
 				cleanupArgs: null,
 			};
 		},

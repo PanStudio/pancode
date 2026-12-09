@@ -89,8 +89,6 @@ export interface InteractiveInputRuntimeDeps {
 		cycleScopedModelBackward(): void;
 		/** Convert the newest attached dispatch into a detached batch and notice the outcome. */
 		backgroundActiveDispatch(): void;
-		/** Toggle the files pane; the application decides what "inactive" says. */
-		toggleFilesPane(): void;
 		/** Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. */
 		toggleSidebar?(options?: { readonly fromLeader?: boolean }): boolean;
 		/** Currently rendered column width of the pinned side rail (`0` when hidden or unmounted). */
@@ -232,7 +230,6 @@ const COMPOSER_OPTION_ACTIONS: ReadonlyArray<PancodeKeybinding> = [
 	"pancode.hub.toggle",
 	"pancode.status.toggle",
 	"pancode.dispatchBoard.toggle",
-	"pancode.files.toggle",
 	"pancode.board.toggle",
 	"pancode.queue.open",
 	"pancode.editor.external",
@@ -490,7 +487,6 @@ function buildKeyActionDeps(
 		openTasks: deps.overlay.openTasksOverlayState,
 		openDecisions: deps.overlay.openDecisionsOverlayState,
 		backgroundDispatch: deps.actions.backgroundActiveDispatch,
-		toggleFilesPane: deps.actions.toggleFilesPane,
 		...(deps.actions.toggleBoard ? { toggleBoard: deps.actions.toggleBoard } : {}),
 		openModelSelector: deps.overlay.openModelOverlayState,
 		openHub: deps.overlay.openSkillsHubState,

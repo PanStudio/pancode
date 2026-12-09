@@ -92,27 +92,9 @@ export function panesModeFinding(
 }
 
 export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promise<DoctorFinding[]> {
-	let filesTabRow: DoctorFinding = {
-		ok: true,
-		name: "files tab",
-		detail: "off",
-	};
 	let allowEditorTerminal = false;
-	const editor = detectEditorTerminal(env);
 	try {
-		const panes = readSettings().interface.panes;
-		allowEditorTerminal = panes.inEditorTerminal;
-		if (panes.files.enabled) {
-			const inactive =
-				editor !== null && !allowEditorTerminal && !isInsidePancodePaneHost(env)
-					? `; inactive in ${editor.name} integrated terminal`
-					: "";
-			filesTabRow = {
-				ok: true,
-				name: "files tab",
-				detail: `enabled (${panes.files.mode}, ${panes.files.profile} profile${inactive})`,
-			};
-		}
+		allowEditorTerminal = readSettings().interface.panes.inEditorTerminal;
 	} catch {
 		// An unreadable settings file is already reported by the settings row;
 		// this section answers on the shipped default (off) rather than throwing.
@@ -121,7 +103,7 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 	// Outside PanCode's own pane host there is no private host socket to probe: bare
 	// `pancode` opens its own host in a plain terminal or stays plain inside another multiplexer.
 	if (!isInsidePancodePaneHost(env)) {
-		return [panesModeFinding(env, null, { allowEditorTerminal }), filesTabRow];
+		return [panesModeFinding(env, null, { allowEditorTerminal })];
 	}
 
 	// Detection is the same path the interactive boot runs, so this row is the
@@ -153,7 +135,6 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 			: samePaneHostRow(paneHostFinding(programStatus(entry), "panes binary")),
 	);
 
-	findings.push(filesTabRow);
 	findings.push(journalWritabilityFinding());
 	return findings;
 }

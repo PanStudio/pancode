@@ -645,27 +645,6 @@ function Install-Pancode {
 		} else {
 			WarnOptional "terminal panes are not set up yet. PanCode runs in the plain terminal until you run: pancode panes install"
 		}
-		# The same document reports the files pane separately under filesPane.
-		$filesPane = Get-JsonProp $panes "filesPane"
-		$rawFilesOk = Get-JsonProp $filesPane "ok"
-		$filesOk = ($rawFilesOk -is [bool]) -and $rawFilesOk
-		$filesFailureKind = [string](Get-JsonProp $filesPane "failureKind")
-		$filesMessage = [string](Get-JsonProp $filesPane "message")
-		$filesPruneRaw = Get-JsonProp $filesPane "pruneFailed"
-		$filesPruneFailed = if ($null -ne $filesPruneRaw) { @($filesPruneRaw).Count } else { 0 }
-		if ($filesPane -and $filesOk) {
-			$filesMsg = if ($filesMessage) { $filesMessage } else { "files pane ready" }
-			if ($filesPruneFailed -gt 0) { WarnOptional $filesMsg } else { Ok $filesMsg }
-		} elseif ($paneOffline -and $filesPane -and $filesFailureKind -eq "offline") {
-			WarnOptional "the files pane was not set up because a bundle install makes no network call; run 'pancode panes install' when online"
-		} elseif ($filesPane -and $filesFailureKind -eq "unsupported" -and $filesMessage) {
-			WarnOptional $filesMessage
-		} elseif ($filesPane -and $filesMessage) {
-			WarnOptional "$filesMessage; retry with: pancode panes install"
-		} else {
-			WarnOptional "the files pane is not set up yet; run: pancode panes install"
-		}
-
 		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before GUI
 		# background/Start Menu setup so the Start Menu entry finds and targets PanTerm (I-6 d/e).
 		if ($pantermSupported -and -not $pantermReused -and $pantermArchive) {

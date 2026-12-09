@@ -535,8 +535,7 @@ async function refreshPanesAfterUpgrade(presenter: InstallPresenter): Promise<vo
 		isVerifiedProgramPin,
 	} = await import("../lib/programs/index.js");
 	const herdrVersions = installedProgramVersions("herdr");
-	const yaziVersions = installedProgramVersions("yazi");
-	if (herdrVersions.length === 0 && yaziVersions.length === 0) return;
+	if (herdrVersions.length === 0) return;
 
 	const platform = currentProgramPlatform();
 	if (platform === null) return;
@@ -561,32 +560,6 @@ async function refreshPanesAfterUpgrade(presenter: InstallPresenter): Promise<vo
 				}
 			} catch {
 				presenter.warn(`Terminal pane host could not be updated: ${describePaneHostInstallFailure("other")}`);
-				needsRetry = true;
-			}
-		}
-	}
-
-	const yaziPin = findPinnedProgram("yazi");
-	if (yaziPin !== null && yaziPin.downloads[platform] !== undefined) {
-		const needsYazi = !isVerifiedProgramPin("yazi") || yaziVersions.some((version) => version !== yaziPin.version);
-		if (needsYazi) {
-			try {
-				const res = await installProgram("yazi");
-				const failedPrune = res.pruneFailed.map((item) => item.version);
-				if (!res.ok) {
-					presenter.warn(
-						`Files pane could not be updated: ${describePaneHostInstallFailure(res.failureKind, "files pane")}`,
-					);
-					needsRetry = true;
-				} else if (failedPrune.length > 0) {
-					presenter.warn(
-						`Files pane ${res.version} ready, but could not remove older ${failedPrune.length === 1 ? "version" : "versions"} ${failedPrune.join(", ")}`,
-					);
-				} else if (!res.skipped) {
-					presenter.completedStep(`Updated files pane to ${res.version}`);
-				}
-			} catch {
-				presenter.warn(`Files pane could not be updated: ${describePaneHostInstallFailure("other", "files pane")}`);
 				needsRetry = true;
 			}
 		}

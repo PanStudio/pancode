@@ -206,15 +206,13 @@ type SlashCommandVariant =
 	/** `/panes`: mode, health, pane inventory, effective settings. */
 	| { kind: "panes" }
 	/** A preset the model may also ask for, or operator-only argv. Never both. */
-	| { kind: "panes-open"; preset?: PanesPresetId; argv?: ReadonlyArray<string>; once?: boolean }
+	| { kind: "panes-open"; preset?: PanesPresetId; argv?: ReadonlyArray<string> }
 	| { kind: "peer-pane"; peer: PanePeerId; brief?: string; cwd?: string }
 	/** Toggle zoom on a PanCode-owned pane. */
 	| { kind: "panes-zoom"; target: string }
 	| { kind: "panes-close"; target: string }
 	/** Bare `/panes peer`: the peers this machine can open. */
 	| { kind: "panes-peers" }
-	/** `/files`: open, reveal, or focus the full-window files tab; `hide` parks it with Yazi running; `close` ends it; `pick` borrows it for one selection. */
-	| { kind: "files"; action: "toggle" | "open" | "hide" | "close" | "pick" }
 	| { kind: "board"; action: "toggle" | "hide" | "close" | { view: string } }
 	| { kind: "thinking-set"; level: string }
 	| { kind: "thinking-picker" }
@@ -624,9 +622,8 @@ interface SessionCommandContext {
 	/** Open `/view`, the full observability artifact viewer. */
 	openView?: (filter?: string) => void;
 	/**
-	 * The pane layer's operator surface. It remains present when mux resolves to
-	 * `none` because the Yazi preset can borrow the terminal for one selection;
-	 * absent only when the host did not compose pane operations at all.
+	 * The pane layer's operator surface; absent when the host did not compose
+	 * pane operations at all.
 	 */
 	panes?: PanesOperations;
 	/** The attach socket behind `/attach`. Absent outside the interactive terminal. */

@@ -177,7 +177,6 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 			cycleScopedModelForward: noop,
 			cycleScopedModelBackward: noop,
 			backgroundActiveDispatch: noop,
-			toggleFilesPane: noop,
 			openQueueNavigator: noop,
 		},
 		overlay: {
@@ -1369,7 +1368,6 @@ it("extracts literal redacted approval commands and routes pancode.command.copy 
 			cycleScopedModelForward: noop,
 			cycleScopedModelBackward: noop,
 			backgroundActiveDispatch: noop,
-			toggleFilesPane: noop,
 			openQueueNavigator: noop,
 			hasApprovalCommand: () => clipboard.latest() !== null,
 			copyCommand: () => {

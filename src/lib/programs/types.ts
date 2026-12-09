@@ -83,14 +83,6 @@ export interface PinnedProgram {
 	downloads: Readonly<Partial<Record<ProgramPlatform, PinnedProgramDownload>>>;
 	/** Documents fetched alongside the asset. Usually empty. */
 	documents: ReadonlyArray<PinnedProgramDocument>;
-	/** User-facing feature name for status/diagnostic rows (e.g. "files pane") instead of the binary id. */
-	displayName?: string;
-	/**
-	 * True when the tool is part of PanCode rather than borrowed from the operator: every lookup
-	 * resolves only PanCode's vendored pin, never a PATH copy, and a pin bump deletes only the
-	 * version directories that hold PanCode's own install receipt for that version.
-	 */
-	pinnedOnly?: true;
 }
 
 /** Where a resolved binary came from. */
@@ -129,6 +121,4 @@ export interface ProgramStatus {
 	installed: boolean;
 	installDir: string;
 	resolution: ProgramResolution;
-	/** Binaries missing from an otherwise partially present vendored pin (e.g. `ya` absent beside `yazi`). */
-	missingBinaries?: ReadonlyArray<string>;
 }

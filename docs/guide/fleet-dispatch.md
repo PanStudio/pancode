@@ -506,7 +506,7 @@ machines.
 
 If you launch bare `pancode` directly over `ssh -tt` (not inside `herdr`,
 `tmux`, `zellij` or `screen`), PanCode opens its own private pane host on the
-workstation ([Panes and the Files Pane](panes-and-files.md)):
+workstation ([Panes](panes-and-files.md)):
 
 - When the SSH link drops (`SIGHUP`), PanCode detaches the SSH client and leaves
   the hosted session and its panes running on the workstation. Closing a local

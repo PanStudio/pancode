@@ -70,8 +70,6 @@ const SETTINGS_CHOICE_LABELS: Readonly<Record<string, Readonly<Record<string, st
 	"interface.fullscreenScrollbar": { hidden: "Hidden", auto: "Automatic", always: "Always" },
 	"interface.smoothStreaming": { off: "Off", auto: "Automatic", on: "On" },
 	"interface.exitSummary": { on: "On", off: "Off" },
-	"interface.panes.files.mode": { companion: "Stay open", chooser: "Choose once" },
-	"interface.panes.files.profile": { managed: "PanCode theme", user: "My file manager" },
 	"fleet.worktrees.root": { disk: "Disk", tmpfs: "Memory", auto: "Automatic" },
 	"integrations.git.commitAuthor": { auto: "Automatic", human: "Always me" },
 };

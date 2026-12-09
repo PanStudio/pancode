@@ -37,9 +37,6 @@ const HOT_RELOAD_FIELDS = new Set<string>([
 	"interface.autoUpdate",
 	"integrations.git.commitAttribution",
 	"integrations.git.commitAuthor",
-	// The bridge reads these on every explicit open; no mux re-detection is
-	// needed because the pane layer's rung is settled once at boot.
-	"interface.panes.files",
 	// The watchdog registration reads its settings live on every trigger, so
 	// enabling it, changing its connection, or changing its cadence takes effect on the
 	// next turn boundary without a restart or a session-routing patch.

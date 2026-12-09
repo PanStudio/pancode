@@ -412,8 +412,8 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	const dispatchBackground = createDispatchBackgroundRegistry();
 	// One `PanesOperations` instance drives both the `panes` tool and the
 	// `/panes` slash command, so the model and the operator cannot be told
-	// different things about the same pane. It also owns the no-mux Yazi chooser,
-	// while model tool registration below remains gated on a live pane host.
+	// different things about the same pane. Model tool registration below
+	// remains gated on a live pane host.
 	const panes =
 		withPanes && mux
 			? withPanes.createPanesRuntime({

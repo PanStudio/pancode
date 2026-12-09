@@ -7,12 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { isPancodeHostSocket } from "../../src/core/pane-host-socket.js";
-import { parseTomlDocument } from "../../src/core/toml.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { socketTransportPath } from "../../src/domains/panes/socket-client.js";
 import { workspaceSessionFor } from "../../src/domains/panes/workspace/exit-marker.js";
 import { createWin32HostPlatform, win32PaneLaunch } from "../../src/domains/panes/workspace/platform-win32.js";
-import { renderYaziKeymap } from "../../src/domains/panes/yazi/profile.js";
 
 /**
  * The Windows pane host: herdr's own named session, whose named pipe is named
@@ -134,8 +132,8 @@ describe("win32 utility pane launch", () => {
 	const wrap = (run: string) => `Remove-Item Env:PANCODE_PANE_RUN; Clear-Host; try { ${run} } finally { exit }`;
 
 	it("carries the command in the pane's environment and types only a line that is inert elsewhere", () => {
-		deepStrictEqual(win32PaneLaunch(["C:\\tools\\yazi.exe", "--chooser-file", "C:\\a b\\it's"]), {
-			env: { PANCODE_PANE_RUN: wrap("& 'C:\\tools\\yazi.exe' '--chooser-file' 'C:\\a b\\it''s'") },
+		deepStrictEqual(win32PaneLaunch(["C:\\tools\\viewer.exe", "--out-file", "C:\\a b\\it's"]), {
+			env: { PANCODE_PANE_RUN: wrap("& 'C:\\tools\\viewer.exe' '--out-file' 'C:\\a b\\it''s'") },
 			line: "if ($env:PANCODE_PANE_RUN) { iex $env:PANCODE_PANE_RUN }",
 		});
 		strictEqual(win32PaneLaunch([]), null);
@@ -216,22 +214,5 @@ describe("win32 detach", () => {
 		strictEqual(client.kills.length, 0);
 		deepStrictEqual(term.written, []);
 		deepStrictEqual(term.raw, []);
-	});
-});
-
-describe("win32 files pane keymap", () => {
-	it("hands cmd.exe a quoted ya.exe and %-escaped variables, so Ctrl+Y, Enter and Alt+E reach PanCode", () => {
-		const ya = "C:\\Users\\Jo Doe\\AppData\\Local\\pancode\\tools\\yazi\\ya.exe";
-		const doc = parseTomlDocument(renderYaziKeymap(ya, "win32")) as { mgr: { prepend_keymap: { run: string }[] } };
-		deepStrictEqual(
-			doc.mgr.prepend_keymap.map((chord) => chord.run),
-			[
-				`shell -- "${ya}" pub-to %%YAZI_ID%% pancode-pick --list %%PANCODE_YAZI_PICK_TOKEN%% %s`,
-				`plugin pancode-enter -- '"${ya}" pub-to %%YAZI_ID%% pancode-pick --list %%PANCODE_YAZI_PICK_TOKEN%% %s'`,
-				`shell -- "${ya}" pub-to %%YAZI_ID%% pancode-dock --list %%PANCODE_YAZI_PICK_TOKEN%%`,
-				"shell --interactive --cursor=0 -- >NUL 2>&1",
-				"shell --block --interactive --cursor=0 -- >CON 2>&1",
-			],
-		);
 	});
 });

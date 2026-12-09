@@ -18,7 +18,6 @@ Press `?` on an empty composer to open the key card. Three rules govern every gl
 | `Alt+L` | `l` | Toggle the Hub | `/hub` |
 | `Alt+U` | `u` | Open or fold session Details | |
 | `Alt+W` | `w` | Agents hub (in-process) | `/fleet` |
-| `Alt+E` | `e` | Files pane | `/files` |
 | `Alt+K` | `k` | Board panel (in-process) | `/board` |
 | `Alt+S` | `s` | Send now (interrupt with draft or flush queue) | |
 | `Alt+Q` | `q` | Queue navigator | |
@@ -54,11 +53,11 @@ At interactive startup, PanCode inspects environment variables and the host plat
 | iTerm2 (macOS) | `TERM_PROGRAM=iTerm.app`, `LC_TERMINAL=iTerm2`, or `__CFBundleIdentifier=com.googlecode.iterm2` | Left Option defaults to Normal (composes characters) | Negotiates CSI-u; uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters; accepts US Option aliases | Settings › Profiles › Keys › General › Left Option key: **Esc+** |
 | Ghostty | `TERM_PROGRAM=ghostty`, `GHOSTTY_RESOURCES_DIR`, or `TERM=xterm-ghostty` | On macOS, Option composes characters by default | Negotiates kitty / CSI-u; uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `macos-option-as-alt = true` |
 | GNOME Terminal (and VTE) | `GNOME_TERMINAL_SCREEN` (`VTE_VERSION` for generic VTE) | `Alt` mnemonics and `F10` only when enabled | Uses `Ctrl+G`; native `Alt+<letter>` | Preferences › General: turn off **Enable mnemonics** and the menu accelerator key |
-| Konsole | `KONSOLE_VERSION` | Menu bar takes `Alt+E` (Edit) and `Alt+S` (Settings) | Uses `Ctrl+G`; spells `Ctrl+G E` and `Ctrl+G S`, native `Alt` for other letters | Hide the menu bar (`Ctrl+Shift+M`) |
+| Konsole | `KONSOLE_VERSION` | Menu bar takes `Alt+S` (Settings) | Uses `Ctrl+G`; spells `Ctrl+G S`, native `Alt` for other letters | Hide the menu bar (`Ctrl+Shift+M`) |
 | kitty | `KITTY_WINDOW_ID` or `TERM=xterm-kitty` | On macOS, Option composes characters by default | Negotiates kitty protocol (flags 7); uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `macos_option_as_alt yes` in `kitty.conf` |
 | WezTerm | `TERM_PROGRAM=WezTerm` | Nothing on the `?` card (left Option sends Alt by default on macOS) | Negotiates kitty / CSI-u; uses `Ctrl+G`; native `Alt+<letter>` | None needed |
 | Alacritty | `ALACRITTY_WINDOW_ID` or `TERM=alacritty` | On macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `[window] option_as_alt = "Both"` |
-| JetBrains (Windows, Linux) | `TERMINAL_EMULATOR=JetBrains-JediTerm` | Main-menu mnemonics take `Alt+E`, `Alt+U`, `Alt+W`, and `Alt+G` | Uses `Ctrl+G`; spells `Ctrl+G E`, `Ctrl+G U`, `Ctrl+G W`, and `Ctrl+G G` | Settings › Tools › Terminal › **Override IDE shortcuts** |
+| JetBrains (Windows, Linux) | `TERMINAL_EMULATOR=JetBrains-JediTerm` | Main-menu mnemonics take `Alt+U`, `Alt+W`, and `Alt+G` | Uses `Ctrl+G`; spells `Ctrl+G U`, `Ctrl+G W`, and `Ctrl+G G` | Settings › Tools › Terminal › **Override IDE shortcuts** |
 | JetBrains (macOS) | `TERMINAL_EMULATOR=JetBrains-JediTerm` on macOS | Option composes characters by default | Uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters; accepts US Option aliases | Settings › Tools › Terminal › **Use Option as Meta key** (and **Override IDE shortcuts**) |
 | Zed | `ZED_TERM` | On macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `"terminal": { "option_as_meta": true }` |
 | Warp | `TERM_PROGRAM=WarpTerminal` | Own editor shortcuts; on macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: Settings › Features › Keys › **Left Option key is Meta** |
@@ -103,7 +102,7 @@ On macOS hosts where Option composes characters by default (Terminal.app, iTerm2
 | `Option+T` | `†` | `Alt+T` (permission prompt: terms) |
 | `Option+V` | `√` | `Alt+V` (permission prompt: inspect details) |
 
-**Send now** (`Alt+S`) and **Stop turn** (`Alt+X`) are excluded so Option aliases never submit a draft or discard a turn; they keep only their real `Alt` key and the actions menu leader (`Ctrl+G S` and `Ctrl+G X`, or `Ctrl+\ S` and `Ctrl+\ X`). `Option+E` and `Option+U` are dead keys on the US macOS layout and emit no usable character on their own. Open Files and Details through the actions menu (`Ctrl+G E` and `Ctrl+G U`, or `Ctrl+\ E` and `Ctrl+\ U` in VS Code and zellij), or enable Option as Meta in your terminal.
+**Send now** (`Alt+S`) and **Stop turn** (`Alt+X`) are excluded so Option aliases never submit a draft or discard a turn; they keep only their real `Alt` key and the actions menu leader (`Ctrl+G S` and `Ctrl+G X`, or `Ctrl+\ S` and `Ctrl+\ X`). `Option+U` is a dead key on the US macOS layout and emits no usable character on its own. Open Details through the actions menu (`Ctrl+G U`, or `Ctrl+\ U` in VS Code and zellij), or enable Option as Meta in your terminal.
 
 ## Known limits
 

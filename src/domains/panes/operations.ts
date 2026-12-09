@@ -20,29 +20,17 @@ import type { PanePeerId } from "../../core/pane-peers.js";
 import type { DockSlot } from "./dock-controller.js";
 import type { MuxPaneKind, MuxPanePlacement, MuxPanePurpose, MuxTabLayout, PanesShareCapReason } from "./types.js";
 
-export const PANES_VIEWS = ["files", "logs", "shell"] as const;
+export const PANES_VIEWS = ["logs", "shell"] as const;
 export type PanesViewId = (typeof PANES_VIEWS)[number];
 
-/**
- * Utility pane presets, in the order `/panes open` lists them.
- *
- * The files preset is a PanCode surface named for what it does; yazi is
- * the engine behind it and shows up only in the install command, because
- * that is the registry id an operator types.
- */
+/** Utility pane presets, in the order `/panes open` lists them. */
 export const PANES_PRESETS = [
 	{
-		id: "files",
-		/** Probed through the toolchain resolution ladder before the pane is split. */
-		binary: "yazi",
-		summary: "file view rooted at the workspace; picks land in the composer",
-		/** Printed verbatim when the probe finds nothing. */
-		installHint: "pancode panes install",
-	},
-	{
 		id: "logs",
+		/** Probed through the toolchain resolution ladder before the pane is split. */
 		binary: "tail",
 		summary: "follow the newest dispatched run's event journal",
+		/** Printed verbatim when the probe finds nothing. */
 		installHint: "install coreutils so `tail` is on PATH",
 	},
 	{
@@ -88,12 +76,6 @@ export interface PanesInventoryEntry {
 /** Effective pane settings, as `/panes` prints them. */
 export interface PanesEffectiveSettings {
 	journal: boolean;
-	yazi: {
-		enabled: boolean;
-		mode: "companion" | "chooser";
-		profile: "managed" | "user";
-		followCwd: boolean;
-	};
 }
 
 /** One managed dock's live geometry, flattened for `/panes` status. */
@@ -117,22 +99,12 @@ export interface PanesDockReport {
 	detail?: string;
 }
 
-/** File-pane return-path state flattened for `/panes` and the model tool. */
-export interface PanesYaziStatus {
-	mode: "companion" | "chooser" | "closed";
-	paneId: string | null;
-	paneCwd: string | null;
-	lastLineAt: number | null;
-	droppedLines: number;
-}
-
 /** What `/panes` with no subcommand answers. */
 export interface PanesStatus {
 	available: boolean;
 	/** Why the mux resolved the way it did, straight from detection. */
 	reason: string;
 	settings: PanesEffectiveSettings;
-	yazi: PanesYaziStatus;
 	/** Managed docks with live geometry; empty below the layout tier. */
 	docks: ReadonlyArray<PanesDockStatus>;
 	panes: ReadonlyArray<PanesInventoryEntry>;
@@ -313,45 +285,6 @@ export type PanesCloseResult =
 	| { status: "unavailable"; reason: string };
 
 /**
- * Interactive-only controller attached after the composer and TUI exist.
- *
- * This structural interface stays in the shared leaf so the panes domain does
- * not import the interactive implementation and the tool does not gain a path
- * into `src/interactive/**`.
- */
-export interface PanesYaziController {
-	open(options?: {
-		once?: boolean;
-		/** Start parked in the hidden tab, with no tab-bar change and no focus move. */
-		hidden?: boolean;
-		/** Move keyboard focus to the files tab (default true unless hidden). */
-		focus?: boolean;
-	}): Promise<
-		| { status: "opened"; mode: "companion" | "chooser"; paneId: string | null; existing: boolean; revealed?: boolean }
-		| { status: "missing-binary"; binary: "yazi" | "ya"; detail: string }
-		| { status: "profile-error"; reason: string }
-		| { status: "unavailable"; reason: string }
-	>;
-	/** Park the files tab out of sight with Yazi still running where it was. */
-	hide(): Promise<{ status: "hidden" } | { status: "unavailable"; reason: string }>;
-	/** End the files tab for real, parked or not; false when nothing was open. */
-	close(): Promise<boolean>;
-	/** True while a files tab the host still reports is running, visible or parked. */
-	isOpen(): boolean;
-	visibility(): "visible" | "hidden" | "closed";
-	status(): Readonly<PanesYaziStatus>;
-}
-
-/** What `/files` and the files keybinding settle to. */
-export type PanesFilesResult =
-	| { status: "opened"; paneId: string | null; existing: boolean; revealed?: boolean }
-	| { status: "hidden" }
-	| { status: "closed" }
-	| { status: "missing-binary"; binary: string; installHint: string; detail: string }
-	| { status: "refused"; reason: string }
-	| { status: "unavailable"; reason: string };
-
-/**
  * The operations both callers drive. The tool sees a narrower door: its schema
  * has no argv field at all, and `open` refuses one even if a caller fabricates
  * it.
@@ -366,7 +299,6 @@ export interface PanesOperations {
 		command?: string;
 		/** Narrow a command pane's sandbox policy to read-only (tightening-only; ignored otherwise). */
 		readOnly?: boolean;
-		once?: boolean;
 		name?: string;
 		where?: MuxPanePlacement;
 		tab?: string;
@@ -407,8 +339,8 @@ export interface PanesOperations {
 	close(target: string): Promise<PanesCloseResult>;
 	/**
 	 * Read, prompt, interrupt and wait on a peer PanCode handed off to. All match
-	 * like `close` but only among handoff panes, so a shell or files pane is
-	 * never a target.
+	 * like `close` but only among handoff panes, so a shell pane is never a
+	 * target.
 	 *
 	 * `send` has exactly two forms and never both at once. `text` is a prompt.
 	 * For a PanCode peer it goes through that peer's own inbox onto its turn
@@ -440,15 +372,6 @@ export interface PanesOperations {
 	}): Promise<PanesOutputWaitResult>;
 	/** Read recent output from a command pane by exact name. */
 	readCommand(target: string, lines?: number): Promise<PanesCommandReadResult>;
-	/**
-	 * The dedicated files tab as one operator verb. `toggle` and `open` open,
-	 * reveal, or focus the full-window `files` tab and move the keyboard in;
-	 * `hide` parks it with Yazi still running; `close` ends the process; `pick`
-	 * borrows it for one selection.
-	 */
-	files(action: "toggle" | "open" | "hide" | "close" | "pick"): Promise<PanesFilesResult>;
 	/** Live state of every dock. */
 	docks(): Promise<ReadonlyArray<PanesDockReport>>;
-	/** Bind the composer-facing Yazi bridge without rebuilding this shared object. */
-	attachYazi(controller: PanesYaziController): () => void;
 }

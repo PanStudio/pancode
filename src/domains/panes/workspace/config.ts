@@ -20,7 +20,9 @@ import { dirname, join } from "node:path";
 import type { OutputStyle } from "../../../core/defaults.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
-import { renderHerdrThemeBlock } from "../yazi/theme.js";
+import { terminalBackground } from "../../../core/terminal-background.js";
+import { roleHex, type SemanticRole } from "../../../core/theme-roles.js";
+import type { ThemeBackground } from "../../../core/theme-token-hex.js";
 import { pancodeHostSessionOf } from "./exit-marker.js";
 import { type MuxHostPlatform, muxHostPlatform, type PaneShellSettings } from "./platform.js";
 
@@ -81,6 +83,22 @@ const CHROME: Readonly<
 };
 
 const toml = (value: string): string => JSON.stringify(value);
+
+/**
+ * PanCode's palette as a `[theme.custom]` block for PanCode's managed pane host
+ * config, drawn for the terminal background PanCode detected (dark when unknown).
+ */
+function renderHerdrThemeBlock(background: ThemeBackground = terminalBackground() ?? "dark"): string {
+	const hex = (role: SemanticRole) => roleHex(role, background);
+	return `[theme.custom]
+accent = "${hex("selectedOption")}"
+green = "${hex("success")}"
+red = "${hex("error")}"
+yellow = "${hex("warning")}"
+selection_bg = "${hex("selectionBackground")}"
+active_row_bg = "${hex("raisedSurface")}"
+`;
+}
 
 /**
  * The managed config, as text.

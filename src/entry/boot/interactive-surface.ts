@@ -185,7 +185,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		),
 		...(mux ? { mux } : {}),
 		...(panes ? { panes } : {}),
-		...(panes ? { attachYaziBridge: (bridge) => panes.attachYazi(bridge) } : {}),
 		// The interactive surface never imports the panes glue itself; the
 		// factories arrive only on an active boot, through the same dynamic
 		// import that loaded the mux domain.
@@ -193,7 +192,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 			? {
 					createMuxBridge: withPanes.createMuxBridge,
 					createPeerInbox: withPanes.createPeerInbox,
-					createYaziBridge: withPanes.createYaziBridge,
 				}
 			: {}),
 		toolRegistry,

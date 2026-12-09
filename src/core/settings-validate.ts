@@ -1244,30 +1244,10 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			if (!isRecord(ui.panes)) issues.add("interface.panes", `expected a map, got ${describe(ui.panes)}`);
 			else {
 				const panes = ui.panes;
-				issues.unknownKeys("interface.panes", panes, ["inEditorTerminal", "files"]);
+				issues.unknownKeys("interface.panes", panes, ["inEditorTerminal"]);
 				if ("inEditorTerminal" in panes) {
 					const parsed = expectBoolean(issues, "interface.panes.inEditorTerminal", panes.inEditorTerminal);
 					if (parsed !== undefined) settings.interface.panes.inEditorTerminal = parsed;
-				}
-				if ("files" in panes) {
-					if (!isRecord(panes.files)) issues.add("interface.panes.files", `expected a map, got ${describe(panes.files)}`);
-					else {
-						const files = panes.files;
-						issues.unknownKeys("interface.panes.files", files, ["enabled", "mode", "profile", "followCwd"]);
-						for (const key of ["enabled", "followCwd"] as const) {
-							if (!(key in files)) continue;
-							const parsed = expectBoolean(issues, `interface.panes.files.${key}`, files[key]);
-							if (parsed !== undefined) settings.interface.panes.files[key] = parsed;
-						}
-						if ("mode" in files) {
-							const parsed = expectEnum(issues, "interface.panes.files.mode", files.mode, ["companion", "chooser"] as const);
-							if (parsed !== undefined) settings.interface.panes.files.mode = parsed;
-						}
-						if ("profile" in files) {
-							const parsed = expectEnum(issues, "interface.panes.files.profile", files.profile, ["managed", "user"] as const);
-							if (parsed !== undefined) settings.interface.panes.files.profile = parsed;
-						}
-					}
 				}
 			}
 		}

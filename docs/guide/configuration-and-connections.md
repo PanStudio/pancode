@@ -433,10 +433,6 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `interface.guiTurnCapacity` | `4` | next desktop app turn when changed in the app's settings; a change made elsewhere applies when the desktop app's server restarts. Range 1 to 16 |
 | `interface.home` | `auto` | restart (next window); `auto` \| `off`; `auto` shows the home screen in new PanCode windows and when starting in a home or system folder, `off` keeps the startup folder prompt |
 | `interface.panes.inEditorTerminal` | `false` | restart; `true` opens PanCode's private pane host inside VS Code, JetBrains and Zed integrated terminals |
-| `interface.panes.files.enabled` | `false` | immediately on the next files-tab open (PanCode windows default to `true`) |
-| `interface.panes.files.mode` | `companion` | immediately on the next files-tab open |
-| `interface.panes.files.profile` | `managed` | immediately on the next files-tab open |
-| `interface.panes.files.followCwd` | `true` | immediately on the next files-tab open |
 | `interface.keybindings` | `{}` | immediately |
 
 ### Integrations

@@ -35,7 +35,6 @@ import {
 	type PanesRenameResult,
 	type PanesResizeResult,
 	type PanesWakeResult,
-	type PanesYaziController,
 	type PanesZoomResult,
 } from "../../domains/panes/operations.js";
 import { DEFAULT_READ_LINES, MAX_READ_LINES } from "./peers.js";
@@ -52,7 +51,6 @@ const RESERVED_PANE_NAMES: ReadonlySet<string> = new Set([
 	"all",
 	"pancode",
 	"main",
-	"files",
 	"parked",
 	PARKING_TAB_LABEL,
 	...DOCK_SLOTS,
@@ -150,7 +148,6 @@ export interface PanesLayoutOperationsContext {
 	docks: () => Promise<ReadonlyArray<PanesDockReport>>;
 	/** Single FIFO mutex shared across all namespace-mutating ops (open, rename, park, wake, close). */
 	serializeNamespace: <T>(task: () => Promise<T>) => Promise<T>;
-	getYazi: () => PanesYaziController | null;
 	getExitedCommandSummary?: (name: string) => PanesCommandExitSummary | undefined;
 	pruneExitedSummaries?: () => void;
 }
@@ -366,12 +363,8 @@ async function buildPanesInventory(ctx: PanesLayoutOperationsContext): Promise<P
 	return { available: true, docks, tabs, panes };
 }
 
-function closePanesTarget(
-	ctx: PanesLayoutOperationsContext,
-	isDockControllerPane: (record: MuxPaneRecord) => boolean,
-	closeOwnedPane: (record: MuxPaneRecord) => Promise<boolean>,
-	target: string,
-): Promise<PanesCloseResult> {
+function closePanesTarget(ctx: PanesLayoutOperationsContext, target: string): Promise<PanesCloseResult> {
+	const closeOwnedPane = (record: MuxPaneRecord): Promise<boolean> => ctx.mux.closePane(record.ref.paneId);
 	return ctx.serializeNamespace(async () => {
 		if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 		const trimmed = target.trim();
@@ -409,16 +402,8 @@ function closePanesTarget(
 		await ctx.mux.liveSnapshot();
 		const tab = findOwnedTabByName(ctx.mux.ownedTabs(), trimmed);
 		if (tab) {
-			// Close any managed dock controllers sitting in this tab first so their transport files clean up.
-			const controllerClosed: string[] = [];
-			for (const record of [...ctx.mux.list()]) {
-				if (record.ref.tabId !== tab.tabId) continue;
-				if (isDockControllerPane(record)) {
-					if (await closeOwnedPane(record)) controllerClosed.push(paneDisplayName(record));
-				}
-			}
 			const result = await ctx.mux.closeTab(tab.tabId);
-			const closedPanes = [...controllerClosed, ...result.closedPanes];
+			const closedPanes = result.closedPanes;
 			if (result.closedTab) {
 				return { status: "closed", closed: 1, labels: [tab.name], kind: "tab" };
 			}
@@ -496,21 +481,8 @@ export function createPanesLayoutOperations(
 	| "waitOutput"
 	| "readCommand"
 > {
-	/** Resolve singleton dock controllers strictly by owned pane identity, never by user-supplied name. */
-	const isFilesControllerPane = (record: MuxPaneRecord): boolean => {
-		const yazi = ctx.getYazi();
-		return yazi?.isOpen() === true && yazi.status().paneId === record.ref.paneId;
-	};
-	const isDockControllerPane = (record: MuxPaneRecord): boolean => isFilesControllerPane(record);
 	const isSingletonDockPane = (record: MuxPaneRecord): boolean =>
-		record.purpose === "files" ||
-		isDockControllerPane(record) ||
 		ctx.mux.docks().some((dock) => dock.paneId === record.ref.paneId);
-
-	const closeOwnedPane = async (record: MuxPaneRecord): Promise<boolean> => {
-		if (isFilesControllerPane(record)) return await (ctx.getYazi()?.close() ?? Promise.resolve(false));
-		return await ctx.mux.closePane(record.ref.paneId);
-	};
 
 	const livePanes = async () => {
 		const snapshot = ctx.mux.available() ? await ctx.mux.liveSnapshot() : null;
@@ -667,9 +639,6 @@ export function createPanesLayoutOperations(
 				await ctx.mux.liveSnapshot();
 				const tab = findOwnedTabByName(ctx.mux.ownedTabs(), trimmed);
 				if (tab) {
-					if (tab.managedFiles === true) {
-						return { status: "refused", reason: `cannot rename reserved '${tab.name}' tab` };
-					}
 					const collision = await findNameCollision(ctx.mux, checked.name, { excludeTabId: tab.tabId });
 					if (collision !== null) return { status: "refused", reason: collision };
 					const ok = await ctx.mux.renameTab(tab.tabId, checked.name);
@@ -681,13 +650,7 @@ export function createPanesLayoutOperations(
 				if (pane) {
 					const oldName = paneDisplayName(pane);
 					if (isSingletonDockPane(pane)) {
-						return {
-							status: "refused",
-							reason:
-								pane.purpose === "files"
-									? `cannot rename reserved files pane '${oldName}'`
-									: `cannot rename reserved dock pane '${oldName}'`,
-						};
+						return { status: "refused", reason: `cannot rename reserved dock pane '${oldName}'` };
 					}
 					const collision = await findNameCollision(ctx.mux, checked.name, { excludePaneId: pane.ref.paneId });
 					if (collision !== null) return { status: "refused", reason: collision };
@@ -757,12 +720,6 @@ export function createPanesLayoutOperations(
 				const pane = matchExactPane(ctx.mux.list(), target);
 				if (!pane) return { status: "not-found", target: target.trim() };
 				const name = paneDisplayName(pane);
-				if (isFilesControllerPane(pane)) {
-					const res = await ctx.getYazi()?.hide();
-					return res?.status === "hidden"
-						? { status: "parked", name }
-						: { status: "refused", reason: res?.reason ?? "could not park the files tab" };
-				}
 				const parked = await ctx.mux.parkPane(pane.ref.paneId);
 				return parked !== null
 					? { status: "parked", name }
@@ -777,12 +734,6 @@ export function createPanesLayoutOperations(
 				if (!pane) return { status: "not-found", target: target.trim() };
 				const name = paneDisplayName(pane);
 				if (!ctx.mux.isParked(pane.ref.paneId)) return { status: "woken", name };
-				if (isFilesControllerPane(pane)) {
-					const res = await ctx.getYazi()?.open({ focus: false });
-					return res?.status === "opened"
-						? { status: "woken", name }
-						: { status: "refused", reason: res && "reason" in res ? res.reason : "could not wake the files tab" };
-				}
 				await ctx.mux.liveSnapshot();
 				let refusedReason: string | null = null;
 				const woken = await ctx.mux.wakePane(pane.ref.paneId, {
@@ -803,7 +754,7 @@ export function createPanesLayoutOperations(
 		},
 
 		async close(target: string): Promise<PanesCloseResult> {
-			const res = await closePanesTarget(ctx, isDockControllerPane, closeOwnedPane, target);
+			const res = await closePanesTarget(ctx, target);
 			ctx.pruneExitedSummaries?.();
 			return res;
 		},

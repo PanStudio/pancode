@@ -256,10 +256,6 @@ export const NAMED_TOKEN_COLOR = {
 } as const satisfies Record<string, PaletteColor>;
 export type PancodeToken = keyof typeof NAMED_TOKEN_COLOR;
 
-export function tokenHex(token: PancodeToken, background: ThemeBackground | null = null): Hex {
-	return paletteProjection(NAMED_TOKEN_COLOR[token], background)[0];
-}
-
 // Generated from site/design-system.json by site/tokens.mjs. Edit the source, then regenerate.
 /** Each theme's page ground and primary text, for a terminal that paints PanCode's ground. */
 export const BRAND_GROUND = {

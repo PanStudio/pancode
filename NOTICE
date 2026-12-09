@@ -50,11 +50,6 @@ herdr (https://herdr.dev, https://github.com/herdrdev/herdr)
   Licensed under the Apache License, Version 2.0.
   Used as the terminal multiplexer behind PanCode panes.
 
-yazi (https://yazi-rs.github.io, https://github.com/sxyazi/yazi)
-  Copyright the yazi authors.
-  Licensed under the MIT License.
-  Used as the terminal file manager behind the file-picker pane.
-
 --------------------------------------------------------------------
 Scientific-data readers fetched on first use
 
@@ -78,14 +73,6 @@ hyparquet 1.34.1 (https://github.com/hyparam/hyparquet)
   Copyright the hyparquet authors (Hyperparam).
   Licensed under the MIT License.
   Used to read Parquet files.
-
---------------------------------------------------------------------
-Vendored components
-
-git.yazi (https://github.com/yazi-rs/plugins/tree/main/git.yazi)
-  Copyright 2023 the yazi-rs authors.
-  Licensed under the MIT License.
-  Vendored as source with its LICENSE under the managed file-pane profile.
 
 Bundled terminal compatibility code
 ----------------------------------

@@ -15,7 +15,6 @@ import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { matchesKey, TuiAltScreen } from "../../engine/tui.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
-import { pressFilesKey } from "../interactive-dock-keys.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
@@ -45,9 +44,6 @@ export function createAppInput(scope: ApplicationScope) {
 		dispatchBoard,
 		chatRenderer,
 		settingActions,
-		dockKeys,
-		yaziBridge,
-		detachYaziBridge,
 		agentProgress,
 		programStatus,
 		terminalColors,
@@ -215,7 +211,6 @@ export function createAppInput(scope: ApplicationScope) {
 				if (settingActions.onCycleScopedModelBackward?.() === false) announceEmptyScopedSet();
 			},
 			backgroundActiveDispatch,
-			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
 			...(scope.sidebarRail
 				? {
 						toggleSidebar: (options) => scope.sidebarRail?.toggle(options) ?? false,
@@ -350,8 +345,6 @@ export function createAppInput(scope: ApplicationScope) {
 				programStatus.dispose();
 				terminalColors.dispose();
 				terminalRefresh.dispose();
-				detachYaziBridge?.();
-				yaziBridge?.dispose();
 				muxBridge?.dispose();
 				peerInbox?.dispose();
 				userTasksInbox?.dispose();

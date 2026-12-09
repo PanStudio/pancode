@@ -300,11 +300,10 @@ sh install.sh --bundle pancode-<version>-<target>.tar.gz
 
 Nothing is fetched: the bundle holds Node.js, PanCode and its dependencies. The
 post-install restores no SDK component and names any that is missing, and
-`--include-claude-sdk` is refused. Terminal panes and the files pane need
-PanCode's pinned binaries: set `PANCODE_PROGRAMS_MIRROR` to a local directory
-or `file:` mirror that holds `herdr/<version>/<asset>` and
-`yazi/<version>/<asset>`, or run `pancode panes install` later on a host with
-network access. An
+`--include-claude-sdk` is refused. Terminal panes need
+PanCode's pinned pane host: set `PANCODE_PROGRAMS_MIRROR` to a local directory
+or `file:` mirror that holds `herdr/<version>/<asset>`, or run
+`pancode panes install` later on a host with network access. An
 install from a bundle file is pinned to that version, so `pancode upgrade` and
 background updates leave it there, and the next version installs the same way.
 

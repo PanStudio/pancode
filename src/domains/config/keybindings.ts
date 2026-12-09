@@ -29,7 +29,6 @@ export interface PancodeAppKeybindings {
 	"pancode.sidebar.toggle": true;
 	"pancode.session.tree": true;
 	"pancode.dispatchBoard.toggle": true;
-	"pancode.files.toggle": true;
 	"pancode.board.toggle": true;
 	"pancode.tasks.open": true;
 	"pancode.decisions.open": true;
@@ -149,16 +148,6 @@ export const PANCODE_APP_KEYBINDINGS = {
 		kind: "toggle",
 		repeat: false,
 		leader: "w",
-	},
-	"pancode.files.toggle": {
-		defaultKeys: "alt+e",
-		label: "Files",
-		description: "Files tab: open or switch to files (twice quickly closes)",
-		command: "/files",
-		scope: "composer",
-		kind: "toggle",
-		repeat: false,
-		leader: "e",
 	},
 	"pancode.board.toggle": {
 		defaultKeys: "alt+k",

@@ -24,20 +24,16 @@ import {
 	type MuxOpenedPaneRef,
 	type MuxOpenUtilityPaneRequest,
 	type MuxPaneRecord,
-	NO_ANCHOR_BACKGROUND_REFUSAL,
 	PANE_PLACEMENTS,
 } from "../domains/panes/index.js";
 import {
 	PANES_PRESETS,
 	PANES_VIEWS,
 	type PanesDockReport,
-	type PanesFilesResult,
 	type PanesInventoryEntry,
 	type PanesOpenResult,
 	type PanesOperations,
 	type PanesStatus,
-	type PanesYaziController,
-	type PanesYaziStatus,
 	resolvePanesPresetId,
 } from "../domains/panes/operations.js";
 import { logsViewerCommand } from "../domains/panes/viewer-command.js";
@@ -90,62 +86,12 @@ function inventory(records: ReadonlyArray<MuxPaneRecord>): ReadonlyArray<PanesIn
 	}));
 }
 
-/** Validate and open the singleton `files` full-window tab. */
-async function openSingletonFilesView(
-	request: Parameters<PanesOperations["open"]>[0],
-	resolvedCwd: string,
-	deps: {
-		baseCwd: string;
-		openFiles: (
-			once: boolean,
-			options?: { hidden?: boolean },
-		) => Promise<Exclude<PanesFilesResult, { status: "closed" } | { status: "hidden" }>>;
-	},
-): Promise<PanesOpenResult> {
-	if (request.name !== undefined && request.name.trim().toLowerCase() !== "files") {
-		return { status: "refused", reason: "the files view is a singleton tab named 'files'" };
-	}
-	if (request.tab !== undefined && request.tab.trim().toLowerCase() !== "files") {
-		return { status: "refused", reason: "the files view opens in its own 'files' tab" };
-	}
-	if (request.cwd !== undefined) {
-		const baseResolved = resolvePaneCwd(".", deps.baseCwd);
-		if (baseResolved.ok && resolvedCwd !== baseResolved.cwd) {
-			return {
-				status: "refused",
-				reason: "the files tab follows the session workspace and does not accept cwd",
-			};
-		}
-	}
-	if (request.where !== undefined && request.where !== "tab" && request.where !== "background") {
-		return {
-			status: "refused",
-			reason: "the files view opens in its own full-window tab or in background (where=tab|background)",
-		};
-	}
-	const hidden = request.where === "background";
-	const result = await deps.openFiles(request.once === true, hidden ? { hidden: true } : undefined);
-	if (result.status === "opened") {
-		return {
-			status: "opened",
-			label: "files",
-			where: hidden ? "background" : "tab",
-			paneId: result.paneId,
-			existing: result.existing,
-			...(result.revealed ? { revealed: true } : {}),
-		};
-	}
-	if (result.status === "missing-binary") return { ...result, preset: "files" };
-	return result;
-}
-
 /** Strip mux-internal tab/workspace ids so an opened pane ref spreads straight into `PanesOpenResult`. */
 const openedPlacement = ({ tabId: _tabId, workspaceId: _workspaceId, ...opened }: MuxOpenedPaneRef) => opened;
 
 export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	const probe = deps.resolveBinaryPath ?? resolveBinary;
 	const stateDir = deps.stateDir ?? pancodeStateDir;
-	let yaziController: PanesYaziController | null = null;
 	let nextPendingOpen = 0;
 	const pendingOpens = new Map<string, PanesInventoryEntry>();
 	const beginPendingOpen = (label: string): string => {
@@ -161,14 +107,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		});
 		return id;
 	};
-	const closedYaziStatus = (): PanesYaziStatus => ({
-		mode: "closed",
-		paneId: null,
-		paneCwd: null,
-		lastLineAt: null,
-		droppedLines: 0,
-	});
-
 	/**
 	 * The program a preset probes for, or null when it needs none. Windows has
 	 * no `tail`, its PATH `bash` is the WSL launcher, and herdr's pane shell
@@ -211,66 +149,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		});
 		if (ref !== null) return ref;
 		return refused === null ? null : { refused };
-	};
-
-	/**
-	 * The files pane's open half, shared by `/files`, `/panes open files`, the
-	 * keybinding, and the model tool. The settings gate and the missing-engine
-	 * message live here so every door says the same thing.
-	 */
-	const openFiles = async (
-		once: boolean,
-		options: { hidden?: boolean } = {},
-	): Promise<Exclude<PanesFilesResult, { status: "closed" } | { status: "hidden" }>> => {
-		const preset = PANES_PRESETS[0];
-		if (!deps.getSettings().interface.panes.files.enabled) {
-			return { status: "refused", reason: "the files pane is disabled by interface.panes.files.enabled" };
-		}
-		if (!yaziController) {
-			return { status: "unavailable", reason: "the files pane return path is not ready" };
-		}
-		if (options.hidden && !deps.mux.available()) {
-			return { status: "unavailable", reason: unavailableReason(deps.mux) };
-		}
-		if (options.hidden && deps.mux.detection().self.paneId === null) {
-			return { status: "refused", reason: NO_ANCHOR_BACKGROUND_REFUSAL };
-		}
-		const pendingId = beginPendingOpen(preset.id);
-		try {
-			const openArgs = {
-				...(once ? { once: true } : {}),
-				...(options.hidden ? { hidden: true } : {}),
-			};
-			const result = await yaziController.open(Object.keys(openArgs).length > 0 ? openArgs : undefined);
-			if (result.status === "opened") {
-				return {
-					status: "opened",
-					paneId: result.paneId,
-					existing: result.existing,
-					...(result.revealed ? { revealed: true } : {}),
-				};
-			}
-			if (result.status === "missing-binary") {
-				const detail = /^the files pane|^files pane/iu.test(result.detail)
-					? result.detail
-					: `the files pane is not available: ${result.detail}`;
-				const hasHint = detail.includes(preset.installHint) || /not available on this platform/iu.test(detail);
-				return {
-					status: "missing-binary",
-					binary: result.binary,
-					installHint: preset.installHint,
-					// The engine's own resolution sentence, carrying the install remedy whenever the
-					// platform is supported so `/files` always tells the operator how to fix it.
-					detail: hasHint ? detail : `${detail}; run \`${preset.installHint}\``,
-				};
-			}
-			return {
-				status: result.status === "profile-error" ? "refused" : "unavailable",
-				reason: result.reason,
-			};
-		} finally {
-			pendingOpens.delete(pendingId);
-		}
 	};
 
 	// Single FIFO mutex serializing every namespace mutation (open, rename, park, wake, close)
@@ -332,7 +210,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		unavailableReason: () => unavailableReason(deps.mux),
 		docks,
 		serializeNamespace,
-		getYazi: () => yaziController,
 		getExitedCommandSummary: commandPane.getExitedSummary,
 		pruneExitedSummaries: commandPane.pruneExitedSummaries,
 	});
@@ -340,33 +217,17 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	return {
 		...layoutOps,
 
-		async files(action): Promise<PanesFilesResult> {
-			if (action === "close") {
-				await yaziController?.close();
-				return { status: "closed" };
-			}
-			if (action === "hide") {
-				const hidden = await yaziController?.hide();
-				if (hidden === undefined) return { status: "unavailable", reason: "the files tab is not open" };
-				return hidden.status === "hidden" ? { status: "hidden" } : { status: "unavailable", reason: hidden.reason };
-			}
-			return openFiles(action === "pick");
-		},
-
 		docks,
 
 		status(): PanesStatus {
 			const detection = deps.mux.detection();
 			const settings = deps.getSettings();
-			const panes = settings.interface.panes;
 			return {
 				available: deps.mux.available(),
 				reason: detection.reason,
 				settings: {
 					journal: settings.fleet.history.journal,
-					yazi: { ...panes.files },
 				},
-				yazi: yaziController?.status() ?? closedYaziStatus(),
 				docks: deps.mux.docks().map((dock) => ({
 					slot: dock.slot,
 					paneId: dock.paneId,
@@ -396,13 +257,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				if (request.command !== undefined && (requestedView !== undefined || request.argv !== undefined)) {
 					return { status: "refused", reason: "specify either command or view, not both" };
 				}
-				if (requestedView === "files") {
-					return await openSingletonFilesView(request, cwd, {
-						baseCwd,
-						openFiles,
-					});
-				}
-
 				let resolvedTab: string | undefined;
 				if (request.tab !== undefined) {
 					const checked = validatePaneName(request.tab);
@@ -538,12 +392,5 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		read: peerOps.read,
 		send: peerOps.send,
 		wait: peerOps.wait,
-
-		attachYazi(controller: PanesYaziController): () => void {
-			yaziController = controller;
-			return () => {
-				if (yaziController === controller) yaziController = null;
-			};
-		},
 	};
 }

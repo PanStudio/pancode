@@ -7,18 +7,15 @@ import type { ErrorSlug } from "./lib/slugs.js";
 
 const HELP = `pancode panes install [--force|-f] [--json]
 
-install  Install PanCode's terminal pane host and its files pane. The
-         installers provision both, \`pancode upgrade\` refreshes both after
-         an npm, pnpm, or Bun upgrade when panes were already installed, and
-         bare launch updates an already-installed pane host on a pin bump
-         (without blocking launch on the files pane). Run this when an
-         installer could not fetch them or after a fresh \`npm install -g\`.
-         Nothing is downloaded for a component whose pinned copy is already
-         installed unless --force is given. Each component's outcome is
-         reported separately; exits non-zero when either component could not
-         be installed. --json prints one JSON result document (the pane host's
-         fields plus a \`filesPane\` object) whether or not anything was
-         downloaded.
+install  Install PanCode's terminal pane host. The installers provision it,
+         \`pancode upgrade\` refreshes it after an npm, pnpm, or Bun upgrade
+         when panes were already installed, and bare launch updates an
+         already-installed pane host on a pin bump. Run this when an
+         installer could not fetch it or after a fresh \`npm install -g\`.
+         Nothing is downloaded when the pinned copy is already installed
+         unless --force is given. Exits non-zero when the pane host could
+         not be installed. --json prints one JSON result document whether or
+         not anything was downloaded.
 `;
 
 const INSTALL_FLAGS: ReadonlySet<string> = new Set(["--force", "-f", "--json"]);
@@ -117,27 +114,6 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 		: host.skipped
 			? `terminal pane host ${host.version} is already installed; nothing downloaded${hostCleanup}`
 			: `terminal pane host ${host.version} installed${hostCleanup}`;
-	// The files pane engine is provisioned on every run, whether or not the pane host already was.
-	const files = await safeInstallComponent("yazi", force, installProgram, findPinnedProgram);
-	const filesPruneFailed = files.pruneFailed.map((item) => item.version);
-	const filesCleanup =
-		filesPruneFailed.length === 0
-			? ""
-			: `; could not remove older files pane ${filesPruneFailed.length === 1 ? "version" : "versions"} ${filesPruneFailed.join(", ")}`;
-	const filesMessage = !files.ok
-		? `files pane could not be installed: ${describePaneHostInstallFailure(files.failureKind, "files pane")}`
-		: files.skipped
-			? `files pane ${files.version} is already installed; nothing downloaded${filesCleanup}`
-			: `files pane ${files.version} installed${filesCleanup}`;
-	const filesPane = {
-		ok: files.ok,
-		version: files.version,
-		skipped: files.skipped,
-		pruned: files.pruned,
-		pruneFailed: filesPruneFailed,
-		...(files.failureKind ? { failureKind: files.failureKind } : {}),
-		message: filesMessage,
-	};
 	if (json) {
 		process.stdout.write(
 			`${JSON.stringify(
@@ -149,7 +125,6 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 					pruneFailed: hostPruneFailed,
 					...(host.failureKind ? { failureKind: host.failureKind } : {}),
 					message,
-					filesPane,
 				},
 				null,
 				2,
@@ -160,12 +135,6 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 		else if (hostPruneFailed.length > 0) printNote(message);
 		else if (host.skipped) process.stdout.write(`${message}\n`);
 		else printOk(message);
-		if (!files.ok) printError(filesMessage);
-		else if (filesPruneFailed.length > 0) printNote(filesMessage);
-		else if (files.skipped) process.stdout.write(`${filesMessage}\n`);
-		else printOk(filesMessage);
 	}
-	// Explicit `panes install` fails when either the pane host or the files pane could not be installed;
-	// installers and bare startup treat both outcomes as non-fatal.
-	return host.ok && files.ok ? 0 : 1;
+	return host.ok ? 0 : 1;
 }

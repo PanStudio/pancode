@@ -559,7 +559,7 @@ A line whose first word is not a catalog command or a prompt template is checked
 | `Alt+O` | Open the transcript detail menu. |
 | `Alt+Y` | Open the autonomy menu. It never changes the level by itself. |
 | `Alt+S` | In the composer while a turn runs: send the draft now, between tool calls. |
-| `Alt+E` | In the composer: start an `@` file mention, the app's counterpart of the terminal's files pane. |
+| `Alt+E` | In the composer: start an `@` file mention. |
 | `Alt+Q` | In the composer while messages wait on the engine: go to the queued messages. |
 | `Alt+L` | Open the hub. |
 | `Alt+U`, `Alt+W` | In a conversation: show or hide the task overview, or the live agents. |

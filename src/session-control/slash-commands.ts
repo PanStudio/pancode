@@ -111,13 +111,7 @@ function formatPanesStatus(status: PanesStatus): ReadonlyArray<string> {
 		? "Panes: available. PanCode opens panes beside this one in its own workspace."
 		: `Panes: unavailable. ${status.reason}`;
 	const row = (label: string, value: string): string => `  ${label.padEnd(12)} ${value}`;
-	const files =
-		status.yazi.mode === "closed" || status.yazi.paneId === null
-			? status.settings.yazi.enabled
-				? "closed · /files opens it"
-				: "off · turn on Files pane in /settings (Workspace), then /files opens it"
-			: `open${status.yazi.paneCwd ? ` in ${status.yazi.paneCwd}` : ""} · picks land in the composer as @ mentions${status.yazi.droppedLines > 0 ? ` · ${status.yazi.droppedLines} picks dropped` : ""}`;
-	const lines = [lead, row("Files pane", files)];
+	const lines = [lead];
 	for (const dock of status.docks) {
 		const share = `${(dock.targetShare * 100).toFixed(0)}% of the window`;
 		const slot = `${dock.slot[0]?.toUpperCase() ?? ""}${dock.slot.slice(1)} dock`;
@@ -210,7 +204,7 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		subcommandDescriptions: {
 			peer: "Open a coding peer in a PanCode-owned interactive pane",
-			open: `Open a utility pane (${PANES_PRESET_IDS.join(", ")}, \`files --once\` for one pick, or a command)`,
+			open: `Open a utility pane (${PANES_PRESET_IDS.join(", ")}, or a command)`,
 			zoom: "Toggle zoom on a PanCode-owned pane (or self)",
 			close: "Close a PanCode-owned pane, or all of them",
 		},
@@ -226,9 +220,6 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				// which the tool surface deliberately cannot ask for.
 				const preset = resolvePanesPresetId(first);
 				if (argv.length === 1 && preset !== null) return { kind: "panes-open", preset };
-				if (argv.length === 2 && preset === "files" && argv[1] === "--once") {
-					return { kind: "panes-open", preset: "files", once: true };
-				}
 				return { kind: "panes-open", argv };
 			}
 			if (parsed.subcommand === "zoom") {
@@ -313,12 +304,8 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 					const result = await panes.open({
 						...(command.preset ? { preset: command.preset } : {}),
 						...(command.argv ? { argv: command.argv } : {}),
-						...(command.once ? { once: true } : {}),
 					});
 					if (result.status === "opened") {
-						// The in-terminal chooser has already restored the TUI by the
-						// time this resolves. A pick emitted its composer notice; an empty
-						// chooser was cancellation and deliberately stays silent.
 						if (result.paneId !== null) {
 							ctx.notice("success", `${result.existing ? "focused" : "opened"} pane ${result.name ?? result.label}`);
 						}
@@ -355,66 +342,6 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 					ctx.notice(result.closed > 0 ? "success" : "info", `closed ${result.closed} pane(s)${what}`);
 				} else if (result.status === "not-found") {
 					ctx.notice("warn", `no PanCode-owned pane matches ${result.target}`);
-				} else {
-					ctx.notice("warn", result.reason);
-				}
-			});
-		},
-	},
-	{
-		name: "files",
-		rank: 3,
-		acp: false,
-		description: "Open or switch to the files tab; picks land in the composer as @ mentions",
-		group: "PanCode",
-		kinds: ["files"],
-		args: { subcommands: { open: {}, hide: {}, close: {}, pick: {} } },
-		subcommandDescriptions: {
-			open: "Open, reveal, or focus the full-window files tab",
-			hide: "Hide the files tab; Yazi keeps running and keeps its directory",
-			close: "Close the files tab and end Yazi",
-			pick: "Borrow the files tab for one selection, then close it",
-		},
-		fromArgs(parsed, trimmed) {
-			const action = parsed.subcommand;
-			if (action === "open" || action === "hide" || action === "close" || action === "pick") {
-				return parsed.error ? usageError("files", parsed.error, action) : { kind: "files", action };
-			}
-			// `toggle` is what the bare command does; it stays accepted though it is not listed.
-			if (/^\/files\s+toggle$/u.test(trimmed) || !parsed.error) return { kind: "files", action: "toggle" };
-			return usageError("files", parsed.error);
-		},
-		handle(command, ctx) {
-			if (command.kind !== "files") return;
-			const panes = ctx.panes;
-			if (!panes) {
-				ctx.notice("info", panesInactiveWords("the files pane is inactive"));
-				return;
-			}
-			const runLocal = ctx.runLocalOperation ?? ((operation: () => Promise<void>) => void operation());
-			runLocal(async () => {
-				const result = await panes.files(command.action);
-				if (result.status === "opened") {
-					// The in-terminal chooser reports through its own composer notice.
-					if (result.paneId !== null) {
-						ctx.notice(
-							"success",
-							`${result.revealed ? "Files tab shown" : result.existing ? "Files tab focused" : "Files tab opened"}. Picks land in the composer as @ mentions; Alt+E returns here, /files hide parks it.`,
-						);
-					}
-				} else if (result.status === "hidden") {
-					ctx.notice("info", "Files tab hidden; /files shows it again in the same directory.");
-				} else if (result.status === "closed") {
-					ctx.notice("info", "Files tab closed.");
-				} else if (result.status === "missing-binary") {
-					ctx.io.stdout(`${result.detail}\n`);
-					ctx.render?.();
-				} else if (result.status === "refused" && /interface\.panes\.files\.enabled/u.test(result.reason)) {
-					// The gate's reason names the key; the operator also needs where to flip it.
-					ctx.notice(
-						"warn",
-						"The files pane is off. Turn on Files pane in /settings (Workspace), or set interface.panes.files.enabled: true, then run /files again.",
-					);
 				} else {
 					ctx.notice("warn", result.reason);
 				}

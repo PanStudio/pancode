@@ -16,7 +16,6 @@
 import type { PancodeSettings } from "./config.js";
 import { detectEditorTerminal } from "./editor-terminal.js";
 import { MAX_FRAME_RATE, MIN_FRAME_RATE } from "./frame-clock.js";
-import { isLaunchedInPancodePaneHost } from "./pane-host-socket.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -44,14 +43,12 @@ type ImageProtocol = "kitty" | "iterm2" | null;
 
 /**
  * The paths of the setting values a host supplies, and the origin the settings center names for them. PanTerm's: the
- * fullscreen transcript, a frame rate equal to its monitor's refresh rate (maintainer 2026-12-06, Q1 option A), and —
- * only inside PanCode's own private pane host outside SSH/tmux — the full-window Files tab at boot (S4, 14:42 rule).
+ * fullscreen transcript and a frame rate equal to its monitor's refresh rate (maintainer 2026-12-06, Q1 option A).
  */
 export type HostSettingOrigin = "panterm";
 type HostInterfaceValues = {
 	"interface.mode"?: "fullscreen";
 	"interface.frameRate"?: number;
-	"interface.panes.files.enabled"?: true;
 };
 
 /**
@@ -107,9 +104,8 @@ export function terminalRefreshMilliHertz(env: Env = process.env): number | null
 
 /**
  * What PanTerm supplies for interface settings no layer sets: the fullscreen transcript wherever PanCode draws into
- * PanTerm, one frame per refresh of PanTerm's monitor (from live `CSI ? 7701` reports directly in PanTerm, or handed
- * over via `PANCODE_OUTER_REFRESH_MHZ` into herdr) within the frame clock's range, and — when running inside PanCode's
- * own launched private pane host outside SSH/tmux — the dedicated Files tab at boot (`interface.panes.files.enabled: true`). `isSet` says whether a settings layer sets a path.
+ * PanTerm, and one frame per refresh of PanTerm's monitor (from live `CSI ? 7701` reports directly in PanTerm, or handed
+ * over via `PANCODE_OUTER_REFRESH_MHZ` into herdr) within the frame clock's range. `isSet` says whether a settings layer sets a path.
  */
 export function hostInterfaceValues(isSet: (path: string) => boolean, env: Env = process.env): HostInterfaceValues {
 	const host = terminalHost(env);
@@ -120,15 +116,6 @@ export function hostInterfaceValues(isSet: (path: string) => boolean, env: Env =
 	if (!isSet("interface.frameRate") && refreshMilliHertz !== null) {
 		const perSecond = Math.round(refreshMilliHertz / 1000);
 		values["interface.frameRate"] = Math.min(MAX_FRAME_RATE, Math.max(MIN_FRAME_RATE, perSecond));
-	}
-	const inManagedWindow =
-		isLaunchedInPancodePaneHost(env) &&
-		!hasEnvValue(env.SSH_CONNECTION) &&
-		!hasEnvValue(env.SSH_TTY) &&
-		!hasEnvValue(env.SSH_CLIENT) &&
-		!hasEnvValue(env.TMUX);
-	if (inManagedWindow) {
-		if (!isSet("interface.panes.files.enabled")) values["interface.panes.files.enabled"] = true;
 	}
 	return values;
 }
@@ -142,8 +129,7 @@ export function withHostInterface(
 	const values = hostInterfaceValues(isSet, env);
 	const mode = values["interface.mode"];
 	const frameRate = values["interface.frameRate"];
-	const filesEnabled = values["interface.panes.files.enabled"];
-	if (mode === undefined && frameRate === undefined && filesEnabled === undefined) {
+	if (mode === undefined && frameRate === undefined) {
 		return settings;
 	}
 	return {
@@ -152,14 +138,6 @@ export function withHostInterface(
 			...settings.interface,
 			...(mode !== undefined ? { mode } : {}),
 			...(frameRate !== undefined ? { frameRate } : {}),
-			...(filesEnabled !== undefined
-				? {
-						panes: {
-							...settings.interface.panes,
-							files: { ...settings.interface.panes.files, enabled: filesEnabled },
-						},
-					}
-				: {}),
 		},
 	};
 }

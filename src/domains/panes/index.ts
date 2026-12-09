@@ -17,12 +17,4 @@ export type {
 	MuxPaneRecord,
 	MuxPaneRef,
 } from "./types.js";
-export { findOwnedTabByName, NO_ANCHOR_BACKGROUND_REFUSAL, PANE_LAYOUTS, PANE_PLACEMENTS } from "./types.js";
-export {
-	describeYaziProfile,
-	ensureYaziProfile,
-	inspectCurrentYaziProfile,
-	resetYaziProfile,
-	userYaziConfigDir,
-	yaziProfileDir,
-} from "./yazi/profile.js";
+export { findOwnedTabByName, PANE_LAYOUTS, PANE_PLACEMENTS } from "./types.js";

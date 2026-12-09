@@ -378,7 +378,6 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	],
 	["programs list", "the pinned tool table and where each tool resolves", "programs list [--json]"],
 	["programs remove", "delete every vendored version of a tool", "programs remove <id>|--all [--json]"],
-	["programs reset-profile", "regenerate a tool's PanCode profile on next use", "programs reset-profile <id> [--json]"],
 	["programs status", "one vendored tool in detail", "programs status <id> [--json]"],
 	["usage report", "", "usage report [--repo <path>] [--days <n>] [--json]"],
 	["verifiers add", "", "verifiers add --id <id> --description <text> --command <json-argv> [fields] [--yes]"],

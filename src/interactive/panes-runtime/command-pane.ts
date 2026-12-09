@@ -160,7 +160,6 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 		},
 	): Promise<PanesOpenResult> {
 		if (request.command.trim().length === 0) return { status: "refused", reason: "command cannot be empty" };
-		if (request.once === true) return { status: "refused", reason: "once cannot be combined with command" };
 		if (resolved.name === undefined) return { status: "refused", reason: "command panes require name" };
 		if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 		const collision = await checkOpenNames(ctx.mux, resolved.name, resolved.tab);

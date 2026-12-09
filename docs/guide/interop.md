@@ -64,7 +64,7 @@ no built-in ACP connection. An operator-configured ACP peer entry
 can use a compatible adapter. A pinned bridge counts as verified only when that
 package at the pinned version sits in the project's `node_modules`; otherwise
 inspection reports the adapter as `unknown` and `npx` may fetch it at first
-launch. OpenCode, GitHub Copilot CLI and the Antigravity CLI have no adapter package, so their binary is the whole recipe ([Antigravity CLI over ACP](#antigravity-cli-over-acp)). A `pancode` pane opens another `pancode` against this session's PanCode directories and saved credentials; it takes no brief on its command line, and the model gives it a task through the `panes` tool's `send` action ([Panes and the Files Pane](panes-and-files.md)).
+launch. OpenCode, GitHub Copilot CLI and the Antigravity CLI have no adapter package, so their binary is the whole recipe ([Antigravity CLI over ACP](#antigravity-cli-over-acp)). A `pancode` pane opens another `pancode` against this session's PanCode directories and saved credentials; it takes no brief on its command line, and the model gives it a task through the `panes` tool's `send` action ([Panes](panes-and-files.md)).
 
 PanCode starts an external `pi` with `--print --mode json --no-session --no-extensions --no-approve`.
 Pi 0.99 and later also disable their built-in providers under `--no-extensions`, so

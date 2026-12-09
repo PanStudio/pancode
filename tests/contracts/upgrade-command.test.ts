@@ -625,11 +625,11 @@ test("npm post-install refreshes panes when a prior panes install exists and ski
 	assert.equal(online.status, 0, online.stderr);
 	const onlineDoc = JSON.parse(online.stdout) as { warnings: string[]; advice?: Array<{ command: string }> };
 	assert.ok(
-		onlineDoc.warnings.some((w) => /Files pane could not be updated/u.test(w)),
+		onlineDoc.warnings.some((w) => /Terminal pane host could not be updated/u.test(w)),
 		JSON.stringify(onlineDoc),
 	);
 	assert.ok(
-		onlineDoc.warnings.every((w) => !/herdr|yazi|panterm|\brio\b/iu.test(w)),
+		onlineDoc.warnings.every((w) => !/herdr|panterm|\brio\b/iu.test(w)),
 		JSON.stringify(onlineDoc),
 	);
 	assert.ok(onlineDoc.advice?.some((a) => a.command === "pancode panes install"));
@@ -646,7 +646,7 @@ test("npm post-install refreshes panes when a prior panes install exists and ski
 	assert.equal(offline.status, 0, offline.stderr);
 	const offlineDoc = JSON.parse(offline.stdout) as { warnings: string[] };
 	assert.equal(
-		offlineDoc.warnings.some((w) => /Files pane could not be updated/u.test(w)),
+		offlineDoc.warnings.some((w) => /Terminal pane host could not be updated/u.test(w)),
 		false,
 		JSON.stringify(offlineDoc),
 	);
@@ -660,16 +660,15 @@ test("npm post-install refreshes panes when a prior panes install exists and ski
 	assert.equal(malformed.status, 0, malformed.stderr);
 	const malformedDoc = JSON.parse(malformed.stdout) as { warnings: string[] };
 	assert.ok(
-		malformedDoc.warnings.some((w) => /Files pane could not be updated/u.test(w)),
+		malformedDoc.warnings.some((w) => /Terminal pane host could not be updated/u.test(w)),
 		JSON.stringify(malformedDoc),
 	);
 
-	// Receipt/checksum verification catches a tampered herdr or yazi pin even when binary files exist on disk,
+	// Receipt/checksum verification catches a tampered herdr pin even when binary files exist on disk,
 	// and never prunes older versions before the replacement verifies.
 	const { findPinnedProgram } = await import("../../src/lib/programs/index.js");
 	const herdrPin = findPinnedProgram("herdr");
-	const yaziPin = findPinnedProgram("yazi");
-	assert.ok(herdrPin && yaziPin);
+	assert.ok(herdrPin);
 	writeFileSync(join(oldHerdr, "pancode-install.json"), JSON.stringify({ id: "herdr", version: "0.9.0" }));
 	const tamperedHerdr = join(f.home.dir, "data", "tools", "herdr", herdrPin.version);
 	mkdirSync(tamperedHerdr, { recursive: true });
@@ -677,14 +676,6 @@ test("npm post-install refreshes panes when a prior panes install exists and ski
 	writeFileSync(
 		join(tamperedHerdr, "pancode-install.json"),
 		JSON.stringify({ id: "herdr", version: herdrPin.version, platform: "linux-x64", sha256: "0".repeat(64) }),
-	);
-	const tamperedYazi = join(f.home.dir, "data", "tools", "yazi", yaziPin.version);
-	mkdirSync(tamperedYazi, { recursive: true });
-	writeFileSync(join(tamperedYazi, "yazi"), "tampered");
-	writeFileSync(join(tamperedYazi, "ya"), "tampered");
-	writeFileSync(
-		join(tamperedYazi, "pancode-install.json"),
-		JSON.stringify({ id: "yazi", version: yaziPin.version, platform: "linux-x64", sha256: "0".repeat(64) }),
 	);
 	const tampered = await f.call(
 		["--post-install", "--json"],
@@ -695,10 +686,6 @@ test("npm post-install refreshes panes when a prior panes install exists and ski
 	const tamperedDoc = JSON.parse(tampered.stdout) as { warnings: string[] };
 	assert.ok(
 		tamperedDoc.warnings.some((w) => /Terminal pane host could not be updated/u.test(w)),
-		JSON.stringify(tamperedDoc),
-	);
-	assert.ok(
-		tamperedDoc.warnings.some((w) => /Files pane could not be updated/u.test(w)),
 		JSON.stringify(tamperedDoc),
 	);
 	assert.equal(existsSync(oldHerdr), true, "older pane host version must not be pruned when new pin is unverified");

@@ -140,17 +140,16 @@ export function createDockAndAdoptOps(
 					let reaped = 0;
 					for (const pane of snapshot.panes) {
 						if (!parkedTabs.has(pane.tabId) || !hasOwnedPaneToken(pane.tokens) || registry.owns(pane.paneId)) continue;
-						// Limit crash-recovery reaping strictly to existing docks and the managed files tab;
-						// unrelated parked utility/terminal panes are the operator's and survive.
-						const isManagedOrphanSurface = Boolean(pane.tokens.dock) || pane.tokens.role === "files";
-						if (!isManagedOrphanSurface) continue;
+						// Limit crash-recovery reaping strictly to existing docks; unrelated parked
+						// utility/terminal panes are the operator's and survive.
+						if (!pane.tokens.dock) continue;
 						const owner = Number(pane.tokens.pid);
 						if (!Number.isInteger(owner) || owner <= 0 || processAlive(owner)) continue;
 						await live.paneClose(pane.paneId).catch(() => undefined);
 						reaped += 1;
 					}
 					if (reaped > 0) {
-						log("info", `mux closed ${reaped} parked dock/files pane(s) left behind by a PanCode process that exited`);
+						log("info", `mux closed ${reaped} parked dock pane(s) left behind by a PanCode process that exited`);
 					}
 					return reaped;
 				},

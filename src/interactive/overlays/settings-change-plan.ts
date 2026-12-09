@@ -110,18 +110,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "fleet.history.journal":
 			if (value === "true" || value === "false") settings.fleet.history.journal = value === "true";
 			return;
-		case "interface.panes.files.enabled":
-			if (value === "true" || value === "false") settings.interface.panes.files.enabled = value === "true";
-			return;
-		case "interface.panes.files.mode":
-			if (value === "companion" || value === "chooser") settings.interface.panes.files.mode = value;
-			return;
-		case "interface.panes.files.profile":
-			if (value === "managed" || value === "user") settings.interface.panes.files.profile = value;
-			return;
-		case "interface.panes.files.followCwd":
-			if (value === "true" || value === "false") settings.interface.panes.files.followCwd = value === "true";
-			return;
 		case "context.compaction.auto":
 			if (value === "true" || value === "false") settings.context.compaction.auto = value === "true";
 			return;

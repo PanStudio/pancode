@@ -554,7 +554,7 @@ export function chatReadinessFinding(
 }
 
 const FIX_SCOPE =
-	"local state: dirs, permissions, YAML booleans, stores, sandbox cache, stale claims, Yazi profile, GUI launchers, checkout build, fleet preflight recording, and confirmed unknown-key removals and model IDs";
+	"local state: dirs, permissions, YAML booleans, stores, sandbox cache, stale claims, GUI launchers, checkout build, fleet preflight recording, and confirmed unknown-key removals and model IDs";
 
 function isAttentionFinding(row: DoctorFinding): boolean {
 	return !row.ok || row.level === "warn" || row.level === "error";
@@ -825,7 +825,6 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 		name: "local worker capacity",
 		detail: describeHostCapacity(hostFacts, resolveLocalConcurrency("auto", hostFacts)),
 	};
-	const filesEnabled = userSettings?.interface.panes.files.enabled ?? false;
 	const proxy = proxyEnvSummary();
 	const proxyChecks: DoctorFinding[] = proxy === null ? [] : [{ ok: true, level: "info", name: "proxy", detail: proxy }];
 	const projectRoot = pancodeWorkspaceRoot(workspaceRoot);
@@ -870,7 +869,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// untouched home there is no vendor root to look at and the answer would be
 	// "none" for every row regardless, so the sweep stays with the others.
 	// The PDF row reads PATH only, so it runs on an untouched home too.
-	const toolChecks = [...(untouched ? [] : programFindings({ filesEnabled, fix })), await pdfAttachmentFinding()];
+	const toolChecks = [...(untouched ? [] : programFindings()), await pdfAttachmentFinding()];
 	// Compilers, MPI, build systems, and the scheduler. Each probe resolves PATH
 	// and runs a bounded `--version` in a scratch directory, so it creates
 	// nothing and runs on an untouched home too.

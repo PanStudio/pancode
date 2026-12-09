@@ -40,10 +40,6 @@ export const SETTINGS_LABELS_BY_ID = {
 	"interface.home": "Home screen",
 	"interface.panes.inEditorTerminal": "Panes in editor terminals",
 	"fleet.history.journal": "Run event journal",
-	"interface.panes.files.enabled": "Files pane",
-	"interface.panes.files.mode": "Files pane mode",
-	"interface.panes.files.profile": "Files pane profile",
-	"interface.panes.files.followCwd": "Files follow chat folder",
 	"chat.modelPicker.cycleSet": "Models in quick switch",
 	"chat.modelPicker.recentLimit": "Recent models kept",
 	"chat.modelPicker.favorites": "Pinned favorites",
@@ -145,11 +141,6 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"interface.panes.inEditorTerminal":
 		"Open PanCode's private pane host even inside VS Code, JetBrains, or Zed integrated terminals.",
 	"fleet.history.journal": "Save worker activity so you can inspect finished runs later.",
-	"interface.panes.files.enabled":
-		"Whether `/files`, its key, and `/panes open files` may open the files pane or the one-shot pick.",
-	"interface.panes.files.mode": "Keep the files tab open, or close it after one selection.",
-	"interface.panes.files.profile": "Use PanCode's theme or your own file manager settings.",
-	"interface.panes.files.followCwd": "Keep an open files tab on the same folder as the conversation.",
 	"chat.modelPicker.cycleSet": "Models the quick-switch key cycles through.",
 	"chat.modelPicker.recentLimit": "How many recently used models /model remembers.",
 	"chat.modelPicker.favorites": "Connections and models pinned in the model picker.",

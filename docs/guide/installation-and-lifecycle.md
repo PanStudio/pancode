@@ -235,7 +235,7 @@ lock, which exits 75. `--help` exits 0.
 | `--dry-run` | none | Print the platform, bundle, install root and launcher, then what would run. Nothing is downloaded or changed. |
 | `-h`, `--help` | none | Print the usage text. |
 
-The installer always runs `pancode panes install --json`, as `install.ps1` does, which downloads PanCode's pinned pane host and files-pane engine into its own data directory unless those versions are already verified there. `PANCODE_PROGRAMS_MIRROR` points it at a local or internal mirror laid out as `herdr/<version>/<asset>` and `yazi/<version>/<asset>`. A `--bundle` install never makes a network call: it keeps pinned copies already in the data directory and reads a `PANCODE_PROGRAMS_MIRROR` that is a local directory or a `file:` URL, ignores a network mirror, and otherwise warns `terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online` (and the matching warning for the files pane). A failure there never fails the install; bare `pancode` then starts in the plain terminal, where `/panes`, `/files` and `pancode doctor` name the fix, and never downloads on first launch, so run `pancode panes install` when you have network access. After an upgrade moves the pane-host pin, launch updates an already-installed pane host; bare launch never downloads the files pane. Copies on `PATH` are never used for PanCode's pane host or files pane.
+The installer always runs `pancode panes install --json`, as `install.ps1` does, which downloads PanCode's pinned pane host into its own data directory unless that version is already verified there. `PANCODE_PROGRAMS_MIRROR` points it at a local or internal mirror laid out as `herdr/<version>/<asset>`. A `--bundle` install never makes a network call: it keeps pinned copies already in the data directory and reads a `PANCODE_PROGRAMS_MIRROR` that is a local directory or a `file:` URL, ignores a network mirror, and otherwise warns `terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online`. A failure there never fails the install; bare `pancode` then starts in the plain terminal, where `/panes` and `pancode doctor` name the fix, and never downloads on first launch, so run `pancode panes install` when you have network access. After an upgrade moves the pane-host pin, launch updates an already-installed pane host. A copy on `PATH` is never used for PanCode's pane host.
 
 `install.ps1` takes PowerShell parameters with the same meanings. It has no forced target and needs `tar.exe`, which Windows 10 1803 and later include.
 
@@ -419,7 +419,7 @@ credentials; reinstalling the package alone does not reset them.
 A launch never downloads the pane host into a home that never had it, which is
 what an npm, pnpm or Bun install sees on its first launch. Bare `pancode` runs in
 the plain terminal without a launch notice until you run `pancode panes install`;
-`/panes`, `/files`, Alt+E and `pancode doctor` name that command meanwhile.
+`/panes` and `pancode doctor` name that command meanwhile.
 When an upgrade moves the pane host pin in a home that had panes, the next launch
 installs the new pin once (`PanCode: setting up terminal panes (one time)...`).
 If that fails, it says so once, continues in the terminal, and does not try again

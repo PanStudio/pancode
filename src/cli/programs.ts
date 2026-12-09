@@ -18,7 +18,6 @@ import {
 	installCopilotSdk,
 	resolveCopilotSdkEntry,
 } from "../domains/install/copilot-sdk-install.js";
-import { describeYaziProfile, inspectCurrentYaziProfile, resetYaziProfile } from "../domains/panes/index.js";
 import {
 	describeFloorRejection,
 	describeResolution,
@@ -40,23 +39,20 @@ const HELP = `pancode programs <command>
 
 Manage the external terminal programs PanCode can drive. Every one of them is
 optional: PanCode works without them and only uses one when it is present.
-Each is pinned to an exact upstream version and checksum. Pinned-only tools
-(the files pane) run only PanCode's own pinned copy; for other tools, a copy
-already on PATH wins over PanCode's own as long as it clears the pinned minimum.
+Each is pinned to an exact upstream version and checksum. A copy already on
+PATH wins over PanCode's own as long as it clears the pinned minimum.
 
 Commands:
   pancode programs list [--json]           the pinned table, the components, and where each resolves
   pancode programs status <id> [--json]    one program or component in detail
-  pancode programs reset-profile <id> [--json]  regenerate a program's PanCode profile on next
-                                              open (yazi)
   pancode programs install claude-sdk [--json]   provision the separate Claude SDK component
   pancode programs install copilot-sdk [--json]  provision the separate GitHub Copilot SDK component
   pancode programs install browser [--json]      provision the browser tool's playwright-core and headless shell
   pancode programs install <id> [--force|-f] [--json]  download, verify, and vendor a program
   pancode programs remove <id>|--all [--json]  delete every vendored version of a program
 
-The installers and \`pancode panes install\` provision the pane host and files
-pane; other tools download only through \`pancode programs install\`.
+The installers and \`pancode panes install\` provision the pane host; other tools
+download only through \`pancode programs install\`.
 
 An install keeps one version directory per program: once the pinned version is in
 place, versions it superseded are pruned, along with any staging directory left
@@ -145,11 +141,6 @@ export async function runProgramsCommand(argv: ReadonlyArray<string> = []): Prom
 			return listTools(parsed.json);
 		case "status":
 			return statusTool(parsed.positional[0], parsed.json);
-		case "reset-profile":
-			if (parsed.force) {
-				return usageFailure("reset-profile", "unknown_flag", "reset-profile takes only <id> and --json", parsed.json);
-			}
-			return resetProfile(parsed.positional, parsed.json);
 		case "install":
 			if (parsed.positional[0] === "claude-sdk") {
 				if (parsed.force || parsed.positional.length !== 1) {
@@ -218,36 +209,6 @@ export async function runProgramsCommand(argv: ReadonlyArray<string> = []): Prom
 	}
 }
 
-/**
- * `programs reset-profile <id>`: the state change `programs status --reset-profile`
- * used to make from a read verb (A-06). A new leaf, so it follows C7 from the
- * start: an id the registry does not know is `not_found`, exit 1.
- */
-function resetProfile(positional: ReadonlyArray<string>, json: boolean): number {
-	const [id, extra] = positional;
-	if (id === undefined) return usageFailure("reset-profile", "usage", "name a tool: programs reset-profile <id>", json);
-	if (extra !== undefined) return usageFailure("reset-profile", "usage", `unexpected argument: ${extra}`, json);
-	if (findPinnedProgram(id) === null) {
-		writeCliFailure({
-			path: ["programs", "reset-profile"],
-			slug: "not_found",
-			message: `unknown tool: ${id} (known: ${PINNED_PROGRAMS.map((row) => row.id).join(", ")})`,
-			json,
-		});
-		return 1;
-	}
-	if (id !== "yazi") return usageFailure("reset-profile", "usage", `${id} has no PanCode profile; only yazi does`, json);
-	resetYaziProfile();
-	const profile = inspectCurrentYaziProfile();
-	if (json) {
-		process.stdout.write(`${JSON.stringify({ version: 1, id, profileReset: true, profile })}\n`);
-		return 0;
-	}
-	printOk("yazi profile reset; next open regenerates it");
-	process.stdout.write(`  profile     ${describeYaziProfile(profile)}\n`);
-	return 0;
-}
-
 function parse(argv: ReadonlyArray<string>): Parsed {
 	const out: Parsed = { positional: [], json: false, force: false, all: false, help: false };
 	for (const arg of argv) {
@@ -280,7 +241,6 @@ function parse(argv: ReadonlyArray<string>): Parsed {
 
 function programLabel(id: string): string {
 	if (id === "herdr") return "Panes";
-	if (id === "yazi") return "Files";
 	return id;
 }
 
@@ -344,37 +304,26 @@ function statusTool(id: string | undefined, json: boolean): number {
 		return 0;
 	}
 	const status = programStatus(entry);
-	const profile = id === "yazi" ? inspectCurrentYaziProfile() : null;
 	if (json) {
-		process.stdout.write(`${JSON.stringify({ ...jsonShape(status), ...(profile ? { profile } : {}) }, null, 2)}\n`);
+		process.stdout.write(`${JSON.stringify(jsonShape(status), null, 2)}\n`);
 		return 0;
 	}
 	const rejection = describeFloorRejection(status);
 	const installedVersions = installedProgramVersions(entry.id);
-	const remedy =
-		entry.pinnedOnly === true && status.resolution.source === "none" && status.supported
-			? status.missingBinaries?.length
-				? `${installRemedy(entry.id)} --force`
-				: installRemedy(entry.id)
-			: null;
 	const lines = [
 		`${programLabel(entry.id)} ${entry.version} (${entry.license})`,
 		`  ${entry.summary}`,
 		`  homepage    ${entry.homepage}`,
 		`  binaries    ${entry.binaries.join(", ")}`,
-		...(entry.pinnedOnly
-			? ["  PATH        not used (PanCode's pinned copy only)"]
-			: [`  PATH floor  ${entry.minimumVersion}`]),
+		`  PATH floor  ${entry.minimumVersion}`,
 		`  platform    ${status.platform ?? `${process.platform}-${process.arch}`}${status.supported ? "" : " (no pinned asset)"}`,
-		`  vendor dir  ${status.installDir}${status.installed ? "" : status.missingBinaries?.length ? " (incomplete)" : " (not installed)"}`,
+		`  vendor dir  ${status.installDir}${status.installed ? "" : " (not installed)"}`,
 		`  vendored    ${installedVersions.length === 0 ? "nothing" : installedVersions.join(", ")}`,
 		`  resolves to ${describeResolution(status)}`,
 		// Spelled out on its own line as well as inside the resolution sentence,
 		// because a rejected PATH copy is the one thing an operator reads this
 		// command to understand and the sentence above may be about something else.
 		...(rejection === null ? [] : [`  floor       rejected: ${rejection}`]),
-		...(remedy === null ? [] : [`  remedy      ${remedy}`]),
-		...(profile ? [`  profile     ${describeYaziProfile(profile)}`] : []),
 	];
 	process.stdout.write(`${lines.join("\n")}\n`);
 	return 0;
@@ -505,12 +454,7 @@ function jsonShape(status: ProgramStatus): Record<string, unknown> {
 		// it are their own fields. `remedy` is null exactly where installing would
 		// change nothing: already vendored, or no asset for this platform.
 		floorRejection: describeFloorRejection(status),
-		remedy:
-			status.resolution.source === "none" && status.supported
-				? status.missingBinaries?.length
-					? `${installRemedy(status.id)} --force`
-					: installRemedy(status.id)
-				: null,
+		remedy: status.resolution.source === "none" && status.supported ? installRemedy(status.id) : null,
 		installedVersions: installedProgramVersions(status.id),
 		detail: describeResolution(status),
 	};

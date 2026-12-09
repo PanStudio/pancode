@@ -23,8 +23,7 @@ export function createAppStartup(scope: ApplicationScope) {
 	const { deps, tui, terminal, shell, lease } = scope;
 	const { updateAbort, armDeferredUpdate, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
 		scope.appExtensions;
-	const { presentation, footer, notifications, notify, editor, yoloActivation, yaziBridge, busNoticeSink } =
-		scope.appPresentation;
+	const { presentation, footer, notifications, notify, editor, yoloActivation, busNoticeSink } = scope.appPresentation;
 	const { editorSubmit } = scope.appEditor;
 	const { openResumeOverlayState } = scope.appOverlays;
 	const { mux } = scope.appPanes;
@@ -212,41 +211,12 @@ export function createAppStartup(scope: ApplicationScope) {
 				// The notice is advisory; a failed scan leaves the transcript as it was.
 				.catch(() => {});
 		});
-		// The files tab is opened or pre-warmed only now that the first frame is out:
-		// pane host traffic and a Yazi boot never sit in front of the paint, and
-		// running once here avoids racing boot composition against hidden prepare.
+		// Parked orphans are reaped only now that the first frame is out, so pane
+		// host traffic never sits in front of the paint: a crashed session's hidden
+		// pane must not keep running beside this session.
 		afterPaint(() => {
 			if (startupAbort.signal.aborted) return;
-			const settings = deps.getSettings?.();
-			void (async () => {
-				// Parked orphans first: a crashed session's hidden pane must not keep
-				// running beside the pane this session is about to prepare.
-				await mux?.reapParkedOrphans().catch(() => 0);
-				if (startupAbort.signal.aborted) return;
-				if (yaziBridge && mux?.available() && settings?.interface.panes.files.enabled && !yaziBridge.isOpen()) {
-					void yaziBridge
-						.open({ focus: false, ifClosed: true })
-						.then((result) => {
-							if (startupAbort.signal.aborted) return;
-							if (result.status === "missing-binary") {
-								notify("warning", result.detail, "files:boot");
-								tui.requestRender();
-							} else if (result.status === "profile-error") {
-								notify("warning", result.reason, "files:boot");
-								tui.requestRender();
-							} else if (result.status === "unavailable" && result.skipped !== true) {
-								notify("warning", result.reason, "files:boot");
-								tui.requestRender();
-							}
-						})
-						.catch((error: unknown) => {
-							if (startupAbort.signal.aborted) return;
-							const reason = error instanceof Error ? error.message : String(error);
-							notify("warning", `files pane could not open at startup: ${reason}`, "files:boot");
-							tui.requestRender();
-						});
-				}
-			})();
+			void mux?.reapParkedOrphans().catch(() => 0);
 		});
 		if (process.env.PANCODE_UPDATE_CHECK !== "0" && !process.env.NO_UPDATE_NOTIFIER && !process.env.CI) {
 			// No import, disk probe, subprocess or registry request belongs on the boot path.

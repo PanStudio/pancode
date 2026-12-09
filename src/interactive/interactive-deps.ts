@@ -48,7 +48,6 @@ import type { createMuxBridge } from "./mux-bridge.js";
 import type { createPeerInbox } from "./peer-inbox.js";
 import type { OpenTasksOverlayOptions } from "./tasks-overlay.js";
 import type { BootInteractivity, TerminalLease } from "./terminal-lease.js";
-import type { createYaziBridge, YaziBridge } from "./yazi-bridge.js";
 
 export interface InteractiveDeps {
 	getConnections?: () => { mcp: string[]; plugins: string[] };
@@ -101,9 +100,8 @@ export interface InteractiveDeps {
 	interop?: InteropContract;
 	share?: ShareArchiver;
 	/**
-	 * Pane layer. A `none` contract still reaches the interactive surface so the
-	 * files preset can use its terminal chooser; every mux operation remains
-	 * best-effort and never reaches a dispatch or a turn.
+	 * Pane layer. Every mux operation is best-effort and never reaches a
+	 * dispatch or a turn.
 	 */
 	mux?: MuxContract;
 	/**
@@ -124,13 +122,6 @@ export interface InteractiveDeps {
 	createMuxBridge?: typeof createMuxBridge;
 	/** The peer prompt inbox, from the same composition root; absent on a plain boot. */
 	createPeerInbox?: typeof createPeerInbox;
-	/** Bind the file-pane return path after the composer and TUI exist. */
-	attachYaziBridge?: (bridge: YaziBridge) => () => void;
-	/**
-	 * File-pane factory. Supplied by the panes composition root (or a contract
-	 * test); absent on a plain boot, which therefore loads no yazi code.
-	 */
-	createYaziBridge?: typeof createYaziBridge;
 	/**
 	 * Shared tool registry. When wired, the permission overlay opens automatically
 	 * whenever a tool call is parked waiting for operator confirmation, and the

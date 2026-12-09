@@ -64,7 +64,7 @@ export const KEYBINDINGS = {
 		modifiers: ["alt"],
 		scope: "composer",
 		action: "Pick a file to mention",
-		where: "Message box · the terminal's Files pane",
+		where: "Message box",
 	},
 	queue: {
 		id: "queue",

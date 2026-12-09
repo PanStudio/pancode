@@ -67,7 +67,7 @@ export interface MuxOpenUtilityPaneRequest {
 	textArg?: string;
 	/**
 	 * Absolute path the pane's stdout is redirected into. Full-screen programs
-	 * such as Yazi reopen `/dev/tty` (`CONOUT$` on Windows) for their interface
+	 * reopen `/dev/tty` (`CONOUT$` on Windows) for their interface
 	 * when stdout is not a tty.
 	 */
 	stdoutPath?: string;

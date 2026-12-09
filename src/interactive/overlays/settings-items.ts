@@ -473,7 +473,6 @@ function contextAndRetryRows(settings: Readonly<PancodeSettings>): SettingsCente
 
 function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): SettingsCenterItem[] {
 	const terminal = settings.interface;
-	const panes = settings.interface.panes;
 	const watchdog = settings.safety.review;
 	return [
 		settingItem("interface.terminalProgress", String(terminal.terminalProgress), {
@@ -500,10 +499,6 @@ function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): Sett
 		settingItem("interface.home", terminal.home, {
 			values: ["auto", "off"],
 		}),
-		settingItem("interface.panes.files.enabled", String(panes.files.enabled), { values: ["true", "false"] }),
-		settingItem("interface.panes.files.mode", panes.files.mode, { values: ["companion", "chooser"] }),
-		settingItem("interface.panes.files.profile", panes.files.profile, { values: ["managed", "user"] }),
-		settingItem("interface.panes.files.followCwd", String(panes.files.followCwd), { values: ["true", "false"] }),
 		settingItem("safety.review.enabled", String(watchdog.enabled), {
 			values: ["false", "true"],
 		}),

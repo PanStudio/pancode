@@ -653,7 +653,6 @@ const CONTENT_PARTS = {
 		fields: () => {
 			const settings = readSettings();
 			const rows: Array<readonly [string, string]> = [
-				["Files tab", onOff(settings.interface.panes.files.enabled)],
 				["Task worktree root", settings.fleet.worktrees.root],
 				["Trust project imports", settings.integrations.hub.trustProjectImports ? "trusted" : "untrusted"],
 				["External ACP agents", String(settings.integrations.externalAgents.entries.length)],

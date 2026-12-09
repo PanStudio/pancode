@@ -7,8 +7,8 @@ import { spawnSync } from "node:child_process";
  * Version reading and comparison for third-party binaries.
  *
  * Every tool in the registry answers `--version` with something different:
- * `herdr 0.8.2` on one line, and a six-line block from yazi whose version sits
- * on the second line after a label. Nothing here tries to know those formats.
+ * `herdr 0.8.2` on one line, a labelled block from others. Nothing here tries
+ * to know those formats.
  * The first dotted triple in the output is the version, which is true of every
  * tool here and of every convention they might move to.
  */
@@ -67,8 +67,8 @@ export function probeBinaryVersion(binaryPath: string, args: ReadonlyArray<strin
 			// of these binaries are full-screen programs when given a tty.
 			stdio: ["ignore", "pipe", "pipe"],
 		};
-		// Closing stdin is not enough: yazi opens /dev/tty itself, puts it in raw mode to query the terminal and
-		// reads the reply, and took the operator's next keystroke with it when probed from a pane. A session of
+		// Closing stdin is not enough: a full-screen program can open /dev/tty itself, put it in raw mode to query
+		// the terminal and read the reply, taking the operator's next keystroke with it when probed from a pane. A session of
 		// its own has no controlling terminal to open. Windows has none either way, and would get a console.
 		// Node's synchronous runner honors `detached` as the asynchronous one does; only its typings omit it.
 		const result = spawnSync(binaryPath, [...args], Object.assign(options, { detached: process.platform !== "win32" }));

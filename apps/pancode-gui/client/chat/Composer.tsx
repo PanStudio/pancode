@@ -546,7 +546,7 @@ export const Composer = memo(function Composer({
 			setCaret(position);
 		});
 	const placeCaretAtEnd = () => placeCaret(null);
-	// The terminal's Files pane picks a file to mention; here an `@` at the caret opens the same pick.
+	// An `@` at the caret opens the file pick.
 	const startMention = () => {
 		const element = field.current;
 		const text = store.snapshot().text;

@@ -294,13 +294,6 @@ export const DEFAULT_WORKING_SET_SETTINGS: WorkingSetSettings = {
 export interface PanesSettings {
 	/** Open PanCode's private pane host even inside an editor's integrated terminal. */
 	inEditorTerminal: boolean;
-	/** File-tab round-trip settings read live for each explicit open. */
-	files: {
-		enabled: boolean;
-		mode: "companion" | "chooser";
-		profile: "managed" | "user";
-		followCwd: boolean;
-	};
 }
 
 /**
@@ -1188,12 +1181,6 @@ export const DEFAULT_SETTINGS = {
 		home: "auto",
 		panes: {
 			inEditorTerminal: false,
-			files: {
-				enabled: false,
-				mode: "companion",
-				profile: "managed",
-				followCwd: true,
-			},
 		} as PanesSettings,
 		keybindings: {} as Record<string, string | string[]>,
 	} as InterfaceSettings,

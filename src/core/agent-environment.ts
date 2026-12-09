@@ -22,7 +22,7 @@ export function markPancodeAgentProcess(env: NodeJS.ProcessEnv = process.env): v
 
 /**
  * A terminal hands the program in its tab an OSC 7577 resume token. PanCode does not speak OSC 7577, so it drops the
- * token at boot; otherwise a worker, a tool command, yazi or the pane host could sign a resume record for this tab.
+ * token at boot; otherwise a worker, a tool command or the pane host could sign a resume record for this tab.
  */
 export function dropInheritedTerminalHandles(env: NodeJS.ProcessEnv = process.env): void {
 	Reflect.deleteProperty(env, "OSC7577_TOKEN");

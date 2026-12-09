@@ -165,14 +165,14 @@ export interface MuxContract extends DomainContract {
 	): Promise<MuxPaneOutputWaitOutcome>;
 	/**
 	 * Bring keyboard focus back to PanCode's own hosting pane. This is the return
-	 * half of every explicit pane interaction: a pick in the files pane, a
-	 * toggle that closed a pane the operator was looking at. False when the anchor is absent or cannot be focused.
+	 * half of every explicit pane interaction, such as a toggle that closed a
+	 * pane the operator was looking at. False when the anchor is absent or cannot be focused.
 	 */
 	focusSelf(): Promise<boolean>;
 	/**
 	 * Leave zoom on the tab that hosts PanCode, so a dock split from the anchor is
 	 * visible again. A zoomed tab hides every pane but one; opening or focusing
-	 * the files pane behind a zoom would report success for a pane the operator
+	 * a dock behind a zoom would report success for a pane the operator
 	 * cannot see. False when nothing was zoomed or the anchor cannot be reached.
 	 */
 	unzoomSelf(): Promise<boolean>;
@@ -195,9 +195,9 @@ export interface MuxContract extends DomainContract {
 	/** End a dock's process for real, visible or hidden. False when the slot is empty. */
 	closeDock(slot: DockSlot): Promise<boolean>;
 	/**
-	 * Close parked docks and parked files tabs a dead PanCode process left behind
-	 * in this workspace. A crash skips `shutdown`, and a parked pane is out of
-	 * sight, so a hidden extension pane or files tab could otherwise keep running
+	 * Close parked docks a dead PanCode process left behind in this workspace. A
+	 * crash skips `shutdown`, and a parked pane is out of sight, so a hidden
+	 * extension pane could otherwise keep running
 	 * with nothing on screen. Panes a live process owns, visible docks, and
 	 * unrelated parked utility/terminal panes are never touched. Returns how many
 	 * were closed.
@@ -266,17 +266,9 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					},
 					isOwnedPane: (paneId) => registry.owns(paneId),
 					tabNameFor: (tabId) => ownedTabs.get(tabId)?.name ?? null,
-					isManagedFilesTab: (tabId) => ownedTabs.get(tabId)?.managedFiles === true,
 					liveTabIdForName: (name) => findOwnedTabByName(ownedTabs.values(), name)?.tabId ?? null,
-					onTabRecreated: (tabId, workspaceId, name, managedFiles) => {
-						const existing = ownedTabs.get(tabId);
-						if (existing && managedFiles && existing.managedFiles !== true) return;
-						ownedTabs.set(tabId, {
-							tabId,
-							workspaceId,
-							name,
-							...(managedFiles ? { managedFiles: true } : {}),
-						});
+					onTabRecreated: (tabId, workspaceId, name) => {
+						ownedTabs.set(tabId, { tabId, workspaceId, name });
 					},
 				})
 			: null;
@@ -709,7 +701,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		if (detection.socketPath === null || client === null) return;
 		try {
 			// Always subscribe to `pane.moved` (even without a dock anchor) so owned
-			// tabs such as the dedicated files tab follow replacement refs immediately.
+			// tabs follow replacement refs immediately.
 			const kinds: ("pane.closed" | "pane.exited" | "pane.moved" | "layout.updated")[] = [
 				"pane.closed",
 				"pane.exited",

@@ -4,7 +4,7 @@ import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["panes"],
-	summary: "install or repair PanCode's pane host and files pane",
+	summary: "install or repair PanCode's pane host",
 	hidden: false,
 });
 
