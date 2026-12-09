@@ -236,12 +236,11 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		if (blocked) deps.notify(blocked);
 	};
 
+	// Left-click shows the folder in the rail; the menu, reached by right-click or where no rail shows it, detaches.
 	const folderMenu = async (path: string): Promise<void> => {
-		const label = collapseHomePath(path);
-		const choices = [...(deps.revealFolder ? ["Show in folders"] : []), `Detach ${label}`];
-		const pick = await ask("Folder", label, choices);
-		if (pick?.option === "Show in folders") deps.revealFolder?.(path);
-		else if (pick?.option === `Detach ${label}`) edit({ kind: "detach", folder: path });
+		const detach = `Detach ${collapseHomePath(path)}`;
+		if ((await ask("Folder", collapseHomePath(path), [detach]))?.option === detach)
+			edit({ kind: "detach", folder: path });
 	};
 
 	const run = async (action: HeaderAction, button: "left" | "right"): Promise<void> => {

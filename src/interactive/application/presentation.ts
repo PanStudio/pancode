@@ -122,6 +122,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 					return result.kind === "workspace" && result.outcome.status === "blocked" ? result.outcome.reason : null;
 				},
 				canInteract: () => !scope.leaderArmed && scope.overlayLifecycle?.getState() === "closed",
+				revealFolder: (path) => scope.sidebarRail?.revealFolder(path) ?? false,
 				notify: (text) => notify("info", text, "thread-header"),
 				requestRender: () => tui.requestRender(),
 				subscribe: (listener) => {
