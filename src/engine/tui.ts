@@ -81,7 +81,6 @@ export function createAgentProgress(terminal: AgentProgressSink): {
 export { CombinedAutocompleteProvider } from "@earendil-works/pi-tui/dist/autocomplete.js";
 export {
 	colorToOklch,
-	colorToRgb,
 	mixColors,
 	oklchColor,
 	rgbColor,
