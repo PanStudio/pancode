@@ -809,9 +809,11 @@ Three rules cover every key:
 
 The panel keys work in any terminal, and the open panel's own key returns to Chat: `Alt+2` opens the Agents panel and a second `Alt+2` closes it.
 
+`Alt+H` and `Alt+K` only show and hide their rails; the draft keeps the keyboard. To use a rail, choose **Focus left rail** or **Focus context board** in the `Ctrl+G` menu (unlettered rows, listed only where the rail can show), or press `←` on an empty composer for the left rail. A focused rail answers `↑`/`↓`, `Enter` and `Esc`, and the footer names it with what those keys do. On the left rail, `Enter` does what a click on the row does, and on a row's `…` it opens the row's menu. On the context board, `Enter` on **Inspect context** opens the read-only `/context` view and runs nothing. `Esc` closes an open row menu, then returns to the composer with the rail still shown; `Ctrl+C` does the same. Hiding a focused rail, or a resize that leaves no room for it, returns the keyboard to the composer.
+
 The menu also carries the transcript entries: `z` undoes the focused editable field, `r` toggles transcript search, `p`/`n` page the transcript up and down, and Home/End jump to its bounds; previous/next prompt are reachable with arrows and Enter. The menu names its seven viewport actions in PanCode's own words: Search transcript, Page up, Page down, Top, Bottom, Previous prompt and Next prompt. Letters `b` and `j` are reserved for an active extension workspace.
 
-On an empty composer: `?` key card, `/` commands, `!` shell command, `@` file mention, Down arrow the Agents panel, Right arrow the task board, Left arrow the side rail. `Esc` stops a run; `Ctrl+C` twice or `Ctrl+D` on an empty idle composer exits; `Ctrl+Z` suspends (run `fg` to resume; unavailable on Windows, and it also works from an open overlay and from transcript search). `/tasks`, `/decisions` and `/tree` keep their boards behind slash commands; scoped model cycling keeps configurable action IDs and has no default key.
+On an empty composer: `?` key card, `/` commands, `!` shell command, `@` file mention, Down arrow the Agents panel, Right arrow the task board, Left arrow into the side rail (expanding it if needed); the footer shows `↓ workers  → tasks  ← rail` for the ones available. `Esc` stops a run; `Ctrl+C` twice or `Ctrl+D` on an empty idle composer exits; `Ctrl+Z` suspends (run `fg` to resume; unavailable on Windows, and it also works from an open overlay and from transcript search). `/tasks`, `/decisions` and `/tree` keep their boards behind slash commands; scoped model cycling keeps configurable action IDs and has no default key.
 
 | Editing or contextual key | Behavior |
 | --- | --- |
@@ -1218,7 +1220,7 @@ Task-board guidance and ordinary continuation preserve proposal-only scope. Defe
 
 Use `/hub` and `/hub skills|plugins|extensions` to browse packs. `/skill <name>` activates a loaded skill; `/hub interop` reviews external coding-agent peers; `/extensions` manages extensions. See [The hub](panhub.md), [Interop](interop.md), and [Extensions and sharing](extensions-and-sharing.md).
 
-With an empty composer, press `?` for the docked key card, `↓` for Agents, `→` for Tasks, or `←` for the side rail. Only the first press of a held arrow counts. The next key closes the key card without taking another action. With a draft, `?` inserts text and the arrows move the cursor.
+With an empty composer, press `?` for the docked key card, `↓` for Agents, `→` for Tasks, or `←` to focus the side rail. Only the first press of a held arrow counts. The next key closes the key card without taking another action. With a draft, `?` inserts text and the arrows move the cursor.
 
 `/usage` opens the docked Activity tab with workspace session history and current consumption. Its six tabs are Activity (`1`), Accounts (`2`), Session (`3`), Models (`4`), Workers (`5`) and Health (`6`); `/usage <tab>` opens on one. Use Tab to switch tabs and PgUp/PgDn, Home or End to read a long tab.
 
