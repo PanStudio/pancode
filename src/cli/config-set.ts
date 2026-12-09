@@ -41,7 +41,8 @@ import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
 type Verb = "get" | "set" | "unset";
-type Source = "default" | "user" | "project" | "project.local" | "cli";
+// `thread` never reaches this CLI, which runs no session, but the type follows the layer list.
+type Source = "default" | Exclude<SettingsOrigin, "built-in">;
 
 const PROJECT_SETTINGS_FILES = ["settings.yaml", "settings.local.yaml"] as const;
 

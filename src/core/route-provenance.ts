@@ -14,7 +14,7 @@ import { getAtPath } from "./session-routing.js";
 import type { SettingsOrigin } from "./settings-layers.js";
 
 /** `chat` means the route is unset and follows the chat route. */
-export type RouteSource = "session" | "project" | "user" | "built-in" | "chat";
+export type RouteSource = "session" | "thread" | "project" | "user" | "built-in" | "chat";
 
 export type RouteName = "chat" | "memory" | "compaction" | "fleet";
 
@@ -39,7 +39,8 @@ const LAYER_RANK: Readonly<Record<SettingsOrigin, number>> = {
 	user: 1,
 	project: 2,
 	"project.local": 3,
-	cli: 4,
+	thread: 4,
+	cli: 5,
 };
 
 export interface RouteProvenance {

@@ -11,6 +11,7 @@ import { isAbsolute, join, normalize } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import type { ThreadSettingsLayer } from "../../core/settings-layers.js";
 import { readStateFileSync } from "../../core/state-boundary.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { type ThreadConfig, threadConfigIssue } from "../../core/thread-config.js";
@@ -176,6 +177,12 @@ export const threadForMember: ThreadForMember = (member) => {
 		}
 	);
 };
+
+/** The member's thread config as a settings layer, or null when its thread sets none. */
+export function threadSettingsLayer(member: SessionMeta): ThreadSettingsLayer | null {
+	const thread = threadForMember(member);
+	return thread.config === undefined ? null : { path: threadPath(thread.id), config: thread.config };
+}
 
 /**
  * Every readable session in every workspace, enriched as `/resume` lists them (name, first ask, last activity), so a

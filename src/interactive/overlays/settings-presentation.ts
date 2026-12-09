@@ -208,6 +208,8 @@ function originChip(origin: SettingValueOrigin | null | undefined): string | nul
 		case "project":
 		case "project.local":
 			return "project";
+		case "thread":
+			return "thread";
 		case "user":
 			return "user";
 		case "cli":
@@ -228,6 +230,8 @@ function originPhrase(origin: SettingValueOrigin | null | undefined): string | n
 			return "project settings.yaml";
 		case "project.local":
 			return "project settings.local.yaml";
+		case "thread":
+			return "this goal thread's config";
 		case "user":
 			return "user settings.yaml";
 		case "cli":
