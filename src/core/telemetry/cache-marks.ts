@@ -22,6 +22,18 @@ function marked(value: unknown): number {
 
 const SYSTEM_ROLES = new Set(["system", "developer"]);
 
+/** Pi's Anthropic OAuth preamble, which Pi marks on its own: a fixed identity ahead of the prompt, not its install prefix. */
+export const ANTHROPIC_OAUTH_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude.";
+
+/** The system prompt's parts in order: top-level `system` blocks (Anthropic), or system/developer messages' parts. */
+function systemParts(system: unknown, messages: readonly unknown[]): unknown[] {
+	const parts = [
+		...(Array.isArray(system) ? system : [system]),
+		...messages.flatMap((message) => (isRecord(message) && Array.isArray(message.content) ? message.content : [message])),
+	];
+	return parts.filter((part) => !(isRecord(part) && part.text === ANTHROPIC_OAUTH_IDENTITY));
+}
+
 export function cacheMarksOf(payload: unknown): CacheMark[] {
 	if (!isRecord(payload)) return [];
 	const conversation = Array.isArray(payload.messages)
@@ -30,12 +42,12 @@ export function cacheMarksOf(payload: unknown): CacheMark[] {
 			? payload.input
 			: [];
 	const isSystem = (message: unknown): boolean => isRecord(message) && SYSTEM_ROLES.has(String(message.role));
-	// The system prompt is a top-level field (Anthropic) or the leading system/developer messages (chat, Responses).
-	const system = marked(payload.system) + marked(conversation.filter(isSystem));
+	const system = systemParts(payload.system, conversation.filter(isSystem));
 	const marks: CacheMark[] = [];
-	// PanCode splits the install prefix off the system prompt as its own marked part (#423): a second system mark.
-	if (system >= 2) marks.push("install");
-	if (system >= 1) marks.push("system");
+	// Named by position, since a route can mark either alone: PanCode splits the install prefix off the system prompt as
+	// a marked part ahead of the rest (#423), and the prompt's own breakpoint is on its last part.
+	if (system.slice(0, -1).some((part) => marked(part) > 0)) marks.push("install");
+	if (marked(system.at(-1)) > 0) marks.push("system");
 	if (marked(payload.tools) > 0) marks.push("tools");
 	if (marked(conversation.filter((message) => !isSystem(message))) > 0) marks.push("turn");
 	return marks;
