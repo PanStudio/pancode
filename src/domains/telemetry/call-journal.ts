@@ -582,21 +582,21 @@ export interface CallJournalRead {
  * Read-only readers preserve future records and never repair a writer's file (#434). `wanted` is for a caller that
  * reads only `records` whose line holds one of those strings, such as their kinds: lines `scanTelemetrySegment` proves
  * hold no such record are not decoded, so `records` may lack others and `skipped` undercounts, while `damaged`, `modes`, `writer` and each wanted
- * record with its origin are as an unfiltered read's. `upTo` reads only the bytes before a `cutPublishedTelemetry` cut.
+ * record with its origin are as an unfiltered read's. `cut` reads only the bytes before a `cutPublishedTelemetry` cut, asked after each file is read.
  */
 export async function readCallJournal(
 	directory: string,
 	wanted?: readonly string[],
-	upTo?: JournalPosition,
+	cut?: () => JournalPosition | undefined,
 ): Promise<CallJournalRead> {
-	return readCallJournalSnapshot(directory, 3, wanted, upTo);
+	return readCallJournalSnapshot(directory, 3, wanted, cut);
 }
 
 async function readCallJournalSnapshot(
 	directory: string,
 	retries: number,
 	wanted: readonly string[] | undefined,
-	upTo: JournalPosition | undefined,
+	cut: (() => JournalPosition | undefined) | undefined,
 ): Promise<CallJournalRead> {
 	const result: CallJournalRead = { records: [], skipped: 0, damaged: 0 };
 	let names: string[];
@@ -607,19 +607,21 @@ async function readCallJournalSnapshot(
 		throw error;
 	}
 	const files = telemetryJournalFiles(names);
-	// A cut ends in the live segment it was taken on, which a rotation since has renamed to the next sequence.
-	const rotated = upTo && telemetrySegmentFile(upTo.sequence + 1);
-	const end = rotated && files.includes(rotated) ? rotated : TELEMETRY_JOURNAL_FILE;
 	for (const file of files) {
-		if (upTo && file !== end && (telemetrySegmentSequence(file) ?? Number.POSITIVE_INFINITY) > upTo.sequence) continue;
 		let bytes: Buffer;
 		try {
 			bytes = await readRegularFile(join(directory, file));
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT" && retries > 0)
-				return readCallJournalSnapshot(directory, retries - 1, wanted, upTo);
+				return readCallJournalSnapshot(directory, retries - 1, wanted, cut);
 			throw error;
 		}
+		// Asked once the bytes are in hand: a writer that registered while they were read is cut where it opened.
+		const upTo = cut?.();
+		// A cut ends in the live segment it was taken on, which a rotation since has renamed to the next sequence.
+		const rotated = upTo && telemetrySegmentFile(upTo.sequence + 1);
+		const end = rotated && files.includes(rotated) ? rotated : TELEMETRY_JOURNAL_FILE;
+		if (upTo && file !== end && (telemetrySegmentSequence(file) ?? Number.POSITIVE_INFINITY) > upTo.sequence) continue;
 		appendScannedSegment(
 			result,
 			scanTelemetrySegment(upTo && file === end ? bytes.subarray(0, upTo.size) : bytes, wanted),
@@ -628,7 +630,7 @@ async function readCallJournalSnapshot(
 	// A rotation during the read may have swapped the file a name held, so the read starts over.
 	const after = telemetryJournalFiles(await readdir(directory)).sort();
 	if (after.join("\n") !== [...files].sort().join("\n")) {
-		if (retries > 0) return readCallJournalSnapshot(directory, retries - 1, wanted, upTo);
+		if (retries > 0) return readCallJournalSnapshot(directory, retries - 1, wanted, cut);
 		throw new Error("call journal rotated repeatedly during read");
 	}
 	return result;

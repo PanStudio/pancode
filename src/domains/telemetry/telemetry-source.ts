@@ -153,7 +153,7 @@ async function performAsync(stateDir: string, io: Io, upTo: JournalCut | undefin
 			return readTelemetryScopeFiles(io.directory).catch(() => null);
 		case "journal":
 			return (await withinStateRootAsync(stateDir, io.directory))
-				? readCallJournal(io.directory, io.wanted, upTo?.(io.directory))
+				? readCallJournal(io.directory, io.wanted, upTo && (() => upTo(io.directory)))
 				: { ...EMPTY_READ };
 		case "text":
 			return readStateFile(stateDir, io.path).then(
