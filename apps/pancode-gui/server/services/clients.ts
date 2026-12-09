@@ -25,6 +25,11 @@ export const ROTATION_GRACE_MS = 60_000;
 export const TICKET_TTL_MS = 30_000;
 /** A launch ticket rides in the URL handed to a browser opener, so it opens one client, once, briefly. */
 const LAUNCH_TICKET_TTL_MS = 60_000;
+/**
+ * A link for the `--listen` address is printed for a person to carry to another machine by hand, which takes
+ * longer than a minute (#2). It still opens one client, once.
+ */
+const NETWORK_LAUNCH_TICKET_TTL_MS = 10 * 60_000;
 const MAX_LAUNCH_TICKETS = 64;
 const LAUNCH_CHALLENGE_TTL_MS = 60_000;
 /** A challenge is 32 bytes, 43 base64url characters: a nonce, its expiry in whole seconds and their truncated MAC. */
@@ -138,15 +143,19 @@ export class ClientRegistry {
 		return record;
 	}
 
-	/** A single-use ticket that opens one new client, minted for a URL a launcher opens instead of the launch token. */
-	launchTicket() {
+	/**
+	 * A single-use ticket that opens one new client, minted for a URL a launcher opens instead of the launch token;
+	 * `network` mints one for the `--listen` address.
+	 */
+	launchTicket(network = false) {
 		const now = this.now();
 		for (const [hash, expiresAt] of this.launchTickets) if (expiresAt <= now) this.launchTickets.delete(hash);
 		while (this.launchTickets.size >= MAX_LAUNCH_TICKETS)
 			this.launchTickets.delete(this.launchTickets.keys().next().value as string);
+		const ttl = network ? NETWORK_LAUNCH_TICKET_TTL_MS : LAUNCH_TICKET_TTL_MS;
 		const ticket = secret();
-		this.launchTickets.set(sha256Hex(ticket), now + LAUNCH_TICKET_TTL_MS);
-		return { ticket, expiresIn: LAUNCH_TICKET_TTL_MS / 1000 };
+		this.launchTickets.set(sha256Hex(ticket), now + ttl);
+		return { ticket, expiresIn: ttl / 1000 };
 	}
 
 	redeemLaunch(ticket: string) {

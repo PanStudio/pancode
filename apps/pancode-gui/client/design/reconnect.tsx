@@ -23,7 +23,10 @@ export function Reconnect({ refused }: { refused: boolean }) {
 			<h1>{refused ? "This browser is no longer connected" : "Open your launch link"}</h1>
 			<p>
 				{reason === "ticket" ? (
-					<>This launch link was already used or has expired. A link works once, within a minute of being printed.</>
+					<>
+						This launch link was already used or has expired. A link works once, within a minute of being printed, or ten
+						minutes for one printed for another machine.
+					</>
 				) : reason === "credential" ? (
 					`PanCode at ${entry} no longer accepts this browser. That happens after it restarts or is reinstalled. Your data is unaffected, and the old sign-in has been removed from this browser.`
 				) : (

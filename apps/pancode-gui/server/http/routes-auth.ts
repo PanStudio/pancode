@@ -47,7 +47,11 @@ export function authRoutes(
 		if (answer === null) return clients.open(body.label, body.resume);
 		return { ...clients.open(body.label, body.resume, LAUNCHER_TTL_MS), serverProof: answer };
 	});
-	register(app, hub, routes.authLaunchTicket, () => clients.launchTicket());
+	register(app, hub, routes.authLaunchTicket, (_input, context) => {
+		// The auth middleware admitted the Host, so any but the loopback origin's is the `--listen` address.
+		const host = context.req.header("host") ?? new URL(context.req.url).host;
+		return clients.launchTicket(host !== new URL(launch.origin()).host);
+	});
 	register(app, hub, routes.authRotate, (_input, context) => clients.rotate(requestClient(context)));
 	register(app, hub, routes.eventTicket, (_input, context) => clients.ticket(requestClient(context)));
 	register(app, hub, routes.authRevoke, (_input, context) => {

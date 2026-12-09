@@ -420,7 +420,7 @@ export async function main(args = process.argv.slice(2)) {
 			console.log(
 				persistent
 					? `[pancode:gui] Also listening at ${reached}.`
-					: `[pancode:gui] From another machine: ${reached}${values.path}${values.tokenStdin ? "" : `#ticket=${clients.launchTicket().ticket}`}`,
+					: `[pancode:gui] From another machine: ${reached}${values.path}${values.tokenStdin ? "" : `#ticket=${clients.launchTicket(true).ticket}`}`,
 			);
 			void log.write(`Listening at ${reached}.`).catch(failLog);
 		}
