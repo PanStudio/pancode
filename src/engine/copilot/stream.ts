@@ -73,7 +73,6 @@ import {
 	blobAttachments,
 	type CoreMessage,
 	fingerprint,
-	foldDigest,
 	hash,
 	imagesOf,
 	operatorTextOf,
@@ -523,6 +522,7 @@ async function runStep(
 			openSpare(base, () => request({ request: "createSession", spare: true, ...session }));
 		active.lastUsed = Date.now();
 		active.activeStep = step;
+		step.sdkMetaDigest = active.sdkMetaDigest;
 		bound = true;
 		step.onDetach = (finished) => {
 			if (active.activeStep === finished) active.activeStep = null;
@@ -560,10 +560,7 @@ async function runStep(
 				active.synced = [...prints, `a:${toolCallIds.join(",")}`];
 				active.state = stop === "toolUse" ? "awaiting-tools" : "idle";
 				active.pendingToolCallIds = toolCallIds;
-				for (const entry of step.sdkMeta) {
-					if (active.sdkMetaDigest === undefined) break;
-					active.sdkMetaDigest = entry === null ? undefined : (foldDigest(active.sdkMetaDigest, entry) ?? undefined);
-				}
+				active.sdkMetaDigest = step.sdkMetaDigest;
 				// Only an idle conversation can be continued elsewhere; one waiting on tool results ends with its process.
 				// A provisional leaf-fork child waits for the canonical ledger writer's `onAppend` before persisting.
 				if (stop === "stop") {

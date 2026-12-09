@@ -20,6 +20,7 @@ import { COPILOT_REFUSAL_PREFIX } from "../../../core/copilot-refusal.js";
 import type { NarrationSummaryMark } from "../../../core/narration-summary.js";
 import type { CopilotSessionOrigin } from "../../../core/telemetry/session-vocabulary.js";
 import { narrationOf, shownUntil, toolChannelMarker } from "./reply-text.js";
+import { foldDigest } from "./transcript.js";
 
 /** What one Copilot model step billed, as the runtime reported it; carried beside the message usage. */
 export interface CopilotStepBilling {
@@ -159,8 +160,12 @@ export class Step {
 	settle: ((step: Step) => Promise<{ premiumRequests: number | null; nanoAiu: number | null }>) | null = null;
 	/** Copilot's ids for this step's model calls, from its messages and usage. */
 	readonly callIds = new Set<string>();
-	/** Ordered root SDK event metadata (`["u", content, transformed|null]` / `["a", msgId, reasoningBlocks|null]`), or `null` if invalid. */
-	readonly sdkMeta: Array<readonly [string, ...unknown[]] | null> = [];
+	/**
+	 * The conversation's root SDK event digest with this step's events folded in as they arrive
+	 * (`["u", content, transformed|null, reasoning|null]` / `["a", msgId, reasoningBlocks|null]`); undefined once one is
+	 * invalid. Folding on arrival keeps a multi-MB prompt and its `<current_datetime>` copy out of the step.
+	 */
+	sdkMetaDigest: string | undefined;
 	/** Set when a usage report that cannot be placed arrived during this step: its own counts are then uncertain. */
 	private usageUncertain = false;
 	/** Whether the tool-requesting call's own usage arrived before the step settled. */
@@ -428,6 +433,11 @@ export class Step {
 		}
 	}
 
+	private foldMeta(entry: readonly unknown[] | null): void {
+		if (this.sdkMetaDigest === undefined) return;
+		this.sdkMetaDigest = entry === null ? undefined : (foldDigest(this.sdkMetaDigest, entry) ?? undefined);
+	}
+
 	handle(event: SessionEvent): void {
 		if (this.finished) return;
 		// Sub-agent output never reaches PanCode's transcript; Copilot's task tool is excluded anyway.
@@ -435,7 +445,7 @@ export class Step {
 		switch (event.type) {
 			case "user.message": {
 				const tc = event.data.transformedContent;
-				this.sdkMeta.push(
+				this.foldMeta(
 					event.data.source === undefined &&
 						typeof event.data.content === "string" &&
 						(tc === undefined || typeof tc === "string")
@@ -476,7 +486,7 @@ export class Step {
 			case "assistant.message": {
 				this.answered = true;
 				const msgId = typeof event.data.messageId === "string" ? event.data.messageId : "";
-				this.sdkMeta.push(msgId ? ["a", msgId, event.data.reasoningBlocks ?? null] : null);
+				this.foldMeta(msgId ? ["a", msgId, event.data.reasoningBlocks ?? null] : null);
 				if (typeof event.data.apiCallId === "string") this.callIds.add(event.data.apiCallId);
 				const streamed = this.textSeen.length > 0;
 				this.narration(event.data.reasoningBlocks);
