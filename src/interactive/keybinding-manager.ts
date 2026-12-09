@@ -90,7 +90,6 @@ export interface PancodeKeybindingManager {
 	getDescription(id: Keybinding): string;
 	getLabel(id: Keybinding): string;
 	readonly generation: number;
-	readonly optionTypesText: boolean;
 	reload(overrides: Readonly<Record<string, string | string[]>>): void;
 	onReload(listener: () => void): () => void;
 	isDisabled(id: Keybinding): boolean;
@@ -524,10 +523,9 @@ function buildManager(
 	if (install) setKeybindings(inner);
 	let generation = 0;
 	const listeners = new Set<() => void>();
-	const optionTypesText = host?.optionTypesText === true;
 	let memoInput: string | undefined;
 	let memoAliased: string | null = null;
-	// Manager matching applies Greek aliases only; macOS Option aliases stay scoped to composer and permission view keys.
+	// Manager matching applies Greek-layout aliases; a bare macOS Option character stays text.
 	const aliasedInput = (data: string): string | null => {
 		if (data !== memoInput) {
 			memoInput = data;
@@ -585,7 +583,6 @@ function buildManager(
 		get generation() {
 			return generation;
 		},
-		optionTypesText,
 		reload(next) {
 			validated = validateKeybindings(next);
 			inner.setUserBindings(validated.valid);

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { optionAliasInput } from "../core/terminal-keys.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { PANCODE_APP_KEYBINDING_IDS } from "../domains/config/keybindings.js";
@@ -64,7 +63,6 @@ export interface InteractiveInputRuntimeDeps {
 	keybindings: {
 		matches(data: string, id: Keybinding): boolean;
 		matchesKey?(data: string, keyId: KeyId): boolean;
-		readonly optionTypesText?: boolean;
 		leaderTargets(): ReadonlyArray<LeaderTarget>;
 		getKeys?(id: Keybinding): ReadonlyArray<string>;
 		getDescription?(id: Keybinding): string;
@@ -223,32 +221,6 @@ export interface InteractiveInputRuntimeDeps {
 	clock?: ApplicationClock;
 	signals?: ApplicationSignalCoordinator;
 	intervals?: ApplicationIntervalCoordinator;
-}
-
-/** Explicit allow-list so a rebind of exit, suspend, autonomy, send, clear, dequeue, background or dismiss never fires via a macOS Option character. */
-const COMPOSER_OPTION_ACTIONS: ReadonlyArray<PancodeKeybinding> = [
-	"pancode.model.select",
-	"pancode.output.cycle",
-	"pancode.hub.toggle",
-	"pancode.status.toggle",
-	"pancode.queue.open",
-	"pancode.editor.external",
-	"pancode.decisions.open",
-	"pancode.session.tree",
-];
-
-function dispatchComposerOptionAlias(
-	data: string,
-	keybindings: InteractiveInputRuntimeDeps["keybindings"],
-	dispatch: (id: PancodeKeybinding) => boolean,
-): boolean {
-	if (keybindings.optionTypesText !== true) return false;
-	const aliased = optionAliasInput(data);
-	if (aliased === null) return false;
-	for (const id of COMPOSER_OPTION_ACTIONS) {
-		if (keybindings.matches(aliased, id)) return dispatch(id);
-	}
-	return false;
 }
 
 interface ApprovalSteerFocus {
@@ -744,9 +716,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				quickHelp.close();
 				return true;
 			}
-			// macOS Option characters apply only here (composer with no overlay or search active).
-			if (dispatchComposerOptionAlias(data, deps.keybindings, (id) => deps.dispatchAction(id, keyActionDeps())))
-				return true;
 			// Keys that mean something only on an empty composer. With a draft in
 			// the buffer they are text or cursor movement, as pi delivers them.
 			if (deps.editor.getText().length > 0 || (deps.editor.isShowingAutocomplete?.() ?? false)) return false;
@@ -918,7 +887,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				buildOverlayKeyDeps(deps, canToggleOwner, steerFocus),
 				(input, id) => deps.keybindings.matches(input, id),
 				(input, keyId) => deps.keybindings.matchesKey?.(input, keyId) ?? matchesKey(input, keyId),
-				deps.keybindings.optionTypesText === true,
 			),
 		matchesEditorHistory: (data) =>
 			deps.keybindings.matches(data, "tui.editor.historyPrevious") ||
