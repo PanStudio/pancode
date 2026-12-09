@@ -344,8 +344,7 @@ function memberItem(meta: SessionMeta, goal: string, now: number, currentCwd?: s
 
 /**
  * The goal rows a query keeps. A title hit shows the goal, and its members while the selection is on it; a goal
- * matched only through members always shows just those members. Enter on a goal row resumes the most recently active
- * member it kept.
+ * matched only through members always shows just those members.
  */
 function buildGoalItems(
 	goals: readonly PickerGoal[],
@@ -367,7 +366,9 @@ function buildGoalItems(
 		);
 		if (matched.size === 0) return [];
 		const kept = goal.members.filter((meta) => matched.has(meta.id));
-		const head = { ...goalItem(goal, now, currentCwd), goal: goal.row.id, resumes: (kept[0] as SessionMeta).id };
+		// The rail's preferred member when this listing kept it, else the most recently active kept member.
+		const resumes = (kept.find((meta) => meta.id === goal.row.sessionId) ?? (kept[0] as SessionMeta)).id;
+		const head = { ...goalItem(goal, now, currentCwd), goal: goal.row.id, resumes };
 		if (goal.members.length === 1 || (titleHit && expanded !== goal.row.id)) return [head];
 		return [head, ...kept.map((meta) => memberItem(meta, goal.row.id, now, currentCwd))];
 	});
