@@ -59,7 +59,7 @@ function timeoutSentence(state: AskUserPresentationState): string {
 		? `${unattendedOutcome(state)}: nothing is chosen and the turn ends`
 		: `${unattendedOutcome(state)} and PanCode continues`;
 	return state.countdown?.state() === "held"
-		? `${outcome}, had no key held it. A key did, so the round waits for you.`
+		? `${outcome} when the timer ends. A key stopped the timer, so the round waits for you.`
 		: `${outcome}. Any key holds the round.`;
 }
 
