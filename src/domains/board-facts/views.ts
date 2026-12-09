@@ -107,17 +107,14 @@ function figureDetail(figure: BoardFigure, now: number): string {
 
 function figureSection(figure: BoardFigure, now: number): BoardSection {
 	const path = projectPath(figure.path);
-	const alt = clip(
-		`Figure ${figureLabel(figure)}${figure.madeBy !== undefined ? ` made by ${figure.madeBy}` : ""}`,
-		400,
-	);
 	if (path === null)
 		return { kind: "keyValue", title: figureLabel(figure), rows: [{ key: "Made", value: figureDetail(figure, now) }] };
+	// Every surface prints the path under the picture, so the title and alt never restate it.
 	return {
 		kind: "image",
-		title: clip(`${figureLabel(figure)} · ${figureDetail(figure, now)}`, 120),
+		title: clip(figureDetail(figure, now), BOARD_VIEW_LIMITS.sectionTitleChars),
 		path,
-		alt,
+		alt: clip(`Figure${figure.madeBy !== undefined ? ` made by ${figure.madeBy}` : ""}`, 400),
 		...(figure.cell !== undefined ? { output: { cell: figure.cell.number, index: figure.cell.output } } : {}),
 	};
 }
