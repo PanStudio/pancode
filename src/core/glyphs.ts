@@ -3,8 +3,8 @@
 import { asciiOnly } from "./terminal-preferences.js";
 
 /**
- * PanCode's chrome glyphs. The table lives in core so the pane process, which cannot import
- * `src/interactive`, draws the same vocabulary as the TUI. ASCII mode is a promise about this chrome only: a path,
+ * PanCode's chrome glyphs. The table lives in core so code outside `src/interactive` (doctor, fleet view, the
+ * hub CLI) draws the same vocabulary as the TUI. ASCII mode is a promise about this chrome only: a path,
  * a command, a task or an answer is printed byte for byte in every mode.
  */
 const UNICODE_GLYPHS = {

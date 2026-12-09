@@ -194,7 +194,7 @@ function clipDispatchTask(text: string): string {
 
 /**
  * The machine origin of a turn, in the card's words: `job <id>` (no execution
- * id), `continuation N`, or any other origin (a peer pane, a yolo resume)
+ * id), `continuation N`, or any other origin (a yolo resume)
  * sanitized and bounded, so the quoted operator message is never shown as
  * the asking turn's own task.
  */

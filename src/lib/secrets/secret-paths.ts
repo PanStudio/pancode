@@ -24,12 +24,10 @@ export function pancodeCredentialStorePaths(home: string = homedir()): string[] 
 }
 
 /**
- * Directories under PanCode's state and cache roots whose files open a channel to
+ * Directories under PanCode's state root whose files open a channel to
  * a process running as the operator outside the sandbox or hold cross-audience
  * state. `<state>/gui` holds the desktop app's launch token (`background/server.json`),
  * which answers the app's loopback challenge for a client credential.
- * `<state>/mux/run` and `<cache>/run` are where a pane host puts its control
- * socket when the runtime directory is unusable (mux/workspace/platform-posix.ts).
  * `<state>/agentives` holds raw agent ledger segments across all audiences, so
  * workers must read only their filtered view through the host socket. Masked as
  * whole directories, so a later rewrite of a file inside cannot drop the mask,
@@ -37,13 +35,8 @@ export function pancodeCredentialStorePaths(home: string = homedir()): string[] 
  */
 export function pancodeControlPaths(): string[] {
 	try {
-		const { state, cache } = resolvePancodeDirs();
-		return [
-			path.join(state, "gui"),
-			path.join(state, "mux", "run"),
-			path.join(state, "agentives"),
-			path.join(cache, "run"),
-		];
+		const { state } = resolvePancodeDirs();
+		return [path.join(state, "gui"), path.join(state, "agentives")];
 	} catch {
 		// An unresolvable state root holds no app state to protect.
 		return [];

@@ -3,8 +3,8 @@
 /**
  * One-shot startup notice handed by a desktop launcher (Linux desktop entry, Windows Start Menu / Jump List)
  * when a launch falls back — for example, when a recent project folder no longer exists and PanCode opens in
- * the default folder instead. Consumed and deleted from `process.env` at boot so no tool command, peer pane,
- * or `/restart` handoff inherits it.
+ * the default folder instead. Consumed and deleted from `process.env` at boot so no tool command or
+ * `/restart` handoff inherits it.
  */
 
 export const LAUNCHER_NOTICE_ENV = "PANCODE_LAUNCHER_NOTICE";
