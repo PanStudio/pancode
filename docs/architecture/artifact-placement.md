@@ -282,6 +282,6 @@ Hiding transient output from the working tree must not mean losing it.
 - `pancode paths` locates every XDG root.
 
 Related: [evidence-and-memory.md](evidence-and-memory.md),
-[telemetry.md](telemetry.md#layout), [observability.md](observability.md#view),
+[telemetry.md](telemetry.md#layout), [observability.md](observability.md#views),
 [artifact-versions.md](artifact-versions.md),
 [CONTRIBUTING.md](../../CONTRIBUTING.md) for contribution rules.
