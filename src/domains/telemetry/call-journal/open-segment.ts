@@ -26,7 +26,7 @@ import {
 	scanTelemetrySegment,
 	telemetryChainHead,
 } from "../../../core/telemetry/segment.js";
-import type { PersistedTelemetry } from "../call-journal.js";
+import type { WrittenTelemetry } from "../call-journal.js";
 import type { ScopeFileEntry } from "../seal.js";
 import {
 	describeSealMismatch,
@@ -67,7 +67,7 @@ interface OpenJournalSegmentDeps {
 	researchBytes: number | undefined;
 	captureNow: () => TelemetryCapture;
 	headerFor: (capture: TelemetryCapture) => SegmentHeader;
-	publish: (event: PersistedTelemetry) => void;
+	publish: (event: WrittenTelemetry) => void;
 	setHandle: (handle: FileHandle | undefined) => void;
 }
 
@@ -159,13 +159,14 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 	// append with a checked async write and fsync under this exclusive lease (#434).
 	// A live segment opened after rotated ones continues their chain, as a rotation would have (#434).
 	const recovered = bytes.length === 0 ? telemetryChainHead(chain) : null;
-	const opening = Buffer.concat([
+	const openingLines = [
 		encodeTelemetryLine(recovered ? { ...header, chainHead: recovered } : header),
 		...(scan.tornTailBytes ? [encodeTelemetryLine(makeGapRecord(deps.context, "torn-tail", 1))] : []),
 		...(retired
 			? [encodeTelemetryLine(makeGapRecord(deps.context, "interior-corruption", retired.lines, retired.name))]
 			: []),
-	]);
+	];
+	const opening = Buffer.concat(openingLines);
 	let handle: FileHandle;
 	if (bytes.length === 0 || scan.tornTailBytes > 0) {
 		await safeResourceWriteAsync(deps.path, Buffer.concat([prefix, opening]), { mode: 0o600 });
@@ -180,7 +181,7 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 	deps.publish(
 		scan.tornTailBytes > 0 || retired
 			? { kind: "rewritten" }
-			: { kind: "appended", bytes: opening, origin: header.clockOrigin },
+			: { kind: "appended", lines: openingLines, origin: header.clockOrigin },
 	);
 	const size = prefix.length + opening.length;
 	chain = chainTelemetryBytes(chain, opening);

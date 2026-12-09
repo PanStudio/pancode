@@ -10,12 +10,8 @@ import {
 } from "../../core/telemetry/dto-refs.js";
 import type { EconomyProjection } from "../../core/telemetry/economy.js";
 import type { ClockOrigin, SegmentHeader, TelemetryRecord } from "../../core/telemetry/envelope.js";
-import type { CallJournalRead, PersistedTelemetry } from "./call-journal.js";
-import {
-	appendPersistedTelemetry,
-	subscribeAllPersistedTelemetry,
-	subscribePersistedTelemetry,
-} from "./call-journal.js";
+import type { PersistedTelemetry } from "./call-journal.js";
+import { subscribeAllPersistedTelemetry, subscribePersistedTelemetry } from "./call-journal.js";
 import type { TelemetryReadModel, TelemetryView } from "./contract.js";
 import { continueSource, prepareSource } from "./read-model/analysis.js";
 import { attemptsTotal, explain, quantityOf, turnsSum } from "./read-model.js";
@@ -23,8 +19,7 @@ import { cacheReport } from "./read-model-cache.js";
 import { costReport, economyReport, processQuantity } from "./read-model-cost.js";
 import { callRecords, callsReport, sessionRevision, sessionTelemetry } from "./read-model-reports.js";
 import { runEnqueued, runsReport, runTelemetry, runTelemetryAt } from "./read-model-runs.js";
-import type { JournalSource, SessionSource } from "./read-model-sources.js";
-import { journalSourceFromRead, type QuotaWindowScan } from "./read-model-sources.js";
+import type { JournalSource, QuotaWindowScan, SessionSource } from "./read-model-sources.js";
 import { timeline } from "./read-model-timeline.js";
 import { whyStopped } from "./read-model-why-stopped.js";
 import type { TelemetryScopeFiles } from "./seal.js";
@@ -277,16 +272,14 @@ function journalOf(entry: Owned | undefined): JournalSource {
 	return source;
 }
 
-/** Decode one durable batch with the cold reader's decoder; a run journal keeps only its run's records. */
+/** Fold one durable batch as a cold read of its lines would; a run journal keeps only its run's records. */
 function append(entry: Owned, event: Extract<PersistedTelemetry, { kind: "appended" }>): readonly TelemetryRecord[] {
-	const read: CallJournalRead = { records: [], skipped: 0, damaged: 0 };
-	appendPersistedTelemetry(read, event);
-	const batch = journalSourceFromRead(read, true, entry.runId);
-	let records = batch.records;
+	const runId = entry.runId;
+	let records = runId === undefined ? event.records : event.records.filter((record) => record.ctx.runId === runId);
 	entry.present = true;
-	if (batch.writer) entry.writer = batch.writer;
+	entry.writer = event.origin;
 	if (entry.seeding) {
-		entry.batches.push(batch.records);
+		entry.batches.push(records);
 		entry.appendedWhileSeeding = true;
 	} else if (entry.overlap) {
 		const overlap = entry.overlap;
@@ -295,9 +288,7 @@ function append(entry: Owned, event: Extract<PersistedTelemetry, { kind: "append
 		entry.overlap = null;
 	}
 	for (const record of records) entry.records.push(record);
-	entry.modes.push(...batch.modes);
-	entry.skipped += batch.skipped;
-	entry.damaged += batch.damaged;
+	entry.modes.push(...event.modes);
 	entry.version += 1;
 	return records;
 }

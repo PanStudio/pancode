@@ -177,12 +177,7 @@ export async function flushJournalBatch(state: CallJournalWriterState): Promise<
 		state.chain = chainTelemetryBytes(state.chain, batch);
 		state.live.update(batch);
 		state.persisted += batchCount;
-		// Nothing is decoded or copied for a headless run or worker that nobody reads live (#434).
-		state.publish({
-			kind: "appended",
-			bytes: rotation.length > 0 ? Buffer.concat([...rotation, batch]) : batch,
-			origin: state.header.clockOrigin,
-		});
+		state.publish({ kind: "appended", lines: [...rotation, ...lines], origin: state.header.clockOrigin });
 	} catch {
 		// A partial write is repaired by the next owner. Do not append behind an uncertain tail (#434).
 		state.writeErrors += 1;

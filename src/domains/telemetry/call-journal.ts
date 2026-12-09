@@ -94,14 +94,23 @@ export interface CallJournalOptions {
 }
 
 /**
- * What one owner's writer made durable, published after fsync so a live fold reads exactly the bytes a cold reader
- * would (#434 §11). `rewritten` means the writer replaced bytes an earlier read may hold (a torn-tail repair), so a
- * live reader re-reads instead of appending; `failed` means the writer stopped and its health changed.
+ * What one owner's writer made durable, published after fsync: the records and segment modes a cold read of the
+ * same lines returns (#434 §11). `rewritten` means the writer replaced bytes an earlier read may hold (a torn-tail
+ * repair), so a live reader re-reads instead of appending; `failed` means the writer stopped and its health changed.
  */
 export type PersistedTelemetry =
-	| { kind: "appended"; bytes: Buffer; origin: ClockOrigin }
+	| {
+			kind: "appended";
+			records: readonly TelemetryRecord[];
+			modes: ReadonlyArray<SegmentHeader["mode"]>;
+			origin: ClockOrigin;
+	  }
 	| { kind: "rewritten" }
 	| { kind: "failed" };
+/** What a writer hands `publish`: the framed lines it just wrote, decoded only when someone listens. */
+export type WrittenTelemetry =
+	| { kind: "appended"; lines: readonly Buffer[]; origin: ClockOrigin }
+	| Exclude<PersistedTelemetry, { kind: "appended" }>;
 type PersistedListener = (owner: string, event: PersistedTelemetry) => void;
 const persistedListeners = new Map<string, Set<PersistedListener>>();
 const anyOwnerListeners = new Set<PersistedListener>();
@@ -142,6 +151,22 @@ export function subscribePersistedTelemetry(owner: string, listener: PersistedLi
 export function subscribeAllPersistedTelemetry(listener: PersistedListener): () => void {
 	const entry = addListener(anyOwnerListeners, listener);
 	return () => anyOwnerListeners.delete(entry);
+}
+
+/**
+ * A writer's own lines, each a record it accepted or a header it built, read as a cold reader reads them without the
+ * checksum and schema passes: a cold read of an accepted line is `JSON.parse` of its text (#434 §11).
+ */
+function writtenBatch(lines: readonly Buffer[], origin: ClockOrigin): PersistedTelemetry {
+	const records: TelemetryRecord[] = [];
+	const modes: Array<SegmentHeader["mode"]> = [];
+	for (const line of lines) {
+		// The frame is a tab, `#`, eight hex digits and a newline.
+		const value = JSON.parse(line.toString("utf8", 0, line.length - 11)) as TelemetryRecord | SegmentHeader;
+		if (value.k === "segment.open") modes.push(value.mode);
+		else records.push(value);
+	}
+	return { kind: "appended", records, modes, origin };
 }
 
 function publishPersisted(owner: string, event: PersistedTelemetry): void {
@@ -239,8 +264,10 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 	const owner = withStateFileLock(
 		path,
 		async () => {
-			const publish = (event: PersistedTelemetry) => {
-				if (subscribed(hubOwner)) publishPersisted(hubOwner, event);
+			// Nothing is decoded for a headless run or worker that nobody reads live (#434).
+			const publish = (event: WrittenTelemetry) => {
+				if (subscribed(hubOwner))
+					publishPersisted(hubOwner, event.kind === "appended" ? writtenBatch(event.lines, event.origin) : event);
 			};
 			const headerFor = (nextCapture: TelemetryCapture) => callJournalHeader(options.writer, nextCapture);
 			const setHandle = (nextHandle: FileHandle | undefined) => {
@@ -528,11 +555,6 @@ async function readCallJournalSnapshot(
 	return result;
 }
 
-/** Fold one published batch into a read exactly as a cold read of the same bytes would (#434 §11). */
-export function appendPersistedTelemetry(result: CallJournalRead, batch: { bytes: Buffer; origin: ClockOrigin }): void {
-	appendReadSegment(result, batch.bytes, batch.origin);
-}
-
 /** A cold read of a journal whose segments, oldest first, the caller already read and scanned. */
 export function callJournalReadOfScans(scans: readonly SegmentScan[]): CallJournalRead {
 	const result: CallJournalRead = { records: [], skipped: 0, damaged: 0 };
@@ -540,14 +562,9 @@ export function callJournalReadOfScans(scans: readonly SegmentScan[]): CallJourn
 	return result;
 }
 
-function appendReadSegment(result: CallJournalRead, bytes: Buffer, continuing?: ClockOrigin): void {
-	appendScannedSegment(result, scanTelemetrySegment(bytes), continuing);
-}
-
-function appendScannedSegment(result: CallJournalRead, scan: SegmentScan, continuing?: ClockOrigin): void {
+function appendScannedSegment(result: CallJournalRead, scan: SegmentScan): void {
 	if (scan.tornTailBytes > 0) result.damaged += 1;
-	if (continuing) result.writer = continuing;
-	foldSegmentRows(result, scan.rows, continuing);
+	foldSegmentRows(result, scan.rows, undefined);
 }
 
 /** Fold scanned rows from `origin`; returns the origin the next row would take, so a later scan can continue. */

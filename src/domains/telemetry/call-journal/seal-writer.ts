@@ -88,7 +88,7 @@ export async function sealJournalScope(state: CallJournalWriterState): Promise<b
 		for (const settled of await Promise.allSettled([appended, marker, bundle]))
 			if (settled.status === "rejected") throw settled.reason;
 		state.sealCurrent = true;
-		state.publish({ kind: "appended", bytes: line, origin: state.header.clockOrigin });
+		state.publish({ kind: "appended", lines: [line], origin: state.header.clockOrigin });
 		return true;
 	} catch {
 		// A seal that did not land leaves the scope unsealed; nothing appends behind an uncertain tail.

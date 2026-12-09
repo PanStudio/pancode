@@ -4,8 +4,7 @@
 import type { TelemetryTopic } from "../../../core/telemetry/dto-refs.js";
 import type { TelemetryRecord } from "../../../core/telemetry/envelope.js";
 import type { EventPayload } from "../../../core/telemetry/events.js";
-import type { CallJournalRead } from "../call-journal.js";
-import { appendPersistedTelemetry, subscribePersistedTelemetry } from "../call-journal.js";
+import { subscribePersistedTelemetry } from "../call-journal.js";
 import { telemetryProcessId } from "../process-journal.js";
 import type { AccountQuota } from "../read-model-quota.js";
 import { foldAccountQuota } from "../read-model-quota.js";
@@ -52,9 +51,7 @@ export function createProcessFollower(deps: ProcessFollowDeps): ProcessFollower 
 		};
 		follow.off = subscribePersistedTelemetry(`process:${telemetryProcessId()}`, (_owner, event) => {
 			if (event.kind !== "appended") return;
-			const read: CallJournalRead = { records: [], skipped: 0, damaged: 0 };
-			appendPersistedTelemetry(read, event);
-			for (const { record } of read.records) {
+			for (const record of event.records) {
 				if (record.k === "quota.read") {
 					// A failed poll that repeats its account's newest reading changes no view; admitting it marked the
 					// session dirty, and a surface that re-reads quota on that update polled in a closed loop.

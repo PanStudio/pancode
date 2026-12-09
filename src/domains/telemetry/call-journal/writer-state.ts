@@ -13,7 +13,7 @@ import { TELEMETRY_JOURNAL_FILE, telemetryJournalFiles } from "../../../core/tel
 import type { PendingTelemetry } from "../../../core/telemetry/producer.js";
 import type { SegmentScan, TelemetryChain } from "../../../core/telemetry/segment.js";
 import { encodeTelemetryLine } from "../../../core/telemetry/segment.js";
-import type { PersistedTelemetry } from "../call-journal.js";
+import type { WrittenTelemetry } from "../call-journal.js";
 import type { ScopeFileEntry, telemetryScopeOf } from "../seal.js";
 
 /** Research mode is capped per session apart from standard retention (#434, §14). */
@@ -41,7 +41,7 @@ export interface CallJournalWriterState {
 	readonly ring: Array<PendingTelemetry | undefined>;
 	readonly captureNow: () => TelemetryCapture;
 	readonly headerFor: (capture: TelemetryCapture) => SegmentHeader;
-	readonly publish: (event: PersistedTelemetry) => void;
+	readonly publish: (event: WrittenTelemetry) => void;
 	readonly setHandle: (handle: FileHandle | undefined) => void;
 	handle: FileHandle | undefined;
 	capture: TelemetryCapture;
