@@ -139,7 +139,6 @@ describe("VS Code family editor opener", () => {
 		const notices: Array<{ level: string; text: string }> = [];
 		const withEditor = new ViewOverlayView({
 			providers: [{ category: "workspace", list: async () => [item] }],
-			getBodyHeight: () => 20,
 			editorName: "VS Code",
 			openInEditor: (filePath) => {
 				openedPaths.push(filePath);
@@ -159,7 +158,6 @@ describe("VS Code family editor opener", () => {
 		const plainNotices: Array<{ level: string; text: string }> = [];
 		const withoutEditor = new ViewOverlayView({
 			providers: [{ category: "workspace", list: async () => [item] }],
-			getBodyHeight: () => 20,
 			notice: (level, text) => plainNotices.push({ level, text }),
 			onClose: () => {},
 		});

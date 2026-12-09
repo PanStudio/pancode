@@ -619,7 +619,7 @@ it("keeps model filter Escape local and edits actual settings and View filters",
 	f.expectAfter(esc, { state: "settings" });
 	assert.doesNotMatch(plain(settings), /alpha Xbeta/);
 	f.close();
-	const view = new ViewOverlayView({ providers: [], getBodyHeight: () => 20, onClose: f.close, initialFilter: "alpha" });
+	const view = new ViewOverlayView({ providers: [], onClose: f.close, initialFilter: "alpha" });
 	f.open("view", view);
 	f.terminal.send("\x1b[F", "\x1b[98u");
 	assert.match(plain(view), /> alphab/);

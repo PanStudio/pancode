@@ -99,8 +99,6 @@ interface LoadedContent {
 
 export interface ViewOverlayOptions {
 	providers: ReadonlyArray<ArtifactProvider>;
-	/** Rows before the page's frame has said how many it has. */
-	getBodyHeight?: () => number;
 	initialFilter?: string;
 	notice?: (level: NotificationLevel, text: string, key?: string) => void;
 	/** Display label for the editor CLI when `o` opens path-backed artifacts (e.g. "VS Code"). */
@@ -967,7 +965,7 @@ export class ViewOverlayView implements Component, RowBudgetedBody {
 	}
 
 	render(width: number): string[] {
-		const bodyHeight = Math.max(1, this.bodyRows || (this.options.getBodyHeight?.() ?? 1));
+		const bodyHeight = Math.max(1, this.bodyRows);
 		const selected = this.selectedArtifact();
 		const selectedKey = selected ? artifactKey(selected) : "";
 		const verification = selected ? this.verifications.get(selectedKey) : undefined;
@@ -1204,10 +1202,7 @@ export class ViewOverlayView implements Component, RowBudgetedBody {
 	}
 }
 
-export function openViewOverlay(
-	tui: TUI,
-	options: Omit<ViewOverlayOptions, "getBodyHeight" | "requestRender">,
-): OverlayHandle {
+export function openViewOverlay(tui: TUI, options: Omit<ViewOverlayOptions, "requestRender">): OverlayHandle {
 	const view = new ViewOverlayView({ ...options, requestRender: () => tui.requestRender() });
 	const handle = showPancodeOverlayFrame(tui, view, {
 		markerId: "view",
