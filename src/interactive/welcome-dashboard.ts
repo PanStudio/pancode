@@ -30,6 +30,7 @@ import {
 	pancodeTheme,
 	wordmarkName,
 } from "./theme/index.js";
+import { kittyReachesScreen, markImageRows } from "./theme/mark-image.js";
 import { skinEpoch } from "./theme/tokens.js";
 import {
 	paintWelcomeRowWordmark,
@@ -318,7 +319,7 @@ function fitByPriority(theme: PancodeTheme, units: ReadonlyArray<Unit>, maxWidth
 }
 
 /**
- * The collapsed session header: persistent `▐∀▌ PanCode <version>` identity,
+ * The collapsed session header: persistent `◥▼◤ PanCode <version>` identity,
  * plus an actionable warning chip only when untrusted project config needs attention.
  * Route, autonomy, workspace, and context are permanently owned by the status line / deck.
  */
@@ -377,12 +378,15 @@ const STACKED_FACT_WIDTH = 44;
 const STACKED_ROWS = 11;
 /** Columns from which the stacked wordmark uses its wide letters. */
 const WIDE_ART_MIN_WIDTH = 100;
+/** Rows of the Panos mark image on a terminal that draws Kitty graphics. */
+const MARK_IMAGE_ROWS = 4;
 
 /**
  * The brand form, from first boot, tier, and viewport dimensions:
  * - First boot: full 11-row stacked wordmark at every tier when `width >= 76 && rows >= 24`.
- * - Subsequent boots: `compact` uses `▐∀▌` mark (zero giant art); `standard`/`detailed` use
- *   the 5-row horizontal one-band wordmark above orientation facts when `width >= 57 && rows >= 30`, else `▐∀▌`.
+ * - Subsequent boots: `compact` uses the `◥▼◤` mark (zero giant art); `standard`/`detailed` use
+ *   the 5-row horizontal one-band wordmark above orientation facts when `width >= 57 && rows >= 30`, else `◥▼◤`.
+ * Outside the stacked form, a terminal that draws Kitty graphics shows the Panos mark itself above the header row.
  */
 type BrandForm = "stacked" | "band-above" | "mark";
 
@@ -600,11 +604,11 @@ function lastValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: numb
 }
 
 /**
- * The launchpad header row: persistent `▐∀▌` mark, `PanCode`, version and, where it fits, the
- * product tagline, never duplicating the route.
+ * The launchpad header row: the `◥▼◤` mark unless the Panos mark image stands above it, `PanCode`, version and,
+ * where it fits, the product tagline, never duplicating the route.
  */
-function headerRows(theme: PancodeTheme, version: string, room: number): string[] {
-	const mark = brandMark(theme);
+function headerRows(theme: PancodeTheme, version: string, room: number, textMark: boolean): string[] {
+	const mark = textMark ? `${brandMark(theme)} ` : "";
 	const name = wordmarkName(theme);
 	const short = version
 		.replace(/ · .*$/u, "")
@@ -618,9 +622,9 @@ function headerRows(theme: PancodeTheme, version: string, room: number): string[
 		name,
 	];
 	for (const identity of identities) {
-		if (visibleWidth(`${mark} ${identity}`) <= room) return [`${mark} ${identity}`];
+		if (visibleWidth(`${mark}${identity}`) <= room) return [`${mark}${identity}`];
 	}
-	return [truncateToWidth(mark, room, "", false)];
+	return [truncateToWidth(mark || name, room, "", false)];
 }
 
 function launchpadFacts(
@@ -630,13 +634,14 @@ function launchpadFacts(
 	width: number,
 	evidence: boolean,
 	provenance: boolean,
+	textMark: boolean,
 	/** Physical rows a W1 launchpad may take: whole facts give way from the bottom while blockers stay. */
 	limit = Number.MAX_SAFE_INTEGER,
 ): string[] {
 	const blocked = blockers(stats);
 	const stackLabels = width < STACKED_FACT_WIDTH;
 	const valueRoom = Math.max(1, stackLabels ? width - FACT_INDENT : width - FACT_INDENT - FACT_LABEL_WIDTH - 2);
-	const header = headerRows(theme, version, width);
+	const header = headerRows(theme, version, width, textMark);
 	if (!evidence) {
 		return [...header, ...blocked.map((step) => stepText(theme, step, width))];
 	}
@@ -679,6 +684,8 @@ export function buildWelcomeDashboardLines(
 	tagline?: string,
 	terminalRows?: number,
 	sweepProgress?: number,
+	/** Draw the Panos mark as a Kitty image above the header row; the caller knows the terminal draws them. */
+	markImage = false,
 ): string[] {
 	const version = versionLabel.replace(/ \(unreleased(?: · ([^)]+))?\)$/u, (_match, commit: string | undefined) =>
 		commit ? ` ${GLYPH.sep} ${commit}` : "",
@@ -710,6 +717,7 @@ export function buildWelcomeDashboardLines(
 				? paintWelcomeRowWordmark(theme, sweepProgress)
 				: [];
 	const artWidth = form === "stacked" ? visibleWidth(art[0] ?? "") : 0;
+	const image = markImage && form !== "stacked" && !short ? markImageRows(MARK_IMAGE_ROWS) : null;
 	const factStart = artWidth > 0 ? artWidth + COLUMN_GAP : 0;
 	const factWidth = Math.max(1, safeWidth - factStart);
 	const facts = launchpadFacts(
@@ -719,6 +727,7 @@ export function buildWelcomeDashboardLines(
 		factWidth,
 		policy.evidence,
 		policy.provenance,
+		image === null,
 		Math.floor((terminalRows ?? 24) / 2),
 	);
 	const block = facts.map((row) => truncateToWidth(row, factWidth, GLYPH.ellipsis, false));
@@ -753,7 +762,11 @@ export function buildWelcomeDashboardLines(
 		const fitsGap = head.length + block.length + 1 + taglineRows.length <= STACKED_ROWS;
 		const gap = policy.evidence && fitsGap ? [""] : [];
 		const withTagline = !short && taglineRows.length > 0 ? [...block, ...gap, ...taglineRows] : block;
-		lines = [...head, ...withTagline];
+		// The mark stands centred over the wordmark band, or over the `PanCode <version>` row without one.
+		const over = Math.max(visibleWidth(art[0] ?? ""), visibleWidth(block[0] ?? ""));
+		const indent = " ".repeat(Math.max(0, Math.floor((over - (image?.columns ?? 0)) / 2)));
+		const mark = image === null ? [] : image.lines.map((row, index) => (index === 0 ? `${indent}${row}` : row));
+		lines = [...mark, ...head, ...withTagline];
 	}
 	return lines.map((line) => truncateToWidth(line, safeWidth, GLYPH.ellipsis, false));
 }
@@ -878,7 +891,8 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		const stats = this.stats(mode, terminalRows);
 		const sweep = this.activeSweepProgress(mode, width, terminalRows, stats.firstBoot === true);
 		const sweepBucket = sweep === undefined ? "" : `\0s:${Math.floor(sweep * 60)}`;
-		const signature = `${skinEpoch()}\0${tierRevision()}\0${mode}\0${statsSignature(stats)}\0${terminalRows}${sweepBucket}`;
+		const markImage = mode === "launchpad" && kittyReachesScreen();
+		const signature = `${skinEpoch()}\0${tierRevision()}\0${mode}\0${statsSignature(stats)}\0${terminalRows}${sweepBucket}\0${markImage}`;
 		const cached = this.cachedRender;
 		if (cached !== null && cached.width === width && cached.signature === signature) return cached.lines;
 		const lines = buildWelcomeDashboardLines(
@@ -890,6 +904,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 			undefined,
 			terminalRows,
 			sweep,
+			markImage,
 		);
 		this.cachedRender = { width, signature, lines };
 		if (mode === "launchpad") noteLaunchpadPainted();

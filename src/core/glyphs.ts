@@ -8,9 +8,9 @@ import { asciiOnly } from "./terminal-preferences.js";
  * a command, a task or an answer is printed byte for byte in every mode.
  */
 const UNICODE_GLYPHS = {
-	// The PanCode mark in three cells: the for-all sign of the facet mark on its tile, whose edges are the two
-	// half blocks. Shown in the welcome and dashboard headers and the status line.
-	brand: "▐∀▌",
+	// The PanCode mark in three cells: three of the four facets of the Panos mark, painted emerald, amber and azure.
+	// Shown in the welcome and session headers, the exit summary, the deck and the status line.
+	brand: "◥▼◤",
 	// Agent voice glyph for the chat reply prefix: the mark's tile in one cell. It renders in accent
 	// on a normal turn and error red on a failed one.
 	agent: "■",
@@ -159,10 +159,7 @@ const UNICODE_GLYPHS = {
 	bullet: "•",
 	// A decrease beside its `+`: the minus sign, as wide as the plus.
 	minus: "−",
-	// Three-facet PanCode brand triad (`◥▼◤`) and vertical spectrum stripe (`┃`).
-	triadLeft: "◥",
-	triadCenter: "▼",
-	triadRight: "◤",
+	// Vertical spectrum stripe.
 	stripeBar: "┃",
 } as const;
 
@@ -260,9 +257,6 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	favorite: "*",
 	bullet: "*",
 	minus: "-",
-	triadLeft: "<",
-	triadCenter: "V",
-	triadRight: ">",
 	stripeBar: "|",
 };
 

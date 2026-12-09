@@ -530,7 +530,7 @@ test("startup and live tier changes share one bounded welcome policy", () => {
 					const lines = header.render(width);
 					const text = lines.map(stripTerminalSequences).join("\n");
 					ok(lines.every((line) => visibleWidth(line) <= width));
-					match(text, /▐∀▌ PanCode/u);
+					match(text, /◥▼◤ PanCode/u);
 					if (style === "compact") {
 						// The header, the blocker it cannot hide, and the tagline.
 						const facts = lines.map(stripTerminalSequences).filter((line) => !line.includes("██"));

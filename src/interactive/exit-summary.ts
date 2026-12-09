@@ -822,16 +822,16 @@ export function renderExitSummary(
 }
 
 /**
- * `▐∀▌ PanCode · session <id> ───── this visit ─`: the meta goes before the title is shortened, and a title wider
+ * `◥▼◤ PanCode · session <id> ───── this visit ─`: the meta goes before the title is shortened, and a title wider
  * than the row closes with an ellipsis.
  */
 function titleRule(theme: PancodeTheme, cells: number, sessionText: string, meta: string): string {
-	const head = `${GLYPH.brand} PanCode ${GLYPH.sep} `;
+	const head = `${brandMark(theme)} ${wordmarkName(theme)} ${theme.fg("annotation", GLYPH.sep)} `;
 	const metaCells = visibleWidth(meta) + 4;
 	const withMeta = visibleWidth(head) + visibleWidth(sessionText) + 3 + metaCells <= cells;
 	const textRoom = Math.max(1, cells - visibleWidth(head) - 3 - (withMeta ? metaCells : 0));
 	const text = truncateToWidth(sessionText, textRoom, GLYPH.ellipsis, false);
-	const title = `${brandMark(theme)} ${wordmarkName(theme)} ${theme.fg("annotation", GLYPH.sep)} ${theme.style("heading", text, { bold: true })}`;
+	const title = `${head}${theme.style("heading", text, { bold: true })}`;
 	return rule(theme, cells, {
 		left: title,
 		leftRaw: true,

@@ -12,19 +12,10 @@ import type { PancodeTheme } from "./tokens.js";
  * engine helpers after composition.
  */
 
-/**
- * The half blocks frame a green tile: an explicit badge fill where available, otherwise inverse wordmark ink.
- * ASCII and no-colour marks stay a single wordmark span.
- */
+/** The mark's three facets (`◥▼◤`, ASCII `[V]`): emerald, amber, azure. */
 export function brandMark(theme: PancodeTheme): string {
-	const [left, initial, right] = [...GLYPH.brand];
-	if (left !== "▐" || initial === undefined || right === undefined || theme.depth === "none")
-		return theme.fg("wordmark", GLYPH.brand);
-	const tile = { fg: "onSelection", bg: "selectionBadge", bold: true } as const;
-	const center = theme.sgr(tile).open.includes("48;")
-		? theme.paint(initial, tile)
-		: theme.style("wordmark", initial, { bold: true, inverse: true });
-	return `${theme.fg("wordmark", left)}${center}${theme.fg("wordmark", right)}`;
+	const [left = "", center = "", right = ""] = [...GLYPH.brand];
+	return `${theme.fg("wordmark", left)}${theme.fg("warning", center)}${theme.fg("wordmarkCode", right)}`;
 }
 
 /** The name as live text: Pan in the brand green, Code in the secondary azure, matching the website wordmark. */

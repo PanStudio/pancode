@@ -3,16 +3,16 @@
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { boardGlyphs } from "../core/board-glyphs.js";
-import { recognizedImageProtocolOverride, terminalBackgroundColor } from "../core/terminal-background.js";
-import { hostImageProtocol } from "../core/terminal-host.js";
+import { terminalBackgroundColor } from "../core/terminal-background.js";
 import type { ColorDepth } from "../core/terminal-preferences.js";
 import { displayImageMimeType } from "../core/tool-result-images.js";
 import { type BoardRow, layoutBoardView } from "../core/views/board-layout.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
 import { notebookOutputImage } from "../domains/board-facts/index.js";
-import { getCapabilities, Image, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
+import { Image, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { imageCellRows } from "../lib/image/cell-image.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
+import { kittyReachesScreen } from "./theme/mark-image.js";
 
 /** Rows one picture may take, so a tall chart leaves the rest of the board view on screen. */
 const IMAGE_MAX_ROWS = 18;
@@ -21,13 +21,6 @@ const IMAGE_CACHE_LIMIT = 16;
 
 /** A laid-out board row, or one row of a picture already painted for the terminal. */
 export type BoardPanelRow = BoardRow | { painted: string; spans?: undefined; open?: undefined };
-
-/** Whether Kitty graphics reach the active terminal screen directly or through the pane host. */
-function kittyReachesScreen(env: NodeJS.ProcessEnv = process.env): boolean {
-	const detected = getCapabilities().images;
-	if (recognizedImageProtocolOverride(env) !== null) return detected === "kitty";
-	return hostImageProtocol(detected, env) === "kitty";
-}
 
 async function readImageSource(
 	file: string,

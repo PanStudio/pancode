@@ -36,12 +36,12 @@ import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
 import { formatLoopCount, isLoopFailing, selectPrimaryLoop, shortLoopId } from "../renderers/loop-rail.js";
 import {
+	brandMark,
 	GLYPH,
 	onRaisedTheme,
 	type PancodeTheme,
 	type PancodeToken,
 	padAnsi,
-	paintFacetTriad,
 	paintRaisedSurfaceRow,
 	paintSpectrumRule,
 	paintVerticalSpectrumBar,
@@ -473,7 +473,7 @@ export function renderDeckDrawer(
 		: theme.fg("metadata", `v${PACKAGE_VERSION}`);
 	const yoloBadge = formatYoloBadge(theme, state);
 	const headerLeft = [
-		`${paintFacetTriad(theme)} ${wordmarkName(theme)}`,
+		`${brandMark(theme)} ${wordmarkName(theme)}`,
 		...(yoloBadge ? [yoloBadge] : [sessionLabel]),
 		...(yoloBadge && w >= 92 ? [sessionLabel] : []),
 	].join(sep);

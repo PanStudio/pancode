@@ -37,13 +37,13 @@ import { displacedLoopAlertText } from "../renderers/loop-rail.js";
 import type { AgentStatus } from "../status/index.js";
 import {
 	activityMark,
+	brandMark,
 	GLYPH,
 	hasTruecolorMotionPalette,
 	onRaisedTheme,
 	type PancodeTheme,
 	type PancodeToken,
 	paintBrandShimmer,
-	paintFacetTriad,
 	paintRaisedSurfaceRow,
 	pancodeTheme,
 	wordmarkName,
@@ -1011,7 +1011,7 @@ function renderKeyWhisperRow(
 		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
 	} else if (state.semanticTitle?.title && width >= 80) {
 		// The title's transient state (`drafting`, `reviewing`) stays in the Deck header; idle Row 2 keeps the title.
-		const titleText = `${paintFacetTriad(theme)} ${theme.fg("fieldValue", clean(state.semanticTitle.title))}`;
+		const titleText = `${brandMark(theme)} ${theme.fg("fieldValue", clean(state.semanticTitle.title))}`;
 		left = truncateToWidth(titleText, Math.max(16, leftBudget - inboxReserve), GLYPH.ellipsis, false);
 	} else if (knowsBasicKeys(state.learned)) {
 		const parts: string[] = [];
