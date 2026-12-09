@@ -98,7 +98,7 @@ export const KEYBINDINGS = {
 		key: "a",
 		modifiers: ["alt"],
 		scope: "global",
-		action: "Approve pending approval once",
+		action: "Approve a pending approval once, or review a wider grant before confirming it",
 		where: "Approval waiting · no dialog open",
 	},
 	reject: {

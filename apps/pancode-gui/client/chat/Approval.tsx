@@ -22,6 +22,7 @@ import { KEYBINDINGS } from "../interaction/keybindings.js";
 import { useShortcut } from "../interaction/use-shortcut.js";
 import { approvalQueue, decisionRecord, permissionForCall } from "./approval-gate.js";
 import {
+	type ApprovalAction,
 	answeredPermissionIds,
 	approvalActions,
 	approvalAnnouncement,
@@ -68,6 +69,39 @@ function useAnchored(id: string | null): boolean {
 	return useSyncExternalStore(subscribeAnchors, () => id !== null && anchoredCards.has(id));
 }
 const anchorId = (permissionId: string) => `approval-${permissionId}`;
+
+/** Bring the anchored card into view and give it focus, as the strip's Review button does. */
+function revealCard(permissionId: string): void {
+	const card = document.getElementById(anchorId(permissionId));
+	card?.scrollIntoView({ block: "center" });
+	card?.focus({ preventScroll: true });
+}
+
+/** True when the anchored card's choices are on screen: a keyboard approval never answers a card the operator cannot see. */
+function choicesInView(permissionId: string): boolean {
+	const choices = document.getElementById(anchorId(permissionId))?.querySelector(".approval-card__actions");
+	if (!choices) return false;
+	const box = choices.getBoundingClientRect();
+	return box.height > 0 && box.top >= 0 && box.bottom <= window.innerHeight;
+}
+
+/**
+ * The one permission whose wider grant is under review. Keyed by id, so a request that settles or
+ * is replaced never hands its open review to the next one; the banner and the anchored card share it.
+ */
+let reviewingId: string | null = null;
+const reviewListeners = new Set<() => void>();
+function setReviewing(id: string | null): void {
+	reviewingId = id;
+	for (const listener of reviewListeners) listener();
+}
+function subscribeReview(listener: () => void): () => void {
+	reviewListeners.add(listener);
+	return () => reviewListeners.delete(listener);
+}
+function useReviewing(id: string): boolean {
+	return useSyncExternalStore(subscribeReview, () => reviewingId === id);
+}
 
 /** When the operator last changed a field's text, so an approval that lands mid-word leaves their caret alone. */
 let lastInputAt = Number.NEGATIVE_INFINITY;
@@ -330,12 +364,19 @@ function ApprovalButtons({
 	const answering = useIsMutating({ mutationKey: permissionMutationKey(sessionId) }) > 0;
 	const answerSent = useAnswerSent(sessionId, permission.id);
 	const describedBy = useId();
+	const reviewing = useReviewing(permission.id);
+	const actions = approvalActions(permission);
+	const underReview = reviewing ? actions.find((action) => action.review !== undefined) : undefined;
+	if (underReview !== undefined)
+		return (
+			<StandingReview permission={permission} action={underReview} answer={answer} disabled={answering || answerSent} />
+		);
 	return (
 		<>
 			{/* The button is named by its label alone (the chord beside it is hidden from the name); what the choice
 			    does is its description. A title attribute was read out as the name by some tools, so the text is a
 			    hidden element instead. */}
-			{approvalActions(permission).map((action) => {
+			{actions.map((action) => {
 				// The turn-ending refusal's chord is declared here; the model keeps its two wire-era answers' ids.
 				const chord = action.keybinding ?? (action.decision === "reject-and-stop" ? "rejectAndStop" : null);
 				return [
@@ -346,7 +387,11 @@ function ApprovalButtons({
 						data-decision={action.decision}
 						aria-describedby={`${describedBy}-${action.decision}`}
 						disabled={answering || answerSent}
-						onClick={() => answer.mutate({ id: permission.id, decision: action.decision })}
+						onClick={() =>
+							action.review === undefined
+								? answer.mutate({ id: permission.id, decision: action.decision })
+								: setReviewing(permission.id)
+						}
 					>
 						{action.label}
 						{chord === null ? null : (
@@ -367,6 +412,72 @@ function ApprovalButtons({
 				</span>
 			) : null}
 		</>
+	);
+}
+
+/**
+ * The review a wider grant passes through: what it grants, then Cancel (focused) or a labeled
+ * confirmation. The gesture that opened it cannot commit it: Alt+A only reopens this, and a held
+ * Enter lands on Cancel. Esc returns to the intact card.
+ */
+function StandingReview({
+	permission,
+	action,
+	answer,
+	disabled,
+}: {
+	permission: Permission;
+	action: ApprovalAction;
+	answer: AnswerApproval;
+	disabled: boolean;
+}) {
+	const cancel = useRef<HTMLButtonElement>(null);
+	const consequenceId = useId();
+	useEffect(() => {
+		cancel.current?.scrollIntoView({ block: "nearest" });
+		cancel.current?.focus({ preventScroll: true });
+	}, []);
+	const close = () => {
+		const card = cancel.current?.closest(".approval-card");
+		setReviewing(null);
+		requestAnimationFrame(() => card?.querySelector<HTMLButtonElement>("button.primary")?.focus());
+	};
+	return (
+		<div
+			className="approval-review"
+			role="group"
+			aria-label="Review this approval"
+			aria-describedby={consequenceId}
+			onKeyDown={(event) => {
+				if (event.key !== "Escape") return;
+				// Esc here only leaves the review; it never reaches the composer's turn-stopping Esc, Esc.
+				event.preventDefault();
+				event.stopPropagation();
+				close();
+			}}
+		>
+			<p className="approval-review__consequence" id={consequenceId}>
+				{action.review}
+			</p>
+			<div className="approval-card__actions">
+				<button ref={cancel} type="button" onClick={close}>
+					Cancel
+				</button>
+				<button
+					type="button"
+					className="primary"
+					data-decision={action.decision}
+					disabled={disabled}
+					onClick={() => {
+						if (reviewingId !== permission.id) return;
+						setReviewing(null);
+						answer.mutate({ id: permission.id, decision: action.decision });
+					}}
+				>
+					Confirm: {action.label}
+				</button>
+			</div>
+		</div>
 	);
 }
 
@@ -492,15 +603,23 @@ export function ApprovalBanner({ client, session }: { client: Client; session: S
 	}, [escalated, escalationWindow]);
 
 	const enabled = permission !== undefined && !answering && !answerSent;
-	useShortcut("allowOnce", () => permission && answer.mutate({ id: permission.id, decision: "allow-once" }), {
-		enabled,
-	});
+	const anchored = useAnchored(id);
+	// Alt+A answers only a card whose choices are on screen, and only a grant that ends with this call;
+	// a wider grant opens its review instead, which a separate confirmation commits.
+	const allow = () => {
+		if (!permission) return;
+		if (anchored && !choicesInView(permission.id)) return revealCard(permission.id);
+		const primary = approvalActions(permission).find((action) => action.variant === "primary");
+		if (primary === undefined) return;
+		if (primary.review !== undefined) return setReviewing(permission.id);
+		answer.mutate({ id: permission.id, decision: primary.decision });
+	};
+	useShortcut("allowOnce", allow, { enabled });
 	useShortcut("reject", () => permission && answer.mutate({ id: permission.id, decision: "reject" }), { enabled });
 	const stoppable = enabled && permission?.canStopTurn === true;
 	const rejectAndStop = () => permission && answer.mutate({ id: permission.id, decision: "reject-and-stop" });
 	useShortcut("rejectAndStop", rejectAndStop, { enabled: stoppable });
 
-	const anchored = useAnchored(id);
 	if (!permission) return null;
 	const refusal = answerRefusal(answer, permission.id);
 	// The anchored card beside the call carries the review, so the pinned surface stays one line: what
@@ -523,15 +642,7 @@ export function ApprovalBanner({ client, session }: { client: Client; session: S
 					) : null}
 				</p>
 				<div className="approval-strip__actions">
-					<button
-						type="button"
-						className="approval-strip__review"
-						onClick={() => {
-							const card = document.getElementById(anchorId(permission.id));
-							card?.scrollIntoView({ block: "center" });
-							card?.focus({ preventScroll: true });
-						}}
-					>
+					<button type="button" className="approval-strip__review" onClick={() => revealCard(permission.id)}>
 						Review
 					</button>
 				</div>
