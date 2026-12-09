@@ -762,8 +762,8 @@ export function buildWelcomeDashboardLines(
 		const fitsGap = head.length + block.length + 1 + taglineRows.length <= STACKED_ROWS;
 		const gap = policy.evidence && fitsGap ? [""] : [];
 		const withTagline = !short && taglineRows.length > 0 ? [...block, ...gap, ...taglineRows] : block;
-		// The mark stands centred over the wordmark band, or over the `PanCode <version>` row without one.
-		const over = Math.max(visibleWidth(art[0] ?? ""), visibleWidth(block[0] ?? ""));
+		// The mark stands centred over the wordmark band, or over `PanCode <version>` without one.
+		const over = visibleWidth(art[0] ?? `PanCode ${version.split(" ")[0]}`);
 		const indent = " ".repeat(Math.max(0, Math.floor((over - (image?.columns ?? 0)) / 2)));
 		const mark = image === null ? [] : image.lines.map((row, index) => (index === 0 ? `${indent}${row}` : row));
 		lines = [...mark, ...head, ...withTagline];
