@@ -7,6 +7,7 @@
  */
 
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { countNoun } from "../core/views/count-words.js";
 import { formatSize } from "../core/views/tool-words.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { type CodeInkCarry, type CodeInkLexer, codeInkLangForPath, codeInkLexer } from "./renderers/code-ink.js";
@@ -53,7 +54,7 @@ export function loadFileView(absolutePath: string): FileView {
 				.sort((a, b) => Number(!a.endsWith("/")) - Number(!b.endsWith("/")) || a.localeCompare(b));
 			const shown = entries.slice(0, VIEW_ENTRIES).map(plainLine);
 			const more = entries.length > shown.length ? ` ${GLYPH.sep} first ${shown.length}` : "";
-			return view(absolutePath, `folder ${GLYPH.sep} ${entries.length} entries${more}`, shown);
+			return view(absolutePath, `folder ${GLYPH.sep} ${countNoun(entries.length, "entry", "entries")}${more}`, shown);
 		}
 		const fd = openSync(absolutePath, "r");
 		let bytes: Buffer;
@@ -70,7 +71,7 @@ export function loadFileView(absolutePath: string): FileView {
 		const partial = facts.size > bytes.length;
 		// A cut file's last line is incomplete; a whole file's trailing newline is not a line.
 		if (partial || lines.at(-1) === "") lines.pop();
-		const extent = partial ? `first ${lines.length} lines` : `${lines.length} lines`;
+		const extent = `${partial ? "first " : ""}${countNoun(lines.length, "line")}`;
 		return view(
 			absolutePath,
 			`${size} ${GLYPH.sep} ${extent}`,
