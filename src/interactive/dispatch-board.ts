@@ -903,7 +903,7 @@ export function dispatchBoardEscapeEntry(board: {
 			? { key: "Esc", verb: "dismiss", short: "dismiss" }
 			: { key: "Esc", verb: "cancel reply", short: "cancel" };
 	}
-	if (board.takeoverActive?.() === true) return { key: "Esc", verb: "back to runs", short: "back" };
+	if (board.takeoverActive?.() === true) return { key: "Esc", verb: "back to detail", short: "back" };
 	// Esc names where it lands, so a folded detail and a closed board never read as one verb.
 	return board.detailExpanded() ? { key: "Esc", verb: "back to runs", short: "back" } : { key: "Esc", verb: "close" };
 }
