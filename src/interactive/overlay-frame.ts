@@ -27,7 +27,7 @@ import {
 	dockUnmount,
 	dockViewportRows,
 } from "./dock.js";
-import { keyboardOwner } from "./keyboard-owner.js";
+import { keyboardOwner, localKey } from "./keyboard-owner.js";
 import { enterModal, type ModalMarkerSink } from "./modal-marker.js";
 import {
 	GLYPH,
@@ -242,6 +242,32 @@ export function centeredWindow(total: number, selected: number, height: number):
  * count went one past a 15-row window, and PageDown from 1-15 landed on 17-31.
  */
 export const SCROLL_PAGE = 1_000_000;
+
+/**
+ * The one key grammar every page and rail menu shares (maintainer, 2026-12-08); each surface answers the verbs it has. Up/Down move items, Tab/Shift+Tab move between sibling sections, Enter
+ * (`select`) or Right (`in`) goes one layer in, Left or Backspace one layer out, PgUp/PgDn and Ctrl+U/D page, Home/End
+ * jump, `/` focuses the filter, Space toggles. While a text field has focus (`typing`) the field keeps the keys it
+ * edits with, so j/k, g/G, `/`, Space, Backspace, Left/Right, Home/End and Ctrl+U/D are typed instead. Esc is not a
+ * verb: it backs out through `escape-layers.ts`.
+ */
+export function pageVerb(data: string, typing = false) {
+	const key = typing ? "" : localKey(data);
+	if (matchesKey(data, "up") || key === "k") return "up";
+	if (matchesKey(data, "down") || key === "j") return "down";
+	if (matchesKey(data, "shift+tab")) return "previous";
+	if (matchesKey(data, "tab")) return "next";
+	if (matchesKey(data, "enter")) return "select";
+	if (matchesKey(data, "pageUp") || (!typing && matchesKey(data, "ctrl+u"))) return "pageUp";
+	if (matchesKey(data, "pageDown") || (!typing && matchesKey(data, "ctrl+d"))) return "pageDown";
+	if (typing) return null;
+	if (matchesKey(data, "right")) return "in";
+	if (matchesKey(data, "left") || matchesKey(data, "backspace")) return "out";
+	if (matchesKey(data, "home") || key === "g") return "first";
+	if (matchesKey(data, "end") || key === "G") return "last";
+	if (key === "/") return "filter";
+	if (key === " " || matchesKey(data, "space")) return "toggle";
+	return null;
+}
 
 /** `delta` in rows for a pane that shows `pageRows` rows: a `SCROLL_PAGE` is one window, anything else is itself. */
 export function pageStep(delta: number, pageRows: number): number {

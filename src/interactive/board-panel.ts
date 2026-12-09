@@ -16,7 +16,6 @@ import type { BoardViewDocument } from "../core/views/board-view.js";
 import {
 	type Component,
 	isKeyRelease,
-	matchesKey,
 	type OverlayHandle,
 	type TUI,
 	truncateToWidth,
@@ -25,8 +24,15 @@ import {
 import { toolMayChangeFiles } from "../session-control/board-views.js";
 import { type BoardPanelRow, createBoardPanelImages, layoutBoardDocument, paintBoardRow } from "./board-render.js";
 import { dockCanvasRows } from "./dock.js";
+import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "./escape-layers.js";
 import { type KeyboardOwner, localKey } from "./keyboard-owner.js";
-import { buildResponsiveHint, type HintEntry, type RowBudgetedBody, showPancodeOverlayFrame } from "./overlay-frame.js";
+import {
+	buildResponsiveHint,
+	type HintEntry,
+	pageVerb,
+	type RowBudgetedBody,
+	showPancodeOverlayFrame,
+} from "./overlay-frame.js";
 import { isEscapeKey } from "./overlay-key-routing.js";
 import { GLYPH, pancodeTheme, rule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
@@ -328,14 +334,13 @@ class BoardPanelBody implements Component, RowBudgetedBody, KeyboardOwner {
 		const entries: HintEntry[] = [];
 		if (this.host.sources().length > 1) entries.push({ key: "Tab", verb: "view" });
 		if (this.bodyRows > 0 && this.cursor >= 0) entries.push({ key: "Enter", verb: "open" });
-		if (this.host.currentState()?.arg !== undefined) entries.push({ key: GLYPH.left, verb: "back" });
 		entries.push({ key: "r", verb: "refresh" });
 		const total = this.laid?.rows.length ?? 0;
 		const span =
 			this.bodyRows <= 0 || total <= this.bodyRows
 				? ""
 				: `${this.top + 1}-${Math.min(total, this.top + this.bodyRows)}/${total}`;
-		const renderHint = buildResponsiveHint(entries, "close");
+		const renderHint = buildResponsiveHint(entries, escapeHintEntry(this.escapeLayers()));
 		const hint = renderHint(span.length > 0 ? Math.max(1, innerWidth - span.length - 3) : innerWidth);
 		if (span.length === 0) return hint;
 		const theme = pancodeTheme();
@@ -397,29 +402,31 @@ class BoardPanelBody implements Component, RowBudgetedBody, KeyboardOwner {
 		this.host.load(currentId);
 	}
 
+	/** A row opened in place is the one layer Esc backs out of before it closes the board. */
+	private escapeLayers(): EscapeLayers {
+		const deep = this.host.currentState()?.arg !== undefined;
+		return [deep && { verb: "back", back: () => this.goBack() }, { verb: "close", back: () => this.host.onClose() }];
+	}
+
 	handleInput(data: string): void {
 		if (isKeyRelease(data)) return;
-		if (isEscapeKey(data)) {
-			this.host.onClose();
-			return;
-		}
 		const key = localKey(data);
-		if (matchesKey(data, "tab") || key === "]") this.cycle(1);
-		else if (matchesKey(data, "shift+tab") || key === "[") this.cycle(-1);
+		const verb = isEscapeKey(data) ? "escape" : pageVerb(data);
+		if (verb === "escape") backOutOneLayer(this.escapeLayers());
+		else if (verb === "next" || key === "]") this.cycle(1);
+		else if (verb === "previous" || key === "[") this.cycle(-1);
 		else if (/^[1-9]$/u.test(key)) {
 			const target = this.host.sources()[Number(key) - 1];
 			if (target) this.host.showView(target.id);
-		} else if (matchesKey(data, "up") || key === "k") this.step(-1);
-		else if (matchesKey(data, "down") || key === "j") this.step(1);
-		else if (matchesKey(data, "pageUp") || matchesKey(data, "ctrl+u")) this.scroll(-Math.max(1, this.bodyRows - 1));
-		else if (matchesKey(data, "pageDown") || matchesKey(data, "ctrl+d")) this.scroll(Math.max(1, this.bodyRows - 1));
-		else if (matchesKey(data, "home") || key === "g") this.top = 0;
-		else if (matchesKey(data, "end") || key === "G") this.top = Number.MAX_SAFE_INTEGER;
+		} else if (verb === "up" || verb === "down") this.step(verb === "up" ? -1 : 1);
+		else if (verb === "pageUp" || verb === "pageDown")
+			this.scroll((verb === "pageUp" ? -1 : 1) * Math.max(1, this.bodyRows - 1));
+		else if (verb === "first" || verb === "last") this.top = verb === "first" ? 0 : Number.MAX_SAFE_INTEGER;
 		else if (key === "r") {
 			const currentId = this.host.currentId();
 			if (currentId !== null) this.host.showView(currentId, true);
-		} else if (matchesKey(data, "enter") || matchesKey(data, "right") || key === "l") this.openSelected();
-		else if (matchesKey(data, "left") || matchesKey(data, "backspace") || key === "h") this.goBack();
+		} else if (verb === "select" || verb === "in") this.openSelected();
+		else if (verb === "out") this.goBack();
 		else return;
 		this.host.requestRender();
 	}

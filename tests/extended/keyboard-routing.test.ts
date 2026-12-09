@@ -1080,11 +1080,13 @@ it("leader menu p Allow for this session respects the permission settle and choi
 	f.active.settling = false;
 	f.expectAfter([ctrlG, "p"], { allowSession: 1 }, "leader p confirms once the gate clears");
 });
-it("Tab opens and folds a fleet run detail like Enter (E-13)", () => {
+it("Right or Enter opens a fleet run detail and Left or Backspace folds it; Tab moves no layer", () => {
 	const f = fixture();
 	f.open("dispatch-board");
-	f.expectAfter("\t", { detail: true });
-	f.expectAfter("\t", { detail: false, state: "dispatch-board" });
+	f.expectAfter("\t", { detail: false });
+	f.expectAfter("\x1b[C", { detail: true });
+	f.expectAfter("\x1b[D", { detail: false, state: "dispatch-board" });
+	f.expectAfter([enter, "\x7f"], { detail: false, state: "dispatch-board" });
 });
 it("m steers a fleet run; the old s and d answer with their new key and do nothing", () => {
 	const f = fixture();
@@ -1094,12 +1096,11 @@ it("m steers a fleet run; the old s and d answer with their new key and do nothi
 	f.expectAfter("s", { steer: 0 }, "s no longer steers");
 	f.expectAfter("m", { steer: 1 });
 });
-it("/ in Fleet Runs closes the board and starts a slash command in the composer", () => {
+it("/ in Fleet Runs stays on the board, which has no filter, and types nothing into the composer", () => {
 	const f = fixture();
 	f.open("dispatch-board");
-	f.expectAfter("/", { state: "closed" }, "a typed command must not land in the board, where Enter only opens a row");
-	for (const ch of "hub") f.terminal.send(ch);
-	assert.equal(f.editor.getText(), "/hub");
+	f.expectAfter("/", { state: "dispatch-board" });
+	assert.equal(f.editor.getText(), "");
 	assert.equal(f.active.detail, false);
 });
 it("x asks once before it cancels a fleet run; another key keeps the run", () => {

@@ -917,14 +917,15 @@ export function dispatchBoardHintEntries(
 		if (canSteerInline) entries.push({ key: "Space", verb: "prompt", critical: true });
 		return entries;
 	}
-	if (board.detailExpanded()) entries.push({ key: "PgUp/PgDn", verb: "detail", critical: true });
-	if (row.plan === undefined) {
-		// A run that can take a message leads with steer and cancel; otherwise detail is what is left to read. A
-		// council's detail is its members' answers, which want the rows the table holds.
-		if (row.council === undefined && board.canTakeover?.() === true)
-			entries.push({ key: "l", verb: "live stream", short: "stream" });
-		entries.push({ key: "Enter", verb: board.detailExpanded() ? "hide detail" : "detail", critical: !steerable });
-	} else entries.push({ key: "Enter", verb: board.detailExpanded() ? "hide detail" : "detail", critical: true });
+	// Enter goes one layer in: the run's detail, then its live stream. A run that can take a message leads with steer and
+	// cancel; otherwise detail is what is left to read. A council's detail is its members' answers, a plan's its steps.
+	if (!board.detailExpanded())
+		entries.push({ key: "Enter", verb: "detail", critical: !steerable || row.plan !== undefined });
+	else {
+		entries.push({ key: "PgUp/PgDn", verb: "detail", critical: true });
+		if (row.plan === undefined && row.council === undefined && board.canTakeover?.() === true)
+			entries.push({ key: "Enter", verb: "live stream", short: "stream" });
+	}
 	if (canSteerInline) entries.push({ key: "Space", verb: "steer", critical: true });
 	if (isDispatchBoardRowCancellable(row)) entries.push({ key: "x", verb: "cancel", critical: true });
 	return entries;
@@ -946,7 +947,7 @@ export function dispatchBoardEscapeEntry(board: {
 			: { key: "Esc", verb: "cancel reply", short: "cancel" };
 	}
 	if (board.takeoverActive?.() === true) return { key: "Esc", verb: "back to runs", short: "back" };
-	// Enter already says `hide detail`; Esc names where it lands, so the two keys never read as one verb.
+	// Esc names where it lands, so a folded detail and a closed board never read as one verb.
 	return board.detailExpanded() ? { key: "Esc", verb: "back to runs", short: "back" } : { key: "Esc", verb: "close" };
 }
 

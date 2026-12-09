@@ -5,7 +5,7 @@ import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { decodePrintableKey, isKeyRelease, isKeyRepeat, type KeyId, matchesKey } from "../engine/tui.js";
 import type { DispatchTakeoverScroll } from "./dispatch-feed-stream.js";
 import { backOutOneLayer } from "./escape-layers.js";
-import { SCROLL_PAGE } from "./overlay-frame.js";
+import { pageVerb, SCROLL_PAGE } from "./overlay-frame.js";
 import {
 	MUTATION_PREVIEW_KEY,
 	PERMISSION_COPY_ACTION,
@@ -317,121 +317,57 @@ function routePermissionOverlayKey(
 	return false;
 }
 
-/** Pure overlay key router for the Agents hub (`dispatch-board`). */
+/**
+ * Pure overlay key router for the Agents hub (`dispatch-board`) on the page grammar (`pageVerb`): the list, a run's
+ * detail in place and the run's full feed are three layers, Enter or Right goes one in and Left, Backspace or Esc one out.
+ */
 function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKeyDeps): boolean {
 	if (deps.isInlineSteerOpen?.() === true) {
 		if (isKeyRelease(data)) return false;
 		deps.handleInlineSteerInput?.(data);
 		return true;
 	}
-	if (!isKeyRelease(data) && !matchesKey(data, "x")) deps.disarmCancelSelectedDispatch?.();
-	if (isEscapeKey(data)) {
-		if (deps.isDispatchTakeoverOpen?.() === true) deps.closeDispatchTakeover?.();
-		else if (deps.isSelectedDispatchDetailOpen?.() === true) deps.toggleSelectedDispatchDetail();
-		else deps.closeOverlay();
-		return true;
-	}
 	if (isKeyRelease(data)) return false;
-	if (deps.isDispatchTakeoverOpen?.() === true) {
-		if (matchesKey(data, "left") || matchesKey(data, "backspace") || data === "h") {
-			deps.closeDispatchTakeover?.();
-			return true;
-		}
-		if (matchesKey(data, "up") || matchesKey(data, "k")) {
-			deps.scrollDispatchTakeover?.(-1);
-			return true;
-		}
-		if (matchesKey(data, "down") || matchesKey(data, "j")) {
-			deps.scrollDispatchTakeover?.(1);
-			return true;
-		}
-		if (matchesKey(data, "pageUp") || matchesKey(data, "ctrl+u")) {
-			deps.scrollDispatchTakeover?.("pageUp");
-			return true;
-		}
-		if (matchesKey(data, "pageDown") || matchesKey(data, "ctrl+d")) {
-			deps.scrollDispatchTakeover?.("pageDown");
-			return true;
-		}
-		if (data === "g") {
-			deps.scrollDispatchTakeover?.("top");
-			return true;
-		}
-		if (data === "G") {
-			deps.scrollDispatchTakeover?.("bottom");
-			return true;
-		}
-		if (data === "t") {
-			deps.toggleDispatchTakeoverTask?.();
-			return true;
-		}
-		if ((data === " " || matchesKey(data, "space")) && deps.openInlineSteer !== undefined) {
-			deps.openInlineSteer();
-			return true;
-		}
-		if (matchesKey(data, "m")) {
-			deps.steerSelectedDispatch();
-			return true;
-		}
-		if (matchesKey(data, "x")) {
-			if (deps.confirmCancelSelectedDispatch?.() === false) return true;
-			deps.cancelSelectedDispatch();
-			return true;
-		}
-		if (deps.startSlashCommand !== undefined && (data === "/" || decodePrintableKey(data) === "/")) {
-			deps.closeOverlay();
-			deps.startSlashCommand(data, "dispatch-board");
-			return true;
-		}
-		return false;
-	}
-	if (deps.isSelectedDispatchDetailOpen?.() && (matchesKey(data, "pageUp") || matchesKey(data, "pageDown"))) {
-		deps.scrollSelectedDispatchDetail?.(matchesKey(data, "pageUp") ? -1 : 1);
-		return true;
-	}
-	if (matchesKey(data, "up") || matchesKey(data, "k")) {
-		deps.selectPreviousDispatch();
-		return true;
-	}
-	if (matchesKey(data, "down") || matchesKey(data, "j")) {
-		deps.selectNextDispatch();
-		return true;
-	}
-	if ((data === " " || matchesKey(data, "space")) && deps.openInlineSteer !== undefined) {
-		deps.openInlineSteer();
-		return true;
-	}
-	if (matchesKey(data, "m")) {
-		deps.steerSelectedDispatch();
-		return true;
-	}
-	if (matchesKey(data, "x")) {
-		if (deps.confirmCancelSelectedDispatch?.() === false) return true;
-		deps.cancelSelectedDispatch();
-		return true;
-	}
-	if (matchesKey(data, "f") && deps.focusSelectedPeer?.() === true) return true;
-	if ((matchesKey(data, "right") || data === "l") && deps.openDispatchTakeover?.() === true) return true;
-	// Enter opens the detail in place everywhere. E-13: Tab is Enter's twin for the detail.
-	if (matchesKey(data, "enter") || matchesKey(data, "tab")) {
-		deps.toggleSelectedDispatchDetail();
-		return true;
-	}
-	if (deps.openCollectives !== undefined && matchesKey(data, "c")) {
-		deps.openCollectives();
-		return true;
-	}
-	if (deps.markDispatchFailuresRead !== undefined && matchesKey(data, "r")) {
-		deps.markDispatchFailuresRead();
-		return true;
-	}
-	if (deps.startSlashCommand !== undefined && (data === "/" || decodePrintableKey(data) === "/")) {
-		deps.closeOverlay();
-		deps.startSlashCommand(data, "dispatch-board");
-		return true;
-	}
-	return false;
+	if (!matchesKey(data, "x")) deps.disarmCancelSelectedDispatch?.();
+	const takeover = deps.isDispatchTakeoverOpen?.() === true;
+	const detail = deps.isSelectedDispatchDetailOpen?.() === true;
+	const verb = isEscapeKey(data) ? "out" : pageVerb(data);
+	if (verb === "out") {
+		if (takeover) deps.closeDispatchTakeover?.();
+		else if (detail) deps.toggleSelectedDispatchDetail();
+		else if (isEscapeKey(data)) deps.closeOverlay();
+	} else if (verb === "select" || verb === "in") {
+		if (!detail) deps.toggleSelectedDispatchDetail();
+		else if (!takeover) deps.openDispatchTakeover?.();
+	} else if (takeover && verb !== null && TAKEOVER_SCROLL[verb] !== undefined) {
+		deps.scrollDispatchTakeover?.(TAKEOVER_SCROLL[verb]);
+	} else if (takeover && data === "t") deps.toggleDispatchTakeoverTask?.();
+	else if (detail && (verb === "pageUp" || verb === "pageDown")) {
+		deps.scrollSelectedDispatchDetail?.(verb === "pageUp" ? -1 : 1);
+	} else if (!takeover && (verb === "up" || verb === "down")) {
+		if (verb === "up") deps.selectPreviousDispatch();
+		else deps.selectNextDispatch();
+	} else if (verb === "toggle" && deps.openInlineSteer !== undefined) deps.openInlineSteer();
+	else if (matchesKey(data, "m")) deps.steerSelectedDispatch();
+	else if (matchesKey(data, "x")) {
+		if (deps.confirmCancelSelectedDispatch?.() !== false) deps.cancelSelectedDispatch();
+	} else if (takeover) return false;
+	else if (matchesKey(data, "f") && deps.focusSelectedPeer?.() === true) return true;
+	else if (deps.openCollectives !== undefined && matchesKey(data, "c")) deps.openCollectives();
+	else if (deps.markDispatchFailuresRead !== undefined && matchesKey(data, "r")) deps.markDispatchFailuresRead();
+	else return false;
+	return true;
 }
+
+/** How each grammar move scrolls the run's full feed. */
+const TAKEOVER_SCROLL: Partial<Record<string, DispatchTakeoverScroll>> = {
+	up: -1,
+	down: 1,
+	pageUp: "pageUp",
+	pageDown: "pageDown",
+	first: "top",
+	last: "bottom",
+};
 
 /** Esc closes an inspection overlay; callers decide how to route its remaining keys. */
 function routeReadOnlyOverlayKey(data: string, deps: CloseOverlayKeyDeps): boolean {
@@ -524,14 +460,7 @@ export function routeOverlayKey(
 	if (overlayState === "tasks") return false;
 	if (overlayState === "decisions") return false;
 	if (overlayState === "memory") return false;
-	if (overlayState === "board") {
-		if (deps.startSlashCommand !== undefined && (data === "/" || decodePrintableKey(data) === "/")) {
-			deps.closeOverlay();
-			deps.startSlashCommand(data, "board");
-			return true;
-		}
-		return false;
-	}
+	if (overlayState === "board") return false;
 	if (overlayState === "view") return false;
 	if (overlayState === "model") return false;
 	// The scope dialog owns Esc itself: cancelling it must leave the model where
