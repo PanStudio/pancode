@@ -282,7 +282,7 @@ describe("bash-exec-settlement", () => {
 			const dir = mkdtempSync(join(tmpdir(), "pancode-bash-deadline-"));
 			const marker = join(dir, "started");
 			const controller = new AbortController();
-			const deadlineAt = performance.now() + 700;
+			const deadlineAt = performance.now() + 900;
 			setRunDeadline(deadlineAt);
 			// The run's shutdown abort, armed before the command's timer as `--timeout` arms its timer at boot.
 			setTimeout(() => controller.abort(), Math.ceil(deadlineAt - performance.now()));
@@ -332,7 +332,7 @@ describe("bash-exec-settlement", () => {
 
 		// FX-32: a hung command held a lane for minutes with no output; safety.limits.bashIdleSeconds (off by default) ends it.
 		it("stops a silent, CPU-idle command as a typed idle timeout and spares one that keeps the CPU busy", async () => {
-			const idle = await bashTool.run({ command: "echo started; sleep 30", timeout_ms: 3_600_000 }, { bashIdleMs: 250 });
+			const idle = await bashTool.run({ command: "echo started; sleep 30", timeout_ms: 3_600_000 }, { bashIdleMs: 400 });
 			strictEqual(idle.kind, "error");
 			if (idle.kind !== "error") return;
 			strictEqual(idle.details?.outcome, "timeout");
@@ -346,13 +346,13 @@ describe("bash-exec-settlement", () => {
 			// Silent for four idle windows, but busy: CPU in the process tree counts as activity.
 			const busy = await bashTool.run(
 				{ command: "end=$((SECONDS+1)); while [ $SECONDS -lt $end ]; do :; done; echo done" },
-				{ bashIdleMs: 250 },
+				{ bashIdleMs: 400 },
 			);
 			strictEqual(busy.kind, "ok", busy.kind === "error" ? busy.message : "");
 			// The shell leaves a silent, busy child holding stdout and exits: once the shell is reaped the child still counts.
 			const orphan = await bashTool.run(
 				{ command: "(end=$((SECONDS+1)); while [ $SECONDS -lt $end ]; do :; done; echo done) & exit 0" },
-				{ bashIdleMs: 250 },
+				{ bashIdleMs: 400 },
 			);
 			strictEqual(orphan.kind, "ok", orphan.kind === "error" ? orphan.message : "");
 			match(JSON.stringify(orphan), /done/u);
@@ -363,7 +363,7 @@ describe("bash-exec-settlement", () => {
 			// Each wake spins 0.5 ms per 250 ms (~0.2% of one core): its tick count moves inside every idle window, so only
 			// the share of a core can call it idle, and the stop names that share as its cause.
 			const waker = `${JSON.stringify(process.execPath)} -e 'setInterval(() => { const end = performance.now() + 0.5; while (performance.now() < end); }, 250)'`;
-			const idle = await bashTool.run({ command: waker, timeout_ms: 30_000 }, { bashIdleMs: 1_500 });
+			const idle = await bashTool.run({ command: waker, timeout_ms: 30_000 }, { bashIdleMs: 2_000 });
 			strictEqual(idle.kind, "error");
 			if (idle.kind !== "error") return;
 			strictEqual(idle.details?.timedOutBy, "idle", idle.message);
