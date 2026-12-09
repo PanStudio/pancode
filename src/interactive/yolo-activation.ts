@@ -6,6 +6,7 @@ import { yoloContainmentNotes } from "../core/sandbox/main-session.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { AskUserHandler, AskUserQuestion } from "../tools/ask-user.js";
+import type { AutonomyRaise } from "./keyboard-owner.js";
 
 /**
  * Turning yolo on from the terminal (#407). Yolo runs without stopping for the
@@ -26,7 +27,7 @@ export const YOLO_ACCEPT_LABEL = "Turn on YOLO";
 export const YOLO_DECLINE_LABEL = "Stay at Default";
 export const YOLO_UNCONFINED_ACCEPT_LABEL = "Run YOLO unconfined";
 export const YOLO_UNCONFINED_DECLINE_LABEL = "Keep YOLO contained";
-export const AUTONOMY_RAISE_LABEL = "Raise to YOLO for this session";
+const AUTONOMY_RAISE_LABEL = "Raise to YOLO for this session";
 
 const LEVEL_NAMES: Record<AutonomyLevel, string> = { default: "Default", yolo: "YOLO" };
 
@@ -34,7 +35,7 @@ const LEVEL_NAMES: Record<AutonomyLevel, string> = { default: "Default", yolo: "
  * The review before a keypress raises an accepted session to YOLO (keys spec row Y). It names the session scope and
  * what changes, and starts on keeping the current level, so a repeated Enter or the opening chord again changes nothing.
  */
-export function autonomyRaiseQuestion(from: AutonomyLevel, settings: PancodeSettings | undefined): AskUserQuestion {
+function autonomyRaiseQuestion(from: AutonomyLevel, settings: PancodeSettings | undefined): AskUserQuestion {
 	const unconfined = settings?.safety.yoloConfinement === "unconfined";
 	return {
 		header: "Autonomy",
@@ -76,6 +77,27 @@ function yoloAcceptanceQuestion(settings: PancodeSettings | undefined): AskUserQ
 			{ label: YOLO_ACCEPT_LABEL, description: "Record the acceptance and switch to YOLO." },
 		],
 	};
+}
+
+/** Raising session autonomy from a keypress: commits only from the review's explicit raise row (keys spec row Y). */
+export function reviewAutonomyRaise(
+	raise: AutonomyRaise,
+	settings: PancodeSettings | undefined,
+	ask: AskUserHandler,
+	notify: YoloActivationDeps["notify"],
+): void {
+	// A first YOLO goes through its one-time acceptance card, which is itself this review.
+	if (raise.to === "yolo" && settings?.safety.yoloAccepted !== true) {
+		raise.commit();
+		return;
+	}
+	void ask([autonomyRaiseQuestion(raise.from, settings)]).then((result) => {
+		if (result.unavailable === true)
+			notify("info", "Raising autonomy needs a free screen; choose it again once this one closes", "keyboard:autonomy");
+		else if (result.cancelled !== true && result.answers[0]?.options?.includes(AUTONOMY_RAISE_LABEL) === true)
+			raise.commit();
+		else notify("info", "Autonomy unchanged", "keyboard:autonomy");
+	});
 }
 
 /** The unconfined acceptance card: today's skip-permissions yolo (#407). */

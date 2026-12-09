@@ -22,7 +22,7 @@ import type { PendingModelScope } from "./overlays/model-scope.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
 import type { SettingsCenterRowId } from "./overlays/settings-center-model.js";
 import { createPermissionSettleWindow } from "./permission-settle.js";
-import { AUTONOMY_RAISE_LABEL, autonomyRaiseQuestion } from "./yolo-activation.js";
+import { reviewAutonomyRaise } from "./yolo-activation.js";
 
 // Runtime lifecycle construction lives beside the pure modal key router so the
 // application composition root does not own the mutable overlay state.
@@ -727,21 +727,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			footer.refresh();
 			tui.requestRender();
 		},
-		reviewAutonomyRaise: (raise) => {
-			// A first YOLO goes through its one-time acceptance card, which is itself this review.
-			const settings = deps.app.getSettings?.();
-			if (raise.to === "yolo" && settings?.safety.yoloAccepted !== true) {
-				raise.commit();
-				return;
-			}
-			void askTransient([autonomyRaiseQuestion(raise.from, settings)]).then((result) => {
-				if (result.unavailable === true)
-					notify("info", "Raising autonomy needs a free screen; choose it again once this one closes", "keyboard:autonomy");
-				else if (result.cancelled !== true && result.answers[0]?.options?.includes(AUTONOMY_RAISE_LABEL) === true)
-					raise.commit();
-				else notify("info", "Autonomy unchanged", "keyboard:autonomy");
-			});
-		},
+		reviewAutonomyRaise: (raise) => reviewAutonomyRaise(raise, deps.app.getSettings?.(), askTransient, notify),
 		canConfirmPermissionForSession: () => overlayPermission?.canConfirmForSession() ?? false,
 		// The menu row names the exact scope it grants, never a generic "allow" (keys spec row P).
 		permissionSessionScopeLabel: () => overlayPermission?.cardOnScreen()?.escapeScope?.label ?? "Allow for this session",
