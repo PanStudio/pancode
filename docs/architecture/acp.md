@@ -627,7 +627,7 @@ The hosted server maps PanCode tool names onto the closed ACP `ToolKind` enum (`
 | `grep`, `find`, `code_nav` | `search` |
 | `bash`, `verify` | `execute` |
 | `web_fetch` | `fetch` |
-| `git`, `dispatch`, `steer`, and every other tool (`web_read`, `tasks`, `ledger`, `panes`, `ask_user`, `run_script`, and `mcp_acp_*` tools) | `other` |
+| `git`, `dispatch`, `steer`, and every other tool (`web_read`, `tasks`, `ledger`, `ask_user`, `run_script`, and `mcp_acp_*` tools) | `other` |
 
 ### Outbound non-stall permission mediation
 
