@@ -52,10 +52,7 @@ export const GLOBAL_ACTION_ORDER = [
 	"pancode.status.toggle",
 	"pancode.thinking.cycle",
 	"pancode.session.tree",
-	"pancode.dispatchBoard.toggle",
 	"pancode.sidebar.toggle",
-	"pancode.board.toggle",
-	"pancode.tasks.open",
 	"pancode.decisions.open",
 	"pancode.dispatch.background",
 	"pancode.model.select",
@@ -497,12 +494,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			}
 		}
 		if (!deps.isSearchFocused?.() && overlayOwnsInput(deps.getOverlayState()) && deps.canSwitchPanel?.() === true) {
-			for (const id of [
-				...PANEL_ACTION_ORDER,
-				"pancode.dispatchBoard.toggle" as const,
-				"pancode.board.toggle" as const,
-				"pancode.sidebar.toggle" as const,
-			]) {
+			for (const id of [...PANEL_ACTION_ORDER, "pancode.sidebar.toggle" as const]) {
 				if (deps.matchesAction(data, id) && deps.dispatchAction(id)) return { consume: true };
 			}
 		}

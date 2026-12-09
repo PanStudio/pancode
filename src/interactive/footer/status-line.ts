@@ -793,7 +793,7 @@ function renderKeyWhisperRow(
 		const queued = state.keyHintFacts?.queued ?? 0;
 		const workers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
 		const queueKey = actionKeyLabel("pancode.queue.open");
-		const fleetKey = actionKeyLabel("pancode.dispatchBoard.toggle");
+		const fleetKey = actionKeyLabel("pancode.panel.agents");
 		const isShell = keyContext === "shell";
 		const isHold = keyContext === "hold" || keyContext === "hold-empty";
 		const items: string[] = stopping

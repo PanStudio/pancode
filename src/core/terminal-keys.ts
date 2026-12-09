@@ -287,8 +287,6 @@ const MACOS_OPTION_TO_LATIN: Readonly<Record<string, string>> = {
 	"\u00b5": "m", // µ (Option+M)
 	"\u00f8": "o", // ø (Option+O)
 	"\u00ac": "l", // ¬ (Option+L)
-	"\u2211": "w", // ∑ (Option+W)
-	"\u02da": "k", // ˚ (Option+K)
 	"\u0153": "q", // œ (Option+Q)
 	"\u00a9": "g", // © (Option+G)
 	"\u2020": "t", // † (Option+T, permission terms)

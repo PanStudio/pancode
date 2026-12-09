@@ -404,10 +404,7 @@ export function routeOverlayKey(
 	if (
 		!isKeyRepeat(data) &&
 		(deps.canToggleOwner?.() ?? true) &&
-		((overlayState === "dispatch-board" && matches(data, "pancode.dispatchBoard.toggle")) ||
-			(overlayState === "board" && matches(data, "pancode.board.toggle")) ||
-			(overlayState === "tasks" && matches(data, "pancode.tasks.open")) ||
-			(overlayState === "tree" && matches(data, "pancode.session.tree")) ||
+		((overlayState === "tree" && matches(data, "pancode.session.tree")) ||
 			(overlayState === "model" && matches(data, "pancode.model.select")) ||
 			(overlayState === "skills-hub" && matches(data, "pancode.hub.toggle")) ||
 			(overlayState === "queue-navigator" && matches(data, "pancode.queue.open")))

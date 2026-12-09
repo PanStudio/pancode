@@ -29,7 +29,7 @@ export const explainProtectedExit = (
 		reasons.push(
 			running.length === 1 ? `${running[0]?.agentId ?? "a worker"} is running` : `${running.length} workers are running`,
 		);
-		actions.push(`${keyLabel("pancode.dispatchBoard.toggle", "/fleet")} shows ${running.length === 1 ? "it" : "them"}`);
+		actions.push(`${keyLabel("pancode.panel.agents", "/fleet")} shows ${running.length === 1 ? "it" : "them"}`);
 	}
 	if (queued > 0) {
 		reasons.push(`${queued} message${queued === 1 ? " is" : "s are"} queued`);

@@ -143,7 +143,7 @@ test("fleet band follows live tiers, folds at compact, prioritizes approval wait
 		settled = [first, failed, done, stopped];
 		for (const tier of ["standard", "detailed"] as const) {
 			const lines = plain(at(tier, 120)).split("\n");
-			match(lines[0] ?? "", /^Fleet ─+ ✗ 1 failed · ‖ 1 waiting · ● 1 running · Alt\+W detail ─$/);
+			match(lines[0] ?? "", /^Fleet ─+ ✗ 1 failed · ‖ 1 waiting · ● 1 running · Alt\+2 detail ─$/);
 			match(lines[1] ?? "", /waiting-/);
 			// Live workers keep the listed rows ahead of a settled failure (fleet finding 14).
 			match(lines[2] ?? "", /scout/);
@@ -177,7 +177,7 @@ test("fleet band follows live tiers, folds at compact, prioritizes approval wait
 			match(plain(at("standard", 120)), /pusher/);
 		}
 		strictEqual(finish(toolUse, answer), "stop");
-		match(plain(at("standard", 120)), /^1 earlier failure · Alt\+W$/);
+		match(plain(at("standard", 120)), /^1 earlier failure · Alt\+2$/);
 		ok(band.isVisible());
 
 		const later = { ...failed, runId: "later", agentId: "later-pusher", settledAtMs: 3_000 };

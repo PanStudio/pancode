@@ -176,7 +176,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 	useShortcut("sessionPanel", () => (pane.open ? pane.close() : pane.show(pane.view, ids.pane)));
 	useShortcut("focusComposer", () => document.querySelector<HTMLTextAreaElement>(".composer__field")?.focus());
 	useShortcut("agents", () => pane.show("agents", ids.pane));
-	// The terminal's Alt+U dashboard and Alt+W Agents panel: a second press closes what the first opened.
+	// Like the terminal's Alt+U dashboard and Alt+2 Agents panel, a second press closes what the first opened.
 	const togglePane = (view: PaneView) => (pane.open && pane.view === view ? pane.close() : pane.show(view, ids.pane));
 	useShortcut("overview", () => togglePane(ROOT_VIEW));
 	useShortcut("workers", () => togglePane("agents"));

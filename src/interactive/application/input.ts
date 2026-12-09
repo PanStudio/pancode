@@ -214,15 +214,7 @@ export function createAppInput(scope: ApplicationScope) {
 						getSideRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
 					}
 				: {}),
-			toggleAgentsPanel: () => {
-				if (panelRouter.activePanel() === "agents") panelRouter.select("chat");
-				else panelRouter.select("agents");
-			},
-			toggleBoard: () => {
-				if (panelRouter.activePanel() === "board") panelRouter.select("chat");
-				else panelRouter.select("board");
-			},
-			selectPanel: (panel) => panelRouter.select(panel),
+			selectPanel: (panel) => panelRouter.toggle(panel),
 			canSwitchPanel: () => panelRouter.canSwitch(),
 			hasApprovalCommand: () => commandClipboard.latest() !== null,
 			copyCommand: () => {

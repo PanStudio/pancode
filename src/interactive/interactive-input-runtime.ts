@@ -42,7 +42,7 @@ import { createQuickHelp } from "./quick-help.js";
 import type { RenderInputAction } from "./render-trace.js";
 import { terminalFocusState, terminalReportKind } from "./terminal-reports.js";
 
-type InteractiveInputKeyActionDeps = Omit<KeyBindingDeps, "canExit" | "toggleBoard"> & {
+type InteractiveInputKeyActionDeps = Omit<KeyBindingDeps, "canExit"> & {
 	canExit: () => boolean;
 };
 
@@ -94,12 +94,9 @@ export interface InteractiveInputRuntimeDeps {
 		toggleSidebar?(options?: { readonly fromLeader?: boolean }): boolean;
 		/** Currently rendered column width of the pinned side rail (`0` when hidden or unmounted). */
 		getSideRailWidth?(): number;
-		/** Toggle the in-process Agents hub panel (Alt+W). */
-		toggleAgentsPanel?(): void;
-		toggleBoard?(): void;
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
-		/** Jump directly to an internal panel (Chat | Agents | Tasks | Board | Views). */
+		/** Jump to an internal panel (Chat | Agents | Tasks | Board | Views); the open panel's own key returns to Chat. */
 		selectPanel?(panel: PanelId): boolean;
 		/** True while panel switches are allowed from the current screen. */
 		canSwitchPanel?(): boolean;
@@ -137,12 +134,10 @@ export interface InteractiveInputRuntimeDeps {
 		scrollPermissionCard(delta: number): boolean;
 		cancelAskUser(): void;
 		toggleFooterDashboardState(): void;
-		toggleDispatchBoardOverlay(): void;
 		openCollectivesOverlayState?(): void;
 		openModelOverlayState(): void;
 		openSkillsHubState(): void;
 		openTreeOverlayState(): void;
-		openTasksOverlayState(): void;
 		openDecisionsOverlayState(): void;
 	};
 	refreshFooter: () => void;
@@ -229,11 +224,8 @@ const COMPOSER_OPTION_ACTIONS: ReadonlyArray<PancodeKeybinding> = [
 	"pancode.output.cycle",
 	"pancode.hub.toggle",
 	"pancode.status.toggle",
-	"pancode.dispatchBoard.toggle",
-	"pancode.board.toggle",
 	"pancode.queue.open",
 	"pancode.editor.external",
-	"pancode.tasks.open",
 	"pancode.decisions.open",
 	"pancode.session.tree",
 ];
@@ -465,11 +457,8 @@ function buildKeyActionDeps(
 		...(deps.actions.toggleSidebar
 			? { toggleSidebar: () => deps.actions.toggleSidebar?.(fromLeader ? { fromLeader: true } : undefined) ?? false }
 			: {}),
-		toggleDispatchBoard: deps.actions.toggleAgentsPanel ?? deps.overlay.toggleDispatchBoardOverlay,
-		openTasks: deps.overlay.openTasksOverlayState,
 		openDecisions: deps.overlay.openDecisionsOverlayState,
 		backgroundDispatch: deps.actions.backgroundActiveDispatch,
-		...(deps.actions.toggleBoard ? { toggleBoard: deps.actions.toggleBoard } : {}),
 		openModelSelector: deps.overlay.openModelOverlayState,
 		openHub: deps.overlay.openSkillsHubState,
 		openTree: deps.overlay.openTreeOverlayState,
@@ -541,27 +530,19 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				"skills-hub": "pancode.hub.toggle",
 				model: "pancode.model.select",
 				tree: "pancode.session.tree",
-				"dispatch-board": "pancode.dispatchBoard.toggle",
-				tasks: "pancode.tasks.open",
-				board: "pancode.board.toggle",
 				"queue-navigator": "pancode.queue.open",
 			}) as Partial<Record<OverlayState, PancodeKeybinding>>
 		)[deps.overlay.getState()];
-	const canToggleOwner = () =>
-		deps.overlay.getState() === "dispatch-board" ||
-		deps.overlay.getState() === "board" ||
-		owner().keyboardScope === "browse";
+	const canToggleOwner = () => owner().keyboardScope === "browse";
 	/** Runs from every scope, as its direct key does (FX-13). */
 	const surfaceAction = (id: Keybinding | undefined): boolean =>
 		(SURFACE_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "");
 	const panelAction = (id: Keybinding | undefined): boolean =>
 		(PANEL_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "") ||
-		id === "pancode.board.toggle" ||
-		id === "pancode.dispatchBoard.toggle" ||
 		(id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar !== undefined);
 	const canSwitchPanel = (): boolean => deps.actions.canSwitchPanel?.() === true;
 	const targets = (): ReadonlyArray<LeaderTarget> => {
-		// Viewport actions work only in the fullscreen layout, and the Home rail toggle only when mounted.
+		// Viewport actions work only in the fullscreen layout, and the side rail toggle only when mounted.
 		const all = deps.keybindings
 			.leaderTargets()
 			.filter(

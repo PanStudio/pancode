@@ -45,7 +45,7 @@ import {
 	workerActivityWords,
 } from "../worker-activity.js";
 
-const FLEET_KEY_ACTION = "pancode.dispatchBoard.toggle";
+const FLEET_KEY_ACTION = "pancode.panel.agents";
 const BAND_MIN_TERMINAL_ROWS = 20;
 const MAX_LISTED_WORKERS = 3;
 const RULE_MIN_FILL = 3;
@@ -308,10 +308,10 @@ function runFactsOf(row: DispatchBoardRow, now: number): RunFacts {
 }
 
 function fleetKeyLabel(): string {
-	return actionKeyLabel(FLEET_KEY_ACTION) ?? "Alt+W";
+	return actionKeyLabel(FLEET_KEY_ACTION) ?? "Alt+2";
 }
 
-/** `Fleet ─── ● 2 running · Alt+W detail ─` (no keycap brackets); loops live on the composer's bottom rail. */
+/** `Fleet ─── ● 2 running · Alt+2 detail ─` (no keycap brackets); loops live on the composer's bottom rail. */
 function renderHeaderRule(facts: readonly RunFacts[], width: number): string {
 	const theme = pancodeTheme();
 	const title = `${theme.style("activity", "Fleet", { bold: true })} `;

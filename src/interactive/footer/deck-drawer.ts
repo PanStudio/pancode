@@ -528,7 +528,7 @@ export function renderDeckDrawer(
 		statusPills.push(`${theme.fg("success", `${GLYPH.ok} idle`)}${cachePill}`);
 	}
 	if (activeWorkers.length > 0 && w >= 88) {
-		const fleetKey = actionKeyLabel("pancode.dispatchBoard.toggle") ?? "Alt+W";
+		const fleetKey = actionKeyLabel("pancode.panel.agents") ?? "Alt+2";
 		statusPills.push(theme.fg("keyboardHint", `${fleetKey} fleet`));
 	}
 	if (!policy.hintRow) {

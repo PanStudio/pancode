@@ -295,9 +295,7 @@ export const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 		score: (turn) => (turn.toolCalls >= 15 && used(turn, "dispatch") === 0 ? WORKER_SCORE : 0),
 		text: (context) =>
 			`/run coder <task> hands a bounded task to a background worker while we keep talking${
-				context.keyFor("pancode.dispatchBoard.toggle")
-					? `; ${context.keyFor("pancode.dispatchBoard.toggle")} shows the workers`
-					: ""
+				context.keyFor("pancode.panel.agents") ? `; ${context.keyFor("pancode.panel.agents")} shows the workers` : ""
 			}.`,
 	},
 	{

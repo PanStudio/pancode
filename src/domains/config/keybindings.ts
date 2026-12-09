@@ -28,9 +28,6 @@ export interface PancodeAppKeybindings {
 	"pancode.status.toggle": true;
 	"pancode.sidebar.toggle": true;
 	"pancode.session.tree": true;
-	"pancode.dispatchBoard.toggle": true;
-	"pancode.board.toggle": true;
-	"pancode.tasks.open": true;
 	"pancode.decisions.open": true;
 	"pancode.dispatch.background": true;
 	"pancode.model.select": true;
@@ -123,7 +120,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 	},
 	"pancode.sidebar.toggle": {
 		defaultKeys: "alt+h",
-		label: "Home rail",
+		label: "Side rail",
 		description: "Expand or collapse the Projects/Fleet side rail in a managed window",
 		scope: "composer",
 		kind: "toggle",
@@ -139,25 +136,54 @@ export const PANCODE_APP_KEYBINDINGS = {
 		repeat: false,
 		leader: "u",
 	},
-	"pancode.dispatchBoard.toggle": {
-		defaultKeys: "alt+w",
-		label: "Agents",
-		description: "Toggle the in-process Agents hub (/fleet)",
+	"pancode.panel.chat": {
+		defaultKeys: "alt+1",
+		label: "Chat panel",
+		description: "Switch to the Chat panel",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "1",
+	},
+	"pancode.panel.agents": {
+		defaultKeys: "alt+2",
+		label: "Agents panel",
+		description: "Switch to the Agents panel",
 		command: "/fleet",
 		scope: "composer",
 		kind: "toggle",
 		repeat: false,
-		leader: "w",
+		leader: "2",
 	},
-	"pancode.board.toggle": {
-		defaultKeys: "alt+k",
-		label: "Board",
-		description: "Toggle the in-process Board panel (/board)",
+	"pancode.panel.tasks": {
+		defaultKeys: "alt+3",
+		label: "Tasks panel",
+		description: "Switch to the Tasks panel",
+		command: "/tasks",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "3",
+	},
+	"pancode.panel.board": {
+		defaultKeys: "alt+4",
+		label: "Board panel",
+		description: "Switch to the Board panel",
 		command: "/board",
 		scope: "composer",
 		kind: "toggle",
 		repeat: false,
-		leader: "k",
+		leader: "4",
+	},
+	"pancode.panel.views": {
+		defaultKeys: "alt+5",
+		label: "Views panel",
+		description: "Switch to the Views panel",
+		command: "/views",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "5",
 	},
 	"pancode.message.interrupt": {
 		// Not alt+enter: in legacy terminal mode it is the same bytes as the
@@ -235,55 +261,6 @@ export const PANCODE_APP_KEYBINDINGS = {
 		repeat: false,
 		leader: "y",
 	},
-	"pancode.panel.chat": {
-		defaultKeys: "alt+1",
-		label: "Chat panel",
-		description: "Switch to the Chat panel",
-		scope: "composer",
-		kind: "toggle",
-		repeat: false,
-		leader: "1",
-	},
-	"pancode.panel.agents": {
-		defaultKeys: "alt+2",
-		label: "Agents panel",
-		description: "Switch to the Agents panel",
-		command: "/fleet",
-		scope: "composer",
-		kind: "toggle",
-		repeat: false,
-		leader: "2",
-	},
-	"pancode.panel.tasks": {
-		defaultKeys: "alt+3",
-		label: "Tasks panel",
-		description: "Switch to the Tasks panel",
-		command: "/tasks",
-		scope: "composer",
-		kind: "toggle",
-		repeat: false,
-		leader: "3",
-	},
-	"pancode.panel.board": {
-		defaultKeys: "alt+4",
-		label: "Board panel",
-		description: "Switch to the Board panel",
-		command: "/board",
-		scope: "composer",
-		kind: "toggle",
-		repeat: false,
-		leader: "4",
-	},
-	"pancode.panel.views": {
-		defaultKeys: "alt+5",
-		label: "Views panel",
-		description: "Switch to the Views panel",
-		command: "/views",
-		scope: "composer",
-		kind: "toggle",
-		repeat: false,
-		leader: "5",
-	},
 	"pancode.leader": {
 		defaultKeys: "ctrl+g",
 		label: "Actions menu",
@@ -316,15 +293,6 @@ export const PANCODE_APP_KEYBINDINGS = {
 		description: "Put every queued message back in the composer (the queue's a)",
 		scope: "composer",
 		kind: "send",
-		repeat: false,
-	},
-	"pancode.tasks.open": {
-		defaultKeys: [],
-		label: "Tasks",
-		description: "Tasks (/tasks; → on an empty composer)",
-		command: "/tasks",
-		scope: "composer",
-		kind: "toggle",
 		repeat: false,
 	},
 	"pancode.decisions.open": {

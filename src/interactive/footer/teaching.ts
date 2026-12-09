@@ -40,7 +40,7 @@ const DEFAULT_KEY_LABELS: Readonly<Record<string, string>> = {
 	"pancode.model.select": "Alt+M",
 	"pancode.autonomy.toggle": "Ctrl+G Y",
 	"pancode.output.cycle": "Alt+O",
-	"pancode.dispatchBoard.toggle": "Alt+W",
+	"pancode.panel.agents": "Alt+2",
 	"pancode.queue.open": "Alt+Q",
 };
 
@@ -64,7 +64,7 @@ const WHISPER_CATALOG: readonly WhisperEntry[] = [
 	{
 		id: "fleet",
 		dispatch: true,
-		learnedKeys: ["/run", "/delegate", "/fleet", "key:pancode.dispatchBoard.toggle"],
+		learnedKeys: ["/run", "/delegate", "/fleet", "key:pancode.panel.agents"],
 		text: (w) =>
 			w >= 96 ? "Try /run to dispatch parallel workers" : w >= 80 ? "Try /run for parallel workers" : "Try /run workers",
 	},
@@ -78,7 +78,7 @@ const WHISPER_CATALOG: readonly WhisperEntry[] = [
 	{
 		id: "tasks",
 		dispatch: true,
-		learnedKeys: ["/tasks", "key:pancode.tasks.open"],
+		learnedKeys: ["/tasks", "key:pancode.panel.tasks"],
 		text: (w) =>
 			w >= 96 ? "Try /tasks for agent and operator boards" : w >= 80 ? "Try /tasks for task boards" : "Try /tasks boards",
 	},
@@ -204,8 +204,8 @@ export function selectContextualMoment(
 	const liveWorkers = state.dispatchRows.filter(
 		(row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status),
 	).length;
-	if (liveWorkers > 0 && eligible("moment:first-workers", ["key:pancode.dispatchBoard.toggle", "/fleet"])) {
-		const key = liveKey("pancode.dispatchBoard.toggle") ?? "/fleet";
+	if (liveWorkers > 0 && eligible("moment:first-workers", ["key:pancode.panel.agents", "/fleet"])) {
+		const key = liveKey("pancode.panel.agents") ?? "/fleet";
 		const text =
 			width >= 96
 				? `Workers running ${GLYPH.sep} ${key} opens live fleet detail and steering`

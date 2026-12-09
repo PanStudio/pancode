@@ -54,7 +54,7 @@ function runLearning(context: ComposerKeyContext, facts: KeyHintFacts): Array<ke
 		...(context === "steer" || queued ? (["pancode.message.interrupt"] as const) : []),
 		...(queued ? (["pancode.queue.open"] as const) : []),
 		"pancode.status.toggle",
-		...(workers ? (["pancode.dispatchBoard.toggle"] as const) : []),
+		...(workers ? (["pancode.panel.agents"] as const) : []),
 	];
 }
 

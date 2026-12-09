@@ -15,7 +15,7 @@ import {
  * renders. The five-axis model stays the source of truth and is never
  * collapsed into a score here; this module only fixes the words each state is
  * called and the order the axes are read in, so the dispatch line, the
- * monitor block, `evidence inspect`, `findings.md`, the Alt+W board, the
+ * monitor block, `evidence inspect`, `findings.md`, the Agents panel, the
  * receipt view, and the ACP wire cannot each spell the same fact differently.
  *
  * Two shapes leave this module. `formatTrustSummary` is the compact human

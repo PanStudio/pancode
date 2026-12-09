@@ -50,6 +50,8 @@ export interface PanelRouter {
 	canSwitch(): boolean;
 	/** Jump directly to `panel`; returns false when a blocking modal holds the screen. */
 	select(panel: PanelId): boolean;
+	/** `select`, except that the panel already on screen goes back to Chat: Alt+2 on Agents returns to Chat. */
+	toggle(panel: PanelId): boolean;
 	/** Record how `/views` opened so Board vs Views highlights accurately. */
 	noteViewOpened(initialFilter?: string): void;
 }
@@ -148,6 +150,7 @@ export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
 		activePanel,
 		canSwitch,
 		select,
+		toggle: (target) => select(target !== "chat" && isAlreadyAt(target, deps.getOverlayState()) ? "chat" : target),
 		noteViewOpened(initialFilter?: string): void {
 			viewPanelKind = isBoardFilter(initialFilter) ? "board" : "views";
 		},

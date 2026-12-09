@@ -20,10 +20,6 @@ export interface KeyBindingDeps {
 	toggleStatus: () => void;
 	/** Managed-window Projects/Fleet side rail: expand or collapse on demand. */
 	toggleSidebar?: () => boolean;
-	toggleDispatchBoard: () => void;
-	/** `/board` as a key: toggle the in-process Board panel. */
-	toggleBoard?: () => void;
-	openTasks: () => void;
 	openDecisions: () => void;
 	backgroundDispatch: () => void;
 	openModelSelector: () => void;
@@ -44,7 +40,7 @@ export interface KeyBindingDeps {
 	interruptWithMessage: () => void;
 	restoreQueuedFollowUps: () => void;
 	openQueueNavigator: () => void;
-	/** Switch directly to one of the five internal panels. */
+	/** Switch to one of the five internal panels; the active panel's own key returns to Chat. */
 	selectPanel?: (panel: PanelId) => boolean;
 }
 
@@ -52,8 +48,8 @@ const ACTION_FEATURES: Partial<Record<PancodeKeybinding, string>> = {
 	"pancode.output.cycle": "output-style",
 	"pancode.model.select": "/model",
 	"pancode.session.tree": "/tree",
-	"pancode.dispatchBoard.toggle": "/fleet",
-	"pancode.tasks.open": "/tasks",
+	"pancode.panel.agents": "/fleet",
+	"pancode.panel.tasks": "/tasks",
 	"pancode.thinking.cycle": "/thinking",
 	"pancode.message.interrupt": "steer",
 };
@@ -106,16 +102,6 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 			return true;
 		case "pancode.session.tree":
 			deps.openTree();
-			return true;
-		case "pancode.dispatchBoard.toggle":
-			deps.toggleDispatchBoard();
-			return true;
-		case "pancode.board.toggle":
-			if (!deps.toggleBoard) return false;
-			deps.toggleBoard();
-			return true;
-		case "pancode.tasks.open":
-			deps.openTasks();
 			return true;
 		case "pancode.decisions.open":
 			deps.openDecisions();

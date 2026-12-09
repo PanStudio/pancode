@@ -50,13 +50,13 @@ test("hints spell one route: the direct key, the menu letter, or the menu in a t
 	const previous = getKeybindings();
 	createKeybindingManager({
 		...DEFAULT_SETTINGS,
-		interface: { ...DEFAULT_SETTINGS.interface, keybindings: { "pancode.board.toggle": [] } },
+		interface: { ...DEFAULT_SETTINGS.interface, keybindings: { "pancode.panel.board": [] } },
 	});
 	try {
 		strictEqual(actionKeyLabel("pancode.model.select", {}), "Alt+M");
 		strictEqual(actionKeyLabel("pancode.thinking.cycle", {}), "Shift+Tab");
 		strictEqual(actionKeyLabel("pancode.autonomy.toggle", {}), "Ctrl+G Y");
-		strictEqual(actionKeyLabel("pancode.board.toggle", {}), null);
+		strictEqual(actionKeyLabel("pancode.panel.board", {}), null);
 		strictEqual(actionKeyLabel("pancode.session.tree", {}), null);
 		const appleTerminal = { TERM_PROGRAM: "Apple_Terminal" };
 		strictEqual(actionKeyLabel("pancode.model.select", appleTerminal), "Ctrl+G M");

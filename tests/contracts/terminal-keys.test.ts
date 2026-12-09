@@ -252,8 +252,6 @@ const OPTION_ALIAS_CASES: ReadonlyArray<readonly [input: string, expected: strin
 	["\u00b5", "\x1b[109;3u"],
 	["\u00f8", "\x1b[111;3u"],
 	["\u00ac", "\x1b[108;3u"],
-	["\u2211", "\x1b[119;3u"],
-	["\u02da", "\x1b[107;3u"],
 	["\u0153", "\x1b[113;3u"],
 	["\u00a9", "\x1b[103;3u"],
 	["\u2020", "\x1b[116;3u"],
