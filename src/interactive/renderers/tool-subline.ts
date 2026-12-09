@@ -28,6 +28,7 @@ import {
 	contentWidth,
 	detailsOf,
 	didNotRun,
+	green,
 	guidance,
 	isChainCall,
 	liveElapsed,
@@ -37,6 +38,7 @@ import {
 	red,
 	SEP,
 	STATUS_ERROR_GLYPH,
+	STATUS_OK_GLYPH,
 	stripShellWrapperForDisplay,
 	type ToolExecutionFinished,
 	type ToolExecutionStart,
@@ -240,8 +242,7 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
 			: duration
 		: overheadNotes.join(", ");
 	const durationSuffix = durationText ? toolMeta(`${SEP}${durationText}`) : "";
-	// Mark only warnings (`!`) and failures (`✗`); drop `✓` on normal passing tool rows.
-	if (status === "ok") return durationSuffix;
+	if (status === "ok") return ` ${green(STATUS_OK_GLYPH)}${durationSuffix}`;
 	if (status === "unfinished") return ` ${yellow(GLYPH.warn)}${durationSuffix}`;
 	if (status === "cancelled") return ` ${toolMeta(GLYPH.cancelled)}${durationSuffix}`;
 	if (status === "not_run") return ` ${yellow(GLYPH.warn)}${toolMeta(" output limit")}`;

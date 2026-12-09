@@ -22,6 +22,7 @@ import {
 	RAIL_NORMAL,
 	red,
 	SEP,
+	STATUS_OK_GLYPH,
 	type ToolExecutionFinished,
 	type ToolExecutionStart,
 	theme,
@@ -114,7 +115,7 @@ function renderTaskRun(calls: readonly ToolExecutionFinished[], width: number): 
 		boardCountFact(detailsOf(presentedCall(last).result)),
 	].filter((fact): fact is string => fact !== null);
 	const summary = theme.fg("toolSummary", joinFacts(facts, toolMeta));
-	const head = `${classMark(first.spec.class)}${styledVerb(verb)} ${summary}`;
+	const head = `${classMark(first.spec.class)}${styledVerb(verb)} ${summary} ${green(STATUS_OK_GLYPH)}`;
 	return cardHead(head, "", width);
 }
 
@@ -207,7 +208,7 @@ function fitBurstObject(row: ReturnType<typeof resolveRow>, wholeObject: string,
 	return visibleWidth(cut) <= cellBudget ? cut : null;
 }
 
-/** One call of a stacked run as a child row's content: its verb and object, then its own facts on the right rail. */
+/** One call of a stacked run as a child row's content: its verb and object, then its own facts and `✓` on the rail. */
 function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 	const call = presentedCall(wire);
 	const row = resolveRow(call);
@@ -220,15 +221,16 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 		cleanScope === null ? "" : ` in ${truncateToWidth(cleanScope, ARG_PREVIEW_LIMIT, GLYPH.ellipsis)}`;
 	const wordsFor = (object: string, scopeText: string): string =>
 		releaseSpaces(`${verbText}${object.length > 0 ? ` ${object}` : ""}${scopeText}`);
-	const fullRail = releaseSpaces(railFacts(ledgerTail(call, row, false).facts));
+	const ok = green(STATUS_OK_GLYPH);
+	const facts = railFacts(ledgerTail(call, row, false).facts);
+	const fullRail = releaseSpaces(`${facts}${facts.length > 0 ? " " : ""}${ok}`);
 	const wholeObject = rowObject(row, call, undefined, Number.MAX_SAFE_INTEGER);
 	const wholeWords = wordsFor(wholeObject, fullScopeText);
 	const wholeWidth = visibleWidth(wholeWords);
 	const sepGap = wholeObject.length > 0 ? 1 : 0;
 	// Fit any decorated/grapheme object to the exact visible cell budget remaining beside `rail` and `scopeText`.
 	const fitObjectFor = (rail: string, scopeText: string): { row: string; obj: string } | null => {
-		const railOverhead = rail.length > 0 ? visibleWidth(rail) + 2 : 0;
-		const objRoom = width - railOverhead - visibleWidth(verbText) - sepGap - visibleWidth(scopeText);
+		const objRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbText) - sepGap - visibleWidth(scopeText);
 		const obj = fitBurstObject(row, wholeObject, objRoom);
 		if (obj === null) return null;
 		const words = wordsFor(obj, scopeText);
@@ -238,8 +240,7 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 	const display = objectDisplay(row, undefined, Number.MAX_SAFE_INTEGER);
 	const fitCutScope = (rail: string): { row: string; obj: string } | null => {
 		if (cleanScope === null) return null;
-		const railOverhead = rail.length > 0 ? visibleWidth(rail) + 2 : 0;
-		const scopeRoom = width - railOverhead - visibleWidth(verbText) - sepGap - visibleWidth(wholeObject) - 4;
+		const scopeRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbText) - sepGap - visibleWidth(wholeObject) - 4;
 		if (scopeRoom < visibleWidth(GLYPH.ellipsis) + 1) return null;
 		return fitObjectFor(rail, ` in ${truncateToWidth(cleanScope, scopeRoom, GLYPH.ellipsis)}`);
 	};
@@ -250,27 +251,23 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 		const minObj = display?.style === "code" ? 2 + ellipsisWidth + 1 : ellipsisWidth + 1;
 		const scopeFullWidth = visibleWidth(cleanScope);
 		const minScope = Math.min(scopeFullWidth, ellipsisWidth + 1);
-		const railOverhead = rail.length > 0 ? visibleWidth(rail) + 2 : 0;
-		const jointRoom = width - railOverhead - visibleWidth(verbText) - sepGap - 4;
+		const jointRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbText) - sepGap - 4;
 		if (jointRoom < minObj + minScope) return null;
 		const scopeShare = Math.min(scopeFullWidth, jointRoom - minObj, Math.max(minScope, Math.floor(jointRoom / 3)));
 		const cutScope = scopeShare >= scopeFullWidth ? cleanScope : truncateToWidth(cleanScope, scopeShare, GLYPH.ellipsis);
 		return fitObjectFor(rail, ` in ${cutScope}`);
 	};
 	const wholeFull = fitMetricRow(wholeWords, fullRail, width, wholeWidth);
-	const wholePlain = fitMetricRow(wholeWords, "", width, wholeWidth);
+	const wholeOk = fitMetricRow(wholeWords, ok, width, wholeWidth);
 	// Try the exact remaining scope budget before the fixed preview cap, then a joint object+scope split.
-	const railFit =
-		fullRail.length > 0
-			? (fitCutScope(fullRail) ?? fitObjectFor(fullRail, shortScopeText) ?? fitJointObjectAndScope(fullRail))
-			: null;
-	// Shorten or drop scope before truncating a quoted pattern or path when fitting alone.
-	const plainFit =
-		fitCutScope("") ??
-		fitObjectFor("", shortScopeText) ??
-		fitJointObjectAndScope("") ??
-		(shortScopeText.length > 0 ? fitObjectFor("", "") : null);
-	// On narrow panes (<76 cols), drop optional metrics whenever they cut a path's leaf that the bare row preserves intact.
+	const railFit = fitCutScope(fullRail) ?? fitObjectFor(fullRail, shortScopeText) ?? fitJointObjectAndScope(fullRail);
+	// Shorten or drop scope before truncating a quoted pattern or path when fitting beside `✓`.
+	const okFit =
+		fitCutScope(ok) ??
+		fitObjectFor(ok, shortScopeText) ??
+		fitJointObjectAndScope(ok) ??
+		(shortScopeText.length > 0 ? fitObjectFor(ok, "") : null);
+	// On narrow panes (<76 cols), drop optional metrics whenever they cut a path's leaf that `✓` alone preserves intact.
 	const leaf =
 		display?.style === "path"
 			? (display.full
@@ -282,31 +279,35 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 		width < NARROW_BURST_CONTENT_WIDTH &&
 		leaf.length > 0 &&
 		railFit !== null &&
-		plainFit !== null &&
+		okFit !== null &&
 		!stripTerminalSequences(railFit.obj).includes(leaf) &&
-		stripTerminalSequences(plainFit.obj).includes(leaf)
+		stripTerminalSequences(okFit.obj).includes(leaf)
 			? null
 			: (railFit?.row ?? null);
-	const elided = wordsFor(rowObject(row, call, width), shortScopeText);
+	const okElided = wordsFor(rowObject(row, call, width), shortScopeText);
+	// Wide/split panes (>=76 cols) elide long targets beside full metrics first, then retry the whole target beside `✓`;
+	// narrow panes (<76 cols) drop optional metrics before cutting a whole target or path leaf that fits beside `✓`.
 	const rowText =
 		wholeFull ??
-		(width < NARROW_BURST_CONTENT_WIDTH ? (wholePlain ?? narrowRailRow) : (railFit?.row ?? null ?? wholePlain)) ??
-		plainFit?.row ??
-		fitMetricRow(elided, "", width) ??
-		truncateToWidth(elided, width, GLYPH.ellipsis);
+		(width < NARROW_BURST_CONTENT_WIDTH ? (wholeOk ?? narrowRailRow) : (railFit?.row ?? null ?? wholeOk)) ??
+		okFit?.row ??
+		fitMetricRow(okElided, ok, width) ??
+		packWithStatus(okElided, ok, width);
 	return theme.base("toolSummary", rowText);
 }
 
 /**
- * A run of clean reads and searches. A budget of 0 (Compact) is one row that counts them: `▸ explored 3 files`.
+ * A run of clean reads and searches. A budget of 0 (Compact) is one row that counts them: `▸ explored 3 files ✓`.
  * A positive budget (Standard) heads the run with `▸ inspected 3 files` and lists each call beneath it with its own
  * facts on the rail; a run longer than the budget lists one call fewer and ends on how many more `/views` holds.
  */
 function renderExploreBurst(calls: readonly ToolExecutionFinished[], width: number, burstRows: number): string[] {
+	const ok = green(STATUS_OK_GLYPH);
 	const lead = releaseSpaces(
 		`${classMark("observe")}${styledVerb(burstRows === 0 ? "explored" : "inspected")} ${theme.fg("toolSummary", countNouns(calls))}`,
 	);
-	const head = [theme.base("toolSummary", truncateToWidth(lead, width, GLYPH.ellipsis))];
+	// The head is always one row, even where the rail does not fit: a cut lead keeps `✓` when there is room for it.
+	const head = [theme.base("toolSummary", fitMetricRow(lead, ok, width) ?? packWithStatus(lead, ok, width))];
 	if (burstRows === 0) return head;
 	const childWidth = Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH);
 	const shown = calls.length > burstRows ? calls.slice(0, Math.max(0, burstRows - 1)) : calls;
@@ -365,7 +366,7 @@ export function renderFoldedGroup(
 	const toolClass: ToolClass = family === "explore" ? "observe" : family;
 	const verb = family === "explore" ? "explored" : family === "knowledge" ? "consulted" : "edited";
 	const totals = family === "mutate" && complete ? `${toolMeta(SEP)}${green(`+${added}`)} ${red(`-${removed}`)}` : "";
-	const head = `${classMark(toolClass)}${styledVerb(verb)} ${theme.fg("toolSummary", countNouns(calls))}${totals}`;
+	const head = `${classMark(toolClass)}${styledVerb(verb)} ${theme.fg("toolSummary", countNouns(calls))}${totals} ${green(STATUS_OK_GLYPH)}`;
 	const body = cardRows(joinFacts(targets, toolMeta), width, false);
 	return [
 		...cardHead(head, "", width),
