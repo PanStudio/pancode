@@ -85,7 +85,7 @@ function sessionGoalPort(session: SessionContract): TasksThreadPort {
 				...goals.listGoalMembers().filter((meta) => meta.id !== current.id && goals.effectiveThreadId(meta) === thread.id),
 			];
 			const evidence = thread.links
-				? await (await import("../domains/session/thread-evidence.js"))
+				? await (await import("../domains/dispatch/thread-evidence.js"))
 						.readThreadEvidence(thread, members, AbortSignal.timeout(GOAL_EVIDENCE_TIMEOUT_MS))
 						.catch(() => null)
 				: null;

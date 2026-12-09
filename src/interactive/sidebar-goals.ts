@@ -146,7 +146,7 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 
 	const loadEvidence =
 		deps.loadEvidence ??
-		(async () => (await import("../domains/session/thread-evidence.js")).readThreadEvidence as ReadThreadEvidence);
+		(async () => (await import("../domains/dispatch/thread-evidence.js")).readThreadEvidence);
 
 	/** Starts the read once per goal identity, revision and links; a stale reply is discarded. */
 	const evidenceFor = (thread: Thread, goalMembers: readonly SessionMeta[]): Evidence => {
