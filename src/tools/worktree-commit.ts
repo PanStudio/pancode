@@ -136,7 +136,7 @@ function worktreeRelativePaths(path: string, paths: Iterable<string>): Set<strin
  * untracked file.
  *
  * The index and work tree writes run off the event loop (a fresh worktree's `git add -u` rehashes every file) but in
- * one awaited sequence: callers never run two of these against one repository at once.
+ * one awaited sequence: callers never run two of these against one worktree at once.
  */
 export async function commitWorktreePath(
 	path: string,

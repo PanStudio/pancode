@@ -65,14 +65,18 @@ export function gitBytesAsync(root: string, args: string[], options: GitOptions 
 		child.on("close", (status, signal) => {
 			clearTimeout(timer);
 			if (status === 0 && code === undefined) return resolve(Buffer.concat(stdout));
-			const failure = new Error(`Command failed: git ${args.join(" ")}`);
+			const err = Buffer.concat(stderr);
+			// execFileSync's message: the command, then git's own complaint, which callers surface as error.message.
+			const failure = new Error(
+				`Command failed: ${child.spawnargs.join(" ")}${err.length > 0 ? `\n${err.toString("utf8")}` : ""}`,
+			);
 			reject(
 				Object.assign(failure, {
 					status,
 					signal,
 					...(code !== undefined ? { code } : {}),
 					stdout: Buffer.concat(stdout),
-					stderr: Buffer.concat(stderr),
+					stderr: err,
 				}),
 			);
 		});
