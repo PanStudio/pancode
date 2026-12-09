@@ -172,7 +172,7 @@ export interface OuterHerdrReporterDeps {
 
 export interface OuterHerdrReporter {
 	/** Send `pane.release_agent` on clean operator quit and close the socket. Idempotent. */
-	release(signal?: AbortSignal): Promise<void>;
+	release(): Promise<void>;
 	/** Stop reporting and close the socket without releasing, so restarts and server stops keep `resume_argv`. Idempotent. */
 	dispose(): void;
 }
@@ -340,7 +340,7 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 	let releasePromise: Promise<void> | null = null;
 
 	return {
-		release(signal?: AbortSignal): Promise<void> {
+		release(): Promise<void> {
 			if (releasePromise !== null) return releasePromise;
 			if (closed) return Promise.resolve();
 			closed = true;
@@ -349,14 +349,13 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 				await inFlight?.catch(() => {
 					// In-flight failures are already handled.
 				});
-				if (mayHoldPane && !signal?.aborted) {
+				if (mayHoldPane) {
 					try {
 						await client.paneReleaseAgent({
 							paneId: deps.coords.paneId,
 							source: OUTER_HERDR_SOURCE,
 							agent: OUTER_HERDR_AGENT,
 							seq: nextSeq(),
-							...(signal !== undefined ? { signal } : {}),
 						});
 					} catch {
 						// Best-effort release on clean quit.
