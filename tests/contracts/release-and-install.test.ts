@@ -10,6 +10,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	utimesSync,
 	writeFileSync,
@@ -1120,23 +1121,25 @@ if (action === "activate") {
 			const home = join(scratch, "home");
 			const winLocal = join(scratch, "win-local");
 			mkdirSync(winLocal, { recursive: true });
-			const res = spawnSync(
-				"sh",
-				[join(resolvePackageRoot(), "scripts", "install.sh"), "--no-modify-path", "--no-post-install", "--yes"],
-				{
-					env: {
-						PATH: process.env.PATH,
-						HOME: home,
-						PANCODE_HOME: join(home, "pancode"),
-						PANCODE_INSTALL_GUI: "0",
-						PANCODE_RELEASE_MIRROR: `file://${mirror}`,
-						WSL_DISTRO_NAME: "TestDistro",
-						LOCALAPPDATA: winLocal,
-						TMPDIR: scratch,
+			const install = () =>
+				spawnSync(
+					"sh",
+					[join(resolvePackageRoot(), "scripts", "install.sh"), "--no-modify-path", "--no-post-install", "--yes"],
+					{
+						env: {
+							PATH: process.env.PATH,
+							HOME: home,
+							PANCODE_HOME: join(home, "pancode"),
+							PANCODE_INSTALL_GUI: "0",
+							PANCODE_RELEASE_MIRROR: `file://${mirror}`,
+							WSL_DISTRO_NAME: "TestDistro",
+							LOCALAPPDATA: winLocal,
+							TMPDIR: scratch,
+						},
+						encoding: "utf8",
 					},
-					encoding: "utf8",
-				},
-			);
+				);
+			const res = install();
 			strictEqual(res.status, 0, `${res.stdout}\n${res.stderr}`);
 			strictEqual(
 				/panterm|herdr|\brio\b/iu.test(`${res.stdout}\n${res.stderr}`),
@@ -1161,6 +1164,13 @@ if (action === "activate") {
 			strictEqual(receipt.fileSha256["panterm.exe"], receipt.binarySha256);
 			strictEqual(receipt.fileSha256["x64/OpenConsole.exe"], createHash("sha256").update(openConsoleBytes).digest("hex"));
 			strictEqual(existsSync(join(home, "pancode", "data", "tools", "panterm")), false, "no Linux copy under WSL");
+			// WSL runs panterm.exe for PanTerm's control channel; a rerun over a current receipt restores a lost exec bit.
+			const exe = join(ptDir, "panterm.exe");
+			strictEqual(statSync(exe).mode & 0o777, 0o755);
+			chmodSync(exe, 0o644);
+			const rerun = install();
+			strictEqual(rerun.status, 0, `${rerun.stdout}\n${rerun.stderr}`);
+			strictEqual(statSync(exe).mode & 0o777, 0o755);
 		});
 	}
 
