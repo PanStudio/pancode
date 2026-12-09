@@ -5,6 +5,11 @@ import { Type } from "typebox";
 import { shellQuote } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
+	BROWSER_ATTACH_RULE_ID,
+	BROWSER_OUTWARD_HOST_RULE_ID,
+	BROWSER_PROVISION_RULE_ID,
+} from "../../core/views/approval-words.js";
+import {
 	BROWSER_INSTALL_COMMAND,
 	PLAYWRIGHT_CORE_VERSION,
 	resolveBrowserComponent,
@@ -20,10 +25,6 @@ import type { ToolConfirmation, ToolConfirmationContext } from "../tool-spec.js"
 
 export const BROWSER_OPS = ["open", "attach", "run", "look", "serve", "close"] as const;
 export type BrowserOp = (typeof BROWSER_OPS)[number];
-
-const BROWSER_PROVISION_RULE_ID = "browser-provision";
-const BROWSER_OUTWARD_HOST_RULE_ID = "browser-outward-host";
-const BROWSER_ATTACH_RULE_ID = "browser-attach-endpoint";
 
 /**
  * Hosts outside loopback and CDP endpoints the operator admitted, held for one session: a call from any other session
