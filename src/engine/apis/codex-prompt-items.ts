@@ -44,7 +44,9 @@ function namespaceCodexTools(payload: Payload): Payload {
 /**
  * Pi keys a Codex WebSocket continuation on the session that also becomes
  * `prompt_cache_key`, so a body without one (no session id, cache retention
- * off) is a full request every call, as is SSE. Those keep the stock shape.
+ * off) is a full request every call and keeps the stock shape. A body with one
+ * has the same shape on either transport, so an SSE fallback or a cache
+ * keepalive over HTTP reads the prefix the conversation's socket wrote.
  */
 function codexCanContinue(payload: Payload): boolean {
 	return typeof payload.prompt_cache_key === "string" && payload.prompt_cache_key.length > 0;
@@ -55,7 +57,7 @@ export function withCodexPromptItems<T extends StreamOptions | SimpleStreamOptio
 	model: Model<Api>,
 	options: T | undefined,
 ): T | undefined {
-	if (model.api !== "openai-codex-responses" || options?.transport === "sse") return options;
+	if (model.api !== "openai-codex-responses") return options;
 	const previous = options?.onPayload;
 	return {
 		...options,

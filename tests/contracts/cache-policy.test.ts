@@ -49,6 +49,7 @@ import {
 	newTransportCall,
 	responsesWebSocketFetch,
 } from "../../src/engine/apis/responses-websocket.js";
+import { replayCacheKeepalive } from "../../src/engine/cache-keepalive.js";
 import { engineModels } from "../../src/engine/models.js";
 import type { CodexTransportObservation, EngineModel } from "../../src/engine/types.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -1115,6 +1116,35 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 		strictEqual(server.frames[1]?.generate, undefined);
 		strictEqual((server.frames[1]?.input as unknown[]).length, 1);
 		strictEqual(turn.transport?.request, "delta");
+	});
+
+	test("a cache keepalive goes over HTTP and the next request still continues the turn's own response", async (t) => {
+		const server = await backend({
+			sse: textEvents("keep_1", "OK"),
+			onFrame: (_frame, connection, index) => {
+				for (const event of index === 0 ? toolCallEvents("resp_1") : textEvents("resp_2", "done")) connection.send(event);
+			},
+		});
+		t.after(() => server.close());
+		const model = codexAt(server.url);
+		const first: Context = { systemPrompt: "Fixture.", tools, messages: [user("inspect", 1)] };
+		const a = await call(model, first, "ws-keepalive");
+		const toolCall = a.message.content.find((part) => part.type === "toolCall");
+		ok(toolCall && toolCall.type === "toolCall");
+		const kept = await replayCacheKeepalive(
+			{ model, context: first, options: { apiKey, sessionId: "ws-keepalive" } },
+			16,
+			new AbortController().signal,
+		);
+		strictEqual(kept.stopReason, "stop", kept.errorMessage);
+		const result = { role: "toolResult", toolCallId: toolCall.id, toolName: "read", content: [], isError: false };
+		await call(
+			model,
+			{ ...first, messages: [...first.messages, a.message, { ...result, timestamp: 2 } as never] },
+			"ws-keepalive",
+		);
+		strictEqual(server.posts, 1);
+		strictEqual(server.frames[1]?.previous_response_id, "resp_1");
 	});
 
 	test("a lost continuation resends the request in full once, and the call succeeds", async (t) => {

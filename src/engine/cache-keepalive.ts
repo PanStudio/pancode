@@ -303,13 +303,22 @@ export function cacheKeepalivePromptTokens(message: CacheKeepaliveReply): number
  * The replayed request's options: the route's output cap, no retries and the keepalive's own signal. The replay
  * repeats the turn's last request, so it must not use or replace the conversation's server-side continuation state
  * (Anthropic message threads since Pi 1.5.1), or the next real request could not continue from the real reply.
+ * A Responses replay goes over HTTP: on the conversation's socket it would take the lane's continuation, so the next
+ * request went in full after a capped reply or chained its tool results onto the keepalive's reply after a finished one.
  */
 function cacheKeepaliveOptions(
 	request: CacheKeepaliveRequest,
 	outputTokens: number,
 	signal: AbortSignal,
 ): SimpleStreamOptions {
-	return { ...request.options, maxTokens: outputTokens, disableContinuation: true, maxRetries: 0, signal };
+	return {
+		...request.options,
+		maxTokens: outputTokens,
+		disableContinuation: true,
+		maxRetries: 0,
+		signal,
+		transport: "sse",
+	};
 }
 
 /**
