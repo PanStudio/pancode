@@ -36,7 +36,7 @@ const VISIBLE_ROWS = 6;
 const COMPACT_VISIBLE_ROWS = 12;
 /** The selection's fact rows at detailed: id, folder, open state. */
 const DETAIL_FACT_ROWS = 3;
-export const SESSION_ESCAPE_GRACE_MS = 75;
+const SESSION_ESCAPE_GRACE_MS = 75;
 const ESC = String.fromCharCode(27);
 
 /**

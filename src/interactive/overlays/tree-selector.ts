@@ -386,7 +386,7 @@ function selectionDetail(theme: PancodeTheme, row: TreeRow, width: number): stri
 }
 
 /** @internal */
-export class TreeOverlayView implements Component, RowBudgetedBody {
+class TreeOverlayView implements Component, RowBudgetedBody {
 	private snapshot: TreeSnapshot | null;
 	private rows: TreeRow[];
 	/** The tier revision the rows were folded for; a tier change refolds them on the next frame. */

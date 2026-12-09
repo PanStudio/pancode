@@ -134,7 +134,7 @@ function textStepKey(options: TextPromptOptions): string {
 }
 
 /** #385: prompts are dock components; the shared CLI wizard retains every step and write. */
-export class ConnectionWizardSurface implements Component, RowBudgetedBody, ConfigureWizardHost {
+class ConnectionWizardSurface implements Component, RowBudgetedBody, ConfigureWizardHost {
 	private readonly abort = new AbortController();
 	readonly signal = this.abort.signal;
 	private pending: PendingChoice | PendingText | null = null;

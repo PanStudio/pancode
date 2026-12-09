@@ -203,8 +203,8 @@ export interface WelcomeDashboardComponent extends Component {
  * longer than the window, the header stops asserting the last value and says
  * `checking` instead, so a stale `ok` cannot outlive the evidence for it.
  */
-export const WELCOME_PROJECT_CONTEXT_TTL_MS = 10_000;
-export const WELCOME_PROJECT_CONTEXT_RETRY_MS = 2_000;
+const WELCOME_PROJECT_CONTEXT_TTL_MS = 10_000;
+const WELCOME_PROJECT_CONTEXT_RETRY_MS = 2_000;
 
 /** Columns the route's failure reason is allowed before it is cut. */
 const ROUTE_REASON_MAX = 48;

@@ -165,7 +165,7 @@ interface OpenMemoryOverlayOptions extends MemoryOverlayActions {
 }
 
 /** Master-detail memory view: status header, grouped list, scrollable detail pane. */
-export class MemoryOverlayView implements Component, GrowableBody {
+class MemoryOverlayView implements Component, GrowableBody {
 	private readonly list: ListOverlayView;
 	private signature: string | null = null;
 	private renderMemo: { width: number; status: string; listLines: string[]; lines: string[] } | null = null;
