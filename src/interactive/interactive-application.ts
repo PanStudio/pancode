@@ -30,6 +30,7 @@ import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
+import { createGoalNav } from "./sidebar-goals.js";
 import { createSidebarNavController, sidebarThreadUsage } from "./sidebar-nav.js";
 import { rowNeedsInput } from "./sidebar-nav-model.js";
 import { createSidebarRail, isSidebarRailEligible, type SidebarRail } from "./sidebar-rail.js";
@@ -370,6 +371,25 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const appOverlays = createAppOverlays(scope);
 	const { startNewSession } = appOverlays;
 	const parkedSessions = new Set<string>();
+	const DRAFT_BLOCKER = "Finish or clear the composer draft first.";
+	const leaveBlocker = (): string | null =>
+		editor.getText()
+			? DRAFT_BLOCKER
+			: deps.chat.isStreaming() || deps.chat.queueEntries().length || editorSubmit.hasActiveEditorBash()
+				? "Finish the current work before switching goals."
+				: null;
+	const goalNav = deps.session
+		? createGoalNav({
+				current: () => deps.session?.current() ?? null,
+				waitingSessionId: () => waitingSessionId,
+				rows: () => appPresentation.dispatchBoardStore.liveRows(),
+				leaveBlocker,
+				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+				resumeSession: (id) => scope.overlayLifecycle.openResumeOverlayState(id),
+				startNewSession: (threadId) => startNewSession({ threadId }),
+				refresh: () => sidebarRail?.scheduleRefresh(true),
+			})
+		: null;
 	const sidebarNav = createSidebarNavController({
 		getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
 		getRows: () => appPresentation.dispatchBoardStore.liveRows().filter((row) => !isTerminalStatus(row.status)),
@@ -378,16 +398,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getWaitingSessionId: () => waitingSessionId,
 		parkedSessions,
 		getCurrentUsage: (id) => sidebarThreadUsage(deps.telemetry.read?.live() ?? null, id),
-		workspaceActionBlocker: (action) => {
-			if (editor.getText()) return "Finish or clear the composer draft first.";
-			if (
-				action === "resume-thread" &&
-				(deps.chat.isStreaming() || deps.chat.queueEntries().length || editorSubmit.hasActiveEditorBash())
-			) {
-				return "Finish the current work before switching threads.";
-			}
-			return null;
-		},
+		workspaceActionBlocker: (action) =>
+			action === "resume-thread" ? leaveBlocker() : editor.getText() ? DRAFT_BLOCKER : null,
+		...(goalNav ? { goals: goalNav } : {}),
 		openThread: (id) => scope.overlayLifecycle.openResumeOverlayState(id),
 		browseFiles: () => {
 			tui.setFocus(editor);
@@ -491,6 +504,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		return await scope.applicationController.run;
 	} finally {
 		sidebarRail?.dispose();
+		goalNav?.dispose();
 		workspaceFacts.dispose();
 		clearTimeout(scope.updateTimer);
 		updateAbort.abort();

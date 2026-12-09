@@ -104,7 +104,7 @@ export interface ApplicationScope {
 	readonly editorSubmit: EditorSubmitController;
 	readonly interactiveRestart: (continuation?: string, chain?: number) => void;
 	readonly showMachineTurn: (text: string, origin: string) => void;
-	readonly startNewSession: () => Promise<void>;
+	readonly startNewSession: (input?: { threadId?: string }) => Promise<void>;
 	/** Layout-independent Sidebar C controller shared by future rail/drawer views and keyboard/menu paths. */
 	readonly sidebarNav: SidebarNavController;
 	/** Managed-window Projects/Fleet side rail when host-eligible; null otherwise. */

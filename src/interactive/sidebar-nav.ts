@@ -18,6 +18,7 @@ import {
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
+import type { GoalNav } from "./sidebar-goals.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
 import { buildSidebarNavSnapshot, type SidebarMenuAction, type SidebarNavSnapshot } from "./sidebar-nav-model.js";
@@ -109,7 +110,7 @@ export interface SidebarNavControllerDeps {
 	openSettings: (area?: SettingsSectionId) => void;
 	canOpenSettings: () => boolean;
 	/** Goal navigation and mutations; absent where goals are unavailable. */
-	runGoalAction?: (action: SidebarGoalAction) => Promise<SidebarGoalActionResult>;
+	goals?: Pick<GoalNav, "read" | "scope" | "expanded" | "shownSections" | "run">;
 	/** Injectable metadata-only recent-projects reader for callers or focused verification. */
 	listRecentProjects?: (options: { home: string; limit: number }) => ReadonlyArray<RecentProjectRecord>;
 	requestRender?: () => void;
@@ -292,7 +293,17 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 			};
 		}
 		const needsInputRunIds = deps.getNeedsInputRunIds?.();
+		const goals = deps.goals;
 		return buildSidebarNavSnapshot({
+			...(goals
+				? {
+						goals: goals.read(refreshHistory),
+						goalScope: goals.scope,
+						expandedGoals: goals.expanded,
+						shownSections: goals.shownSections,
+						memberUsage: deps.getCurrentUsage,
+					}
+				: {}),
 			...history,
 			currentCwd: history.activeDir,
 			currentSession,
@@ -327,10 +338,10 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 			default: {
 				const blocked = modalInputBlocker("changing goals");
 				if (blocked !== null) return { kind: "goal", outcome: { status: "blocked", reason: blocked } };
-				if (deps.runGoalAction === undefined) {
+				if (deps.goals === undefined) {
 					return { kind: "goal", outcome: { status: "unavailable", reason: "Goals are unavailable in this session." } };
 				}
-				return { kind: "goal", outcome: await deps.runGoalAction(action) };
+				return { kind: "goal", outcome: await deps.goals.run(action) };
 			}
 		}
 	};

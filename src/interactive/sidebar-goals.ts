@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Goal threads for the interactive navigation surfaces: reads goals for the rail snapshot and the `/resume`
+ * picker, and runs every goal mutation behind the operator's confirmation on the ask-user card. Evidence reads
+ * are asynchronous, on demand, cached by goal identity and revision, and never run in render.
+ */
+import { runCommandVector } from "../core/safe-exec.js";
+import type { SessionMeta } from "../domains/session/contract.js";
+import {
+	attachToMemberGoal,
+	editMemberGoal,
+	effectiveThreadId,
+	listGoalMembers,
+	moveGoalMember,
+	threadForMember,
+} from "../domains/session/index.js";
+import type {
+	Evidence,
+	MemberRef,
+	ReadThreadEvidence,
+	Thread,
+	ThreadLinks,
+	ThreadRow,
+	ThreadRun,
+} from "../domains/session/thread-contract.js";
+import { projectThread } from "../domains/session/thread-projection.js";
+import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
+import { completedRunFailure, type DispatchBoardRow, isTerminalStatus } from "./dispatch-row-model.js";
+import type { SidebarGoalActionResult, SidebarGoalAction } from "./sidebar-nav.js";
+import { rowNeedsInput, type SidebarGoalScope } from "./sidebar-nav-model.js";
+
+const UNKNOWN_EVIDENCE: Evidence = { plan: "unknown", git: "unknown", reasons: [] };
+const GIT_TIMEOUT_MS = 5_000;
+const FORGE_HOSTS: ReadonlySet<string> = new Set(["github.com"]);
+
+export interface GoalNavDeps {
+	current(): SessionMeta | null;
+	waitingSessionId(): string | null;
+	/** Live and recent dispatch board rows, terminal included. */
+	rows(): ReadonlyArray<DispatchBoardRow>;
+	/** Why the current conversation cannot be left now (turn in flight, draft), or null. */
+	leaveBlocker(): string | null;
+	/** The operator-initiated ask-user card. */
+	ask: AskUserHandler;
+	resumeSession(sessionId: string): void;
+	startNewSession(threadId: string): Promise<void>;
+	/** Re-read goals and repaint the rail. */
+	refresh(): void;
+	/** Test seam for the evidence reader; production loads it lazily so other surfaces never evaluate it. */
+	loadEvidence?: () => Promise<ReadThreadEvidence>;
+}
+
+export interface GoalEntry {
+	row: ThreadRow;
+	thread: Thread;
+	links?: ThreadLinks;
+}
+
+export interface GoalNav {
+	/** Goals of every member this process may list, projected with live signals. `rescan` re-lists members. */
+	read(rescan: boolean): readonly GoalEntry[];
+	/** `/resume` grouping: goals of the given sessions plus their other members. */
+	rowsFor(sessions: readonly SessionMeta[]): readonly ThreadRow[];
+	scope: SidebarGoalScope;
+	expanded: Set<string>;
+	shownSections: Set<"settled" | "archived">;
+	run(action: SidebarGoalAction): Promise<SidebarGoalActionResult>;
+	dispose(): void;
+}
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const blocked = (reason: string): SidebarGoalActionResult => ({ status: "blocked", reason });
+
+function chosen(result: AskUserResult): { option?: string; text?: string } | null {
+	if (result.cancelled || result.timedOut !== undefined) return null;
+	const answer = result.answers[0];
+	if (!answer || answer.auto || answer.scripted) return null;
+	return {
+		...(answer.options?.[0] !== undefined ? { option: answer.options[0] } : {}),
+		...(answer.value?.trim() ? { text: answer.value.trim() } : {}),
+	};
+}
+
+function threadRuns(rows: ReadonlyArray<DispatchBoardRow>): ThreadRun[] {
+	const byId = new Map<string, ThreadRun>();
+	for (const row of rows) {
+		if (!row.sessionId || row.foreign === true) continue;
+		const steps = row.plan?.steps;
+		byId.set(row.runId, {
+			runId: row.runId,
+			sessionId: row.sessionId,
+			...(row.plan ? { rootId: row.plan.rootId } : {}),
+			live: !isTerminalStatus(row.status),
+			needsYou: rowNeedsInput(row),
+			completed: row.status === "completed" && completedRunFailure(row) === null,
+			...(steps && steps.length > 0 && row.plan?.rootId === row.runId
+				? {
+						steps: {
+							done: steps.filter((step) => ["passed", "failed", "replayed"].includes(step.state)).length,
+							total: steps.length,
+						},
+					}
+				: {}),
+		});
+	}
+	return [...byId.values()];
+}
+
+async function git(cwd: string, args: string[]): Promise<string | null> {
+	try {
+		const result = await runCommandVector("git", ["--no-optional-locks", ...args], {
+			cwd,
+			workspaceRoot: cwd,
+			timeoutMs: GIT_TIMEOUT_MS,
+		});
+		return result.exitCode === 0 ? result.stdout.trim() : null;
+	} catch {
+		// An unreadable repository is unknown evidence; the link is refused below.
+		return null;
+	}
+}
+
+/** `https://github.com/o/r/pull/12`, `github.com/o/r#12` or `o/r#12` (github.com). */
+export function parseForgeRef(text: string, kind: "pr" | "issue"): NonNullable<ThreadLinks["forge"]> | null {
+	const url = /^(?:https:\/\/)?([a-z0-9.-]+)\/([\w.-]+)\/([\w.-]+)\/(pull|issues)\/(\d+)\/?$/iu.exec(text);
+	const short = /^(?:([a-z0-9.-]+)\/)?([\w.-]+)\/([\w.-]+)#(\d+)$/iu.exec(text);
+	const [host, owner, repo, number] = url
+		? [url[1], url[2], url[3], url[5]]
+		: short
+			? [short[1] ?? "github.com", short[2], short[3], short[4]]
+			: [];
+	if (url && (url[4] === "pull") !== (kind === "pr")) return null;
+	const n = Number(number);
+	if (!host || !owner || !repo || !FORGE_HOSTS.has(host.toLowerCase()) || !Number.isSafeInteger(n) || n <= 0) return null;
+	return { host: host.toLowerCase(), owner, repo, kind, number: n };
+}
+
+export function createGoalNav(deps: GoalNavDeps): GoalNav {
+	let members: readonly SessionMeta[] | null = null;
+	const evidence = new Map<string, { key: string; value: Evidence | null; abort: AbortController }>();
+	let disposed = false;
+
+	const loadEvidence =
+		deps.loadEvidence ??
+		(async () => (await import("../domains/session/thread-evidence.js")).readThreadEvidence as ReadThreadEvidence);
+
+	/** Starts the read once per goal identity, revision and links; a stale reply is discarded. */
+	const evidenceFor = (thread: Thread, goalMembers: readonly SessionMeta[]): Evidence => {
+		if (!thread.links) return UNKNOWN_EVIDENCE;
+		const key = `${thread.revision}|${JSON.stringify(thread.links)}`;
+		const cached = evidence.get(thread.id);
+		if (cached?.key === key) return cached.value ?? UNKNOWN_EVIDENCE;
+		cached?.abort.abort();
+		const entry = { key, value: null as Evidence | null, abort: new AbortController() };
+		evidence.set(thread.id, entry);
+		void loadEvidence()
+			.then((read) => read(thread, goalMembers, entry.abort.signal))
+			.then(
+				(value) => {
+					if (disposed || evidence.get(thread.id) !== entry || entry.abort.signal.aborted) return;
+					entry.value = value;
+					deps.refresh();
+				},
+				() => {
+					// Missing auth, network or refs read as unknown evidence, never success.
+				},
+			);
+		return UNKNOWN_EVIDENCE;
+	};
+
+	const group = (list: readonly SessionMeta[]): Map<string, SessionMeta[]> => {
+		const groups = new Map<string, SessionMeta[]>();
+		for (const meta of list) {
+			const id = effectiveThreadId(meta);
+			const bucket = groups.get(id);
+			if (bucket) bucket.push(meta);
+			else groups.set(id, [meta]);
+		}
+		return groups;
+	};
+
+	const project = (groups: Map<string, SessionMeta[]>): GoalEntry[] => {
+		const current = deps.current();
+		const currentId = current?.id ?? null;
+		const waiting = deps.waitingSessionId();
+		const runs = threadRuns(deps.rows());
+		const entries: GoalEntry[] = [];
+		for (const goalMembers of groups.values()) {
+			const merged = goalMembers.map((meta) => (meta.id === currentId && current ? { ...meta, ...current } : meta));
+			const [first] = merged;
+			if (!first) continue;
+			let thread: Thread;
+			try {
+				thread = threadForMember(first);
+			} catch {
+				// A malformed header stays out of navigation; the store reports it with its path on use.
+				continue;
+			}
+			const live = new Set(
+				merged.filter((meta) => meta.id === currentId || sessionLiveOwner(meta) !== null).map((meta) => meta.id),
+			);
+			const row = projectThread(thread, merged, {
+				currentId,
+				live,
+				waiting: new Set(waiting ? [waiting] : []),
+				runs,
+				evidence: evidenceFor(thread, merged),
+			});
+			entries.push({ row, thread, ...(thread.links ? { links: thread.links } : {}) });
+		}
+		return entries;
+	};
+
+	const read = (rescan: boolean): readonly GoalEntry[] => {
+		const current = deps.current();
+		if (members === null || rescan) {
+			const listed = listGoalMembers();
+			members = current && !listed.some((meta) => meta.id === current.id) ? [current, ...listed] : listed;
+		}
+		return project(group(members));
+	};
+
+	const rowsFor = (sessions: readonly SessionMeta[]): readonly ThreadRow[] => {
+		const all = listGoalMembers();
+		const wanted = new Set(sessions.map(effectiveThreadId));
+		const groups = group([...sessions, ...all.filter((meta) => !sessions.some((s) => s.id === meta.id))]);
+		for (const id of [...groups.keys()]) if (!wanted.has(id)) groups.delete(id);
+		return project(groups).map((entry) => entry.row);
+	};
+
+	const entryFor = (threadId: string): GoalEntry | undefined => read(false).find((entry) => entry.row.id === threadId);
+
+	const ask = async (
+		header: string,
+		question: string,
+		options: string[],
+		text = false,
+	): Promise<{ option?: string; text?: string } | null> =>
+		chosen(
+			await deps.ask([
+				{ header, question, options: options.map((label) => ({ label })), ...(text ? {} : { fixedChoices: true }) },
+			]),
+		);
+
+	const confirm = async (header: string, question: string, yes: string): Promise<boolean> =>
+		(await ask(header, question, [yes, "Cancel"]))?.option === yes;
+
+	const edit = async (member: MemberRef, change: Parameters<typeof editMemberGoal>[1]): Promise<SidebarGoalActionResult> => {
+		try {
+			editMemberGoal(member, change);
+		} catch (error) {
+			return blocked(errorText(error));
+		}
+		deps.refresh();
+		return { status: "done" };
+	};
+
+	const openGoal = (threadId: string): SidebarGoalActionResult => {
+		const entry = entryFor(threadId);
+		if (!entry) return blocked("This goal is no longer listed.");
+		const currentId = deps.current()?.id;
+		if (entry.row.members.some((meta) => meta.id === currentId)) return { status: "done" };
+		const reason = deps.leaveBlocker();
+		if (reason) return blocked(reason);
+		// The projection's preferred member: current, else the most recently active resumable one.
+		deps.resumeSession(entry.row.sessionId);
+		return { status: "done" };
+	};
+
+	const linkLocal = async (entry: GoalEntry, member: MemberRef): Promise<SidebarGoalActionResult> => {
+		const meta = entry.row.members.find((m) => m.id === member.sessionId);
+		const cwd = meta?.cwd;
+		if (!cwd) return blocked("This session has no recorded folder.");
+		const worktree = await git(cwd, ["rev-parse", "--show-toplevel"]);
+		const branch = worktree ? await git(worktree, ["symbolic-ref", "-q", "HEAD"]) : null;
+		if (!worktree || !branch?.startsWith("refs/heads/")) return blocked("The session's folder is not on a local branch.");
+		const target = await ask(
+			"Link branch",
+			`Link ${branch.slice(11)} in ${worktree}. Which branch does it ship into? Type a branch name.`,
+			["main"],
+			true,
+		);
+		const name = target?.text ?? target?.option;
+		if (!name) return { status: "cancelled" };
+		const targetRef = name.startsWith("refs/heads/") ? name : `refs/heads/${name}`;
+		const verified = await git(worktree, ["check-ref-format", targetRef]);
+		const targetOid = verified !== null ? await git(worktree, ["rev-parse", "--verify", "-q", `${targetRef}^{commit}`]) : null;
+		if (!targetOid || targetRef === branch) return blocked(`${targetRef} is not a distinct local branch.`);
+		const startOid = await git(worktree, ["merge-base", branch, targetRef]);
+		if (!startOid) return blocked(`${branch} and ${targetRef} share no history.`);
+		const ok = await confirm(
+			"Link branch",
+			`Goal "${entry.row.title}": ${branch.slice(11)} forks from ${targetRef.slice(11)} at ${startOid.slice(0, 12)}. ` +
+				"It counts as shipped once it advances past that commit and the target contains its tip.",
+			"Link",
+		);
+		if (!ok) return { status: "cancelled" };
+		return edit(member, { kind: "links", links: { ...entry.links, local: { worktree, branch, targetRef, startOid } } });
+	};
+
+	const linkForge = async (entry: GoalEntry, member: MemberRef): Promise<SidebarGoalActionResult> => {
+		const kind = await ask("Link PR or issue", `Link goal "${entry.row.title}" to`, ["Pull request", "Issue"]);
+		if (!kind?.option || kind.option === "Cancel") return { status: "cancelled" };
+		const forgeKind = kind.option === "Issue" ? "issue" : "pr";
+		const ref = await ask("Link PR or issue", "Type owner/repo#number or its github.com URL.", [], true);
+		if (!ref?.text) return { status: "cancelled" };
+		const forge = parseForgeRef(ref.text, forgeKind);
+		if (!forge) return blocked("Use owner/repo#number or a github.com URL of that kind.");
+		return edit(member, { kind: "links", links: { ...entry.links, forge } });
+	};
+
+	const linkPlan = async (entry: GoalEntry, member: MemberRef): Promise<SidebarGoalActionResult> => {
+		const owned = new Set(entry.row.members.map((meta) => meta.id));
+		const roots = deps
+			.rows()
+			.filter((row) => row.plan && row.sessionId && owned.has(row.sessionId) && row.plan.rootId === row.runId);
+		if (roots.length === 0) return blocked("No fleet plan started by this goal's sessions is on the board.");
+		const labels = roots.map(
+			(row, index) => `${index + 1}. ${sanitizeCallTargetText(row.plan?.name ?? row.runId)} (${row.status})`,
+		);
+		const pick = await ask("Link fleet plan", `Link goal "${entry.row.title}" to`, labels);
+		const root = roots[labels.indexOf(pick?.option ?? "")];
+		if (!root?.sessionId || !root.plan) return { status: "cancelled" };
+		return edit(member, {
+			kind: "links",
+			links: { ...entry.links, plan: { sessionId: root.sessionId, rootId: root.plan.rootId } },
+		});
+	};
+
+	const move = async (member: MemberRef): Promise<SidebarGoalActionResult> => {
+		const goals = read(true);
+		const source = goals.find((entry) => entry.row.id === member.threadId);
+		const meta = source?.row.members.find((m) => m.id === member.sessionId);
+		if (!source || !meta) return blocked("This session is no longer in that goal.");
+		if (meta.id === deps.current()?.id) {
+			const reason = deps.leaveBlocker();
+			if (reason) return blocked(reason);
+		}
+		const targets = goals.filter((entry) => entry.row.id !== source.row.id && entry.row.state !== "Archived");
+		if (targets.length === 0) return blocked("There is no other open goal to move it to.");
+		const labels = targets.map((entry, index) => `${index + 1}. ${entry.row.title}`);
+		const folder = sanitizeCallTargetText(meta.cwd ?? "") || "no folder";
+		const session = sanitizeCallTargetText(meta.name ?? meta.firstMessagePreview ?? "") || meta.id.slice(0, 8);
+		const pick = await ask("Move session", `Move "${session}" (${folder}) out of "${source.row.title}" to`, labels);
+		const target = targets[labels.indexOf(pick?.option ?? "")];
+		if (!target) return { status: "cancelled" };
+		const last = source.row.members.length === 1;
+		if (
+			last &&
+			!(await confirm(
+				"Move session",
+				`"${source.row.title}" has no other session; it disappears from navigation. Nothing is deleted.`,
+				"Move it",
+			))
+		) {
+			return { status: "cancelled" };
+		}
+		try {
+			moveGoalMember(
+				member,
+				{ sessionId: target.row.sessionId, threadId: target.row.id, revision: target.row.revision },
+				last,
+			);
+		} catch (error) {
+			return blocked(errorText(error));
+		}
+		deps.refresh();
+		return { status: "done" };
+	};
+
+	const run = async (action: SidebarGoalAction): Promise<SidebarGoalActionResult> => {
+		switch (action.kind) {
+			case "open-goal":
+				return openGoal(action.threadId);
+			case "toggle-goal":
+				if (!nav.expanded.delete(action.threadId)) nav.expanded.add(action.threadId);
+				deps.refresh();
+				return { status: "done" };
+			case "goal-filter":
+				nav.scope = action.scope;
+				deps.refresh();
+				return { status: "done" };
+			case "goal-section":
+				if (!nav.shownSections.delete(action.section)) nav.shownSections.add(action.section);
+				deps.refresh();
+				return { status: "done" };
+			case "goal-move":
+				return move(action.member);
+			case "goal-continue": {
+				const reason = deps.leaveBlocker();
+				if (reason) return blocked(reason);
+				const current = deps.current();
+				const founder = entryFor(action.member.threadId)?.row.members.find((m) => m.id === action.member.sessionId);
+				if (!founder) return blocked("This goal is no longer listed.");
+				try {
+					// Materialize the header first; the session domain refuses a missing one before parking anything.
+					const threadId = attachToMemberGoal(founder);
+					if (threadId !== action.member.threadId) return blocked("Goal membership changed; refresh first.");
+					await deps.startNewSession(threadId);
+				} catch (error) {
+					return blocked(errorText(error));
+				}
+				if (deps.current()?.id === current?.id) return blocked("The new session did not start.");
+				deps.refresh();
+				return { status: "done" };
+			}
+			case "goal-unlink": {
+				const entry = entryFor(action.member.threadId);
+				if (!entry) return blocked("This goal is no longer listed.");
+				const { [action.link]: _dropped, ...links } = entry.links ?? {};
+				return edit(action.member, { kind: "links", links });
+			}
+			case "goal-link": {
+				const entry = entryFor(action.member.threadId);
+				if (!entry) return blocked("This goal is no longer listed.");
+				if (action.link === "plan") return linkPlan(entry, action.member);
+				if (action.link === "local") return linkLocal(entry, action.member);
+				return linkForge(entry, action.member);
+			}
+			case "goal-edit": {
+				const entry = entryFor(action.member.threadId);
+				if (!entry) return blocked("This goal is no longer listed.");
+				const title = entry.row.title;
+				switch (action.edit) {
+					case "rename": {
+						const answer = await ask("Rename goal", `New title for "${title}"`, [], true);
+						return answer?.text
+							? edit(action.member, { kind: "rename", title: answer.text })
+							: { status: "cancelled" };
+					}
+					case "settle":
+					case "archive": {
+						if (entry.row.state === "Needs you" || entry.row.activeRuns > 0) {
+							return blocked("Finish the goal's live work and answer its requests first.");
+						}
+						const settle = action.edit === "settle";
+						const ok = await confirm(
+							settle ? "Settle goal" : "Archive goal",
+							settle
+								? `Mark "${title}" settled. Its sessions, runs and links are kept.`
+								: `Archive "${title}". It leaves ordinary lists; nothing is deleted and Restore brings it back.`,
+							settle ? "Settle" : "Archive",
+						);
+						if (!ok) return { status: "cancelled" };
+						return edit(action.member, { kind: "disposition", value: settle ? "settled" : "archived" });
+					}
+					case "reopen":
+						return edit(action.member, { kind: "disposition", value: "open" });
+					case "park":
+						return edit(action.member, { kind: "disposition", value: "parked" });
+					case "restore":
+						return edit(action.member, { kind: "disposition", value: "parked" });
+				}
+			}
+		}
+	};
+
+	const nav: GoalNav = {
+		read,
+		rowsFor,
+		scope: "current",
+		expanded: new Set(),
+		shownSections: new Set(),
+		run,
+		dispose: () => {
+			disposed = true;
+			for (const entry of evidence.values()) entry.abort.abort();
+			evidence.clear();
+		},
+	};
+	return nav;
+}
