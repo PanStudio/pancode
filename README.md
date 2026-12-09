@@ -40,11 +40,18 @@ On native Windows, run `irm https://pancode.dev/install.ps1 | iex` in
 PowerShell. Windows has no command sandbox and the test suites run on Linux
 only, so WSL2 is the recommended route.
 
-The installer puts the launcher at `~/.local/bin/pancode`, adds it to `PATH`
-by default on interactive installs (pass `--no-modify-path` or `-NoModifyPath`
-to skip), and sets up the desktop app on interactive desktop sessions (pass
-`--no-gui` or `-NoGui` to skip). If your shell cannot find `pancode`, open a
-new shell or follow the installer's `PATH` instruction, then run
+The installer puts the launcher at `~/.local/bin/pancode` and adds it to
+`PATH` by default on interactive installs (pass `--no-modify-path` or
+`-NoModifyPath` to skip). On an interactive desktop session it also adds a
+PanCode entry to your app launcher, the Start Menu on Windows and WSL, or
+`~/Applications/PanCode.app` on macOS, and sets up the desktop app (pass
+`--no-gui` or `-NoGui` to skip both). On Linux x64 with glibc 2.28 or newer,
+macOS and Windows x64 the entry opens PanCode in PanTerm, PanCode's own
+terminal window, which the installer places beside PanCode; elsewhere PanCode
+runs in your terminal.
+
+If your shell cannot find `pancode`, open a new shell or follow the
+installer's `PATH` instruction, then run
 `command -v pancode` to see which file the bare name reaches.
 
 <details>
@@ -111,18 +118,21 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 
 ## What you get
 
-- **Terminal and desktop.** The terminal is the primary interface, and
-  `pancode gui` serves a desktop app (alpha) from your machine on the same
-  runtime, settings and sessions, with background login services and native
-  launchers on Linux, macOS (`~/Applications/PanCode.app`) and Windows. [Commands and modes](docs/guide/commands-and-modes.md) · [Desktop](docs/guide/gui.md)
+- **Terminal and desktop.** The terminal is the primary interface: bare
+  `pancode` runs in the terminal you start it from, or in a PanTerm window from
+  your app launcher, with one set of keys for Agents, Tasks, the Board and
+  Views. `pancode gui` serves a desktop app (alpha) from your machine on the
+  same runtime, settings and sessions, with background login services on
+  Linux, macOS and Windows. [Commands and modes](docs/guide/commands-and-modes.md) · [Desktop](docs/guide/gui.md)
 - **Panos and fleets of workers.** Panos dispatches bounded workers on this
   machine or on another machine over SSH after `pancode fleet hosts setup`, and
   `pancode fleet run` runs a saved playbook as a fleet. [Fleet dispatch](docs/guide/fleet-dispatch.md)
 - **Routing across any provider.** `pancode configure` connects local servers,
   lab model routers, cloud API keys and subscriptions such as ChatGPT, Claude and
   GitHub Copilot, and a small local model gets the same tools and checks as a
-  frontier API. A named preset switches every route it sets at once, in a session with
-  `/preset <name>` or for one launch with `pancode --preset <name>` or
+  frontier API. A named preset maps every role to a route, from chat and workers to memory,
+  compaction and the safety judge, and switches them at once, in a session
+  with `/preset <name>` or for one launch with `pancode --preset <name>` or
   `pancode run --preset <name>`. [Connect a model](docs/guide/configuration-and-connections.md) · [Presets](docs/guide/configuration-and-connections.md#presets)
 - **Safety.** Commands run in an OS sandbox (bubblewrap on Linux,
   `sandbox-exec` on macOS) that only your approval lets them leave, and a
