@@ -206,6 +206,24 @@ function observePrune(state: BoardState, event: ContextPrunedPayload): Array<[nu
 	return ranges;
 }
 
+/**
+ * A pruning's split is a model: the event names a total, not which messages left or how large a summary is. Once the
+ * turn settles, the turns' blocks take /context's tool-result total and messages keep the rest, each block scaled in
+ * place, so order and the stack's height do not change.
+ */
+function alignToLedger(state: BoardState, ledger: ContextLedger): void {
+	const turns = state.blocks.filter((block) => block.kind !== "pin");
+	const total = sumTokens(turns);
+	const results = sumTokens(turns.filter((block) => block.category === "toolResults"));
+	const target = Math.min(total, ledger.groups.find((group) => group.category === "toolResults")?.tokens ?? 0);
+	if (results === 0 || results === total || results === target) return;
+	const [resultScale, messageScale] = [target / results, (total - target) / (total - results)];
+	for (const block of turns) {
+		block.tokens = Math.round(block.tokens * (block.category === "toolResults" ? resultScale : messageScale));
+	}
+	state.blocks = state.blocks.filter((block) => block.tokens > 0);
+}
+
 function seedState(messages: ReadonlyArray<AgentMessage>, ledger: ContextLedger): BoardState {
 	const state = emptyState();
 	let sent: AgentMessage[] = [];
@@ -433,6 +451,8 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	// A resumed session's messages reach the board with the runtime, which is built after boot: it seeds once more then.
 	let awaitingRuntime = false;
 	let terminalSize = "";
+	// A pruning since the turn settled: the next settle aligns the board's split with /context's.
+	let pruned = false;
 	// The messages sent since the last call: the next call's growth carries them.
 	let sent: AgentMessage[] = [];
 	const listeners: Array<() => void> = [];
@@ -503,6 +523,8 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			changed();
 		} else if (event.type === "agent_end") {
 			ledger = options.chat.contextLedger();
+			if (pruned) alignToLedger(state, ledger);
+			pruned = false;
 			changed();
 		}
 	};
@@ -512,6 +534,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			options.bus.subscribe("context.pruned", (event) => {
 				const before = state.blocks.map((block) => ({ ...block }));
 				const ranges = observePrune(state, event);
+				pruned = true;
 				ledger = options.chat.contextLedger();
 				if (ranges.length > 0) animate([{ type: "clear", before, ranges, frame: 0 }]);
 				changed();
