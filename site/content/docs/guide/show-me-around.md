@@ -25,7 +25,7 @@ Show me around PanCode
 | Stop | What you see | Guide |
 | --- | --- | --- |
 | The screen | The composer, the status line, `?` for the key card, `/` for commands | [Commands and shortcuts](/docs/guide/commands-and-modes.html) |
-| Working | Plain requests, `@` to attach a file, `!` for a shell command, `/rewind`, `/views` | [Tools and permissions](/docs/guide/tool-usage.html) |
+| Working | Plain requests, `@` to attach a file, `!` for a shell command, `/rewind`, `/view` | [Tools and permissions](/docs/guide/tool-usage.html) |
 | Models and settings | `/model`, `/settings`, output detail, thinking effort | [Connect a model](/docs/guide/configuration-and-connections.html) |
 | Context and sessions | `/context`, `/compact`, `/resume`, `/tree`, `/memory` | [Save and resume work](/docs/guide/context-continuity.html) |
 | Workers | `/run`, `/fleet`, `/tasks`, `/loop` | [Workers and fleets](/docs/guide/fleet-dispatch.html) |

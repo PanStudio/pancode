@@ -44,7 +44,7 @@ pancode run --read-only --cwd /path/to/project "Explain this project's test setu
 | `/resume` | Previous conversations; `/resume <id>` reopens one directly |
 | `/tree` | Conversation history and branches |
 | `/new` | A fresh conversation |
-| `/views` | Artifacts and recorded results |
+| `/view` | Artifacts and recorded results |
 | `/trust` | Review the project's own PanCode configuration and decide whether to activate it |
 | `/poll <n> <question>` | Ask 2 to 5 independent agents the same question and see how they vote |
 | `/report` | Draft a report for the maintainers; nothing is sent until you review it |
