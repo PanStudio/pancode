@@ -337,7 +337,7 @@ const NO_TERMINAL_FAILURE =
  */
 function noTerminalHint(output: string): string | null {
 	if (process.platform === "win32" || !NO_TERMINAL_FAILURE.test(output)) return null;
-	return "bash: the command looks like it needed a terminal. Tool commands run without one, so they cannot reach the TUI's terminal; run an interactive program in a pane (panes tool), or give it a pseudo-terminal of its own.";
+	return "bash: the command looks like it needed a terminal. Tool commands run without one, so they cannot reach the TUI's terminal; give an interactive program a pseudo-terminal of its own.";
 }
 
 /**
