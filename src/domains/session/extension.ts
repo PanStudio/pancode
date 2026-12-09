@@ -36,7 +36,7 @@ import {
 	startSession,
 	startSessionAsync,
 } from "./manager.js";
-import { requireJoinableThread, threadSettingsLayer } from "./thread-store.js";
+import { requireJoinableThread, threadSettingsLayer, threadStoreGeneration } from "./thread-store.js";
 import { type ForkResult, forkFromState, forkSessionAtRest } from "./tree/fork.js";
 import { appendEntryToSessionFile, readTreeBundle, removeSessionDirectory, tombstoneSession } from "./tree/manager.js";
 import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot } from "./tree/navigator.js";
@@ -215,15 +215,26 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		);
 	}
 
-	/** The current session's thread config and roots, read fresh so an edit applies on the next settings reload. */
+	/**
+	 * The current session's thread config and roots. Every settings layering, sandboxed command and local dispatch asks,
+	 * so it is derived once per session, goal, folder and goal write in this process: no goal file is read per call.
+	 * A goal edit made by another process applies at this process's next session switch or goal write.
+	 */
+	let threadLayerCache: { key: string; layer: ThreadSettingsLayer | null } | null = null;
 	function currentThreadLayer(): ThreadSettingsLayer | null {
 		if (!state) return null;
+		const cwd = presented(state.meta).cwd;
+		const key = [state.meta.id, state.meta.threadId ?? "", cwd, threadStoreGeneration()].join("\u0000");
+		if (threadLayerCache?.key === key) return threadLayerCache.layer;
+		let layer: ThreadSettingsLayer | null;
 		try {
-			return threadSettingsLayer(state.meta, presented(state.meta).cwd);
+			layer = threadSettingsLayer(state.meta, cwd);
 		} catch {
 			// An unreadable goal record layers nothing; the goal views report the record itself.
-			return null;
+			layer = null;
 		}
+		threadLayerCache = { key, layer };
+		return layer;
 	}
 
 	/**

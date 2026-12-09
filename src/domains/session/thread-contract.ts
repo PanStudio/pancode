@@ -21,9 +21,10 @@ export type ThreadLinks = {
 
 /**
  * Folders the thread works in: absolute, canonical, unique. `folders[0]` is home (its sessions' cwd and the source of
- * project `.pancode/` settings); every other folder is a full workspace root with the same read and write authority.
- * An empty list is a thread with no folder, which runs in its own scratch directory. An absent `resources` is a
- * thread whose sessions keep their own cwd, as before folders were recorded.
+ * project `.pancode/` settings); every other folder is attached by the operator and is a writable root for the
+ * goal's sessions and local workers.
+ * An empty list is a thread with no folder, which runs in its own scratch directory. A goal saved without
+ * `resources` is homed in its founding session's folder.
  */
 export type ThreadResources = { folders: string[] };
 

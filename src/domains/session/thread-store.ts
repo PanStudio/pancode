@@ -7,7 +7,8 @@
  * pointer names it.
  */
 import { realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, normalize } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSafeId } from "../../core/safe-id.js";
@@ -16,7 +17,7 @@ import type { ThreadSettingsLayer } from "../../core/settings-layers.js";
 import { readStateFileSync } from "../../core/state-boundary.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { type ThreadConfig, threadConfigIssue } from "../../core/thread-config.js";
-import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
+import { pancodeStateDir, pancodeStatePath, resolvePancodeDirs } from "../../core/xdg.js";
 import { findSessionDir, readSessionMeta, SESSION_FILE_MODE } from "../../engine/session.js";
 import { sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import { scratchRootProblem } from "../../lib/scratch-roots/scratch-roots.js";
@@ -184,19 +185,29 @@ export const threadForMember: ThreadForMember = (member) => {
  * Where a thread with no folder runs: `$XDG_STATE_HOME/pancode-scratch/<id>`, beside PanCode's state root and never
  * inside it, since PanCode's own trees are read-only to every session and the floor refuses writes there.
  */
-export function threadScratchDir(id: string): string {
+function threadScratchDir(id: string): string {
 	if (!isThreadId(id)) throw new Error(`Invalid goal id: ${String(id)}`);
 	return join(dirname(pancodeStatePath()), "pancode-scratch", id);
 }
 
+/** The thread's folders, home first; a goal without recorded folders is homed in its founding session's folder. */
+export function threadFolders(thread: Thread): string[] {
+	if (thread.resources !== undefined) return [...thread.resources.folders];
+	try {
+		return [normalize(freshMember(thread.id.slice(2)).cwd)];
+	} catch {
+		// The founding session is gone, so the goal has no folder until one is attached.
+		return [];
+	}
+}
+
 /**
  * The folder a new session of this thread starts in: home, or for a thread with no folder its scratch directory,
- * created owner-only on first use. Null for a thread recorded before folders were, whose sessions keep their own cwd.
+ * created owner-only on first use. The PanTerm tab a goal opens in starts here (lane T3).
  */
-export function threadHome(thread: Thread): string | null {
-	const folders = thread.resources?.folders;
-	if (folders === undefined) return null;
-	if (folders[0] !== undefined) return folders[0];
+export function threadHome(thread: Thread): string {
+	const home = threadFolders(thread)[0];
+	if (home !== undefined) return home;
 	const dir = threadScratchDir(thread.id);
 	// Owner-only at both levels: the parent is PanCode's, and a goal's scratch work is the operator's alone.
 	makeDirectorySync(dirname(dir), 0o700);
@@ -205,8 +216,25 @@ export function threadHome(thread: Thread): string | null {
 }
 
 /**
+ * Why a folder may never be a goal's folder: the home or a system tree, a hidden folder of the home (keys, settings
+ * and the tools on PATH, `~/.local/bin/pancode` among them), or a folder that holds or sits in PanCode's own roots.
+ */
+function folderAuthorityProblem(folder: string): string | null {
+	const problem = scratchRootProblem(folder);
+	if (problem !== null) return `it ${problem}`;
+	const fromHome = relative(homedir(), folder);
+	if (fromHome !== "" && !isAbsolute(fromHome) && fromHome.split(sep)[0]?.startsWith(".") === true)
+		return "it is inside a hidden folder of the home";
+	const own = Object.values(resolvePancodeDirs());
+	return own.some((root) => isSameOrDescendant(folder, root) || isSameOrDescendant(root, folder))
+		? "it holds or is inside PanCode's own folders"
+		: null;
+}
+
+/**
  * Why an attached folder cannot be a root this run, or null when it can. A missing folder is refused by its own
- * path, never replaced by an existing ancestor, and a folder holding the home or a system tree never becomes writable.
+ * path, never replaced by an existing ancestor; a root above or inside the session's folder is refused too, since a
+ * delete could reach the workspace from it and edits there would read as scratch output instead of changes.
  */
 export function threadRootProblem(folder: string, cwd: string): string | null {
 	try {
@@ -216,21 +244,22 @@ export function threadRootProblem(folder: string, cwd: string): string | null {
 		// Gone or unreadable since it was attached.
 		return "it is missing";
 	}
-	const problem = scratchRootProblem(folder);
-	if (problem !== null) return `it ${problem}`;
-	// A root above the session's folder would let a delete reach it from outside, as for any scratch root.
-	return isSameOrDescendant(cwd, folder) ? "it contains this session's folder" : null;
+	const problem = folderAuthorityProblem(folder);
+	if (problem !== null) return problem;
+	if (isSameOrDescendant(cwd, folder)) return "it contains this session's folder";
+	return isSameOrDescendant(folder, cwd) ? "it is inside this session's folder" : null;
 }
 
 /**
- * The member's thread as a settings layer: its config and the folders other than `cwd` that may be roots now, or
- * null when it sets neither, so a session without thread config or extra folders layers nothing.
+ * The member's thread as a settings layer: its config and the attached folders beyond home that may be roots now, or
+ * null when it sets neither, so a session without thread config or extra folders layers nothing. Home is never a
+ * root: a session that joined the goal from another folder gains only what was attached to the goal.
  */
 export function threadSettingsLayer(member: SessionMeta, cwd: string): ThreadSettingsLayer | null {
 	const thread = threadForMember(member);
-	const roots = (thread.resources?.folders ?? []).filter(
-		(folder) => folder !== cwd && threadRootProblem(folder, cwd) === null,
-	);
+	const roots = (thread.resources?.folders ?? [])
+		.slice(1)
+		.filter((folder) => folder !== cwd && threadRootProblem(folder, cwd) === null);
 	if (thread.config === undefined && roots.length === 0) return null;
 	return { path: threadPath(thread.id), config: thread.config ?? {}, roots };
 }
@@ -255,11 +284,18 @@ function freshMember(sessionId: string): SessionMeta {
 	return ownedSessionState(sessionId)?.meta ?? (readSessionMeta(sessionId) as SessionMeta);
 }
 
+/** Bumped by every goal write this process makes, so a reader caches what it derives from a goal until one. */
+let writes = 0;
+export function threadStoreGeneration(): number {
+	return writes;
+}
+
 function save(thread: Thread): Thread {
 	const next: Thread = { ...thread, revision: thread.revision + 1, updatedAt: new Date().toISOString() };
 	const issue = threadIssue(next, thread.id);
 	if (issue !== null) throw new Error(`Invalid goal update for ${thread.id}: ${issue}`);
 	safeResourceWrite(threadPath(next.id), `${JSON.stringify(next, null, 2)}\n`, { mode: SESSION_FILE_MODE });
+	writes += 1;
 	return next;
 }
 
@@ -307,6 +343,8 @@ function canonicalFolder(folder: string): string {
 		throw new Error(`Folder ${folder} cannot be attached: ${error instanceof Error ? error.message : String(error)}`);
 	}
 	if (!statSync(real).isDirectory()) throw new Error(`Folder ${folder} is not a directory`);
+	const problem = folderAuthorityProblem(real);
+	if (problem !== null) throw new Error(`Folder ${folder} cannot be attached: ${problem}`);
 	return real;
 }
 
@@ -319,12 +357,7 @@ function realOrNull(path: string): string | null {
 	}
 }
 
-/** The thread's folders; a thread recorded before folders were keeps its member's own cwd as home. */
-function foldersOf(thread: Thread, member: SessionMeta): string[] {
-	return thread.resources ? [...thread.resources.folders] : [normalize(member.cwd)];
-}
-
-function applyEdit(thread: Thread, edit: ThreadEdit, founder: boolean, member: SessionMeta): Thread | null {
+function applyEdit(thread: Thread, edit: ThreadEdit, founder: boolean): Thread | null {
 	switch (edit.kind) {
 		case "rename": {
 			const title = oneLine(edit.title);
@@ -352,11 +385,11 @@ function applyEdit(thread: Thread, edit: ThreadEdit, founder: boolean, member: S
 		}
 		case "attach": {
 			const folder = canonicalFolder(edit.folder);
-			const folders = foldersOf(thread, member);
+			const folders = threadFolders(thread);
 			return folders.includes(folder) ? null : { ...thread, resources: { folders: [...folders, folder] } };
 		}
 		case "detach": {
-			const folders = foldersOf(thread, member);
+			const folders = threadFolders(thread);
 			// A folder that no longer exists still detaches by the path it was attached under.
 			const at = folders.findIndex((folder) => folder === normalize(edit.folder) || folder === realOrNull(edit.folder));
 			if (at === -1) throw new Error(`Folder ${edit.folder} is not attached to this goal`);
@@ -377,8 +410,8 @@ function applyEdit(thread: Thread, edit: ThreadEdit, founder: boolean, member: S
 
 export const editMemberGoal: EditMemberGoal = (expected, edit) =>
 	withCatalogLock(() => {
-		const { member, thread } = observed(expected);
-		const next = applyEdit(thread, edit, expected.threadId === `t_${expected.sessionId}`, member);
+		const { thread } = observed(expected);
+		const next = applyEdit(thread, edit, expected.threadId === `t_${expected.sessionId}`);
 		return next === null ? thread : save(next);
 	});
 

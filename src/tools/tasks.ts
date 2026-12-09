@@ -55,8 +55,6 @@ export interface TasksThreadPort {
 		member: MemberRef;
 		/** The thread's folders in order (home first), each with why it cannot be a root now, or null. */
 		folders: ReadonlyArray<{ path: string; problem: string | null }>;
-		/** Where a session of a thread with no folder runs. */
-		scratch: string;
 	} | null>;
 	/** Why settling now is refused (live work, operator input outstanding, another member busy), or null. */
 	busy(row: ThreadRow): string | null;
@@ -528,9 +526,8 @@ function evidenceReasons(evidence: Evidence | null): string {
 	return evidence && evidence.reasons.length > 0 ? evidence.reasons.join("; ") : "no recorded evidence";
 }
 
-function foldersSummary({ thread, folders, scratch }: ThreadRead): string {
-	if (thread.resources === undefined) return "folders: none recorded; each session keeps its own folder";
-	if (folders.length === 0) return `folders: none; sessions run in the scratch folder ${scratch}`;
+function foldersSummary({ folders }: ThreadRead): string {
+	if (folders.length === 0) return "folders: none attached";
 	const described = folders.map(
 		({ path, problem }, index) =>
 			`${path} (${index === 0 ? "home" : "root"}${problem === null ? "" : `, refused: ${problem}`})`,
