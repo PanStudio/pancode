@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import type { DispatchStartedPayload } from "../../src/core/telemetry/live-events.js";
+import { createPantermLaneTabs, MAX_CONCURRENT_LANE_TABS } from "../../src/interactive/panterm-lane-tabs.js";
+import {
+	decodeControlFields,
+	encodeControlFrame,
+	focusPantermTab,
+	isPantermControlAvailable,
+	listPantermTabs,
+	openPantermTab,
+	PANTERM_CONTROL_ENV,
+	PANTERM_TAB_ENV,
+	type PantermTabInfo,
+	parseControlReply,
+	sendPantermControl,
+} from "../../src/lib/panterm/control.js";
+
+function readFrame(chunks: Buffer[]): { readonly fields: string[] | null; readonly complete: boolean } {
+	const buf = chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks);
+	if (buf.byteLength < 4) return { fields: null, complete: false };
+	const length = buf.readUInt32LE(0);
+	if (buf.byteLength < 4 + length) return { fields: null, complete: false };
+	return { fields: decodeControlFields(buf.subarray(4, 4 + length)), complete: true };
+}
+
+async function withUnixControlServer(
+	handler: (fields: string[]) => Buffer | string[] | "close",
+	run: (socketPath: string, received: string[][]) => Promise<void>,
+): Promise<void> {
+	const dir = mkdtempSync(join(tmpdir(), "pt-ctl-"));
+	const socketPath = join(dir, "ctl.sock");
+	const received: string[][] = [];
+	const server: Server = createServer((socket) => {
+		const chunks: Buffer[] = [];
+		socket.on("data", (chunk: Buffer) => {
+			chunks.push(chunk);
+			const parsed = readFrame(chunks);
+			if (!parsed.complete) return;
+			const fields = parsed.fields ?? [];
+			received.push(fields);
+			const reply = handler(fields);
+			if (reply === "close") {
+				socket.end();
+				return;
+			}
+			const frame = Buffer.isBuffer(reply) ? reply : encodeControlFrame(reply);
+			socket.end(frame);
+		});
+	});
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(socketPath, () => resolve());
+	});
+	try {
+		await run(socketPath, received);
+	} finally {
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+function startedPayload(runId: string, overrides: Partial<DispatchStartedPayload> = {}): DispatchStartedPayload {
+	return {
+		runId,
+		assignmentId: `a-${runId}`,
+		attempt: 0,
+		pid: 1234,
+		sessionId: "sess-1",
+		agentId: "coder",
+		task: `Work on ${runId}`,
+		agentAudience: "base",
+		requestOrigin: "agent",
+		connectionId: "local",
+		wireModelId: "qwen",
+		runtimeId: "local",
+		runtimeKind: "http",
+		...overrides,
+	};
+}
+
+async function flushQueue(): Promise<void> {
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+describe("PanTerm control channel frame protocol over local Unix socket", () => {
+	it("encodes, decodes, and rejects malformed control frames", () => {
+		const frame = encodeControlFrame(["new", "/repo", "coder: fix\0bad", "pancode", "fleet"]);
+		const payloadLength = frame.readUInt32LE(0);
+		strictEqual(payloadLength, frame.byteLength - 4);
+		deepStrictEqual(decodeControlFields(frame.subarray(4)), ["new", "/repo", "coder: fixbad", "pancode", "fleet"]);
+		strictEqual(decodeControlFields(Buffer.alloc(0)), null);
+		strictEqual(decodeControlFields(Buffer.from("ok", "utf8")), null);
+		strictEqual(decodeControlFields(Buffer.from([0xff, 0xfe, 0x00])), null);
+		deepStrictEqual(parseControlReply(["ok", "tab-9"]), { ok: true, value: ["tab-9"] });
+		deepStrictEqual(parseControlReply(["error", "unknown tab"]), {
+			ok: false,
+			error: "unknown tab",
+		});
+		strictEqual(parseControlReply(["bogus"]).ok, false);
+	});
+
+	it("round-trips list, open, focus, errors, and malformed replies over a Unix socket", async () => {
+		let mode: "normal" | "error" | "zero-frame" | "close" = "normal";
+		await withUnixControlServer(
+			(fields) => {
+				if (mode === "error") return ["error", "tab not found"];
+				if (mode === "zero-frame") return Buffer.from([0, 0, 0, 0]);
+				if (mode === "close") return "close";
+				if (fields[0] === "list") return ["ok", "t1", "1", "Panos", "t2", "0", "coder: task"];
+				if (fields[0] === "new") return ["ok", "t3"];
+				if (fields[0] === "focus") return ["ok"];
+				return ["error", `unexpected command ${fields[0] ?? ""}`];
+			},
+			async (socketPath, received) => {
+				const env: NodeJS.ProcessEnv = {
+					TERM_PROGRAM: "PanTerm",
+					[PANTERM_CONTROL_ENV]: socketPath,
+				};
+				strictEqual(isPantermControlAvailable(env), true);
+				strictEqual(isPantermControlAvailable({ ...env, HERDR_ENV: "1" }), false);
+				strictEqual(isPantermControlAvailable({ [PANTERM_CONTROL_ENV]: socketPath }), false);
+
+				const tabs = await listPantermTabs({ env });
+				deepStrictEqual(tabs, [
+					{ id: "t1", selected: true, title: "Panos" },
+					{ id: "t2", selected: false, title: "coder: task" },
+				]);
+
+				const opened = await openPantermTab(
+					{ cwd: "/repo", title: "coder: fix", program: "pancode", args: ["fleet", "view", "r1"] },
+					{ env },
+				);
+				deepStrictEqual(opened, { ok: true, tabId: "t3" });
+
+				const focused = await focusPantermTab("t1", { env });
+				deepStrictEqual(focused, { ok: true });
+
+				deepStrictEqual(received, [
+					["list"],
+					["new", "/repo", "coder: fix", "pancode", "fleet", "view", "r1"],
+					["focus", "t1"],
+				]);
+
+				mode = "error";
+				deepStrictEqual(await focusPantermTab("missing", { env }), {
+					ok: false,
+					error: "tab not found",
+				});
+				strictEqual(await listPantermTabs({ env }), null);
+
+				mode = "zero-frame";
+				const zero = await sendPantermControl(["list"], { env });
+				strictEqual(zero.ok, false);
+
+				mode = "close";
+				const closed = await sendPantermControl(["list"], { env });
+				strictEqual(closed.ok, false);
+			},
+		);
+	});
+});
+
+describe("PanTerm attended lane-tab 4-tab cap and reconciliation", () => {
+	it("enforces the 4-tab ceiling across bursts and reclaims slots only after settled tabs close", async () => {
+		strictEqual(MAX_CONCURRENT_LANE_TABS, 4);
+		const bus = createTelemetryHub();
+		const openedIds: string[] = [];
+		const focusedIds: string[] = [];
+		const liveTabs = new Map<string, PantermTabInfo>([
+			["parent-tab", { id: "parent-tab", selected: true, title: "Panos" }],
+		]);
+		let nextTab = 1;
+
+		const controller = createPantermLaneTabs({
+			bus,
+			getSessionId: () => "sess-1",
+			getCwd: () => "/repo",
+			interactiveTty: () => true,
+			env: {
+				TERM_PROGRAM: "PanTerm",
+				[PANTERM_CONTROL_ENV]: "/tmp/fake-panterm.sock",
+				[PANTERM_TAB_ENV]: "parent-tab",
+			},
+			platform: "linux",
+			execPath: "/usr/bin/node",
+			entryScript: "/repo/dist/cli/index.js",
+			openTab: async (input) => {
+				const tabId = `lane-${nextTab++}`;
+				openedIds.push(`${tabId}:${input.title ?? ""}`);
+				liveTabs.set(tabId, { id: tabId, selected: false, title: input.title ?? "" });
+				return { ok: true, tabId };
+			},
+			focusTab: async (tabId) => {
+				focusedIds.push(tabId);
+				return { ok: true };
+			},
+			listTabs: async () => [...liveTabs.values()],
+		});
+
+		try {
+			// Shadow helpers do not consume a lane-tab slot.
+			bus.emit("run.started", startedPayload("shadow-1", { agentId: "scout", agentAudience: "shadow" }));
+			// A 6-run burst opens exactly MAX_CONCURRENT_LANE_TABS (4) tabs and restores parent focus each time.
+			for (let i = 1; i <= 6; i += 1) {
+				bus.emit("run.started", startedPayload(`r${i}`));
+			}
+			await flushQueue();
+			strictEqual(openedIds.length, 4);
+			strictEqual(controller.activeCount(), 4);
+			deepStrictEqual(focusedIds, ["parent-tab", "parent-tab", "parent-tab", "parent-tab"]);
+
+			// Settling r1 while its tab is still open in PanTerm keeps the slot occupied.
+			bus.emit("run.failed", {
+				runId: "r1",
+				agentId: "coder",
+				connectionId: "local",
+				wireModelId: "qwen",
+				runtimeId: "local",
+				runtimeKind: "http",
+				outcome: "failed",
+				outcomeDetail: null,
+				reason: "failed",
+			});
+			bus.emit("run.started", startedPayload("r7"));
+			await flushQueue();
+			strictEqual(openedIds.length, 4);
+			strictEqual(controller.activeCount(), 4);
+
+			// Once PanTerm reports lane-1 closed, reconciliation frees the slot so r8 opens.
+			liveTabs.delete("lane-1");
+			bus.emit("run.started", startedPayload("r8"));
+			await flushQueue();
+			strictEqual(openedIds.length, 5);
+			ok(openedIds[4]?.startsWith("lane-5:coder: Work on r8"));
+			strictEqual(controller.activeCount(), 4);
+		} finally {
+			controller.dispose();
+		}
+	});
+});
