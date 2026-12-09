@@ -49,9 +49,9 @@ export function threadConfigIssue(value: unknown): string | null {
 
 /**
  * The settings blob a thread config layers above the project's local file. `merged` is the stack below it, raw.
- * Routes and agent pins land in the active preset, so an unset slot or pin keeps the preset's own; with no preset
- * active only the chat and workers slots have a home (their leaves), as for any settings file, and the rest are
- * dropped. Yolo needs the operator's own acceptance, which only the user file carries.
+ * Routes and agent pins land in every preset slot by slot, so an unset slot or pin keeps the live preset's own; with
+ * no preset active the chat and workers routes also land on their leaves, and with no preset defined the other slots
+ * are dropped. Yolo needs the operator's own acceptance, which only the user file carries.
  */
 export function threadSettingsBlob(
 	config: ThreadConfig,
@@ -69,18 +69,17 @@ export function threadSettingsBlob(
 	const agents = config.agents ?? {};
 	if (routes.length === 0 && Object.keys(agents).length === 0) return blob;
 	const presets = isRecord(merged.presets) ? merged.presets : {};
-	const active = typeof presets.use === "string" && isRecord(presets[presets.use]) ? presets.use : null;
-	if (active !== null) {
-		blob.presets = {
-			[active]: { ...Object.fromEntries(routes), ...(Object.keys(agents).length > 0 ? { agents } : {}) },
-		};
-		return blob;
-	}
+	// Every preset carries the thread's slots, so whichever one is live (saved, or a session's /preset) routes them.
+	const names = Object.keys(presets).filter((name) => name !== "use" && isRecord(presets[name]));
+	const body = { ...Object.fromEntries(routes), ...(Object.keys(agents).length > 0 ? { agents } : {}) };
+	if (names.length > 0) blob.presets = Object.fromEntries(names.map((name) => [name, body]));
+	if (typeof presets.use === "string" && names.includes(presets.use)) return blob;
+	// With no preset active the chat and workers routes live on their leaves, as in any settings file.
 	for (const [slot, text] of routes) {
 		const route = parseSlotRoute(text as string);
-		const leaf = slot === "chat" ? "chat" : slot === "workers" ? "fleet.default" : null;
+		const leaf = slot === "chat" ? "chat" : slot === "workers" ? "fleet" : null;
 		if (route === null || leaf === null) {
-			drop(`presets.${slot}`, `thread route '${slot}' needs an active preset; set presets.use`);
+			if (names.length === 0) drop(`presets.${slot}`, `thread route '${slot}' needs a preset; define one in settings`);
 			continue;
 		}
 		const fields = {
@@ -91,7 +90,8 @@ export function threadSettingsBlob(
 		if (leaf === "chat") blob.chat = fields;
 		else blob.fleet = { default: fields };
 	}
-	if (Object.keys(agents).length > 0) drop("presets.agents", "thread agent pins need an active preset; set presets.use");
+	if (names.length === 0 && Object.keys(agents).length > 0)
+		drop("presets.agents", "thread agent pins need a preset; define one in settings");
 	return blob;
 }
 
