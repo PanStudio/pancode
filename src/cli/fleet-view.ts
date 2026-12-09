@@ -9,8 +9,8 @@
  * A read-only viewer for one dispatched run, built from durable state only:
  * the run ledger envelope, the run's display feed
  * (src/domains/dispatch/run-feed.ts), and the run's sealed record once
- * it settles. It shares no memory with the orchestrator, has zero dependency on any
- * pane host, and works over a plain SSH session.
+ * it settles. It shares no memory with the orchestrator and works over a plain SSH
+ * session.
  *
  * Everything the viewer prints comes from `renderRunView`, a pure function over
  * a `RunViewModel`. `--follow` paints that same output into an alternate screen

@@ -3,7 +3,7 @@
 /**
  * Pre-boot home screen for new PanCode windows and launches started in the home or a system folder.
  *
- * Runs in the outer CLI process before the private pane host starts (because the pane host is keyed by `process.cwd()`).
+ * Runs in the CLI process before the session starts, so a picked folder becomes `process.cwd()` first.
  * Uses `promptSelect` and `promptText` from `./select.js` and colors from the core palette (`theme-token-hex.ts`),
  * never importing `src/interactive/**` so Stage 0 boundaries stay intact.
  */
@@ -157,7 +157,7 @@ function titleRow(
 
 /**
  * Show the pre-boot home screen and apply the operator's pick (`chdir`, folder creation for New project, and one
- * handover line before the pane host or session takes the terminal). Escape or `q` exits cleanly with `{ kind: "exit" }`.
+ * handover line before the session takes the terminal). Escape or `q` exits cleanly with `{ kind: "exit" }`.
  */
 export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise<HomeScreenResult> {
 	const canonical = realpathSync(options.cwd ?? process.cwd());

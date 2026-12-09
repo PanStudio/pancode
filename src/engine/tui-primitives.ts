@@ -35,9 +35,9 @@ export { Image } from "@earendil-works/pi-tui/dist/components/image.js";
 export { getCapabilities } from "@earendil-works/pi-tui/dist/terminal-image.js";
 
 /**
- * Terminal for non-interactive alt-screen viewers (fleet and extension panes) that never report OSC 7501 program
+ * Terminal for non-interactive alt-screen viewers (the fleet run viewers) that never report OSC 7501 program
  * status. Disabling `PI_PROGRAM_STATUS` before every `start()` keeps `ProcessTerminal` from sending the `7501;?`
- * probe inside a multiplexer (such as PanCode's own herdr panes), over SSH, or when `PANCODE_PROGRAM_STATUS=0`.
+ * probe inside a multiplexer, over SSH, or when `PANCODE_PROGRAM_STATUS=0`.
  */
 export class PassiveProcessTerminal extends PiProcessTerminal {
 	override start(onInput: (data: string) => void, onResize: () => void): void {

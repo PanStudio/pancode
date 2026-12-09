@@ -184,7 +184,7 @@ export function isLauncherWindow(env: Env): boolean {
 
 /**
  * Read and immediately delete the one-launch window marker from `env` so only the launched PanCode process observes
- * it and no child pane host, shell, tool command, or `/restart` handoff inherits it.
+ * it and no child shell, tool command, or `/restart` handoff inherits it.
  */
 export function consumeLauncherWindowMarker(env: NodeJS.ProcessEnv = process.env): boolean {
 	const active = isLauncherWindow(env);

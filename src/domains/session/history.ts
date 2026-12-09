@@ -255,9 +255,8 @@ export function sessionWithMissingCwd(id: string): SessionMeta | null {
 }
 
 /**
- * Validate a session picked on the pre-boot home screen before leaving Home (and when a Home-launched pane host
- * hands off a symlink-recorded session). Verifies `meta.json` matches `id`, its recorded directory resolves to
- * `expectedRealCwd`, and the session's transcript (`current.jsonl`) parses cleanly via `readListingEntry`.
+ * Validate a session picked on the pre-boot home screen before leaving Home. Verifies `meta.json` matches `id`, its
+ * recorded directory resolves to `expectedRealCwd`, and the session's transcript (`current.jsonl`) parses cleanly via `readListingEntry`.
  */
 export function validateReadableSessionForHome(
 	id: string,

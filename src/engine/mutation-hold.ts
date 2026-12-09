@@ -30,7 +30,7 @@ function bashCommandMutates(command: unknown): boolean {
 }
 
 /**
- * Whether one tool call may change state (write, edit, mutating bash/git/panes, dispatch-class except steer cancel,
+ * Whether one tool call may change state (write, edit, mutating bash/git, dispatch-class except steer cancel,
  * unclassified MCP tools, or a gateway chain with a mutating step). Expects canonical PanCode names (Claude SDK calls
  * map through `mapClaudeToolCall` first) or external `mcp__<server>__<tool>` names. Reads, pure checks, verify,
  * ledger/tasks/finish, and steer cancel return false so they still run after an earlier failed change in the same

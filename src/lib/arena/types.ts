@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Arena data shapes shared across the built-in TUI, the PanCode mux pane viewer,
- * and the on-disk `.pancode/data/arena/` records (schemaVersion 1, interoperable
- * with `extension:arena` and the GUI Arena page).
+ * Arena data shapes shared across the built-in TUI and the on-disk `.pancode/data/arena/` records (schemaVersion 1,
+ * interoperable with `extension:arena` and the GUI Arena page).
  *
  * PanCode records what each contender did and what the human preferred. It never
  * judges: no model scores a contender, and standings derive from votes alone.
