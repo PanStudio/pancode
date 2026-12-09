@@ -7,13 +7,7 @@ Open a second conversation in the same folder. The files and committed project s
 
 ## Open a second terminal
 
-Run `pancode` in the folder from a second terminal while the first is still open. The second launch never joins the first one's session. It prints:
-
-```text
-PanCode: this folder already has a PanCode in another terminal; this one has its own panes.
-```
-
-It then starts its own private pane host, with its own session and its own docks. A folder can have up to four pane hosts at once. A fifth terminal runs without panes, still with its own session, until one of the four exits.
+Run `pancode` in the folder from a second terminal while the first is still open. The second launch starts its own session and never joins the first one's. To watch or help in the first session instead, run `/attach` there and `pancode session attach <id>` in the second terminal.
 
 The two sessions see each other's work only as changed files on disk. Give each one a different part of the tree, and read `git diff` before you commit what either produced.
 
@@ -80,11 +74,10 @@ Project layers never carry credentials. Keys such as `auth`, `apiKey`, `token`, 
 ::: limits
 - Approval is per person, per interface and per folder. Approving settings does not approve the project's hooks, safety rules, extensions or plugins.
 - Two sessions in one folder do not coordinate their edits. Split the work, and review the diff before committing.
-- A pane host per terminal is verified on Linux only.
 :::
 
 ::: next
 - [Settings layers and project trust](/docs/guide/configuration-and-connections.html)
-- [Panes and the pane host](/docs/guide/panes-and-files.html)
+- [Terminal, files and the Board panel](/docs/guide/panes-and-files.html)
 - [Connect PanCode on an HPC login node](/docs/guide/hpc-clusters.html)
 :::

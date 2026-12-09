@@ -172,7 +172,7 @@
     "source": "coordinate-your-coding-agents.md",
     "cover": "tui-interop",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.9",
     "guides": [
       "guide/interop.md",
       "guide/fleet-dispatch.md"
@@ -252,13 +252,12 @@
     "author": "Anthony Kougkas",
     "source": "run-work-overnight-on-a-remote-host.md",
     "basis": "Recorded session",
-    "versionScope": "0.9.8",
+    "versionScope": "0.9.9",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
-      "guide/fleet-dispatch.md",
-      "guide/panes-and-files.md"
+      "guide/fleet-dispatch.md"
     ]
   },
   {
@@ -297,17 +296,16 @@
     ]
   },
   {
-    "slug": "panes-and-docks",
-    "title": "Panes and docks: files and workers",
-    "description": "Open files and watch active workers without leaving the conversation. Show or hide each terminal dock while its process keeps running.",
-    "category": "Extend and share",
+    "slug": "panels-files-and-the-board",
+    "title": "Panels, files and the Board in the terminal",
+    "description": "Open Agents, Tasks and the Board from the empty composer, move through every panel with the same keys, and look at a file without leaving your draft.",
+    "category": "Getting started",
     "time": "5 min",
     "author": "Anthony Kougkas",
-    "source": "panes-and-docks.md",
+    "source": "panels-files-and-the-board.md",
     "cover": "tui-worker-list",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
-    "status": "Experimental, off by default, needs Herdr",
+    "versionScope": "0.9.9",
     "interfaces": [
       "Terminal"
     ],
@@ -441,7 +439,7 @@
     "source": "share-a-folder-with-a-teammate-or-a-second-terminal.md",
     "cover": "cli-project-tighten",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.9",
     "interfaces": [
       "Terminal"
     ],

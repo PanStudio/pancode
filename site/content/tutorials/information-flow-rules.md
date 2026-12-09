@@ -60,7 +60,7 @@ Reading `secrets/notes.txt` labels the session with `secrets-local`. Requests th
 The label follows the session through summaries, compaction, resume, branches, and worker results. Changing the model, the policy, or the permission mode does not clear it. To work without it, start a new session.
 
 ::: result Workers and other agents
-Native workers check each model request. Coding agents that make their own model calls, such as Claude Code or Codex, are refused at launch when any rule does not allow their connection, and ACP agents and pane peers are refused.
+Native workers check each model request. Coding agents that make their own model calls, such as Claude Code or Codex, are refused at launch when any rule does not allow their connection, and ACP agents are refused.
 :::
 
 ::: limits

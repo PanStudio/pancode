@@ -1,7 +1,7 @@
 Start long work on a machine that stays on, close your laptop, and collect the result in the same session the next morning. The worker keeps going on its host while the laptop sleeps, and PanCode picks it up when you return.
 
 ::: note Version scope
-Written for PanCode 0.9.8 and checked with a Linux laptop. The host is any machine PanCode can reach over SSH, such as a desktop at home or a lab workstation, and it must stay awake.
+Written for PanCode 0.9.9. The host steps were checked with a Linux laptop on 0.9.8. The host is any machine PanCode can reach over SSH, such as a desktop at home or a lab workstation, and it must stay awake.
 :::
 
 ::: needs
@@ -13,7 +13,7 @@ Written for PanCode 0.9.8 and checked with a Linux laptop. The host is any machi
 
 ## How the night works
 
-PanCode runs on your laptop in its own pane host, the terminal layer that bare `pancode` opens for a folder. The worker runs on the host. When the laptop sleeps, the SSH link to the host eventually drops. The worker notices, keeps working to the run's own time limit, and records its output on the host.
+PanCode runs on your laptop and the worker runs on the host. When the laptop sleeps, the SSH link to the host eventually drops. The worker notices, keeps working to the run's own time limit, and records its output on the host.
 
 When the worker finishes while you are away, it exits and leaves its output and exit status under the host's PanCode state directory. The host makes no further decisions: it grants nothing, retries nothing and starts nothing new. When the laptop wakes, PanCode reconnects to the host, replays what the worker wrote, and the run settles as if you had watched it.
 
@@ -64,9 +64,9 @@ The same setup is available in the terminal interface: `/settings workers`, then
 ## Start the work and leave
 
 ::: steps
-### Open PanCode in its own pane host
+### Open PanCode in the project folder
 
-Run bare `pancode` in the project folder from a plain terminal window, not inside tmux, zellij, screen or another multiplexer. PanCode opens its private pane host for that folder, which is what lets the session outlive the window.
+Run bare `pancode` in the project folder. The session lives as long as that PanCode process, so leave its terminal open overnight. To be free to close the window too, start PanCode inside tmux or screen.
 
 ### Ask for backgrounded work on the host
 
@@ -85,15 +85,9 @@ scope   writes in the workspace · … · host workstation
 
 Allow it. The Fleet strip under the prompt shows the run, and Panos is free for other requests.
 
-### Detach, then close the lid
+### Close the lid
 
-Press Ctrl+B, then Q. That detaches the window from PanCode's pane host and leaves the session running on the laptop:
-
-```text
-PanCode workspaces are still open. Run `pancode` to return to them.
-```
-
-Now close the terminal window or the lid. Closing the window without detaching first ends the session instead, as it would for any program in a plain terminal.
+Leave PanCode running and close the lid. Inside tmux or screen you can detach first and close the window as well. Closing a terminal window that runs PanCode directly ends the session, as it would for any program.
 :::
 
 ## Come back and collect
@@ -101,7 +95,7 @@ Now close the terminal window or the lid. Closing the window without detaching f
 ::: steps
 ### Rejoin the session
 
-Open a terminal in the same folder and run `pancode` again. It rejoins the session you detached from, with the conversation where you left it. PanCode reconnects to the host by itself. A worker still running continues where it was, and one that already finished is replayed from what it left on the host.
+Open the laptop and return to the PanCode terminal, or reattach the tmux or screen session. The conversation is where you left it. PanCode reconnects to the host by itself. A worker still running continues where it was, and one that already finished is replayed from what it left on the host.
 
 ### Ask Panos what happened
 
@@ -137,7 +131,7 @@ workstation: checks passed (recorded)
 From any other terminal, `pancode fleet status` lists the run with its host, and `pancode fleet view <runId>` shows what it did.
 
 ::: limits
-- Keep PanCode running: detach from its pane host rather than quitting it. This walkthrough covers a session that stays open on the laptop.
+- Keep PanCode running rather than quitting it. This walkthrough covers a session that stays open on the laptop.
 - The run stops at its own time limit, the per-run limit on the approval card, whether or not you are back.
 - The host must stay awake and reachable. When PanCode cannot reconnect within five minutes of waking, the run fails and PanCode cleans up the host.
 - A request that needs your answer while you are away does not get one. Give the task what it needs up front.
@@ -146,7 +140,6 @@ From any other terminal, `pancode fleet status` lists the run with its host, and
 
 ::: next
 - [Run workers on another machine with hosts](/tutorials/run-workers-on-another-machine.html)
-- [Files and terminal panes](/docs/guide/panes-and-files.html)
 - [Fleet guide](/docs/guide/fleet-dispatch.html)
 - [How scheduling works](/research/scheduling.html)
 :::

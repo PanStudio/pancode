@@ -1,4 +1,4 @@
-Give an installed coding agent one part of a change. Use a managed run when you need a result back in PanCode, or open a peer pane when you want to drive its own interface.
+Give an installed coding agent one part of a change and get its result back in PanCode with a sealed run record.
 
 ::: note Version scope
 The supported peers are Claude Code, Codex, OpenCode, Pi, and Antigravity. Their modes and controls differ. Install and authenticate each peer's own CLI before configuring it in PanCode.
@@ -23,19 +23,18 @@ The first command reports what PanCode can find; the second configures interoper
 What PanCode detected on a machine with peer CLIs installed but not signed in.
 :::
 
-## Choose managed work or an interactive handoff
+## Choose how PanCode runs the peer
 
-The three commands answer different needs. Pick by whether you want a recorded run or a place to work with the peer yourself. An ACP peer is one PanCode drives over the Agent Client Protocol; a headless connection runs the peer's own CLI once for the task.
+Pick by how the peer is configured. An ACP peer is one PanCode drives over the Agent Client Protocol; a headless connection runs the peer's own CLI once for the task.
 
 ::: compare
 | Command | What happens | What PanCode records |
 | --- | --- | --- |
 | `/run <agent-id> <task>` | A configured ACP peer such as `antigravity` runs the task; `acp:<id>` names one explicitly | The result and a sealed run record |
 | `/run --connection <connection> <agent> <task>` | A configured headless connection runs it | The result and a sealed run record |
-| `/panes peer <agent> [brief]` | A pane opens beside the conversation for you to work in | No run record |
 :::
 
-A [peer pane](/tutorials/panes-and-docks.html) is an interactive handoff. A managed run returns a result; the external agent still owns its internal tool loop.
+A managed run returns a result; the external agent still owns its internal tool loop. To work in a peer's own interface instead, run its CLI in another terminal tab.
 
 ## Give one bounded assignment
 
@@ -93,7 +92,6 @@ When comparing agents, give them the same task and evaluate the actual output. R
 
 ::: limits
 - Supported modes differ by peer, and some cannot receive live steering. The Antigravity CLI over ACP can.
-- A pane is an interactive handoff; it produces no run record.
 - Peer accounts, subscriptions, and usage limits stay with each peer's own provider.
 :::
 
