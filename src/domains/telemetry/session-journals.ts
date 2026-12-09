@@ -185,6 +185,19 @@ export function createSessionJournals(
 			/* A diagnostic observer cannot change the call's result (#434). */
 		}
 	};
+	/** Run `step` on every open writer; a writer closing meanwhile is done once its close lands. */
+	const eachJournal = async (step: "flush" | "writePending"): Promise<void> => {
+		await Promise.all(
+			[...entries.values()].map(async (entry) => {
+				try {
+					if (entry.closing) await entry.closing;
+					else await (await entry.journal)?.[step]();
+				} catch {
+					report();
+				}
+			}),
+		);
+	};
 	/** `seal` seals the scope first; closing is set at once, so no new lease reaches the writer meanwhile. */
 	const close = (id: string, entry: Entry, seal = false): Promise<void> => {
 		if (entry.idle) clearTimeout(entry.idle);
@@ -409,18 +422,8 @@ export function createSessionJournals(
 					: [],
 			);
 		},
-		async flush(): Promise<void> {
-			await Promise.all(
-				[...entries.values()].map(async (entry) => {
-					try {
-						if (entry.closing) await entry.closing;
-						else await (await entry.journal)?.flush();
-					} catch {
-						report();
-					}
-				}),
-			);
-		},
+		flush: () => eachJournal("flush"),
+		writePending: () => eachJournal("writePending"),
 		/**
 		 * Shutdown: every writer closes and releases its lease, held leases included. Shutdown tears those leases down,
 		 * so a session whose close requested its seal is sealed now; nothing else is (#434).

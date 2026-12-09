@@ -50,7 +50,13 @@ export interface JournalHealth {
 }
 export interface CallJournal extends TelemetrySink {
 	admits(kind: JournalEventName): boolean;
+	/** Everything accepted so far is written, published and fsynced. */
 	flush(): Promise<void>;
+	/**
+	 * Everything accepted so far is written and published; the newest batch's fsync may still be pending, so a budget
+	 * gate reads the live view without waiting for the disk (TEL-3).
+	 */
+	writePending(): Promise<void>;
 	close(): Promise<void>;
 	/**
 	 * Seal and close as one operation: appends and object stores are refused from the first moment, accepted work
@@ -94,8 +100,8 @@ export interface CallJournalOptions {
 }
 
 /**
- * What one owner's writer made durable, published after fsync: the records and segment modes a cold read of the
- * same lines returns (#434 §11). `rewritten` means the writer replaced bytes an earlier read may hold (a torn-tail
+ * What one owner's writer wrote, published once written and at most one batch ahead of its fsync (TEL-3): the
+ * records and segment modes a cold read of the same lines returns (#434 §11). `rewritten` means the writer replaced bytes an earlier read may hold (a torn-tail
  * repair), so a live reader re-reads instead of appending; `failed` means the writer stopped and its health changed.
  */
 export type PersistedTelemetry =
@@ -311,6 +317,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 				sequence: openedSegment.sequence,
 				sealCurrent: false,
 				size: openedSegment.size,
+				unsynced: false,
 				live: openedSegment.live,
 				researchBytes: openedSegment.researchBytes,
 				capped: 0,
@@ -328,6 +335,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 			let closed = false;
 			let scheduled: NodeJS.Immediate | undefined;
 			let flushing: Promise<void> | undefined;
+			let syncingOnly = false;
 			const skipped = openedSegment.skipped;
 			const health = (): JournalHealth => ({
 				queueDepth: state.count,
@@ -347,21 +355,32 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 					void flush();
 				});
 			};
-			const flush = (): Promise<void> => {
-				if (state.failed) return Promise.resolve();
-				// Behind a batch in flight, check again once it lands: another waiter may have started the next batch with
-				// the records queued meanwhile, and this flush must not return before that batch is written either (#434).
-				if (flushing) return flushing.then(flush);
-				if (!pending()) return Promise.resolve();
+			const startBatch = (deferSync: boolean): Promise<void> => {
 				if (scheduled) {
 					clearImmediate(scheduled);
 					scheduled = undefined;
 				}
-				flushing = flushJournalBatch(state).finally(() => {
+				syncingOnly = !pending();
+				flushing = flushJournalBatch(state, deferSync).finally(() => {
 					flushing = undefined;
-					if (pending()) schedule();
+					syncingOnly = false;
+					// The scheduled flush also syncs the batch a `writePending` left unsynced.
+					if (pending() || state.unsynced) schedule();
 				});
 				return flushing;
+			};
+			const flush = (): Promise<void> => {
+				if (state.failed) return Promise.resolve();
+				// Behind a batch in flight, check again once it lands: another waiter may have started the next batch with
+				// the records queued meanwhile, and this flush must not return before that batch is durable either (#434).
+				if (flushing) return flushing.then(flush);
+				return pending() || state.unsynced ? startBatch(false) : Promise.resolve();
+			};
+			const writePending = (): Promise<void> => {
+				if (state.failed) return Promise.resolve();
+				// A sync in flight with nothing queued behind it holds no record this caller has not seen published (TEL-3).
+				if (flushing) return syncingOnly && !pending() ? Promise.resolve() : flushing.then(writePending);
+				return pending() ? startBatch(true) : Promise.resolve();
 			};
 			/** Seals, object stores and close run one at a time, in call order (#434). */
 			let exclusive: Promise<unknown> = Promise.resolve();
@@ -380,7 +399,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 			const holdingBatches = async <T>(work: () => Promise<T>): Promise<T> => {
 				for (;;) {
 					await flush();
-					if (!flushing && (state.failed || !pending())) break;
+					if (!flushing && (state.failed || !(pending() || state.unsynced))) break;
 				}
 				let done!: () => void;
 				flushing = new Promise<void>((resolve) => {
@@ -470,6 +489,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 					return true;
 				},
 				flush,
+				writePending,
 				health,
 				close() {
 					return finish(false).then(() => undefined);

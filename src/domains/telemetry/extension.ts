@@ -537,8 +537,9 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 		},
 		sessionSpend: () => spendOf(telemetry.live()),
 		async settledSessionSpend(admitting) {
-			// Every queued settlement is written, and so published to the live model, before the fold is read (#434).
-			await journals.flush();
+			// Every queued settlement is written, and so published to the live model, before the fold is read (#434). The
+			// gate reads the live view, which leads the disk by at most one batch, so it waits for no fsync (TEL-3).
+			await journals.writePending();
 			if (!sessionId) return refreshProcessSpend();
 			const view = await telemetry.settled();
 			const spend = spendOf(view);

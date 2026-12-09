@@ -52,6 +52,8 @@ export interface CallJournalWriterState {
 	sequence: number;
 	sealCurrent: boolean;
 	size: number;
+	/** A batch is written and published but not yet fsynced; the next batch syncs it before publishing (TEL-3). */
+	unsynced: boolean;
 	live: Hash;
 	researchBytes: number;
 	capped: number;

@@ -23,7 +23,12 @@ import { storeTelemetryObject } from "../objects.js";
 import type { CallJournalWriterState } from "./writer-state.js";
 import { appendAll, makeGapRecord } from "./writer-state.js";
 
-export async function flushJournalBatch(state: CallJournalWriterState): Promise<void> {
+/**
+ * Write what is queued and publish it. `deferSync` leaves this batch's fsync to the next flush, so a reader waiting
+ * for the write does not wait for the disk; a batch never defers behind one that did, so the live view leads the
+ * disk by at most one batch (TEL-3). Without `deferSync` a flush with nothing queued still syncs a deferred batch.
+ */
+export async function flushJournalBatch(state: CallJournalWriterState, deferSync: boolean): Promise<void> {
 	let batchCount = 0;
 	let dequeued = 0;
 	try {
@@ -141,6 +146,7 @@ export async function flushJournalBatch(state: CallJournalWriterState): Promise<
 			);
 			await appendAll(state.handle, closing);
 			await state.handle.sync();
+			state.unsynced = false;
 			await state.handle.close();
 			state.handle = undefined;
 			state.setHandle(undefined);
@@ -171,13 +177,21 @@ export async function flushJournalBatch(state: CallJournalWriterState): Promise<
 			);
 		}
 		const batch = Buffer.concat(lines);
-		await appendAll(state.handle, batch);
-		await state.handle.sync();
+		if (batch.length > 0) {
+			await appendAll(state.handle, batch);
+			deferSync &&= !state.unsynced;
+			state.unsynced = true;
+		}
+		if (state.unsynced && !deferSync) {
+			await state.handle.sync();
+			state.unsynced = false;
+		}
 		state.size += batch.length;
 		state.chain = chainTelemetryBytes(state.chain, batch);
 		state.live.update(batch);
 		state.persisted += batchCount;
-		state.publish({ kind: "appended", lines: [...rotation, ...lines], origin: state.header.clockOrigin });
+		if (rotation.length + lines.length > 0)
+			state.publish({ kind: "appended", lines: [...rotation, ...lines], origin: state.header.clockOrigin });
 	} catch {
 		// A partial write is repaired by the next owner. Do not append behind an uncertain tail (#434).
 		state.writeErrors += 1;

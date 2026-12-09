@@ -313,8 +313,9 @@ export async function runHeadlessSurface(
 			...(telemetry
 				? {
 						runUsage: async (from: string, roles = ["main", "compaction"]) => {
-							// Every queued settlement is written and the live fold seeded before the calls are read (#434).
+							// Every queued settlement is durable and the live fold seeded before the calls are read (#434).
 							await telemetry.settledSessionSpend();
+							await telemetry.flush();
 							const view = telemetry.read?.live();
 							// The run's own turn calls and the compactions it ran, folded as the read model folds them.
 							return view ? runUsageFromCallRecords(view.callRecords({ roles, from }), READ_MODEL_FOLD) : null;
@@ -322,11 +323,13 @@ export async function runHeadlessSurface(
 						// The same calls, folded by the economy projection; a run carries no period fees (S11).
 						runEconomy: async (from: string, roles) => {
 							await telemetry.settledSessionSpend();
+							await telemetry.flush();
 							return telemetry.read?.live()?.economy(roles ? { roles, from } : { from }) ?? null;
 						},
 						segmentUsage: async (messages) => {
-							// The segment's calls are journaled and the live fold seeded before they are read (#434).
+							// The segment's calls are durable and the live fold seeded before they are read (#434).
 							await telemetry.settledSessionSpend();
+							await telemetry.flush();
 							const view = telemetry.read?.live();
 							return view ? segmentUsageFromView(view, messages) : null;
 						},
