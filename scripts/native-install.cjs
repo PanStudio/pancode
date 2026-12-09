@@ -297,7 +297,7 @@ function check(node, prefix, postInstall, echo = true) {
 		const detail = error instanceof Error ? error.message : String(error);
 		const quote = (value) =>
 			process.platform === "win32" ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", "'\\''")}'`;
-		const repair = `${process.platform === "win32" ? "& " : ""}${quote(node)} ${quote(entry(prefix))} doctor --fix`;
+		const repair = `${process.platform === "win32" ? "& " : ""}${quote(node)} ${quote(entry(prefix))} doctor --fix --yes`;
 		throw new Error(
 			`${detail}\nThe previous installation remains active. Run the new version's repair, then retry the installer: ${repair}`,
 		);

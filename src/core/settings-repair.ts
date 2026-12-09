@@ -580,7 +580,7 @@ function removeUnknownKeysFromText(
 	onlyPaths?: ReadonlySet<string>,
 	renameSuggested = false,
 	validate: (doc: unknown) => ReturnType<typeof validateSettings> = validateSettings,
-	strictBackup?: { base: string; preimage: Buffer },
+	strictBackup?: { base: string; preimage: Buffer } | "dry-run",
 ): UnknownSettingsKeyRepairResult & { written?: string; settingsUnchanged?: boolean } {
 	let parsedBefore: unknown;
 	try {
@@ -626,6 +626,7 @@ function removeUnknownKeysFromText(
 	if (strictBackup !== undefined) {
 		// The upgrade repair commits only a file that then loads cleanly, after its raw preimage is on disk.
 		if (checked.issues.length > 0 || extraIssues.some((issue) => issue.unknownKey !== true)) return rejected;
+		if (strictBackup === "dry-run") return { removed, skipped };
 		backup = publishExactBackup(strictBackup.base, strictBackup.preimage, mode ?? SETTINGS_FILE_MODE);
 		if (backup === null) return rejected;
 	}
@@ -638,6 +639,27 @@ function removeUnknownKeysFromText(
 		written: next,
 		settingsUnchanged,
 	};
+}
+
+/**
+ * Whether the upgrade repair would remove every unknown key from user `settings.yaml` and leave a file that loads
+ * cleanly. Reads only, without the settings lock, so a doctor probe leaves the home as it found it.
+ */
+export function upgradeRepairWouldClean(): boolean {
+	const path = settingsPath();
+	if (!existsSync(path)) return false;
+	const extra = validateSettingsFile().issues.filter((issue) => issue.unknownKey !== true);
+	const result = removeUnknownKeysFromText(
+		path,
+		readFileSync(path, "utf8"),
+		extra,
+		undefined,
+		undefined,
+		false,
+		validateSettings,
+		"dry-run",
+	);
+	return result.removed.length > 0 && result.skipped.length === 0;
 }
 
 /**

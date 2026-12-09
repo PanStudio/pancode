@@ -2035,7 +2035,7 @@ main() {
 			fail "candidate checks failed; previous install remains active. PanCode $installed_version is older than the active $active_version, and doctor --fix cannot make it read settings a newer version wrote, whatever the lines above advise. To use $installed_version, move the newer settings aside first."
 		fi
 		# The pancode on PATH is still the previous version, and a version that predates a repair reports nothing to fix.
-		fail "candidate checks failed; previous install remains active. Repair with the new version itself, then rerun this installer: \"$node_bin\" \"$entry\" doctor --fix"
+		fail "candidate checks failed; previous install remains active. Repair with the new version itself, then rerun this installer: \"$node_bin\" \"$entry\" doctor --fix --yes"
 	}
 	if [ "$post_install" = 1 ]; then
 		# --no-gui reaches the post-install too, so it leaves an existing desktop setup and its shortcut alone (F-C17).

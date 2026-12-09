@@ -2,12 +2,19 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isDevVersion } from "../../core/build-info.js";
 import { type PancodeSettings, savedYoloConfinementUnnamed, settingsPath } from "../../core/config.js";
 import { initializePancodeHome } from "../../core/init.js";
+import { readPancodeVersion } from "../../core/package-root.js";
+import { compareReleaseVersions } from "../../core/release-version.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { yoloContainedNotice } from "../../core/sandbox/main-session.js";
-import { listUnknownSettingsKeys, removeUnknownSettingsKeys } from "../../core/settings-repair.js";
+import {
+	listUnknownSettingsKeys,
+	removeUnknownSettingsKeys,
+	upgradeRepairWouldClean,
+} from "../../core/settings-repair.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStatePath } from "../../core/xdg.js";
 
@@ -22,6 +29,8 @@ interface StateInfo {
 	upgradedFrom?: string;
 	/** The version whose upgrade notice has already been shown once. */
 	noticedVersion?: string;
+	/** The version whose first boot already ran the settings repair. */
+	settingsRepairedFor?: string;
 	/** When the one-time contained-yolo notice was shown; the operator's settings never carry that memory. */
 	containedYoloNoticedAt?: string;
 	platform: string;
@@ -133,6 +142,27 @@ export function repairSettingsAfterUpgrade(): void {
 	} catch {
 		// The strict read that follows reports the file as it is, with doctor's advice.
 	}
+}
+
+/**
+ * The transition whose first boot will remove every unknown settings key and leave a file that loads cleanly, or
+ * null. It reads the record as `initializePancodeHome` will stamp it, so the installer's candidate check, which runs
+ * the new version before anything stamps the home, sees the repair the switch is about to get (doctor reports it
+ * instead of failing, and `upgrade --post-install` runs it).
+ */
+export function settingsRepairDue(): UpgradeTransition | null {
+	const info = readStateInfo();
+	if (info === null) return null;
+	const running = readPancodeVersion();
+	// Mirrors initializePancodeHome: a -dev build never stamps over a release, and a downward move is no upgrade.
+	const transition =
+		info.version === running
+			? pendingUpgrade()
+			: isDevVersion(running) || info.noticedVersion === running || compareReleaseVersions(running, info.version) === -1
+				? null
+				: { from: info.version, to: running };
+	if (transition === null || info.settingsRepairedFor === transition.to) return null;
+	return upgradeRepairWouldClean() ? transition : null;
 }
 
 /**
