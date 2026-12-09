@@ -17,7 +17,7 @@
 
 - Bare `pancode` no longer opens a private herdr pane host. It starts in the terminal it was started in, with no panes notices and no `PanCode workspace ended with exit code` line.
 - `/panes` and the model's `panes` tool are removed, along with the shell, logs and command panes and the `/panes peer` handoffs to other agents.
-- The workers dock, the board dock, `pancode board view`, `fleet view --watch` and the `w` watch-in-pane key are removed. `Alt+W` and `Alt+K` open the Agents and Board panels inside PanCode in every terminal.
+- The workers dock, the board dock, `pancode board view`, `fleet view --watch` and the `w` watch-in-pane key are removed. `Alt+2` and `Alt+4` open the Agents and Board panels inside PanCode in every terminal.
 - The files pane is removed, along with `/files`, its subcommands, `Alt+E` in the terminal and its Yazi profile. To look at a file, type `@`, select the file and press `Right`.
 - `pancode panes install`, `pancode programs install herdr` and `pancode programs install yazi` are removed. The installers no longer download herdr, `pancode upgrade` no longer refreshes it, and `pancode uninstall` no longer stops pane hosts. `asciinema` is the only optional program left.
 - `pancode doctor` no longer prints the `external tool herdr`, `external tool yazi`, `files pane profile` or `panes` rows, and `--fix` no longer writes a Yazi profile.
@@ -25,7 +25,8 @@
 - Opening a session over SSH no longer takes over the same session in a local terminal, and `Ctrl+B` then `q` no longer detaches. Several sessions are separate terminals or tabs of a PanCode window.
 - Inside a pane of your own herdr, PanCode still reports its state and session to that herdr and releases the pane on a clean quit.
 - `/view` is now `/views`, with no alias.
-- `←` on an empty composer no longer opens Fleet Runs. `↓`, `Alt+W` and `/fleet` open the Agents panel.
+- `←` on an empty composer no longer opens Fleet Runs. `↓`, `Alt+2` and `/fleet` open the Agents panel.
+- `Alt+W` and `Alt+K` (and `Ctrl+G` then `w` or `k`) are removed. `Alt+2` and `Alt+4` open Agents and Board.
 - The desktop app's `/files` alias is removed. `Alt+E` in its composer still starts an `@` file mention.
 - The maintainer-only `pancode dev` commands are removed: `dev components`, `dev evolve` and `dev flywheel`.
 - A project rule's `excludes:` frontmatter field is no longer read. It never excluded anything from context.
@@ -84,7 +85,7 @@
 
 ### Terminal pages and panels
 
-- PanCode has five panels: Chat, Agents, Tasks, Board and Views. `Alt+1` to `Alt+5` switch between them, as does `Ctrl+G` then `1` to `5`.
+- PanCode has five panels: Chat, Agents, Tasks, Board and Views. `Alt+1` to `Alt+5` switch between them, as does `Ctrl+G` then `1` to `5`, and the open panel's own key returns to Chat. The `?` card shows the five as one row.
 - With an empty composer, `↓` opens Agents and `→` opens Tasks.
 - Agents, Board, Tasks, Views, Settings and the interview share one set of keys. Up and Down move between items, `Tab` and `Shift+Tab` move between sibling sections, `Enter` or `Right` goes one layer in, `Left` or `Backspace` goes one layer out, `PgUp` and `PgDn` page, and `Esc` backs out one layer and then closes the page.
 - Where no text has focus, `k` and `j` also move, `Ctrl+U` and `Ctrl+D` page, `Home` and `End` (or `g` and `G`) jump to the first or last row, `/` focuses the filter and `Space` toggles. In Settings and in the `/views` list, typing filters, so letters such as `j`, `k`, `g` and `G` go into the filter.
@@ -97,7 +98,7 @@
 
 ### Agents panel
 
-- `/fleet`, `Alt+W` (`Ctrl+G` then `w`), `Alt+2` and `↓` on an empty composer open the Agents panel. It groups workers and collectives under Needs input, Running and Completed.
+- `/fleet`, `Alt+2` (`Ctrl+G` then `2`) and `↓` on an empty composer open the Agents panel. It groups workers and collectives under Needs input, Running and Completed.
 - `Enter` or `Right` on a run opens its detail, and again opens the run's live feed on the full panel. The feed retries by itself and follows a retry or the next step of the same fleet run. `t` expands the task, and `Left`, `Backspace` or `Esc` go back.
 - `Space` opens a steer field under the selected run, so you can steer or reply without leaving the panel. `m` still prefills `@<runId>` in the composer, and `x` pressed twice still cancels.
 - `r` marks every failure the panel lists as read, so the Fleet band stops counting them.
@@ -105,7 +106,7 @@
 
 ### Board panel
 
-- The Board panel runs inside PanCode in every terminal and shows the Data, Chart and Experiment views. `/board` and `Alt+K` toggle it, and `Alt+4` switches to it.
+- The Board panel runs inside PanCode in every terminal and shows the Data, Chart and Experiment views. `/board` and `Alt+4` toggle it.
 - `/board <view>` opens a view by id or title, and `/board hide` and `/board close` return to Chat.
 - In the Board panel, `Tab`/`Shift+Tab` and `]`/`[` cycle views, `1` to `9` jump to a view, `r` runs the view again and `Esc` closes the panel.
 - An approval or question that arrives while the Board panel is open closes the panel so the card can show.
