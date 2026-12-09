@@ -79,6 +79,8 @@ export function loadFileView(absolutePath: string): FileView {
 			codeInkLexer(codeInkLangForPath(absolutePath)),
 		);
 	} catch (error) {
+		// A row listed before its file was removed is common in a busy tree; the errno text named the absolute path twice.
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return view(absolutePath, "no longer on disk", []);
 		return view(absolutePath, `not readable: ${error instanceof Error ? error.message : String(error)}`, []);
 	}
 }
