@@ -13,6 +13,9 @@
  *   bytes against the last completed refresh to avoid redundant calls.
  * - Tracks explicit operator `/rename` ownership (and treats pre-existing names as
  *   operator-owned across restarts) and invalidates all pending work on park/switch.
+ * - The same title names the session's goal while the session founded it and the goal's title is still
+ *   provisional. The goal and its revision are observed before the call; the store refuses the publish when the
+ *   session moved or the goal changed meanwhile (an operator rename among them), so a late title touches neither goal.
  */
 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -23,7 +26,13 @@ import {
 	type SemanticSessionTitle,
 	type SemanticTitleInput,
 } from "../domains/memory/index.js";
-import type { SessionContract } from "../domains/session/index.js";
+import {
+	editMemberGoal,
+	effectiveThreadId,
+	type MemberRef,
+	type SessionContract,
+	threadForMember,
+} from "../domains/session/index.js";
 import type { OperatorMemoryStorePort } from "./operator-memory.js";
 
 const DEFAULT_REFRESH_DEBOUNCE_MS = 15_000;
@@ -57,6 +66,21 @@ interface PendingRefresh {
 	readonly turnGeneration: number;
 	readonly input: SemanticTitleInput;
 	readonly inputKey: string;
+}
+
+/** The founder's provisional goal as observed now, or null when this session cannot name a goal. */
+function founderGoal(session: SessionContract | undefined, sessionId: string): MemberRef | null {
+	const meta = session?.current();
+	if (meta?.id !== sessionId) return null;
+	const threadId = effectiveThreadId(meta);
+	if (threadId !== `t_${sessionId}`) return null;
+	try {
+		const thread = threadForMember(meta);
+		return thread.titleSource === "provisional" ? { sessionId, threadId, revision: thread.revision } : null;
+	} catch {
+		// An unreadable goal header is reported by goal navigation; the session title still publishes.
+		return null;
+	}
 }
 
 export function createSemanticSessionTitleController(deps: SemanticSessionTitleDeps): SemanticSessionTitleController {
@@ -143,6 +167,7 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		tGen: number,
 		inputKey: string,
 		next: SemanticSessionTitle,
+		goal: MemberRef | null,
 	): void => {
 		if (disposed || sGen !== sessionGeneration || tGen !== turnGeneration) return;
 		const currentMeta = deps.session?.current();
@@ -153,6 +178,13 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 			deps.session?.setName(next.title, sessionId);
 		} catch {
 			// Persistence failure never blocks UI publication.
+		}
+		if (goal !== null) {
+			try {
+				editMemberGoal(goal, { kind: "semantic", title: next.title });
+			} catch {
+				// A moved session or a changed goal keeps the goal as it is; the session title still stands.
+			}
 		}
 		deps.bus?.emit("session.title_changed", {
 			sessionId,
@@ -177,6 +209,7 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		if (client === null) return;
 
 		lastModelCallAt.set(sessionId, now());
+		const goal = founderGoal(deps.session, sessionId);
 		abortInFlight();
 		const controller = new AbortController();
 		inFlight = controller;
@@ -191,7 +224,7 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 				if (disposed || controller.signal.aborted || generated === null) return;
 				if (sGen !== sessionGeneration || tGen !== turnGeneration) return;
 				if (deps.session?.current()?.id !== sessionId) return;
-				publish(sessionId, sGen, tGen, inputKey, generated);
+				publish(sessionId, sGen, tGen, inputKey, generated, goal);
 			})
 			.catch(() => {
 				// Best-effort background titler: never surfaces errors onto the chat loop.
