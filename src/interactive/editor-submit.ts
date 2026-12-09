@@ -434,6 +434,9 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		}
 		// Explicit blank arguments must reach the parser before trimming (#443).
 		const command = parseSlashCommand(literalText);
+		// A typed command asks for what comes next as a prompt does, so a fullscreen view scrolled up returns to where
+		// its notice lands; a prompt (`unknown`) decides that itself, because a steer keeps the view.
+		if (command.kind !== "unknown") deps.returnToLiveEdge?.();
 		if (isRejectedCommand(command)) {
 			deps.editor.setText(literalText);
 			deps.dispatchCommand(literalText);

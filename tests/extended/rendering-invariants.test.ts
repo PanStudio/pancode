@@ -2840,6 +2840,7 @@ describe("Pi TUI compatibility", () => {
 				["a prompt", () => runtime.context.submitOperatorNote?.("what next?")],
 				["a /run echo", () => runtime.context.echoOperatorCommand?.("/run scout map the retry module")],
 				["a local ! command", () => editor.runEditorBash("!ls")],
+				["a typed /doctor", () => editor.submitEditorText("/doctor")],
 			];
 			for (const [name, submit] of submits) {
 				scrollUp();
