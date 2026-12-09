@@ -24,10 +24,10 @@ const PROMPT_SPLIT_KEYS = [
 	"tools",
 	"agents",
 	"skills",
-	"memory",
 	"project",
-	"toolResults",
+	"memory",
 	"messages",
+	"toolResults",
 ] as const satisfies ReadonlyArray<keyof ContextSnapshot["categories"]>;
 
 /** `categories` with its prompt split scaled down to sum to `total`; a split already within it is returned as is. */
@@ -195,11 +195,18 @@ export function createTurnContextUsage(
 			const provider = routed?.connectionId ?? settings.chat?.connection ?? null;
 			const model = routed?.wireModelId ?? settings.chat?.model ?? null;
 			const liveToolCount = shared.state.runtime?.agent.state.tools.length ?? 0;
-			// The total is the published view's, the figure the footer and admission read; the capture only splits it.
+			// Single authoritative total and window shared with `contextUsage()` so board, footer, HUD, and /context agree.
 			const view = shared.budgetProducer.current() ?? shared.refreshLiveBudget();
-			const streamingOutput = shared.liveStreamingOutputTokens();
+			const liveStreaming = shared.state.streaming ? shared.liveStreamingOutputTokens() : 0;
 			// Settled output is already history in the view, so only a response in flight is added, as the footer does.
-			const totalUsed = view.inputTokens === null ? 0 : view.inputTokens + (shared.state.streaming ? streamingOutput : 0);
+			const totalUsed = view.inputTokens === null ? 0 : view.inputTokens + liveStreaming;
+			const effectiveWindow =
+				!shared.routeSuperseded(view.connectionId, view.modelId) &&
+				typeof view.effectiveWindow === "number" &&
+				view.effectiveWindow > 0
+					? view.effectiveWindow
+					: window.contextWindow;
+			const resolvedWindow = { ...window, contextWindow: effectiveWindow };
 			const measured = view.historical
 				? shared.currentContextSnapshot?.sources.total === "reconciled"
 				: view.anchoredInputTokens !== null;
@@ -208,12 +215,12 @@ export function createTurnContextUsage(
 				return buildContextLedger({
 					provider,
 					model,
-					...window,
+					...resolvedWindow,
 					toolCount: liveToolCount,
 					compactionThreshold: ledgerThreshold,
 					compactionCeilingTokens,
 					compactionAuto,
-					streamingTokens: streamingOutput,
+					streamingTokens: liveStreaming,
 					liveTotalTokens: totalUsed > 0 ? totalUsed : null,
 					measured,
 					lastCompaction: shared.lastCompactionEvent,
@@ -234,7 +241,7 @@ export function createTurnContextUsage(
 			return buildContextLedger({
 				provider,
 				model,
-				...window,
+				...resolvedWindow,
 				compactionThreshold: ledgerThreshold,
 				compactionCeilingTokens,
 				compactionAuto,
@@ -254,7 +261,7 @@ export function createTurnContextUsage(
 				// A session switch keeps the outgoing prompt object until the next compile; only the hash is cleared.
 				priorSessionFact: shared.sessionPromptHash === null ? null : (shared.sessionPrompt?.priorSessionFact ?? null),
 				pendingTokens,
-				streamingTokens: streamingOutput,
+				streamingTokens: liveStreaming,
 				liveTotalTokens: totalUsed > 0 ? totalUsed : null,
 				measured,
 				lastCompaction: shared.lastCompactionEvent,

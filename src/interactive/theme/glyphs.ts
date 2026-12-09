@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GLYPH } from "../../core/glyphs.js";
-import { motionEnabled } from "../../core/terminal-preferences.js";
+import { asciiOnly, motionEnabled } from "../../core/terminal-preferences.js";
 
 /** The chrome glyph table lives in core so the pane process shares it; the TUI keeps the spinner. */
 export { GLYPH };
+
+/** Clean non-stop-button assistant-message marker in the transcript gutter. */
+export function assistantMarkerGlyph(): string {
+	return asciiOnly() ? "*" : "✦";
+}
+
+/** Marker pointing to where the prompt cache read ends beneath the context bar. */
+export function cacheEndGlyph(): string {
+	return asciiOnly() ? "^" : "▴";
+}
 
 const SPINNER_FRAMES = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"] as const;
 

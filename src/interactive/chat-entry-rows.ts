@@ -18,7 +18,6 @@ import {
 } from "../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import {
-	AGENT_GLYPH,
 	dimLine,
 	GUIDANCE,
 	GUTTER_ROW_MARK,
@@ -81,8 +80,8 @@ import { renderSkillSuggestionRow } from "./renderers/skill-rows.js";
 import { hasToolBody, isTaskFold, renderFoldedGroup, type ToolFoldFamily } from "./renderers/tool-fold.js";
 import type { WorkerEntryRenderOptions } from "./renderers/worker-entry.js";
 import { renderWorkerEntryLines } from "./renderers/worker-entry.js";
-import { UNMEASURED_REASONING } from "./status/index.js";
-import { GLYPH, pancodeTheme, SGR_BOLD, SGR_BOLD_OFF } from "./theme/index.js";
+import { type ReasoningUsageView, UNMEASURED_REASONING } from "./status/index.js";
+import { assistantMarkerGlyph, GLYPH, pancodeTheme, SGR_BOLD, SGR_BOLD_OFF } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
 
@@ -121,9 +120,21 @@ function renderErrorSegmentLines(seg: ErrorSegment, width: number, unbounded: bo
 	return out;
 }
 
-const PANCODE_PREFIX = () => `${GUIDANCE()}${AGENT_GLYPH}${RESET} `;
+/** Clean non-stop-button assistant-message marker; byte-stable between streaming and settled frames. */
+const PANCODE_PREFIX = () => `${SECONDARY()}${assistantMarkerGlyph()}${RESET} `;
 /** PanCode wrote this about a failure, so it never wears the mark of something the model said. */
 const PANCODE_PREFIX_ERROR = () => `${RED_CRIT()}${GLYPH.error}${RESET} `;
+
+/** Unified folded thinking marker with the `/views` hint dropped. */
+function renderUnifiedThinkingMarker(view: ReasoningUsageView, width: number): string {
+	return renderSettledThinkingMarker(view, width).replace(` ${GLYPH.sep} /views`, "");
+}
+
+/** Drop the `/views` suffix from cut thinking preview hint rows so thinking has one clean style. */
+function stripThinkingViewsHint(lines: string[]): string[] {
+	const suffix = ` ${GLYPH.sep} /views`;
+	return lines.map((line) => (line.includes(suffix) ? line.replace(suffix, "") : line));
+}
 /**
  * Operator prompts wear the accent bar on every row and bold text, so the
  * operator's words are never the same weight as the agent prose beneath them.
@@ -680,12 +691,13 @@ export function renderEntryLines(
 	// Where a longer head could end: every segment before it settled, and a finalized text block last.
 	let headable = true;
 	let cut: { through: number; blocks: number; reasoningIndex: number } | undefined;
-	const flushReasoning = (next: "action" | "words"): void => {
+	const flushReasoning = (_next: "action" | "words"): void => {
 		const text = reasoning;
 		reasoning = "";
 		if (text.trim().length === 0) return;
 		const index = reasoningIndex++;
-		const rows = next === "action" ? detail.reasoningBeforeActionRows : detail.reasoningRows;
+		// One unified thinking style across actions and prose (no separate 1-line truncated style vs multi-line excerpt).
+		const rows = detail.reasoningRows;
 		if (rows > 0 || unboundedToolBodies) {
 			// A running tool's clock must not re-filter or re-wrap earlier reasoning (#428).
 			entry.reasoningRenders ??= new Map();
@@ -709,8 +721,8 @@ export function renderEntryLines(
 						headTail: [],
 						retryAt: 0,
 					};
-					lines = streamThinkingRail(cached.stream, text, width, limit);
-				} else lines = renderThinkingRail(text, width, limit, unboundedToolBodies, reasoningOpen);
+					lines = stripThinkingViewsHint(streamThinkingRail(cached.stream, text, width, limit));
+				} else lines = stripThinkingViewsHint(renderThinkingRail(text, width, limit, unboundedToolBodies, reasoningOpen));
 				cached.layouts.set(key, lines);
 				if (cached.layouts.size > 3) {
 					const oldest = cached.layouts.keys().next().value;
@@ -720,7 +732,7 @@ export function renderEntryLines(
 			blocks.push({ kind: "thinking", lines });
 			return;
 		}
-		lastMarker = { kind: "thinking", lines: [renderSettledThinkingMarker(UNMEASURED_REASONING, width)] };
+		lastMarker = { kind: "thinking", lines: [renderUnifiedThinkingMarker(UNMEASURED_REASONING, width)] };
 		blocks.push(lastMarker);
 	};
 	const buildProseBlock = (target: TextSegment): TurnBlock | null => {
@@ -871,7 +883,7 @@ export function renderEntryLines(
 	flushReasoning("words");
 	// A settled turn's last marker states how much reasoning its folds hold.
 	if (lastMarker !== undefined && !entry.pending && detail.reasoningRows === 0) {
-		lastMarker.lines = [renderSettledThinkingMarker(reasoningFromTurnUsage(entry.turnUsage), width)];
+		lastMarker.lines = [renderUnifiedThinkingMarker(reasoningFromTurnUsage(entry.turnUsage), width)];
 	}
 	if (entry.turnUsage && !entry.pending) {
 		blocks.push({ kind: "receipt", lines: renderTurnUsageLine(entry.turnUsage, width, detail.receipt, nowMs) });

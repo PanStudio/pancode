@@ -182,9 +182,9 @@ function frameRow(content: string, innerWidth: number, border: string): string {
 	return `${padAnsi(clipped, innerWidth)}${border}`;
 }
 
-/** Two cells of `id` for the rail slot `placement`, stable across frames so a pixel sprite is uploaded once. */
-function sprite(id: RailSprite, placement: string): string {
-	return railSprite(id, placement, asciiOnly());
+/** Icon for the rail slot `placement`, stable across frames; padded with one trailing column beside text. */
+function sprite(id: RailSprite, placement: string, pad = true): string {
+	return railSprite(id, placement, asciiOnly(), pad);
 }
 
 /** `text` clipped to `width` cells, so a row is never cut through a sprite. */
@@ -255,7 +255,7 @@ function renderCollapsedRail(
 	const marks: readonly RailSprite[] = ["expand", "folder", "goal", attentionCount > 0 ? "input" : "steps"];
 	for (let y = 0; y < height; y += 1) {
 		const mark = marks[y];
-		lines.push(frameRow(mark === undefined ? "" : sprite(mark, `stub:${y}`), innerWidth, border));
+		lines.push(frameRow(mark === undefined ? "" : sprite(mark, `stub:${y}`, false), innerWidth, border));
 	}
 	const hits: RailHitTarget[] = [];
 	for (let y = 0; y < height; y += 1) {
@@ -310,7 +310,11 @@ function renderExpandedRail(
 	};
 
 	const runs = snapshot?.runs ?? [];
-	const goalLimit = Math.min(bodyLimit, Math.max(lines.length + 1, bodyLimit - (runs.length ? 4 : 2)));
+	const reservedFleetRows =
+		runs.length > 0
+			? Math.min(Math.max(4, 1 + runs.length * 2), Math.max(4, Math.floor((bodyLimit - lines.length) / 2)))
+			: 2;
+	const goalLimit = Math.min(bodyLimit, Math.max(lines.length + 1, bodyLimit - reservedFleetRows));
 	const push = (content: string, ...rowHits: readonly RowHit[]): boolean => {
 		if (lines.length >= goalLimit) return false;
 		for (const hit of rowHits) hits.push({ ...hit, y: lines.length });
@@ -322,8 +326,9 @@ function renderExpandedRail(
 	// Folder filter: the current folder or All folders, view-local; then the current folder's files.
 	const filter = snapshot?.goalFilter;
 	if (filter) {
-		const left = `${sprite(filter.scope === "all" ? "filter" : "folder", "folder")}${theme.fg("secondaryDescription", clip(filter.label, innerWidth - 9))}`;
+		const icon = sprite(filter.scope === "all" ? "filter" : "folder", "folder");
 		const other = theme.fg("commandHint", filter.scope === "all" ? "[folder]" : "[all]");
+		const left = `${icon}${theme.fg("secondaryDescription", clip(filter.label, innerWidth - visibleWidth(icon) - visibleWidth(other) - 2))}`;
 		push(withRight(left, `${other} `, innerWidth), { kind: "action", ...whole, action: filter.toggle });
 		if (filter.scope === "current") {
 			push(`  ${theme.fg("commandHint", "@ Browse files")}`, {
@@ -371,11 +376,12 @@ function renderExpandedRail(
 	function renderGoal(goal: SidebarGoalItem): boolean {
 		const id = goal.row.id;
 		const target: SidebarRailMenuTarget = { kind: "goal", id };
-		const label = clip(goal.label, Math.max(1, innerWidth - 3));
+		const goalIcon = sprite(goal.sprite, `goal:${id}`);
+		const label = clip(goal.label, Math.max(1, innerWidth - visibleWidth(goalIcon) - 1));
 		const styledLabel = goal.row.current
 			? theme.style("selectedOption", label, { bg: "selectionBackground" })
 			: theme.fg(goal.row.state === "Settled" || goal.row.state === "Archived" ? "secondaryDescription" : "body", label);
-		const head = `${sprite(goal.sprite, `goal:${id}`)}${styledLabel}`;
+		const head = `${goalIcon}${styledLabel}`;
 		const placed = push(
 			head,
 			{ kind: "action", ...whole, action: goal.primaryAction },
@@ -388,14 +394,12 @@ function renderExpandedRail(
 		const showSubRows = goal.row.current || goal.expanded;
 		if (showSubRows) {
 			const tone = goal.row.state === "Needs you" ? "warning" : "annotation";
-			push(
-				`  ${sprite(goal.expanded ? "collapse" : "expand", `toggle:${id}`)}${theme.fg(tone, clip(goal.detail, innerWidth - 4))}`,
-				{
-					kind: "action",
-					...whole,
-					action: goal.toggleAction,
-				},
-			);
+			const toggleIcon = sprite(goal.expanded ? "collapse" : "expand", `toggle:${id}`);
+			push(`  ${toggleIcon}${theme.fg(tone, clip(goal.detail, innerWidth - 2 - visibleWidth(toggleIcon)))}`, {
+				kind: "action",
+				...whole,
+				action: goal.toggleAction,
+			});
 			const facts = [
 				goal.folderCount > 1 ? `${goal.folderCount} folders` : "",
 				goal.row.steps && goal.progress !== null ? meter(goal.row.steps) : "",
@@ -404,7 +408,8 @@ function renderExpandedRail(
 				goal.expanded && goal.row.completedRuns > 0 ? `${goal.row.completedRuns} done` : "",
 			].filter((fact) => fact.length > 0);
 			if (facts.length > 0) {
-				push(`  ${sprite("steps", `steps:${id}`)}${theme.fg("attention", clip(facts.join(" "), innerWidth - 4))}`, {
+				const stepsIcon = sprite("steps", `steps:${id}`);
+				push(`  ${stepsIcon}${theme.fg("annotation", clip(facts.join(" "), innerWidth - 2 - visibleWidth(stepsIcon)))}`, {
 					kind: "action",
 					...whole,
 					action: goal.toggleAction,

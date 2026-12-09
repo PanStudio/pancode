@@ -427,7 +427,10 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 		const inspectAction: SidebarMenuAction = { kind: "inspect-run", runId: row.runId };
 		const item: SidebarRunItem = {
 			runId: row.runId,
-			label: sanitizeCallTargetText(row.plan?.name ?? row.taskSummary ?? row.phase?.stepId ?? "") || "Untitled task",
+			label:
+				sanitizeCallTargetText(row.plan?.name ?? row.taskSummary ?? row.phase?.stepId ?? "") ||
+				sanitizeCallTargetText(row.agentId) ||
+				"Untitled task",
 			group,
 			status: row.status,
 			needsInput,
@@ -457,7 +460,8 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 	});
 
 	classifiedRuns.sort((a, b) => RUN_GROUP_ORDER[a.item.group] - RUN_GROUP_ORDER[b.item.group] || a.index - b.index);
-	const runs = classifiedRuns.slice(0, runLimit).map(({ item }) => item);
+	const effectiveLimit = runLimit === 0 ? 0 : Math.max(runLimit, needsInputCount + runningCount);
+	const runs = classifiedRuns.slice(0, effectiveLimit).map(({ item }) => item);
 	const settingsAction: SidebarMenuAction = { kind: "open-settings" };
 	const appActions: SidebarMenuItem[] = [
 		{

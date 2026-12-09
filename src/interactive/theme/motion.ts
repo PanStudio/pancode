@@ -325,21 +325,6 @@ export function paintBrandRamp(theme: PancodeTheme, text: string, position: numb
 	return styleText(text, { fg: mixColors(pan, code, Math.max(0, Math.min(1, position)), "oklch") }, "truecolor");
 }
 
-/** Full-width horizontal rule painted across PanCode's OKLCH Brand Emerald -> Teal -> Brand Azure spectrum. */
-export function paintSpectrumRule(theme: PancodeTheme, width: number, glyph = GLYPH.rule): string {
-	const count = Math.max(0, Math.floor(width));
-	if (count === 0) return "";
-	if (!theme.truecolor) return theme.fg("wordmark", glyph.repeat(count));
-	const pan = roleColor(theme, "wordmark");
-	const code = roleColor(theme, "wordmarkCode");
-	if (pan === null || code === null) return theme.fg("wordmark", glyph.repeat(count));
-	let out = "";
-	for (let index = 0; index < count; index += 1) {
-		out += styleText(glyph, { fg: mixColors(pan, code, index / Math.max(1, count - 1), "oklch") }, "truecolor");
-	}
-	return out;
-}
-
 /** One cell of the vertical OKLCH Brand Emerald -> Teal -> Brand Azure left stripe. */
 export function paintVerticalSpectrumBar(
 	theme: PancodeTheme,

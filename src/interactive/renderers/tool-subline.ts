@@ -21,13 +21,13 @@ import {
 /** The tool action row: status glyph, class mark, verb, object, and the settled ledger tail, for single calls and chains. */
 import { cardHead } from "../card.js";
 import { functionText, GLYPH, joinFacts, releaseSpaces, toolFunction } from "../theme/index.js";
+import { fitMetricRow } from "./row-rail.js";
 import {
 	ARG_PREVIEW_LIMIT,
 	budgetedDuration,
 	contentWidth,
 	detailsOf,
 	didNotRun,
-	green,
 	guidance,
 	isChainCall,
 	liveElapsed,
@@ -37,7 +37,6 @@ import {
 	red,
 	SEP,
 	STATUS_ERROR_GLYPH,
-	STATUS_OK_GLYPH,
 	stripShellWrapperForDisplay,
 	type ToolExecutionFinished,
 	type ToolExecutionStart,
@@ -46,7 +45,13 @@ import {
 	truncate,
 	yellow,
 } from "./tool-call-model.js";
-import { ledgerTail, skillLoadFacts, skillRefusalOf, structuredExitCode } from "./tool-facts.js";
+import {
+	hasStatedTimeoutDuration,
+	ledgerTail,
+	skillLoadFacts,
+	skillRefusalOf,
+	structuredExitCode,
+} from "./tool-facts.js";
 
 /** Longest URL label a row states; a narrower row gets a shorter one. */
 const URL_LABEL_LIMIT = 48;
@@ -159,6 +164,8 @@ export interface StatusMeta {
 	live?: string | undefined;
 	/** The row already states a nonzero exit status, so its failed tail is the mark alone. */
 	exitStated?: boolean;
+	/** The row's facts already state `timed out after <limit>`, so the tail omits a duplicate duration. */
+	timeoutStated?: boolean;
 	/**
 	 * The tier's budgets: which durations show and whether provenance (a batch id) does. Absent for inspection and
 	 * export, which state everything.
@@ -226,14 +233,15 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
 		if (parked !== null) overheadNotes.push(`${parked} approval`);
 		if (hooks !== null) overheadNotes.push(`${hooks} hooks`);
 	}
-	const duration = budgetedDuration(meta.durationMs, budget);
+	const duration = meta.timeoutStated === true ? null : budgetedDuration(meta.durationMs, budget);
 	const durationText = duration
 		? overheadNotes.length > 0
 			? `${duration} (${overheadNotes.join(", ")})`
 			: duration
 		: overheadNotes.join(", ");
 	const durationSuffix = durationText ? toolMeta(`${SEP}${durationText}`) : "";
-	if (status === "ok") return ` ${green(STATUS_OK_GLYPH)}${durationSuffix}`;
+	// Mark only warnings (`!`) and failures (`✗`); drop `✓` on normal passing tool rows.
+	if (status === "ok") return durationSuffix;
 	if (status === "unfinished") return ` ${yellow(GLYPH.warn)}${durationSuffix}`;
 	if (status === "cancelled") return ` ${toolMeta(GLYPH.cancelled)}${durationSuffix}`;
 	if (status === "not_run") return ` ${yellow(GLYPH.warn)}${toolMeta(" output limit")}`;
@@ -281,10 +289,7 @@ const CLASS_MARKS: Readonly<Record<ToolClass, string>> = {
 
 /** The class mark in the gutter with the space that separates it from the verb; a failed call's in the error role. */
 export function classMark(toolClass: ToolClass, failed = false): string {
-	return theme.fg(
-		failed ? "error" : toolClass === "execute" ? "shellAction" : "toolGlyph",
-		`${CLASS_MARKS[toolClass]} `,
-	);
+	return theme.fg(failed ? "error" : "toolGlyph", `${CLASS_MARKS[toolClass]} `);
 }
 
 /** The row a call reads as, from its redacted arguments and, once settled, its result. */
@@ -394,27 +399,39 @@ export function objectDisplay(
 	const limit = budget ?? objectLimit(row.spec.class, width);
 	if (object.style === "path") {
 		// A path that fits beside its verb stays whole, so no `path ›` row repeats
-		// it. One that must be cut leaves room for the outcome too, so its tail
-		// and the row's status share the first line.
-		if (width === undefined) return { full, shown: full.length <= limit ? full : pathTail(full, limit), style: "path" };
+		// it. One that must be cut drops leading directories first and keeps the
+		// basename whole (`…/interactive-application.ts`).
+		if (width === undefined)
+			return { full, shown: visibleWidth(full) <= limit ? full : pathTail(full, limit), style: "path" };
 		const whole = Math.min(limit, contentWidth(width) - 10);
-		const cut = Math.max(budget === undefined ? 16 : 1, Math.min(limit, contentWidth(width) - 20));
-		return { full, shown: full.length <= whole ? full : pathTail(full, cut), style: "path" };
+		const cut = Math.max(budget === undefined ? 24 : 1, Math.min(limit, contentWidth(width) - 16));
+		return { full, shown: visibleWidth(full) <= whole ? full : pathTail(full, cut), style: "path" };
 	}
 	const shown = full.length <= limit ? full : full.slice(0, Math.max(0, limit - GLYPH.ellipsis.length));
 	return object.style === undefined ? { full, shown } : { full, shown, style: object.style };
 }
 
 /**
- * A path cut to `limit` characters from the left, so the file name survives:
- * `…/src/net/retry.js`. The tail starts at a directory boundary when one falls
- * inside it.
+ * Truncate a path to at most `limit` visible columns by dropping leading
+ * directories first while keeping the basename intact (`…/interactive-application.ts`,
+ * never slicing off the start of the filename like `..pplication.ts`).
  */
 function pathTail(full: string, limit: number): string {
-	const chars = Array.from(full);
-	const tail = chars.slice(Math.max(0, chars.length - Math.max(1, limit - GLYPH.ellipsis.length))).join("");
-	const slash = tail.indexOf("/");
-	return `${GLYPH.ellipsis}${slash > 0 && slash < tail.length - 1 ? tail.slice(slash) : tail}`;
+	const room = Math.max(1, limit);
+	if (visibleWidth(full) <= room) return full;
+	const trimmed = full.replace(/[\\/]+$/u, "");
+	const sep = trimmed.includes("\\") && !trimmed.includes("/") ? "\\" : "/";
+	const parts = trimmed.split(/[\\/]/u).filter((segment) => segment.length > 0);
+	const base = parts.pop() ?? trimmed;
+	if (parts.length > 0) {
+		for (let kept = parts.length - 1; kept >= 0; kept -= 1) {
+			const tail = kept === 0 ? base : `${parts.slice(parts.length - kept).join(sep)}${sep}${base}`;
+			const candidate = `${GLYPH.ellipsis}${sep}${tail}`;
+			if (visibleWidth(candidate) <= room) return candidate;
+		}
+		if (visibleWidth(base) <= room) return base;
+	}
+	return visibleWidth(base) <= room ? base : truncateToWidth(base, room, GLYPH.ellipsis);
 }
 
 export function displayText(value: string, style?: "code" | "url" | "path"): string {
@@ -478,6 +495,19 @@ interface SublineParts {
 	 * status yet.
 	 */
 	tail: string;
+	/** Left-aligned action head without ledger facts, for right-aligned single-row layout. */
+	head?: string;
+	/** Right-aligned ledger facts (counts, sizes, diff stats) without the leading separator. */
+	facts?: string;
+}
+
+/** Strip a leading ` · ` separator from styled ledger facts so they sit cleanly on the right rail. */
+function stripLeadingFactSep(facts: string): string {
+	const separator = ` ${GLYPH.sep} `;
+	const at = facts.indexOf(separator);
+	return at >= 0 && visibleWidth(facts.slice(0, at)) === 0
+		? `${facts.slice(0, at)}${facts.slice(at + separator.length)}`
+		: facts;
 }
 
 export function sublineParts(
@@ -577,9 +607,10 @@ export function sublineParts(
 	const local = call.excludeFromContext === true ? toolMeta(`${SEP}not sent to model`) : "";
 	const exit = finished !== null && row.spec.class === "execute" ? structuredExitCode(finished) : null;
 	const failedExit = status === "error" && exit !== null && exit !== "0";
+	const timeoutStated = finished !== null && hasStatedTimeoutDuration(finished, row);
 	// A check here would state the call beside a card whose run may read `!` or `✗`, so the card alone states the outcome.
 	// The batch's elapsed time is the run's own fact, so it shows at every tier, a failed batch's included.
-	const cardDuration = optionalCompactMs(meta.durationMs);
+	const cardDuration = timeoutStated ? null : optionalCompactMs(meta.durationMs);
 	const tail =
 		status === "ok" && (row.context.cardAttached === true || tallied)
 			? cardDuration === null
@@ -593,12 +624,19 @@ export function sublineParts(
 					: // A failed batch keeps its elapsed at every tier too, then ends on its state.
 						statusGlyph(
 							status,
-							status === "error" && tallied ? { ...meta, policy: undefined } : { ...meta, exitStated: failedExit },
+							status === "error" && tallied
+								? { ...meta, policy: undefined, timeoutStated }
+								: { ...meta, exitStated: failedExit, timeoutStated },
 						);
 	const reason = refusalReason(status, meta);
 	return ledger !== null
-		? { lead: `${head}${ledger.facts}${reason}`, tail: `${tail}${ledger.offload}` }
-		: { lead: `${head}${local}${reason}`, tail };
+		? {
+				lead: `${head}${ledger.facts}${reason}`,
+				tail: `${tail}${ledger.offload}`,
+				head: `${head}${reason}`,
+				facts: ledger.facts,
+			}
+		: { lead: `${head}${local}${reason}`, tail, head: `${head}${local}${reason}`, facts: "" };
 }
 
 /** A question the operator dismissed finished cleanly, but nothing was answered, so its mark is not a success. */
@@ -633,6 +671,19 @@ function sublineStatus(call: ToolExecutionStart | ToolExecutionFinished): Header
 	return settledStatus(call);
 }
 
+/** Compose the right-aligned metric rail for a single settled row, matching grouped explore rows. */
+function singleRowRightRail(parts: SublineParts): string {
+	const rawFacts = parts.facts ? stripLeadingFactSep(parts.facts) : "";
+	const rawTail = stripLeadingFactSep(parts.tail);
+	const trimmedTail = rawTail.trimStart();
+	if (rawFacts.length === 0) return releaseSpaces(trimmedTail);
+	if (trimmedTail.length === 0) return releaseSpaces(rawFacts);
+	// Status markers (`!`, `✗`, `⊘`) attach with a single space; duration/offload facts join with ` · `.
+	const tailStartsWithSep = stripTerminalSequences(parts.tail).trimStart().startsWith(GLYPH.sep);
+	const joiner = tailStartsWithSep ? toolMeta(SEP) : " ";
+	return releaseSpaces(`${rawFacts}${joiner}${trimmedTail}`);
+}
+
 /** Live previews keep the phase beside the target even when arguments grow. */
 export function singleActionLine(lead: string, tail: string, width: number): string {
 	const status = truncateToWidth(tail, Math.max(0, width - 1), GLYPH.ellipsis);
@@ -660,22 +711,46 @@ export function previewActionRows(
 				}
 			: { elapsedMs: call.elapsedMs, live, policy };
 	let parts = sublineParts(call, status, meta, width);
+	const tryRightAligned = (candidate: SublineParts): string | null => {
+		if (!("result" in call) || candidate.head === undefined) return null;
+		const left = releaseSpaces(candidate.head);
+		const right = singleRowRightRail(candidate);
+		if (right.length === 0) return null;
+		const fitted = fitMetricRow(left, right, width, visibleWidth(left));
+		return fitted === null ? null : theme.base("toolSummary", fitted);
+	};
+	const directRight = tryRightAligned(parts);
+	if (directRight !== null) return [directRight];
 	// A narrow row gives up who requested the call before any of the command it ran.
-	if (visibleWidth(`${parts.lead}${parts.tail}`) > width)
-		parts = sublineParts(call, status, meta, width, undefined, true);
+	if (visibleWidth(`${parts.lead}${parts.tail}`) > width || ("result" in call && parts.head !== undefined)) {
+		const withoutRequester = sublineParts(call, status, meta, width, undefined, true);
+		const rightNoReq = tryRightAligned(withoutRequester);
+		if (rightNoReq !== null) return [rightNoReq];
+		if (visibleWidth(`${parts.lead}${parts.tail}`) > width) parts = withoutRequester;
+	}
 	const overflow = visibleWidth(`${parts.lead}${parts.tail}`) - width;
 	// Under 60 columns the row would have to give up the command it names or cut
 	// a fact in half to stay on one line, so it wraps between its facts instead.
 	// A path or URL keeps its own tail when cut, so only a command wraps.
 	if (overflow > 0 && width < 60 && objectDisplay(resolveRow(call), width)?.style === "code")
 		return cardHead(parts.lead, parts.tail, width).map((line) => theme.base("toolSummary", line));
-	if (overflow > 0) {
+	if (overflow > 0 || ("result" in call && parts.head !== undefined && singleRowRightRail(parts).length > 0)) {
 		const row = resolveRow(call);
 		const finished = "result" in call ? call : null;
 		const targetWidth = visibleWidth(rowObject(row, finished, width));
-		// A refusal's reason rides the lead's end, so the row cuts it before the command it refused falls to `…`.
-		const floor = refusalReason(status, meta) === "" ? 1 : Math.min(targetWidth, REFUSED_OBJECT_FLOOR);
-		parts = sublineParts(call, status, meta, width, Math.max(floor, targetWidth - overflow - 2), true);
+		const rightWidth = parts.head !== undefined ? visibleWidth(singleRowRightRail(parts)) : 0;
+		const railOverflow =
+			parts.head !== undefined && rightWidth > 0
+				? visibleWidth(releaseSpaces(parts.head)) + 2 + rightWidth - width
+				: overflow;
+		if (railOverflow > 0) {
+			// A refusal's reason rides the lead's end, so the row cuts it before the command it refused falls to `…`.
+			const floor = refusalReason(status, meta) === "" ? 1 : Math.min(targetWidth, REFUSED_OBJECT_FLOOR);
+			const narrowed = sublineParts(call, status, meta, width, Math.max(floor, targetWidth - railOverflow - 2), true);
+			const narrowedRight = tryRightAligned(narrowed);
+			if (narrowedRight !== null) return [narrowedRight];
+			if (overflow > 0) parts = narrowed;
+		}
 	}
 	return [singleActionLine(parts.lead, parts.tail, width)];
 }

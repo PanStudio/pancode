@@ -39,6 +39,72 @@ import { createSidebarRail, isSidebarRailEligible, type SidebarRail } from "./si
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
 
+const RAIL_RUN_EVENTS = [
+	"run.enqueued",
+	"run.started",
+	"run.completed",
+	"run.failed",
+	"run.settled",
+	"run.aborted",
+	"run.foreign_observed",
+] as const;
+
+const RAIL_SESSION_EVENTS = [
+	"session.parked",
+	"session.reattached",
+	"session.created",
+	"session.renamed",
+	"session.title_changed",
+] as const;
+
+function wireSidebarRailSubscriptions(
+	rail: SidebarRail,
+	deps: InteractiveDeps,
+	setFleetAttention: (count: number) => void,
+	cleanups: Array<() => void>,
+): void {
+	const live = () => rail.scheduleRefresh();
+	const history = () => rail.scheduleRefresh(true);
+	let runSignal: string | null = null;
+	cleanups.push(
+		deps.telemetry.subscribe(({ runs }) => {
+			const active = runs.filter((run) => !isTerminalStatus(run.status));
+			setFleetAttention(active.filter((run) => rowNeedsInput(run)).length);
+			if (!rail.isExpanded()) {
+				runSignal = null;
+				return;
+			}
+			const signal = JSON.stringify(
+				active.map((run) => [
+					run.runId,
+					run.agentId,
+					run.taskSummary,
+					run.status,
+					run.phase?.stepId,
+					run.progress?.phase,
+					run.progress?.currentAction?.tool,
+					rowNeedsInput(run),
+				]),
+			);
+			if (signal !== runSignal) live();
+			runSignal = signal;
+		}),
+		...RAIL_RUN_EVENTS.map((event) => deps.bus.subscribe(event, live)),
+		...RAIL_SESSION_EVENTS.map((event) => deps.bus.subscribe(event, history)),
+		deps.bus.subscribe("context.snapshotted", live),
+	);
+	if (deps.telemetry.snapshot().runs.some((run) => !isTerminalStatus(run.status))) live();
+	const stopCost = deps.telemetry.read?.subscribe("cost", live);
+	const stopPlans = deps.fleetRuns?.watch(() => ({
+		started: live,
+		stepDispatched: live,
+		stepSettled: live,
+		settled: live,
+	}));
+	if (stopCost) cleanups.push(stopCost);
+	if (stopPlans) cleanups.push(stopPlans);
+}
+
 export async function createInteractiveApplication(host: InteractiveDeps): Promise<number> {
 	const deps = presentContextCommands(host);
 	const initialInterface = deps.getSettings?.().interface;
@@ -388,6 +454,13 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			: null;
 	const appPresentation = createAppPresentation(scope);
 	const { presentation, keybindings, chatPanel, notifications, notify, editor, chatRenderer } = appPresentation;
+	if (contextBoard) {
+		appPresentation.footer.setContextBoardShown?.(() => contextBoard.shown());
+		contextBoard.onShownChange(() => {
+			appPresentation.footer.refresh();
+			tui.requestRender();
+		});
+	}
 	const appProjection = createAppProjection(scope);
 	const { interactiveRestart } = appProjection;
 	const slashRuntime = createAppSlash(scope);
@@ -417,7 +490,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		: null;
 	const sidebarNav = createSidebarNavController({
 		getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
-		getRows: () => appPresentation.dispatchBoardStore.liveRows().filter((row) => !isTerminalStatus(row.status)),
+		getRows: () => appPresentation.dispatchBoardStore.allLiveRows(),
 		getCurrentSession: () => deps.session?.current() ?? null,
 		getCurrentUsage: (id) => sidebarThreadUsage(deps.telemetry.read?.live() ?? null, id),
 		workspaceActionBlocker: (action) =>
@@ -455,51 +528,14 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		requestRender: () => tui.requestRender(),
 	});
 	if (sidebarRail) {
-		const rail = sidebarRail;
-		const live = () => rail.scheduleRefresh();
-		const history = () => rail.scheduleRefresh(true);
-		let runSignal: string | null = null;
-		sessionFileCleanups.push(
-			deps.telemetry.subscribe(({ runs }) => {
-				const sessionId = deps.session?.current()?.id;
-				const active = runs.filter(
-					(run) =>
-						!run.foreign && (!sessionId || !run.sessionId || run.sessionId === sessionId) && !isTerminalStatus(run.status),
-				);
-				fleetAttention = active.filter((run) => rowNeedsInput(run)).length;
-				if (!rail.isExpanded()) {
-					runSignal = null;
-					return;
-				}
-				const signal = JSON.stringify(
-					active.map((run) => [
-						run.runId,
-						run.taskSummary,
-						run.status,
-						run.phase?.stepId,
-						run.progress?.phase,
-						run.progress?.currentAction?.tool,
-						rowNeedsInput(run),
-					]),
-				);
-				if (signal !== runSignal) live();
-				runSignal = signal;
-			}),
-			// A semantic title can name the goal header, which the rail reads only on a member rescan.
-			...(
-				["session.parked", "session.reattached", "session.created", "session.renamed", "session.title_changed"] as const
-			).map((event) => deps.bus.subscribe(event, history)),
-			deps.bus.subscribe("context.snapshotted", live),
+		wireSidebarRailSubscriptions(
+			sidebarRail,
+			deps,
+			(count) => {
+				fleetAttention = count;
+			},
+			sessionFileCleanups,
 		);
-		const stopCost = deps.telemetry.read?.subscribe("cost", live);
-		const stopPlans = deps.fleetRuns?.watch(() => ({
-			started: live,
-			stepDispatched: live,
-			stepSettled: live,
-			settled: live,
-		}));
-		if (stopCost) sessionFileCleanups.push(stopCost);
-		if (stopPlans) sessionFileCleanups.push(stopPlans);
 	}
 	sessionFileCleanups.push(
 		scope.overlayLifecycle.permissionCards().onCardShown((view) => sessionFile.observeApprovalCardShown(view)),

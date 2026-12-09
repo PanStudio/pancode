@@ -422,13 +422,14 @@ function renderBranchSegment(theme: PancodeTheme, state: FooterDashboardRenderSt
 
 export function contextOccupancyFrom(state: FooterDashboardRenderState): ContextOccupancyFacts {
 	const ledger = state.context.ledger;
+	const hasLedgerTotal = ledger != null && (ledger.usedTokens > 0 || state.context.used !== null);
 	return {
 		...(state.context.budget ? { budget: state.context.budget } : {}),
-		used: state.context.used,
-		contextWindow: state.context.contextWindow,
+		used: hasLedgerTotal ? ledger.usedTokens : state.context.used,
+		contextWindow: ledger && ledger.contextWindow > 0 ? ledger.contextWindow : state.context.contextWindow,
 		toolSchemaTokens: state.context.toolSchemaTokens,
 		breakdown: state.context.breakdown ?? null,
-		ledger: state.context.budget ? null : (ledger ?? null),
+		ledger: ledger ?? null,
 		compactAtPercent:
 			ledger?.compactionAuto === true && ledger.compactionThreshold != null ? ledger.compactionThreshold * 100 : null,
 	};
@@ -842,6 +843,7 @@ function renderKeyWhisperRow(
 	const waitingInbox = operatorInboxBrief(theme, state, Number.POSITIVE_INFINITY);
 	const inboxReserve = waitingInbox === null ? 0 : visibleWidth(waitingInbox) + 3;
 	let inboxInLeft = false;
+	let speedShownInLeft = false;
 	let left = "";
 	if (draftContext) {
 		const hint = footerKeyHint(state.now, width <= FOOTER_NARROW_CELLS, leftBudget, keyContext, {
@@ -869,7 +871,10 @@ function renderKeyWhisperRow(
 			parts.push(theme.fg("annotation", `last ${formatElapsed(workMs)}`));
 		}
 		const speed = footerRateSpeed(state);
-		if (speed) parts.push(theme.fg("annotation", speed));
+		if (speed) {
+			parts.push(theme.fg("annotation", speed));
+			speedShownInLeft = true;
+		}
 		const task = workBrief(theme, state, Math.max(16, Math.floor(leftBudget / 2)));
 		if (task) {
 			parts.push(task);
@@ -923,6 +928,7 @@ function renderKeyWhisperRow(
 	if (
 		!rightPrefix &&
 		!draftContext &&
+		!speedShownInLeft &&
 		tierPolicy(state.outputStyle ?? presentationTier()).provenance &&
 		state.deckOpen !== true
 	) {

@@ -347,6 +347,180 @@ export function contextUsageSnapshot(
 	return breakdown ? { ...base, breakdown } : base;
 }
 
+type MessageAttributionBucket = "agents" | "skills" | "project" | "memory" | "messages" | "toolResults";
+
+const SKILL_TAG_RE = /<skill(?:-file)?\b[^>]*>[\s\S]*?<\/skill(?:-file)?>/gu;
+const HANDBOOK_TAG_RE = /<project-handbook\b[^>]*>[\s\S]*?<\/project-handbook>/gu;
+const MEMORY_TAG_RE = /<(?:memory|memory-recall|task-memory)\b[^>]*>[\s\S]*?<\/(?:memory|memory-recall|task-memory)>/gu;
+const AGENT_TAG_RE = /<agent(?:s|-definitions|-roster)?\b[^>]*>[\s\S]*?<\/agent(?:s|-definitions|-roster)?>/gu;
+const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gu;
+
+function extractMessageText(message: MessageTokenEstimateInput): string {
+	const payload = message.payload !== undefined ? message.payload : message.content;
+	if (typeof payload === "string") return payload;
+	if (!Array.isArray(payload)) return "";
+	let out = "";
+	for (const block of payload) {
+		if (typeof block === "string") out += block;
+		else if (isRecord(block) && typeof block.text === "string") out += block.text;
+	}
+	return out;
+}
+
+function classifySystemReminderInner(inner: string): MessageAttributionBucket | null {
+	if (
+		/<skill(?:-file)?\b/u.test(inner) ||
+		/\b(?:Active skill loaded:|Verified loaded skill:|Preserved skill (?:request|instructions)|\[Explicit skills\]|\[Skills\])/u.test(
+			inner,
+		)
+	) {
+		return "skills";
+	}
+	if (
+		/<project-handbook\b/u.test(inner) ||
+		/# Project rules for files in working context\b/u.test(inner) ||
+		/\bproject handbook\b|\bPANCODE\.md\b/iu.test(inner)
+	) {
+		return "project";
+	}
+	if (
+		/<(?:memory|memory-recall|task-memory)\b/u.test(inner) ||
+		/(?:^|\n)# Memory\b|\bLong-term memory records\b|\[mem-[a-z0-9]+\]|\btask-memory\b/iu.test(inner)
+	) {
+		return "memory";
+	}
+	if (/(?:^|\n)# Agents\b|\bAgent definitions\b|\bAgent fleet\b|\[Agents\]/u.test(inner)) {
+		return "agents";
+	}
+	return null;
+}
+
+/**
+ * Attribute a message's token estimate by what the content is (skills, project
+ * handbook/preload, memory recall, agent definitions, tool results, or
+ * conversation messages) rather than how it was delivered. Exact token sum is
+ * preserved and zero message bytes are modified.
+ */
+function attributeMessageTokens(
+	message: MessageTokenEstimateInput,
+	totalTokens: number,
+): Partial<Record<MessageAttributionBucket, number>> {
+	if (totalTokens <= 0) return {};
+	if (message.role === "toolResult") {
+		const toolName = typeof message.toolName === "string" ? message.toolName : "";
+		if (toolName === "memory_recall") return { memory: totalTokens };
+		const text = extractMessageText(message);
+		if (text.length > 0 && /<skill(?:-file)?\b/u.test(text)) {
+			let skillChars = 0;
+			for (const match of text.matchAll(SKILL_TAG_RE)) skillChars += match[0].length;
+			if (skillChars > 0) {
+				const skillTokens = Math.min(totalTokens, Math.round((totalTokens * skillChars) / text.length));
+				const rest = totalTokens - skillTokens;
+				return rest > 0 ? { skills: skillTokens, toolResults: rest } : { skills: skillTokens };
+			}
+			return { skills: totalTokens };
+		}
+		return { toolResults: totalTokens };
+	}
+
+	if (message.role !== "user" && message.role !== "system") {
+		return { messages: totalTokens };
+	}
+
+	const text = extractMessageText(message);
+	if (text.length === 0) return { messages: totalTokens };
+
+	// Standalone replayed skillActivation / preserved skill messages.
+	if (
+		/^\s*(?:Active skill loaded:|Verified loaded skill:|Preserved skill request \(verbatim\):|Preserved skill instructions for )/u.test(
+			text,
+		)
+	) {
+		return { skills: totalTokens };
+	}
+
+	const charCounts: Record<"agents" | "skills" | "project" | "memory", number> = {
+		agents: 0,
+		skills: 0,
+		project: 0,
+		memory: 0,
+	};
+
+	// First inspect <system-reminder> blocks (splitting mixed reminders by inner tags when present).
+	let remainder = text.replace(SYSTEM_REMINDER_RE, (block) => {
+		let sub = block;
+		let matchedTagged = false;
+		sub = sub.replace(SKILL_TAG_RE, (m) => {
+			charCounts.skills += m.length;
+			matchedTagged = true;
+			return "";
+		});
+		sub = sub.replace(HANDBOOK_TAG_RE, (m) => {
+			charCounts.project += m.length;
+			matchedTagged = true;
+			return "";
+		});
+		sub = sub.replace(MEMORY_TAG_RE, (m) => {
+			charCounts.memory += m.length;
+			matchedTagged = true;
+			return "";
+		});
+		sub = sub.replace(AGENT_TAG_RE, (m) => {
+			charCounts.agents += m.length;
+			matchedTagged = true;
+			return "";
+		});
+		const bucket = classifySystemReminderInner(sub);
+		if (bucket !== null && bucket !== "messages" && bucket !== "toolResults") {
+			charCounts[bucket] += sub.length;
+			return "";
+		}
+		return matchedTagged ? sub : block;
+	});
+
+	// Next inspect top-level structured blocks delivered directly in user messages.
+	remainder = remainder.replace(SKILL_TAG_RE, (m) => {
+		charCounts.skills += m.length;
+		return "";
+	});
+	remainder = remainder.replace(HANDBOOK_TAG_RE, (m) => {
+		charCounts.project += m.length;
+		return "";
+	});
+	remainder = remainder.replace(MEMORY_TAG_RE, (m) => {
+		charCounts.memory += m.length;
+		return "";
+	});
+	remainder = remainder.replace(AGENT_TAG_RE, (m) => {
+		charCounts.agents += m.length;
+		return "";
+	});
+
+	// Standalone `# Memory` recall section inside a user message.
+	remainder = remainder.replace(/(?:^|\n)# Memory\n+Long-term memory records[\s\S]*?(?=\n# |\n<[a-z]|$)/gu, (m) => {
+		charCounts.memory += m.length;
+		return "";
+	});
+
+	const attributedChars = charCounts.agents + charCounts.skills + charCounts.project + charCounts.memory;
+	if (attributedChars <= 0) return { messages: totalTokens };
+
+	const result: Partial<Record<MessageAttributionBucket, number>> = {};
+	let allocated = 0;
+	for (const bucket of ["agents", "skills", "project", "memory"] as const) {
+		if (charCounts[bucket] <= 0) continue;
+		const share = Math.min(
+			totalTokens - allocated,
+			Math.max(1, Math.round((totalTokens * charCounts[bucket]) / text.length)),
+		);
+		result[bucket] = share;
+		allocated += share;
+	}
+	const rest = totalTokens - allocated;
+	if (rest > 0) result.messages = rest;
+	return result;
+}
+
 function buildSnapshotCategories(inputs: {
 	systemPrompt?: string | undefined;
 	promptSegments?: ReadonlyArray<{ id: string; tokenEstimate: number }> | undefined;
@@ -394,8 +568,13 @@ function buildSnapshotCategories(inputs: {
 	if (inputs.messages) {
 		for (const msg of inputs.messages) {
 			const message = msg as MessageTokenEstimateInput;
-			const bucket = message.role === "toolResult" ? "toolResults" : "messages";
-			raw[bucket] += estimateAgentMessageTokens(message);
+			const tokens = estimateAgentMessageTokens(message);
+			const attributed = attributeMessageTokens(message, tokens);
+			for (const [bucket, count] of Object.entries(attributed)) {
+				if (typeof count === "number" && count > 0) {
+					raw[bucket] = (raw[bucket] ?? 0) + count;
+				}
+			}
 		}
 	}
 
@@ -450,8 +629,8 @@ const SNAPSHOT_SPLIT_KEYS = [
 	"tools",
 	"agents",
 	"skills",
-	"memory",
 	"project",
+	"memory",
 	"messages",
 	"toolResults",
 ] as const;

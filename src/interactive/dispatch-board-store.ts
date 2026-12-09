@@ -212,6 +212,8 @@ export function createDispatchBoardStore(
 	activeRows(): ReadonlyArray<DispatchBoardRow>;
 	/** What the fleet card shows: plans running now, then the active workers. */
 	liveRows(): ReadonlyArray<DispatchBoardRow>;
+	/** Every live dispatched run and live plan (including reviewers, coders, detached and foreign runs). */
+	allLiveRows(): ReadonlyArray<DispatchBoardRow>;
 	/**
 	 * Every worker run the board shows, without the plan rows, in the board's order: this process's, then the ones an
 	 * earlier PanCode recorded. What a count or usage of workers reads.
@@ -347,6 +349,26 @@ export function createDispatchBoardStore(
 			if (live.length === 0) return workers;
 			const byRun = new Map(all.map((row) => [row.runId, row]));
 			return [...live.map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now())), ...workers];
+		},
+		allLiveRows: () => {
+			const livePlans = plans.live();
+			if (current.runs.length === 0 && livePlans.length === 0) return emptyRows;
+			const workers = projectRows(true);
+			if (livePlans.length === 0) return workers;
+			const byRun = new Map(projectRows(false).map((row) => [row.runId, row]));
+			const seen = new Set<string>();
+			const out: DispatchBoardRow[] = [];
+			for (const plan of livePlans) {
+				const row = fleetPlanRow(planWithWorkers(plan, byRun), Date.now());
+				seen.add(row.runId);
+				out.push(row);
+			}
+			for (const worker of workers) {
+				if (seen.has(worker.runId)) continue;
+				seen.add(worker.runId);
+				out.push(worker);
+			}
+			return out;
 		},
 		workerRows: () => orderedBySession([...projectRows(false), ...historyRows()]),
 		sessionWorkerRows: () => {

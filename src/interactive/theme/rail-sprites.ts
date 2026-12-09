@@ -171,7 +171,7 @@ const SPRITES: Readonly<Record<RailSprite, Sprite>> = {
 ................`,
 	},
 	steps: {
-		tone: "attention",
+		tone: "annotation",
 		unicode: "≡",
 		ascii: "#",
 		rows: `
@@ -193,7 +193,7 @@ const SPRITES: Readonly<Record<RailSprite, Sprite>> = {
 ................`,
 	},
 	expand: {
-		tone: "commandHint",
+		tone: "annotation",
 		unicode: "▸",
 		ascii: ">",
 		rows: `
@@ -215,7 +215,7 @@ const SPRITES: Readonly<Record<RailSprite, Sprite>> = {
 ................`,
 	},
 	collapse: {
-		tone: "commandHint",
+		tone: "annotation",
 		unicode: "◂",
 		ascii: "<",
 		rows: `
@@ -277,10 +277,10 @@ function spritePng(rows: string, [r, g, b]: readonly [number, number, number]): 
 /** By placement: the palette the sprite was drawn for and its Kitty row, reused while both stay the same. */
 const placements = new Map<string, { readonly key: string; readonly line: string }>();
 
-function pixelSprite(id: RailSprite, placement: string, sprite: Sprite): string | null {
+function pixelSprite(id: RailSprite, placement: string, sprite: Sprite, pad: boolean): string | null {
 	const rgb = roleRgb(pancodeTheme(), sprite.tone);
 	if (rgb === null) return null;
-	const key = `${id}|${rgb.join(",")}`;
+	const key = `${id}|${rgb.join(",")}|${pad ? 1 : 0}`;
 	const held = placements.get(placement);
 	placements.delete(placement);
 	if (held?.key === key) {
@@ -299,22 +299,25 @@ function pixelSprite(id: RailSprite, placement: string, sprite: Sprite): string 
 	const columns = Number(/[,;]c=(\d+)/u.exec(sequence)?.[1] ?? 0);
 	const rows = Number(/[,;]r=(\d+)/u.exec(sequence)?.[1] ?? 0);
 	if (columns < 1 || columns > 2 || rows !== 1) return null;
-	const line = `${sequence}  `;
+	// Advance past the sprite's rendered cells plus one padding column when adjacent text follows.
+	const line = `${sequence}${" ".repeat(columns + (pad ? 1 : 0))}`;
 	placements.set(placement, { key, line });
 	if (placements.size > MAX_PLACEMENTS) placements.delete(placements.keys().next().value ?? "");
 	return line;
 }
 
 /**
- * Two cells for `id` at the rail slot `placement`: a Kitty sprite when pixels reach the screen, otherwise the
- * sprite's glyph in its role's ink followed by a space, or its ASCII form in ASCII mode.
+ * Icon for `id` at the rail slot `placement`: a Kitty sprite when pixels reach the screen, otherwise the
+ * sprite's glyph in its role's ink, or its ASCII form in ASCII mode. When `pad` is true (default), includes
+ * one column of padding after the icon so sprites never touch adjacent text.
  */
-export const railSprite: RailSpriteRenderer = (id, placement, ascii) => {
+export const railSprite = (id: RailSprite, placement: string, ascii: boolean, pad = true): string => {
 	const sprite = SPRITES[id];
-	if (ascii) return `${pancodeTheme().fg(sprite.tone, sprite.ascii)} `;
-	const pixels = kittyReachesScreen() ? pixelSprite(id, placement, sprite) : null;
-	return pixels ?? `${pancodeTheme().fg(sprite.tone, sprite.unicode)} `;
+	if (ascii) return `${pancodeTheme().fg(sprite.tone, sprite.ascii)}${pad ? " " : ""}`;
+	const pixels = kittyReachesScreen() ? pixelSprite(id, placement, sprite, pad) : null;
+	return pixels ?? `${pancodeTheme().fg(sprite.tone, sprite.unicode)}${pad ? " " : ""}`;
 };
+export const railSpriteRenderer: RailSpriteRenderer = (id, placement, ascii) => railSprite(id, placement, ascii, true);
 
 /** Forget every placement; the next frame draws fresh images. The rail calls this when it is disposed. */
 export function disposeRailSprites(): void {

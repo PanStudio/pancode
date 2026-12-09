@@ -373,11 +373,62 @@ function resultSizeOf(finished: ToolExecutionFinished): Record<string, unknown> 
 
 export function isTruncatedResult(finished: ToolExecutionFinished): boolean {
 	const observation = observationOf(finished);
-	if (observation?.truncated === true) return true;
-	if (resultSizeOf(finished)?.truncated === true) return true;
-	const truncation = detailsOf(finished.result)?.truncation;
-	if (isRecord(truncation) && truncation.truncated === true) return true;
-	return finished.resultSummary?.truncated === true;
+	const details = detailsOf(finished.result);
+	const resultSize = resultSizeOf(finished);
+	const truncation = details?.truncation;
+	const rawTruncated =
+		observation?.truncated === true ||
+		resultSize?.truncated === true ||
+		(isRecord(truncation) && truncation.truncated === true) ||
+		finished.resultSummary?.truncated === true;
+	if (!rawTruncated) return false;
+
+	// An explicit requested line range (offset/limit or tail) is not truncation unless the tool
+	// cut the requested window short (e.g. hit a byte cap or truncated a single overlong line).
+	if (isRecord(finished.args) && (finished.toolName === ToolNames.Read || observation?.unit === "lines")) {
+		const readRange = isRecord(details?.readRange) ? details.readRange : null;
+		if (readRange?.partialLine === true) return true;
+		const limit =
+			typeof finished.args.limit === "number" && finished.args.limit > 0 ? Math.floor(finished.args.limit) : null;
+		const tail = typeof finished.args.tail === "number" && finished.args.tail > 0 ? Math.floor(finished.args.tail) : null;
+		const offset =
+			typeof finished.args.offset === "number" && finished.args.offset > 0 ? Math.floor(finished.args.offset) : null;
+		const shown = numberField(observation, "shownCount");
+		const total = numberField(observation, "totalCount");
+		if (tail !== null) {
+			if (shown === null) return false;
+			const expected = total !== null ? Math.min(tail, total) : tail;
+			return shown < expected;
+		}
+		if (limit !== null) {
+			if (shown === null) return false;
+			const start = offset ?? 1;
+			const expected = total !== null ? Math.min(limit, Math.max(0, total - start + 1)) : limit;
+			return shown < expected;
+		}
+		if (offset !== null && shown !== null && total !== null && offset + shown - 1 >= total) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/** True when `ledgerTail` already states a timeout duration (`timed out after <limit>`), avoiding doubled durations. */
+export function hasStatedTimeoutDuration(finished: ToolExecutionFinished, row: ResolvedToolRow): boolean {
+	if (didNotRun(finished)) return false;
+	const details = detailsOf(finished.result);
+	const status = row.spec.class === "execute" && finished.isError ? commandStatusLine(finished.result) : null;
+	if (stoppedIdle(details, status)) return false;
+	if (details?.timedOut !== true && status?.timedOut !== true) return false;
+	if (row.toolName === "verify") {
+		if (status?.timeoutSeconds !== null && status?.timeoutSeconds !== undefined) return true;
+		return (
+			(typeof details?.timeoutMs === "number" && details.timeoutMs > 0) ||
+			(typeof details?.declaredTimeoutMs === "number" && details.declaredTimeoutMs > 0) ||
+			(typeof row.args.timeout_ms === "number" && row.args.timeout_ms > 0)
+		);
+	}
+	return typeof row.args.timeout_ms === "number" && optionalCompactMs(row.args.timeout_ms) !== null;
 }
 
 export function structuredExitCode(finished: ToolExecutionFinished): string | null {

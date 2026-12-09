@@ -234,7 +234,12 @@ const SEGMENT_CATEGORY: Readonly<Record<string, ContextLedgerCategory>> = {
 	identity: "system",
 	"operating-contract": "system",
 	delegation: "agents",
+	agents: "agents",
+	"agent-definitions": "agents",
+	"agent-roster": "agents",
 	skills: "skills",
+	"bound-skills": "skills",
+	"explicit-skills": "skills",
 	safety: "system",
 	runtime: "system",
 	"tool-contract": "system",
@@ -244,7 +249,12 @@ const SEGMENT_CATEGORY: Readonly<Record<string, ContextLedgerCategory>> = {
 	"agent-fleet-deltas": "agents",
 	"skills-catalog": "skills",
 	memory: "memory",
+	"memory-recall": "memory",
+	"task-memory": "memory",
 	"project-context": "project",
+	"project-handbook": "project",
+	"project-preload": "project",
+	handbook: "project",
 	"context.project-rules": "project",
 	"context.operator-profile": "memory",
 	"context.pancode-repo-awareness": "system",
@@ -267,14 +277,14 @@ const CONTEXT_CATEGORY_LABEL: Readonly<Record<ContextLedgerCategory, string>> = 
 	streaming: "Assistant output",
 };
 
-/** Display order for the content categories and the meter. */
+/** Display order for the content categories and the meter, in prompt order. */
 const CONTENT_ORDER: ReadonlyArray<ContextLedgerCategory> = [
 	"system",
 	"tools",
 	"agents",
 	"skills",
-	"memory",
 	"project",
+	"memory",
 	"messages",
 	"toolResults",
 	"pending",
@@ -287,8 +297,8 @@ const PREFIX_CATEGORIES: ReadonlyArray<ContextLedgerCategory> = [
 	"tools",
 	"agents",
 	"skills",
-	"memory",
 	"project",
+	"memory",
 ];
 
 /**

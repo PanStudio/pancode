@@ -37,6 +37,7 @@ export interface FooterRenderUiContext {
 	readonly compactKeysDoor?: boolean;
 	readonly fleetBandVisible?: boolean;
 	readonly fleetBoardOpen?: boolean;
+	readonly contextBoardShown?: boolean;
 	readonly fleetDenied?: boolean;
 	readonly whisper?: string | null;
 	readonly contextualMoment?: string | null;
@@ -215,6 +216,7 @@ export function projectFooterRenderState(
 		...(ui.compactKeysDoor ? { compactKeysDoor: true } : {}),
 		...(ui.fleetBandVisible ? { fleetBandVisible: true } : {}),
 		...(ui.fleetBoardOpen ? { fleetBoardOpen: true } : {}),
+		...(ui.contextBoardShown ? { contextBoardShown: true } : {}),
 		...(ui.whisper !== undefined ? { whisper: ui.whisper } : {}),
 		...(ui.contextualMoment !== undefined ? { contextualMoment: ui.contextualMoment } : {}),
 	};

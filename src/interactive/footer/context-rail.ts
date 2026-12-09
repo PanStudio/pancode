@@ -71,10 +71,23 @@ export function contextBreakdownForBar(context: ContextOccupancyFacts): ContextU
 	};
 }
 
+function authoritativeContextTotals(context: ContextOccupancyFacts): { used: number | null; window: number | null } {
+	const ledger = context.ledger;
+	if (ledger && (ledger.usedTokens > 0 || context.used !== null)) {
+		return {
+			used: ledger.usedTokens,
+			window: ledger.contextWindow > 0 ? ledger.contextWindow : context.contextWindow,
+		};
+	}
+	return {
+		used: context.used,
+		window: ledger && ledger.contextWindow > 0 ? ledger.contextWindow : context.contextWindow,
+	};
+}
+
 /** The share of the context window currently occupied, in percent; null when either number is unknown. */
 function contextUsagePercent(context: ContextOccupancyFacts): number | null {
-	const used = context.budget ? context.used : (context.ledger?.usedTokens ?? context.used);
-	const window = context.budget ? context.contextWindow : (context.ledger?.contextWindow ?? context.contextWindow);
+	const { used, window } = authoritativeContextTotals(context);
 	return used === null || !window ? null : (used / window) * 100;
 }
 
@@ -85,7 +98,9 @@ function contextOccupancyBar(
 	theme: PancodeTheme,
 	includePercent = true,
 ): string {
-	if (!context.budget && context.ledger) return renderContextMeterBar(context.ledger, cells, theme);
+	if (context.ledger && context.ledger.contextWindow > 0 && (context.ledger.usedTokens > 0 || context.used !== null)) {
+		return renderContextMeterBar(context.ledger, cells, theme);
+	}
 	return buildSegmentedContextBar(
 		theme,
 		cells,
@@ -141,8 +156,7 @@ interface ContextRailForm {
  * empty.
  */
 function contextRailBody(context: ContextOccupancyFacts, theme: PancodeTheme, form: ContextRailForm): string {
-	const used = context.budget ? context.used : (context.ledger?.usedTokens ?? context.used);
-	const window = context.budget ? context.contextWindow : (context.ledger?.contextWindow ?? context.contextWindow);
+	const { used, window } = authoritativeContextTotals(context);
 	if (used === null)
 		return window ? `${theme.fg("counter", formatCount(window))} ${theme.fg("annotation", "window")}` : "";
 	const percent = contextUsagePercent(context);

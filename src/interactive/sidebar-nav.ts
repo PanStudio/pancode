@@ -120,15 +120,9 @@ function canonicalOrResolved(dir: string): string {
 export function sidebarThreadUsage(view: TelemetryView | null, id: string): string {
 	if (!view || view.sessionId !== id) return "";
 	const cost = view.quantity(factRef({ scope: "session", owner: id, metric: "usd" }));
-	const context = view.quantity(factRef({ scope: "context", owner: id, metric: "contextShare" }));
-	return [
-		...(context && "kind" in context.fact && (context.fact.kind === "measured" || context.fact.kind === "estimated")
-			? [`ctx ${context.display}`]
-			: []),
-		...(cost && "coverage" in cost.fact && cost.fact.coverage.measured + cost.fact.coverage.estimated > 0
-			? [cost.display]
-			: []),
-	].join("  ");
+	return cost && "coverage" in cost.fact && cost.fact.coverage.measured + cost.fact.coverage.estimated > 0
+		? cost.display
+		: "";
 }
 
 /** Create the shared, layout-independent Sidebar C controller for one interactive session. */

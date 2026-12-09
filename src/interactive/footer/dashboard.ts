@@ -126,6 +126,8 @@ export interface FooterDashboardDeps {
 	contextProgress?: Component;
 	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
 	isFleetBoardOpen?: () => boolean;
+	/** True while the side context board is visible (hides the HUD's duplicate context budget row). */
+	isContextBoardShown?: () => boolean;
 	isApprovalDocked?: () => boolean;
 	dismissKeyLabel?: string;
 	now?: () => number;
@@ -186,6 +188,8 @@ export interface FooterDashboardRenderState {
 	fleetBandVisible?: boolean;
 	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
 	fleetBoardOpen?: boolean;
+	/** True while the side context board is shown (hides the HUD's duplicate context budget row). */
+	contextBoardShown?: boolean;
 	/** Optional whisper cue for idle Row 2 right slot. */
 	whisper?: string | null;
 	/** Optional one-time contextual moment for Row 2 (takes precedence over whisper cue). */
@@ -204,6 +208,8 @@ export interface FooterDashboardPanel extends FooterPanel {
 	isExpanded(): boolean;
 	setExpanded(expanded: boolean): void;
 	toggleExpanded(): FooterDashboardMode;
+	/** Bind or update the side context-board visibility probe without rebuilding the footer. */
+	setContextBoardShown?(probe: () => boolean): void;
 	decisionHistory?: { available(): boolean; pinned(): boolean; toggle(): void };
 	dispose(): void;
 }
@@ -366,6 +372,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	const terminalRows = () => deps.getTerminalRows?.() ?? process.stdout.rows ?? 40;
 	const welcomeOpen = () => deps.getWelcomeVisible?.() === true;
 	const fleetBoardOpenProbe = () => deps.isFleetBoardOpen?.() === true;
+	let contextBoardProbe: (() => boolean) | undefined = deps.isContextBoardShown;
+	const contextBoardShownProbe = () => contextBoardProbe?.() === true;
 	let pinnedHistorySession: string | null = null;
 	const historySession = (): string | null => {
 		if (pinnedHistorySession !== null && pinnedHistorySession !== deps.getHistorySessionId?.())
@@ -391,8 +399,9 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const extFacts = deps.getExtensionFacts?.();
 		const ws = deps.getWorkspaceLine?.(width);
 		const history = historySession() !== null && deps.isApprovalDocked?.() !== true;
-		if ((!extFacts || extFacts.length === 0) && !ws && !history) return "";
-		return `${extensionFactsKey(extFacts)}\x1d${ws ?? ""}\x1d${history}`;
+		const boardShown = contextBoardShownProbe();
+		if ((!extFacts || extFacts.length === 0) && !ws && !history && !boardShown) return "";
+		return `${extensionFactsKey(extFacts)}\x1d${ws ?? ""}\x1d${history}\x1d${boardShown ? 1 : 0}`;
 	};
 	const view = new FooterView(
 		(width, refreshFacts) => composeFooter(width, refreshFacts),
@@ -509,6 +518,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			compactKeysDoor,
 			fleetBandVisible,
 			fleetBoardOpen,
+			contextBoardShown: contextBoardShownProbe(),
 			...(extensionFacts.length > 0 ? { extensionFacts } : {}),
 			...(workspace ? { workspaceLine: workspace } : {}),
 			...(keyContext ? { keyContext } : {}),
@@ -614,6 +624,11 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			const next = !isExpanded();
 			setExpanded(next);
 			return isExpanded() ? "open" : "closed";
+		},
+		setContextBoardShown(probe: () => boolean) {
+			contextBoardProbe = probe;
+			deckOverrideRev += 1;
+			refresh();
 		},
 		decisionHistory: {
 			available: () => (deps.getHistorySessionId?.() ?? null) !== null,

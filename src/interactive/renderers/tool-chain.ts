@@ -23,13 +23,11 @@ import {
 	ARG_PREVIEW_LIMIT,
 	BODY_INDENT_VISIBLE_WIDTH,
 	CONTENT_INDENT_WIDTH,
-	green,
 	RAIL_ERROR,
 	RAIL_NORMAL,
 	red,
 	SEP,
 	STATUS_ERROR_GLYPH,
-	STATUS_OK_GLYPH,
 	type ToolBodyRenderOptions,
 	type ToolExecutionFinished,
 	type ToolExecutionStart,
@@ -93,7 +91,7 @@ function stepObjectWidth(width: number): number {
  */
 function settledStepLine(step: ToolExecutionFinished, width: number, unresolved = false): string {
 	const row = resolveRow(step);
-	const glyph = step.isError ? red(STATUS_ERROR_GLYPH) : green(STATUS_OK_GLYPH);
+	const prefix = step.isError ? `${red(STATUS_ERROR_GLYPH)} ` : "";
 	const name = styledVerb(sanitizeCallTargetText(row.externalLabel ?? step.toolName), row);
 	const object = row.externalLabel === null ? rowObject(row, step, stepObjectWidth(width)) : "";
 	const scopeText = row.spec.scope?.(row.args, row.context) ?? null;
@@ -105,7 +103,7 @@ function settledStepLine(step: ToolExecutionFinished, width: number, unresolved 
 		: step.outcome === "blocked"
 			? toolMeta(`${SEP}blocked`)
 			: "";
-	return `${glyph} ${name}${object.length > 0 ? ` ${object}` : ""}${scope}${blocked}${unresolved ? "" : ledgerTail(step, row).facts}`;
+	return `${prefix}${name}${object.length > 0 ? ` ${object}` : ""}${scope}${blocked}${unresolved ? "" : ledgerTail(step, row).facts}`;
 }
 
 /** A step that has not run: queued while the chain runs, `not run` once it settled without it. */
