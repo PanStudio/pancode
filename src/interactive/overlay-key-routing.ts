@@ -58,9 +58,6 @@ export type OverlayState =
 interface PermissionOverlayKeyDeps {
 	cancelPermission: () => void;
 	confirmPermission: () => void;
-	/** Whether the card offers its sandbox escape's session option, and choosing it (M-7). */
-	canConfirmPermissionForSession?: () => boolean;
-	confirmPermissionForSession?: () => void;
 	stopTurnFromPermission: () => void;
 	/**
 	 * Whether the card opened too recently for Enter to be an answer to it. A
