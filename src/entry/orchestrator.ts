@@ -16,6 +16,7 @@ import type { RunJsonMainSessionFrame } from "../cli/modes/run-json-schema.js";
 import { RUN_JSON_SCHEMA_VERSION } from "../cli/modes/run-json-schema.js";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import type { PancodeSettings } from "../core/config.js";
+import { startIdleHeapTrim } from "../core/idle-heap-trim.js";
 import { presetLeaves } from "../core/session-routing.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import { prepareBackgroundMemoryModel } from "../domains/memory/background-route.js";
@@ -367,6 +368,7 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 	};
 	const outcome = await runBootPipeline(options, pipelineSeams);
 	if (outcome.kind === "exit") return outcome.result;
+	if (!options.headless) startIdleHeapTrim();
 	if (options.acp) {
 		const { onReady, deferDispatchEngine } = options.acp;
 		// A deferred dispatch engine reaches the ACP front with ready, which starts its load after the binding answer.
