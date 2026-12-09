@@ -177,7 +177,12 @@ const HISTORY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const FOLD_CACHE_FILE = "route-history.json";
 const FOLD_CACHE_FORMAT = 1;
-/** A long session rewrites the file at most this often; a run it sealed since is folded by the next process. */
+/**
+ * The write waits this long after the fold that needs it, so the dispatch that read the history admits its runs first.
+ * A process that exits sooner leaves its newly folded runs for the next process to fold.
+ */
+const FOLD_CACHE_WRITE_DELAY_MS = 2_000;
+/** A long session rewrites the file at most this often. */
 const FOLD_CACHE_WRITE_INTERVAL_MS = 60_000;
 
 /** One sealed run as the fold cache file keeps it: what folding its scope produced, under the key it was folded at. */
@@ -388,20 +393,20 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 		addedSinceRead = true;
 		return adopted;
 	};
-	/** After the caller's synchronous work, so the dispatch that read the history is not held by the write. */
 	const persist = (): void => {
 		if (!unpersisted || persistTimer !== null) return;
-		const wait = Math.max(0, nextPersistAt - Date.now());
-		persistTimer = setTimeout(() => {
-			persistTimer = null;
-			unpersisted = false;
-			nextPersistAt = Date.now() + FOLD_CACHE_WRITE_INTERVAL_MS;
-			writeFoldCache(options.stateDir, cache).catch(() => {
-				// The file is disposable: a failed write costs the next process a fold, nothing more.
-			});
-		}, wait);
-		// The first write lands before a short process exits; a later one never holds a process open.
-		if (wait > 0) persistTimer.unref();
+		persistTimer = setTimeout(
+			() => {
+				persistTimer = null;
+				unpersisted = false;
+				nextPersistAt = Date.now() + FOLD_CACHE_WRITE_INTERVAL_MS;
+				writeFoldCache(options.stateDir, cache).catch(() => {
+					// The file is disposable: a failed write costs the next process a fold, nothing more.
+				});
+			},
+			Math.max(FOLD_CACHE_WRITE_DELAY_MS, nextPersistAt - Date.now()),
+		);
+		persistTimer.unref();
 	};
 	const listRuns = (): string[] => {
 		try {
