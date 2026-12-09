@@ -1103,20 +1103,30 @@ function stripProjectRuntimeTrust(
  * roots and placement go. Its id stays, from the tracked file only: the
  * private local file does not travel with the checkout to another host.
  */
-/** The Option key belongs to the operator's physical keyboard, which no repository describes. */
-function stripProjectOptionAsAlt(
+/**
+ * The Option key belongs to the operator's physical keyboard and linked folders to the operator's disks, neither of
+ * which a repository describes.
+ */
+const USER_ONLY_INTERFACE_KEYS = {
+	optionAsAlt: "the Option key setting is set only in user settings; project value ignored",
+	linkedFolders: "linked folders are set only in user settings; project value ignored",
+} as const;
+
+function stripProjectUserInterface(
 	blob: Record<string, unknown>,
 	origin: SettingsOrigin,
 	issues: SettingsLayerIssue[],
 ): Record<string, unknown> {
-	if (!isRecord(blob.interface) || !Object.hasOwn(blob.interface, "optionAsAlt")) return blob;
-	const { optionAsAlt: _ignored, ...ui } = blob.interface;
-	issues.push({
-		origin,
-		path: "interface.optionAsAlt",
-		message: "the Option key setting is set only in user settings; project value ignored",
-	});
-	return { ...blob, interface: ui };
+	if (!isRecord(blob.interface)) return blob;
+	const ui: Record<string, unknown> = { ...blob.interface };
+	let changed = false;
+	for (const [key, message] of Object.entries(USER_ONLY_INTERFACE_KEYS)) {
+		if (!Object.hasOwn(ui, key)) continue;
+		delete ui[key];
+		changed = true;
+		issues.push({ origin, path: `interface.${key}`, message });
+	}
+	return changed ? { ...blob, interface: ui } : blob;
 }
 
 function stripProjectStore(
@@ -1299,7 +1309,7 @@ function prepareProjectLayers(
 										stripProjectAutonomy(
 											stripProjectFunding(
 												stripProjectJudgeSlots(
-													stripProjectOptionAsAlt(stripProjectStore(raw.blob, origin, issues), origin, issues),
+													stripProjectUserInterface(stripProjectStore(raw.blob, origin, issues), origin, issues),
 													origin,
 													issues,
 													userBlob,

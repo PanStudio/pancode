@@ -51,7 +51,6 @@ export type SidebarMenuAction =
 	| { kind: "inspect-run"; runId: string }
 	/** Resume this exact session. */
 	| { kind: "resume-thread"; sessionId: string }
-	| { kind: "browse-files" }
 	| { kind: "open-settings"; area?: SettingsSectionId }
 	/** Open the goal: its current member, else its most recently active resumable member. */
 	| { kind: "open-goal"; threadId: string }

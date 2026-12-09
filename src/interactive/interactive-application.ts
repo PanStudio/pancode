@@ -23,6 +23,7 @@ import { createContextBoard } from "./context-board.js";
 import { presentContextCommands } from "./context-command-presentation.js";
 import { isTerminalStatus } from "./dispatch-row-model.js";
 import { createExitSummaryCollector } from "./exit-summary-collector.js";
+import { createFolderSource } from "./folder-rail-actions.js";
 import type { InteractiveDeps } from "./interactive-deps.js";
 import { createProcessInteractiveShell, getActiveRenderTrace } from "./interactive-shell.js";
 import { focusedComponent, keyboardOwner } from "./keyboard-owner.js";
@@ -427,6 +428,18 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					getViewportRows: () => Math.max(1, terminal.rows ?? process.stdout.rows ?? 24),
 					requestRender: () => tui.requestRender(),
 					onFocusChange: () => refreshPresentationFooter(),
+					folders: createFolderSource({
+						ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+						notify: (level, text) => notify(level, text, "sidebar:folders"),
+						goals: () => goalNav,
+						mention: (text) => {
+							sidebarRail?.blur();
+							tui.setFocus(editor);
+							editor.insertTextAtCursor(text);
+						},
+						copy: (text) => void appPresentation.commandClipboard.copy(text),
+						reveal: (folder) => sidebarRail?.revealFolder(folder),
+					}),
 					onError: (message) => notify("error", message, "sidebar:error"),
 					onActionOutcome: (result) => {
 						const outcome = result.outcome;
@@ -486,14 +499,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getRows: () => appPresentation.dispatchBoardStore.allLiveRows(),
 		getCurrentSession: () => deps.session?.current() ?? null,
 		getCurrentUsage: (id) => sidebarThreadUsage(deps.telemetry.read?.live() ?? null, id),
-		workspaceActionBlocker: (action) =>
-			action === "resume-thread" ? leaveBlocker() : editor.getText() ? DRAFT_BLOCKER : null,
+		workspaceActionBlocker: leaveBlocker,
 		...(goalNav ? { goals: goalNav } : {}),
 		openThread: (id) => scope.overlayLifecycle.openResumeOverlayState(id),
-		browseFiles: () => {
-			tui.setFocus(editor);
-			editor.handleInput("@");
-		},
 		getSelectedRunId: () => appPresentation.dispatchBoard.selectedRow()?.runId ?? null,
 		getOverlayState: () => scope.overlayLifecycle.getState(),
 		isSearchFocused: () => tui instanceof TuiAltScreen && tui.isSearchFocused,

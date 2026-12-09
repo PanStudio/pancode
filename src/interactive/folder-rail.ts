@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * The side rail's FOLDERS view (product spec §3): a navigator over the folders PanCode can work in, never a file
+ * viewer. It draws the lazily listed tree, owns its selection, scroll and folder menu, and hands menu entries to the
+ * caller's actions. Keys are rail-local: Up/Down move, Right expands or enters, Left collapses or climbs, Enter
+ * toggles, `.` shows dot-folders, Menu, Shift+F10 or `m` opens the menu.
+ */
+import { matchesKey, truncateToWidth, visibleWidth } from "../engine/tui.js";
+import type { FolderNode, FolderTree } from "./folder-rail-tree.js";
+import { GLYPH, padAnsi, pancodeTheme } from "./theme/index.js";
+import { folderMarks } from "./theme/rail-sprites.js";
+
+const MARK = folderMarks();
+
+/** The PC Menu key as xterm (`CSI 29 ~`) and the kitty keyboard protocol report it. */
+const MENU_KEYS: ReadonlySet<string> = new Set(["\x1b[29~", "\x1b[57363u"]);
+
+export interface FolderMenuItem {
+	readonly key: string;
+	readonly label: string;
+	/** Why the entry cannot run on this folder, or absent when it can. */
+	readonly blocked?: string;
+	run(): void;
+}
+
+export type FolderHit =
+	| { readonly kind: "row"; readonly y: number; readonly path: string; readonly chevronEnd: number }
+	| { readonly kind: "menu"; readonly y: number; readonly index: number };
+
+export interface FolderRail {
+	/** Body rows of the view, at most `rows` of them, and where a click lands. */
+	render(width: number, rows: number, focused: boolean): { lines: string[]; hits: FolderHit[] };
+	handleKey(data: string): boolean;
+	/** Left press: a row selects (its chevron toggles), a menu row runs. */
+	press(hit: FolderHit, x: number): void;
+	/** Right press: select the row and open its menu. */
+	context(hit: FolderHit): void;
+	doubleClick(hit: FolderHit, x: number): void;
+	/** Wheel: move the selection `delta` rows. */
+	scroll(delta: number): void;
+	openMenu(): boolean;
+	closeMenu(): boolean;
+	menuOpen(): boolean;
+	/** Show `folder` selected, expanding its ancestors; false outside every root. */
+	reveal(folder: string): Promise<boolean>;
+	hint(): { enter: string | null; extra: string[] };
+}
+
+export function createFolderRail(deps: {
+	tree: FolderTree;
+	menu: (node: FolderNode) => FolderMenuItem[];
+	requestRender: () => void;
+}): FolderRail {
+	const { tree } = deps;
+	let showHidden = false;
+	let selectedPath: string | null = null;
+	let selectedIndex = 0;
+	let top = 0;
+	let menu: { path: string; items: FolderMenuItem[]; index: number } | null = null;
+	/** Body height of the last frame, so keys page and keep the selection in view between frames. */
+	let lastRows = 10;
+
+	const rows = (): FolderNode[] => tree.visible(showHidden);
+
+	const current = (): { list: FolderNode[]; index: number } => {
+		const list = rows();
+		let index = list.findIndex((node) => node.path === selectedPath);
+		if (index < 0) index = Math.max(0, Math.min(selectedIndex, list.length - 1));
+		return { list, index };
+	};
+
+	const select = (node: FolderNode | undefined, list = rows()): void => {
+		if (!node) return;
+		selectedPath = node.path;
+		selectedIndex = Math.max(0, list.indexOf(node));
+		if (menu && menu.path !== node.path) menu = null;
+		deps.requestRender();
+	};
+
+	const selected = (): FolderNode | undefined => {
+		const { list, index } = current();
+		return list[index];
+	};
+
+	const openMenu = (): boolean => {
+		const node = selected();
+		if (!node) return false;
+		menu = { path: node.path, items: deps.menu(node), index: 0 };
+		deps.requestRender();
+		return true;
+	};
+
+	const closeMenu = (): boolean => {
+		if (menu === null) return false;
+		menu = null;
+		deps.requestRender();
+		return true;
+	};
+
+	const runItem = (item: FolderMenuItem | undefined): void => {
+		if (!item || item.blocked !== undefined) return;
+		menu = null;
+		deps.requestRender();
+		item.run();
+	};
+
+	const toggle = (node: FolderNode): void => {
+		if (node.root === "home") return;
+		tree.toggle(node);
+	};
+
+	const menuKey = (data: string): boolean => {
+		if (!menu) return false;
+		if (matchesKey(data, "escape") || matchesKey(data, "left")) return closeMenu();
+		const delta = matchesKey(data, "up") ? -1 : matchesKey(data, "down") ? 1 : 0;
+		if (delta !== 0) {
+			menu.index = Math.max(0, Math.min(menu.items.length - 1, menu.index + delta));
+			deps.requestRender();
+			return true;
+		}
+		if (matchesKey(data, "enter")) {
+			runItem(menu.items[menu.index]);
+			return true;
+		}
+		const shortcut = matchesKey(data, "delete") ? "Del" : data;
+		const item = menu.items.find((entry) => entry.key === shortcut);
+		if (item) {
+			runItem(item);
+			return true;
+		}
+		// Every other key stays with the open menu.
+		return true;
+	};
+
+	const handleKey = (data: string): boolean => {
+		if (menu) return menuKey(data);
+		if (MENU_KEYS.has(data) || matchesKey(data, "shift+f10") || data === "m" || data === "+") return openMenu();
+		if (data === ".") {
+			showHidden = !showHidden;
+			deps.requestRender();
+			return true;
+		}
+		const { list, index } = current();
+		const node = list[index];
+		const step = matchesKey(data, "up")
+			? -1
+			: matchesKey(data, "down")
+				? 1
+				: matchesKey(data, "pageUp")
+					? -lastRows
+					: matchesKey(data, "pageDown")
+						? lastRows
+						: 0;
+		if (step !== 0) {
+			select(list[Math.max(0, Math.min(list.length - 1, index + step))], list);
+			return true;
+		}
+		if (!node) return false;
+		if (matchesKey(data, "right")) {
+			if (!node.expanded) void tree.expand(node);
+			else select(list[index + 1]?.parent === node ? list[index + 1] : node, list);
+			return true;
+		}
+		if (matchesKey(data, "left")) {
+			if (node.expanded && node.root !== "home") tree.collapse(node);
+			else if (node.parent) select(node.parent, list);
+			return true;
+		}
+		if (matchesKey(data, "enter")) {
+			toggle(node);
+			return true;
+		}
+		return false;
+	};
+
+	const nodeOf = (hit: FolderHit): FolderNode | undefined =>
+		hit.kind === "row" ? rows().find((node) => node.path === hit.path) : undefined;
+
+	/** A row's text, styled by role, or in one selection style when `highlight`. */
+	const rowText = (node: FolderNode, width: number, highlight: boolean): { text: string; chevronEnd: number } => {
+		const theme = pancodeTheme();
+		const paint = (token: Parameters<typeof theme.fg>[0], text: string): string =>
+			highlight ? theme.style("selectedOption", text, { bg: "selectionBackground" }) : theme.fg(token, text);
+		if (node.root === "home") return { text: paint("sectionHeading", padAnsi("~", width)), chevronEnd: 0 };
+		const head = `${" ".repeat(node.depth * 2)}${node.root === "linked" ? MARK.link : node.expanded ? MARK.open : MARK.closed} `;
+		const right =
+			node.branch !== null ? `${MARK.branch} ${node.branch}` : node.root === "linked" ? `${MARK.to} ${node.path}` : "";
+		const name = truncateToWidth(`${node.name}/`, Math.max(1, width - visibleWidth(head)), GLYPH.ellipsis, false);
+		const gap = width - visibleWidth(head) - visibleWidth(name) - visibleWidth(right);
+		const tail =
+			gap >= 2 && right
+				? `${" ".repeat(gap - 1)}${right} `
+				: " ".repeat(Math.max(0, width - visibleWidth(head) - visibleWidth(name)));
+		const tone = node.ignored ? "annotation" : node.hidden ? "secondaryDescription" : "body";
+		return {
+			text: `${paint("annotation", head)}${paint(tone, name)}${paint(node.branch !== null ? "commandHint" : "annotation", tail)}`,
+			chevronEnd: visibleWidth(head),
+		};
+	};
+
+	const render = (width: number, height: number, focused: boolean): { lines: string[]; hits: FolderHit[] } => {
+		const theme = pancodeTheme();
+		lastRows = Math.max(1, height);
+		const { list, index } = current();
+		const selectedNode = list[index];
+		if (selectedNode) {
+			selectedPath = selectedNode.path;
+			selectedIndex = index;
+		}
+		if (menu && menu.path !== selectedPath) menu = null;
+		const fit = (text: string): string =>
+			padAnsi(visibleWidth(text) > width ? truncateToWidth(text, width, GLYPH.ellipsis, false) : text, width);
+		/** Draw from row `from`; `shown` is false when the selected row or its open menu fell below the window. */
+		const draw = (from: number): { lines: string[]; hits: FolderHit[]; shown: boolean } => {
+			const lines: string[] = [];
+			const hits: FolderHit[] = [];
+			let shown = false;
+			for (let i = from; i < list.length && lines.length < height; i += 1) {
+				const node = list[i] as FolderNode;
+				const isSelected = i === index;
+				const { text, chevronEnd } = rowText(node, width, isSelected && focused);
+				lines.push(fit(text));
+				hits.push({ kind: "row", y: lines.length - 1, path: node.path, chevronEnd });
+				if (isSelected && menu) {
+					for (const [itemIndex, item] of menu.items.entries()) {
+						const label = `${item.key.padEnd(3)} ${item.label}${item.blocked ? ` (${item.blocked})` : ""}`;
+						const active = itemIndex === menu.index;
+						const body = theme.fg(item.blocked ? "annotation" : active ? "selectedOption" : "commandHint", label);
+						lines.push(fit(`  ${active ? theme.fg("selectedOption", GLYPH.cursor) : " "} ${body}`));
+						hits.push({ kind: "menu", y: lines.length - 1, index: itemIndex });
+					}
+				}
+				if (isSelected) shown = lines.length <= height;
+				const listed = node.children?.filter((child) => showHidden || !child.hidden).length ?? 1;
+				if (node.expanded && !node.loading && listed === 0) {
+					const pad = " ".repeat((node.root === "home" ? 0 : node.depth + 1) * 2 + 2);
+					const why = node.error !== null ? "unreadable" : node.children?.length ? "dot-folders only" : "no folders";
+					lines.push(fit(theme.fg("annotation", `${pad}${why}`)));
+				}
+				if (node.loading) lines.push(fit(theme.fg("annotation", `  Loading${GLYPH.ellipsis}`)));
+			}
+			return { lines: lines.slice(0, height), hits: hits.filter((hit) => hit.y < height), shown };
+		};
+		// Keep the selected row and its open menu inside the window; rows a note adds can push it down, so step on.
+		top = Math.max(0, Math.min(top, index));
+		let frame = draw(top);
+		while (!frame.shown && top < index) frame = draw(++top);
+		const { lines, hits } = frame;
+		while (lines.length < height) lines.push(" ".repeat(width));
+		return { lines, hits };
+	};
+
+	return {
+		render,
+		handleKey,
+		press(hit, x) {
+			if (hit.kind === "menu") {
+				runItem(menu?.items[hit.index]);
+				return;
+			}
+			const node = nodeOf(hit);
+			if (!node) return;
+			select(node);
+			if (x < hit.chevronEnd) toggle(node);
+		},
+		context(hit) {
+			const node = nodeOf(hit);
+			if (!node) return;
+			select(node);
+			openMenu();
+		},
+		doubleClick(hit, x) {
+			const node = nodeOf(hit);
+			// The first press on a chevron already toggled; only the name toggles on a double click.
+			if (node && hit.kind === "row" && x >= hit.chevronEnd) toggle(node);
+		},
+		scroll(delta) {
+			// The wheel walks the selection, so the window follows it the same way the arrows do.
+			if (menu) return;
+			const { list, index } = current();
+			select(list[Math.max(0, Math.min(list.length - 1, index + delta))], list);
+		},
+		openMenu,
+		closeMenu,
+		menuOpen: () => menu !== null,
+		async reveal(folder) {
+			const node = await tree.reveal(folder);
+			if (!node) return false;
+			select(node);
+			return true;
+		},
+		hint() {
+			if (menu) {
+				const item = menu.items[menu.index];
+				return item?.blocked !== undefined
+					? { enter: null, extra: [`${item.label}: ${item.blocked}`] }
+					: { enter: "choose", extra: [] };
+			}
+			const node = selected();
+			return {
+				enter: node && node.root !== "home" ? (node.expanded ? "collapse" : "expand") : null,
+				extra: ["Tab threads", "m menu", `. ${showHidden ? "hide" : "show"} dot-folders`],
+			};
+		},
+	};
+}

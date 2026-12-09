@@ -1127,6 +1127,7 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			"home",
 			"keybindings",
 			"optionAsAlt",
+			"linkedFolders",
 		]);
 		if ("frameRate" in ui) {
 			const parsed = expectInteger(issues, "interface.frameRate", ui.frameRate, {
@@ -1164,6 +1165,12 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			if (!(key in ui)) continue;
 			const parsed = expectEnum(issues, `interface.${key}`, ui[key], allowed);
 			if (parsed !== undefined) (settings.interface as unknown as Record<string, unknown>)[key] = parsed;
+		}
+		if ("linkedFolders" in ui) {
+			const parsed = expectStringArray(issues, "interface.linkedFolders", ui.linkedFolders);
+			if (parsed?.some((folder) => !isAbsolute(folder)))
+				issues.add("interface.linkedFolders", "expected absolute folder paths");
+			else if (parsed !== undefined) settings.interface.linkedFolders = parsed;
 		}
 		if ("keybindings" in ui)
 			settings.interface.keybindings = validateKeybindings(issues, "interface.keybindings", ui.keybindings);

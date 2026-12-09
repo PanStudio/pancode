@@ -425,6 +425,7 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `interface.guiTurnCapacity` | `4` | next desktop app turn when changed in the app's settings; a change made elsewhere applies when the desktop app's server restarts. Range 1 to 16 |
 | `interface.home` | `auto` | restart (next window); `auto` \| `off`; `auto` shows the home screen in new PanCode windows and when starting in a home or system folder, `off` keeps the startup folder prompt |
 | `interface.keybindings` | `{}` | immediately |
+| `interface.linkedFolders` | `[]` | immediately in the side rail's FOLDERS view; the Windows Start menu offers them after its next launcher write (`gui background install`); absolute folder paths shown as extra workspace roots beside the home folder, user settings only |
 | `interface.optionAsAlt` | `auto` | restart: PanTerm applies it when its config is next written (`gui background install`, a new window), the graphical app at its next settings read; `auto` \| `both` \| `left`; which macOS Option key runs shortcuts, user settings only |
 
 ### Integrations

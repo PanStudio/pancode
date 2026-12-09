@@ -163,6 +163,7 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 		case "interface.autoUpdate":
 			return place("chat", "Updates");
 		case "interface.home":
+		case "interface.linkedFolders":
 			return place("workspace", "New windows");
 		case "interface.guiTurnCapacity":
 			return place("chat", "Graphical app");

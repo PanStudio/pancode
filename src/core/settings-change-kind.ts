@@ -10,6 +10,8 @@
 export type ChangeKind = "hotReload" | "nextTurn" | "restartRequired";
 
 const HOT_RELOAD_FIELDS = new Set<string>([
+	// The side rail rereads the user file on every FOLDERS refresh; the Start menu takes it at its next launcher write.
+	"interface.linkedFolders",
 	// C1 / #422: pressure checkpoints and /context read the economic ceiling live.
 	"context.compaction.maxTokens",
 	// Native checkpoint selection is read at each compaction and replay (#423).

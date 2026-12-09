@@ -53,10 +53,7 @@ export type SidebarGoalActionResult =
 	| { status: "blocked"; reason: string }
 	| { status: "unavailable"; reason: string };
 
-export type SidebarGoalAction = Exclude<
-	SidebarMenuAction,
-	{ kind: "inspect-run" | "resume-thread" | "browse-files" | "open-settings" }
->;
+export type SidebarGoalAction = Exclude<SidebarMenuAction, { kind: "inspect-run" | "resume-thread" | "open-settings" }>;
 
 export interface SidebarNavControllerDeps {
 	getCwd: () => string;
@@ -64,8 +61,8 @@ export interface SidebarNavControllerDeps {
 	getCurrentSession: () => SessionMeta | null;
 	getCurrentUsage: (sessionId: string) => string;
 	openThread: (id: string) => void;
-	browseFiles: () => void;
-	workspaceActionBlocker: (action: "resume-thread" | "browse-files") => string | null;
+	/** Why the current conversation cannot be left for another session now, or null. */
+	workspaceActionBlocker: () => string | null;
 	getNeedsInputRunIds?: () => ReadonlySet<string>;
 	getOverlayState: () => OverlayState;
 	/**
@@ -258,14 +255,12 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 
 	const runAction = async (action: SidebarMenuAction): Promise<SidebarActionResult> => {
 		switch (action.kind) {
-			case "resume-thread":
-			case "browse-files": {
-				const reason = modalInputBlocker("opening workspace items") ?? deps.workspaceActionBlocker(action.kind);
+			case "resume-thread": {
+				const reason = modalInputBlocker("opening workspace items") ?? deps.workspaceActionBlocker();
 				if (reason || !yieldSafeOverlay()) {
 					return { kind: "workspace", outcome: { status: "blocked", reason: reason ?? "Finish the active prompt first." } };
 				}
-				if (action.kind === "resume-thread") deps.openThread(action.sessionId);
-				else deps.browseFiles();
+				deps.openThread(action.sessionId);
 				return { kind: "workspace", outcome: { status: "opened" } };
 			}
 			case "inspect-run":

@@ -378,6 +378,11 @@ interface InterfaceSettings {
 	 * left (right Option keeps typing the layout's characters). Read from user settings only.
 	 */
 	optionAsAlt: OptionAsAlt;
+	/**
+	 * Folders outside the home folder that the side rail's FOLDERS view shows as extra roots and the Windows Start menu
+	 * offers beside recent folders. Absolute paths; read from user settings only.
+	 */
+	linkedFolders: string[];
 }
 
 /**
@@ -1157,6 +1162,7 @@ export const DEFAULT_SETTINGS = {
 		home: "auto",
 		keybindings: {} as Record<string, string | string[]>,
 		optionAsAlt: DEFAULT_OPTION_AS_ALT,
+		linkedFolders: [] as string[],
 	} as InterfaceSettings,
 	integrations: {
 		externalAgents: {
