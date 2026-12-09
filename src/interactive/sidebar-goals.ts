@@ -17,6 +17,7 @@ import {
 	moveGoalMember,
 	projectThread,
 	threadForMember,
+	threadHome,
 } from "../domains/session/index.js";
 import type {
 	Evidence,
@@ -84,6 +85,21 @@ export interface GoalNav {
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const blocked = (reason: string): SidebarGoalActionResult => ({ status: "blocked", reason });
+
+/**
+ * The folder a goal's PanTerm tab starts in (product spec §1): its home, or for a goal with no folder its scratch
+ * directory. When that directory cannot be made, the tab starts in `fallback` and `problem` says why.
+ */
+export function goalTabHome<Fallback extends string | undefined>(
+	thread: Thread,
+	fallback: Fallback,
+): { home: string | Fallback; problem: string | null } {
+	try {
+		return { home: threadHome(thread), problem: null };
+	} catch (error) {
+		return { home: fallback, problem: errorText(error) };
+	}
+}
 
 function realFolder(path: string | undefined): string | null {
 	try {
@@ -333,8 +349,8 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 	/** In PanTerm a goal opens in its own tab (product spec §2): focused when open, else resumed in its home folder. */
 	const openGoalTab = async (entry: GoalEntry): Promise<SidebarGoalActionResult> => {
 		const member = entry.row.members.find((meta) => meta.id === entry.row.sessionId) ?? entry.row.members[0];
-		const home = entry.thread.resources?.folders[0] ?? member?.cwd;
-		if (!member || !home) return blocked("This goal has no session or folder to open.");
+		const { home, problem } = goalTabHome(entry.thread, entry.thread.resources?.folders[0] ?? member?.cwd);
+		if (!member || !home) return blocked(problem ?? "This goal has no session or folder to open.");
 		if (sessionLiveOwner(member) !== null) {
 			// Resuming a session another PanCode holds is refused, so only its own tab can show it.
 			const title = pantermTabTitle(entry.row.title);
@@ -345,7 +361,8 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 			}
 		}
 		const result = await openThreadTab({ threadId: entry.row.id, title: entry.row.title, home, sessionId: member.id });
-		return result.ok ? { status: "done" } : blocked(`Could not open its tab: ${result.error}`);
+		if (!result.ok) return blocked(`Could not open its tab: ${result.error}`);
+		return problem === null ? { status: "done" } : blocked(`Opened in ${home}, not its scratch folder: ${problem}`);
 	};
 
 	const openGoal = async (threadId: string): Promise<SidebarGoalActionResult> => {

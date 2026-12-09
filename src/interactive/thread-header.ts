@@ -28,7 +28,7 @@ import { AUTONOMY_LEVELS } from "../lib/autonomy/autonomy.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
-import { type GoalEntry, openElsewhereNotice } from "./sidebar-goals.js";
+import { type GoalEntry, goalTabHome, openElsewhereNotice } from "./sidebar-goals.js";
 import { GOAL_STATE_SPRITE } from "./sidebar-nav-model.js";
 import { pancodeTheme } from "./theme/index.js";
 import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
@@ -224,11 +224,15 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		if (!member || member.id === deps.current()?.id) return;
 		if (sessionLiveOwner(member) !== null) {
 			// Open in another process: its tab, when PanTerm can find one, is where it lives.
-			const home = thread.thread.resources?.folders[0] ?? member.cwd ?? process.cwd();
-			const tab = threadTabsAvailable()
-				? await openThreadTab({ threadId: thread.row.id, title: thread.row.title, home, sessionId })
-				: null;
-			if (!tab?.ok) deps.notify(`Session ${short(member.id)} is open in another terminal; switch to it there.`);
+			if (!threadTabsAvailable())
+				return deps.notify(`Session ${short(member.id)} is open in another terminal; switch to it there.`);
+			const { home, problem } = goalTabHome(
+				thread.thread,
+				thread.thread.resources?.folders[0] ?? member.cwd ?? process.cwd(),
+			);
+			const tab = await openThreadTab({ threadId: thread.row.id, title: thread.row.title, home, sessionId });
+			if (!tab.ok) deps.notify(`Session ${short(member.id)} is open in another terminal; switch to it there.`);
+			else if (problem !== null) deps.notify(`Opened in ${home}, not its scratch folder: ${problem}`);
 			return;
 		}
 		const elsewhere = openElsewhereNotice(member);
