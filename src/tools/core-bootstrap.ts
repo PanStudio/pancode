@@ -99,7 +99,11 @@ function sessionGoalPort(session: SessionContract): TasksThreadPort {
 				evidence: evidence ?? { plan: "unknown", git: "unknown", reasons: [] },
 			});
 			const member = { sessionId: current.id, threadId: thread.id, revision: thread.revision };
-			return { thread, members, row, evidence, member };
+			const folders = (thread.resources?.folders ?? []).map((path) => ({
+				path,
+				problem: path === current.cwd ? null : goals.threadRootProblem(path, current.cwd),
+			}));
+			return { thread, members, row, evidence, member, folders, scratch: goals.threadScratchDir(thread.id) };
 		},
 		busy(row) {
 			if (row.state === "Needs you") return "the operator has an unanswered request on this goal";

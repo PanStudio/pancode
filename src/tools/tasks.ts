@@ -53,6 +53,10 @@ export interface TasksThreadPort {
 		row: ThreadRow;
 		evidence: Evidence | null;
 		member: MemberRef;
+		/** The thread's folders in order (home first), each with why it cannot be a root now, or null. */
+		folders: ReadonlyArray<{ path: string; problem: string | null }>;
+		/** Where a session of a thread with no folder runs. */
+		scratch: string;
 	} | null>;
 	/** Why settling now is refused (live work, operator input outstanding, another member busy), or null. */
 	busy(row: ThreadRow): string | null;
@@ -524,7 +528,30 @@ function evidenceReasons(evidence: Evidence | null): string {
 	return evidence && evidence.reasons.length > 0 ? evidence.reasons.join("; ") : "no recorded evidence";
 }
 
-function renderThreadText({ thread, members, row, evidence, member }: ThreadRead): string {
+function foldersSummary({ thread, folders, scratch }: ThreadRead): string {
+	if (thread.resources === undefined) return "folders: none recorded; each session keeps its own folder";
+	if (folders.length === 0) return `folders: none; sessions run in the scratch folder ${scratch}`;
+	const described = folders.map(
+		({ path, problem }, index) =>
+			`${path} (${index === 0 ? "home" : "root"}${problem === null ? "" : `, refused: ${problem}`})`,
+	);
+	return `folders: ${described.join(", ")}`;
+}
+
+function configSummary(thread: Thread): string {
+	const { routes, autonomy, agents } = thread.config ?? {};
+	const set = [
+		...Object.entries(routes ?? {}).map(([slot, route]) => `route ${slot} ${route}`),
+		...(autonomy !== undefined ? [`autonomy ${autonomy}`] : []),
+		...Object.entries(agents ?? {}).map(([agent, slot]) => `agent ${agent} on ${slot}`),
+	];
+	return set.length === 0
+		? "config: none from this goal; settings come from project local, then user settings"
+		: `config: this goal sets ${set.join(", ")}; anything unset comes from project local, then user settings`;
+}
+
+function renderThreadText(read: ThreadRead): string {
+	const { thread, members, row, evidence, member } = read;
 	const links = linksSummary(thread);
 	const lines = [
 		`goal ${JSON.stringify(row.title)} revision ${thread.revision}`,
@@ -532,6 +559,8 @@ function renderThreadText({ thread, members, row, evidence, member }: ThreadRead
 		`disposition: ${thread.disposition}`,
 		`state: ${row.state}${row.reason ? ` (${row.reason})` : ""}`,
 		...(links ? [`links: ${links}`] : []),
+		foldersSummary(read),
+		configSummary(thread),
 		"members:",
 		...members.map(
 			(meta) =>
