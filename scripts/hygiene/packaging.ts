@@ -54,6 +54,8 @@ const ROOT_ONLY_RESOLVERS = new Set([
 	"src/domains/install/install-method.ts",
 	"src/core/source-pack.ts",
 	"src/core/sandbox/home-reads.ts",
+	// The side rail's Delete refuses any folder holding the running PanCode package.
+	"src/interactive/folder-rail-ops.ts",
 ]);
 const PATH_JOINERS = new Set(["join", "resolve"]);
 
