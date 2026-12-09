@@ -517,8 +517,11 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		switchBranch: (sessionId) => openExisting(sessionId, "switch_branch"),
 		switchTurn(turnId) {
 			if (!state) throw new Error("session.switchTurn: no current session");
-			const nodes = readTreeBundle(state.meta.id).nodes;
-			if (!nodes.some((node) => node.id === turnId)) {
+			// The live ledger view names every message turn; only a miss, or a legacy tree.json turn, reads the file.
+			const known =
+				readCurrentEntries(state).some((entry) => entry.kind === "message" && entry.turnId === turnId) ||
+				readTreeBundle(state.meta.id).nodes.some((node) => node.id === turnId);
+			if (!known) {
 				throw new Error(`session.switchTurn: turn not found: ${turnId}`);
 			}
 			currentTurnId = turnId;
