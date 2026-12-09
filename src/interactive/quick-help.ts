@@ -69,7 +69,6 @@ function powerColumns(wide: boolean, detailed: boolean): { left: QuickHelpRow[];
 	const left: QuickHelpRow[] = [
 		{ key: "/run", verb: wide ? "dispatch parallel workers" : "parallel workers" },
 		{ key: "/loop", verb: wide ? "schedule recurring checks" : "recurring checks" },
-		{ key: "/tasks", verb: wide ? "agent & operator boards" : "task boards" },
 		...(detailed ? [{ key: "/views", verb: "inspect tool calls" }] : []),
 	];
 	const right: QuickHelpRow[] = [
@@ -81,16 +80,30 @@ function powerColumns(wide: boolean, detailed: boolean): { left: QuickHelpRow[];
 	return { left, right };
 }
 
-function actionRows(bindings: QuickHelpKeys, omit: (id: PancodeKeybinding) => boolean): QuickHelpRow[] {
+/**
+ * The five panel keys share one row, `Alt+1–5  Chat Agents Tasks Board Views`, while they still spell one numbered
+ * run; a rebind that breaks the run lists each panel on its own row.
+ */
+function actionRows(bindings: QuickHelpKeys, omit: (id: PancodeKeybinding) => boolean, wide: boolean): QuickHelpRow[] {
 	const menu = new Set((bindings.leaderTargets?.() ?? []).map((target) => target.id));
-	return PANCODE_APP_KEYBINDING_IDS.flatMap((id) => {
+	const rows = PANCODE_APP_KEYBINDING_IDS.flatMap((id) => {
 		if (OFF_CARD.has(id) || omit(id)) return [];
 		const keys = bindings.getKeys?.(id) ?? [];
 		if (keys.length === 0 && !menu.has(id)) return [];
 		const verb = bindings.getLabel?.(id) ?? bindings.getDescription?.(id) ?? "";
 		const key = bindings.actionLabel?.(id) ?? formatKeyLabel(keys[0], "");
-		return verb.length > 0 && key.length > 0 ? [{ key, verb }] : [];
+		return verb.length > 0 && key.length > 0 ? [{ id, key, verb }] : [];
 	});
+	const panels = rows.filter((row) => row.id.startsWith("pancode.panel."));
+	const prefix = panels[0]?.key.slice(0, -1) ?? "";
+	if (panels.length !== 5 || panels.some((row, index) => row.key !== `${prefix}${index + 1}`)) return rows;
+	return rows.flatMap((row) =>
+		row === panels[0]
+			? [{ key: `${prefix}1${GLYPH.range}5`, verb: wide ? "Chat Agents Tasks Board Views" : "panels" }]
+			: panels.includes(row)
+				? []
+				: [row],
+	);
 }
 
 function ruleHeader(menuKey: string, width: number): string {
@@ -222,8 +235,9 @@ function quickHelpBodyRows(
 	// The rule that makes the right column memorable is the card's one description row.
 	const header = menuKey && policy.listDescriptions === "all" ? ruleHeader(menuKey, width) : null;
 	const left = composerRows(menuKey, wide, !omit("pancode.sidebar.toggle"));
-	const right = actionRows(bindings, omit);
+	const right = actionRows(bindings, omit, wide);
 	const powers = powerColumns(wide, policy.provenance);
+	const base = powerColumns(wide, false);
 	const allPowers = [...powers.left, ...powers.right];
 	const column = (rows: ReadonlyArray<QuickHelpRow>, cells: number): string[] => {
 		const keyWidth = Math.min(16, Math.max(0, ...rows.map((row) => row.key.length)));
@@ -250,8 +264,8 @@ function quickHelpBodyRows(
 	if (wide) {
 		// Place Powers directly below the 9 Composer prefix rows inside the left column so 96x39 holds
 		// every prefix, every action, and every power cleanly without `… more in /help` overflow.
-		const basePowers = [...powers.left.slice(0, 3), ...powers.right.slice(0, 3)];
-		const extraPowers = [...powers.left.slice(3), ...powers.right.slice(3)];
+		const basePowers = [...base.left, ...base.right];
+		const extraPowers = [...powers.left.slice(base.left.length), ...powers.right.slice(base.right.length)];
 		const leftHeading = fitRow(theme.style("sectionHeading", "Powers", { bold: true }), leftWidth);
 		const leftAllPowers = [...leftLines, "", leftHeading, ...powerColumn(allPowers, leftWidth)];
 		const leftBasePowers = [...leftLines, "", leftHeading, ...powerColumn(basePowers, leftWidth)];
@@ -269,7 +283,7 @@ function quickHelpBodyRows(
 		const tightNatural = [...tightLead, ...zipCols(leftAllPowers, rightLines)];
 		if (tightNatural.length <= bodyRows) return tightNatural;
 
-		// At detailed 96x39 (19 rows), place /views & /settings below the shorter right Actions column so all 8 fit whole.
+		// At detailed 96x39 (19 rows), place /views & /settings below the shorter right Actions column so every power fits whole.
 		if (extraPowers.length > 0) {
 			const balancedFull = [...fullLead, ...zipCols(leftBasePowers, rightWithExtras)];
 			if (balancedFull.length <= bodyRows) return balancedFull;
