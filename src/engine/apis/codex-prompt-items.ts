@@ -42,17 +42,11 @@ function namespaceCodexTools(payload: Payload): Payload {
 }
 
 /**
- * Pi keys a Codex WebSocket continuation on the session that also becomes
- * `prompt_cache_key`, so a body without one (no session id, cache retention
- * off) is a full request every call and keeps the stock shape. A body with one
- * has the same shape on either transport, so an SSE fallback or a cache
- * keepalive over HTTP reads the prefix the conversation's socket wrote.
+ * Run every caller patch first, then reshape the finished Codex body. Only a body with a `prompt_cache_key` is
+ * reshaped; one without (no session id, cache retention off) has no cache to share and keeps the stock shape. The
+ * shape is the same on either transport, so an SSE fallback or a cache keepalive over HTTP reads the prefix the
+ * conversation's socket wrote.
  */
-function codexCanContinue(payload: Payload): boolean {
-	return typeof payload.prompt_cache_key === "string" && payload.prompt_cache_key.length > 0;
-}
-
-/** Run every caller patch first, then reshape the finished Codex body. */
 export function withCodexPromptItems<T extends StreamOptions | SimpleStreamOptions>(
 	model: Model<Api>,
 	options: T | undefined,
@@ -63,7 +57,8 @@ export function withCodexPromptItems<T extends StreamOptions | SimpleStreamOptio
 		...options,
 		onPayload: async (payload: unknown, currentModel: Model<Api>) => {
 			const base = (await previous?.(payload, currentModel)) ?? payload;
-			return isRecord(base) && codexCanContinue(base) ? namespaceCodexTools(base) : base;
+			const cached = isRecord(base) && typeof base.prompt_cache_key === "string" && base.prompt_cache_key !== "";
+			return cached ? namespaceCodexTools(base) : base;
 		},
 	} as T;
 }
