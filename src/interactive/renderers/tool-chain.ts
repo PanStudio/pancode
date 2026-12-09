@@ -3,7 +3,7 @@
 
 import { tierPolicy } from "../../core/presentation-tier.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { redactSecretString, redactStreamingSecretString, redactToolArgs } from "../../lib/secrets/redaction.js";
+import { redactSecretString, redactStreamingSecretString, redactToolArgsOnce } from "../../lib/secrets/redaction.js";
 import {
 	chainStepToolCallId,
 	type GatewayChainStep,
@@ -110,7 +110,9 @@ function settledStepLine(step: ToolExecutionFinished, width: number, unresolved 
 
 /** A step that has not run: queued while the chain runs, `not run` once it settled without it. */
 function plannedStepLine(step: PlannedChainStep, note: string | null, width: number): string {
-	const row = resolveToolRow(step.capability, redactToolArgs(step.args), undefined, undefined, { cwd: process.cwd() });
+	const row = resolveToolRow(step.capability, redactToolArgsOnce(step.args), undefined, undefined, {
+		cwd: process.cwd(),
+	});
 	const name = toolMeta(sanitizeCallTargetText(row.externalLabel ?? step.capability));
 	const object = row.externalLabel === null ? rowObject(row, null, stepObjectWidth(width)) : "";
 	return `${toolMeta(GLYPH.queued)} ${name}${object.length > 0 ? ` ${object}` : ""}${note === null ? "" : toolMeta(`${SEP}${note}`)}`;
@@ -227,7 +229,7 @@ export function renderChainExecution(
 	}
 	for (const { id, call } of steps) {
 		out.push(...renderOutputMeta(call, width, call.isError, `${call.toolName}${SEP}${id}`));
-		const bashArgs = resolveRow(call).spec.class === "execute" ? asBashArgs(redactToolArgs(call.args)) : null;
+		const bashArgs = resolveRow(call).spec.class === "execute" ? asBashArgs(redactToolArgsOnce(call.args)) : null;
 		out.push(
 			...(bashArgs === null
 				? renderResultBlock(call.result, call.isError, width, opts)

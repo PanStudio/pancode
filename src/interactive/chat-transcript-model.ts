@@ -337,18 +337,18 @@ export type ToolSegment = {
 	 */
 	cardsCancelled?: true;
 	/**
-	 * What a finished call rendered to, so a long live turn pays only for its running calls: every settled row
-	 * re-rendered on each update cost about 5 MB per frame at 320 calls. A finished call has no clock in its rows.
+	 * What a finished call rendered to, by layout, so a long live turn pays only for its running calls: every settled
+	 * row re-rendered on each update cost about 5 MB per frame at 320 calls. A finished call has no clock in its rows.
 	 * `changeSettledCall` drops all of this, and the fold over this call sees its revision move.
 	 */
-	settledRows?: SettledToolRows | undefined;
-	/** The fold this finished call heads, valid while its calls and their revisions are the same. */
-	settledFold?: (SettledToolRows & { calls: number; revisions: number }) | undefined;
+	settledRows?: Map<string, SettledToolRows> | undefined;
+	/** The folds this finished call heads, by layout, each valid while its calls and their revisions are the same. */
+	settledFold?: Map<string, SettledToolRows & { calls: number; revisions: number }> | undefined;
 	/** The Compact fold this finished call joins; undefined until asked. */
 	settledFamily?: ToolFoldFamily | null | undefined;
 	settledRevision?: number;
 };
-type SettledToolRows = { key: string; lines: string[]; body: boolean };
+type SettledToolRows = { lines: string[]; body: boolean };
 /**
  * A turn's terminal-error marker (`[error] ...`, `[aborted] ...`,
  * `[stopped: length] ...`) carried as its own segment so it renders in the

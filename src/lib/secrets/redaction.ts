@@ -1138,3 +1138,19 @@ export function redactToolArgs(value: unknown, key = "", depth = 0): unknown {
 		key,
 	);
 }
+
+const projectedArgs = new WeakMap<object, unknown>();
+/**
+ * `redactToolArgs` for a reader that asks about one call again and again, as every transcript frame does: the
+ * arguments object is projected once. It must not change afterwards. A call's closed arguments never do, and
+ * arguments still streaming reach a renderer as a new object on every delta.
+ */
+export function redactToolArgsOnce(args: unknown): unknown {
+	if (args === null || typeof args !== "object") return redactToolArgs(args);
+	let safe = projectedArgs.get(args);
+	if (safe === undefined) {
+		safe = redactToolArgs(args);
+		projectedArgs.set(args, safe);
+	}
+	return safe;
+}

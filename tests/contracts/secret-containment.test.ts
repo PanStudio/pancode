@@ -2369,6 +2369,37 @@ describe("URL userinfo hold", () => {
 		strictEqual((await viewOf(forming)).match(SECRET_LETTERS), null);
 	});
 
+	test("a settled or aborted call's arguments are redacted once, not on every frame", () => {
+		for (const settle of ["result", "aborted"] as const) {
+			let reads = 0;
+			const args = {
+				get command() {
+					reads += 1;
+					return "curl https://u:ZQXJ@h/r";
+				},
+			};
+			const panel = assistantPanel();
+			panel.applyEvent({ type: "tool_execution_start", toolName: "bash", toolCallId: "c", args } as never);
+			if (settle === "result") {
+				const result = { content: [{ type: "text", text: "ok" }] };
+				panel.applyEvent({
+					type: "tool_execution_end",
+					toolName: "bash",
+					toolCallId: "c",
+					isError: false,
+					result,
+				} as never);
+			} else panel.applyEvent({ type: "agent_end", messages: [{ role: "assistant", stopReason: "aborted" }] } as never);
+			// More layouts than an entry keeps, so the rows are laid out again on every frame.
+			const widths = [120, 110, 100, 90];
+			for (const width of widths) panel.renderRegions(width);
+			const settled = reads;
+			for (let frame = 0; frame < 24; frame += 1) panel.renderRegions(widths[frame % widths.length] as number);
+			strictEqual(reads, settled, settle);
+			strictEqual(plainRows(panel).match(SECRET_LETTERS), null, settle);
+		}
+	});
+
 	test("later text cannot close what a cut-off stream was holding", () => {
 		for (const stopReason of CUT_OFF) {
 			const next = createWorkerProgressFold();

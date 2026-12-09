@@ -11,6 +11,7 @@ import type { OutputStyle } from "../../core/defaults.js";
 import {
 	GAP_ROW,
 	type LiveSplit,
+	renderCallsAhead,
 	renderEntryLines,
 	rowsBudget,
 	segmentsWalked,
@@ -30,7 +31,6 @@ import {
 	type TranscriptViewport,
 	viewportWindow,
 } from "../transcript-runs.js";
-import { RENDERS_PER_ENTRY } from "./cache.js";
 import type { ChatPanelScope } from "./scope.js";
 
 const OUTPUT_STYLE_CYCLE: readonly OutputStyle[] = ["compact", "standard", "detailed"];
@@ -61,15 +61,15 @@ function prerenderEntryOtherStyles(
 	unboundedToolBodies: boolean,
 	bareFences: boolean,
 	copyMarks: boolean,
-): void {
-	const { entryRenderCache } = scope;
+	deadline: number,
+): boolean {
 	const { workerRenderOptions, queuedRows } = scope.workers;
 	for (const style of OUTPUT_STYLE_CYCLE) {
 		if (style === activeStyle) continue;
 		const detail = transcriptDetail(style);
 		const key = `${width}|${rowsBudget(detail, terminalRows)}|${style}|${day}${entry.role === "replayBlock" ? `|${terminalRows}` : ""}`;
-		const renders = entryRenderCache.get(entry);
-		if (renders?.has(key)) continue;
+		if (scope.entryRenderCache.get(entry)?.has(key)) continue;
+		if (!renderCallsAhead(entry, width, unboundedToolBodies, copyMarks, detail, terminalRows, deadline)) return false;
 		const lines = renderEntryLines(
 			entry,
 			width,
@@ -85,14 +85,9 @@ function prerenderEntryOtherStyles(
 			undefined,
 			queuedRows,
 		);
-		const byKey = renders ?? new Map<string, string[]>();
-		byKey.set(key, lines);
-		if (byKey.size > RENDERS_PER_ENTRY) {
-			const oldestKey = byKey.keys().next().value;
-			if (oldestKey !== undefined) byKey.delete(oldestKey);
-		}
-		if (renders === undefined) entryRenderCache.set(entry, byKey);
+		scope.cache.rememberRender(entry, key, lines);
 	}
+	return true;
 }
 
 function armReceiptSettle(scope: ChatPanelScope, deadline: number): void {
@@ -484,6 +479,8 @@ export function createChatFrame(scope: ChatPanelScope) {
 				const key = entry.role === "replayBlock" ? job.heightKey : job.key;
 				let rows = entryRenderCache.get(entry)?.get(key);
 				if (rows === undefined) {
+					if (!renderCallsAhead(entry, job.width, unboundedToolBodies, copyMarks, job.detail, job.terminalRows, deadline))
+						return true;
 					rows = renderEntryLines(
 						entry,
 						job.width,
@@ -553,7 +550,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 			}
 			const aheadMs = now();
 			const day = dateLocal(aheadMs);
-			prerenderEntryOtherStyles(
+			const done = prerenderEntryOtherStyles(
 				scope,
 				entry,
 				transcript[index - 1],
@@ -565,7 +562,10 @@ export function createChatFrame(scope: ChatPanelScope) {
 				unboundedToolBodies,
 				bareFences,
 				copyMarks,
+				deadline,
 			);
+			// A turn with more calls than one step renders stays the next step's entry.
+			if (!done) break;
 		}
 		job.next = index;
 		const more = !blocked && index < transcript.length;

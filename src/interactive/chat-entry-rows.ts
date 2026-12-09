@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { performance } from "node:perf_hooks";
 import { AssistantProseProjection } from "../core/assistant-prose.js";
 /**
  * One transcript entry as rows: operator prompts, error segments, and the turn layout that joins thinking, tool, text
@@ -558,6 +559,18 @@ function settledHeadFor(entry: Extract<TranscriptEntry, { role: "assistant" }>, 
  */
 export type LiveSplit = { heads: readonly (readonly string[])[] | undefined };
 
+/**
+ * Keep `value` as what `key`'s layout rendered to, beside the two layouts kept before it: an entry, and each finished
+ * call in it, holds the three output styles at one width. With one layout kept, the styles rendered ahead each replaced
+ * the one on screen, and the next frame paid for every call of the entry again.
+ */
+export function keepLayout<T>(held: Map<string, T> | undefined, key: string, value: T): Map<string, T> {
+	const kept = held ?? new Map<string, T>();
+	kept.set(key, value);
+	if (kept.size > 3) kept.delete(kept.keys().next().value as string);
+	return kept;
+}
+
 /** Segments walked by `renderEntryLines`; a panel frame counts its own as the rise across the frame. */
 export let segmentsWalked = 0;
 
@@ -637,7 +650,7 @@ export function renderEntryLines(
 	// One model answered the whole turn, so its shell rows need not each name it;
 	// after a failover the row says which of the turn's models asked for it.
 	const nameRequester = (entry.models?.length ?? 0) > 1;
-	const settledKey = `${width}|${rowsBudget(detail, terminalRows)}|${detail.style}|${unboundedToolBodies}|${nameRequester}|${skinEpoch()}`;
+	const settledKey = settledLayoutKey(width, detail, terminalRows, unboundedToolBodies, nameRequester);
 	// Reasoning stays between the prose and actions that surround it, one block
 	// per run of it: stretches that nothing visible separates read as one. A run
 	// is held until the block after it is known, because what follows decides
@@ -888,6 +901,58 @@ export function renderEntryLines(
 	return joinTurnBlocks(blocks, joined);
 }
 
+/** The layout a finished call's rows are a function of. */
+function settledLayoutKey(
+	width: number,
+	detail: TranscriptDetailPolicy,
+	terminalRows: number,
+	unboundedToolBodies: boolean,
+	nameRequester: boolean,
+): string {
+	return `${width}|${rowsBudget(detail, terminalRows)}|${detail.style}|${unboundedToolBodies}|${nameRequester}|${skinEpoch()}`;
+}
+
+/**
+ * Render a settled turn's calls at one layout until `deadline`, each kept on its segment, so the `renderEntryLines`
+ * that follows only joins them. An idle step checked its few milliseconds between entries, and one turn of 167 calls
+ * held the loop for 170 ms. False when time ran out with calls left; the next step picks up after the ones kept.
+ */
+export function renderCallsAhead(
+	entry: TranscriptEntry,
+	width: number,
+	unboundedToolBodies: boolean,
+	copyMarks: boolean,
+	detail: TranscriptDetailPolicy,
+	terminalRows: number,
+	deadline: number,
+): boolean {
+	if (entry.role !== "assistant") return true;
+	const nameRequester = (entry.models?.length ?? 0) > 1;
+	const scope: ToolBlockScope = {
+		segments: entry.segments,
+		blocks: [],
+		width,
+		nowMs: 0,
+		unboundedToolBodies,
+		copyMarks,
+		detail,
+		terminalRows,
+		stopRequestedAt: null,
+		nameRequester,
+		settledKey: settledLayoutKey(width, detail, terminalRows, unboundedToolBodies, nameRequester),
+		queued: undefined,
+		flushBeforeAction: () => {},
+	};
+	for (let segIndex = 0; segIndex < entry.segments.length; segIndex += 1) {
+		const seg = entry.segments[segIndex];
+		if (seg?.kind !== "tool") continue;
+		if (performance.now() >= deadline) return false;
+		segIndex = pushToolBlock(scope, seg, segIndex);
+		scope.blocks.length = 0;
+	}
+	return true;
+}
+
 /** What `pushToolBlock` reads of the turn `renderEntryLines` is rendering, and where it puts the block. */
 interface ToolBlockScope {
 	segments: readonly AssistantSegment[];
@@ -960,8 +1025,8 @@ function pushToolBlock(scope: ToolBlockScope, seg: ToolSegment, segIndex: number
 			family !== "explore" || burst === null ? null : burst === 0 ? 0 : previewBudget(burst, terminalRows);
 		let revisions = 0;
 		for (const call of grouped) revisions += call.settledRevision ?? 0;
-		let fold = seg.settledFold;
-		if (fold === undefined || fold.key !== settledKey || fold.calls !== grouped.length || fold.revisions !== revisions) {
+		let fold = seg.settledFold?.get(settledKey);
+		if (fold === undefined || fold.calls !== grouped.length || fold.revisions !== revisions) {
 			const lines = renderFoldedGroup(
 				family,
 				grouped.map((member) => finishedCall(member, nameRequester)),
@@ -969,20 +1034,14 @@ function pushToolBlock(scope: ToolBlockScope, seg: ToolSegment, segIndex: number
 				previewBudget(detail.invocationRows, terminalRows),
 				burstRows,
 			);
-			fold = {
-				key: settledKey,
-				lines: markActionLead(lines, copyMarks),
-				body: hasToolBody(lines),
-				calls: grouped.length,
-				revisions,
-			};
-			seg.settledFold = fold;
+			fold = { lines: markActionLead(lines, copyMarks), body: hasToolBody(lines), calls: grouped.length, revisions };
+			seg.settledFold = keepLayout(seg.settledFold, settledKey, fold);
 		}
 		blocks.push({ kind: "tool", lines: fold.lines, body: toolBlockGap(fold.body, fold.lines, false, detail) });
 		return end;
 	}
 	scope.flushBeforeAction("");
-	let rows = seg.finished && seg.settledRows?.key === settledKey ? seg.settledRows : undefined;
+	let rows = seg.finished ? seg.settledRows?.get(settledKey) : undefined;
 	if (rows === undefined) {
 		const lines = renderToolSegmentLines(
 			seg,
@@ -994,8 +1053,8 @@ function pushToolBlock(scope: ToolBlockScope, seg: ToolSegment, segIndex: number
 			seg.finished ? null : scope.stopRequestedAt,
 			nameRequester,
 		);
-		rows = { key: settledKey, lines: markActionLead(lines, copyMarks), body: hasToolBody(lines) };
-		if (seg.finished) seg.settledRows = rows;
+		rows = { lines: markActionLead(lines, copyMarks), body: hasToolBody(lines) };
+		if (seg.finished) seg.settledRows = keepLayout(seg.settledRows, settledKey, rows);
 	}
 	// A live dispatch lists every task from its first frame: the ones no worker has started read as queued.
 	const waiting = seg.finished ? [] : (scope.queued?.call(seg, width, detail) ?? []);

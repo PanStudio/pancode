@@ -9,7 +9,7 @@ import { isRecord } from "../../core/type-guards.js";
 import { actionClassWords } from "../../core/views/approval-words.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { redactToolArgs } from "../../lib/secrets/redaction.js";
+import { redactToolArgsOnce } from "../../lib/secrets/redaction.js";
 import { gatewayChainPending, gatewayChainPlan, gatewayChainSteps } from "../../tools/gateway-display.js";
 import {
 	classifyResourceRead,
@@ -292,7 +292,7 @@ export function resolveRow(call: ToolExecutionStart | ToolExecutionFinished): Re
 	const finished = "result" in call ? call : null;
 	const context = { cardAttached: call.cardAttached === true, cwd: process.cwd() };
 	if (isChainCall(call)) {
-		const args = redactToolArgs(call.args);
+		const args = redactToolArgsOnce(call.args);
 		return {
 			spec: CHAIN_ROW,
 			toolName: call.toolName,
@@ -312,7 +312,7 @@ export function resolveRow(call: ToolExecutionStart | ToolExecutionFinished): Re
 				(details.refusal.kind === "unknown_capability" || details.refusal.kind === "tool_surface")));
 	const row = resolveToolRow(
 		call.toolName,
-		redactToolArgs(call.args),
+		redactToolArgsOnce(call.args),
 		details,
 		refusedGateway ? undefined : call.actionClass,
 		context,

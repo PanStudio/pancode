@@ -6,11 +6,11 @@
  * mutation raises, and the drops that a change to an entry, the skin, or the tail calls for.
  */
 
+import { keepLayout } from "../chat-entry-rows.js";
 import type { TranscriptEntry } from "../chat-transcript-model.js";
 import { skinEpoch } from "../theme/tokens.js";
 import type { ChatPanelScope } from "./scope.js";
 
-export const RENDERS_PER_ENTRY = 3;
 /**
  * The cache follows the transcript instead of stopping at a fixed 256
  * entries, which re-rendered everything past the cap on every dirty frame
@@ -68,14 +68,7 @@ export function createChatCache(scope: ChatPanelScope) {
 
 	/** Keep `rows` as `entry`'s render at `key`, within the cache's bounds. */
 	const rememberRender = (entry: TranscriptEntry, key: string, rows: string[]): void => {
-		const renders = entryRenderCache.get(entry);
-		const byKey = renders ?? new Map<string, string[]>();
-		byKey.set(key, rows);
-		if (byKey.size > RENDERS_PER_ENTRY) {
-			const oldestKey = byKey.keys().next().value;
-			if (oldestKey !== undefined) byKey.delete(oldestKey);
-		}
-		if (renders === undefined) entryRenderCache.set(entry, byKey);
+		entryRenderCache.set(entry, keepLayout(entryRenderCache.get(entry), key, rows));
 		const capacity = entryCacheCapacity();
 		while (entryRenderCache.size > capacity) {
 			const oldest = entryRenderCache.keys().next().value;
