@@ -1,13 +1,332 @@
 # Changelog
 
-## Unreleased
+## 0.9.9-rc.1 - 2026-12-08
 
-### Panes, Agents, and Board
+### Upgrading from 0.9.8
 
-- The Agents panel (`Alt+W` / `/fleet`) now includes a full-panel live `feed.jsonl` stream takeover (`l`/Right to open, Esc/Left/`h`/Backspace to return, `t` to expand the task, automatic retry and fleet-step successor follow).
-- Removed the side-by-side workers dock, board dock, `pancode board view`, `/panes show`, `panes(action="show")`, `fleet view --watch`, and the `w` watch-in-pane shortcut. `Alt+W` and `Alt+K` now always toggle the in-process Agents hub and Board panel directly inside PanCode; `/panes open logs` and the `extension` bottom dock remain.
-- Removed `interface.panes.layout`, `interface.panes.workers.ratio`, and `interface.panes.board.ratio` (old keys are reported as unknown). When `interface.panes.files.enabled` is `true` and a pane host is live, PanCode now opens the dedicated `files` tab visibly on boot while keeping keyboard focus in PanCode.
-- When the agent marks a board row linked to an operator task done, its done note is kept on the operator task as a claim, shown in `pancode tasks list`, `/tasks`, the ACP board and the GUI board. An inbox (`.pancode/user-tasks.json`) written after this change carries that `evidence` field, which earlier 0.9.9-dev builds refuse to read: they fail closed and lose nothing. Upgrade every session that shares a project together.
+- The pane host is gone, so these settings keys are removed: `interface.panes.layout`, `interface.panes.inEditorTerminal`, `interface.panes.workers.ratio`, `interface.panes.board.ratio`, `interface.panes.files.enabled`, `interface.panes.files.mode`, `interface.panes.files.profile`, `interface.panes.files.followCwd` and `interface.panes.files.ratio`. `turnControl.hooks` is removed too, and finished detached batches are always collected before an answer.
+- Background roles route only through the active preset's slots, so these keys are removed: `context.memory.connection`, `context.memory.model`, `context.memory.thinkingLevel`, `context.compaction.model`, `safety.judge.connection`, `safety.judge.model`, `chat.steering.triage.connection`, `chat.steering.triage.model`, `chat.steering.triage.thinkingLevel` and `safety.review.connection`. Put those routes in the active preset's `memory`, `compaction`, `judge` and `triage` slots as `connection[/model][:thinking]`. A role whose slot is unset runs on the chat route, so a route kept only in a removed key moves to the chat route after the upgrade.
+- On a home whose recorded version is an earlier release, PanCode removes unknown keys from your `settings.yaml` once, without asking, when the result is valid, and keeps the previous file as `settings.yaml.<previous version>.bak`. `pancode upgrade`, and `install.sh` or `install.ps1` run over an existing install, do this in their post-install step and print the removed keys. After a background update or an install with `--no-post-install`, the first launch does it: the terminal names the removed keys in its upgrade notice, and the first `pancode run` or `pancode acp` names them on stderr.
+- Until then, `pancode doctor` reports those keys as a warning that names the coming removal and backup, not as a failure.
+- A home with no earlier version on record, such as a new home given a copied `settings.yaml`, gets no automatic removal. There a removed key is reported as unknown: the terminal, `pancode run` and `pancode acp` exit 1 naming each key and `pancode doctor --fix --yes`, and the installers refuse to switch, keep the previous version active, and print the new version's `doctor --fix --yes` command to run before you run the installer again.
+- `pancode doctor --fix` removes unknown keys from your `settings.yaml` and from the project's `.pancode/settings.yaml`. It asks first in a terminal, and without one it needs `--yes`. The project file changes only this way, and a project settings file that `pancode doctor --fix` changed must be trusted again with `/trust`.
+- `.pancode/user-tasks.json` stays at format version 1 but can now hold a `blocked` status, a `blockedReason` and `evidence`. PanCode 0.9.8 refuses such a file and leaves it unchanged. Upgrade every PanCode that shares a project's task inbox at the same time.
+- A Copilot conversation saved by the previous Copilot SDK component starts fresh from the transcript instead of resuming.
+
+### Removed and renamed
+
+- Bare `pancode` no longer opens a private herdr pane host. It starts in the terminal it was started in, with no panes notices and no `PanCode workspace ended with exit code` line.
+- `/panes` and the model's `panes` tool are removed, along with the shell, logs and command panes and the `/panes peer` handoffs to other agents.
+- The workers dock, the board dock, `pancode board view`, `fleet view --watch` and the `w` watch-in-pane key are removed. `Alt+W` and `Alt+K` open the Agents and Board panels inside PanCode in every terminal.
+- The files pane is removed, along with `/files`, its subcommands, `Alt+E` in the terminal and its Yazi profile. To look at a file, type `@`, select the file and press `Right`.
+- `pancode panes install`, `pancode programs install herdr` and `pancode programs install yazi` are removed. The installers no longer download herdr, `pancode upgrade` no longer refreshes it, and `pancode uninstall` no longer stops pane hosts. `asciinema` is the only optional program left.
+- `pancode doctor` no longer prints the `external tool herdr`, `external tool yazi`, `files pane profile` or `panes` rows, and `--fix` no longer writes a Yazi profile.
+- Extension panes (`services: { pane: true }`, `ctx.pane` and the `pane_changed` observation) and the `music` extension pack with `/music` are removed.
+- Opening a session over SSH no longer takes over the same session in a local terminal, and `Ctrl+B` then `q` no longer detaches. Several sessions are separate terminals or tabs of a PanCode window.
+- Inside a pane of your own herdr, PanCode still reports its state and session to that herdr and releases the pane on a clean quit.
+- `/view` is now `/views`, with no alias.
+- `←` on an empty composer no longer opens Fleet Runs. `↓`, `Alt+W` and `/fleet` open the Agents panel.
+- The desktop app's `/files` alias is removed. `Alt+E` in its composer still starts an `@` file mention.
+- The maintainer-only `pancode dev` commands are removed: `dev components`, `dev evolve` and `dev flywheel`.
+- A project rule's `excludes:` frontmatter field is no longer read. It never excluded anything from context.
+- PanCode no longer writes 14 process journal kinds that nothing read, including `process.booted`, `domain.loaded` and the `hub.*` lifecycle records. Hub receipts in `hub-receipts.json` remain, and an ordinary launch writes no process journal.
+
+### PanCode's own window
+
+- PanCode ships its own terminal window on Linux x64, WSL, macOS and native Windows x64. The Start Menu, the app menu and `~/Applications/PanCode.app` open PanCode in it, on the home screen.
+- In a PanCode window, an unset `interface.mode` runs `fullscreen`, and an unset `interface.frameRate` follows the refresh rate of the monitor the window is on, also after the window moves to another monitor. Settings marks these values `PanCode window · not set in any file`.
+- Several sessions are tabs of one PanCode window. The tab strip appears once a second tab opens, and window and tab titles show the session name.
+- The window opens maximized on first launch and remembers its size and position.
+- If PanCode exits with an error, the window stays open and shows how it ended until you press a key or close it.
+- The window bundles its own font, so every glyph PanCode draws appears without installing fonts. Its light and dark palettes follow the system appearance.
+- The window, its taskbar or Dock entry, its dialogs and its notifications carry PanCode's name and icon. Notifications appear as native Windows, macOS and Linux notifications.
+- On Windows and WSL, `Ctrl+V` pastes as `Ctrl+Shift+V` does, so dictation tools that send `Ctrl+V` reach PanCode. On Linux and macOS, `Ctrl+V` still goes to PanCode.
+- On Windows and WSL, closing a PanCode window while PanCode runs in it hides the window in the notification area instead of quitting. The notification-area icon shows it again, and its menu offers Open PanCode, New tab and Quit PanCode. A window with nothing running still closes.
+- Under WSL, signing in to Windows starts PanCode hidden in the notification area, so the first Start Menu click finds it already on the home screen.
+- A PanCode window waiting on the home screen moves to a newly installed version when you focus it. A running session never restarts by itself, and `/restart` moves it to the newly installed version.
+
+### Launchers, Start Menu and Jump List
+
+- Linux: the `PanCode` app menu entry opens a PanCode window. Without one, it opens PanCode in your terminal emulator (`$TERMINAL`, then `xdg-terminal-exec`, `x-terminal-emulator` and other common terminals), and with no terminal found it says so in a desktop notification.
+- Linux: the entry's right-click actions are `New PanCode window`, `Open a folder…` (with `zenity` or `kdialog`) and up to five recent project folders.
+- macOS: `~/Applications/PanCode.app` opens a PanCode window, or Terminal.app running PanCode without one.
+- WSL: the Windows Start Menu `PanCode` entry opens a PanCode window running PanCode in your distribution, or the desktop app as before without one.
+- Native Windows: the Start Menu `PanCode` entry opens a PanCode window. When a WSL2 distribution has PanCode installed, the window runs that PanCode, and otherwise native PanCode. Without a PanCode window, the entry opens the desktop app as before.
+- Windows and WSL: the Start Menu entry and the pinned taskbar icon have a Jump List with `New PanCode window`, `Open a folder…` and up to five recent project folders.
+- A recent folder that no longer exists opens PanCode in your home folder, and PanCode says so.
+- On Windows and WSL, `pancode doctor` has a `Start Menu launcher` row naming the entry's target, whether it opens a PanCode window, and the Jump List's entries. It warns when the target is gone or the files are incomplete or changed. `pancode doctor --fix` rewrites an entry that is missing, incomplete or written by an earlier build, and leaves files you edited in place.
+
+### Install, upgrade and uninstall
+
+- `install.sh` and `install.ps1` set up a PanCode window on Linux x64 with glibc 2.28 or later, on WSL x64 (on the Windows side, for your Windows user), on macOS arm64 and x64, and on native Windows x64. Elsewhere, and after an npm, pnpm or Bun install, the installer prints `PanCode will open in your terminal`.
+- The window's archive is checked against the release's `SHA256SUMS` before anything changes. A failed download or check stops the install with `nothing was installed`. An archive that cannot be unpacked still completes the install, which says `PanCode will open in your terminal` and names the command to rerun.
+- An install with `--bundle` (`-Bundle`) sets up the PanCode window from the matching archive beside the bundle, verified by `SHA256SUMS` or its `.sha256` file, with no network call. A bundle without a window archive installs PanCode alone.
+- Releases publish the PanCode window for Linux x64, Windows x64, macOS arm64 and macOS x64 beside the PanCode archives, listed in `SHA256SUMS`.
+- The installers' start prompt offers `1) PanCode (default)`, `2) Desktop app in your browser` and `3) Later`. Choosing 1 starts PanCode in the installing terminal.
+- `pancode upgrade` on an installer install sets up the new release's PanCode window, and rewrites a WSL Start Menu entry that an earlier build wrote differently.
+- After any upgrade path (installer, npm or pnpm in place, a rebuilt checkout, or an automatic update), an idle background desktop app restarts on the new version.
+- Under WSL, `pancode uninstall` removes the Windows copy of the PanCode window that this distribution placed and leaves one another distribution owns. Without Windows interop it says to delete `%LOCALAPPDATA%\PanCode` from Windows.
+- On native Windows, when an open PanCode window still holds its files, `pancode uninstall` says data is removed once the command and any open PanCode window exit, and finishes the removal then.
+- On native Windows, install and uninstall summaries print full Windows paths instead of shortening them with `~`.
+
+### Desktop app
+
+- `pancode gui --listen <ip>` and `pancode gui background install --listen <ip>` also serve the app on one non-loopback IP address of this machine, so a browser on another machine can open it. Host names, `0.0.0.0` and `::` are refused. The launch prints a second link, `From another machine: <link>`, which works once within 10 minutes so it can be carried to the other machine. A loopback launch link still expires after 60 seconds.
+- With `--listen`, the app answers only to `127.0.0.1`, the listen address and the machine's own host name, each with its port. Any other `Host` gets 421. The network address serves plain HTTP, so use it only on a private network such as a tailnet.
+- `pancode gui background status` reports `configuredListen` and `network`. When a foreground `--listen` app is already running for this home, `pancode gui` prints fresh links for it instead of starting another server.
+- A browser stays signed in for 7 days while the server runs, so a laptop that slept or a locked phone comes back without a new link. An expired remembered sign-in shows the reconnect prompt instead of reconnecting forever.
+- The reconnect prompt's `Launch link` field also accepts a bare `#ticket=` fragment and spends it at the page's own address. A full link must still name this page's exact address and port.
+- The machine switcher opens a host's running app for that host's home and installation. When none runs, it starts a private app on the host that exits on disconnect or after 10 idle minutes.
+- A host chosen in the machine switcher shows its pages under `/m/<id>/`, and a window opened from a host's page opens on that host.
+- The Hosts page separates `Open its PanCode` from `Workers for this project`, which says whether the host is ready for this project or why not.
+- `Review` beside an unsent draft in General settings opens the `Report a problem` dialog on that saved draft. An agent's draft opens there too, and `Send report` sends it once you have reviewed its masked text.
+- Every control's accessible name contains its visible label.
+
+### Terminal pages and panels
+
+- PanCode has five panels: Chat, Agents, Tasks, Board and Views. `Alt+1` to `Alt+5` switch between them, as does `Ctrl+G` then `1` to `5`.
+- With an empty composer, `↓` opens Agents and `→` opens Tasks.
+- Agents, Board, Tasks, Views, Settings and the interview share one set of keys. Up and Down move between items, `Tab` and `Shift+Tab` move between sibling sections, `Enter` or `Right` goes one layer in, `Left` or `Backspace` goes one layer out, `PgUp` and `PgDn` page, and `Esc` backs out one layer and then closes the page.
+- Where no text has focus, `k` and `j` also move, `Ctrl+U` and `Ctrl+D` page, `Home` and `End` (or `g` and `G`) jump to the first or last row, `/` focuses the filter and `Space` toggles. In Settings and in the `/views` list, typing filters, so letters such as `j`, `k`, `g` and `G` go into the filter.
+- `/` in the Agents or Board panel stays on the panel instead of starting a slash command.
+- `/views` opens as a full-height page. Its list holds the filter, so typing filters it, `Tab` and `Shift+Tab` change the category, and `Enter` focuses the preview. In the preview, `Left`, `Backspace` or `/` return to the list.
+- In Settings, `Enter` or `Right` opens a section's controls, `Left` or `Backspace` goes back, `Tab` moves to the next section, and any character but Space and `*` starts the filter.
+- In an interview, `Tab` and `Shift+Tab` move between the questions of a round instead of `Left` and `Right`, and `j` and `k` move between options.
+- In fullscreen, every page and rail menu springs open and closed between the composer's rails, and moving between pages carries the rails from where they are.
+- Panels can be left while a tool call waits for approval.
+
+### Agents panel
+
+- `/fleet`, `Alt+W` (`Ctrl+G` then `w`), `Alt+2` and `↓` on an empty composer open the Agents panel. It groups workers and collectives under Needs input, Running and Completed.
+- `Enter` or `Right` on a run opens its detail, and again opens the run's live feed on the full panel. The feed retries by itself and follows a retry or the next step of the same fleet run. `t` expands the task, and `Left`, `Backspace` or `Esc` go back.
+- `Space` opens a steer field under the selected run, so you can steer or reply without leaving the panel. `m` still prefills `@<runId>` in the composer, and `x` pressed twice still cancels.
+- `r` marks every failure the panel lists as read, so the Fleet band stops counting them.
+- A failed attempt stays red until a retry of the same work succeeds, and reads muted after that. A resumed session keeps the retries you asked for.
+
+### Board panel
+
+- The Board panel runs inside PanCode in every terminal and shows the Data, Chart and Experiment views. `/board` and `Alt+K` toggle it, and `Alt+4` switches to it.
+- `/board <view>` opens a view by id or title, and `/board hide` and `/board close` return to Chat.
+- In the Board panel, `Tab`/`Shift+Tab` and `]`/`[` cycle views, `1` to `9` jump to a view, `r` runs the view again and `Esc` closes the panel.
+- An approval or question that arrives while the Board panel is open closes the panel so the card can show.
+- Views reload together after a turn that may have changed files or stored new board facts. Views you are not looking at are marked stale until you open them.
+- A Board opened before the session's first message records that turn's datasets and figures.
+- The Chart view names a figure's path once, under the picture, instead of also in its heading and placeholder.
+- Images in a view draw with Kitty graphics where the terminal supports them, and as half-block cells otherwise.
+
+### Home screen and side rail
+
+- A new PanCode window, or a launch in your home folder or a system folder, opens on a home screen. It lists up to six recent projects, the two newest sessions of each of the first three, and the actions Open a folder, New project and Start here.
+- `interface.home: off` skips the home screen and keeps the startup folder question. It applies from the next window.
+- When an upgrade activates a new build, the home screen relaunches onto it when its window regains focus.
+- In a PanCode window in fullscreen, a Projects and Fleet side rail sits beside the transcript and starts collapsed. `Alt+H` (`Ctrl+G` then `h`), `←` on an empty composer or a click expands it.
+- The side rail lists the current and recent projects and the fleet runs, with runs that need you first. A run opens in the Agents panel, and collapsed, the rail shows how many runs need you.
+- On a terminal that draws Kitty graphics, the home screen shows the Panos mark as an image above the wordmark.
+
+### Composer and @ file references
+
+- `@` ranks files by name: an exact name or stem first, then a name prefix, then a word inside the name, then deeper matches. Shallower tracked files and folders with recent changes rank higher.
+- A bare `@` offers recent and changed files first, and a folder prefix limits the search to that folder.
+- With a file row selected in the `@` list, `Right` opens a read-only viewer of the file above the draft, and `Right` on a folder row opens the folder. Up and Down move the list and the viewer follows, `PgUp` and `PgDn` page the viewer, and `Left` closes it.
+- The viewer reads at most 512 KiB of a file, shows a binary file as one line, and lists a folder's entries.
+- `Alt+C` (`Ctrl+G` then `c`) copies the command on a `bash`, `verify` or `run_script` approval card to the clipboard, with secrets redacted. It does not answer the card.
+
+### Footer, details deck and status line
+
+- The details deck (`Alt+U`) is a stack of labeled rows about the live harness instead of the Route, Work and Context cards. It shows unresolved worker failures, compaction with the tokens it will free, active workers with their slots, background memory and judge calls, the running tool with its sandbox and judge verdict, and the streaming reply's time to first token and token counts.
+- The deck also has budget, loop, YOLO and task rows, the last turn, and the session's tool counts with time spent in tools. Detailed adds a trace row with session tokens and cost against the ceiling.
+- On a terminal smaller than 44 columns or 20 rows, `Alt+U` shows a one-line note saying how much room the deck needs.
+- After `/resume` or a branch switch, the deck's session row counts the whole session's tool calls and errors. The exit summary counts only this visit's.
+- With a `memory` slot in the active preset that names a route other than the chat route, PanCode names each session in 4 to 7 words from your prompts and active tasks. The name shows in the footer, the deck header, the terminal tab title, `/resume`, ACP clients and the desktop app. A name you set with `/rename` always wins, and without such a slot no name is generated.
+- From 80 columns, the idle footer shows the session name on its second row and ends that row with the PanCode wordmark. Operator tasks waiting in this project lead its right side as `Inbox N`.
+- The status line names a running tool by what it does, such as `running shell`, `reading files` or `searching code`. The full command stays in the transcript and `/views`.
+- While a tool call's arguments arrive, the status line and the call's row read `receiving arguments`, then `arguments ready`.
+- The Fleet band and the footer's worker rows show only this session's workers.
+- A worker failure that was never retried, from before your last clean turn, folds into a quiet `N earlier failures` cue. The Agents panel still lists it.
+- Context occupancy past the window reads above 100% without stretching the meter past full, and the deck shows the autocompact trigger from the context ledger.
+
+### Tool calls and transcript
+
+- In Compact, a run of clean reads and searches folds into one summary row. In Standard, up to six of them are listed under one header with their figures aligned to the right edge. In Detailed, each keeps its own row.
+- Standard shows six rows of `bash` output instead of three, and a successful `bash` preview no longer repeats the command.
+- A successful call approved under YOLO shows its auto-approval line only in Detailed or when you open the call. Failed calls, and YOLO chains that left steps unrun, still show it.
+- A call that waited a second or more for approval or hooks shows that time next to its duration, as in `(4s approval, 2s hooks)`.
+- A safety judge verdict appears only on the tool call it reviewed.
+- An answered interview round closes at once instead of waiting for the model's next round.
+- In fullscreen, a transcript you scrolled up stays put when the layout shrinks or you steer mid-stream.
+- In `/tree`, undo while editing a label no longer brings back another turn's label or empties the label you opened.
+
+### Timing
+
+- The turn receipt adds time to first token, time in tools and admission wait when they were measured.
+- `/usage` shows a time row for the session and for each model, split into first token, model, tools, network, harness and admission wait.
+- The exit summary adds time waiting on you, time in tools and admission wait, and Detailed also shows harness time. The deck's last-turn row shows time waiting on you.
+- Worker cards show how long a run queued once the wait reaches one second. An expanded card adds end-to-end time, routing time and how long host checks ran.
+- `/loop status` shows how long the last run took.
+- Dates and times in `/usage`, the activity view, extension and memory views, notices and exported transcripts follow your `TZ`.
+
+### Arena, campaigns and research
+
+- `/arena` runs one prompt on 2 to 4 models side by side in the terminal, as columns or a grid. Contenders stay anonymous until you vote, then each one's model, duration, tokens and cost are shown, and Elo standings build from your votes. Its subcommands are `new`, `run`, `show`, `vote`, `list` and `standings`, and matches are shared with `pancode arena` under `.pancode/data/arena/`.
+- `/campaign` runs a roster of models on one task or inspects a past campaign: a matrix of entries with an inspector, a baseline and candidate compared side by side (`p` pins, `c` compares), a list of campaigns (`l`) and a new-campaign composer (`n`). Its subcommands are `new`, `run`, `show` and `list`, and `run` refuses an `--out` folder that exists and is not empty.
+- `/research` shows a hill-climb campaign's metric over its runs with each run marked kept or rejected, a timeline of iterations with an inspector, and a resampling audit that regrades the results (`g`). With the `extension:research` pack installed it starts, resumes and stops campaigns. Its subcommands are `new`, `start`, `status`, `show`, `report`, `resume` and `list`.
+- `/arena`, `/campaign` and `/research` runs inherit the session's live autonomy and tool ceilings.
+- An extension's run request takes `preset`, passed to the child `pancode run` as `--preset` with only the credentials of the connections that preset names. The `campaign` extension takes `--preset` and a per-entry `preset` in its roster.
+
+### Operator tasks
+
+- `pancode tasks block <uN> <reason>` marks an operator task blocked with a reason, and `pancode tasks unblock <uN>` clears it. When the agent blocks a board row linked to an operator task, the operator task becomes blocked with the row's reason. `pancode tasks list`, `/tasks`, the ACP board and the desktop app's board show the reason.
+- `pancode tasks edit <uN>` changes an open, handed, picked or blocked task. Positional text or `--title` sets the title, `--note` and `--clear-note` set or clear the note, and `--expect`, `--verify` and `--clear-acceptance` change the acceptance.
+- `pancode tasks reorder <uN>` moves a task with `--before <uM>`, `--after <uM>`, `--top` or `--bottom`.
+- `pancode tasks add --note <text>` stores a note with the new task.
+- `pancode tasks hand <uN> --session <id>` hands a task to one session, and `hand` also accepts a task that is already handed or picked. Handing a picked task again removes its board link.
+- `pancode tasks list` hides done and dropped tasks, and `--all` shows them.
+- `/tasks` takes the same verbs: `edit`, `reorder`, `block`, `unblock`, `hand --session` and `add --note`. They also work over ACP.
+- A task handed with `--session` from another terminal starts a turn in that session, or waits as a follow-up while a turn runs. An open `/tasks` page refreshes as the inbox changes.
+- When the agent marks a board row linked to an operator task done, its done note stays on the operator task as the agent's claim. `pancode tasks list`, `/tasks`, the ACP board and the desktop app's board show it.
+- `/tasks` puts live work first in each section: started rows, then rows waiting on their dispatched runs (`waiting on N <agent> runs`), then blocked, then pending. Each row keeps its state word in view and shows one line of its latest note.
+- In `/tasks`, operator tasks list open, handed, picked and blocked tasks in your order. Done and dropped tasks fold into one row that `Enter` opens, newest first.
+- A done board row with no check behind it reads `done` instead of `not checked`.
+- Starting a task on the agent board no longer returns the other active rows to pending. The footer, the details deck and the turn-end watchdog name the row started last.
+- The turn-end watchdog's verifier and `/oracle` runs no longer attach to the board row the agent is working.
+- Sessions and `pancode tasks` commands run from a subdirectory or a linked git worktree share the main checkout's `.pancode/user-tasks.json`. Submodules and nested clones keep their own inbox.
+
+### Presets and routing
+
+- `/preset` prints the resolved route of every role: the route, whether it came from the slot, the chat route or the fleet default, and the model's residency when the connection's last probe knew it. `pancode doctor` prints the same table as a `preset <name>` row, which warns when a background role falls back.
+- PanCode does not send a memory, compaction, judge or triage call to a slot whose model the connection's last probe saw absent or loading. The role runs once on the chat route instead, as it does when a residency guard answers `model_not_resident:` or `residency_unknown`. A refusal re-reads the connection, so a model loaded since is used on the next call.
+- The turn-end watchdog (`safety.review`) dispatches its verifier on the verifier's preset slot.
+- On a LiteLLM connection, an alias the gateway declares as an LM Studio deployment reads its model's residency from the LM Studio server behind it, without sending the gateway's credential.
+
+### Reasoning and thinking control
+
+- On OpenAI-compatible routes, PanCode sends a thinking control only in a form that reaches the backend. It reads a LiteLLM route's reasoning metadata (`supported_reasoning_efforts`, `default_reasoning_effort`, `reasoning_off_reachable`, `allowed_openai_params`) and leaves out a control the route would ignore or has rejected.
+- A requested thinking level that a route does not list runs at the nearest level it does list.
+- When route metadata or a cached probe shows that thinking `off` does not stop reasoning on a route, `off` is no longer offered for it and PanCode says once per session and model that thinking is always on.
+- A LiteLLM route whose output limit equals its context window, or that publishes `output_limit_source: shared-context-ceiling`, no longer has that value applied as its per-request output limit.
+- On a reasoning model, side questions, drafts, judge verdicts and System One calls made with thinking off keep room in their output cap for reasoning, unless `off` is verified to stop reasoning on that route.
+- `pancode doctor --deep` adds a `reasoning <connection>` row for each OpenAI-compatible connection. Paired `max_tokens: 1` probes report whether `off` is supported, unattainable or unknown, which control turns it off, and which reasoning field the route uses. The result is cached for 24 hours and chat requests on that route use it.
+- When a reasoning model spends its whole output cap thinking and stops with no answer, PanCode retries once: one thinking level lower where the route controls effort, otherwise with a higher output cap when the model limit and window allow, otherwise with a reminder to act or answer. The notice says which retry it chose. A reply holding only a stray thinking tag or a short dangling label counts as no answer.
+- A worker's `worker_output_cap_exhausted` detail says `reasoning exhausted output cap before answering` when the round spent its cap thinking.
+- The slow-inference warning on local runtimes counts the output and reasoning tokens the provider reports. Estimated counts are marked `~` and `est. tok/s`, and a cancelled turn shows no warning.
+
+### Providers and runtimes
+
+- The Copilot SDK component is `@microsoft/copilot-sdk` 2.0.8 (was `@github/copilot-sdk` 1.0.26).
+- The Claude Agent SDK component moves to 0.3.337, which bundles Claude Code 2.1.337.
+- PanCode runs on `pi-ai` and `pi-tui` 1.8.0.
+- When PanCode reseeds a Copilot conversation from the transcript, it sends the history as read-only records, in a form the model cannot imitate as tool calls.
+- A Copilot turn builds each step's message digest as events arrive instead of keeping the prompt and a dated copy of it, so long Copilot sessions hold less memory.
+- The stream-stall watchdog counts Copilot's streamed response bytes as progress. After consecutive stream-stall timeouts, PanCode makes one identical retry and then stops, and the notice names the route and thinking level and suggests `/model` or `/thinking`.
+- Near the end of the context window, Codex turns over WebSocket send only the new input instead of the whole conversation.
+- A second Anthropic or Codex browser sign-in on the same callback port no longer fails with `State mismatch.`.
+- Connections to an HTTPS proxy stay on HTTP/1.1, and a connection to an unreachable proxy gives up after 5 seconds.
+- `NO_PROXY` follows undici 8's matching. `example.com` and `.example.com` cover the domain itself, `*.example.com` covers only its subdomains, IPv6 entries match bare or bracketed, and a trailing dot is ignored.
+
+### Prompt cache, compaction and context
+
+- Live host readiness and resource observations reach the model in the turn reminder. The system prompt keeps only host configuration, so a host check no longer changes the cached system prompt.
+- On `llamacpp`, `lmstudio`, `ollama`, `vllm`, `sglang` and `lemonade`, a response that reports cached tokens without a cache-write count records zero cache writes, so its fresh input and cache reads count as measured.
+- When the compaction route cannot fit a summary in its window, PanCode retries the summary once on the chat route if that route's window is larger. The live rail names the fallback route. A Copilot or content-filter refusal does not fall back.
+
+### Project rules and handbooks
+
+- A path-scoped project rule (a `.pancode/rules/**/*.md` file with `paths:`) reaches the session when a successful `read`, `edit` or `write` touches a matching workspace file, once per session. A short rule arrives inline under `# Project rules for files in working context`, and a longer one as a line naming the rule file to read.
+- Workers receive the path-scoped rules and handbook sections that did not fit their prompt, the same way, when they touch a matching file. The run's context provenance records them.
+- A project rule with malformed frontmatter is skipped. Startup reports it as `Project rules: <problem>`, and `/reload prompts` lists it.
+- `pancode config inspect` lists the user handbook `PANCODE.md` from the PanCode config directory with its preload coverage, and `/reload prompts` reloads it.
+- A citation of a definition line that `code_nav` showed is grounded instead of flagged.
+
+### Panos and built-in agents
+
+- Panos's identity prompt gains a Method section. Before investigating, Panos works out what decision the answer feeds, counts evidence by independence, and names the strongest alternative cause before naming a cause.
+- Panos's Voice is rewritten around one reader and locked. A reply opens with its point as a claim you could dispute, names the file, number or command each claim rests on, and makes one recommendation with the strongest argument against it. A handbook, profile, skill or request can add preferences such as language or format, but cannot replace the Voice.
+- The Extensions and sharing guide explains how to layer style on Panos's voice: the user handbook for standing preferences, and skills for switchable styles.
+- The harness prompt tells the model that `[middleware:*]` lines and `<system-reminder>` blocks come from PanCode itself and are not prompt injections.
+- Seven built-in recipes gain a rule that belongs to their job. `architect` states when its recommendation would be wrong, `coder` finds out why odd-looking code exists before changing it, `debugger` rules out the strongest competing cause, `documenter` opens with what the reader can do, `researcher` and `world-knowledge` count sources that trace to one origin once, and `tester` adds a passing control case beside a regression test.
+
+### Steering
+
+- Messages you queue while Panos works reach the model as one framed message in delivery order. Each entry carries its `#id`, its age and `steer` or `later`, and withdrawn or replaced entries are marked. The transcript shows each message as its own row with its `#n` badge.
+- With an empty draft, `Alt+S` sends the leading queued messages together as one framed prompt.
+- A next-slot message wakes a running `monitor` wait or collect, or a detachable attached `dispatch`, without cancelling background workers.
+
+### Hub skills and packs
+
+- `skill:deep-research` runs structured research: decision framing, pass criteria set before the evidence, source vetting, competing explanations and switching values.
+- `skill:report-writing` structures reports, briefs, memos, visual summaries and slide decks around one reader.
+- `arxiv-literature` 0.6.6, `experiment-protocol` 0.3.6, `scientific-debugging` 0.3.6 and `scientific-modernization` 0.4.7 send open research to `deep-research` and write-ups to `report-writing`.
+- `plugin:data-analytics` 0.2.2 moves to plotly 7.2, streamlit 1.68, kaleido 1.5.2 and `excel-mcp-server` 2.3.9.
+- When a pack installs but a program it needs fails to download, the install reports the pack as installed with the program pending and names the `pancode hub enable` command that retries it.
+- `skill:herdr-contained` reaches your Herdr session from a sandboxed PanCode session, where `herdr` otherwise fails with `Operation not permitted`. The agent puts each set of `herdr` commands in a script file that runs unsandboxed only after you approve it on the operator card.
+- The contributor skills `pancode-dev` and `pancode-test` ship with the package and load with `/skill pancode-dev` or `/skill pancode-test`. Inside PanCode's own repository, a main session's first turn loads both unless skills are off.
+
+### Dispatch and fleet
+
+- Commits a dispatched worker or an authoring fleet step wrote carry a `PanCode-Agent: <agent>` trailer when `integrations.git.commitAttribution` is on. A `PanCode-Agent:` line already in the message is replaced.
+- A dispatch `model` that ends in a thinking level, such as `gpt-5:high`, runs that model at that level. A `thinkingLevel` that conflicts with the suffix is refused.
+- A reviewer or verifier that rejects its subject reads `review verdict: fail` or `verifier verdict: fail` in the dispatch and `monitor` trust line.
+- A worker that ran out of context says `ran out of context` first in its outcome, then lists the files it changed.
+- `coder` reports only checks run against its final tree, plus optional `baseline: true` red runs from before the change. A check that failed mid-run and passes on the final tree no longer settles `assurance_compromised`.
+- `/run` says a run is queued for a worker slot only while it still waits for one, not while its worker boots.
+- When a dispatch plan rolls back, a queued worker that never started settles as canceled instead of failed.
+- An external ACP agent with `projectContext: "bounded"` gets the project handbook projected for its role and working paths, capped at 6,000 characters, with rules about PanCode's own tools and recipes left out.
+- `/poll` reports a partial round as `N of M members answered` and names the failed and skipped seats, as `/council` does.
+
+### Headless runs
+
+- A `pancode run` that YOLO stops reports the cause in `run_end` instead of `run_failed`: `autonomous_cap` at exit 4, `judge_streak` at exit 3 and `exploration_stalled` at exit 1.
+- Each run in `run_end.dispatch.runs[]` and `run_end.dispatch.superseded[]` carries `route` (`connectionId`, `wireModelId`, `runtimeId`) and, when dispatch fell back from the route it asked for, `routeWarning`.
+- `pancode run` prints a provider failure as one stderr line. Ctrl-C prints only the signal notice, and the JSON output keeps the cause.
+
+### ACP
+
+- A loop or scheduled job's notices (a matched condition, a pause, the end of the job) reach ACP clients as `session_info_update` notices marked `_meta["pancode/notice"]`, without subscribing to `job.changed`.
+- A prompt that a YOLO cap stops ends with stop reason `max_turn_requests`. Send a new message to continue.
+- Opening or switching to a long session over ACP replays it at the pace the client reads, instead of closing the connection with `ACP output buffer exceeded byte limit`.
+
+### Sessions
+
+- `pancode session inspect <id> [--json]` shows one open session: its id or name, state, owner, route, heartbeat and what it is doing, including any approval or question card waiting on you with its tool, reason, target and options. `<id>` can be an id, a unique prefix or a session name.
+- `pancode session list` has an `ACTIVITY` column showing `working`, `idle`, or what the session waits on, such as `awaiting-approval:bash`.
+- The `waitingOn` object in a `--session-file` record also carries the card's `kind`, `requestId`, `actionClass`, `origin`, `reason`, `target` and `options`.
+- New sessions no longer write `tree.json`. PanCode builds the turn tree from `current.jsonl`, and a 0.9.8 session that has only `tree.json` still opens.
+- A long-lived PanCode process that goes idle for 30 seconds releases its grown young-generation heap once. A resumed session's resident memory went from about 358 MB to 213 MB.
+- Resuming a session whose previous process died without a clean close no longer exits with code 143 on the first heartbeat.
+- When the agent drafts a report in an attended terminal session, the masked review opens once the turn ends, and keys typed during the turn do not act on it. If the review cannot open, a notice points at `/report send <id>`.
+
+### Safety
+
+- `safety.limits.autonomousToolCalls` is a soft cap. It does not count `finish`, a parallel batch that already started finishes before the pause, and a turn that already finished completes normally before the next autonomous run starts paused.
+- Once a YOLO cap is reached, automatic provider retries and context rollovers stop too, so nothing sends another request until you continue.
+- A user `before_tool` command hook runs without freezing the terminal. If it times out, fails to launch or is refused by the sandbox, the tool call is blocked.
+- A lone `&` and subshells count as shell operators everywhere. Without a sandbox, `rm src/a.ts & ./evil.sh` asks for approval instead of running as a recoverable delete.
+- At default autonomy, an execute-class MCP tool served over HTTP and an execute-class MCP resource tool ask before running, as stdio MCP execute tools do.
+- A file tool's target that is swapped for a symlink between admission and the write is always refused.
+- When a command is too complex for the credential floor to rule out a read of PanCode's credential store, the refusal says so and suggests splitting the work.
+- A sandboxed worker cannot write the workspace's `dist/` directory unless its `write_roots` name `dist/`.
+- A scheduled command job is checked again at each launch, for its command and each condition command, against the current sandbox, unattended mode and safety rules. Approving the job does not approve the command it runs.
+- On Linux, the `bash` idle watchdog (`safety.limits.bashIdleTimeoutMs`) treats a silent command whose process tree used under 1% of one CPU core as idle, so a hung test run is stopped.
+- With `safety.sandboxUnixSockets: block`, the default, a contained command that fails because it was refused a Unix socket gets a hint naming the refused socket and the `unsandboxed: true` rerun, instead of advice about writable roots.
+- On Linux, a desktop app directory installed with `pancode gui background install --directory` outside the state directory is hidden from contained commands, as the default location is, so they cannot read its launch token.
+- A PanCode started from another PanCode's shell removes from `PATH` only the git shim directories PanCode wrote, on Windows too. `bash` checks sourced names against the same `PATH` the command runs with.
+
+### Terminal motion and rendering
+
+- The PanCode mark is the facet triad `◥▼◤` (`[V]` in ASCII mode) in the session header, the home screen, the exit summary, the deck and the status line. In truecolor the activity mark animates across the three facets in step with the shimmer.
+- `interface.frameRate` sets the target frame rate for terminal updates, an integer from 1 to 1000 with default `60`, and applies at once. Streaming, scrolling and all motion run on this one clock, and Terminal.app stays at 10 updates a second.
+- Color motion and the approval and interview countdown bar update on every frame.
+- `pancode doctor` in a PanCode window, and `/doctor` in a session, show a `terminal` row with the effective `interface.mode` and `interface.frameRate` and where each came from. In a session it adds the live render rate, the peak and the frames dropped, and in a PanCode window the monitor's refresh rate.
+- Under GNU screen, PanCode uses the 256-color palette even when `COLORTERM=truecolor` is inherited, unless `TERM` ends in `-direct`. Inside tmux, truecolor is kept.
+- Long turns with many tool calls render and scroll much faster in fullscreen. The footer's branch updates as soon as you switch branches or return to the window instead of on a 5-second poll.
+- The desktop notification for a waiting approval or question reads `waiting for you` instead of `approval needed`.
+
+### Security
+
+- `@hono/node-server` is pinned to 2.1.11 for GHSA-8wcc-wqxr-28qp and GHSA-qhm2-7mpr-ghjp.
+- `@modelcontextprotocol/sdk` is pinned to 1.32.2 for GHSA-46jr-4wx8-v453, GHSA-22jm-h49p-29qw, GHSA-rvq5-wwqv-78pq and GHSA-6prh-2h8m-c8cw.
+- `cross-spawn` is pinned to 7.1.2, which runs batch files found on `PATH` again.
+- `undici` moves to 8.14.1, which closes the advisories that affected 7.30.2. Model connections stay on HTTP/1.1.
 
 ## 0.9.8 - 2026-12-05
 
