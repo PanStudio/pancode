@@ -114,7 +114,13 @@ export function createAppPresentation(scope: ApplicationScope) {
 				current: () => deps.session?.current() ?? null,
 				settings: () => {
 					const settings = deps.getSettings?.();
-					return settings ? { model: settings.chat.model, autonomy: settings.safety.autonomy } : null;
+					return settings
+						? {
+								model: settings.chat.model,
+								autonomy: settings.safety.autonomy,
+								yoloAccepted: settings.safety.yoloAccepted,
+							}
+						: null;
 				},
 				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
 				resume: async (sessionId) => {

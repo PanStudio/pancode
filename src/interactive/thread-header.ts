@@ -40,8 +40,8 @@ export interface ThreadHeaderDeps {
 	/** The current thread with its live projection, or null before a session exists. May read the disk. */
 	read(rescan: boolean): GoalEntry | null;
 	current(): SessionMeta | null;
-	/** The effective chat model and autonomy, thread layer included. */
-	settings(): { model: string | null; autonomy: string } | null;
+	/** The effective chat model and autonomy, thread layer included, and whether the user file accepted yolo. */
+	settings(): { model: string | null; autonomy: string; yoloAccepted: boolean } | null;
 	ask: AskUserHandler;
 	/** Resume a member in this process; returns why it cannot, or null. */
 	resume(sessionId: string): Promise<string | null>;
@@ -190,8 +190,9 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			next = { ...config, routes: value ? { ...routes, chat: value } : routes };
 			if (Object.keys(next.routes ?? {}).length === 0) delete next.routes;
 		} else if (index === 1) {
-			// Yolo stays behind its own activation gate (#407); a thread may only pin the default level or inherit.
-			const levels = AUTONOMY_LEVELS.filter((level) => level !== "yolo");
+			// Yolo stays behind its activation gate (#407): a thread offers it only once the user file accepted it, the
+			// same acceptance the thread settings layer requires before it applies a thread's yolo.
+			const levels = AUTONOMY_LEVELS.filter((level) => level !== "yolo" || effective?.yoloAccepted === true);
 			const level = await ask("Autonomy", "Autonomy for this thread", [...levels, "Inherit"]);
 			if (!level?.option) return;
 			const { autonomy: _autonomy, ...rest } = config;
