@@ -11,18 +11,19 @@ src/
 ├── acp/             # ACP server, wire types, stdio transport, delegation client for ACP peers
 ├── cli/             # pancode subcommands, argument parsing, headless run modes
 ├── core/            # config/state paths, event bus, defaults, domain loader, shared primitives
-├── domains/         # 32 feature-domain directories, loaded through manifests or imported as libraries
+├── domains/         # 31 feature-domain directories, loaded through manifests or imported as libraries
 ├── engine/          # agent loop, runtime adapters, worker runtime, pi-ai/pi-tui library boundary
 ├── entry/           # orchestrator bootstrap wiring (bootOrchestrator) and its boot stages under entry/boot
 ├── interactive/     # TUI panels, overlays, key routing, dashboard
-├── lib/             # domain-free shared libraries (autonomy, call-target, fragments, heartbeat, image,
-│                    #   output-mask, herdr, programs, scratch-roots, secrets, turn-control,
-│                    #   validation-wrappers, worker-wire)
+├── lib/             # domain-free shared libraries (arena, autonomy, call-target, campaign, fragments,
+│                    #   heartbeat, herdr, image, output-mask, panterm, programs, research,
+│                    #   scratch-roots, secrets, turn-control, validation-wrappers, worker-wire)
 ├── session-control/ # surface-neutral chat loop, turn lifecycle, slash-command specifications
 ├── tools/           # built-in tool specs and registry admission boundary
 └── worker/          # worker subprocess entry and runtime rehydration
 apps/
-└── pancode-gui/     # separate workspace package: the graphical application
+├── pancode-gui/     # separate workspace package: the graphical application
+└── panterm/         # PanTerm, the terminal window: a patch queue over a pinned Rio release (Rust, built apart)
 packages/
 ├── scidata/         # @pancode/scidata, the scientific data library behind the data tools
 ├── sdk/             # @pancode/sdk, the extension API
