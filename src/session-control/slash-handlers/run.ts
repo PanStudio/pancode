@@ -472,8 +472,8 @@ function oracleCrossLineageRoute(
 	ctx: SlashCommandContext,
 	main: { connection: string | null; model: string | null },
 ): { connection: string; model: string } | null {
-	const presets = ctx.getPresets?.();
-	if (presets && agentRoute({ presets }, ORACLE_AGENT_ID).route !== null) return null;
+	const routing = ctx.getRouting?.();
+	if (routing && agentRoute(routing, ORACLE_AGENT_ID).route !== null) return null;
 	let statuses: ReturnType<ProvidersContract["list"]>;
 	try {
 		statuses = ctx.providers.list();

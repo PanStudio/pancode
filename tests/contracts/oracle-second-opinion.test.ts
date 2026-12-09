@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AcpCommandHost, acpCommandControl } from "../../src/acp/commands.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { PresetSettings } from "../../src/core/presets.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/index.js";
@@ -106,7 +107,7 @@ function oracleHost(options: { refusePinned?: boolean; presets?: PresetSettings;
 		oracleBriefing: () => ({ decisions: [], tasks: [], compactionSummary: null }),
 		getChatConnection: () => "gw",
 		getChatModel: () => options.chatModel,
-		getPresets: () => options.presets ?? { use: null },
+		getRouting: () => ({ ...DEFAULT_SETTINGS, presets: options.presets ?? { use: null } }),
 	};
 	return { host, requests, notes };
 }

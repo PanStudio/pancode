@@ -355,7 +355,14 @@ export async function runDoctorModelChecks(
 		{ getRuntimeRegistry, closestRuntimeId },
 		{ registerBuiltinRuntimes },
 		{ loadPluginRuntimes },
-		{ listKnownModelsForRuntime, readConnectionModelSnapshot, runtimeEnforcement, runtimeListsModelsLive },
+		{
+			formatPresetRoleRow,
+			listKnownModelsForRuntime,
+			presetRoleRows,
+			readConnectionModelSnapshot,
+			runtimeEnforcement,
+			runtimeListsModelsLive,
+		},
 	] = await Promise.all([
 		import("../../providers/registry.js"),
 		import("../../providers/runtimes/builtins.js"),
@@ -627,5 +634,26 @@ export async function runDoctorModelChecks(
 		}
 	}
 	const compWin = compactionWindowFinding(settings, snapshots, observations);
-	return [...findings, ...(compWin ? [compWin] : []), ...(await systemOneFindings(registry, findings, observations))];
+	// The table `/preset` prints, from what this sweep's probes saw.
+	const roleRows =
+		settings.presets.use === null
+			? []
+			: presetRoleRows(settings, (id) => ({ discoveredModelStates: observations.get(id)?.probe.modelStates ?? null }));
+	const roles: DoctorFinding[] =
+		roleRows.length === 0
+			? []
+			: [
+					{
+						ok: true,
+						...(roleRows.some((row) => row.fallback !== null) ? { level: "warn" as const } : {}),
+						name: `preset ${settings.presets.use}`,
+						detail: roleRows.map(formatPresetRoleRow).join("; "),
+					},
+				];
+	return [
+		...findings,
+		...(compWin ? [compWin] : []),
+		...roles,
+		...(await systemOneFindings(registry, findings, observations)),
+	];
 }

@@ -176,7 +176,7 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 		reportHost: lazyReportTextHost(reportSession),
 		getChatConnection: () => getCurrentSettings().chat.connection,
 		getChatModel: () => getCurrentSettings().chat.model,
-		getPresets: () => getCurrentSettings().presets,
+		getRouting: () => getCurrentSettings(),
 		applyPreset: (name) => {
 			const next = structuredClone(getCurrentSettings());
 			next.presets.use = name;

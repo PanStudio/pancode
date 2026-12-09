@@ -144,7 +144,7 @@ export const ACP_COMMAND_RULES: ReadonlyArray<AcpCommandRule> = BUILTIN_SLASH_CO
 const COMMAND_REQUIREMENTS: Record<string, ReadonlyArray<keyof AcpCommandHost>> = {
 	eggs: ["eggsCommand"],
 	// Advertised only where the session can switch: a listing alone would offer a switch that cannot happen.
-	preset: ["getPresets", "applyPreset"],
+	preset: ["getRouting", "applyPreset"],
 	doctor: ["runDoctor"],
 	share: ["listWorkerRuns", "submitOperatorNote"],
 	fleet: ["listWorkerRuns", "submitOperatorNote"],
@@ -342,7 +342,7 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 			| "getChatModel"
 			| "getChatConnection"
 			| "getDecisionBoard"
-			| "getPresets"
+			| "getRouting"
 			| "applyPreset"
 			| "importShareArchive"
 			| "isTurnInFlight"
@@ -820,7 +820,7 @@ function sessionCommandContext(
 		...(host.operatorMemory ? { operatorMemory: host.operatorMemory } : {}),
 		...(host.getChatConnection ? { getChatConnection: host.getChatConnection } : {}),
 		...(host.getChatModel ? { getChatModel: host.getChatModel } : {}),
-		...(host.getPresets ? { getPresets: host.getPresets } : {}),
+		...(host.getRouting ? { getRouting: host.getRouting } : {}),
 		...(host.applyPreset ? { applyPreset: host.applyPreset } : {}),
 		...(host.getAutonomy ? { getAutonomy: host.getAutonomy } : {}),
 		...(host.isTurnInFlight ? { isTurnInFlight: host.isTurnInFlight } : {}),

@@ -249,7 +249,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		providers: deps.providers,
 		getChatConnection: () => deps.getSettings?.().chat.connection,
 		getChatModel: () => deps.getSettings?.().chat.model,
-		getPresets: () => deps.getSettings?.().presets ?? { use: null },
+		getRouting: () => deps.getSettings?.(),
 		applyPreset: (name) => {
 			const settings = deps.getSettings?.();
 			if (!settings || !deps.commitSetting) return false;

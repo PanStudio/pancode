@@ -112,6 +112,7 @@ export function presetAgentPin(
 /** The roles that run beside the chat plane: on their preset slot when the active preset sets it, else on the chat route. */
 export const SIDE_SLOTS = ["memory", "compaction", "judge", "triage"] as const satisfies ReadonlyArray<PresetSlot>;
 export type SideSlot = (typeof SIDE_SLOTS)[number];
+export const isSideSlot = (slot: PresetSlot): slot is SideSlot => (SIDE_SLOTS as ReadonlyArray<string>).includes(slot);
 
 /** `slot` when the active preset sets the slot, `chat` when the role follows the chat route. */
 export type SideRoute = {

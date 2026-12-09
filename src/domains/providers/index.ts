@@ -85,6 +85,7 @@ export {
 	thinkingLevelDisplayWord,
 	thinkingLevelFromChoiceLabel,
 } from "./model-runtime-capabilities.js";
+export { formatPresetRoleRow, type PresetRoleRow, presetRoleRows } from "./preset-roles.js";
 export {
 	type PairedReasoningProbeOptions,
 	type PairedReasoningProbeResult,
