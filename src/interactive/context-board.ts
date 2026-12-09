@@ -4,7 +4,7 @@ import { formatCount } from "../core/format-time.js";
 import type { CacheReportV1 } from "../core/telemetry/dto.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ContextPrunedPayload } from "../core/telemetry/live-events.js";
-import { usageFigure, usageUnmeasured } from "../core/views/usage-words.js";
+import { usageFigure, usageKnownAmount, usageUnmeasured } from "../core/views/usage-words.js";
 import type { ContextLedger, ContextLedgerCategory } from "../domains/session/context-ledger.js";
 import type { TelemetryReadModel, TelemetryView } from "../domains/telemetry/contract.js";
 import { truncateToWidth } from "../engine/tui.js";
@@ -63,8 +63,8 @@ const DROP_FRAMES = 6;
 const CLEAR_FRAMES = 4;
 const FRAME_MS = 45;
 const MIN_MAIN_COLUMNS = 60;
-/** Title, floor, legend, used, three score rows and two hint rows. */
-const NON_WELL_ROWS = 9;
+/** Title, floor, legend, used, the session heading and its three rows, and two hint rows. */
+const NON_WELL_ROWS = 10;
 
 function emptyState(): BoardState {
 	return {
@@ -162,12 +162,8 @@ function seedState(messages: ReadonlyArray<AgentMessage>, ledger: ContextLedger)
 	return state;
 }
 
-function cellToken(kind: BlockKind, index: number, hot: boolean): PancodeToken {
-	if (hot) return kind === "reply" ? "attention" : "warning";
-	if (kind === "pin") return "meterSystem";
-	if (kind === "summary") return "meterMemory";
-	return index % 2 === 0 ? "meterResults" : "meterConversation";
-}
+/** A cell's colour and whether it is dimmed: the hue says cached or prefilled again, the dim tells pieces apart. */
+type Tone = readonly [PancodeToken, boolean];
 
 function wellWidth(columns: number): number {
 	return Math.max(8, Math.min(12, Math.floor(columns / 10)));
@@ -184,22 +180,21 @@ interface Frame {
 	rows: number;
 }
 
-/** Colour runs of same-token cells as one span each. */
-function paintRuns(cells: ReadonlyArray<[PancodeToken, string]>): string {
+/** Colour runs of same-tone cells as one span each. */
+function paintRuns(cells: ReadonlyArray<readonly [Tone, string]>): string {
 	const theme = pancodeTheme();
 	let out = "";
 	let start = 0;
 	for (let index = 1; index <= cells.length; index += 1) {
-		if (index < cells.length && cells[index]?.[0] === cells[start]?.[0]) continue;
-		const token = cells[start]?.[0];
-		if (token)
-			out += theme.fg(
-				token,
-				cells
-					.slice(start, index)
-					.map(([, text]) => text)
-					.join(""),
-			);
+		const [token, dim] = cells[start]?.[0] ?? [];
+		if (index < cells.length && cells[index]?.[0][0] === token && cells[index]?.[0][1] === dim) continue;
+		if (token) {
+			const text = cells
+				.slice(start, index)
+				.map(([, glyph]) => glyph)
+				.join("");
+			out += theme.style(token, text, { dim: dim === true });
+		}
 		start = index;
 	}
 	return out;
@@ -223,17 +218,24 @@ function paintWell(frame: Frame): string[] {
 	const breakRow = state.breakAt !== null && !animation ? Math.floor(state.breakAt / perCell / width) : -1;
 	const flashOn = animation?.type === "clear" && animation.frame % 2 === 0;
 	// A summary is often smaller than a cell; every cell it touches draws dense, so a compaction always leaves its mark.
+	// The tone flips at each block that owns a cell's middle: a reply too small to draw, or one the next prompt no
+	// longer carried, never leaves two neighbouring pieces in one tone.
 	const summaries: Array<[number, number]> = [];
+	const dimmed: boolean[] = [];
 	let offset = 0;
+	let dim = true;
 	for (const block of blocks) {
 		if (block.kind === "summary") summaries.push([offset, offset + block.tokens]);
+		const firstMiddle = (Math.ceil(offset / perCell - 0.5) + 0.5) * perCell;
 		offset += block.tokens;
+		if (firstMiddle < offset) dim = !dim;
+		dimmed.push(dim);
 	}
-	// The falling piece: a wide slab for new input, a narrow column for a reply, landing on the stack's surface.
-	let piece: { left: number; top: number; width: number; count: number; token: PancodeToken } | null = null;
+	// The falling piece: a wide slab for new input, a one-cell column for a reply, landing on the stack's surface.
+	let piece: { left: number; top: number; width: number; count: number; tone: Tone } | null = null;
 	if (animation?.type === "drop") {
 		const count = Math.max(1, Math.round(animation.block.tokens / perCell));
-		const pieceWidth = Math.min(width, count, animation.block.kind === "reply" ? 2 : width);
+		const pieceWidth = animation.block.kind === "reply" ? 1 : Math.min(width, count);
 		const height = Math.ceil(count / pieceWidth);
 		const surface = rows - Math.ceil(total / perCell / width);
 		const progress = animation.frame / DROP_FRAMES;
@@ -244,13 +246,13 @@ function paintWell(frame: Frame): string[] {
 			top,
 			width: pieceWidth,
 			count,
-			token: cellToken(animation.block.kind, animation.block.id, true),
+			tone: ["warning", !dim],
 		};
 	}
 	const lines: string[] = [];
 	for (let screenRow = 0; screenRow < rows; screenRow += 1) {
 		const row = rows - 1 - screenRow;
-		const painted: Array<[PancodeToken, string]> = [];
+		const painted: Array<readonly [Tone, string]> = [];
 		let blockIndex = 0;
 		let blockEnd = blocks[0]?.tokens ?? 0;
 		for (let col = 0; col < width; col += 1) {
@@ -263,23 +265,26 @@ function paintWell(frame: Frame): string[] {
 				col < piece.left + piece.width &&
 				pieceCell < piece.count
 			) {
-				painted.push([piece.token, GLYPH.wellCell]);
+				painted.push([piece.tone, GLYPH.wellCell]);
 			} else if (middle >= total) {
-				painted.push(row === triggerRow ? ["warning", GLYPH.wellTrigger] : ["meterFree", GLYPH.wellEmpty]);
+				painted.push(
+					row === triggerRow ? [["warning", false], GLYPH.wellTrigger] : [["meterFree", false], GLYPH.wellEmpty],
+				);
 			} else {
 				while (middle >= blockEnd && blockIndex < blocks.length - 1) {
 					blockIndex += 1;
 					blockEnd += blocks[blockIndex]?.tokens ?? 0;
 				}
 				const start = (row * width + col) * perCell;
-				const kind = summaries.some(([a, b]) => a < start + perCell && b > start)
-					? "summary"
-					: (blocks[blockIndex]?.kind ?? "input");
+				const dense = summaries.some(([a, b]) => a < start + perCell && b > start);
 				const flashing = animation?.type === "clear" && animation.ranges.some(([a, b]) => middle >= a && middle < b);
 				painted.push(
 					flashing
-						? ["warning", flashOn ? GLYPH.wellFlash : GLYPH.wellEmpty]
-						: [cellToken(kind, blockIndex, middle >= state.cached), kind === "summary" ? GLYPH.wellDense : GLYPH.wellCell],
+						? [["warning", false], flashOn ? GLYPH.wellFlash : GLYPH.wellEmpty]
+						: [
+								[middle >= state.cached ? "warning" : "meterConversation", dimmed[blockIndex] === true],
+								dense ? GLYPH.wellDense : GLYPH.wellCell,
+							],
 				);
 			}
 		}
@@ -297,9 +302,10 @@ function scoreRows(cache: CacheReportV1 | undefined): Array<[string, string]> {
 	const share = cache?.share;
 	const measured = share !== undefined && !("kind" in share.fact) && share.fact.coverage.measured > 0;
 	const breaks = cache ? `${cache.breaks.length}` : GLYPH.none;
+	const read = cache ? usageKnownAmount(cache.cacheRead) : null;
 	return [
 		["cache hit", measured ? share.display : GLYPH.none],
-		["from cache", cache ? cache.cacheRead.display : GLYPH.none],
+		["from cache", read === null ? GLYPH.none : formatCount(read)],
 		[
 			"breaks",
 			cache && cache.breaks.length > 0 && !usageUnmeasured(cache.breakUsd)
@@ -506,14 +512,18 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 		const titlePad = Math.max(1, inner - 7 - percentText.length);
 		const used = `${formatCount(ledger.usedTokens)} / ${ledger.contextWindow > 0 ? formatCount(ledger.contextWindow) : "?"}`;
 		const [adviceToken, advice, adviceMore] = hint(state, ledger);
+		// A swatch draws its cell's two columns in the two tones the pieces alternate between.
+		const swatch = (token: PancodeToken): string =>
+			`${theme.fg(token, GLYPH.wellCell.slice(0, 1))}${theme.style(token, GLYPH.wellCell.slice(1), { dim: true })}`;
 		const lines = [
 			row(`${title}${" ".repeat(titlePad)}${theme.fg(contextPercentRole(percent), percentText)}`),
 			...paintWell({ state, ledger, animation: queue[0], cells, rows }).map((line) => `${border} ${line}`),
 			row(theme.fg("border", GLYPH.wellFloor.repeat(2 * cells + 2))),
 			row(
-				`${theme.fg("meterResults", GLYPH.wellCell)} ${theme.fg("annotation", "cached")} ${theme.fg("warning", GLYPH.wellCell)} ${theme.fg("annotation", "prefill")}`,
+				`${swatch("meterConversation")} ${theme.fg("annotation", "cached")} ${swatch("warning")} ${theme.fg("annotation", "prefill")}`,
 			),
 			row(`${theme.fg("counter", used)} ${theme.fg("annotation", "used")}`),
+			row(theme.style("sectionHeading", "Session", { bold: true })),
 			...scoreRows(score).map(([label, figure]) => row(`${theme.fg("annotation", label)} ${theme.fg("counter", figure)}`)),
 			row(theme.fg(adviceToken, advice)),
 			row(theme.fg(adviceToken, adviceMore)),
