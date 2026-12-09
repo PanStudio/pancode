@@ -295,6 +295,9 @@
 - A long-lived PanCode process that goes idle for 30 seconds releases its grown young-generation heap once. A resumed session's resident memory went from about 358 MB to 213 MB.
 - Resuming a session whose previous process died without a clean close no longer exits with code 143 on the first heartbeat.
 - When the agent drafts a report in an attended terminal session, the masked review opens once the turn ends, and keys typed during the turn do not act on it. If the review cannot open, a notice points at `/report send <id>`.
+- Appending to a long session no longer stats and rereads its ledger on every entry, and resuming one reads it once. Resuming a 19.8 MB session of 6,000 entries went from about 126 ms to 78 ms, and the first read after it from 64 ms to under 1 ms.
+- Settling a model call checks its token economics about six times faster.
+- A turn under a spend limit waits for its call records to be written, not for the disk to confirm them, before it is admitted. The live telemetry view and budget checks may then be one batch of records ahead of the disk. Releasing a turn's telemetry joins the same bound. A crash of PanCode itself loses none of those records, and a power loss loses at most that one batch. Headless runs still wait for the disk before their final usage and economy.
 
 ### Safety
 

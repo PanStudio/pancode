@@ -180,7 +180,7 @@ function advancePublished(owner: string, at: JournalPosition): void {
 
 /**
  * Where each owner's published lines end as of this call, for a reader subscribed in the same tick: a cold read cut
- * there (`readCallJournal`'s `upTo`) holds exactly the lines published before the subscription, and every line after
+ * there (`readCallJournal`'s `cut`) holds exactly the lines published before the subscription, and every line after
  * the cut publishes to it later, so the two join with no line lost or held twice (TEL-3). A writer that opens after
  * the call is cut where it opens. An owner with no writer in this process is not cut: nothing here publishes for it.
  */
