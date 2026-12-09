@@ -3,7 +3,7 @@
 /**
  * PanTerm tabs that run PanCode: one tab per open thread (product spec §2) and the worker lane tabs beside it
  * (`src/interactive/panterm-lane-tabs.ts`). Opening a thread focuses its tab when one is open and otherwise opens
- * `pancode --resume <member>` in the thread's home folder; a thread with no session yet opens plain `pancode` there.
+ * `pancode --resume <member>` in that member's own folder; a folder with no thread yet opens plain `pancode` there.
  * Outside an attended PanTerm (herdr, other terminals, headless) nothing here runs and callers keep their notice.
  */
 
@@ -97,7 +97,7 @@ export interface ThreadTabRequest {
 	/** Null for a folder with no thread yet: the tab's PanCode makes the folder's thread. */
 	threadId: string | null;
 	title: string;
-	/** The thread's home folder, the tab's working directory. */
+	/** The tab's working directory: the resumed member's own folder, where `--resume` finds it, else the folder. */
 	home: string;
 	/** The member to resume, or null for plain `pancode`. */
 	sessionId: string | null;

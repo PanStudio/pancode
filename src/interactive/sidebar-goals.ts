@@ -86,21 +86,6 @@ export interface GoalNav {
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const blocked = (reason: string): SidebarGoalActionResult => ({ status: "blocked", reason });
 
-/**
- * The folder a goal's PanTerm tab starts in (product spec §1): its home, or for a goal with no folder its scratch
- * directory. When that directory cannot be made, the tab starts in `fallback` and `problem` says why.
- */
-export function goalTabHome<Fallback extends string | undefined>(
-	thread: Thread,
-	fallback: Fallback,
-): { home: string | Fallback; problem: string | null } {
-	try {
-		return { home: threadHome(thread), problem: null };
-	} catch (error) {
-		return { home: fallback, problem: errorText(error) };
-	}
-}
-
 function realFolder(path: string | undefined): string | null {
 	try {
 		return path ? realpathSync(path) : null;
@@ -120,14 +105,15 @@ export function openElsewhereNotice(meta: SessionMeta | null | undefined): strin
 }
 
 /**
- * The member a goal opens: the projection's preferred one (current, else most recent) when it is in this folder,
- * else the most recently active member here, else the preferred one, whose notice then says where it lives.
+ * The member a goal opens: the projection's preferred one (current, else most recent) when it is in `folder`,
+ * else the most recently active member there, else the preferred one, whose notice then says where it lives.
  */
 export function goalMemberToOpen(
 	row: ThreadRow,
 	members: readonly SessionMeta[] = row.members,
+	folder: string = process.cwd(),
 ): SessionMeta | undefined {
-	const here = realFolder(process.cwd());
+	const here = realFolder(folder);
 	const preferred = members.find((meta) => meta.id === row.sessionId);
 	if (preferred && (row.current || realFolder(preferred.cwd) === here)) return preferred;
 	const local = members
@@ -346,11 +332,20 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 		return { status: "done" };
 	};
 
-	/** In PanTerm a goal opens in its own tab (product spec §2): focused when open, else resumed in its home folder. */
+	/**
+	 * In PanTerm a goal opens in its own tab (product spec §2): focused when open, else one resuming the member that
+	 * lives in the goal's home (its first folder, else its scratch directory; spec §1), else its preferred member. The
+	 * tab starts in that member's own folder, the only place `--resume` finds it.
+	 */
 	const openGoalTab = async (entry: GoalEntry): Promise<SidebarGoalActionResult> => {
-		const member = entry.row.members.find((meta) => meta.id === entry.row.sessionId) ?? entry.row.members[0];
-		const { home, problem } = goalTabHome(entry.thread, entry.thread.resources?.folders[0] ?? member?.cwd);
-		if (!member || !home) return blocked(problem ?? "This goal has no session or folder to open.");
+		let home: string | undefined;
+		try {
+			home = threadHome(entry.thread);
+		} catch {
+			// No scratch directory only loses the preference; the member still opens where it lives.
+		}
+		const member = goalMemberToOpen(entry.row, entry.row.members, home);
+		if (!member) return blocked("This goal has no session to open.");
 		if (sessionLiveOwner(member) !== null) {
 			// Resuming a session another PanCode holds is refused, so only its own tab can show it.
 			const title = pantermTabTitle(entry.row.title);
@@ -360,9 +355,13 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 				return blocked(`"${entry.row.title}" is open in another PanCode; switch to that window.`);
 			}
 		}
-		const result = await openThreadTab({ threadId: entry.row.id, title: entry.row.title, home, sessionId: member.id });
-		if (!result.ok) return blocked(`Could not open its tab: ${result.error}`);
-		return problem === null ? { status: "done" } : blocked(`Opened in ${home}, not its scratch folder: ${problem}`);
+		const result = await openThreadTab({
+			threadId: entry.row.id,
+			title: entry.row.title,
+			home: member.cwd,
+			sessionId: member.id,
+		});
+		return result.ok ? { status: "done" } : blocked(`Could not open its tab: ${result.error}`);
 	};
 
 	const openGoal = async (threadId: string): Promise<SidebarGoalActionResult> => {
