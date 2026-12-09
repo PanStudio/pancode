@@ -97,6 +97,7 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { buildExtensionRuntimeHooks, evaluateWorkerHookRequest } from "../../src/entry/extension-runtime-hooks.js";
 import type { LedgerPageSource } from "../../src/lib/worker-wire/protocol.js";
 import { parseWorkerHookRequest } from "../../src/lib/worker-wire/protocol.js";
+import { attemptToolRounds } from "../../src/session-control/turn-runtime/stream.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { forkedContext, isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -1939,6 +1940,17 @@ describe("responses pinned round tools", () => {
 		const announced = await wire(model, [{ ...pinned, announced: true }], "fixture", connectionId);
 		strictEqual(JSON.stringify(announced.body.tools), JSON.stringify(plain.body.tools));
 		strictEqual(announced.body.tool_choice, "required");
+		// Only the finish round after a reply that called no tool is announced; a round answered with another tool
+		// narrows the next, so a model that ignores the reminder runs one stray round at most.
+		const finishRound = (call: boolean) =>
+			attemptToolRounds(false, { kind: "required", toolName: "finish" }, true, [
+				{
+					role: "assistant",
+					content: [call ? { type: "toolCall", name: "bash" } : { type: "text", text: "Done." }],
+				} as never,
+			])[1];
+		deepStrictEqual(finishRound(false), { kind: "required", toolName: "finish", announced: true });
+		deepStrictEqual(finishRound(true), { kind: "required", toolName: "finish" });
 		// The mark is kept in the state root, so a fresh process on the same target, endpoint and model narrows at once.
 		ok(readFileSync(join(env.dir, "state", "tool-choice-routes.json"), "utf8").includes("Invalid tool_choice"));
 		const script = `

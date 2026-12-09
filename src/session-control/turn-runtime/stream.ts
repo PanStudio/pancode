@@ -7,6 +7,7 @@
  */
 
 import { performance } from "node:perf_hooks";
+
 import { trackCallFetch } from "../../core/call-failure.js";
 import { applyModelAdmission, type ModelAdmissionEvent } from "../../core/model-admission.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
@@ -15,6 +16,7 @@ import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
+import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { callSettlementFromMessage, reportedModelFromMessage } from "../../domains/telemetry/call-facts.js";
 import { enginePinnedPrefix, providerFallbackOf } from "../../engine/agent.js";
 import { engineMainStreamSimple } from "../../engine/api-registry.js";
@@ -29,6 +31,7 @@ import {
 	type ToolRound,
 } from "../../engine/provider-payload.js";
 import { isStreamProgressEvent } from "../../engine/stream-idle.js";
+import type { AgentMessage } from "../../engine/types.js";
 import { terminalFailureFromAssistantMessage } from "../chat-loop/messages.js";
 import { prefixBlocksOf } from "../prefix-blocks.js";
 import type { ModelRequestFacts } from "../status-types.js";
@@ -42,21 +45,29 @@ type MiddlewareChoice = ReturnType<MiddlewareToolChoiceControl["current"]>;
 
 /**
  * An attempt's tool rounds. A locked round has no named tool to require; it is text-only. The unattended finish
- * round's reminder names `finish`, so it is announced and a route that cannot name the tool keeps the full list.
+ * round's reminder names `finish`, so its first round, which follows a reply that called no tool, is announced and a
+ * route that cannot name the tool keeps the full list. A round that answers with another tool narrows the next one, so
+ * a model that ignores the reminder runs at most one stray round.
  */
 export function attemptToolRounds(
 	synthesisLock: boolean,
 	choice: MiddlewareChoice,
 	finishRoundSpent: boolean,
+	messages: readonly AgentMessage[],
 ): (ToolRound | undefined)[] {
+	const lastReply = findLastEntry(
+		messages,
+		(message): message is Extract<AgentMessage, { role: "assistant" }> => message.role === "assistant",
+	);
+	const announced =
+		finishRoundSpent &&
+		choice.kind === "required" &&
+		choice.toolName === ToolNames.Finish &&
+		!lastReply?.content.some((block) => block.type === "toolCall");
 	return [
 		synthesisLock || choice.kind === "none" ? { kind: "text-only" } : undefined,
 		choice.kind === "required" && !synthesisLock
-			? {
-					kind: "required",
-					toolName: choice.toolName,
-					...(finishRoundSpent && choice.toolName === ToolNames.Finish ? { announced: true } : {}),
-				}
+			? { kind: "required", toolName: choice.toolName, ...(announced ? { announced: true } : {}) }
 			: undefined,
 	];
 }
@@ -98,7 +109,7 @@ export function createTranscriptStream(
 			currentModel,
 			currentContext,
 			options,
-			attemptToolRounds(state.synthesisToolLock, middlewareChoice, state.finishRoundSpent),
+			attemptToolRounds(state.synthesisToolLock, middlewareChoice, state.finishRoundSpent, currentContext.messages),
 			scope.localRuntime.connectionId,
 		);
 		delete scope.localRuntime.lastProviderStatus;
