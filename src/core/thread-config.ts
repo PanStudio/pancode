@@ -7,7 +7,9 @@
  * through to the layers below.
  */
 import { type AutonomyLevel, isAutonomyLevel } from "../lib/autonomy/autonomy.js";
+import type { PancodeSettings } from "./config.js";
 import { isPresetSlot, type PresetSlot, parseSlotRoute } from "./presets.js";
+import type { RoutingPatch } from "./session-routing.js";
 import { isRecord } from "./type-guards.js";
 
 export type ThreadConfig = {
@@ -43,4 +45,80 @@ export function threadConfigIssue(value: unknown): string | null {
 		}
 	}
 	return null;
+}
+
+/**
+ * The settings blob a thread config layers above the project's local file. `merged` is the stack below it, raw.
+ * Routes and agent pins land in the active preset, so an unset slot or pin keeps the preset's own; with no preset
+ * active only the chat and workers slots have a home (their leaves), as for any settings file, and the rest are
+ * dropped. Yolo needs the operator's own acceptance, which only the user file carries.
+ */
+export function threadSettingsBlob(
+	config: ThreadConfig,
+	merged: Readonly<Record<string, unknown>>,
+	drop: (path: string, message: string) => void,
+): Record<string, unknown> {
+	const blob: Record<string, unknown> = {};
+	if (config.autonomy !== undefined) {
+		const accepted = isRecord(merged.safety) && merged.safety.yoloAccepted === true;
+		if (config.autonomy === "yolo" && !accepted)
+			drop("safety.autonomy", "thread autonomy yolo needs yolo accepted in user settings; kept the layers below");
+		else blob.safety = { autonomy: config.autonomy };
+	}
+	const routes = Object.entries(config.routes ?? {});
+	const agents = config.agents ?? {};
+	if (routes.length === 0 && Object.keys(agents).length === 0) return blob;
+	const presets = isRecord(merged.presets) ? merged.presets : {};
+	const active = typeof presets.use === "string" && isRecord(presets[presets.use]) ? presets.use : null;
+	if (active !== null) {
+		blob.presets = {
+			[active]: { ...Object.fromEntries(routes), ...(Object.keys(agents).length > 0 ? { agents } : {}) },
+		};
+		return blob;
+	}
+	for (const [slot, text] of routes) {
+		const route = parseSlotRoute(text as string);
+		const leaf = slot === "chat" ? "chat" : slot === "workers" ? "fleet.default" : null;
+		if (route === null || leaf === null) {
+			drop(`presets.${slot}`, `thread route '${slot}' needs an active preset; set presets.use`);
+			continue;
+		}
+		const fields = {
+			connection: route.connection,
+			model: route.model,
+			...(route.thinkingLevel !== null ? { thinkingLevel: route.thinkingLevel } : {}),
+		};
+		if (leaf === "chat") blob.chat = fields;
+		else blob.fleet = { default: fields };
+	}
+	if (Object.keys(agents).length > 0) drop("presets.agents", "thread agent pins need an active preset; set presets.use");
+	return blob;
+}
+
+/**
+ * The session routing a thread's chat and workers routes give, applied at session scope when a session of the thread
+ * is created or resumed. Null when the thread routes neither, so every other session keeps the route it has.
+ */
+export function threadRoutingPatch(
+	config: ThreadConfig,
+	settings: Readonly<Pick<PancodeSettings, "connections">>,
+): RoutingPatch | null {
+	const leg = (slot: "chat" | "workers") => {
+		const route = config.routes?.[slot] === undefined ? null : parseSlotRoute(config.routes[slot]);
+		const connection = route && settings.connections.find((entry) => entry.id === route.connection);
+		// A route on a connection these settings do not define is dropped by the layer too; keep the session's own.
+		if (!route || !connection) return undefined;
+		return {
+			connection: route.connection,
+			model: route.model ?? connection.defaultModel ?? null,
+			...(route.thinkingLevel !== null ? { thinkingLevel: route.thinkingLevel } : {}),
+		};
+	};
+	const orchestrator = leg("chat");
+	const workersDefault = leg("workers");
+	if (orchestrator === undefined && workersDefault === undefined) return null;
+	return {
+		...(orchestrator !== undefined ? { orchestrator } : {}),
+		...(workersDefault !== undefined ? { workersDefault } : {}),
+	};
 }

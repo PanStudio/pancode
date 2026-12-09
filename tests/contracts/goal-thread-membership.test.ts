@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepEqual, equal, match, throws } from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { it } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -115,4 +115,31 @@ it("moves a session this process holds through its writer, and refuses stale and
 	equal(onDisk(live.meta.id).threadId, `t_${other.meta.id}`);
 	// The emptied goal keeps its header: nothing is deleted.
 	equal(JSON.parse(readFileSync(join(threadsDir(), `t_${live.meta.id}.json`), "utf8")).goal, "Cut cold start");
+});
+
+it("homes an implicit goal in its cwd, written only when first materialized; folders and config edit under the lock", async (t) => {
+	const { dir } = await isolatePancodeEnvForTest(t, "goal-folders-");
+	const home = realpathSync(dir);
+	const extra = join(home, "extra");
+	mkdirSync(extra);
+	const s = startSession({ cwd: home });
+	await s.writer.close();
+	const member = onDisk(s.meta.id);
+	const synthetic = threadForMember(member);
+	deepEqual([synthetic.revision, synthetic.resources], [0, { folders: [home] }]);
+	equal(existsSync(join(threadsDir(), `${synthetic.id}.json`)), false);
+
+	const attached = editMemberGoal(ref(member), { kind: "attach", folder: extra });
+	deepEqual([attached.revision, attached.resources?.folders], [1, [home, extra]]);
+	equal(JSON.parse(readFileSync(join(threadsDir(), `${attached.id}.json`), "utf8")).resources.folders[0], home);
+	throws(() => editMemberGoal({ ...ref(member), revision: 0 }, { kind: "detach", folder: extra }), GoalChangedError);
+	const missing = join(home, "missing");
+	throws(() => editMemberGoal(ref(member), { kind: "attach", folder: missing }), new RegExp(missing));
+	throws(() => editMemberGoal(ref(member), { kind: "config", config: { autonomy: "max" as never } }), /autonomy/);
+	equal(editMemberGoal(ref(member), { kind: "config", config: { autonomy: "default" } }).config?.autonomy, "default");
+
+	editMemberGoal(ref(member), { kind: "detach", folder: home });
+	deepEqual(editMemberGoal(ref(member), { kind: "detach", folder: extra }).resources, { folders: [] });
+	symlinkSync(extra, join(home, "link"));
+	deepEqual(editMemberGoal(ref(member), { kind: "attach", folder: join(home, "link") }).resources, { folders: [extra] });
 });
