@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { afterEach, test } from "node:test";
+import { execFile } from "node:child_process";
+import { afterEach, describe, test } from "node:test";
+import { promisify } from "node:util";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { asciiOnly, colorDisabled, motionEnabled, nerdFontEnabled } from "../../src/core/terminal-preferences.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
@@ -15,16 +16,21 @@ import {
 	type WelcomeShellSandbox,
 } from "../../src/interactive/welcome-dashboard.js";
 
-const originalEnv = { ...process.env };
-afterEach(() => {
-	for (const key of ["TERM", "PANCODE_ASCII", "PANCODE_SCREEN_READER", "PANCODE_NERD_FONT", "NO_COLOR"]) {
-		if (originalEnv[key] === undefined) delete process.env[key];
-		else process.env[key] = originalEnv[key];
-	}
-});
+const execFileAsync = promisify(execFile);
 
-test("ASCII glyph selection is startup-wide and keeps decision marks, frames, and rails readable", () => {
-	const probe = `
+async function runProbe<T>(probe: string, env: NodeJS.ProcessEnv): Promise<T> {
+	const { stdout } = await execFileAsync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probe], {
+		env,
+		encoding: "utf8",
+		timeout: 20_000,
+		maxBuffer: 8 * 1024 * 1024,
+	});
+	return JSON.parse(stdout) as T;
+}
+
+describe("ASCII presentation subprocess probes", { concurrency: 5 }, () => {
+	test("ASCII glyph selection is startup-wide and keeps decision marks, frames, and rails readable", async () => {
+		const probe = `
 		import { GLYPH, pancodeTheme, frame } from "./src/interactive/theme/index.ts";
 		import { renderEditorRail } from "./src/interactive/editor-rails.ts";
 		import { PancodeOverlayFrame } from "./src/interactive/overlay-frame.ts";
@@ -55,51 +61,49 @@ test("ASCII glyph selection is startup-wide and keeps decision marks, frames, an
 		process.env.TERM = "xterm-256color";
 		console.log(JSON.stringify({ glyphs: GLYPH, lines, overlay, card, rail, welcome, tip, mermaid }));
 	`;
-	for (const fallback of [{ PANCODE_ASCII: "1", TERM: "xterm-256color" }, { TERM: "dumb" }, { TERM: "unknown" }]) {
-		const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probe], {
-			env: { ...process.env, NO_COLOR: "1", ...fallback },
-			encoding: "utf8",
-			timeout: 20_000,
-		});
-		strictEqual(result.status, 0, result.stderr);
-		const output = JSON.parse(result.stdout) as {
-			glyphs: Record<string, string>;
-			lines: string[];
-			overlay: string[];
-			card: string[];
-			rail: string;
-			welcome: string[];
-			tip: string;
-			mermaid: string;
-		};
-		ok(Object.values(output.glyphs).every((glyph) => /^[\x20-\x7e]*$/u.test(glyph)));
-		strictEqual(new Set([output.glyphs.ok, output.glyphs.error, output.glyphs.cancelled]).size, 3);
-		ok(output.lines.every((line) => visibleWidth(line) === 40));
-		ok(output.lines.map(stripTerminalSequences).every((line) => /^[\x20-\x7e]+$/u.test(line)));
-		ok(output.overlay.every((line) => visibleWidth(line) === 40));
-		ok(output.overlay.map(stripTerminalSequences).every((line) => /^[\x20-\x7e]+$/u.test(line)));
-		match(stripTerminalSequences(output.overlay[0] ?? ""), /^\+- Approval /u);
-		ok(output.card.map(stripTerminalSequences).every((line) => /^[\x20-\x7e]+$/u.test(line)));
-		match(stripTerminalSequences(output.card[1] ?? ""), /^ {2}\| target/u);
-		match(stripTerminalSequences(output.rail), /^-+$/u);
-		strictEqual(output.glyphs.rail, "|");
-		strictEqual(output.welcome.length, 1);
-		match(stripTerminalSequences(output.welcome[0] ?? ""), /^\[V\] PanCode \d/u);
-		match(output.tip, /^Try \/run to dispatch parallel workers$/u);
-		ok(/^[\x20-\x7e\n]+$/u.test(stripTerminalSequences(output.mermaid)), output.mermaid);
-		match(output.mermaid, /\+-+\+/u);
-		match(output.mermaid, /\bv\b/u);
-	}
-	const env = { TERM: "xterm-256color", PANCODE_ASCII: "1", PANCODE_NERD_FONT: "1" };
-	strictEqual(asciiOnly(env), true);
-	strictEqual(motionEnabled(env), false);
-	strictEqual(nerdFontEnabled(env), false);
-	strictEqual(asciiOnly({ TERM: "xterm-256color", NO_COLOR: "1" }), false);
-});
+		const outputs = await Promise.all(
+			[{ PANCODE_ASCII: "1", TERM: "xterm-256color" }, { TERM: "dumb" }, { TERM: "unknown" }].map((fallback) =>
+				runProbe<{
+					glyphs: Record<string, string>;
+					lines: string[];
+					overlay: string[];
+					card: string[];
+					rail: string;
+					welcome: string[];
+					tip: string;
+					mermaid: string;
+				}>(probe, { ...process.env, NO_COLOR: "1", ...fallback }),
+			),
+		);
+		for (const output of outputs) {
+			ok(Object.values(output.glyphs).every((glyph) => /^[\x20-\x7e]*$/u.test(glyph)));
+			strictEqual(new Set([output.glyphs.ok, output.glyphs.error, output.glyphs.cancelled]).size, 3);
+			ok(output.lines.every((line) => visibleWidth(line) === 40));
+			ok(output.lines.map(stripTerminalSequences).every((line) => /^[\x20-\x7e]+$/u.test(line)));
+			ok(output.overlay.every((line) => visibleWidth(line) === 40));
+			ok(output.overlay.map(stripTerminalSequences).every((line) => /^[\x20-\x7e]+$/u.test(line)));
+			match(stripTerminalSequences(output.overlay[0] ?? ""), /^\+- Approval /u);
+			ok(output.card.map(stripTerminalSequences).every((line) => /^[\x20-\x7e]+$/u.test(line)));
+			match(stripTerminalSequences(output.card[1] ?? ""), /^ {2}\| target/u);
+			match(stripTerminalSequences(output.rail), /^-+$/u);
+			strictEqual(output.glyphs.rail, "|");
+			strictEqual(output.welcome.length, 1);
+			match(stripTerminalSequences(output.welcome[0] ?? ""), /^\[V\] PanCode \d/u);
+			match(output.tip, /^Try \/run to dispatch parallel workers$/u);
+			ok(/^[\x20-\x7e\n]+$/u.test(stripTerminalSequences(output.mermaid)), output.mermaid);
+			match(output.mermaid, /\+-+\+/u);
+			match(output.mermaid, /\bv\b/u);
+		}
+		const env = { TERM: "xterm-256color", PANCODE_ASCII: "1", PANCODE_NERD_FONT: "1" };
+		strictEqual(asciiOnly(env), true);
+		strictEqual(motionEnabled(env), false);
+		strictEqual(nerdFontEnabled(env), false);
+		strictEqual(asciiOnly({ TERM: "xterm-256color", NO_COLOR: "1" }), false);
+	});
 
-test("W0-3 glyph table: ASCII values are ASCII bytes, blocked differs from warning, operator paths stay byte for byte", () => {
-	const path = "src/日本語/é≥.py";
-	const probe = `
+	test("W0-3 glyph table: ASCII values are ASCII bytes, blocked differs from warning, operator paths stay byte for byte", async () => {
+		const path = "src/日本語/é≥.py";
+		const probe = `
 		import { GLYPH } from "./src/core/glyphs.ts";
 		import { visibleWidth } from "./src/engine/tui.ts";
 		import { renderToolPreview } from "./src/interactive/renderers/tool-execution.ts";
@@ -114,34 +118,33 @@ test("W0-3 glyph table: ASCII values are ASCII bytes, blocked differs from warni
 		}
 		console.log(JSON.stringify({ glyphs: GLYPH, rows }));
 	`;
-	for (const ascii of [true, false]) {
-		const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probe], {
-			env: { ...process.env, TERM: "xterm-256color", PANCODE_ASCII: ascii ? "1" : "0" },
-			encoding: "utf8",
-			timeout: 20_000,
-		});
-		strictEqual(result.status, 0, result.stderr);
-		const output = JSON.parse(result.stdout) as {
-			glyphs: Record<string, string>;
-			rows: { width: number; lines: string[]; widest: number }[];
-		};
-		if (ascii) {
-			ok(Object.values(output.glyphs).every((glyph) => /^[\x20-\x7e]*$/u.test(glyph)));
-			strictEqual(output.glyphs.phaseBlocked, "=");
-			strictEqual(output.glyphs.warn, "!");
+		const results = await Promise.all(
+			[true, false].map(async (ascii) => ({
+				ascii,
+				output: await runProbe<{
+					glyphs: Record<string, string>;
+					rows: { width: number; lines: string[]; widest: number }[];
+				}>(probe, { ...process.env, TERM: "xterm-256color", PANCODE_ASCII: ascii ? "1" : "0" }),
+			})),
+		);
+		for (const { ascii, output } of results) {
+			if (ascii) {
+				ok(Object.values(output.glyphs).every((glyph) => /^[\x20-\x7e]*$/u.test(glyph)));
+				strictEqual(output.glyphs.phaseBlocked, "=");
+				strictEqual(output.glyphs.warn, "!");
+			}
+			for (const row of output.rows) {
+				ok(
+					row.lines.map(stripTerminalSequences).some((line) => line.includes(path)),
+					`${row.width}: ${row.lines}`,
+				);
+				ok(row.widest <= row.width, `${row.width}: ${row.widest}`);
+			}
 		}
-		for (const row of output.rows) {
-			ok(
-				row.lines.map(stripTerminalSequences).some((line) => line.includes(path)),
-				`${row.width}: ${row.lines}`,
-			);
-			ok(row.widest <= row.width, `${row.width}: ${row.widest}`);
-		}
-	}
-});
+	});
 
-test("ASCII ellipsis is three dots, and every cut that carries it stays inside its width", () => {
-	const probe = `
+	test("ASCII ellipsis is three dots, and every cut that carries it stays inside its width", async () => {
+		const probe = `
 		import { GLYPH, closeWithEllipsis, fitIdentityLabel, fitPathLabel } from "./src/interactive/theme/index.ts";
 		import { elideModelId, renderStatusLine } from "./src/interactive/footer/status-line.ts";
 		import { footerState } from "./tests/harness/footer-fixture.ts";
@@ -157,33 +160,27 @@ test("ASCII ellipsis is three dots, and every cut that carries it stays inside i
 		for (const width of [12, 16, 20]) fits.push({ width, text: elideModelId("vendor/claude-sonnet-5.5-20261101-preview", width) });
 		console.log(JSON.stringify({ ellipsis: GLYPH.ellipsis, status, fits }));
 	`;
-	const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probe], {
-		env: { ...process.env, TERM: "xterm-256color", NO_COLOR: "1", PANCODE_ASCII: "1" },
-		encoding: "utf8",
-		timeout: 20_000,
+		const output = await runProbe<{
+			ellipsis: string;
+			status: { width: number; lines: string[] }[];
+			fits: { width: number; text: string }[];
+		}>(probe, { ...process.env, TERM: "xterm-256color", NO_COLOR: "1", PANCODE_ASCII: "1" });
+		strictEqual(output.ellipsis, "...");
+		const statusText = output.status.flatMap((entry) => entry.lines.map(stripTerminalSequences));
+		ok(
+			statusText.some((line) => line.includes("~/.../tui-fix/repo")),
+			statusText.join("\n"),
+		);
+		ok(statusText.every((line) => !line.includes("~/~/")));
+		for (const entry of output.status) {
+			for (const line of entry.lines) ok(visibleWidth(line) <= entry.width, `${entry.width}: ${line}`);
+		}
+		for (const fit of output.fits) ok(visibleWidth(fit.text) <= fit.width, `${fit.width}: ${fit.text}`);
+		ok(output.fits.some((fit) => fit.text.includes("...")));
 	});
-	strictEqual(result.status, 0, result.stderr);
-	const output = JSON.parse(result.stdout) as {
-		ellipsis: string;
-		status: { width: number; lines: string[] }[];
-		fits: { width: number; text: string }[];
-	};
-	strictEqual(output.ellipsis, "...");
-	const statusText = output.status.flatMap((entry) => entry.lines.map(stripTerminalSequences));
-	ok(
-		statusText.some((line) => line.includes("~/.../tui-fix/repo")),
-		statusText.join("\n"),
-	);
-	ok(statusText.every((line) => !line.includes("~/~/")));
-	for (const entry of output.status) {
-		for (const line of entry.lines) ok(visibleWidth(line) <= entry.width, `${entry.width}: ${line}`);
-	}
-	for (const fit of output.fits) ok(visibleWidth(fit.text) <= fit.width, `${fit.width}: ${fit.text}`);
-	ok(output.fits.some((fit) => fit.text.includes("...")));
-});
 
-test("FX-19 ASCII mode: tool cards and the Fleet Runs board draw only ASCII chrome at 80 columns", () => {
-	const probe = `
+	test("FX-19 ASCII mode: tool cards and the Fleet Runs board draw only ASCII chrome at 80 columns", async () => {
+		const probe = `
 		import { stripTerminalSequences } from "./src/engine/tui.ts";
 		import { createDispatchBoardView } from "./src/interactive/dispatch-board.ts";
 		import { renderToolPreview } from "./src/interactive/renderers/tool-execution.ts";
@@ -210,23 +207,22 @@ test("FX-19 ASCII mode: tool cards and the Fleet Runs board draw only ASCII chro
 		lines.push(...board.render(80));
 		console.log(JSON.stringify(lines.map(stripTerminalSequences)));
 	`;
-	const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probe], {
-		env: { ...process.env, TERM: "xterm-256color", NO_COLOR: "1", PANCODE_ASCII: "1" },
-		encoding: "utf8",
-		timeout: 20_000,
+		const lines = await runProbe<string[]>(probe, {
+			...process.env,
+			TERM: "xterm-256color",
+			NO_COLOR: "1",
+			PANCODE_ASCII: "1",
+		});
+		// The args row, the earlier-lines hint and the receipt are each drawn, so the check covers them.
+		ok(lines.some((line) => /limit > 20/u.test(line)));
+		ok(lines.some((line) => /\.\.\. \d+ earlier lines \| \/view/u.test(line)));
+		ok(lines.some((line) => /\b1\.2s$/u.test(line.trimEnd())));
+		const unicode = lines.filter((line) => /[^\x20-\x7e]/u.test(line));
+		deepStrictEqual(unicode, []);
 	});
-	strictEqual(result.status, 0, result.stderr);
-	const lines = JSON.parse(result.stdout) as string[];
-	// The args row, the earlier-lines hint and the receipt are each drawn, so the check covers them.
-	ok(lines.some((line) => /limit > 20/u.test(line)));
-	ok(lines.some((line) => /\.\.\. \d+ earlier lines \| \/view/u.test(line)));
-	ok(lines.some((line) => /\b1\.2s$/u.test(line.trimEnd())));
-	const unicode = lines.filter((line) => /[^\x20-\x7e]/u.test(line));
-	deepStrictEqual(unicode, []);
-});
 
-test("FX-19b ASCII mode: the framed Fleet Runs board keeps its rail, counts, fact rows and bounds ASCII", () => {
-	const probe = `
+	test("FX-19b ASCII mode: the framed Fleet Runs board keeps its rail, counts, fact rows and bounds ASCII", async () => {
+		const probe = `
 		import { setPresentationTier } from "./src/core/presentation-tier.ts";
 		import { stripTerminalSequences } from "./src/engine/tui.ts";
 		import { createDispatchBoardView, dispatchBoardEscapeEntry, dispatchBoardHintEntries } from "./src/interactive/dispatch-board.ts";
@@ -260,301 +256,305 @@ test("FX-19b ASCII mode: the framed Fleet Runs board keeps its rail, counts, fac
 		}
 		console.log(JSON.stringify(lines.map(stripTerminalSequences)));
 	`;
-	const draw = (env: Record<string, string>): string[] => {
-		const inherited = { ...process.env };
-		delete inherited.PANCODE_ASCII;
-		delete inherited.NO_COLOR;
-		const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probe], {
-			env: { ...inherited, TERM: "xterm-256color", ...env },
-			encoding: "utf8",
-			timeout: 20_000,
-		});
-		strictEqual(result.status, 0, result.stderr);
-		return JSON.parse(result.stdout) as string[];
-	};
-	const ascii = draw({ NO_COLOR: "1", PANCODE_ASCII: "1" });
-	// Each chrome source is drawn, so the check covers it: the key rail, a position row, the overflowing status row
-	// closing on its cut mark, and the read model's lower bound in the table and the detail.
-	ok(ascii.some((line) => line.includes("[^v] select | [Enter] detail | [Space] steer | [x] cancel | [Esc] close")));
-	ok(ascii.some((line) => /\| 1-7 of 17 runs +\|/u.test(line)));
-	ok(ascii.some((line) => line.includes("1 of 17 runs | 16 hidden while the detail is open")));
-	ok(ascii.some((line) => /status +@ running \| slots 1\/4 copilot \| first output after 3\.83s \.\.\./u.test(line)));
-	ok(ascii.some((line) => /\d-\d+ of \d+ detail rows/u.test(line)));
-	ok(ascii.some((line) => / >=10\.0k +>=150 /u.test(line)));
-	ok(ascii.some((line) => line.includes("prompt >=10,000 | out >=150")));
-	deepStrictEqual(
-		ascii.filter((line) => /[^\x20-\x7e]/u.test(line)),
-		[],
-	);
-	// The Unicode board keeps every spelling it had.
-	const unicode = draw({});
-	ok(unicode.some((line) => line.includes("[↑↓] select · [Enter] detail · [Space] steer · [x] cancel · [Esc] close")));
-	ok(unicode.some((line) => line.includes("1–7 of 17 runs")));
-	ok(unicode.some((line) => line.includes("1 of 17 runs · 16 hidden while the detail is open")));
-	ok(
-		unicode.some((line) =>
-			/status +(?:●|[⣾⣽⣻⢿⡿⣟⣯⣷]) running · slots 1\/4 copilot · first output after 3\.83s …/u.test(line),
-		),
-	);
-	ok(unicode.some((line) => / ≥10\.0k +≥150 /u.test(line)));
-	ok(unicode.some((line) => line.includes("prompt ≥10,000 · out ≥150")));
-});
-
-test("instant welcome caches stable frames and fits resizing", () => {
-	process.env.TERM = "xterm-256color";
-	delete process.env.PANCODE_SCREEN_READER;
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	const full = createBootWelcome(settings, "Enter");
-	const frame = full.render(180);
-	strictEqual(full.render(180), frame);
-	ok(frame.length > 1);
-	const resized = full.render(80);
-	ok(resized.every((line) => visibleWidth(line) <= 80));
-	full.invalidate();
-	ok(full.render(80) !== resized);
-});
-
-test("limited terminal and screen-reader welcome avoids the artwork", () => {
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	for (const term of ["dumb", "unknown"]) {
-		process.env.TERM = term;
-		strictEqual(createBootWelcome(settings, "Enter").render(180).length, 1);
-	}
-	process.env.TERM = "xterm-256color";
-	process.env.PANCODE_SCREEN_READER = "1";
-	strictEqual(createBootWelcome(settings, "Enter").render(180).length, 1);
-});
-
-test("thinking unit uses ordinary marks unless Nerd Font coverage is explicitly declared", () => {
-	process.env.TERM = "xterm-256color";
-	delete process.env.NO_COLOR;
-	delete process.env.PANCODE_NERD_FONT;
-	delete process.env.PANCODE_SCREEN_READER;
-	const theme = createPancodeTheme({ color: true, truecolor: true });
-	const unit = () =>
-		stripTerminalSequences(
-			thinkingRailUnit(
-				theme,
-				{ label: "high", hasLevels: true, supportedLevels: ["off", "low", "medium", "high"] },
-				"marks",
-			) ?? "",
-		);
-	match(unit(), /● ● ● ○/u);
-	ok(!unit().includes("\uEE9C"));
-	process.env.PANCODE_NERD_FONT = "1";
-	ok(unit().includes("\uEE9C"));
-	process.env.PANCODE_SCREEN_READER = "1";
-	match(unit(), /think high/u);
-	strictEqual(nerdFontEnabled(), false);
-});
-
-test("the wide detailed welcome aligns its orientation fact values without duplicating status-line facts", () => {
-	const stats = {
-		outputStyle: "detailed" as const,
-		cwd: "/tmp/welcome-test",
-		workspace: null,
-		connectionLabel: "local",
-		modelLabel: "test-model",
-		route: "ready" as const,
-		routeReason: null,
-		projectContext: "ok" as const,
-		submitKeyLabel: "Enter",
-		autonomy: "default",
-		connections: "3 configured",
-		fleet: "12 agent recipes",
-		quota: "Claude 5h 7% used/wk 100% used · Codex wk 26% used · Local $0.00",
-	};
-	for (const width of [200, 240]) {
-		const lines = buildWelcomeDashboardLines(stats, "0.5.7", width, "launchpad").map(stripTerminalSequences);
-		ok(lines.every((line) => visibleWidth(line) <= width));
-		const column = (text: string) => {
-			const row = lines.find((line) => line.includes(text));
-			ok(row, `missing ${text} at ${width} columns`);
-			return row.indexOf(text);
+		const draw = (env: Record<string, string>): Promise<string[]> => {
+			const inherited = { ...process.env };
+			delete inherited.PANCODE_ASCII;
+			delete inherited.NO_COLOR;
+			return runProbe<string[]>(probe, { ...inherited, TERM: "xterm-256color", ...env });
 		};
-		strictEqual(column("✓ ready"), column("up to date"));
-		strictEqual(column("auto edits"), column("up to date"));
-		const text = lines.join("\n");
-		ok(!text.includes("/tmp/welcome-test"), "cwd stays on the status line");
-		ok(!text.includes("test-model"), "raw model id stays on the status line");
-	}
-});
-
-test("terminals declaring no capabilities disable color independently of font opt-in", () => {
-	for (const term of ["dumb", "unknown"]) {
-		strictEqual(colorDisabled({ TERM: term }), true);
-		strictEqual(nerdFontEnabled({ TERM: term, PANCODE_NERD_FONT: "1" }), false);
-	}
-	strictEqual(colorDisabled({ TERM: "xterm-256color", NO_COLOR: "" }), false);
-	strictEqual(colorDisabled({ TERM: "xterm-256color", NO_COLOR: "1" }), true);
-});
-
-test("welcome stays bounded from Stage 0 through quota hydration and omits usage when unconnected", () => {
-	process.env.TERM = "xterm-256color";
-	delete process.env.PANCODE_SCREEN_READER;
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.interface.outputDetail = "detailed";
-	const boot = createBootWelcome(settings, "Enter");
-	let quota: string | null = null;
-	const hydrated = createWelcomeDashboard({
-		providers: { list: () => [] },
-		getSettings: () => settings,
-		getQuotaSummary: () => quota,
-		getKeyLabel: () => "Ctrl+J",
+		const [ascii, unicode] = await Promise.all([draw({ NO_COLOR: "1", PANCODE_ASCII: "1" }), draw({})]);
+		// Each chrome source is drawn, so the check covers it: the key rail, a position row, the overflowing status row
+		// closing on its cut mark, and the read model's lower bound in the table and the detail.
+		ok(ascii.some((line) => line.includes("[^v] select | [Enter] detail | [Space] steer | [x] cancel | [Esc] close")));
+		ok(ascii.some((line) => /\| 1-7 of 17 runs +\|/u.test(line)));
+		ok(ascii.some((line) => line.includes("1 of 17 runs | 16 hidden while the detail is open")));
+		ok(ascii.some((line) => /status +@ running \| slots 1\/4 copilot \| first output after 3\.83s \.\.\./u.test(line)));
+		ok(ascii.some((line) => /\d-\d+ of \d+ detail rows/u.test(line)));
+		ok(ascii.some((line) => / >=10\.0k +>=150 /u.test(line)));
+		ok(ascii.some((line) => line.includes("prompt >=10,000 | out >=150")));
+		deepStrictEqual(
+			ascii.filter((line) => /[^\x20-\x7e]/u.test(line)),
+			[],
+		);
+		// The Unicode board keeps every spelling it had.
+		ok(unicode.some((line) => line.includes("[↑↓] select · [Enter] detail · [Space] steer · [x] cancel · [Esc] close")));
+		ok(unicode.some((line) => line.includes("1–7 of 17 runs")));
+		ok(unicode.some((line) => line.includes("1 of 17 runs · 16 hidden while the detail is open")));
+		ok(
+			unicode.some((line) =>
+				/status +(?:●|[⣾⣽⣻⢿⡿⣟⣯⣷]) running · slots 1\/4 copilot · first output after 3\.83s …/u.test(line),
+			),
+		);
+		ok(unicode.some((line) => / ≥10\.0k +≥150 /u.test(line)));
+		ok(unicode.some((line) => line.includes("prompt ≥10,000 · out ≥150")));
 	});
-	try {
-		for (const width of [8, 20, 40, 60, 76, 80, 100, 160, 200, 240]) {
-			const initial = boot.render(width);
-			ok(initial.length <= 24, "artwork remains bounded on narrow terminals");
-			for (const reading of [
-				null,
-				"Local $0.00",
-				"Claude 5h 7% used/wk 100% used · Codex wk 26% used · Local $0.00",
-				"Account quota summary ".repeat(100),
-			]) {
-				quota = reading;
-				const lines = hydrated.render(width);
-				ok(lines.every((line) => visibleWidth(line) <= width));
-			}
+});
+
+describe("welcome and terminal preference modes", () => {
+	const originalEnv = { ...process.env };
+	afterEach(() => {
+		for (const key of ["TERM", "PANCODE_ASCII", "PANCODE_SCREEN_READER", "PANCODE_NERD_FONT", "NO_COLOR"]) {
+			if (originalEnv[key] === undefined) delete process.env[key];
+			else process.env[key] = originalEnv[key];
 		}
-		const overflow = hydrated.render(200).map(stripTerminalSequences).join("\n");
-		match(overflow, /Account quota summary.*…/u);
-		quota = null;
-		const cleared = hydrated.render(200).map(stripTerminalSequences).join("\n");
-		ok(!cleared.includes("Account quota"));
-		ok(!cleared.includes("usage      "), "absent quota renders silently");
-	} finally {
-		hydrated.dispose();
-	}
-});
-
-test("welcome renders orientation guidance without configuration inventory or duplicated route facts", () => {
-	const stats = {
-		outputStyle: "detailed" as const,
-		cwd: "/tmp/project",
-		workspace: null,
-		connectionLabel: "local",
-		modelLabel: "model",
-		route: "ready" as const,
-		routeReason: null,
-		projectContext: "none" as const,
-		submitKeyLabel: "Enter",
-		autonomy: "yolo",
-		shellSandbox: { outcome: "available" as const, main: "contained" as const, yolo: "contained-sandbox" as const },
-		connections: "9 configured",
-		fleet: "28 recipes",
-		quota: null,
-	};
-	for (const width of [80, 120, 180, 240]) {
-		const rows = buildWelcomeDashboardLines(stats, "0.5.7", width, "launchpad").map(stripTerminalSequences);
-		const artRows = rows.flatMap((line, index) => (line.includes("██") ? [index] : []));
-		ok(artRows.length > 0);
-		const text = rows.join("\n");
-		ok(!/describe a task|Permissions|configured|recipes|Systems engineering/u.test(text));
-		match(text, /✓ ready · local connection healthy/u);
-		match(text, /contained · OS sandbox active/u);
-		match(text, /not indexed yet · \/context init/u);
-		const stale = buildWelcomeDashboardLines({ ...stats, projectContext: "stale" }, "0.5.7", width, "launchpad")
-			.map(stripTerminalSequences)
-			.join("\n");
-		match(stale, /out of date · \/context refresh/u);
-		ok(!stale.includes("/context init"));
-	}
-});
-
-test("the detailed banner claims only automatic edits on a host whose shell runs without an OS sandbox (bt-11 #6, G16)", () => {
-	process.env.TERM = "xterm-256color";
-	delete process.env.PANCODE_SCREEN_READER;
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.chat.connection = "local";
-	settings.chat.model = "test-model";
-	settings.interface.outputDetail = "detailed";
-	let state: WelcomeShellSandbox | null = { outcome: "missing", main: "rails", yolo: "contained-rails" };
-	const live = createWelcomeDashboard({
-		providers: { list: () => [] },
-		getSettings: () => settings,
-		getTerminalRows: () => 40,
-		getShellSandbox: () => state,
 	});
-	const render = (): string => live.render(120).map(stripTerminalSequences).join("\n");
-	try {
-		for (const width of [80, 120, 200]) {
-			const lines = live.render(width);
+
+	test("instant welcome caches stable frames and fits resizing", () => {
+		process.env.TERM = "xterm-256color";
+		delete process.env.PANCODE_SCREEN_READER;
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		const full = createBootWelcome(settings, "Enter");
+		const frame = full.render(180);
+		strictEqual(full.render(180), frame);
+		ok(frame.length > 1);
+		const resized = full.render(80);
+		ok(resized.every((line) => visibleWidth(line) <= 80));
+		full.invalidate();
+		ok(full.render(80) !== resized);
+	});
+
+	test("limited terminal and screen-reader welcome avoids the artwork", () => {
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		for (const term of ["dumb", "unknown"]) {
+			process.env.TERM = term;
+			strictEqual(createBootWelcome(settings, "Enter").render(180).length, 1);
+		}
+		process.env.TERM = "xterm-256color";
+		process.env.PANCODE_SCREEN_READER = "1";
+		strictEqual(createBootWelcome(settings, "Enter").render(180).length, 1);
+	});
+
+	test("thinking unit uses ordinary marks unless Nerd Font coverage is explicitly declared", () => {
+		process.env.TERM = "xterm-256color";
+		delete process.env.NO_COLOR;
+		delete process.env.PANCODE_NERD_FONT;
+		delete process.env.PANCODE_SCREEN_READER;
+		const theme = createPancodeTheme({ color: true, truecolor: true });
+		const unit = () =>
+			stripTerminalSequences(
+				thinkingRailUnit(
+					theme,
+					{ label: "high", hasLevels: true, supportedLevels: ["off", "low", "medium", "high"] },
+					"marks",
+				) ?? "",
+			);
+		match(unit(), /● ● ● ○/u);
+		ok(!unit().includes("\uEE9C"));
+		process.env.PANCODE_NERD_FONT = "1";
+		ok(unit().includes("\uEE9C"));
+		process.env.PANCODE_SCREEN_READER = "1";
+		match(unit(), /think high/u);
+		strictEqual(nerdFontEnabled(), false);
+	});
+
+	test("the wide detailed welcome aligns its orientation fact values without duplicating status-line facts", () => {
+		const stats = {
+			outputStyle: "detailed" as const,
+			cwd: "/tmp/welcome-test",
+			workspace: null,
+			connectionLabel: "local",
+			modelLabel: "test-model",
+			route: "ready" as const,
+			routeReason: null,
+			projectContext: "ok" as const,
+			submitKeyLabel: "Enter",
+			autonomy: "default",
+			connections: "3 configured",
+			fleet: "12 agent recipes",
+			quota: "Claude 5h 7% used/wk 100% used · Codex wk 26% used · Local $0.00",
+		};
+		for (const width of [200, 240]) {
+			const lines = buildWelcomeDashboardLines(stats, "0.5.7", width, "launchpad").map(stripTerminalSequences);
 			ok(lines.every((line) => visibleWidth(line) <= width));
-			const text = lines.map(stripTerminalSequences).join("\n");
-			match(text, /auto edits · not sandboxed \(no OS sandbox\)/u);
-			ok(!text.includes("auto in workspace"), text);
+			const column = (text: string) => {
+				const row = lines.find((line) => line.includes(text));
+				ok(row, `missing ${text} at ${width} columns`);
+				return row.indexOf(text);
+			};
+			strictEqual(column("✓ ready"), column("up to date"));
+			strictEqual(column("auto edits"), column("up to date"));
+			const text = lines.join("\n");
+			ok(!text.includes("/tmp/welcome-test"), "cwd stays on the status line");
+			ok(!text.includes("test-model"), "raw model id stays on the status line");
 		}
-		state = null;
-		const unchecked = render();
-		match(unchecked, /sandbox {4}auto edits$/mu);
-		ok(!unchecked.includes("auto in workspace") && !unchecked.includes("sandboxed"), unchecked);
-		state = { outcome: "available", main: "contained", yolo: "contained-sandbox" };
-		match(render(), /auto in workspace · OS sandbox active/u);
-		// Each backend outcome reads differently: partial, lost and off are not "no OS sandbox".
-		state = { outcome: "partial", main: "contained", yolo: "contained-sandbox" };
-		match(render(), /auto in workspace · OS sandbox partial \(no seccomp baseline\)/u);
-		state = { outcome: "lost", main: "rails", yolo: "contained-rails" };
-		match(render(), /auto edits · not sandboxed \(OS sandbox lost\)/u);
-		state = { outcome: "off", main: "off", yolo: "contained-rails" };
-		match(render(), /auto edits · not sandboxed \(safety\.sandbox off\)/u);
-		// Yolo reads the host, not its confinement setting alone.
-		settings.safety.autonomy = "yolo";
-		state = { outcome: "missing", main: "rails", yolo: "contained-rails" };
-		match(render(), /contained · not sandboxed \(no OS sandbox\), asks refused/u);
-		settings.safety.yoloConfinement = "unconfined";
-		state = { outcome: "available", main: "contained", yolo: "unsandboxed" };
-		match(render(), /unconfined · no OS sandbox/u);
-	} finally {
-		live.dispose();
-	}
-});
-
-test("startup and live tier changes share one bounded welcome policy", () => {
-	process.env.TERM = "xterm-256color";
-	delete process.env.PANCODE_SCREEN_READER;
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.chat.connection = "local";
-	settings.chat.model = "test-model";
-	const live = createWelcomeDashboard({
-		providers: { list: () => [] },
-		getSettings: () => settings,
-		getTerminalRows: () => 40,
 	});
-	try {
-		for (const style of ["compact", "standard", "detailed"] as const) {
-			settings.interface.outputDetail = style;
-			const boot = createBootWelcome(settings, "Enter");
-			for (const width of [80, 120, 200]) {
-				for (const header of [boot, live]) {
-					const lines = header.render(width);
-					const text = lines.map(stripTerminalSequences).join("\n");
+
+	test("terminals declaring no capabilities disable color independently of font opt-in", () => {
+		for (const term of ["dumb", "unknown"]) {
+			strictEqual(colorDisabled({ TERM: term }), true);
+			strictEqual(nerdFontEnabled({ TERM: term, PANCODE_NERD_FONT: "1" }), false);
+		}
+		strictEqual(colorDisabled({ TERM: "xterm-256color", NO_COLOR: "" }), false);
+		strictEqual(colorDisabled({ TERM: "xterm-256color", NO_COLOR: "1" }), true);
+	});
+
+	test("welcome stays bounded from Stage 0 through quota hydration and omits usage when unconnected", () => {
+		process.env.TERM = "xterm-256color";
+		delete process.env.PANCODE_SCREEN_READER;
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.interface.outputDetail = "detailed";
+		const boot = createBootWelcome(settings, "Enter");
+		let quota: string | null = null;
+		const hydrated = createWelcomeDashboard({
+			providers: { list: () => [] },
+			getSettings: () => settings,
+			getQuotaSummary: () => quota,
+			getKeyLabel: () => "Ctrl+J",
+		});
+		try {
+			for (const width of [8, 20, 40, 60, 76, 80, 100, 160, 200, 240]) {
+				const initial = boot.render(width);
+				ok(initial.length <= 24, "artwork remains bounded on narrow terminals");
+				for (const reading of [
+					null,
+					"Local $0.00",
+					"Claude 5h 7% used/wk 100% used · Codex wk 26% used · Local $0.00",
+					"Account quota summary ".repeat(100),
+				]) {
+					quota = reading;
+					const lines = hydrated.render(width);
 					ok(lines.every((line) => visibleWidth(line) <= width));
-					match(text, /◥▼◤ PanCode/u);
-					if (style === "compact") {
-						// The header, the blocker it cannot hide, and the tagline. Only the live header, after the connection
-						// check, names a blocker; the boot frame says checking.
-						const facts = lines.map(stripTerminalSequences).filter((line) => !line.includes("██"));
-						strictEqual(facts.length, header === live ? 3 : 2, text);
-						if (header === live) ok(facts[1]?.startsWith("‖ /config"), text);
-						ok(!/\/help|awareness/u.test(text));
-					} else if (style === "standard") {
-						ok(lines.length <= 11);
-						ok(text.includes("awareness"), text);
-						ok(!text.includes("sandbox"), text);
-					} else
-						ok(text.includes("██") && text.includes("health") && text.includes("sandbox") && text.includes("awareness"));
 				}
 			}
+			const overflow = hydrated.render(200).map(stripTerminalSequences).join("\n");
+			match(overflow, /Account quota summary.*…/u);
+			quota = null;
+			const cleared = hydrated.render(200).map(stripTerminalSequences).join("\n");
+			ok(!cleared.includes("Account quota"));
+			ok(!cleared.includes("usage      "), "absent quota renders silently");
+		} finally {
+			hydrated.dispose();
 		}
+	});
+
+	test("welcome renders orientation guidance without configuration inventory or duplicated route facts", () => {
+		const stats = {
+			outputStyle: "detailed" as const,
+			cwd: "/tmp/project",
+			workspace: null,
+			connectionLabel: "local",
+			modelLabel: "model",
+			route: "ready" as const,
+			routeReason: null,
+			projectContext: "none" as const,
+			submitKeyLabel: "Enter",
+			autonomy: "yolo",
+			shellSandbox: { outcome: "available" as const, main: "contained" as const, yolo: "contained-sandbox" as const },
+			connections: "9 configured",
+			fleet: "28 recipes",
+			quota: null,
+		};
+		for (const width of [80, 120, 180, 240]) {
+			const rows = buildWelcomeDashboardLines(stats, "0.5.7", width, "launchpad").map(stripTerminalSequences);
+			const artRows = rows.flatMap((line, index) => (line.includes("██") ? [index] : []));
+			ok(artRows.length > 0);
+			const text = rows.join("\n");
+			ok(!/describe a task|Permissions|configured|recipes|Systems engineering/u.test(text));
+			match(text, /✓ ready · local connection healthy/u);
+			match(text, /contained · OS sandbox active/u);
+			match(text, /not indexed yet · \/context init/u);
+			const stale = buildWelcomeDashboardLines({ ...stats, projectContext: "stale" }, "0.5.7", width, "launchpad")
+				.map(stripTerminalSequences)
+				.join("\n");
+			match(stale, /out of date · \/context refresh/u);
+			ok(!stale.includes("/context init"));
+		}
+	});
+
+	test("the detailed banner claims only automatic edits on a host whose shell runs without an OS sandbox (bt-11 #6, G16)", () => {
+		process.env.TERM = "xterm-256color";
+		delete process.env.PANCODE_SCREEN_READER;
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.chat.connection = "local";
+		settings.chat.model = "test-model";
 		settings.interface.outputDetail = "detailed";
-		const before = live.render(120);
-		settings.safety.autonomy = "yolo";
-		const after = live.render(120);
-		ok(after !== before, "autonomy invalidates the welcome cache");
-		// No probe answer reached this banner, so it names the confinement and claims no sandbox.
-		match(after.map(stripTerminalSequences).join("\n"), /sandbox {4}contained$/mu);
-	} finally {
-		live.dispose();
-	}
+		let state: WelcomeShellSandbox | null = { outcome: "missing", main: "rails", yolo: "contained-rails" };
+		const live = createWelcomeDashboard({
+			providers: { list: () => [] },
+			getSettings: () => settings,
+			getTerminalRows: () => 40,
+			getShellSandbox: () => state,
+		});
+		const render = (): string => live.render(120).map(stripTerminalSequences).join("\n");
+		try {
+			for (const width of [80, 120, 200]) {
+				const lines = live.render(width);
+				ok(lines.every((line) => visibleWidth(line) <= width));
+				const text = lines.map(stripTerminalSequences).join("\n");
+				match(text, /auto edits · not sandboxed \(no OS sandbox\)/u);
+				ok(!text.includes("auto in workspace"), text);
+			}
+			state = null;
+			const unchecked = render();
+			match(unchecked, /sandbox {4}auto edits$/mu);
+			ok(!unchecked.includes("auto in workspace") && !unchecked.includes("sandboxed"), unchecked);
+			state = { outcome: "available", main: "contained", yolo: "contained-sandbox" };
+			match(render(), /auto in workspace · OS sandbox active/u);
+			// Each backend outcome reads differently: partial, lost and off are not "no OS sandbox".
+			state = { outcome: "partial", main: "contained", yolo: "contained-sandbox" };
+			match(render(), /auto in workspace · OS sandbox partial \(no seccomp baseline\)/u);
+			state = { outcome: "lost", main: "rails", yolo: "contained-rails" };
+			match(render(), /auto edits · not sandboxed \(OS sandbox lost\)/u);
+			state = { outcome: "off", main: "off", yolo: "contained-rails" };
+			match(render(), /auto edits · not sandboxed \(safety\.sandbox off\)/u);
+			// Yolo reads the host, not its confinement setting alone.
+			settings.safety.autonomy = "yolo";
+			state = { outcome: "missing", main: "rails", yolo: "contained-rails" };
+			match(render(), /contained · not sandboxed \(no OS sandbox\), asks refused/u);
+			settings.safety.yoloConfinement = "unconfined";
+			state = { outcome: "available", main: "contained", yolo: "unsandboxed" };
+			match(render(), /unconfined · no OS sandbox/u);
+		} finally {
+			live.dispose();
+		}
+	});
+
+	test("startup and live tier changes share one bounded welcome policy", () => {
+		process.env.TERM = "xterm-256color";
+		delete process.env.PANCODE_SCREEN_READER;
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.chat.connection = "local";
+		settings.chat.model = "test-model";
+		const live = createWelcomeDashboard({
+			providers: { list: () => [] },
+			getSettings: () => settings,
+			getTerminalRows: () => 40,
+		});
+		try {
+			for (const style of ["compact", "standard", "detailed"] as const) {
+				settings.interface.outputDetail = style;
+				const boot = createBootWelcome(settings, "Enter");
+				for (const width of [80, 120, 200]) {
+					for (const header of [boot, live]) {
+						const lines = header.render(width);
+						const text = lines.map(stripTerminalSequences).join("\n");
+						ok(lines.every((line) => visibleWidth(line) <= width));
+						match(text, /◥▼◤ PanCode/u);
+						if (style === "compact") {
+							// The header, the blocker it cannot hide, and the tagline. Only the live header, after the connection
+							// check, names a blocker; the boot frame says checking.
+							const facts = lines.map(stripTerminalSequences).filter((line) => !line.includes("██"));
+							strictEqual(facts.length, header === live ? 3 : 2, text);
+							if (header === live) ok(facts[1]?.startsWith("‖ /config"), text);
+							ok(!/\/help|awareness/u.test(text));
+						} else if (style === "standard") {
+							ok(lines.length <= 11);
+							ok(text.includes("awareness"), text);
+							ok(!text.includes("sandbox"), text);
+						} else
+							ok(text.includes("██") && text.includes("health") && text.includes("sandbox") && text.includes("awareness"));
+					}
+				}
+			}
+			settings.interface.outputDetail = "detailed";
+			const before = live.render(120);
+			settings.safety.autonomy = "yolo";
+			const after = live.render(120);
+			ok(after !== before, "autonomy invalidates the welcome cache");
+			// No probe answer reached this banner, so it names the confinement and claims no sandbox.
+			match(after.map(stripTerminalSequences).join("\n"), /sandbox {4}contained$/mu);
+		} finally {
+			live.dispose();
+		}
+	});
 });

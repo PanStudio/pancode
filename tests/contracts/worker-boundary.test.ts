@@ -1247,7 +1247,7 @@ require("node:readline").createInterface({ input: process.stdin }).once("line", 
 	});
 });
 
-describe("bulk-lane backpressure", () => {
+describe("bulk-lane backpressure", { concurrency: 4 }, () => {
 	it("delivers every tool result intact and in order through a paused lane", { timeout: 30_000 }, async () => {
 		const count = 6000;
 		const worker = spawnBulkFixture("burst", count);

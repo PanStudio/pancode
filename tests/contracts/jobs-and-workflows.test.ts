@@ -595,6 +595,8 @@ describe("job ownership, scheduling and execution settlement", () => {
 		});
 
 	it("handles scheduling, coalescing, retirement, monotonic retry, validation, and cancellation", async () => {
+		clock = 100_000;
+		const t0 = clock;
 		const starts: number[] = [];
 		const host5 = make({
 			run: async (ctx) => {
@@ -608,16 +610,20 @@ describe("job ownership, scheduling and execution settlement", () => {
 		await tick(host5);
 		deepStrictEqual(starts, [c5.createdAt]);
 		for (let i = 1; i <= 5; i++) {
-			clock = 100000 + i * 1000;
+			clock = t0 + i * 1000;
 			await tick(host5);
 		}
-		deepStrictEqual(starts, [100000, 101000, 102000, 103000, 104000]);
+		deepStrictEqual(
+			starts,
+			[0, 1000, 2000, 3000, 4000].map((d) => t0 + d),
+		);
 		const f5 = present(host5.get(c5.id, owner));
 		deepStrictEqual([f5.starts, f5.settled, f5.reason, jobIsComplete(f5)], [5, 5, "count", true]);
 		await tick(host5, 100000);
 		strictEqual(starts.length, 5);
 		await host5.close();
 
+		clock = 100_000;
 		const held = heldOccurrence();
 		const hostC = make({ run: held.run });
 		const cc = await hostC.create({ ...input(), count: 2 }, owner);
@@ -634,6 +640,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 		strictEqual(present(hostC.get(cc.id, owner)).starts, 2);
 		await hostC.close();
 
+		clock = 100_000;
 		const heldNav = heldOccurrence({ outcome: "succeeded", json: { ready: true } });
 		const hostNav = make({ run: heldNav.run });
 		const cn = await hostNav.create({ ...input(), count: 1, until: { path: ["ready"], op: "eq", value: true } }, owner);
@@ -645,6 +652,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 		deepStrictEqual([fn.reason, fn.settled, fn.delivery, jobIsComplete(fn)], ["count", 1, null, true]);
 		await hostNav.close();
 
+		clock = 100_000;
 		let monotonic = 0;
 		let ready = false;
 		let admissions = 0;
@@ -674,6 +682,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 		strictEqual(jobIsComplete(present(hostM.get(cm.id, owner))), true);
 		await hostM.close();
 
+		clock = 100_000;
 		const hostV = make();
 		await rejects(hostV.create({ ...input(), intervalMs: 0 }, owner));
 		await rejects(hostV.create({ ...input(), count: Number.NaN }, owner));
@@ -690,6 +699,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 		await hostV.close();
 
 		for (const now of [true, false]) {
+			clock = 100_000;
 			const h = heldOccurrence();
 			const hc = make({ run: h.run });
 			const cj = await hc.create({ ...input(), ...(now ? {} : { count: 3 }) }, owner);
