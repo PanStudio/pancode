@@ -237,9 +237,11 @@ function tokenMeasure(activity: ContextActivitySnapshot): string {
 	if (activity.current === null) return "no output yet";
 	const written = formatCount(activity.current);
 	if (activity.total !== null && activity.total > 0) {
-		// Padded to the cap's own width, so the bar keeps its length as the count grows.
+		// Padded to the cap's own width, so the bar keeps its length as the count grows. The cap is the summary
+		// request's output limit, the model's maxTokens on an uncapped route; `of 128k tokens` read as the context
+		// window beside a footer showing 936k.
 		const cap = formatCount(activity.total);
-		return `${written.padStart(cap.length)} of ${cap} tokens`;
+		return `${written.padStart(cap.length)} of ${cap} output cap`;
 	}
 	return `${written} ${activity.current === 1 ? "token" : "tokens"}, no limit`;
 }
