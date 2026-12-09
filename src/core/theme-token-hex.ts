@@ -24,9 +24,8 @@ export function relativeLuminance(rgb: Rgb): number {
 	return 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
 }
 
-export function contrastRatio(a: Rgb, b: Rgb): number {
-	const x = relativeLuminance(a);
-	const y = relativeLuminance(b);
+/** WCAG contrast between two relative luminances; callers solving many pairs compute each luminance once. */
+export function contrastRatio(x: number, y: number): number {
 	return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
