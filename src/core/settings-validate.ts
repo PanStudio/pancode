@@ -79,6 +79,7 @@ import {
 } from "./settings-validate-sections.js";
 import { MAX_TIMER_DELAY_MS } from "./timers.js";
 import { isRecord } from "./type-guards.js";
+import { OPTION_AS_ALT_VALUES } from "./views/keyboard-actions.js";
 import { RUN_ROLES } from "./views/run-roles.js";
 
 const TOP_LEVEL_KEYS = [
@@ -1125,6 +1126,7 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			"guiTurnCapacity",
 			"home",
 			"keybindings",
+			"optionAsAlt",
 		]);
 		if ("frameRate" in ui) {
 			const parsed = expectInteger(issues, "interface.frameRate", ui.frameRate, {
@@ -1157,6 +1159,7 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			["mode", ["regular", "fullscreen"]],
 			["fullscreenScrollbar", ["hidden", "auto", "always"]],
 			["home", ["auto", "off"]],
+			["optionAsAlt", OPTION_AS_ALT_VALUES],
 		] as const) {
 			if (!(key in ui)) continue;
 			const parsed = expectEnum(issues, `interface.${key}`, ui[key], allowed);

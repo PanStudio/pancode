@@ -1076,6 +1076,22 @@ function stripProjectRuntimeTrust(
  * roots and placement go. Its id stays, from the tracked file only: the
  * private local file does not travel with the checkout to another host.
  */
+/** The Option key belongs to the operator's physical keyboard, which no repository describes. */
+function stripProjectOptionAsAlt(
+	blob: Record<string, unknown>,
+	origin: SettingsOrigin,
+	issues: SettingsLayerIssue[],
+): Record<string, unknown> {
+	if (!isRecord(blob.interface) || !Object.hasOwn(blob.interface, "optionAsAlt")) return blob;
+	const { optionAsAlt: _ignored, ...ui } = blob.interface;
+	issues.push({
+		origin,
+		path: "interface.optionAsAlt",
+		message: "the Option key setting is set only in user settings; project value ignored",
+	});
+	return { ...blob, interface: ui };
+}
+
 function stripProjectStore(
 	blob: Record<string, unknown>,
 	origin: SettingsOrigin,
@@ -1255,7 +1271,12 @@ function prepareProjectLayers(
 									stripProjectRuntimeTrust(
 										stripProjectAutonomy(
 											stripProjectFunding(
-												stripProjectJudgeSlots(stripProjectStore(raw.blob, origin, issues), origin, issues, userBlob),
+												stripProjectJudgeSlots(
+													stripProjectOptionAsAlt(stripProjectStore(raw.blob, origin, issues), origin, issues),
+													origin,
+													issues,
+													userBlob,
+												),
 												origin,
 												issues,
 											),

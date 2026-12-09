@@ -184,6 +184,7 @@ export const SETTINGS_FIELD_NAMES = [
 	"offers",
 	"offloadKvCacheToGpu",
 	"ollama",
+	"optionAsAlt",
 	"output",
 	"outputDetail",
 	"parallel",

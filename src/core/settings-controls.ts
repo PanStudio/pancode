@@ -156,6 +156,7 @@ const CHOICES: Record<string, readonly string[]> = {
 	"integrations.git.commitAuthor": ["auto", "human"],
 	"interface.exitSummary": ["on", "off"],
 	"interface.home": ["auto", "off"],
+	"interface.optionAsAlt": ["auto", "both", "left"],
 	"telemetry.mode": ["standard", "research"],
 	"report.offers": ["ask", "off"],
 	"prompts.profile": ["v1", "v2"],

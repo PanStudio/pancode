@@ -28,6 +28,7 @@ import type {
 } from "./sandbox/types.js";
 import type { TelemetrySettings } from "./telemetry/capture.js";
 import { ROUTING_POSTURES, type RoutingPosture } from "./telemetry/run-vocabulary.js";
+import { DEFAULT_OPTION_AS_ALT, type OptionAsAlt } from "./views/keyboard-actions.js";
 import { RUN_ROLES, type RunRole } from "./views/run-roles.js";
 import type { ThinkingLevel } from "./views/thinking-levels.js";
 
@@ -372,6 +373,11 @@ interface InterfaceSettings {
 	 */
 	home: "auto" | "off";
 	keybindings: Record<string, string | string[]>;
+	/**
+	 * Which macOS Option key acts as Alt, for PanTerm and the GUI: auto (from the active keyboard layout), both, or
+	 * left (right Option keeps typing the layout's characters). Read from user settings only.
+	 */
+	optionAsAlt: OptionAsAlt;
 }
 
 /**
@@ -1150,6 +1156,7 @@ export const DEFAULT_SETTINGS = {
 		guiTurnCapacity: 4,
 		home: "auto",
 		keybindings: {} as Record<string, string | string[]>,
+		optionAsAlt: DEFAULT_OPTION_AS_ALT,
 	} as InterfaceSettings,
 	integrations: {
 		externalAgents: {

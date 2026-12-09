@@ -158,6 +158,7 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 		case "interface.fullscreenScrollbar":
 			return place("chat", "Transcript");
 		case "interface.keybindings":
+		case "interface.optionAsAlt":
 			return place("chat", "Keyboard");
 		case "interface.autoUpdate":
 			return place("chat", "Updates");
