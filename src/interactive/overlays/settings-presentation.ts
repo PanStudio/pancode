@@ -494,17 +494,18 @@ export function renderConnectionTable(
 	return { lines, starts };
 }
 
-/** A lane's title row. The lane that owns the keys has the marker, the rule and the accent; the others name Tab. */
+/** A lane's title row. The lane that owns the keys has the marker, the rule and the accent; the others name the arrow. */
 export function renderLaneTitle(
 	theme: PancodeTheme,
-	options: { label: string; active: boolean; width: number; meta?: string; tabReaches?: boolean },
+	options: { label: string; active: boolean; width: number; meta?: string; reachedBy?: string },
 ): string {
-	const { label, active, meta, tabReaches = false } = options;
+	const { label, active, meta } = options;
+	const reach = options.reachedBy === undefined ? "" : `[${options.reachedBy}]`;
 	const width = Math.max(1, options.width);
 	if (!active) {
-		const both = [tabReaches ? "[Tab]" : "", meta ?? ""].filter(Boolean).join(` ${GLYPH.sep} `);
+		const both = [reach, meta ?? ""].filter(Boolean).join(` ${GLYPH.sep} `);
 		// A short lane keeps the key that reaches it over the note about its rows.
-		const facts = visibleWidth(label) + 4 + visibleWidth(both) <= width || !tabReaches ? both : "[Tab]";
+		const facts = visibleWidth(label) + 4 + visibleWidth(both) <= width || !reach ? both : reach;
 		return titleRow(theme, `  ${label}`, width, { token: "annotation", ...(facts ? { meta: facts } : {}) });
 	}
 	const title = `${GLYPH.laneOwner} ${label}`;

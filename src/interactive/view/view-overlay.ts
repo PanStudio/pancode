@@ -838,7 +838,7 @@ export class ViewOverlayView implements Component, RowBudgetedBody {
 		const filtered = this.filteredArtifacts();
 		lines.push(
 			padAnsi(
-				theme.fg(this.focus === "list" ? "selectedOption" : "annotation", `List ${GLYPH.sep} ${GLYPH.leftRight} category`),
+				theme.fg(this.focus === "list" ? "selectedOption" : "annotation", `List ${GLYPH.sep} Tab category`),
 				width,
 				GLYPH.ellipsis,
 			),

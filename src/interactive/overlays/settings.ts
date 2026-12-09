@@ -1192,7 +1192,7 @@ export class SettingsCenter implements Component {
 			label: "Sections",
 			active: owner === "sections",
 			width,
-			tabReaches: owner === "rows",
+			...(owner === "rows" ? { reachedBy: GLYPH.left } : {}),
 			...(anyChanged ? { meta: theme.fg("changedValue", `${GLYPH.scoped} changed`) } : {}),
 		});
 		const selectedLine = Math.max(
@@ -1273,7 +1273,7 @@ export class SettingsCenter implements Component {
 			active: owner === "rows",
 			width,
 			meta,
-			tabReaches: owner === "sections",
+			...(owner === "sections" ? { reachedBy: GLYPH.right } : {}),
 		});
 		return fitRows(
 			[title, ...this.renderRowsBody(section, width, Math.max(1, height - 1), this.listLane() === "rows")],
