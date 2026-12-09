@@ -2216,6 +2216,17 @@ describe("dispatch admission boundary", () => {
 		);
 		ok(!widened.ok);
 		match(widened.message, /task 1: intent_scope_widening: .*'src\/'.*write_roots: \[\] \(no writes\)/u);
+		// read_roots: ["."] is the whole repository, so a member may narrow its reads to one file inside it.
+		ok(
+			dispatchRequestsFromArgs(
+				{
+					mode: "parallel",
+					intent: { read_roots: ["."] },
+					tasks: [{ agent: "reviewer", task: "Read README.md", intent: { read_roots: ["README.md"] } }],
+				},
+				{ auto, resolveIntent, workspaceRoot: process.cwd() },
+			).ok,
+		);
 		const inherited = normalized({
 			mode: "parallel",
 			intent: { write_roots: [] },

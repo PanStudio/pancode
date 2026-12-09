@@ -236,6 +236,9 @@ export function dispatchIntentScopeWidening(
 		// Normalization already refuses roots that are absolute or escape the
 		// repository (F-C12).
 		if (field === "writeRoots" && ceiling.writeRoots.length === 0) continue;
+		// No read roots is the whole repository, as normalization reads "." (intent.ts), so what a member reads or names
+		// as relevant is bounded by the workspace alone; normalization already refuses a path that leaves it.
+		if (field !== "writeRoots" && ceiling.readRoots.length === 0) continue;
 		const outside = narrowed[field].find(
 			(candidate) => !pathBoundaryCovers(ceilings[field], candidate) && !writeRootsCover(ceiling.writeRoots, candidate),
 		);
