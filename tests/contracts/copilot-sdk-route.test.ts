@@ -94,7 +94,9 @@ import {
 	sweepCopilotConversationRecords,
 	writeCopilotConversationRecord,
 } from "../../src/engine/copilot/session-fs.js";
+import { setSettleMetricsMsForTesting } from "../../src/engine/copilot/stream/conversation.js";
 import { sweepPersistedConversations } from "../../src/engine/copilot/stream/pool.js";
+import { setToolUseSettleMsForTesting } from "../../src/engine/copilot/stream/step.js";
 import { disposeCopilotConversations, settleCopilotTerminalTurn } from "../../src/engine/copilot/stream.js";
 import { getEngineEnvApiKey } from "../../src/engine/env-api-keys.js";
 import type { MainRequestRecord } from "../../src/engine/in-prefix-summary.js";
@@ -407,7 +409,7 @@ class FakeSession {
 			return;
 		}
 		if (prompt.includes("op:metrics-fail-once")) this.metricsFailOnce = true;
-		if (prompt.includes("op:slow-metrics")) this.metricsDelayOnce = 1500;
+		if (prompt.includes("op:slow-metrics")) this.metricsDelayOnce = 80;
 		if (prompt.includes("op:call-in-lock")) {
 			// A worker whose one budgeted call locks it into synthesis, and a model that calls again in the locked round.
 			const name = [...this.tools.keys()][0];
@@ -698,11 +700,15 @@ before(async () => {
 	);
 	writeFileSync(join(dir, "index.js"), FAKE_SDK);
 	registerPancodeApiProviders();
+	setToolUseSettleMsForTesting(25);
 });
 
-after(() => {
+after(async () => {
+	setToolUseSettleMsForTesting();
+	setSettleMetricsMsForTesting();
 	disposeCopilotConversations("route-session");
 	disposeCopilotConversations("side-session");
+	await copilotSdkRestartIdle();
 	env.restore();
 });
 
@@ -974,26 +980,35 @@ test("a seat call started before its runtime connects settles at the listing rea
 	await copilotSdkRestartIdle();
 	noteCallStarted({ attemptId: "attempt-seat", connection } as unknown as CallStarted);
 	await listCopilotSdkModels();
-	await new Promise((resolve) => setTimeout(resolve, 20));
-	const settled = stampCallEconomics(
-		{
-			callId: "call-seat",
-			attemptId: "attempt-seat",
-			disposition: "settled",
-			stages: { send: null, settle: null },
-			usage: {
-				input: measured(1_000),
-				output: measured(100),
-				cacheRead: measured(0),
-				cacheWrite: measured(0),
-				cacheWrite1h: { kind: "unknown", reason: "provider-omitted" },
-				reasoning: measured(0),
-			},
-			pricing: { usd: { kind: "unknown", reason: "not-observed" }, pricedBy: "none" },
-			connection: { ...connection, reportedModel: { kind: "unknown", reason: "provider-omitted" } },
-		} as unknown as CallSettled,
-		Date.now(),
+	let probe = 0;
+	const stampWith = (callId: string, attemptId: string) =>
+		stampCallEconomics(
+			{
+				callId,
+				attemptId,
+				disposition: "settled",
+				stages: { send: null, settle: null },
+				usage: {
+					input: measured(1_000),
+					output: measured(100),
+					cacheRead: measured(0),
+					cacheWrite: measured(0),
+					cacheWrite1h: { kind: "unknown", reason: "provider-omitted" },
+					reasoning: measured(0),
+				},
+				pricing: { usd: { kind: "unknown", reason: "not-observed" }, pricedBy: "none" },
+				connection: { ...connection, reportedModel: { kind: "unknown", reason: "provider-omitted" } },
+			} as unknown as CallSettled,
+			Date.now(),
+		);
+	ok(
+		await eventually(() => {
+			const id = `seat-probe-${++probe}`;
+			return stampWith(id, id).economics?.additive.seatCredits.nanoAiu.kind === "estimated";
+		}),
+		"seat tariff warmed into economics settlement",
 	);
+	const settled = stampWith("call-seat", "attempt-seat");
 	deepStrictEqual(settled.economics?.additive.seatCredits.nanoAiu, {
 		kind: "estimated",
 		value: 180_000_000,
@@ -1449,15 +1464,19 @@ test("a model the runtime does not serve fails naming the account's enabled mode
 	strictEqual((served as { pancodeWireEffort?: string }).pancodeWireEffort, "omitted");
 });
 
-test("the runtime authenticates as the copilot login user only, and no token reaches PanCode's files", () => {
-	const options = fake().clients[0];
+test("the runtime authenticates as the copilot login user only, and no token reaches PanCode's files", async (t) => {
+	const key = "auth-check-session";
+	t.after(() => disposeCopilotConversations(key));
+	const sessionsBefore = fake().sessions.length;
+	await step({ messages: [user("hello")] }, key);
+	const options = fake().clients.at(-1);
 	ok(options);
 	strictEqual((options.github as { useLoggedInUser?: boolean }).useLoggedInUser, true);
 	strictEqual((options.runtime as { kind: string }).kind, "spawned-stdio");
 	strictEqual("gitHubToken" in options, false);
 	for (const name of ["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"])
 		strictEqual((options.runtime as { env: Record<string, string | undefined> }).env[name], undefined);
-	const session = fake().sessions[0];
+	const session = fake().sessions[sessionsBefore];
 	ok(session);
 	strictEqual(session.config.clientName, "pancode");
 	deepStrictEqual((session.config.tools as unknown as { availableTools: string[] }).availableTools, ["custom:*"]);
@@ -2968,7 +2987,8 @@ test("a runtime that never answers abort still releases the session's hold", asy
 });
 
 test("sessionFs keeps session state in PanCode's cache and serves the workspace read-only at its real paths", async () => {
-	const config = fake().clients[0]?.sessionFs as { initialCwd: string; sessionStatePath: string };
+	if (fake().clients.length === 0) await listCopilotSdkModels();
+	const config = fake().clients.at(-1)?.sessionFs as { initialCwd: string; sessionStatePath: string };
 	strictEqual(config.initialCwd, process.cwd());
 	// A provider of its own: the fake's last session was closed by the previous test, and a closed session's
 	// state is never written again.
@@ -3258,28 +3278,33 @@ test("cancelling while Copilot creates the session sends nothing and disposes th
 	});
 	const creatingBefore = fake().creating;
 	const sessionsBefore = fake().sessions.length;
-	const controller = new AbortController();
-	const pending = step({ messages: [user("hello")] }, "cancel-session", controller.signal);
-	while (fake().creating === creatingBefore) await new Promise((resolve) => setTimeout(resolve, 5));
-	controller.abort();
-	const settled = await settledWithinTurns(pending);
-	ok(settled !== "pending", "the abort settles the step while creation is still pending");
-	strictEqual(settled.stopReason, "aborted");
-	fake().createGate = null;
-	open();
-	// The earlier test's session also received "hello"; wait for this step's own session and its disposal.
-	ok(
-		await eventually(
-			() =>
-				fake().sessions.length > sessionsBefore &&
-				fake().disconnected.includes(fake().sessions[sessionsBefore]?.sessionId ?? ""),
-		),
-		"the session created after the cancel is disposed",
-	);
-	const created = fake().sessions[sessionsBefore];
-	ok(created);
-	deepStrictEqual(created.prompts, [], "nothing is sent after the cancel");
-	ok(fake().disconnected.includes(created.sessionId), "the session created after the cancel is disposed");
+	try {
+		const controller = new AbortController();
+		const pending = step({ messages: [user("hello")] }, "cancel-session", controller.signal);
+		while (fake().creating === creatingBefore) await new Promise((resolve) => setImmediate(resolve));
+		controller.abort();
+		const settled = await settledWithinTurns(pending);
+		ok(settled !== "pending", "the abort settles the step while creation is still pending");
+		strictEqual(settled.stopReason, "aborted");
+		fake().createGate = null;
+		open();
+		// The earlier test's session also received "hello"; wait for this step's own session and its disposal.
+		ok(
+			await eventually(
+				() =>
+					fake().sessions.length > sessionsBefore &&
+					fake().disconnected.includes(fake().sessions[sessionsBefore]?.sessionId ?? ""),
+			),
+			"the session created after the cancel is disposed",
+		);
+		const created = fake().sessions[sessionsBefore];
+		ok(created);
+		deepStrictEqual(created.prompts, [], "nothing is sent after the cancel");
+		ok(fake().disconnected.includes(created.sessionId), "the session created after the cancel is disposed");
+	} finally {
+		fake().createGate = null;
+		open();
+	}
 });
 
 test("a createSession that never answers releases the runtime hold as soon as the step is cancelled", async () => {
@@ -3305,7 +3330,9 @@ test("a createSession that never answers releases the runtime hold as soon as th
 	}
 });
 
-test("billing boundaries are per quantity, and a gap is attributed to no call", async () => {
+test("billing boundaries are per quantity, and a gap is attributed to no call", async (t) => {
+	setSettleMetricsMsForTesting(30);
+	t.after(() => setSettleMetricsMsForTesting());
 	const key = "billing-session";
 	const messages: Context["messages"] = [];
 	const turn = async (text: string) => {
@@ -3323,7 +3350,7 @@ test("billing boundaries are per quantity, and a gap is attributed to no call", 
 	deepStrictEqual((await turn("d"))?.premiumRequests, measured(1));
 	strictEqual((await turn("op:slow-metrics e"))?.premiumRequests.kind, "unknown");
 	strictEqual((await turn("f"))?.premiumRequests.kind, "unknown");
-	await new Promise((resolve) => setTimeout(resolve, 600));
+	await new Promise((resolve) => setTimeout(resolve, 100));
 	// The late answer for e arrived after f's reading; it must not have moved f's boundary.
 	deepStrictEqual((await turn("g"))?.premiumRequests, measured(1));
 	disposeCopilotConversations(key);
@@ -3433,7 +3460,9 @@ test("session state containment is physical: no symlink leads a write or a clean
 	}
 });
 
-test("the first step of a fresh conversation is measured from a boundary read before the first send", async () => {
+test("the first step of a fresh conversation is measured from a boundary read before the first send", async (t) => {
+	setToolUseSettleMsForTesting();
+	t.after(() => setToolUseSettleMsForTesting(25));
 	// The 2 s tool-use deadline runs on a mocked clock that is never advanced to it, so the step can only
 	// complete because its usage and its tool request both arrived (usage first, as on the live runtime).
 	mock.timers.enable({ apis: ["setTimeout"] });
@@ -3566,13 +3595,14 @@ test("steering triage at thinking off on a Copilot model that cannot turn thinki
 		ok(await eventually(() => loop.isStreaming(), 10_000), "the turn started");
 		strictEqual(loop.steer("also add docs"), true);
 		strictEqual(loop.steer("and a test"), true);
-		ok(await eventually(() => fake().sessions.length > sessionsBefore, 15_000), "the triage side call reached Copilot");
+		const triageSession = () =>
+			fake()
+				.sessions.slice(sessionsBefore)
+				.find((s) => s.config.model === "three-levels");
+		ok(await eventually(() => triageSession() !== undefined, 15_000), "the triage side call reached Copilot");
 		// Off resolves through the listing like any level: this model has no off, so the round runs at low, never at
 		// the server's default effort.
-		strictEqual(
-			(fake().sessions.at(-1)?.config.inference as { reasoningEffort?: string } | undefined)?.reasoningEffort,
-			"low",
-		);
+		strictEqual((triageSession()?.config.inference as { reasoningEffort?: string } | undefined)?.reasoningEffort, "low");
 		release();
 		await turn;
 	} finally {

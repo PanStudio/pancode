@@ -23,7 +23,12 @@ interface Parked {
 }
 
 /** Upper bound on the runtime's accounting answer at the end of a step. */
-const SETTLE_METRICS_MS = 1_000;
+const DEFAULT_SETTLE_METRICS_MS = 1_000;
+let settleMetricsMs = DEFAULT_SETTLE_METRICS_MS;
+
+export function setSettleMetricsMsForTesting(ms?: number): void {
+	settleMetricsMs = ms ?? DEFAULT_SETTLE_METRICS_MS;
+}
 
 /** One cumulative session total and whether the last reading of it is a usable step boundary. */
 interface MetricsBoundary {
@@ -331,7 +336,7 @@ export async function readSessionMetrics(
 	session: CopilotSession,
 	unref = true,
 ): Promise<{ premium: number | null; nano: number | null } | null> {
-	const metrics = await completedWithin(session.rpc.usage.getMetrics(), SETTLE_METRICS_MS, null, unref);
+	const metrics = await completedWithin(session.rpc.usage.getMetrics(), settleMetricsMs, null, unref);
 	if (metrics === null) return null;
 	return {
 		premium: nonNegativeFinite(metrics.totalPremiumRequestCost) ?? null,
