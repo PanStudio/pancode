@@ -323,6 +323,7 @@
 - `pancode doctor` in a PanCode window, and `/doctor` in a session, show a `terminal` row with the effective `interface.mode` and `interface.frameRate` and where each came from. In a session it adds the live render rate, the peak and the frames dropped, and in a PanCode window the monitor's refresh rate.
 - Under GNU screen, PanCode uses the 256-color palette even when `COLORTERM=truecolor` is inherited, unless `TERM` ends in `-direct`. Inside tmux, truecolor is kept.
 - Long turns with many tool calls render and scroll much faster in fullscreen. The footer's branch updates as soon as you switch branches or return to the window instead of on a 5-second poll.
+- The terminal paints its first frame about 8 ms sooner, and the startup sandbox check no longer runs on the input thread. Quitting inside your own herdr pane releases the pane while the rest of shutdown runs, about 55 ms sooner on WSL2. A first `pancode doctor` on a fresh home no longer measures an install root it does not report: 416 ms instead of 605 ms beside a 536 MB install.
 - The desktop notification for a waiting approval or question reads `waiting for you` instead of `approval needed`.
 
 ### Security
