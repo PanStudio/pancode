@@ -192,7 +192,7 @@ function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "
 		case "doctor":
 			return subArgs.includes("--fix") ? "project" : "none";
 		case "programs":
-			return home(sub === "install" || sub === "remove" || sub === "reset-profile");
+			return home(sub === "install" || sub === "remove");
 		case "reset":
 		case "uninstall":
 		case "upgrade":
