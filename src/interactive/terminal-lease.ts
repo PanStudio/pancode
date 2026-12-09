@@ -161,7 +161,12 @@ interface RootHost extends Component {
 	replace(next: Component): void;
 }
 
-/** Fullscreen lays the root out against the viewport height, so its host is a flex stack. */
+/**
+ * Fullscreen lays the root out against the viewport height, so its host is a flex stack. The root takes the whole
+ * viewport from a zero basis: left to measure itself, the layout pass rendered the entire application a second time
+ * every frame through the stacks' plain `render`, where a side rail column renders the transcript at the full width
+ * and again at its own. Two widths a frame restarted the transcript's layout on each of them.
+ */
 class FlexRootHost extends VStack implements RootHost {
 	constructor(current: Component) {
 		super();
@@ -170,7 +175,7 @@ class FlexRootHost extends VStack implements RootHost {
 
 	replace(next: Component): void {
 		this.clear();
-		this.addChild(next, { grow: 1, shrink: 1, minSize: 1 });
+		this.addChild(next, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
 	}
 }
 
