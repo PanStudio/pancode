@@ -27,7 +27,7 @@ Press `?` on an empty composer to open the key card. Three rules govern every gl
 | | `x` | Dismiss oldest notification | |
 | | `y` | Toggle default / YOLO autonomy for this session | |
 
-On an empty composer, `/` opens commands, `!` runs a shared shell command, `!!` runs a private shell command, `@` attaches a file, `↓` opens Agents, `→` opens Tasks, `←` expands or collapses the side rail where one is mounted, `Esc` stops a run, and `Ctrl+C` twice exits. Outside the card, `Ctrl+D` exits an empty idle composer (`/quit`), `Ctrl+Z` suspends PanCode on Unix (resume with `fg`; unavailable on Windows), and the actions menu also offers fullscreen viewport entries (`z` undo, `r` search, `p` and `n` page up and down, `Home` and `End` top and bottom).
+On an empty composer, `/` opens commands, `!` runs a shared shell command, `!!` runs a private shell command, `@` attaches a file (`→` on a file row opens a [read-only viewer](panes-and-files.md#viewing-files-from-the-composer)), `↓` opens Agents, `→` opens Tasks, `←` expands or collapses the side rail where one is mounted, `Esc` stops a run, and `Ctrl+C` twice exits. Outside the card, `Ctrl+D` exits an empty idle composer (`/quit`), `Ctrl+Z` suspends PanCode on Unix (resume with `fg`; unavailable on Windows), and the actions menu also offers fullscreen viewport entries (`z` undo, `r` search, `p` and `n` page up and down, `Home` and `End` top and bottom).
 
 ## The actions menu leader and host detection
 
