@@ -109,6 +109,8 @@ export interface InteractivePresentationDeps {
 	transcriptSide?: TranscriptSide;
 	/** The current thread's two-row header (`thread-header.ts`). */
 	threadHeader?: Component;
+	/** The current thread's title, which names the terminal tab in place of the session's own title. */
+	getThreadTitle?: () => string | null;
 	getLifecycleHint?: () => string | null;
 	bus: TelemetryHub;
 	providers: ProvidersContract;

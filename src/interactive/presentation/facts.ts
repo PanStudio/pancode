@@ -104,7 +104,10 @@ export function createPresentationFacts(scope: PresentationScope) {
 		const terminal = deps.terminal as { setTitle?: unknown } | undefined;
 		return typeof terminal?.setTitle === "function" ? (terminal as ModalMarkerSink) : null;
 	};
-	const syncOscTitle = (title: string | null): void => {
+	// One tab per thread (product spec §2): the thread's title names the tab once it is read, so a thread's tab is
+	// found by its title from any process.
+	const syncOscTitle = (sessionTitle: string | null): void => {
+		const title = deps.getThreadTitle?.() ?? sessionTitle;
 		if (title === lastSyncedOscTitle) return;
 		lastSyncedOscTitle = title;
 		setSessionTitle(title, titleSink());
@@ -127,6 +130,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 			syncOscTitle(metaName);
 			return { title: metaName };
 		}
+		syncOscTitle(null);
 		return null;
 	};
 	const userTasksInbox = deps.userTasksInbox;

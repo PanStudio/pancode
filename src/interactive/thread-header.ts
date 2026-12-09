@@ -69,6 +69,8 @@ interface Hit {
 
 export interface ThreadHeader {
 	readonly component: Component;
+	/** The current thread's title as last read, the terminal title PanTerm's thread tabs are found by. */
+	title(): string | null;
 	dispose(): void;
 }
 
@@ -347,6 +349,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 
 	return {
 		component: new MouseRegion({ render, invalidate: () => undefined }, handleMouse),
+		title: () => entry?.row.title ?? null,
 		dispose(): void {
 			disposed = true;
 			unsubscribe();
