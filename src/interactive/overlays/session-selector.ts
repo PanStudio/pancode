@@ -49,6 +49,10 @@ interface SessionItem extends SelectItem {
 	when: string;
 	status: string;
 	facts: Fact[];
+	/** The goal a goal row or its member row belongs to; the selection shows that goal's members. */
+	goal?: string;
+	/** The session Enter resumes when it is not the row's own value: a goal row's preferred member. */
+	resumes?: string;
 }
 
 /** Rows one session takes in the list: the strip under each session shows from standard up. */
@@ -266,7 +270,7 @@ interface PickerGoal {
 	members: SessionMeta[];
 }
 
-/** Multi-member goal rows select by this prefix, never a session id, so they never reach `onResume`. */
+/** Multi-member goal rows select by this prefix, never a session id; Enter resumes their preferred member. */
 const GOAL_VALUE_PREFIX = "goal:";
 const GOAL_STATE_ORDER: readonly ThreadState[] = ["Needs you", "Active", "Parked", "Settled"];
 
@@ -334,19 +338,20 @@ function goalItem(goal: PickerGoal, now: number, currentCwd?: string): SessionIt
 }
 
 /** Members sit indented under their goal and select by their own session id. */
-function memberItem(meta: SessionMeta, now: number, currentCwd?: string): SessionItem {
+function memberItem(meta: SessionMeta, goal: string, now: number, currentCwd?: string): SessionItem {
 	const item = sessionItem(meta, now, currentCwd);
-	return { ...item, label: `  ${item.label}`, description: `  ${item.description ?? ""}` };
+	return { ...item, label: `  ${item.label}`, description: `  ${item.description ?? ""}`, goal };
 }
 
 /**
- * The goal rows a query keeps. A title hit shows the goal, its members when expanded; a goal matched only through
- * members shows expanded with just those members.
+ * The goal rows a query keeps. A title hit shows the goal, and its members while the selection is on it; a goal
+ * matched only through members always shows just those members. Enter on a goal row resumes the most recently active
+ * member it kept.
  */
 function buildGoalItems(
 	goals: readonly PickerGoal[],
 	query: string,
-	expanded: ReadonlySet<string>,
+	expanded: string | undefined,
 	now: number,
 	currentCwd?: string,
 ): SessionItem[] {
@@ -362,12 +367,10 @@ function buildGoalItems(
 					).map(pickerEntryId),
 		);
 		if (matched.size === 0) return [];
-		const head = goalItem(goal, now, currentCwd);
-		if (goal.members.length === 1 || (titleHit && !expanded.has(goal.row.id))) return [head];
-		return [
-			head,
-			...goal.members.filter((meta) => matched.has(meta.id)).map((meta) => memberItem(meta, now, currentCwd)),
-		];
+		const kept = goal.members.filter((meta) => matched.has(meta.id));
+		const head = { ...goalItem(goal, now, currentCwd), goal: goal.row.id, resumes: (kept[0] as SessionMeta).id };
+		if (goal.members.length === 1 || (titleHit && expanded !== goal.row.id)) return [head];
+		return [head, ...kept.map((meta) => memberItem(meta, goal.row.id, now, currentCwd))];
 	});
 }
 
@@ -440,7 +443,7 @@ function createSessionOverlayBox(
 	const noMatchView = new Text("");
 	const { goals, currentCwd } = options;
 	const allEntries = goals ? entries.filter((entry) => entry.kind === "unreadable") : [...entries];
-	const expanded = new Set<string>();
+	let expanded: string | undefined;
 	let items: SessionItem[] = [];
 	let lastQuery = "";
 	let selectedSessionId: string | undefined;
@@ -500,6 +503,7 @@ function createSessionOverlayBox(
 	} else {
 		rebuildChildren();
 	}
+	followSelection();
 	return box;
 
 	function buildList(): SelectList {
@@ -556,6 +560,20 @@ function createSessionOverlayBox(
 		if (selectedIndex >= 0) list.setSelectedIndex(selectedIndex);
 		selectedSessionId = list.getSelectedItem()?.value ?? selectedSessionId;
 		rebuildChildren();
+		followSelection();
+	}
+
+	/** The selected row's goal shows its members; leaving it folds them back. */
+	function followSelection(): void {
+		const goal = selectedItem()?.goal;
+		if (goal === expanded) return;
+		expanded = goal;
+		applyFilter();
+	}
+
+	function selectedItem(): SessionItem | undefined {
+		const value = list.getSelectedItem()?.value;
+		return items.find((item) => item.value === value);
 	}
 
 	function commitSelection(): void {
@@ -563,17 +581,10 @@ function createSessionOverlayBox(
 		if (selected) choose(selected.value);
 	}
 
-	/** A multi-member goal toggles its members in place; any other row resumes its exact session. */
+	/** A goal row resumes its preferred member; any other row resumes its exact session. */
 	function choose(value: string): void {
-		if (!value.startsWith(GOAL_VALUE_PREFIX)) {
-			onSelect(value);
-			closeOverlay();
-			return;
-		}
-		const id = value.slice(GOAL_VALUE_PREFIX.length);
-		if (!expanded.delete(id)) expanded.add(id);
-		applyFilter();
-		options.requestRender?.();
+		onSelect(items.find((item) => item.value === value)?.resumes ?? value);
+		closeOverlay();
 	}
 
 	function moveSelectionByPage(direction: -1 | 1): void {
@@ -581,6 +592,7 @@ function createSessionOverlayBox(
 		const currentIndex = selected ? items.findIndex((item) => item.value === selected.value) : 0;
 		const targetIndex = currentIndex + direction * visibleBudget;
 		list.setSelectedIndex(targetIndex);
+		followSelection();
 		box.invalidate();
 	}
 
@@ -618,6 +630,7 @@ function createSessionOverlayBox(
 		}
 		if (keybindings.matches(data, "tui.select.up") || keybindings.matches(data, "tui.select.down")) {
 			list.handleInput(data);
+			followSelection();
 			return;
 		}
 		if (keybindings.matches(data, "tui.select.confirm") || data === "\n") {
