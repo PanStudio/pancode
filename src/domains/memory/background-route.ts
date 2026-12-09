@@ -557,7 +557,7 @@ function prepareBackgroundMemoryRoute(
 					}
 					// In the step that admitted it, so a concurrent decision on another routing instance already counts it.
 					releaseHold = budget?.sideShare?.hold(request.purpose, request.maxTokens, request.sideShareAttempt);
-					await prepareBackgroundModelMetadata(providers, connectionId, request.signal);
+					await prepareBackgroundModelMetadata(providers, connectionId, wireModelId, request.signal);
 					const { model, refined } = prepareBackgroundMemoryModel(providers, connectionId, wireModelId, thinkingLevel);
 					if (refined.runtimeId !== initial.refined.runtimeId || canonicalEndpointKey(refined.connection) !== routerKey) {
 						throw new Error("background memory connection changed during preparation");

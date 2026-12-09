@@ -1,20 +1,31 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { PROVIDER_PROBE_TIMEOUT_MS, type ProvidersContract } from "./contract.js";
+import { modelResidencyForStatus } from "./model-discovery.js";
 
 /** Cold gateway roles need their own declared model controls before synthesis.
  * Read metadata only; an unknown/mixed successful probe remains authoritative.
- * Memory supplies its existing deadline/generation signal, including auth.
+ * A held absent or loading residency is re-read, so a model the operator just loaded is seen; a resident or unknown
+ * one costs no request. Memory supplies its existing deadline/generation signal, including auth.
  */
 export async function prepareBackgroundModelMetadata(
 	providers: ProvidersContract,
 	connectionId: string,
+	modelId: string,
 	signal?: AbortSignal,
 ): Promise<void> {
 	signal?.throwIfAborted();
 	const status = providers.list().find((entry) => entry.connection.id === connectionId);
-	if (status?.connection.runtime === "litellm" && status.health.lastCheckAt === null) {
-		await providers.probeConnection(connectionId, { reasoning: false, ...(signal ? { signal } : {}) });
+	if (status?.connection.runtime === "litellm") {
+		const residency = modelResidencyForStatus(status, modelId);
+		const stale = residency === "absent" || residency === "loading";
+		if (status.health.lastCheckAt === null || stale) {
+			await providers.probeConnection(connectionId, {
+				reasoning: false,
+				...(stale ? { fresh: true } : {}),
+				...(signal ? { signal } : {}),
+			});
+		}
 	}
 	signal?.throwIfAborted();
 }

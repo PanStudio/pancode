@@ -140,7 +140,7 @@ async function resolveCompactionModel(
 	const wireModelId = slot?.model ?? settings.chat.model;
 	const requestedThinkingLevel = slot?.thinkingLevel ?? "off";
 	if (!connectionId || !wireModelId) return null;
-	await prepareBackgroundModelMetadata(providers, connectionId, signal);
+	await prepareBackgroundModelMetadata(providers, connectionId, wireModelId, signal);
 	const status = providers.list().find((entry) => entry.connection.id === connectionId);
 	if (!status?.available) {
 		throw new Error("the compaction route's connection is unavailable; check it with pancode connections");

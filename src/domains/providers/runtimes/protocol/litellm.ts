@@ -46,6 +46,11 @@ import {
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
+import {
+	listLmStudioModels,
+	lmStudioDeploymentFromModelInfo,
+	type RoutedLmStudioDeployment,
+} from "../common/lmstudio-http.js";
 import { connectionRootUrl, synthLocalModel, withV1 } from "../common/local-synth.js";
 
 const LITELLM_PROVIDER = "litellm";
@@ -350,6 +355,8 @@ interface LiteLLMCatalog {
 	modelStates: Record<string, ProbeModelStatus>;
 	/** Physical deployment behind each alias, for display. */
 	deployments: Record<string, Array<{ model: string; apiBase?: string }>>;
+	/** The LM Studio server and key behind each alias the gateway declares as one lm-studio deployment. */
+	lmStudio: Record<string, RoutedLmStudioDeployment>;
 	/** Whether the empty catalog is specifically because the gateway rejected the key. */
 	authFailed: boolean;
 	notes?: string[];
@@ -361,6 +368,7 @@ const EMPTY_CATALOG: LiteLLMCatalog = {
 	modelCapabilities: {},
 	modelStates: {},
 	deployments: {},
+	lmStudio: {},
 	authFailed: false,
 };
 
@@ -397,6 +405,7 @@ async function fetchCatalog(base: string, ctx: ProbeContext, headers: Record<str
 		modelCapabilities: {},
 		modelStates: {},
 		deployments: {},
+		lmStudio: {},
 		authFailed: false,
 	};
 	if (!detail.ok || !Array.isArray(detail.data?.data)) {
@@ -432,8 +441,52 @@ async function fetchCatalog(base: string, ctx: ProbeContext, headers: Record<str
 	for (const alias of catalog.models) {
 		const caps = aggregateLiteLLMCapabilities(capabilityRows[alias] ?? []);
 		if (Object.keys(caps).length > 0) catalog.modelCapabilities[alias] = caps;
+		const lmStudio = lmStudioDeploymentFromModelInfo(detail.data, alias);
+		if (lmStudio) catalog.lmStudio[alias] = lmStudio;
 	}
 	return catalog;
+}
+
+/**
+ * Residency of each lm-studio alias, read from its declared upstream: once per server, bounded by the probe's timeout
+ * and signal, never with the gateway's credential. State and detail only; a loaded window would re-rank the route's
+ * window. An upstream that does not answer leaves its aliases without a state.
+ */
+async function upstreamModelStates(
+	connection: ConnectionDescriptor,
+	routes: Readonly<Record<string, RoutedLmStudioDeployment>>,
+	ctx: ProbeContext,
+): Promise<Record<string, ProbeModelStatus>> {
+	const servers = [...new Set(Object.values(routes).map((route) => route.controlUrl))];
+	const upstreamCtx: ProbeContext = {
+		credentialsPresent: new Set(),
+		httpTimeoutMs: ctx.httpTimeoutMs,
+		...(ctx.signal ? { signal: ctx.signal } : {}),
+	};
+	const listings = new Map(
+		await Promise.all(
+			servers.map(
+				async (url) =>
+					[
+						url,
+						await listLmStudioModels({ id: `${connection.id}@${url}`, runtime: "lmstudio", url }, upstreamCtx).catch(
+							() => null,
+						),
+					] as const,
+			),
+		),
+	);
+	const states: Record<string, ProbeModelStatus> = {};
+	for (const [alias, route] of Object.entries(routes)) {
+		const listing = listings.get(route.controlUrl);
+		if (!listing?.ok) continue;
+		const model = listing.models.find((entry) => entry.key === route.modelKey);
+		states[alias] =
+			model && model.loadedInstances.length > 0
+				? { state: "loaded", detail: `loaded on ${route.controlUrl}` }
+				: { state: "unloaded", detail: `not loaded on ${route.controlUrl}` };
+	}
+	return states;
 }
 
 const litellmRuntime: RuntimeDescriptor = {
@@ -479,6 +532,8 @@ const litellmRuntime: RuntimeDescriptor = {
 
 		const result: ProbeResult = { ok: true, models: catalog.models };
 		if (live.latencyMs !== undefined) result.latencyMs = live.latencyMs;
+		const modelStates = await upstreamModelStates(connection, catalog.lmStudio, ctx);
+		if (Object.keys(modelStates).length > 0) result.modelStates = modelStates;
 		if (Object.keys(catalog.modelCapabilities).length > 0) {
 			result.modelCapabilities = catalog.modelCapabilities;
 			const selected = connection.defaultModel?.trim();
