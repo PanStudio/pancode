@@ -360,7 +360,8 @@ export function createSessionJournals(
 				owned.users -= 1;
 				if (owned.users !== 0) return;
 				// The settlement is written and published before the caller continues; its fsync follows within one batch, as
-				// a close, seal or rotation still syncs (TEL-3). The writer itself stays open for the next call.
+				// a close, seal or rotation still syncs (TEL-3). A process crash in that gap loses nothing, since the bytes
+				// are in the kernel; a power loss loses at most that one batch. The writer itself stays open for the next call.
 				try {
 					await (await owned.journal)?.writePending();
 				} catch {
