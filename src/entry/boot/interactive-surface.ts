@@ -114,12 +114,14 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 				})
 			: null;
 	if (outerHerdrReporter !== null) {
-		// The release starts at drain and is awaited after the domain stops, so herdr's reply overlaps them.
+		// The release starts at drain and is awaited after the domain stops, so herdr's reply overlaps them. Persist awaits
+		// only a release drain started: hooks registered after a signal took the drain snapshot must not release on 143.
+		let released: Promise<void> | undefined;
 		termination.onDrain(() => {
-			if (termination.getExitCode() === 0 && !termination.hasExitHandoff()) void outerHerdrReporter.release();
+			if (termination.getExitCode() === 0 && !termination.hasExitHandoff()) released = outerHerdrReporter.release();
 			else outerHerdrReporter.dispose();
 		});
-		termination.onPersist(() => outerHerdrReporter.release());
+		termination.onPersist(() => released);
 	}
 	await startInteractive({
 		jobs: jobHost.operations,
