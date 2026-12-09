@@ -240,6 +240,8 @@ export interface ContextBoardOptions {
 export interface ContextBoard extends TranscriptSide, RailFocusOwner {
 	/** Show or hide the board; false when the terminal is too narrow to show it. */
 	toggle(): boolean;
+	/** True only when toggled on and currently visible at the terminal's width (not auto-hidden for narrow columns). */
+	visible(): boolean;
 	dispose(): void;
 }
 
@@ -262,6 +264,7 @@ export function toggleContextBoard(board: ContextBoard | null): string | null {
 
 export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	let shown = false;
+	let lastVisible = false;
 	let state = emptyCacheState();
 	let ledger: ContextLedger | null = null;
 	let score: CacheReportV1 | undefined;
@@ -374,8 +377,20 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 		return marked;
 	};
 
+	const syncVisibility = (nextVisible: boolean): void => {
+		if (lastVisible === nextVisible) return;
+		lastVisible = nextVisible;
+		queueMicrotask(() => {
+			for (const listener of listeners) listener();
+		});
+	};
+
 	const paint = (width: number, viewportRows: number): string[] => {
-		if (!shown || (width > boardWidth() && width - boardWidth() < MIN_MAIN_COLUMNS)) return [];
+		if (!shown || (width > boardWidth() && width - boardWidth() < MIN_MAIN_COLUMNS)) {
+			syncVisibility(false);
+			return [];
+		}
+		syncVisibility(true);
 		if (stale || (awaitingRuntime && options.chat.screenWindow() !== null)) {
 			stale = false;
 			reseed();
@@ -396,7 +411,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			terminalSize = size;
 		}
 		const panelWidth = boardWidth();
-		const height = Math.max(12, viewportRows);
+		const height = viewportRows > 0 ? viewportRows : 12;
 		const inspectable = focused && options.inspect !== undefined;
 		const key = `${panelWidth}|${height}|${revision}|${skinEpoch()}|${inspectable}|${resolvedCached}`;
 		if (cached?.key === key) return cached.lines;
@@ -467,39 +482,43 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			.filter((text) => text.length > 0)
 			.map((text) => row(theme.fg(adviceToken, text)));
 
-		const lines: string[] = [headerLine, usedLine, barLine];
-		const nextStopRows: number[] = [0, 1];
-		if (cacheTrack !== null) lines.push(row(cacheTrack));
-		if (cacheLabelLine !== null) {
-			nextStopRows.push(lines.length);
-			lines.push(cacheLabelLine);
-		}
-		if (thresholdTrack !== null) lines.push(row(thresholdTrack));
-		if (thresholdLabelLine !== null) {
-			nextStopRows.push(lines.length);
-			lines.push(thresholdLabelLine);
-		}
-		if (legendLines.length > 0) {
-			lines.push(row(""));
+		const lines: string[] = [];
+		const nextStopRows: number[] = [];
+		const pushLine = (line: string, stop = false): boolean => {
+			if (lines.length >= height) return false;
+			if (stop) nextStopRows.push(lines.length);
+			lines.push(line);
+			return true;
+		};
+		pushLine(headerLine, true);
+		pushLine(usedLine, true);
+		pushLine(barLine);
+		if (cacheTrack !== null) pushLine(row(cacheTrack));
+		if (cacheLabelLine !== null) pushLine(cacheLabelLine, true);
+		if (thresholdTrack !== null) pushLine(row(thresholdTrack));
+		if (thresholdLabelLine !== null) pushLine(thresholdLabelLine, true);
+		if (legendLines.length > 0 && lines.length + 1 < height) {
+			if (lines.length + 1 + legendLines.length <= height) pushLine(row(""));
 			for (const line of legendLines) {
-				nextStopRows.push(lines.length);
-				lines.push(line);
+				if (!pushLine(line, true)) break;
 			}
 		}
-		lines.push(row(""), sessionHeading);
-		for (const line of sessionLines) {
-			nextStopRows.push(lines.length);
-			lines.push(line);
+		if (lines.length + 2 <= height) {
+			if (lines.length + 2 + sessionLines.length <= height) pushLine(row(""));
+			pushLine(sessionHeading);
+			for (const line of sessionLines) {
+				if (!pushLine(line, true)) break;
+			}
 		}
 		for (const line of adviceLines) {
-			nextStopRows.push(lines.length);
-			lines.push(line);
+			if (!pushLine(line, true)) break;
 		}
 		while (lines.length < height) {
 			lines.push(row(""));
 		}
 
 		stopRows = nextStopRows;
+		selected = Math.min(selected, Math.max(0, stopRows.length - 1));
 		cached = { key, lines };
 		return lines;
 	};
@@ -507,6 +526,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	const setShown = (next: boolean): void => {
 		if (shown === next) return;
 		shown = next;
+		lastVisible = next && options.terminal.columns - boardWidth() >= MIN_MAIN_COLUMNS;
 		if (!shown) setFocused(false);
 		if (shown) {
 			reseed();
@@ -528,6 +548,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			cached = null;
 		},
 		shown: () => shown,
+		visible: () => shown && lastVisible && options.terminal.columns - boardWidth() >= MIN_MAIN_COLUMNS,
 		toggle(): boolean {
 			if (!shown && options.terminal.columns - boardWidth() < MIN_MAIN_COLUMNS) return false;
 			setShown(!shown);

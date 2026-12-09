@@ -80,7 +80,7 @@ import { renderSkillSuggestionRow } from "./renderers/skill-rows.js";
 import { hasToolBody, isTaskFold, renderFoldedGroup, type ToolFoldFamily } from "./renderers/tool-fold.js";
 import type { WorkerEntryRenderOptions } from "./renderers/worker-entry.js";
 import { renderWorkerEntryLines } from "./renderers/worker-entry.js";
-import { type ReasoningUsageView, UNMEASURED_REASONING } from "./status/index.js";
+import { UNMEASURED_REASONING } from "./status/index.js";
 import { assistantMarkerGlyph, GLYPH, pancodeTheme, SGR_BOLD, SGR_BOLD_OFF } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
@@ -124,17 +124,6 @@ function renderErrorSegmentLines(seg: ErrorSegment, width: number, unbounded: bo
 const PANCODE_PREFIX = () => `${SECONDARY()}${assistantMarkerGlyph()}${RESET} `;
 /** PanCode wrote this about a failure, so it never wears the mark of something the model said. */
 const PANCODE_PREFIX_ERROR = () => `${RED_CRIT()}${GLYPH.error}${RESET} `;
-
-/** Unified folded thinking marker with the `/views` hint dropped. */
-function renderUnifiedThinkingMarker(view: ReasoningUsageView, width: number): string {
-	return renderSettledThinkingMarker(view, width).replace(` ${GLYPH.sep} /views`, "");
-}
-
-/** Drop the `/views` suffix from cut thinking preview hint rows so thinking has one clean style. */
-function stripThinkingViewsHint(lines: string[]): string[] {
-	const suffix = ` ${GLYPH.sep} /views`;
-	return lines.map((line) => (line.includes(suffix) ? line.replace(suffix, "") : line));
-}
 /**
  * Operator prompts wear the accent bar on every row and bold text, so the
  * operator's words are never the same weight as the agent prose beneath them.
@@ -721,8 +710,8 @@ export function renderEntryLines(
 						headTail: [],
 						retryAt: 0,
 					};
-					lines = stripThinkingViewsHint(streamThinkingRail(cached.stream, text, width, limit));
-				} else lines = stripThinkingViewsHint(renderThinkingRail(text, width, limit, unboundedToolBodies, reasoningOpen));
+					lines = streamThinkingRail(cached.stream, text, width, limit);
+				} else lines = renderThinkingRail(text, width, limit, unboundedToolBodies, reasoningOpen);
 				cached.layouts.set(key, lines);
 				if (cached.layouts.size > 3) {
 					const oldest = cached.layouts.keys().next().value;
@@ -732,7 +721,7 @@ export function renderEntryLines(
 			blocks.push({ kind: "thinking", lines });
 			return;
 		}
-		lastMarker = { kind: "thinking", lines: [renderUnifiedThinkingMarker(UNMEASURED_REASONING, width)] };
+		lastMarker = { kind: "thinking", lines: [renderSettledThinkingMarker(UNMEASURED_REASONING, width)] };
 		blocks.push(lastMarker);
 	};
 	const buildProseBlock = (target: TextSegment): TurnBlock | null => {
@@ -883,7 +872,7 @@ export function renderEntryLines(
 	flushReasoning("words");
 	// A settled turn's last marker states how much reasoning its folds hold.
 	if (lastMarker !== undefined && !entry.pending && detail.reasoningRows === 0) {
-		lastMarker.lines = [renderUnifiedThinkingMarker(reasoningFromTurnUsage(entry.turnUsage), width)];
+		lastMarker.lines = [renderSettledThinkingMarker(reasoningFromTurnUsage(entry.turnUsage), width)];
 	}
 	if (entry.turnUsage && !entry.pending) {
 		blocks.push({ kind: "receipt", lines: renderTurnUsageLine(entry.turnUsage, width, detail.receipt, nowMs) });

@@ -353,9 +353,9 @@ export function createDispatchBoardStore(
 		allLiveRows: () => {
 			const livePlans = plans.live();
 			if (current.runs.length === 0 && livePlans.length === 0) return emptyRows;
-			const workers = projectRows(true);
-			if (livePlans.length === 0) return workers;
-			const byRun = new Map(projectRows(false).map((row) => [row.runId, row]));
+			if (livePlans.length === 0) return projectRows(true);
+			const all = projectRows(false);
+			const byRun = new Map(all.map((row) => [row.runId, row]));
 			const seen = new Set<string>();
 			const out: DispatchBoardRow[] = [];
 			for (const plan of livePlans) {
@@ -363,8 +363,8 @@ export function createDispatchBoardStore(
 				seen.add(row.runId);
 				out.push(row);
 			}
-			for (const worker of workers) {
-				if (seen.has(worker.runId)) continue;
+			for (const worker of all) {
+				if (isTerminalStatus(worker.status) || seen.has(worker.runId)) continue;
 				seen.add(worker.runId);
 				out.push(worker);
 			}

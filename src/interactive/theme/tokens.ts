@@ -88,58 +88,6 @@ export function withThemeContext<T>(context: ThemeContext, render: () => T): T {
 		renderContext = previous;
 	}
 }
-/**
- * Desaturated, color-blind-safe 8-category palette for the context meter and
- * board (unknown, dark, light projections as `[hex, xterm]`). Every category
- * has a distinct hue with zero green-vs-teal pairs; accent teal stays reserved
- * for live and cached state.
- */
-const CONTEXT_CATEGORY_PALETTE: Readonly<
-	Partial<
-		Record<SemanticRole, readonly [readonly [string, number], readonly [string, number], readonly [string, number]]>
-	>
-> = {
-	meterSystem: [
-		["#5c7fa3", 67],
-		["#739ac4", 110],
-		["#365a82", 24],
-	],
-	meterTools: [
-		["#7c73a8", 103],
-		["#9b90cc", 140],
-		["#514785", 61],
-	],
-	meterAgents: [
-		["#a06d94", 132],
-		["#be89b2", 175],
-		["#78446c", 96],
-	],
-	meterSkills: [
-		["#b3745d", 131],
-		["#d18d73", 173],
-		["#8a4b35", 131],
-	],
-	meterProject: [
-		["#a68e4d", 143],
-		["#c4aa68", 179],
-		["#7a6326", 94],
-	],
-	meterMemory: [
-		["#709068", 65],
-		["#8cad83", 108],
-		["#44663d", 65],
-	],
-	meterConversation: [
-		["#838d98", 102],
-		["#a2adb8", 145],
-		["#505a65", 59],
-	],
-	meterResults: [
-		["#948377", 102],
-		["#b3a194", 144],
-		["#66574c", 59],
-	],
-};
 
 /**
  * Interactive accent discipline overrides:
@@ -297,18 +245,6 @@ function colorFor(
 	overOwned = false,
 ): SgrColor {
 	let name = tokenStyle(token, scope, state).color;
-	if ((state === undefined || state === "normal") && isSemanticRole(token) && overrides?.[name] === undefined) {
-		const categoryColors = CONTEXT_CATEGORY_PALETTE[token];
-		if (categoryColors !== undefined) {
-			const [hex, xterm] = categoryColors[background === "dark" ? 1 : background === "light" ? 2 : 0];
-			return {
-				rgb: hexRgb(hex),
-				xterm,
-				name,
-				useHostInk: false,
-			};
-		}
-	}
 	if (background !== null && (overOwned || projectsYolo(scope)) && RECEDING.has(name)) name = "neutralSubdued";
 	return {
 		...palette(background)[name],

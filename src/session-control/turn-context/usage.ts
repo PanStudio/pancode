@@ -159,17 +159,29 @@ export function createTurnContextUsage(
 						contextWindowSlots: routed.runtimeResolution.contextWindowDetails.contextWindowSlots,
 					}
 				: shared.windowWithoutRuntime();
-			const compactionThreshold = window.contextWindow > 0 ? (settings.context.compaction?.threshold ?? null) : null;
+			// Single authoritative total and window shared with `contextUsage()` so board, footer, HUD, and /context agree.
+			const view = shared.budgetProducer.current() ?? shared.refreshLiveBudget();
+			const liveStreaming = shared.state.streaming ? shared.liveStreamingOutputTokens() : 0;
+			// Settled output is already history in the view, so only a response in flight is added, as the footer does.
+			const totalUsed = view.inputTokens === null ? 0 : view.inputTokens + liveStreaming;
+			const effectiveWindow =
+				!shared.routeSuperseded(view.connectionId, view.modelId) &&
+				typeof view.effectiveWindow === "number" &&
+				view.effectiveWindow > 0
+					? view.effectiveWindow
+					: window.contextWindow;
+			const resolvedWindow = { ...window, contextWindow: effectiveWindow };
+			const compactionThreshold = effectiveWindow > 0 ? (settings.context.compaction?.threshold ?? null) : null;
 			const compactionAuto = settings.context.compaction?.auto !== false;
 			const route = routed
 				? shared.routeCompaction(routed, settings)
-				: window.contextWindow > 0
-					? shared.previewCompactionRoute(window.contextWindow, settings)
+				: effectiveWindow > 0
+					? shared.previewCompactionRoute(effectiveWindow, settings)
 					: null;
 			const economic =
 				route?.economic ??
 				compactionBudget(
-					window.contextWindow,
+					effectiveWindow,
 					compactionThreshold ?? DEFAULT_COMPACTION_THRESHOLD,
 					settings.context.compaction.maxTokens,
 					getCatalogModelForRuntime(
@@ -195,18 +207,6 @@ export function createTurnContextUsage(
 			const provider = routed?.connectionId ?? settings.chat?.connection ?? null;
 			const model = routed?.wireModelId ?? settings.chat?.model ?? null;
 			const liveToolCount = shared.state.runtime?.agent.state.tools.length ?? 0;
-			// Single authoritative total and window shared with `contextUsage()` so board, footer, HUD, and /context agree.
-			const view = shared.budgetProducer.current() ?? shared.refreshLiveBudget();
-			const liveStreaming = shared.state.streaming ? shared.liveStreamingOutputTokens() : 0;
-			// Settled output is already history in the view, so only a response in flight is added, as the footer does.
-			const totalUsed = view.inputTokens === null ? 0 : view.inputTokens + liveStreaming;
-			const effectiveWindow =
-				!shared.routeSuperseded(view.connectionId, view.modelId) &&
-				typeof view.effectiveWindow === "number" &&
-				view.effectiveWindow > 0
-					? view.effectiveWindow
-					: window.contextWindow;
-			const resolvedWindow = { ...window, contextWindow: effectiveWindow };
 			const measured = view.historical
 				? shared.currentContextSnapshot?.sources.total === "reconciled"
 				: view.anchoredInputTokens !== null;

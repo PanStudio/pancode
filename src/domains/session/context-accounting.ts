@@ -350,10 +350,11 @@ export function contextUsageSnapshot(
 type MessageAttributionBucket = "agents" | "skills" | "project" | "memory" | "messages" | "toolResults";
 
 const SKILL_TAG_RE = /<skill(?:-file)?\b[^>]*>[\s\S]*?<\/skill(?:-file)?>/gu;
-const HANDBOOK_TAG_RE = /<project-handbook\b[^>]*>[\s\S]*?<\/project-handbook>/gu;
+const HANDBOOK_TAG_RE =
+	/<project-(?:handbook|context|preload)\b[^>]*>[\s\S]*?<\/project-(?:handbook|context|preload)>/gu;
 const MEMORY_TAG_RE = /<(?:memory|memory-recall|task-memory)\b[^>]*>[\s\S]*?<\/(?:memory|memory-recall|task-memory)>/gu;
 const AGENT_TAG_RE = /<agent(?:s|-definitions|-roster)?\b[^>]*>[\s\S]*?<\/agent(?:s|-definitions|-roster)?>/gu;
-const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gu;
+const SYSTEM_REMINDER_RE = /<system-reminder>([\s\S]*?)<\/system-reminder>/gu;
 
 function extractMessageText(message: MessageTokenEstimateInput): string {
 	const payload = message.payload !== undefined ? message.payload : message.content;
@@ -367,29 +368,34 @@ function extractMessageText(message: MessageTokenEstimateInput): string {
 	return out;
 }
 
-function classifySystemReminderInner(inner: string): MessageAttributionBucket | null {
+function classifySystemReminderSegment(segment: string): "agents" | "skills" | "project" | "memory" | null {
+	const trimmed = segment.trim();
+	if (trimmed.length === 0) return null;
 	if (
-		/<skill(?:-file)?\b/u.test(inner) ||
-		/\b(?:Active skill loaded:|Verified loaded skill:|Preserved skill (?:request|instructions)|\[Explicit skills\]|\[Skills\])/u.test(
-			inner,
-		)
+		/^How to read this skill:/u.test(trimmed) ||
+		/^(?:\[Skills\]|\[Explicit skills\]|Active skill loaded:|Verified loaded skill:|Preserved skill (?:request|instructions))/u.test(
+			trimmed,
+		) ||
+		/<skill(?:-file)?\b/u.test(trimmed)
 	) {
 		return "skills";
 	}
 	if (
-		/<project-handbook\b/u.test(inner) ||
-		/# Project rules for files in working context\b/u.test(inner) ||
-		/\bproject handbook\b|\bPANCODE\.md\b/iu.test(inner)
+		/^# Project rules\b/u.test(trimmed) ||
+		/^<project-(?:handbook|context|preload)\b/u.test(trimmed) ||
+		/^\[Project(?: context| handbook| rules)?\]/iu.test(trimmed)
 	) {
 		return "project";
 	}
 	if (
-		/<(?:memory|memory-recall|task-memory)\b/u.test(inner) ||
-		/(?:^|\n)# Memory\b|\bLong-term memory records\b|\[mem-[a-z0-9]+\]|\btask-memory\b/iu.test(inner)
+		/^# Memory\b/u.test(trimmed) ||
+		/^\[Memory\]/u.test(trimmed) ||
+		/^\[mem-[a-z0-9]+\]/iu.test(trimmed) ||
+		/<(?:memory|memory-recall|task-memory)\b/u.test(trimmed)
 	) {
 		return "memory";
 	}
-	if (/(?:^|\n)# Agents\b|\bAgent definitions\b|\bAgent fleet\b|\[Agents\]/u.test(inner)) {
+	if (/^# Agents\b|^\[Agents\]|^Agent definitions\b/u.test(trimmed)) {
 		return "agents";
 	}
 	return null;
@@ -409,16 +415,20 @@ function attributeMessageTokens(
 	if (message.role === "toolResult") {
 		const toolName = typeof message.toolName === "string" ? message.toolName : "";
 		if (toolName === "memory_recall") return { memory: totalTokens };
-		const text = extractMessageText(message);
-		if (text.length > 0 && /<skill(?:-file)?\b/u.test(text)) {
-			let skillChars = 0;
-			for (const match of text.matchAll(SKILL_TAG_RE)) skillChars += match[0].length;
-			if (skillChars > 0) {
-				const skillTokens = Math.min(totalTokens, Math.round((totalTokens * skillChars) / text.length));
-				const rest = totalTokens - skillTokens;
-				return rest > 0 ? { skills: skillTokens, toolResults: rest } : { skills: skillTokens };
+		// Only skill-loading tool results (`context` scope=skills) attribute matched `<skill>` blocks to skills;
+		// ordinary `read`/`grep`/`bash` results mentioning `<skill` stay in `toolResults`.
+		if (toolName === "context") {
+			const text = extractMessageText(message);
+			if (text.length > 0) {
+				let skillChars = 0;
+				for (const match of text.matchAll(SKILL_TAG_RE)) skillChars += match[0].length;
+				if (skillChars > 0) {
+					const denom = Math.max(text.length, messageChars(message));
+					const skillTokens = Math.min(totalTokens, Math.max(1, Math.round((totalTokens * skillChars) / denom)));
+					const rest = totalTokens - skillTokens;
+					return rest > 0 ? { skills: skillTokens, toolResults: rest } : { skills: skillTokens };
+				}
 			}
-			return { skills: totalTokens };
 		}
 		return { toolResults: totalTokens };
 	}
@@ -430,11 +440,14 @@ function attributeMessageTokens(
 	const text = extractMessageText(message);
 	if (text.length === 0) return { messages: totalTokens };
 
-	// Standalone replayed skillActivation / preserved skill messages.
+	const totalMessageChars = Math.max(text.length, messageChars(message));
+
+	// Standalone replayed skillActivation / preserved skill messages (only when no non-text blocks dominate).
 	if (
 		/^\s*(?:Active skill loaded:|Verified loaded skill:|Preserved skill request \(verbatim\):|Preserved skill instructions for )/u.test(
 			text,
-		)
+		) &&
+		totalMessageChars === text.length + (typeof message.role === "string" ? message.role.length : 0)
 	) {
 		return { skills: totalTokens };
 	}
@@ -446,61 +459,55 @@ function attributeMessageTokens(
 		memory: 0,
 	};
 
-	// First inspect <system-reminder> blocks (splitting mixed reminders by inner tags when present).
-	let remainder = text.replace(SYSTEM_REMINDER_RE, (block) => {
-		let sub = block;
-		let matchedTagged = false;
+	// Inspect <system-reminder> blocks only: extract tagged sub-blocks first, then classify each paragraph segment
+	// independently so mixed reminders ([Skills], # Project rules, # Memory, host notes) split accurately.
+	let remainder = text.replace(SYSTEM_REMINDER_RE, (_block, inner: string) => {
+		let sub = inner;
 		sub = sub.replace(SKILL_TAG_RE, (m) => {
 			charCounts.skills += m.length;
-			matchedTagged = true;
-			return "";
+			return "\n\n";
 		});
 		sub = sub.replace(HANDBOOK_TAG_RE, (m) => {
 			charCounts.project += m.length;
-			matchedTagged = true;
-			return "";
+			return "\n\n";
 		});
 		sub = sub.replace(MEMORY_TAG_RE, (m) => {
 			charCounts.memory += m.length;
-			matchedTagged = true;
-			return "";
+			return "\n\n";
 		});
 		sub = sub.replace(AGENT_TAG_RE, (m) => {
 			charCounts.agents += m.length;
-			matchedTagged = true;
-			return "";
+			return "\n\n";
 		});
-		const bucket = classifySystemReminderInner(sub);
-		if (bucket !== null && bucket !== "messages" && bucket !== "toolResults") {
-			charCounts[bucket] += sub.length;
-			return "";
+		// Split remaining reminder text into logical blocks (blank-line paragraphs or heading/bracket sections).
+		for (const segment of sub.split(/\n{2,}/u)) {
+			const bucket = classifySystemReminderSegment(segment);
+			if (bucket !== null) charCounts[bucket] += segment.length;
 		}
-		return matchedTagged ? sub : block;
-	});
-
-	// Next inspect top-level structured blocks delivered directly in user messages.
-	remainder = remainder.replace(SKILL_TAG_RE, (m) => {
-		charCounts.skills += m.length;
-		return "";
-	});
-	remainder = remainder.replace(HANDBOOK_TAG_RE, (m) => {
-		charCounts.project += m.length;
-		return "";
-	});
-	remainder = remainder.replace(MEMORY_TAG_RE, (m) => {
-		charCounts.memory += m.length;
-		return "";
-	});
-	remainder = remainder.replace(AGENT_TAG_RE, (m) => {
-		charCounts.agents += m.length;
 		return "";
 	});
 
-	// Standalone `# Memory` recall section inside a user message.
-	remainder = remainder.replace(/(?:^|\n)# Memory\n+Long-term memory records[\s\S]*?(?=\n# |\n<[a-z]|$)/gu, (m) => {
-		charCounts.memory += m.length;
-		return "";
-	});
+	// Leading host-injected structured blocks only (never scan arbitrary user prose mid-message).
+	let matchedLeading = true;
+	while (matchedLeading) {
+		matchedLeading = false;
+		const trimmedStart = remainder.trimStart();
+		const rules: ReadonlyArray<readonly ["skills" | "project" | "memory" | "agents", RegExp]> = [
+			["skills", /^<skill(?:-file)?\b[^>]*>[\s\S]*?<\/skill(?:-file)?>/u],
+			["project", /^<project-(?:handbook|context|preload)\b[^>]*>[\s\S]*?<\/project-(?:handbook|context|preload)>/u],
+			["memory", /^<(?:memory|memory-recall|task-memory)\b[^>]*>[\s\S]*?<\/(?:memory|memory-recall|task-memory)>/u],
+			["agents", /^<agent(?:s|-definitions|-roster)?\b[^>]*>[\s\S]*?<\/agent(?:s|-definitions|-roster)?>/u],
+		];
+		for (const [bucket, re] of rules) {
+			const match = re.exec(trimmedStart);
+			if (match) {
+				charCounts[bucket] += match[0].length;
+				remainder = trimmedStart.slice(match[0].length);
+				matchedLeading = true;
+				break;
+			}
+		}
+	}
 
 	const attributedChars = charCounts.agents + charCounts.skills + charCounts.project + charCounts.memory;
 	if (attributedChars <= 0) return { messages: totalTokens };
@@ -511,7 +518,7 @@ function attributeMessageTokens(
 		if (charCounts[bucket] <= 0) continue;
 		const share = Math.min(
 			totalTokens - allocated,
-			Math.max(1, Math.round((totalTokens * charCounts[bucket]) / text.length)),
+			Math.max(1, Math.round((totalTokens * charCounts[bucket]) / totalMessageChars)),
 		);
 		result[bucket] = share;
 		allocated += share;

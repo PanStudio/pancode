@@ -154,6 +154,48 @@ export const TERMINAL_PALETTE = {
 	border: rule,
 	meterTrack: rule,
 	divider: rule,
+	// Desaturated, color-blind-safe 8-category context meter hues (unknown, dark, light).
+	// No two categories rely on green-vs-teal; accent teal stays reserved for live and cached state.
+	meterSystem: [
+		["#5c7fa3", 67],
+		["#739ac4", 110],
+		["#365a82", 24],
+	],
+	meterTools: [
+		["#7c73a8", 103],
+		["#9b90cc", 140],
+		["#514785", 61],
+	],
+	meterAgents: [
+		["#a06d94", 132],
+		["#be89b2", 175],
+		["#78446c", 96],
+	],
+	meterSkills: [
+		["#b3745d", 131],
+		["#d18d73", 173],
+		["#8a4b35", 131],
+	],
+	meterProject: [
+		["#a68e4d", 143],
+		["#c4aa68", 179],
+		["#7a6326", 94],
+	],
+	meterMemory: [
+		["#709068", 65],
+		["#8cad83", 108],
+		["#44663d", 65],
+	],
+	meterConversation: [
+		["#838d98", 109],
+		["#a2adb8", 145],
+		["#505a65", 60],
+	],
+	meterResults: [
+		["#948377", 138],
+		["#b3a194", 144],
+		["#66574c", 95],
+	],
 	surface: [
 		["#0b0b0a", 232],
 		["#0b0b0a", 232],
@@ -219,6 +261,14 @@ export const ANSI16: Readonly<Record<PaletteColor, { readonly sgr: string; reado
 	border: DIM,
 	meterTrack: DIM,
 	divider: DIM,
+	meterSystem: BLUE,
+	meterTools: PURPLE,
+	meterAgents: PURPLE,
+	meterSkills: RED,
+	meterProject: AMBER,
+	meterMemory: GREEN,
+	meterConversation: INK,
+	meterResults: DIM,
 	surface: INK,
 	selectionSurface: INK,
 	yoloSurface: INK,

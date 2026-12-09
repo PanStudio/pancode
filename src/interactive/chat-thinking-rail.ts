@@ -13,10 +13,9 @@ import type { ReasoningUsageView } from "./status/index.js";
 import { GLYPH, pancodeTheme, SGR_ITALIC } from "./theme/index.js";
 
 /**
- * Static marker used when thinking is folded. This matches pi-coding-agent's
- * hidden-thinking presentation and avoids previewing reasoning content.
+ * Static marker used when thinking is folded. Drops `/views` so thinking has one clean style across states.
  */
-const THINKING_HIDDEN_LABEL = `Thinking ${GLYPH.sep} /views`;
+const THINKING_HIDDEN_LABEL = "Thinking";
 /** Replayed reasoning the connection's history dropped: `/views` has nothing to open, so the row offers nothing. */
 export const THINKING_NOT_RETAINED_LABEL = `Thinking ${GLYPH.sep} streamed live, not kept`;
 /** Reasoning the provider redacted: it sent no text, so `/views` has nothing to open either. */
@@ -135,6 +134,8 @@ function renderProseThinkingRail(
 		true,
 		THINKING_HINT_PREFIX(),
 		THINKING_HINT_PREFIX_WIDTH,
+		undefined,
+		false,
 	);
 }
 
@@ -246,6 +247,7 @@ export function streamThinkingRail(
 		THINKING_HINT_PREFIX(),
 		THINKING_HINT_PREFIX_WIDTH,
 		() => `${total - (limit - 1)} rows`,
+		false,
 	);
 }
 

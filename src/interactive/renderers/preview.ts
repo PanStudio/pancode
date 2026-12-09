@@ -16,15 +16,16 @@ export function previewRows(
 	prefix = "",
 	prefixWidth = 0,
 	hiddenWords: (hidden: readonly string[]) => string = (hidden) => `${hidden.length} rows`,
+	includeViewsHint = true,
 ): string[] {
 	if (rows.length <= limit) return [...rows];
 	if (limit <= 0) return [];
 	const count = Math.max(0, limit - 1);
 	const hidden = tail ? rows.slice(0, rows.length - count) : rows.slice(count);
-	const hint = `${prefix}${pancodeTheme().fg(
-		"toolMetadata",
-		truncateToWidth(`${GLYPH.ellipsis} ${hiddenWords(hidden)} ${GLYPH.sep} /views`, Math.max(1, width - prefixWidth)),
-	)}`;
+	const hintText = includeViewsHint
+		? `${GLYPH.ellipsis} ${hiddenWords(hidden)} ${GLYPH.sep} /views`
+		: `${GLYPH.ellipsis} ${hiddenWords(hidden)}`;
+	const hint = `${prefix}${pancodeTheme().fg("toolMetadata", truncateToWidth(hintText, Math.max(1, width - prefixWidth)))}`;
 	return tail ? [hint, ...rows.slice(rows.length - count)] : [...rows.slice(0, count), hint];
 }
 
