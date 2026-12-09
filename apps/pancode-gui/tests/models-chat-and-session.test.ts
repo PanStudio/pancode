@@ -1048,7 +1048,7 @@ describe("slash-model", () => {
 		assert.equal(exactEntry(entries, "/memory seed note"), null);
 		// Without the capability, the name says so rather than reaching the agent as a prompt.
 		const bare = facts({ capabilities: { commands: true } as never, paneAvailable: false });
-		for (const name of ["btw", "draft", "reload", "view", "trust"])
+		for (const name of ["btw", "draft", "reload", "views", "trust"])
 			assert.equal(resolveAlias(`/${name}`, bare)?.alias.target.kind, "notice", name);
 		// Every terminal-only name is a notice, never a prompt.
 		for (const name of ["restart", "upgrade", "panes"])
