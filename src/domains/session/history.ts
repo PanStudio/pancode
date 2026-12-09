@@ -729,7 +729,8 @@ interface ScanResult {
 }
 
 function hasAssistantContent(payload: unknown): boolean {
-	if (extractMessageText(payload) !== null) return true;
+	// rawMessageText already refuses whitespace-only text; collapsing every reply here was a quarter of a /resume listing.
+	if (rawMessageText(payload) !== null) return true;
 	if (!payload || typeof payload !== "object") return false;
 	const content = (payload as { content?: unknown }).content;
 	return Array.isArray(content) && content.some((block) => block?.type === "toolCall");
@@ -761,6 +762,7 @@ function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 		if (parsed.kind === "custom" && parsed.customType === FLOW_RESTRICTION_ENTRY_TYPE) result.flowRestricted = true;
 		if (parsed.kind === "custom" && parsed.customType === MEMORY_OFF_ENTRY_TYPE) result.memoryOff = true;
 		if (
+			!result.hasModelTurn &&
 			parsed.kind === "message" &&
 			(parsed.role === "tool_call" || (parsed.role === "assistant" && hasAssistantContent(parsed.payload)))
 		) {
