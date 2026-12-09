@@ -155,12 +155,13 @@ export function fleetRunBudgetText(preview: Pick<FleetRunPreview, "budget">): st
 }
 
 /** The worktree a resumed run continues in: the prior record's, else the prior run's own id. */
-function resumedWorktree(preview: FleetRunPreview): string | null {
+export function resumedWorktree(preview: FleetRunPreview): string | null {
 	if (preview.resume === undefined || preview.plan.isolation !== "worktree") return null;
 	return preview.resume.record.worktree ?? preview.resume.record.id;
 }
 
-function isolationText(preview: FleetRunPreview): string {
+/** Where the run writes, the isolation fact every tier pins. */
+export function isolationText(preview: FleetRunPreview): string {
 	if (preview.plan.isolation !== "worktree") return "every step runs in this checkout";
 	if (resumedWorktree(preview) !== null)
 		return "every step runs in the task worktree the resumed run kept; this checkout does not change until it lands";
@@ -204,7 +205,7 @@ export function fleetRunCard(preview: FleetRunPreview): FleetRunCard {
 }
 
 /** A step's id with its loop position: `repair 1` when the loop is named after its role. */
-function fleetRunCardStepLabel(step: Pick<FleetRunCardStep, "stepId" | "loop">): string {
+export function fleetRunCardStepLabel(step: Pick<FleetRunCardStep, "stepId" | "loop">): string {
 	if (step.loop === undefined) return step.stepId;
 	return step.loop.loopId === step.loop.role
 		? `${step.stepId} (${step.loop.role} ${step.loop.attempt})`
@@ -212,21 +213,23 @@ function fleetRunCardStepLabel(step: Pick<FleetRunCardStep, "stepId" | "loop">):
 }
 
 /** Who runs a step, as one word: the agent, the command, or the prior result a resume replays. */
-function fleetRunCardStepRunner(step: Pick<FleetRunCardStep, "replayed" | "kind" | "commandId" | "agentId">): string {
+export function fleetRunCardStepRunner(
+	step: Pick<FleetRunCardStep, "replayed" | "kind" | "commandId" | "agentId">,
+): string {
 	if (step.replayed === true) return "replay";
 	if (step.kind === "code") return step.commandId ?? "?";
 	return step.agentId ?? "?";
 }
 
 /** The declared boundary as one phrase: an empty allowlist is a claim, not an absence. */
-function fleetRunWriteBoundary(writes: ReadonlyArray<string> | null): string {
+export function fleetRunWriteBoundary(writes: ReadonlyArray<string> | null): string {
 	if (writes === null) return "writes unenforced";
 	if (writes.length === 0) return "writes nothing";
 	return `writes ${writes.join(", ")}`;
 }
 
 /** An argv as a shell would show it: bare words bare, anything else quoted exactly. */
-function fleetRunArgvText(argv: ReadonlyArray<string>): string {
+export function fleetRunArgvText(argv: ReadonlyArray<string>): string {
 	return argv.map((arg) => (/^[\w./:=@%+-]+$/u.test(arg) ? arg : JSON.stringify(arg))).join(" ");
 }
 

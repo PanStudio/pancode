@@ -14,8 +14,16 @@
 
 import { onPresentationTierChange, type TierPolicy, tierPolicy } from "../../core/presentation-tier.js";
 import type { ExecutionPlan, ExecutionPlanStep } from "../../domains/dispatch/execution-plan.js";
-import { executionPlanIsolationText, executionPlanStepScope } from "../../domains/dispatch/execution-plan.js";
-import { fleetRunBudgetText } from "../../domains/dispatch/fleet-run-card.js";
+import { executionPlanStepScope } from "../../domains/dispatch/execution-plan.js";
+import {
+	fleetRunArgvText,
+	fleetRunBudgetText,
+	fleetRunCardStepLabel,
+	fleetRunCardStepRunner,
+	fleetRunWriteBoundary,
+	isolationText,
+	resumedWorktree,
+} from "../../domains/dispatch/fleet-run-card.js";
 import type { FleetRunPreview, FleetRunPreviewStep } from "../../domains/dispatch/index.js";
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -70,32 +78,6 @@ export interface OpenFleetRunApprovalOverlayOptions {
 const sep = (): string => ` ${GLYPH.sep} `;
 
 /** The declared boundary as one phrase: an empty allowlist is a claim, not an absence. */
-function formatWriteBoundary(writes: ReadonlyArray<string> | undefined): string {
-	if (writes === undefined) return "writes unenforced";
-	if (writes.length === 0) return "writes nothing";
-	return `writes ${writes.join(", ")}`;
-}
-
-/** An argv as a shell would show it: bare words bare, anything else quoted exactly. */
-function formatArgv(argv: ReadonlyArray<string>): string {
-	return argv.map((arg) => (/^[\w./:=@%+-]+$/u.test(arg) ? arg : JSON.stringify(arg))).join(" ");
-}
-
-/** A step's id with its loop position: `repair 1` when the loop is named after its role. */
-function stepLabel(step: FleetRunPreviewStep): string {
-	if (step.loop === undefined) return step.stepId;
-	return step.loop.loopId === step.loop.role
-		? `${step.stepId} (${step.loop.role} ${step.loop.attempt})`
-		: `${step.stepId} (${step.loop.loopId} ${step.loop.role} ${step.loop.attempt})`;
-}
-
-/** Who runs a step, as one word: the agent, the command, or the prior result a resume replays. */
-function stepRunner(step: FleetRunPreviewStep): string {
-	if (step.replayed === true) return "replay";
-	if (step.kind === "code") return step.commandId ?? "?";
-	return step.agentId ?? "?";
-}
-
 const UNRESOLVED_ROUTE = "route unresolved";
 
 /** Where an agent step's model call goes, `connection · model`, read before approval on every tier. */
@@ -108,7 +90,8 @@ function stepRoute(step: FleetRunPreviewStep, width?: number): string {
 /** A step's task as one line: the agent's compiled task, the command's argv, or the replay. */
 function stepTask(step: FleetRunPreviewStep, planSteps: ReadonlyMap<string, ExecutionPlanStep>): string {
 	if (step.replayed === true) return "prior sealed result, not dispatched";
-	if (step.kind === "code") return step.argv === undefined ? `command ${step.commandId ?? "?"}` : formatArgv(step.argv);
+	if (step.kind === "code")
+		return step.argv === undefined ? `command ${step.commandId ?? "?"}` : fleetRunArgvText(step.argv);
 	const planned = planSteps.get(step.stepId);
 	const task = planned?.kind === "agent" ? planned.task : "";
 	return task.replace(/\s+/gu, " ").trim();
@@ -119,12 +102,12 @@ function stepFacts(step: FleetRunPreviewStep, plan: Pick<ExecutionPlan, "isolati
 	if (step.replayed === true) return [];
 	const scope: Fact = {
 		label: "scope",
-		value: `${executionPlanStepScope(plan, step.scope)}${sep()}${formatWriteBoundary(step.writes)}`,
+		value: `${executionPlanStepScope(plan, step.scope)}${sep()}${fleetRunWriteBoundary(step.writes ?? null)}`,
 		tone: "muted",
 	};
 	if (step.kind === "code") {
 		const gate = step.gate === undefined ? "" : `${sep()}gate path ${step.gate.path}`;
-		const where = step.argv === undefined ? `command ${step.commandId ?? "?"}` : formatArgv(step.argv);
+		const where = step.argv === undefined ? `command ${step.commandId ?? "?"}` : fleetRunArgvText(step.argv);
 		return [{ label: "runs", value: `${where}${gate}`, tone: "muted" }, scope];
 	}
 	const route =
@@ -172,19 +155,6 @@ function budgetFact(preview: FleetRunPreview): Fact {
 }
 
 /** The worktree a resumed run continues in: the prior record's, else the prior run's own id. */
-function resumedWorktree(preview: FleetRunPreview): string | null {
-	if (preview.resume === undefined || preview.plan.isolation !== "worktree") return null;
-	return preview.resume.record.worktree ?? preview.resume.record.id;
-}
-
-/** Where the run writes, the isolation fact every tier pins. */
-function isolationText(preview: FleetRunPreview): string {
-	if (preview.plan.isolation !== "worktree") return "every step runs in this checkout";
-	if (resumedWorktree(preview) !== null)
-		return "every step runs in the task worktree the resumed run kept; this checkout does not change until it lands";
-	return executionPlanIsolationText();
-}
-
 /**
  * One row per step, `w1  build  coder  copilot · gpt-6-luna  Implement this change…`, cut with an ellipsis and never
  * wider than `width`. The route column is the model each agent step will call, so no tier approves an unseen route.
@@ -195,9 +165,12 @@ function stepRows(preview: FleetRunPreview, width: number, policy: TierPolicy): 
 	const entries = preview.waves.flatMap((wave) => wave.steps.map((step) => ({ wave: `w${wave.index + 1}`, step })));
 	const widest = (values: ReadonlyArray<string>): number => values.reduce((max, v) => Math.max(max, visibleWidth(v)), 0);
 	const waveWidth = widest(entries.map((entry) => entry.wave));
-	const idWidth = Math.min(widest(entries.map((entry) => stepLabel(entry.step))), Math.max(6, Math.floor(width / 5)));
+	const idWidth = Math.min(
+		widest(entries.map((entry) => fleetRunCardStepLabel(entry.step))),
+		Math.max(6, Math.floor(width / 5)),
+	);
 	const runnerWidth = Math.min(
-		widest(entries.map((entry) => stepRunner(entry.step))),
+		widest(entries.map((entry) => fleetRunCardStepRunner(entry.step))),
 		Math.max(5, Math.floor(width / 6)),
 	);
 	const routeWidth = Math.min(
@@ -210,8 +183,8 @@ function stepRows(preview: FleetRunPreview, width: number, policy: TierPolicy): 
 		const route = stepRoute(step, routeWidth);
 		const cells = [
 			padAnsi(theme.fg("annotation", wave), waveWidth, GLYPH.ellipsis),
-			padAnsi(theme.fg(toneRole("neutral"), stepLabel(step)), idWidth, GLYPH.ellipsis),
-			padAnsi(theme.fg(toneRole("accent"), stepRunner(step)), runnerWidth, GLYPH.ellipsis),
+			padAnsi(theme.fg(toneRole("neutral"), fleetRunCardStepLabel(step)), idWidth, GLYPH.ellipsis),
+			padAnsi(theme.fg(toneRole("accent"), fleetRunCardStepRunner(step)), runnerWidth, GLYPH.ellipsis),
 			...(routeWidth > 0
 				? [padAnsi(theme.fg(toneRole(route === UNRESOLVED_ROUTE ? "warning" : "info"), route), routeWidth, GLYPH.ellipsis)]
 				: []),
