@@ -289,7 +289,10 @@ const CLASS_MARKS: Readonly<Record<ToolClass, string>> = {
 
 /** The class mark in the gutter with the space that separates it from the verb; a failed call's in the error role. */
 export function classMark(toolClass: ToolClass, failed = false): string {
-	return theme.fg(failed ? "error" : "toolGlyph", `${CLASS_MARKS[toolClass]} `);
+	return theme.fg(
+		failed ? "error" : toolClass === "execute" ? "shellAction" : "toolGlyph",
+		`${CLASS_MARKS[toolClass]} `,
+	);
 }
 
 /** The row a call reads as, from its redacted arguments and, once settled, its result. */

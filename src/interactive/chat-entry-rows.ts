@@ -121,7 +121,7 @@ function renderErrorSegmentLines(seg: ErrorSegment, width: number, unbounded: bo
 }
 
 /** Clean non-stop-button assistant-message marker; byte-stable between streaming and settled frames. */
-const PANCODE_PREFIX = () => `${SECONDARY()}${assistantMarkerGlyph()}${RESET} `;
+const PANCODE_PREFIX = () => `${GUIDANCE()}${assistantMarkerGlyph()}${RESET} `;
 /** PanCode wrote this about a failure, so it never wears the mark of something the model said. */
 const PANCODE_PREFIX_ERROR = () => `${RED_CRIT()}${GLYPH.error}${RESET} `;
 /**
