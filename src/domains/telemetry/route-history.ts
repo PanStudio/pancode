@@ -381,13 +381,20 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 		if (stored === undefined || !withinStateRoot(options.stateDir, directory)) return undefined;
 		const paths = stored.paths.map((path) => join(directory, path));
 		if (stored.key !== sealedKeyOf(directory, stats, paths)) return undefined;
+		let entry: RouteHistoryEntry | null;
+		try {
+			entry = stored.run === null ? null : routeEntryOf(stored.run, stored.reported);
+		} catch {
+			// Facts the shape check let through but the fold cannot read: the run is folded from its journal instead.
+			return undefined;
+		}
 		const adopted: FoldedScope = {
 			// Never a scope identity, so a later change to the scope is folded again from its journal.
 			identity: "",
 			sealed: { paths, key: stored.key },
 			run: stored.run,
 			...(stored.reported !== undefined ? { reported: stored.reported } : {}),
-			entry: stored.run === null ? null : routeEntryOf(stored.run, stored.reported),
+			entry,
 		};
 		cache.set(runId, adopted);
 		addedSinceRead = true;
