@@ -16,7 +16,6 @@
 
 import type { HarnessProfileLesson } from "../../core/harness-profile.js";
 import { presentationTier, tierPolicy } from "../../core/presentation-tier.js";
-import { getKeybindings } from "../../engine/tui.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import type { HarnessLearnedFacts } from "../harness-facts.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
@@ -33,23 +32,6 @@ const TOOLS_MOMENT_MIN_CALLS = 3;
 function hasLearned(learned: HarnessLearnedFacts | undefined, keys: readonly string[]): boolean {
 	if (!learned) return false;
 	return keys.some((key) => (learned.features[key]?.count ?? 0) > 0);
-}
-
-const DEFAULT_KEY_LABELS: Readonly<Record<string, string>> = {
-	"pancode.thinking.cycle": "Shift+Tab",
-	"pancode.model.select": "Alt+M",
-	"pancode.autonomy.toggle": "Ctrl+G Y",
-	"pancode.output.cycle": "Alt+O",
-	"pancode.panel.agents": "Alt+2",
-	"pancode.queue.open": "Alt+Q",
-};
-
-function liveKey(id: Parameters<typeof actionKeyLabel>[0]): string | null {
-	const label = actionKeyLabel(id);
-	if (label && !label.startsWith("unbound")) return label;
-	// If PanCode's keybinding manager is installed, `null` means the operator explicitly unbound this action.
-	if (getKeybindings().getKeys("pancode.leader").length > 0) return null;
-	return DEFAULT_KEY_LABELS[id] ?? null;
 }
 
 interface WhisperEntry {
@@ -102,7 +84,7 @@ const WHISPER_CATALOG: readonly WhisperEntry[] = [
 		id: "thinking",
 		learnedKeys: ["key:pancode.thinking.cycle", "/thinking"],
 		text: (w) => {
-			const key = liveKey("pancode.thinking.cycle");
+			const key = actionKeyLabel("pancode.thinking.cycle");
 			if (!key) return w >= 96 ? "Try /thinking to cycle thinking effort" : "Try /thinking";
 			return w >= 96 ? `Press ${key} to cycle thinking effort` : w >= 80 ? `${key} cycles thinking` : `${key} think`;
 		},
@@ -111,7 +93,7 @@ const WHISPER_CATALOG: readonly WhisperEntry[] = [
 		id: "model",
 		learnedKeys: ["key:pancode.model.select", "/model"],
 		text: (w) => {
-			const key = liveKey("pancode.model.select");
+			const key = actionKeyLabel("pancode.model.select");
 			if (!key) return w >= 96 ? "Try /model to switch models" : "Try /model";
 			return w >= 96 ? `Press ${key} to switch models` : w >= 80 ? `${key} switches models` : `${key} model`;
 		},
@@ -120,8 +102,8 @@ const WHISPER_CATALOG: readonly WhisperEntry[] = [
 		id: "modes",
 		learnedKeys: ["key:pancode.autonomy.toggle", "key:pancode.output.cycle"],
 		text: (w) => {
-			const autoKey = liveKey("pancode.autonomy.toggle");
-			const outKey = liveKey("pancode.output.cycle");
+			const autoKey = actionKeyLabel("pancode.autonomy.toggle");
+			const outKey = actionKeyLabel("pancode.output.cycle");
 			if (w < 80) return outKey ? `${outKey} detail` : autoKey ? `${autoKey} yolo` : null;
 			const parts = [
 				...(autoKey ? [w >= 96 ? `${autoKey} toggles yolo` : `${autoKey} yolo`] : []),
@@ -205,7 +187,7 @@ export function selectContextualMoment(
 		(row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status),
 	).length;
 	if (liveWorkers > 0 && eligible("moment:first-workers", ["key:pancode.panel.agents", "/fleet"])) {
-		const key = liveKey("pancode.panel.agents") ?? "/fleet";
+		const key = actionKeyLabel("pancode.panel.agents") ?? "/fleet";
 		const text =
 			width >= 96
 				? `Workers running ${GLYPH.sep} ${key} opens live fleet detail and steering`
@@ -226,7 +208,7 @@ export function selectContextualMoment(
 		phase === "tool_running" ||
 		(phase === "preparing" && state.status.preparingSubmission !== true);
 	if (streaming && eligible("moment:first-stream", ["steer"])) {
-		const queueKey = liveKey("pancode.queue.open");
+		const queueKey = actionKeyLabel("pancode.queue.open");
 		const queueSuffix = queueKey
 			? width >= 96
 				? ` ${GLYPH.sep} ${queueKey} manages queue`

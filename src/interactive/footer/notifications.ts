@@ -22,6 +22,7 @@ import type { NotificationLevel } from "../../core/views/notice-words.js";
 import { visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { fitFooterText } from "../footer-panel.js";
+import { actionKeyLabel } from "../keybinding-manager.js";
 import type { PancodeTheme, PancodeToken } from "../theme/index.js";
 import { GLYPH, pancodeTheme, sectionRule } from "../theme/index.js";
 
@@ -612,7 +613,13 @@ export function formatNotificationPanel(
 	const theme = options.theme ?? pancodeTheme();
 	const sep = ` ${GLYPH.sep} `;
 	const maxRows = Math.max(1, options.maxRows ?? 4);
-	const dismiss = options.dismissKeyLabel ?? "Ctrl+G X";
+	// The manager spells a disabled dismiss `unbound; see /help`: the panel then names no key rather than that phrase.
+	const dismiss =
+		options.dismissKeyLabel === undefined
+			? actionKeyLabel("pancode.notifications.dismiss")
+			: options.dismissKeyLabel.startsWith("unbound")
+				? null
+				: options.dismissKeyLabel;
 	const meta = [
 		visibleEntries.length > 0 ? `${visibleEntries.length} ${visibleEntries.length === 1 ? "notice" : "notices"}` : "",
 		ended.length > 0 ? `${ended.length} earlier` : "",
@@ -645,7 +652,9 @@ export function formatNotificationPanel(
 		row(entry, "annotation", age);
 	}
 	const overflow = visibleEntries.length - maxRows;
-	const hint = overflow > 0 ? `+${overflow} more${sep}${dismiss} dismiss` : `${dismiss} dismiss`;
-	if (visibleEntries.length > 0) lines.push(fitFooterText(theme.fg("keyboardHint", hint), width));
+	const hint = [overflow > 0 ? `+${overflow} more` : "", dismiss === null ? "" : `${dismiss} dismiss`]
+		.filter(Boolean)
+		.join(sep);
+	if (visibleEntries.length > 0 && hint) lines.push(fitFooterText(theme.fg("keyboardHint", hint), width));
 	return lines;
 }

@@ -348,7 +348,10 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					getNav: () => scope.sidebarNav,
 					canInteract: () => !scope.leaderArmed && isSidebarSurfaceFree(),
 					canToggleFromLeader: isSidebarSurfaceFree,
-					getToggleKeyLabel: () => scope.keybindings.actionLabel("pancode.sidebar.toggle") || null,
+					getToggleKeyLabel: () =>
+						scope.keybindings.isDisabled("pancode.sidebar.toggle")
+							? null
+							: scope.keybindings.actionLabel("pancode.sidebar.toggle"),
 					getAttentionCount: () => fleetAttention + Number(waitingSessionId !== null),
 					getTerminalColumns: () => terminal.columns,
 					getViewportRows: () => Math.max(1, terminal.rows ?? process.stdout.rows ?? 24),

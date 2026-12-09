@@ -740,15 +740,17 @@ function renderKeyWhisperRow(
 	const pad = width >= 4 ? " " : "";
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const railSep = theme.fg("separator", ` ${GLYPH.rail} `);
-	const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
-	const deckCue = theme.fg("keyboardHint", state.deckOpen === true ? `${deckKey} fold` : `${deckKey} harness`);
+	const deckKey = actionKeyLabel("pancode.status.toggle");
+	// A disabled details key has no cue: the row never names a key that does nothing.
+	const deckCue =
+		deckKey === null ? "" : theme.fg("keyboardHint", state.deckOpen === true ? `${deckKey} fold` : `${deckKey} harness`);
 	const deckWidth = visibleWidth(deckCue);
 
 	const composeAnchored = (left: string, rightPrefix = ""): string => {
-		const rightFull = rightPrefix ? `${rightPrefix}${railSep}${deckCue}` : deckCue;
+		const rightFull = rightPrefix && deckCue ? `${rightPrefix}${railSep}${deckCue}` : rightPrefix || deckCue;
 		const leftWidth = visibleWidth(left);
 		// The full right side when it fits beside the left, else the deck cue alone; a gap of 2 only beside a left.
-		for (const right of rightPrefix ? [rightFull, deckCue] : [deckCue]) {
+		for (const right of rightPrefix && deckCue ? [rightFull, deckCue] : [rightFull]) {
 			const rightWidth = right === deckCue ? deckWidth : visibleWidth(right);
 			if (leftWidth + (left ? 2 : 0) + rightWidth <= innerWidth)
 				return `${pad}${left}${" ".repeat(innerWidth - leftWidth - rightWidth)}${right}`;
@@ -843,17 +845,12 @@ function renderKeyWhisperRow(
 		});
 		left = hint ? theme.fg("keyboardHint", hint) : "";
 	} else if (state.deckOpen === true) {
-		const leaderKey = actionKeyLabel("pancode.leader") ?? "Ctrl+G";
+		const leaderKey = actionKeyLabel("pancode.leader");
 		const openItems =
 			width >= 96
-				? [
-						theme.fg("keyboardHint", "? keys"),
-						theme.fg("keyboardHint", `${leaderKey} actions`),
-						theme.fg("keyboardHint", "/usage"),
-						theme.fg("keyboardHint", "/context"),
-					]
-				: [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", "/usage")];
-		left = openItems.join(sep);
+				? ["? keys", ...(leaderKey === null ? [] : [`${leaderKey} actions`]), "/usage", "/context"]
+				: ["? keys", "/usage"];
+		left = openItems.map((item) => theme.fg("keyboardHint", item)).join(sep);
 		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
 	} else if (state.semanticTitle?.title && width >= 80) {
 		// The title's transient state (`drafting`, `reviewing`) stays in the Deck header; idle Row 2 keeps the title.
@@ -1076,7 +1073,7 @@ function renderAlertRow(
 	others: number,
 	dismissable: boolean,
 	width: number,
-	deckKey: string,
+	deckKey: string | null,
 	dismissKeyLabel: string | undefined,
 ): string {
 	const innerWidth = width >= 4 ? width - 2 : width;
@@ -1088,7 +1085,12 @@ function renderAlertRow(
 			? `${dismissKeyLabel.split(/ [·|.] /u).at(-1) ?? ""} dismiss`
 			: "";
 	// Each key names what it does: a bare `Ctrl+G X` beside an alert read as part of its text (F21).
-	const more = others > 0 ? `${deckKey} +${others} more` : cut ? `${deckKey} more` : "";
+	const more =
+		others > 0
+			? `${deckKey === null ? "" : `${deckKey} `}+${others} more`
+			: cut && deckKey !== null
+				? `${deckKey} more`
+				: "";
 	// Under 80 columns only the key to the rest stays: a cut alert with no way to read it on was a dead end at 60.
 	const narrow = width < 80;
 	const keys = (narrow ? [more] : [more, dismiss]).filter(Boolean).join(` ${GLYPH.sep} `);
@@ -1204,7 +1206,7 @@ export function renderStatusLineParts(
 						(surfaceOwnsKeys && (top.kind === "window" || top.kind === "loop_error"))
 					? top
 					: null;
-		const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
+		const deckKey = actionKeyLabel("pancode.status.toggle");
 		alertRows =
 			shownAlert !== null
 				? [

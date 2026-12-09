@@ -307,8 +307,9 @@ function runFactsOf(row: DispatchBoardRow, now: number): RunFacts {
 	}
 }
 
+/** The Workers key, or `/fleet` when the operator disabled it: the band names a route that works. */
 function fleetKeyLabel(): string {
-	return actionKeyLabel(FLEET_KEY_ACTION) ?? "Alt+2";
+	return actionKeyLabel(FLEET_KEY_ACTION) ?? "/fleet";
 }
 
 /** `Fleet ─── ● 2 running · Alt+2 detail ─` (no keycap brackets); loops live on the composer's bottom rail. */
