@@ -351,6 +351,20 @@ export async function createTaskWorktree(
 	return worktree;
 }
 
+/**
+ * Refresh a finished run's index once before the landing reads its worktree. `git worktree add` stamps the index in
+ * the second it writes most files, and git, comparing whole seconds, rehashes every such racily clean file on each
+ * `--no-optional-locks` status, diff and reset without being able to record the answer. Called once the worker's
+ * process group is gone, so PanCode is the index's only writer; the refresh records stat data and stages nothing.
+ */
+export async function refreshTaskWorktreeIndex(worktree: TaskWorktree): Promise<void> {
+	try {
+		await gitAsync(worktree.path, ["update-index", "-q", "--refresh"]);
+	} catch {
+		// Exit 1 only lists modified files; any failure leaves the index as it was, and the landing reads it as before.
+	}
+}
+
 function taskWorktreeDiffHash(worktree: Pick<TaskWorktree, "root" | "base">, commit: string): string {
 	const bytes = gitBytes(worktree.root, ["diff", `${worktree.base}..${commit}`]);
 	return sha256Hex(bytes);

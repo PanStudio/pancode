@@ -12,7 +12,7 @@ import {
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { taskWorktreeBaseDiff } from "../../tools/task-worktree.js";
+import { refreshTaskWorktreeIndex, taskWorktreeBaseDiff } from "../../tools/task-worktree.js";
 import { taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
 import { hasSharedWorktreeVenv } from "../../tools/task-worktree-dependencies.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
@@ -200,6 +200,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		sealedResultContractFact,
 		validationGrounding,
 	} = settling;
+	if (req.taskWorktree !== undefined) await refreshTaskWorktreeIndex(req.taskWorktree);
 
 	// Skip host verification for council seats and for read-only non-reviewer/non-verifier workers
 	// that changed no files in the checkout. Reviewers' and verifiers' declared checks still run.
