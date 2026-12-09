@@ -134,26 +134,15 @@ const TEMPLATE_KWARGS_CONTROL_RUNTIMES: ReadonlySet<string> = new Set([
 	"openai-compat",
 ]);
 
-function canonicalIntentOf(level: ThinkingLevel): CanonicalReasoningIntent {
-	switch (level) {
-		case "off":
-			return "off";
-		case "minimal":
-		case "low":
-			return "low";
-		case "medium":
-			return "medium";
-		case "high":
-			return "high";
-		case "xhigh":
-		case "max":
-			return "max";
-	}
-}
-
-function controlRuntimeFor(runtimeId: string, capabilities: CapabilityFlags): string {
-	return capabilities.thinkingControlRuntime ?? runtimeId;
-}
+const CANONICAL_INTENT: Readonly<Record<ThinkingLevel, CanonicalReasoningIntent>> = {
+	off: "off",
+	minimal: "low",
+	low: "low",
+	medium: "medium",
+	high: "high",
+	xhigh: "max",
+	max: "max",
+};
 
 function resolveChatTemplateKwargsAllowed(
 	controlRuntime: string,
@@ -202,23 +191,18 @@ function resolveOffReachable(input: {
 		return input.capabilities.reasoningOffReachable;
 	}
 	if (input.mechanism === "always-on" || input.harmony) return "unattainable";
-	if (input.thinkingLevelMap?.off === null && input.quirks?.thinking?.effortByLevel?.off === undefined) {
-		return "unattainable";
-	}
-	if (input.quirks?.thinking?.effortByLevel?.off === null) return "unattainable";
+	const familyOff = input.quirks?.thinking?.effortByLevel?.off;
+	if (input.thinkingLevelMap?.off === null && familyOff === undefined) return "unattainable";
+	if (familyOff === null) return "unattainable";
 	if (input.capabilities.reasoningLevels !== undefined && !input.capabilities.reasoningLevels.includes("off")) {
 		return "unattainable";
 	}
 	if (!input.supportedLevels.includes("off")) return "unattainable";
-	// Family explicitly specifies an off wire control and this transport can deliver it.
+	// The family or the level map specifies an off wire control and this transport can deliver it.
 	if (
-		input.quirks?.thinking?.effortByLevel?.off !== undefined &&
-		input.quirks.thinking.effortByLevel.off !== null &&
-		input.reasoningEffortAllowed
+		input.reasoningEffortAllowed &&
+		(typeof familyOff === "string" || typeof input.thinkingLevelMap?.off === "string")
 	) {
-		return "supported";
-	}
-	if (input.thinkingLevelMap?.off !== undefined && input.thinkingLevelMap.off !== null && input.reasoningEffortAllowed) {
 		return "supported";
 	}
 	if (input.mechanism === "on-off" && (input.chatTemplateKwargsAllowed || input.reasoningEffortAllowed)) {
@@ -253,8 +237,7 @@ function resolveOutputLimit(capabilities: CapabilityFlags): RouteReasoningCapabi
 }
 
 function toSamplingSpec(spec: RouteSamplingSpec | undefined): RouteSamplingSpec | undefined {
-	if (!spec) return undefined;
-	return Object.keys(spec).length > 0 ? { ...spec } : undefined;
+	return spec && Object.keys(spec).length > 0 ? { ...spec } : undefined;
 }
 
 export function buildRouteReasoningCapabilityRecord(input: {
@@ -270,7 +253,7 @@ export function buildRouteReasoningCapabilityRecord(input: {
 	chatTemplateKwargsUnsupported?: boolean;
 	probeEvidence?: RouteProbeEvidence;
 }): RouteReasoningCapabilityRecord {
-	const controlRuntime = controlRuntimeFor(input.runtimeId, input.capabilities);
+	const controlRuntime = input.capabilities.thinkingControlRuntime ?? input.runtimeId;
 	const supportsReasoning = input.capabilities.reasoning || input.probeEvidence?.reasoningObserved === true;
 	const chatTemplateKwargsAllowed = resolveChatTemplateKwargsAllowed(
 		controlRuntime,
@@ -291,13 +274,8 @@ export function buildRouteReasoningCapabilityRecord(input: {
 		reasoningEffortAllowed,
 		...(input.probeEvidence ? { probe: input.probeEvidence } : {}),
 	});
-	const effortMap =
-		input.thinkingLevelMap || input.quirks?.thinking?.effortByLevel
-			? { ...(input.thinkingLevelMap ?? {}), ...(input.quirks?.thinking?.effortByLevel ?? {}) }
-			: undefined;
-	const filteredLevels = effortMap
-		? input.supportedLevels.filter((level) => effortMap[level] !== null)
-		: [...input.supportedLevels];
+	const effortMap = { ...input.thinkingLevelMap, ...input.quirks?.thinking?.effortByLevel };
+	const filteredLevels = input.supportedLevels.filter((level) => effortMap[level] !== null);
 	const effortEnum =
 		offReachable === "unattainable" ? filteredLevels.filter((level) => level !== "off") : filteredLevels;
 	const booleanToggle =
@@ -309,7 +287,6 @@ export function buildRouteReasoningCapabilityRecord(input: {
 		input.mechanism === "budget-tokens" ||
 		input.capabilities.reasoningNumericEffort === true ||
 		input.quirks?.thinking?.budgetByLevel !== undefined;
-	const numericEffort = input.capabilities.reasoningNumericEffort === true || budgetSupported;
 	const preserveThinking =
 		input.capabilities.preserveThinking ??
 		(chatTemplateKwargsAllowed && input.capabilities.thinkingFormat === "qwen-chat-template" && supportsReasoning);
@@ -328,7 +305,7 @@ export function buildRouteReasoningCapabilityRecord(input: {
 		mechanism: input.mechanism,
 		booleanToggle,
 		effortEnum: effortEnum.length > 0 ? effortEnum : input.supportedLevels,
-		numericEffort,
+		numericEffort: budgetSupported,
 		tokenBudget: {
 			supported: budgetSupported,
 			enforcement: input.budgetEnforcement,
@@ -421,7 +398,7 @@ export function translateReasoningIntent(
 		effortByLevel?: Partial<Record<ThinkingLevel, string | null>>;
 	},
 ): TranslatedReasoningIntent {
-	const requestedIntent = canonicalIntentOf(requestedLevel);
+	const requestedIntent = CANONICAL_INTENT[requestedLevel];
 	const omittedParameters: string[] = [];
 	const wire: TranslatedReasoningIntent["wire"] = {};
 
@@ -440,6 +417,9 @@ export function translateReasoningIntent(
 		};
 	}
 
+	const omit = (tag: string): void => {
+		if (!omittedParameters.includes(tag)) omittedParameters.push(tag);
+	};
 	const rejectedEfforts = new Set(record.probeEvidence?.rejectedEfforts ?? []);
 	const effortMap = options?.effortByLevel ?? quirks?.thinking?.effortByLevel;
 	const harmony = options?.harmony === true;
@@ -526,15 +506,8 @@ export function translateReasoningIntent(
 	// Enforce rejected efforts at final emission across all dialects (including Harmony) and both wire fields.
 	if (resolvedEffort !== undefined) {
 		if (rejectedEfforts.has(resolvedEffort)) {
-			const omitTag = requestedLevel === "off" && resolvedEffort === "none" ? "reasoning_effort:none" : "reasoning_effort";
-			if (!omittedParameters.includes(omitTag)) omittedParameters.push(omitTag);
-			if (
-				harmony &&
-				record.chatTemplateKwargsAllowed &&
-				!omittedParameters.includes("chat_template_kwargs.reasoning_effort")
-			) {
-				omittedParameters.push("chat_template_kwargs.reasoning_effort");
-			}
+			omit(requestedLevel === "off" && resolvedEffort === "none" ? "reasoning_effort:none" : "reasoning_effort");
+			if (harmony && record.chatTemplateKwargsAllowed) omit("chat_template_kwargs.reasoning_effort");
 		} else if (record.reasoningEffortAllowed) {
 			wire.reasoningEffort = resolvedEffort;
 			if (record.runtimeId === "litellm") {
@@ -544,7 +517,7 @@ export function translateReasoningIntent(
 				templateKwargs.reasoning_effort = resolvedEffort;
 			}
 		} else {
-			if (!omittedParameters.includes("reasoning_effort")) omittedParameters.push("reasoning_effort");
+			omit("reasoning_effort");
 		}
 	}
 
@@ -559,9 +532,7 @@ export function translateReasoningIntent(
 	if (record.chatTemplateKwargsAllowed) {
 		if (typeof templateKwargs.reasoning_effort === "string" && rejectedEfforts.has(templateKwargs.reasoning_effort)) {
 			delete templateKwargs.reasoning_effort;
-			if (!omittedParameters.includes("chat_template_kwargs.reasoning_effort")) {
-				omittedParameters.push("chat_template_kwargs.reasoning_effort");
-			}
+			omit("chat_template_kwargs.reasoning_effort");
 		}
 		if (Object.keys(templateKwargs).length > 0) {
 			wire.chatTemplateKwargs = templateKwargs;
@@ -572,7 +543,7 @@ export function translateReasoningIntent(
 		requestedLevel === "off"
 			? record.offReachable === "supported" && !thinkingActive
 			: record.mechanism !== "always-on" &&
-				canonicalIntentOf(effectiveLevel) === requestedIntent &&
+				CANONICAL_INTENT[effectiveLevel] === requestedIntent &&
 				(wire.reasoningEffort !== undefined || wire.chatTemplateKwargs !== undefined || wire.budgetTokens !== undefined);
 
 	const needsAnswerHeadroom = thinkingActive || (requestedLevel === "off" && record.offReachable !== "supported");
@@ -613,9 +584,6 @@ export function translateThinkingOffForRoute(input: {
 	quirks?: LocalModelQuirks;
 	probeEvidence?: RouteProbeEvidence;
 }): RouteReasoningOffTranslation {
-	const controlRuntime = input.capabilities?.thinkingControlRuntime ?? input.runtimeId;
-	const omittedParameters: string[] = [];
-
 	// DeepSeek uses its own native thinking toggle spelling.
 	if (input.runtimeId === "deepseek") {
 		return {
@@ -623,7 +591,7 @@ export function translateThinkingOffForRoute(input: {
 			offReachable: input.capabilities?.reasoningOffReachable ?? "supported",
 			obeyed: true,
 			needsAnswerHeadroom: false,
-			omittedParameters,
+			omittedParameters: [],
 		};
 	}
 
@@ -661,17 +629,16 @@ export function translateThinkingOffForRoute(input: {
 		input.quirks?.thinking?.effortByLevel?.off === undefined;
 
 	if (ambiguousProxy && mechanism !== "none" && mechanism !== "always-on") {
-		const bodyFields: Record<string, unknown> = {
-			reasoning_effort: "none",
-			chat_template_kwargs: { enable_thinking: false },
-			...(input.runtimeId === "litellm" ? { allowed_openai_params: ["reasoning_effort"] } : {}),
-		};
 		return {
-			bodyFields,
+			bodyFields: {
+				reasoning_effort: "none",
+				chat_template_kwargs: { enable_thinking: false },
+				...(input.runtimeId === "litellm" ? { allowed_openai_params: ["reasoning_effort"] } : {}),
+			},
 			offReachable: "unknown",
 			obeyed: false,
 			needsAnswerHeadroom: true,
-			omittedParameters,
+			omittedParameters: [],
 		};
 	}
 
@@ -703,17 +670,13 @@ export function translateThinkingOffForRoute(input: {
 	if (translated.wire.chatTemplateKwargs !== undefined) {
 		bodyFields.chat_template_kwargs = translated.wire.chatTemplateKwargs;
 	}
-	if (EFFORT_ONLY_CONTROL_RUNTIMES.has(controlRuntime) && bodyFields.chat_template_kwargs !== undefined) {
-		delete bodyFields.chat_template_kwargs;
-		omittedParameters.push("chat_template_kwargs");
-	}
 
 	return {
 		bodyFields,
 		offReachable: translated.offReachable,
 		obeyed: translated.obeyed,
 		needsAnswerHeadroom: translated.needsAnswerHeadroom,
-		omittedParameters: [...new Set([...omittedParameters, ...translated.omittedParameters])],
+		omittedParameters: [...new Set(translated.omittedParameters)],
 	};
 }
 
