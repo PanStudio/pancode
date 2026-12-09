@@ -739,8 +739,6 @@ describe("settings export", () => {
 				yoloUnconfinedAccepted: true,
 				judge: {
 					enabled: true,
-					connection: "gw",
-					model: "corp-private-model",
 					environment: ["laptop-corp-01"],
 					allow: ["allow corp internal helper"],
 					deny: ["deny private script"],

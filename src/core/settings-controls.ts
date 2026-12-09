@@ -130,8 +130,6 @@ const MENU_ROWS = new Set([
 	"safety.unattendedAfterMs",
 	"safety.yoloConfinement",
 	"safety.judge.enabled",
-	"safety.judge.connection",
-	"safety.judge.model",
 	"interface.exitSummary",
 	"interface.autoUpdate",
 	"telemetry.mode",

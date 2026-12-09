@@ -1080,20 +1080,10 @@ function validateSafety(issues: Issues, value: unknown, settings: PancodeSetting
 			if (!isRecord(safety.judge)) issues.add("safety.judge", `expected a map, got ${describe(safety.judge)}`);
 			else {
 				const judge = safety.judge;
-				issues.unknownKeys("safety.judge", judge, ["enabled", "connection", "model", "environment", "allow", "deny"]);
+				issues.unknownKeys("safety.judge", judge, ["enabled", "environment", "allow", "deny"]);
 				if ("enabled" in judge) {
 					const parsed = expectBoolean(issues, "safety.judge.enabled", judge.enabled);
 					if (parsed !== undefined) settings.safety.judge.enabled = parsed;
-				}
-				if ("connection" in judge && judge.connection !== null) {
-					const parsed = expectString(issues, "safety.judge.connection", judge.connection);
-					if (parsed !== undefined && settings.connections.some((connection) => connection.id === parsed))
-						settings.safety.judge.connection = parsed;
-					else if (parsed !== undefined) issues.add("safety.judge.connection", `unknown connection '${parsed}'`);
-				}
-				if ("model" in judge && judge.model !== null) {
-					const parsed = expectString(issues, "safety.judge.model", judge.model);
-					if (parsed !== undefined) settings.safety.judge.model = parsed;
 				}
 				for (const key of ["environment", "allow", "deny"] as const) {
 					if (!(key in judge)) continue;

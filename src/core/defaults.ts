@@ -946,10 +946,6 @@ export interface EgressSettings {
 
 interface SafetyJudgeSettings {
 	enabled: boolean;
-	/** Connection the judge asks; null asks the session's main chat route. */
-	connection: string | null;
-	/** Model on that connection; null asks the chat model, or the judge connection's default model. */
-	model: string | null;
 	/** Facts about the operator's environment the judge reads, in their own words. */
 	environment: string[];
 	/** Extra allow rules appended to the judge's default rules. */
@@ -1147,8 +1143,6 @@ export const DEFAULT_SETTINGS = {
 		yoloUnconfinedAccepted: false,
 		judge: {
 			enabled: true,
-			connection: null,
-			model: null,
 			environment: [] as string[],
 			allow: [] as string[],
 			deny: [] as string[],

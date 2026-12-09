@@ -228,6 +228,7 @@ export function createSafetyJudgeCompletion(deps: {
 			const answer = await deps.oneShot()({
 				connectionId: request.connectionId,
 				model: wireModelId,
+				...(request.thinkingLevel !== undefined ? { thinkingLevel: request.thinkingLevel } : {}),
 				system: request.system,
 				user: request.user,
 				schema: request.schema,

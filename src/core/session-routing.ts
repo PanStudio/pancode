@@ -160,8 +160,6 @@ export function presetLeaves(settings: Readonly<PancodeSettings>): PancodeSettin
  * session state of their own: the preset is their only source when it sets them, the saved leaf otherwise.
  */
 function applyPresetSideRoutes(view: PancodeSettings): void {
-	const judge = presetRoute(view, "judge");
-	if (judge) Object.assign(view.safety.judge, { connection: judge.connection, model: judge.model });
 	const compaction = presetModelRef(view, "compaction");
 	if (compaction) view.context.compaction.model = compaction;
 }
@@ -504,8 +502,6 @@ export function diffRouting(
  */
 export function restoreRoutingFields(target: PancodeSettings, source: Readonly<PancodeSettings>): void {
 	target.presets.use = source.presets.use;
-	target.safety.judge.connection = source.safety.judge.connection;
-	target.safety.judge.model = source.safety.judge.model;
 	if (source.context.compaction.model === undefined) delete target.context.compaction.model;
 	else target.context.compaction.model = source.context.compaction.model;
 	target.chat.connection = source.chat.connection;

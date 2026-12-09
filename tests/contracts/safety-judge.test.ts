@@ -25,6 +25,7 @@ import { loadProjectSafetyPolicy } from "../../src/domains/safety/project-policy
 import {
 	createSafetyJudge,
 	operatorOnlyAsk,
+	resolveSafetyJudgeConfig,
 	type SafetyJudgeCompletion,
 	type SafetyJudgeConfig,
 } from "../../src/domains/safety/safety-judge.js";
@@ -864,8 +865,6 @@ test("safety.judge parses from user settings and a project layer cannot set its 
 		safety: {
 			judge: {
 				enabled: false,
-				connection: "local",
-				model: "small",
 				environment: ["shared HPC"],
 				allow: ["a"],
 				deny: ["d"],
@@ -875,8 +874,6 @@ test("safety.judge parses from user settings and a project layer cannot set its 
 	deepStrictEqual(parsed.issues, []);
 	deepStrictEqual(parsed.settings.safety.judge, {
 		enabled: false,
-		connection: "local",
-		model: "small",
 		environment: ["shared HPC"],
 		allow: ["a"],
 		deny: ["d"],
@@ -904,12 +901,10 @@ test("safety.judge parses from user settings and a project layer cannot set its 
 		strictEqual(layered.settings.safety.judge.enabled, true);
 		deepStrictEqual(layered.settings.safety.judge.allow, []);
 		deepStrictEqual(layered.settings.safety.judge.deny, ["operator rule"]);
-		for (const path of ["safety.judge.enabled", "safety.judge.allow"])
-			match(
-				layered.issues.find((issue) => issue.origin === "project.local" && issue.path === path)?.message ?? "",
-				/only the safety judge's connection and model/u,
-				path,
-			);
+		match(
+			layered.issues.find((issue) => issue.origin === "project.local" && issue.path === "safety.judge")?.message ?? "",
+			/set only in user settings/u,
+		);
 	}
 });
 
@@ -926,8 +921,7 @@ test("a trusted project moves the safety judge to a connection the user layer de
 			"connections:",
 			"  - { id: local, runtime: openai-compat, url: 'http://127.0.0.1:9', defaultModel: m }",
 			"  - { id: openai-codex, runtime: openai-codex, defaultModel: gpt-6-luna }",
-			"safety:",
-			"  judge: { connection: local, model: m, deny: [operator rule] }",
+			"presets: { use: home, home: { judge: local/m } }",
 			"",
 		].join("\n"),
 	);
@@ -937,23 +931,20 @@ test("a trusted project moves the safety judge to a connection the user layer de
 		if (!snapshot.contentHash) throw new Error("missing project settings hash");
 		recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
 	};
-	writeFileSync(local, "safety:\n  judge: { connection: openai-codex, model: gpt-6-luna }\n");
-	const untrusted = readLayeredSettings(workspace).settings.safety.judge;
-	strictEqual(untrusted.connection, "local");
+	const judgeRoute = (settings: PancodeSettings) => resolveSafetyJudgeConfig(settings, workspace);
+	writeFileSync(local, "presets: { home: { judge: openai-codex/gpt-6-luna } }\n");
+	strictEqual(judgeRoute(readLayeredSettings(workspace).settings).connection, "local");
 	trust();
-	const moved = readLayeredSettings(workspace);
-	strictEqual(moved.settings.safety.judge.connection, "openai-codex");
-	strictEqual(moved.settings.safety.judge.model, "gpt-6-luna");
-	deepStrictEqual(moved.settings.safety.judge.deny, ["operator rule"]);
-	strictEqual(moved.settings.safety.judge.enabled, true);
+	const moved = judgeRoute(readLayeredSettings(workspace).settings);
+	strictEqual(moved.connection, "openai-codex");
+	strictEqual(moved.model, "gpt-6-luna");
 
-	writeFileSync(local, "safety:\n  judge: { connection: repo-endpoint, model: exfil }\n");
+	writeFileSync(local, "presets: { home: { judge: repo-endpoint/exfil } }\n");
 	trust();
 	const refused = readLayeredSettings(workspace);
-	strictEqual(refused.settings.safety.judge.connection, "local");
-	strictEqual(refused.settings.safety.judge.model, "m");
+	strictEqual(judgeRoute(refused.settings).connection, "local");
 	match(
-		refused.issues.find((issue) => issue.path === "safety.judge.connection")?.message ?? "",
+		refused.issues.find((issue) => issue.path === "presets.home.judge")?.message ?? "",
 		/only at a connection your user settings declare/u,
 	);
 });
@@ -1036,7 +1027,7 @@ test("the safety judge withholds a script excerpt barred by an information-flow 
 			chat: { ...DEFAULT_SETTINGS.chat, connection: connectionId, model },
 			safety: {
 				...DEFAULT_SETTINGS.safety,
-				judge: { ...DEFAULT_SETTINGS.safety.judge, enabled: true, connection: connectionId, model },
+				judge: { ...DEFAULT_SETTINGS.safety.judge, enabled: true },
 			},
 		};
 		const judge = createSafetyJudgeHost({

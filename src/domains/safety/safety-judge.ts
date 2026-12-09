@@ -4,8 +4,10 @@ import { randomBytes } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
+import type { ThinkingLevel } from "../../core/defaults.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { sideRoute } from "../../core/presets.js";
 import { STORE_REPLACES_ARG } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
@@ -142,6 +144,8 @@ export interface SafetyJudgeConfig {
 	enabled: boolean;
 	connection: string | null;
 	model: string | null;
+	/** The judge slot's `:thinking` suffix; absent asks for off. */
+	thinkingLevel?: ThinkingLevel;
 	environment: ReadonlyArray<string>;
 	allow: ReadonlyArray<string>;
 	deny: ReadonlyArray<string>;
@@ -161,21 +165,18 @@ interface SafetyJudgeRoots {
 	temp: { root: string; env: string | null } | null;
 }
 
-/**
- * `safety.judge.connection` and `model` default to the session's main chat route.
- * A judge connection without a model asks that connection's default model.
- */
+/** The judge's route is the active preset's `judge` slot, or the session's main chat route when the slot is unset. */
 export function resolveSafetyJudgeConfig(
 	settings: Readonly<PancodeSettings>,
 	workspace: string = process.cwd(),
 ): SafetyJudgeConfig {
 	const judge = settings.safety.judge;
-	const connection = judge.connection?.trim() || null;
-	const model = judge.model?.trim() || null;
+	const route = sideRoute(settings, "judge");
 	return {
 		enabled: judge.enabled,
-		connection: connection ?? settings.chat.connection,
-		model: model ?? (connection === null ? settings.chat.model : null),
+		connection: route.connection,
+		model: route.model,
+		...(route.thinkingLevel !== null ? { thinkingLevel: route.thinkingLevel } : {}),
 		environment: cleanLines(judge.environment),
 		allow: cleanLines(judge.allow),
 		deny: cleanLines(judge.deny),
@@ -304,6 +305,7 @@ export interface SafetyJudgeSeat {
 export type SafetyJudgeCompletion = (request: {
 	connectionId: string;
 	model: string | null;
+	thinkingLevel?: ThinkingLevel;
 	system: string;
 	user: string;
 	schema: object;
@@ -581,6 +583,7 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 						deps.complete({
 							connectionId,
 							model: config.model,
+							...(config.thinkingLevel !== undefined ? { thinkingLevel: config.thinkingLevel } : {}),
 							system,
 							user,
 							schema: SAFETY_JUDGE_SCHEMA,

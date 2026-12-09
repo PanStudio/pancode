@@ -305,7 +305,8 @@ export function sideRoleConnectionIds(
 		}
 		const triage = presetRoute(settings, "triage");
 		if (triage) add(triage.connection);
-		add(settings.safety?.judge?.connection);
+		const judge = presetRoute(settings, "judge");
+		if (judge) add(judge.connection);
 		add(settings.safety?.review?.connection);
 		for (const engine of Object.values(settings.systemOne?.engines ?? {})) {
 			add(engine?.connection);
