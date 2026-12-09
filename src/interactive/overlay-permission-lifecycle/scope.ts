@@ -10,6 +10,7 @@ import type { ToolApprovalStateEvent } from "../../session-control/chat-loop.js"
 import type { NoticeSource } from "../../session-control/notice-source.js";
 import type { PermissionRequiredMeta, ToolRegistry } from "../../tools/registry/contract.js";
 import type { NoticeLevel } from "../command-output.js";
+import type { MotionClock } from "../motion.js";
 import type { MutationInspector } from "../mutation-preview.js";
 import type { OverlayState } from "../overlay-key-routing.js";
 import type {
@@ -121,6 +122,8 @@ export interface OverlayPermissionLifecycleDeps {
 	getUnattendedWindowMs?(): number;
 	/** Monotonic timers for the countdowns; tests inject a manual clock. */
 	unattendedTimers?: UnattendedTimers;
+	/** Drains the card's timer bar on every frame. */
+	motion?: MotionClock;
 }
 
 /** Who answered a card from somewhere other than this terminal's keys: the journal's id and the row's words for it. */

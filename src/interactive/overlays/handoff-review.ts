@@ -26,13 +26,7 @@ import {
 	islandVerdict,
 	wordCut,
 } from "../decision-island.js";
-import {
-	continuousMotionAllowed,
-	continuousStepMs,
-	MOTION_FLOW_MS,
-	MOTION_SHIMMER_STEP_MS,
-	motionClockFor,
-} from "../motion.js";
+import { continuousMotionAllowed, continuousStepMs, MOTION_FLOW_MS, motionClockFor } from "../motion.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	activityCue,
@@ -191,10 +185,7 @@ export function openHandoffReviewOverlay(
 	const taskId = `handoff-prep:${handoffPrepSeq}`;
 	let stopMotion: (() => void) | null = preparing
 		? clock.start(taskId, {
-				intervalMs:
-					continuousMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme())
-						? continuousStepMs(MOTION_SHIMMER_STEP_MS)
-						: 1_000,
+				intervalMs: continuousMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme()) ? continuousStepMs() : 1_000,
 				kind: "continuous",
 				onTick: () => {
 					if (!preparing || settled) return false;

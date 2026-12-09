@@ -32,7 +32,7 @@ import type {
 } from "../harness-facts.js";
 import { createHarnessFactsSource } from "../harness-facts.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
-import { continuousMotionAllowed, continuousStepMs, MOTION_SHIMMER_STEP_MS } from "../motion.js";
+import { continuousMotionAllowed } from "../motion.js";
 import type { QuotaProviders } from "../quota-view.js";
 import type { AgentStatus, TurnSummary } from "../status/index.js";
 import {
@@ -382,9 +382,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const now = deps.now?.() ?? Date.now();
 		const sec = Math.floor(now / 1000);
 		if (lastTimeKind === "animate" && continuousMotionAllowed()) {
-			const step = hasTruecolorMotionPalette(pancodeTheme())
-				? Math.floor(now / continuousStepMs(MOTION_SHIMMER_STEP_MS))
-				: animationStep(now);
+			const step = hasTruecolorMotionPalette(pancodeTheme()) ? now : animationStep(now);
 			return `${sec}:${step}`;
 		}
 		return `${sec}`;

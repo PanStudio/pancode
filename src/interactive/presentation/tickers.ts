@@ -6,7 +6,7 @@
 import { performance } from "node:perf_hooks";
 import { dockTop } from "../dock.js";
 import type { PresentationTickerHandle } from "../interactive-presentation.js";
-import { continuousMotionAllowed, continuousStepMs, MOTION_SHIMMER_STEP_MS, motionClockFor } from "../motion.js";
+import { continuousMotionAllowed, continuousStepMs, motionClockFor } from "../motion.js";
 import { loopRailTickerKey } from "../renderers/loop-rail.js";
 import { createSilenceTranscriptRow } from "../silence-row.js";
 import { ACTIVITY_STEP_MS } from "../theme/glyphs.js";
@@ -75,7 +75,7 @@ export function createPresentationTickers(
 		shimmerActive = want;
 		if (want) {
 			motionClock.start("status-shimmer", {
-				intervalMs: continuousStepMs(MOTION_SHIMMER_STEP_MS),
+				intervalMs: continuousStepMs(),
 				kind: "continuous",
 				onTick: () => {
 					if (scope.tickersStopped || !shouldShimmer()) {

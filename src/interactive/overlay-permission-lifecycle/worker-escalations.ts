@@ -163,6 +163,7 @@ export function createWorkerEscalations(
 			startUnattendedCountdown({
 				windowMs,
 				...(deps.unattendedTimers !== undefined ? { timers: deps.unattendedTimers } : {}),
+				...(deps.motion !== undefined ? { motion: deps.motion } : {}),
 				// The worker applies its fallback itself and that resolution withdraws the card.
 				onExpire: () => {},
 				onTick: () => {

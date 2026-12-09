@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { TUI } from "../engine/tui.js";
+import type { ApplicationInputTui } from "../engine/tui.js";
 import {
 	type AskUserAnswer,
 	type AskUserHandler,
@@ -29,7 +29,7 @@ const ROUND_HANDOFF_MS = 120;
 const UNHELD_CARD = {};
 
 export interface OverlayAskUserLifecycleDeps {
-	tui: TUI;
+	tui: ApplicationInputTui;
 	getOverlayState(): OverlayState;
 	setOverlayState(state: OverlayState): void;
 	getOverlayHandle(): unknown;

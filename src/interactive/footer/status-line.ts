@@ -31,7 +31,7 @@ import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import type { HarnessLearnedFacts, HarnessRouteReadinessData } from "../harness-facts.js";
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
-import { continuousMotionAllowed, continuousStepMs, MOTION_FLOW_MS, MOTION_SHIMMER_STEP_MS } from "../motion.js";
+import { continuousMotionAllowed, MOTION_FLOW_MS } from "../motion.js";
 import { routeWeeklyQuota } from "../quota-view.js";
 import { displacedLoopAlertText } from "../renderers/loop-rail.js";
 import type { AgentStatus } from "../status/index.js";
@@ -1301,10 +1301,8 @@ export function renderStatusLineParts(
 	const animating = busy && state.status.phase !== "tool_blocked" && continuousMotionAllowed();
 	const timed = busy || (state.background?.length ?? 0) > 0 || hasExpiringNotice;
 	const activeTheme = themeOverride ?? pancodeTheme();
-	const shimmerTick =
-		animating && hasTruecolorMotionPalette(activeTheme)
-			? Math.floor(state.now / continuousStepMs(MOTION_SHIMMER_STEP_MS))
-			: state.tick;
+	// The shimmer's phase is continuous in time, so its key changes on every frame the clock draws.
+	const shimmerTick = animating && hasTruecolorMotionPalette(activeTheme) ? state.now : state.tick;
 	const timeKey = animating
 		? `${Math.floor(state.now / 1000)}:${shimmerTick}`
 		: timed

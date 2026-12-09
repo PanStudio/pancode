@@ -15,10 +15,6 @@ export const MOTION_BASE_MS = 220;
 export const MOTION_ENTER_MS = 560;
 export const MOTION_FLOW_MS = 3_600;
 export const MOTION_SWEEP_MS = 260;
-/** Wall-clock 20 Hz cadence for the calm 3.6 s brand-shimmer gradient, independent of display refresh rate. */
-export const MOTION_SHIMMER_STEP_MS = 50;
-/** Wall-clock 5 Hz cadence for draining the multi-second unattended-wait bar, independent of display refresh rate. */
-export const MOTION_COUNTDOWN_STEP_MS = 200;
 
 /** Wall-clock 50 ms post-stall clamp for closed-form exponential spring decay so a pause cannot teleport a transition. */
 const MAX_DT_SECONDS = 0.05;
@@ -92,11 +88,12 @@ export function continuousMotionAllowed(env: NodeJS.ProcessEnv = process.env): b
 	return true;
 }
 
-/** macOS Terminal.app lacks DEC 2026 synchronized output, so pace continuous ticks to avoid tearing. */
-export function continuousStepMs(baseMs = MOTION_SHIMMER_STEP_MS, env: NodeJS.ProcessEnv = process.env): number {
-	const safe = Math.max(1, Math.floor(baseMs));
-	if (process.platform === "darwin" && env.TERM_PROGRAM === "Apple_Terminal") return Math.max(safe, 100);
-	return safe;
+/**
+ * The cadence of continuous colour motion: every frame of the shared clock (0), so it is as smooth as the display's
+ * refresh. macOS Terminal.app lacks DEC 2026 synchronized output, so it is held at 10 Hz there to avoid tearing.
+ */
+export function continuousStepMs(env: NodeJS.ProcessEnv = process.env): number {
+	return process.platform === "darwin" && env.TERM_PROGRAM === "Apple_Terminal" ? 100 : 0;
 }
 
 export type MotionTaskKind = "oneshot" | "continuous";
@@ -139,8 +136,8 @@ interface ActiveTask {
  * Single lazy animation coordinator driven by the shared `FrameClock`.
  *
  * Per-frame tasks (omitting `intervalMs` or shorter than one frame period) run in `beforeFrame`
- * with zero separate timers. Slower wall-clock loops (such as 50 ms shimmer) arm one lazy wake
- * timer only while active so an idle screen does not wake at the display's full refresh rate.
+ * with zero separate timers. Slower wall-clock loops arm one lazy wake timer only while active,
+ * so an idle screen does not wake at the display's full refresh rate.
  */
 function createMotionClock(deps: MotionClockDeps): MotionClock {
 	const { frameClock } = deps;

@@ -2,15 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The countdown behind an attended wait that may resolve itself (#421). One
- * countdown runs per waiting card or interview round: it ticks once a second so
- * the surface can redraw the time left, fires once at its deadline, and stops
- * for good when the operator shows they are present.
+ * countdown runs per waiting card or interview round: it ticks once a second, or
+ * on every frame of a given motion clock, so the surface can redraw the time left,
+ * fires once at its deadline, and stops for good when the operator shows they are present.
  *
  * Time is monotonic and injectable: a wall-clock jump must not expire a card,
  * and tests drive the deadline without waiting for it.
  */
 
-import { MOTION_COUNTDOWN_STEP_MS, tuiMotionAllowed } from "./motion.js";
+import { type MotionClock, tuiMotionAllowed } from "./motion.js";
 
 export interface UnattendedTimers {
 	/** Monotonic milliseconds. */
@@ -53,12 +53,17 @@ export interface UnattendedCountdownInput {
 	onExpire(): void;
 	/** Each wake before the deadline, for a redraw. */
 	onTick?(): void;
+	/** Drains the bar on every frame of this clock instead of once a second, when motion is allowed and time is real. */
+	motion?: MotionClock;
 }
+
+let frameTaskSeq = 0;
 
 export function startUnattendedCountdown(input: UnattendedCountdownInput): UnattendedCountdown {
 	const timers = input.timers ?? SYSTEM_UNATTENDED_TIMERS;
-	// Smooth 5 Hz half-cell draining on real terminals; deterministic 1 s ticks for injected clocks, SSH, and reduced motion.
-	const tickMs = input.timers === undefined && tuiMotionAllowed() ? MOTION_COUNTDOWN_STEP_MS : TICK_MS;
+	// Per-frame draining on real terminals; deterministic 1 s ticks for injected clocks, SSH, and reduced motion.
+	const motion = input.timers === undefined && tuiMotionAllowed() ? input.motion : undefined;
+	const tickMs = motion === undefined ? TICK_MS : Number.POSITIVE_INFINITY;
 	let state: UnattendedCountdownState = "running";
 	let deadline = timers.now() + Math.max(0, input.windowMs);
 	let handle: unknown = null;
@@ -89,6 +94,13 @@ export function startUnattendedCountdown(input: UnattendedCountdownInput): Unatt
 		clear();
 	};
 	schedule();
+	motion?.start(`unattended-countdown:${++frameTaskSeq}`, {
+		kind: "continuous",
+		onTick: () => {
+			if (state === "running") input.onTick?.();
+			return state === "running";
+		},
+	});
 	return {
 		state: () => state,
 		remainingMs: () => (state === "running" ? Math.max(0, deadline - timers.now()) : null),

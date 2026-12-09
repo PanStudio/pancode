@@ -2,13 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { askUserWindowMs, unattendedWindowMs } from "../../domains/safety/unattended.js";
-import type { TUI } from "../../engine/tui.js";
+import type { ApplicationInputTui } from "../../engine/tui.js";
 import { sessionApprovalTask } from "../../session-control/approval-request-facts.js";
 import type { ToolApprovalStateEvent } from "../../session-control/chat-loop.js";
 import { unattendedTimeoutNotice } from "../../tools/ask-user.js";
 import { appendInterviewRecord, appendNotice } from "../command-output.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import type { InteractiveTickers } from "../interactive-tickers.js";
+import { motionClockFor } from "../motion.js";
 import type { OverlayAskUserLifecycle, OverlayAskUserLifecycleDeps } from "../overlay-ask-user-lifecycle.js";
 import { createOverlayAskUserLifecycle } from "../overlay-ask-user-lifecycle.js";
 import type { showPancodeOverlayFrame } from "../overlay-frame.js";
@@ -23,7 +24,7 @@ import { bindDockedWorkerApproval } from "../worker-activity.js";
 
 export interface WirePermissionOverlayContext {
 	app: Pick<InteractiveDeps, "bus" | "chat" | "dispatch" | "getSettings" | "session" | "toolRegistry">;
-	tui: TUI;
+	tui: ApplicationInputTui;
 	editor: { getText(): string };
 	busNoticeSink: Parameters<typeof appendNotice>[2];
 	chatRenderer: { applyEvent(event: ToolApprovalStateEvent): void };
@@ -119,6 +120,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 			if (event.state === "judging") ctx.onToolJudging?.(event.toolCallId);
 		},
 		requestRender: () => tui.requestRender(),
+		motion: motionClockFor(tui),
 		// An operator cancel, audited as one. The reason distinguishes it from an
 		// Esc or Ctrl-C in the audit trail without inventing a new abort source.
 		stopActiveTurn: (reason) =>
@@ -139,7 +141,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 }
 
 export interface WireAskUserOverlayContext {
-	tui: TUI;
+	tui: ApplicationInputTui;
 	busNoticeSink: Parameters<typeof appendNotice>[2];
 	interactiveTickers: Pick<InteractiveTickers, "renderContextIsland" | "renderTaskIsland">;
 	overlayTransitions: OverlayTransitions;

@@ -22,13 +22,7 @@ import {
 	redactStreamingUrlCredentials,
 	redactUrlCredentials,
 } from "../../lib/secrets/redaction.js";
-import {
-	continuousMotionAllowed,
-	continuousStepMs,
-	MOTION_FLOW_MS,
-	MOTION_SHIMMER_STEP_MS,
-	motionClockFor,
-} from "../motion.js";
+import { continuousMotionAllowed, continuousStepMs, MOTION_FLOW_MS, motionClockFor } from "../motion.js";
 import { buildResponsiveHint, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	activityCue,
@@ -219,10 +213,7 @@ export function openSideQuestionOverlay(
 	// Shared lazy motion clock drives the wait; stops immediately on settle or close (0 fps at rest).
 	sideQuestionSeq += 1;
 	const stopClock = motionClockFor(tui).start(`side-question:${sideQuestionSeq}`, {
-		intervalMs:
-			continuousMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme())
-				? continuousStepMs(MOTION_SHIMMER_STEP_MS)
-				: 1_000,
+		intervalMs: continuousMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme()) ? continuousStepMs() : 1_000,
 		kind: "continuous",
 		onTick: () => !settled && !closed,
 	});

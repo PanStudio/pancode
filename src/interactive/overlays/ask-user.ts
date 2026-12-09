@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { tierRevision } from "../../core/presentation-tier.js";
 import type { DecisionPresentation } from "../../domains/safety/decision-presentation.js";
 import {
+	type ApplicationInputTui,
 	type Component,
 	getKeybindings,
 	Input,
@@ -21,6 +23,7 @@ import { type IslandClock, islandVerdict, timerFill } from "../decision-island.j
 import { dockCanvasRows } from "../dock.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
 import { scrollTranscriptPage } from "../layout.js";
+import { motionClockFor } from "../motion.js";
 import { DEFAULT_SELECT_THEME, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { PERMISSION_SETTLE_MS } from "../permission-settle.js";
 import { dotSep, GLYPH, type PancodeTheme, pancodeTheme, sectionLabel, selectionRow } from "../theme/index.js";
@@ -100,7 +103,7 @@ type InterviewPhase = "waiting" | "asking" | "closed";
 interface AskUserOverlayViewDeps extends OpenAskUserOverlayDeps {
 	requestRender: () => void;
 	/** The engine, for the multi-line answer editor. Absent, the field is a one-line input. */
-	tui?: TUI;
+	tui?: ApplicationInputTui;
 	/** Default settle guard (ms) applied to non-confirmation rounds when `round.inputGuardMs` is omitted. */
 	defaultInputGuardMs?: number;
 }
@@ -191,6 +194,7 @@ class AskUserOverlayView implements Component {
 		this.countdown = startUnattendedCountdown({
 			windowMs: unattended.windowMs,
 			...(unattended.timers !== undefined ? { timers: unattended.timers } : {}),
+			...(this.deps.tui !== undefined ? { motion: motionClockFor(this.deps.tui) } : {}),
 			// Whatever the operator committed stays theirs; the tool chooses for the rest.
 			onExpire: () => {
 				this.syncActiveControl();
@@ -948,7 +952,7 @@ export interface AskUserViewForTesting {
 
 export function createAskUserViewForTesting(deps: {
 	rows: number;
-	tui?: TUI;
+	tui?: ApplicationInputTui;
 	onCancel?: () => void;
 	screenKeys?: OpenAskUserOverlayDeps["screenKeys"];
 }): AskUserViewForTesting {
@@ -974,7 +978,7 @@ export function createAskUserViewForTesting(deps: {
 }
 
 /** Keep one docked interview mounted across questions and background work. */
-export function openAskUserOverlay(tui: TUI, deps: OpenAskUserOverlayDeps): AskUserOverlaySession {
+export function openAskUserOverlay(tui: ApplicationInputTui, deps: OpenAskUserOverlayDeps): AskUserOverlaySession {
 	let closed = false;
 
 	const view = new AskUserOverlayView({
