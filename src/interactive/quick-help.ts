@@ -49,7 +49,8 @@ const OFF_CARD: ReadonlySet<PancodeKeybinding> = new Set([
 	"pancode.model.cycleBackward",
 ]);
 
-function composerRows(menuKey: string | null, wide: boolean): QuickHelpRow[] {
+/** `rail`: Left reaches a mounted side rail; without one the card does not offer it. */
+function composerRows(menuKey: string | null, wide: boolean, rail: boolean): QuickHelpRow[] {
 	return [
 		{ key: "/", verb: "commands" },
 		{ key: "!", verb: "shared shell" },
@@ -57,7 +58,7 @@ function composerRows(menuKey: string | null, wide: boolean): QuickHelpRow[] {
 		{ key: "@", verb: "attach a file" },
 		{ key: asciiOnly() ? keyName("down") : GLYPH.down, verb: "agents" },
 		{ key: asciiOnly() ? keyName("right") : GLYPH.right, verb: "tasks" },
-		{ key: asciiOnly() ? keyName("left") : GLYPH.left, verb: "side rail" },
+		...(rail ? [{ key: asciiOnly() ? keyName("left") : GLYPH.left, verb: "side rail" }] : []),
 		...(menuKey ? [{ key: menuKey, verb: wide ? "actions menu by letter" : "actions menu" }] : []),
 		{ key: "Esc", verb: "stop a run" },
 		{ key: `${keyName("ctrl+c")} ${GLYPH.times}2`, verb: "exit" },
@@ -132,7 +133,7 @@ function collapsedPowersRow(
 
 /**
  * Trim the key list to `budget` rows, ending with a single `… N more in /help` line when rows are held back.
- * In two-column layout, the 10 composer prefixes stay whole and only trailing right-column actions trim;
+ * In two-column layout, the composer prefixes stay whole and only trailing right-column actions trim;
  * in one-column layout, both prefixes and top actions keep room so primary keys (`Alt+U Details`, `Alt+M`) stay visible.
  */
 function fitKeySection(
@@ -220,7 +221,7 @@ function quickHelpBodyRows(
 	const menuKey = leader ? formatKeyLabel(leader) : null;
 	// The rule that makes the right column memorable is the card's one description row.
 	const header = menuKey && policy.listDescriptions === "all" ? ruleHeader(menuKey, width) : null;
-	const left = composerRows(menuKey, wide);
+	const left = composerRows(menuKey, wide, !omit("pancode.sidebar.toggle"));
 	const right = actionRows(bindings, omit);
 	const powers = powerColumns(wide, policy.provenance);
 	const allPowers = [...powers.left, ...powers.right];
