@@ -53,13 +53,31 @@ function cacheFile(root: string, bucket: string): string {
 	return join(root, "session-listings", `${bucket}.json`);
 }
 
+const isStringOrNull = (value: unknown): boolean => value === null || typeof value === "string";
+
+/** Every fact is checked: a row built from a damaged entry would list a healthy session as unreadable. */
+function isFacts(value: unknown): value is ListingFacts {
+	return (
+		isRecord(value) &&
+		typeof value.hasModelTurn === "boolean" &&
+		isStringOrNull(value.connection) &&
+		isStringOrNull(value.model) &&
+		isStringOrNull(value.name) &&
+		Array.isArray(value.labels) &&
+		value.labels.every((label) => typeof label === "string") &&
+		isStringOrNull(value.preview) &&
+		typeof value.messageCount === "number" &&
+		isStringOrNull(value.lastTimestamp)
+	);
+}
+
 function isEntry(value: unknown): value is CacheEntry {
 	return (
 		isRecord(value) &&
 		typeof value.size === "number" &&
 		typeof value.mtimeMs === "number" &&
 		typeof value.ino === "number" &&
-		isRecord(value.facts)
+		isFacts(value.facts)
 	);
 }
 
