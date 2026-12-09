@@ -483,7 +483,7 @@ const SURFACE_TOTAL_EXEMPTIONS: ReadonlyArray<{ file: string; functions: readonl
 	},
 	{
 		file: "src/interactive/context-board.ts",
-		functions: ["sumTokens", "shrink", "observeCall", "observePrune", "paintWell"],
+		functions: ["sumTokens", "observeCall", "observePrune", "paintWell"],
 		reason: "the context board's cell geometry: where each measured block's tokens sit in the window, not spend",
 	},
 	{

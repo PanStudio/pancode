@@ -115,12 +115,8 @@ function shrink(
 ): Array<[number, number]> {
 	const ranges: Array<[number, number]> = [];
 	let left = tokens;
-	const starts: number[] = [];
-	let end = 0;
-	for (const block of state.blocks) {
-		starts.push(end);
-		end += block.tokens;
-	}
+	const starts = state.blocks.map((_, index) => sumTokens(state.blocks.slice(0, index)));
+	const end = sumTokens(state.blocks);
 	const last = state.blocks.at(-1);
 	if (replyFirst && last?.kind === "reply") {
 		const cut = Math.min(left, last.tokens);
