@@ -87,7 +87,7 @@ function stderrHeadline(stderr: string): string {
  * naming the validator, the repair loop or the loop guard that produced it.
  */
 const PLAIN_FAILURES: ReadonlyArray<readonly [RegExp, (match: RegExpExecArray) => string]> = [
-	[/^operator abort\b/iu, () => "cancelled at your request"],
+	[/^operator abort\b/iu, () => "canceled at your request"],
 	// The model's call that started the worker ended, so the worker went with it.
 	[/^parent tool call cancell?ed\b/iu, () => "stopped because the turn that asked for it ended"],
 	[/^no worker activity within the stall window/iu, () => STALLED_RUN_HEADLINE],

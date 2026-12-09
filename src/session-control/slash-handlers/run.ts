@@ -174,7 +174,7 @@ async function runAttributed(
 		const receipt = await handle.finalPromise;
 		const view = `/views dispatch:${handle.runId}`;
 		if (receipt.outcome === "canceled") {
-			const why = workerFailureHeadline(receipt.outcomeDetail) ?? "cancelled at your request";
+			const why = workerFailureHeadline(receipt.outcomeDetail) ?? "canceled at your request";
 			// A cancel removes an idle worktree but keeps one holding work, which nothing else on screen says.
 			const changed = receipt.worktree?.changedPaths?.length ?? 0;
 			const kept =
