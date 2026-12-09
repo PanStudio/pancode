@@ -153,7 +153,10 @@ function requireThread(id: string): Thread {
 	return thread;
 }
 
-/** Reading a goal never writes: an implicit singleton without a header is synthetic at revision 0. */
+/**
+ * Reading a goal never writes: an implicit singleton without a header is synthetic at revision 0, homed in its
+ * founder's cwd. Opening a folder makes that thread, and its first edit materializes the home with it.
+ */
 export const threadForMember: ThreadForMember = (member) => {
 	if (member.threadId !== undefined) return requireThread(member.threadId);
 	const id = effectiveThreadId(member);
@@ -168,6 +171,8 @@ export const threadForMember: ThreadForMember = (member) => {
 			revision: 0,
 			createdAt: member.createdAt,
 			updatedAt: member.createdAt,
+			// A session's cwd is `process.cwd()`, already the real path, so the read needs no filesystem call.
+			resources: { folders: [normalize(member.cwd)] },
 		}
 	);
 };
@@ -251,14 +256,14 @@ function realOrNull(path: string): string | null {
 	try {
 		return realpathSync(path);
 	} catch {
-		// Missing or unreadable: the caller matches by the stored spelling instead.
+		// Missing or unreadable: callers fall back to the stored or given spelling.
 		return null;
 	}
 }
 
 /** The thread's folders; a thread recorded before folders were keeps its member's own cwd as home. */
 function foldersOf(thread: Thread, member: SessionMeta): string[] {
-	return thread.resources ? [...thread.resources.folders] : [canonicalFolder(member.cwd)];
+	return thread.resources ? [...thread.resources.folders] : [normalize(member.cwd)];
 }
 
 function applyEdit(thread: Thread, edit: ThreadEdit, founder: boolean, member: SessionMeta): Thread | null {
