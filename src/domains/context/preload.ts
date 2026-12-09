@@ -12,12 +12,12 @@ import { safePrefixOffsets, sourceLineCount } from "./preload-prefix.js";
 /**
  * Full-preload limits, in UTF-16 code units and rendered lines. The line cap
  * leaves room for a handbook written to the 200-line guideline plus its support
- * fragments; the character cap admits those lines at a dense ~120 units each and
- * only stops pathological line lengths. A partial preload is not a safe
+ * fragments; the character cap admits those lines at ~160 units each, the density of
+ * a handbook written one rule per line, and only stops pathological line lengths. A partial preload is not a safe
  * fallback: small models rarely follow the omission notice to read the rest, so
  * the rules past the cut never reach them.
  */
-export const FULL_PROJECT_CONTEXT_MAX_CHARS = 24_000;
+export const FULL_PROJECT_CONTEXT_MAX_CHARS = 36_000;
 export const FULL_PROJECT_CONTEXT_MAX_LINES = 220;
 export type ProjectPreloadReason = "size" | "lines" | "no-pancode-md";
 export interface ProjectPreloadSource {
