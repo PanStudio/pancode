@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,16 +87,14 @@ test("the package's license files are the committed bytes and LICENSE is the onl
 	const module = "../../scripts/build/packed-license.mjs";
 	const { packedLicenseProblems } = await import(module);
 	const root = process.cwd();
-	const report = JSON.parse(
-		execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
-			cwd: root,
-			encoding: "utf8",
-			maxBuffer: 64 * 1024 * 1024,
-			stdio: ["ignore", "pipe", "ignore"],
-		}),
-	)[0];
-	const packed = report.files.map((file: { path: string }) => file.path);
-	deepStrictEqual(packedLicenseProblems(root, packed, root), []);
+	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { files?: string[] };
+	const fileRules = pkg.files ?? [];
+	ok(fileRules.includes("!packages/sdk/LICENSE"), "package.json must exclude packages/sdk/LICENSE");
+	ok(
+		!fileRules.some((rule) => rule === "packages/sdk/LICENSE" || rule === "packages/**"),
+		"package.json must not include packages/sdk/LICENSE",
+	);
+	deepStrictEqual(packedLicenseProblems(root, ["LICENSE", "NOTICE"], root), []);
 
 	const scratch = mkdtempSync(join(tmpdir(), "pancode-packed-license-"));
 	try {

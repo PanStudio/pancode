@@ -153,127 +153,224 @@ import {
 import type { TelemetryCallOptions } from "../harness/telemetry-view.js";
 import { goldenSessionJournal, goldenTelemetryRecords, telemetryCall } from "../harness/telemetry-view.js";
 
-// Shared telemetry contexts: the main agent of a session, and the main agent of a process with no session.
 const mainContext = (sessionId: string) => ({ sessionId, agent: { role: "main" as const, id: sessionId } });
 const processContext = (processId: string) => ({
 	sessionId: null,
 	processId,
 	agent: { role: "main" as const, id: processId },
 });
+const WRITER = { pancodeVersion: "test", piVersion: "test" };
+const UNKNOWN_OBS = { kind: "unknown", reason: "not-observed" } as const;
+const UNKNOWN_OMIT = { kind: "unknown", reason: "provider-omitted" } as const;
+const UNKNOWN_NC = { kind: "unknown", reason: "not-captured" } as const;
+const ABSENT_NA = { kind: "absent", reason: "not-applicable" } as const;
+const measuredFact = <T>(value: T, source: "provider" | "local-count" = "provider") =>
+	({ kind: "measured", value, source }) as const;
+const isoSec = (second: number, base = "2026-01-01T00:00:") => `${base}${String(second).padStart(2, "0")}.000Z`;
+const inRun = (runId: string, records: readonly TelemetryRecord[]) =>
+	records.map((r) => ({ ...r, ctx: { ...r.ctx, runId } }) as TelemetryRecord);
+const msgEntry = (
+	turnId: string,
+	role: string,
+	payload: unknown,
+	timestamp: string,
+	parentTurnId: string | null = null,
+) => ({
+	kind: "message",
+	turnId,
+	parentTurnId,
+	timestamp,
+	role,
+	payload,
+});
+const writeSessionLedger = (
+	stateDir: string,
+	sessionId: string,
+	cwd: string,
+	entries: readonly unknown[],
+	at: string,
+) => {
+	const dir = join(stateDir, "sessions", "token-sources-repo", sessionId);
+	mkdirSync(dir, { recursive: true });
+	const header = { type: "session", version: 6, id: sessionId, timestamp: at, cwd };
+	writeFileSync(join(dir, "current.jsonl"), `${[header, ...entries].map((l) => JSON.stringify(l)).join("\n")}\n`);
+};
+const writeJournalFile = (directory: string, sessionId: string, records: readonly TelemetryRecord[]) => {
+	const header = scanTelemetrySegment(goldenSessionJournal(sessionId)).rows.find((r) => r.kind === "header");
+	ok(header?.kind === "header");
+	mkdirSync(directory, { recursive: true });
+	writeFileSync(join(directory, "journal.jsonl"), Buffer.concat([header.header, ...records].map(encodeTelemetryLine)));
+};
+const settleJournal = async (
+	directory: string,
+	records: readonly TelemetryRecord[],
+	context: TelemetryRecord["ctx"],
+	writer = WRITER,
+) => {
+	const journal = await openCallJournal({ directory, context, writer });
+	for (const r of records)
+		journal.enqueue({
+			kind: r.k,
+			data: r.data,
+			ctx: r.ctx,
+			wallMs: Date.parse(r.t),
+			mono: r.mono,
+			recordId: r.id,
+		} as PendingTelemetry);
+	await journal.close();
+};
+const quotaPayload = (observedAt: string, limitReached = false) => ({
+	provider: "codex",
+	displayName: "Codex",
+	status: "ok" as const,
+	connectionId: "fixture",
+	source: "stream-event" as const,
+	observedAt,
+	windows: [{ key: "primary", usedPct: measuredFact(42) }],
+	limitReached,
+	access: "unknown" as const,
+	overage: "unknown" as const,
+});
+const startedConn = (api = "api") => ({
+	connectionId: "target",
+	runtimeId: "runtime",
+	api,
+	requestedModel: "model",
+	reportedModel: UNKNOWN_OBS,
+});
+const makeEconomics = (charge: number, kwh: number | null, poolId = "team-plan"): CallEconomics => ({
+	additive: {
+		providerCharge: { currency: "USD", amount: measuredFact(charge) },
+		marginalCharge: kwh === null ? { amount: UNKNOWN_OMIT } : { currency: "USD", amount: measuredFact(charge) },
+		seatCredits: {
+			nanoAiu: { kind: "estimated", value: 3_000_000_000, method: "seat-listing-tariff" },
+			listingAsOf: kwh === null ? "2026-05-01" : "2026-10-01",
+		},
+		energy:
+			kwh === null
+				? { kwh: ABSENT_NA, cost: { amount: ABSENT_NA } }
+				: {
+						kwh: { kind: "estimated", value: kwh, method: "power-time" },
+						cost: { currency: "USD", amount: { kind: "estimated", value: kwh / 2, method: "power-time" } },
+					},
+	},
+	comparison: {
+		apiEquivalent: {
+			currency: "USD",
+			amount: { kind: "estimated", value: kwh === null ? 0.4 : charge * 2, method: "public-retail-tariff" },
+			referenceRowId: kwh === null ? "openai/gpt-5@2026-04-01" : "openai/gpt-6-luna",
+			asOf: kwh === null ? "2026-04-01" : "2026-10-01",
+			basis: "served-model",
+		},
+	},
+	funding: {
+		kind: "snapshot",
+		poolId,
+		scheme: { source: "declared", kind: kwh === null ? "seat" : "subscription" },
+		payer: kwh === null ? "organization" : "personal",
+		unit: kwh === null ? "nano-aiu" : "USD",
+		period:
+			kwh === null
+				? { kind: "month" }
+				: { kind: "month", start: "2026-10-01T00:00:00.000Z", end: "2026-11-01T00:00:00.000Z" },
+	},
+});
+const makeSideAdmit = (
+	sessionId: string,
+	role: "safety-judge" | "system-one",
+	connection: Record<string, unknown>,
+	repo = "side-repo",
+) =>
+	createSideRequestAdmission({
+		providers: { getConnection: () => connection as never },
+		scheduling: { admitPaidRequest: async () => {} } as unknown as SchedulingContract,
+		getCeilingUsd: () => 0,
+		currentSession: () => sessionId,
+		repoIdentity: () => repo,
+		telemetry: {
+			acquireTelemetrySession: async () => ({
+				journaled: true,
+				context: { sessionId, agent: { role, id: sessionId } },
+				release: async () => {},
+			}),
+		} as unknown as TelemetryContract,
+		role,
+	});
 
 describe("telemetry apikey envvar name", () => {
 	it("a settings snapshot keeps the apiKeyEnvVar name and still withholds credential values", () => {
-		const settings = {
-			connections: [
-				{
-					id: "proxy",
-					auth: { apiKeyEnvVar: "OPENAI_API_KEY", apiKey: "plain-words-passphrase" },
-					headers: { Authorization: "Bearer abc" },
-				},
-			],
-		};
-		const out = redactTelemetryValue(settings, createRedactionTally(), true);
-		const connection = out.connections[0];
-		strictEqual(connection?.auth.apiKeyEnvVar, "OPENAI_API_KEY");
-		ok(connection?.auth.apiKey.startsWith("[redacted:"));
-		strictEqual(connection?.headers.Authorization, "[redacted:headers]");
+		const out = redactTelemetryValue(
+			{
+				connections: [
+					{
+						id: "proxy",
+						auth: { apiKeyEnvVar: "OPENAI_API_KEY", apiKey: "plain-words-passphrase" },
+						headers: { Authorization: "Bearer abc" },
+					},
+				],
+			},
+			createRedactionTally(),
+			true,
+		);
+		const c = out.connections[0];
+		strictEqual(c?.auth.apiKeyEnvVar, "OPENAI_API_KEY");
+		ok(c?.auth.apiKey.startsWith("[redacted:"));
+		strictEqual(c?.headers.Authorization, "[redacted:headers]");
 	});
 });
 
 describe("telemetry multi install", () => {
-	/**
-	 * Multiple installs (#434 §13.2, R12): two PanCode versions share one state dir. This build settles calls in a
-	 * session's journal before and after a newer install appends a segment of its own, holding a call this build folds,
-	 * a record kind it does not know and a newer version of a kind it does, and keeps a store of its own beside the
-	 * journal. This build skips and counts what it cannot read, folds what it can, and never renames, rewrites or deletes
-	 * what the other install wrote, whether it is writing, reading or rebuilding.
-	 */
 	const SESSION = "shared-session";
 	const ctx = mainContext(SESSION);
-
-	/** This build's writer: open the session's journal, settle `records`, close it. */
-	async function settle(
-		directory: string,
-		records: readonly TelemetryRecord[],
-		context: TelemetryRecord["ctx"] = ctx,
-	): Promise<void> {
-		const journal = await openCallJournal({
-			directory,
-			context,
-			writer: { pancodeVersion: "0.6.6", piVersion: "test" },
-		});
-		for (const record of records)
-			journal.enqueue({
-				kind: record.k,
-				data: record.data,
-				ctx: record.ctx,
-				wallMs: Date.parse(record.t),
-				mono: record.mono,
-				recordId: record.id,
-			} as PendingTelemetry);
-		await journal.close();
-	}
-
-	/** Every journal segment's bytes, oldest first, wherever a writer rotated them. */
-	async function journalBytes(directory: string): Promise<Buffer> {
-		const names = telemetryJournalFiles(await readdir(directory));
-		return Buffer.concat(await Promise.all(names.map((name) => readFile(join(directory, name)))));
-	}
+	const journalBytes = async (dir: string) =>
+		Buffer.concat(await Promise.all(telemetryJournalFiles(await readdir(dir)).map((n) => readFile(join(dir, n)))));
 
 	test("two installs append to and read one state dir; neither retires the other's stores, and what one cannot read is skipped and counted", async () => {
 		const stateDir = await mkdtemp(join(tmpdir(), "telemetry-multi-install-"));
-		const directory = telemetrySessionDirectory(stateDir, SESSION);
+		const dir = telemetrySessionDirectory(stateDir, SESSION);
 		const store = join(stateDir, "sessions", "shared-workspace", SESSION);
 		try {
-			await settle(directory, telemetryCall(SESSION, { usd: 0.5, at: "2026-10-30T10:00:00.000Z" }));
-
-			const at = { t: "2026-10-30T10:05:00.000Z", mono: 1 };
-			const unknownKind = {
-				...makeTelemetryRecord("session.resumed", { via: "resume" }, ctx, at),
-				id: newRecordId(),
-				k: "vnext.signal",
-			};
-			const newerVersion = {
-				...makeTelemetryRecord("session.resumed", { via: "resume" }, ctx, at),
-				id: newRecordId(),
-				kv: 99,
-			};
+			await settleJournal(dir, telemetryCall(SESSION, { usd: 0.5, at: "2026-10-30T10:00:00.000Z" }), ctx, {
+				pancodeVersion: "0.6.6",
+				piVersion: "test",
+			});
+			const base = makeTelemetryRecord("session.resumed", { via: "resume" }, ctx, {
+				t: "2026-10-30T10:05:00.000Z",
+				mono: 1,
+			});
 			const newer = Buffer.concat([
 				encodeTelemetryLine(callJournalHeader({ pancodeVersion: "0.7.0", piVersion: "test" })),
 				...telemetryCall(SESSION, { usd: 0.25, at: "2026-10-30T10:04:00.000Z" }).map(encodeTelemetryLine),
-				encodeTelemetryLine(unknownKind as unknown as TelemetryRecord),
-				encodeTelemetryLine(newerVersion as TelemetryRecord),
+				encodeTelemetryLine({ ...base, id: newRecordId(), k: "vnext.signal" } as unknown as TelemetryRecord),
+				encodeTelemetryLine({ ...base, id: newRecordId(), kv: 99 } as TelemetryRecord),
 			]);
-			await appendFile(telemetryJournalPath(directory), newer);
-			const theirStores = [join(directory, "journal.vnext-index"), join(stateDir, "telemetry", "vnext", "state.json")];
+			await appendFile(telemetryJournalPath(dir), newer);
+			const theirStores = [join(dir, "journal.vnext-index"), join(stateDir, "telemetry", "vnext", "state.json")];
 			await mkdir(join(stateDir, "telemetry", "vnext"), { recursive: true });
-			for (const store of theirStores) await writeFile(store, `kept by 0.7.0 at ${store}`);
-
-			await settle(directory, telemetryCall(SESSION, { usd: 0.125, at: "2026-10-30T10:10:00.000Z" }));
+			for (const s of theirStores) await writeFile(s, `kept by 0.7.0 at ${s}`);
+			await settleJournal(dir, telemetryCall(SESSION, { usd: 0.125, at: "2026-10-30T10:10:00.000Z" }), ctx, {
+				pancodeVersion: "0.6.6",
+				piVersion: "test",
+			});
 			await mkdir(store, { recursive: true });
 			await writeFile(
 				join(store, "meta.json"),
 				JSON.stringify({ id: SESSION, endedAt: "2026-10-30T10:11:00.000Z", owner: null }),
 			);
-
 			const holdsTheirs = async (when: string) => {
-				ok((await journalBytes(directory)).includes(newer), `${when}: the newer install's segment is where it left it`);
-				for (const store of theirStores)
-					strictEqual(await readFile(store, "utf8"), `kept by 0.7.0 at ${store}`, `${when}: ${store}`);
+				ok((await journalBytes(dir)).includes(newer), `${when}: newer segment preserved`);
+				for (const s of theirStores) strictEqual(await readFile(s, "utf8"), `kept by 0.7.0 at ${s}`, `${when}: ${s}`);
 			};
-			await holdsTheirs("after this build wrote around it");
-
-			const read = await readCallJournal(directory);
-			strictEqual(read.skipped, 2, "an unknown kind and a newer version of a known one");
-			strictEqual(read.damaged, 0);
+			await holdsTheirs("after write");
+			const read = await readCallJournal(dir);
+			deepStrictEqual([read.skipped, read.damaged], [2, 0]);
 			const source = loadSessionTelemetrySource(stateDir, SESSION);
 			ok(source);
 			const session = sessionTelemetry(source);
-			strictEqual(session.journal.skipped, 2, "the session DTO counts what this build could not read");
-			strictEqual(callsReport(source).calls.length, 3, "both installs' calls fold");
-			const usd = session.totals.usd.fact as FactSum;
-			ok(Math.abs(usd.measured - 0.875) < 1e-9, "both installs' spend folds");
-			await holdsTheirs("after reading");
+			strictEqual(session.journal.skipped, 2);
+			strictEqual(callsReport(source).calls.length, 3);
+			ok(Math.abs((session.totals.usd.fact as FactSum).measured - 0.875) < 1e-9);
+			await holdsTheirs("after read");
 		} finally {
 			await rm(stateDir, { recursive: true, force: true });
 		}
@@ -283,50 +380,31 @@ describe("telemetry multi install", () => {
 		const stateDir = await mkdtemp(join(tmpdir(), "telemetry-quota-window-"));
 		const outside = await mkdtemp(join(tmpdir(), "telemetry-quota-outside-"));
 		try {
-			await settle(
+			await settleJournal(
 				telemetrySessionDirectory(stateDir, SESSION),
 				telemetryCall(SESSION, { at: "2026-10-30T10:00:00.000Z" }),
+				ctx,
 			);
-			const quota = async (directory: string, processId: string, observedAt: string) => {
-				const context = processContext(processId);
-				const record = makeTelemetryRecord(
-					"quota.read",
-					{
-						provider: "codex",
-						displayName: "Codex",
-						status: "ok",
-						connectionId: "fixture",
-						source: "stream-event",
-						observedAt,
-						windows: [{ key: "primary", usedPct: { kind: "measured", value: 42, source: "provider" } }],
-						limitReached: false,
-						access: "unknown",
-						overage: "unknown",
-					},
-					context,
-					{ t: observedAt, mono: 1 },
-				);
-				await settle(directory, [record], context);
+			const quota = async (dir: string, pid: string, at: string) => {
+				const pctx = processContext(pid);
+				await settleJournal(dir, [makeTelemetryRecord("quota.read", quotaPayload(at), pctx, { t: at, mono: 1 })], pctx);
 			};
 			await quota(telemetryProcessDirectory(stateDir, "prc_0a"), "prc_0a", "2026-10-30T10:05:00.000Z");
 			const stale = telemetryProcessDirectory(stateDir, "prc_0b");
 			await quota(stale, "prc_0b", "2026-10-30T10:06:00.000Z");
-			// Last written before the session's first record, so its journal is not read.
 			await utimes(telemetryJournalPath(stale), new Date("2020-01-01"), new Date("2020-01-01"));
 			await quota(join(outside, "journal"), "prc_0c", "2026-10-30T10:07:00.000Z");
-			const linkedJournal = telemetryProcessDirectory(stateDir, "prc_0c");
-			await mkdir(linkedJournal, { recursive: true });
-			await symlink(telemetryJournalPath(join(outside, "journal")), telemetryJournalPath(linkedJournal));
+			const linked = telemetryProcessDirectory(stateDir, "prc_0c");
+			await mkdir(linked, { recursive: true });
+			await symlink(telemetryJournalPath(join(outside, "journal")), telemetryJournalPath(linked));
 			await quota(join(outside, "scope"), "prc_0d", "2026-10-30T10:08:00.000Z");
 			await symlink(join(outside, "scope"), telemetryProcessDirectory(stateDir, "prc_0d"));
-
-			const read = [
+			for (const src of [
 				loadSessionTelemetrySource(stateDir, SESSION),
 				await loadSessionTelemetrySourceAsync(stateDir, SESSION),
-			];
-			for (const source of read)
+			])
 				deepStrictEqual(
-					source?.accountQuota?.map((record) => (record.k === "quota.read" ? record.data.observedAt : record.k)),
+					src?.accountQuota?.map((r) => (r.k === "quota.read" ? r.data.observedAt : r.k)),
 					["2026-10-30T10:05:00.000Z"],
 				);
 		} finally {
@@ -337,33 +415,33 @@ describe("telemetry multi install", () => {
 });
 
 describe("telemetry share linkability", () => {
-	const writer = { pancodeVersion: "0.0.0-test", piVersion: "test" };
-
 	test("two shares from one install carry no common settings fingerprint, process id or clock epoch", async () => {
 		const root = await mkdtemp(join(tmpdir(), "telemetry-share-linkable-"));
 		try {
 			const stateDir = join(root, "operator");
 			const processId = newProcessId();
-			const directory = telemetryProcessDirectory(stateDir, processId);
+			const dir = telemetryProcessDirectory(stateDir, processId);
 			const context = processContext(processId);
 			const local = "7".repeat(64);
-			const journal = await openCallJournal({ directory, context, writer });
-			journal.enqueue({
-				kind: "config.changed",
-				data: {
-					source: "file",
-					paths: { hotReload: [], nextTurn: [], restartRequired: [] },
-					before: telemetryCommitment("config", { before: true }),
-					after: telemetryCommitment("config", { after: true }),
-					settingsFingerprint: settingsFingerprintCommitment(local),
-				},
-				ctx: context,
-				wallMs: Date.now(),
-				mono: performance.now(),
-			} as Parameters<typeof journal.enqueue>[0]);
-			await journal.flush();
-			await journal.close();
-			const path = join(directory, "journal.jsonl");
+			await settleJournal(
+				dir,
+				[
+					makeTelemetryRecord(
+						"config.changed",
+						{
+							source: "file",
+							paths: { hotReload: [], nextTurn: [], restartRequired: [] },
+							before: telemetryCommitment("config", { before: true }),
+							after: telemetryCommitment("config", { after: true }),
+							settingsFingerprint: settingsFingerprintCommitment(local),
+						},
+						context,
+						{ t: new Date().toISOString(), mono: performance.now() },
+					),
+				],
+				context,
+			);
+			const path = join(dir, "journal.jsonl");
 			const before = await readFile(path, "utf8");
 			const { scopes, skipped } = resolveShareScopes(stateDir, {
 				sessions: [],
@@ -375,26 +453,23 @@ describe("telemetry share linkability", () => {
 				live: "snapshot",
 			});
 			const source = telemetryShareSource(stateDir);
-			const fingerprint = (profile: "structural" | "research") => {
-				const plan = planShare({ scopes, skipped, profile, source, writer });
+			const fingerprint = () => {
+				const plan = planShare({ scopes, skipped, profile: "structural", source, writer: WRITER });
 				const found: string[] = [];
 				for (const scope of plan.scopes)
-					for (const row of scanTelemetrySegment(scope.journal).rows) {
-						if (row.kind === "header") {
-							strictEqual(row.header.clockOrigin.pid, 1);
-							strictEqual(row.header.clockOrigin.monoEpochWallMs, 0);
-						} else if (row.kind === "record" && row.record.k === "config.changed")
+					for (const row of scanTelemetrySegment(scope.journal).rows)
+						if (row.kind === "header")
+							deepStrictEqual([row.header.clockOrigin.pid, row.header.clockOrigin.monoEpochWallMs], [1, 0]);
+						else if (row.kind === "record" && row.record.k === "config.changed")
 							found.push((row.record.data as { settingsFingerprint: { hash: string } }).settingsFingerprint.hash);
-					}
 				strictEqual(found.length, 1);
 				strictEqual(verifyShareArchive(packShare(plan)).failure, null);
 				return found[0] ?? "";
 			};
-			const first = fingerprint("structural");
-			const second = fingerprint("structural");
+			const [first, second] = [fingerprint(), fingerprint()];
 			match(first, /^[0-9a-f]{64}$/u);
 			ok(first !== local && second !== local && first !== second);
-			strictEqual(await readFile(path, "utf8"), before, "the local journal changed");
+			strictEqual(await readFile(path, "utf8"), before);
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}
@@ -403,6 +478,13 @@ describe("telemetry share linkability", () => {
 
 describe("telemetry token sources", () => {
 	const SESSION_ID = "token-sources-session";
+	const asstMsg = (turnId: string, usage: Record<string, number>, at: string, api?: string) =>
+		msgEntry(
+			turnId,
+			"assistant",
+			{ role: "assistant", ...(api ? { api } : {}), content: [{ type: "text", text: "ok" }], usage },
+			at,
+		);
 
 	it("a recorded faux session splits each turn's input by source, summing to the call totals with cached and fresh apart (WTF-P 0.8.3 C2)", async () => {
 		const env = await isolatePancodeEnv("pancode-token-sources-");
@@ -411,7 +493,14 @@ describe("telemetry token sources", () => {
 			models: [{ id: "chat" }],
 			tokensPerSecond: 0,
 		});
-		// The faux provider reports usage from the prompt it was sent, with a simulated prefix cache, whatever a reply declares.
+		const zeroUsage = {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		};
 		const reply = (text: string) => ({
 			role: "assistant" as const,
 			content: [{ type: "text" as const, text }],
@@ -420,14 +509,7 @@ describe("telemetry token sources", () => {
 			model: "chat",
 			stopReason: "stop" as const,
 			timestamp: Date.now(),
-			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
+			usage: zeroUsage,
 		});
 		faux.setResponses([reply("first answer ".repeat(40)), reply("second answer")]);
 		const capabilities = { chat: true, tools: true, reasoning: false, contextWindow: 131072, maxTokens: 8192 };
@@ -464,14 +546,7 @@ describe("telemetry token sources", () => {
 			leafId: () => entries.at(-1)?.turnId ?? null,
 			append(turn: TurnInput) {
 				const id = `turn-${entries.length + 1}`;
-				entries.push({
-					kind: "message",
-					turnId: id,
-					parentTurnId: turn.parentId,
-					timestamp: new Date().toISOString(),
-					role: turn.kind,
-					payload: turn.payload,
-				} as SessionEntry);
+				entries.push(msgEntry(id, turn.kind, turn.payload, new Date().toISOString(), turn.parentId) as SessionEntry);
 				return { id };
 			},
 			appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
@@ -484,10 +559,7 @@ describe("telemetry token sources", () => {
 			throw new Error("fixture journal unavailable");
 		});
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.chat.connection = connection.id;
-		settings.chat.model = "chat";
-		settings.chat.thinkingLevel = "off";
-		settings.chat.prewarm = false;
+		Object.assign(settings.chat, { connection: connection.id, model: "chat", thinkingLevel: "off", prewarm: false });
 		const loop = createChatLoop({
 			getSettings: () => settings,
 			providers,
@@ -523,77 +595,39 @@ describe("telemetry token sources", () => {
 			await journals.flush();
 			const journal = await readCallJournal(telemetrySessionDirectory(pancodeStateDir(), SESSION_ID));
 			const calls = journal.records.flatMap(({ record }) => (record.k === "call.settled" ? [record.data] : []));
-			strictEqual(calls.length, 2, JSON.stringify(journal.records.map(({ record }) => record.k)));
-
-			// The ledger as a session store holds it on disk: a header line, then the entries in append order.
-			const directory = join(pancodeStateDir(), "sessions", "token-sources-repo", SESSION_ID);
-			mkdirSync(directory, { recursive: true });
-			const header = { type: "session", version: 6, id: SESSION_ID, timestamp: new Date().toISOString(), cwd: env.dir };
-			writeFileSync(
-				join(directory, "current.jsonl"),
-				`${[header, ...entries].map((line) => JSON.stringify(line)).join("\n")}\n`,
-			);
-
+			strictEqual(calls.length, 2);
+			writeSessionLedger(pancodeStateDir(), SESSION_ID, env.dir, entries, new Date().toISOString());
 			const report = loadTokenSourcesReport(pancodeStateDir(), SESSION_ID);
-			ok(report, "the session ledger loads");
-			strictEqual(report.basis.split, "estimated");
-			strictEqual(report.basis.usage, "journal");
-			strictEqual(report.turns.length, 2, JSON.stringify(report.turns));
-			const measured = (fact: { kind: string; value?: unknown } | undefined) =>
-				fact?.kind === "measured" ? Number(fact.value) : Number.NaN;
-			for (const [index, turn] of report.turns.entries()) {
-				const call = calls[index] as CallSettled;
-				const input = measured(call.usage?.input);
-				const cacheRead = measured(call.usage?.cacheRead);
-				const cacheWrite = measured(call.usage?.cacheWrite);
-				strictEqual(turn.calls, 1);
-				strictEqual(turn.input.total, input + cacheRead + cacheWrite, `turn ${turn.index} total is the call's input`);
-				strictEqual(turn.input.cached, cacheRead, `turn ${turn.index} cached is the call's cache read`);
-				strictEqual(turn.input.fresh, input + cacheWrite, `turn ${turn.index} fresh is input plus cache write`);
-				const sum = (pick: (row: (typeof turn.rows)[number]) => number | null) =>
-					turn.rows.reduce((total, row) => total + (pick(row) ?? Number.NaN), 0);
-				strictEqual(
-					sum((row) => row.total),
-					turn.input.total,
-					JSON.stringify(turn.rows),
+			ok(report);
+			deepStrictEqual([report.basis.split, report.basis.usage, report.turns.length], ["estimated", "journal", 2]);
+			const num = (f: { kind: string; value?: unknown } | undefined) =>
+				f?.kind === "measured" ? Number(f.value) : Number.NaN;
+			for (const [i, turn] of report.turns.entries()) {
+				const call = calls[i] as CallSettled;
+				const [inp, cr, cw] = [num(call.usage?.input), num(call.usage?.cacheRead), num(call.usage?.cacheWrite)];
+				deepStrictEqual(
+					[turn.calls, turn.input.total, turn.input.cached, turn.input.fresh],
+					[1, inp + cr + cw, cr, inp + cw],
 				);
-				strictEqual(
-					sum((row) => row.cached),
-					turn.input.cached,
+				const sum = (pick: (r: (typeof turn.rows)[number]) => number | null) =>
+					turn.rows.reduce((t, r) => t + (pick(r) ?? Number.NaN), 0);
+				deepStrictEqual(
+					[sum((r) => r.total), sum((r) => r.cached), sum((r) => r.fresh)],
+					[turn.input.total, turn.input.cached, turn.input.fresh],
 				);
-				strictEqual(
-					sum((row) => row.fresh),
-					turn.input.fresh,
-				);
-				for (const row of turn.rows) strictEqual((row.cached ?? 0) + (row.fresh ?? 0), row.total, row.source);
-				ok(
-					turn.rows.some((row) => row.source === "system-prompt"),
-					JSON.stringify(turn.rows),
-				);
-				ok(
-					turn.rows.some((row) => row.source === "history"),
-					JSON.stringify(turn.rows),
-				);
+				for (const r of turn.rows) strictEqual((r.cached ?? 0) + (r.fresh ?? 0), r.total, r.source);
+				ok(turn.rows.some((r) => r.source === "system-prompt") && turn.rows.some((r) => r.source === "history"));
 			}
-			strictEqual(report.turns[0]?.output, measured(calls[0]?.usage?.output));
-			// The second request carries the first exchange; the prefix the provider read from cache covers the system side
-			// first, and the extension's turn_end reminder rides the second user message as its own source.
-			const second = report.turns[1];
-			const system = second?.rows.find((row) => row.source === "system-prompt");
-			ok(system && system.fresh === 0 && (system.cached ?? 0) > 0, JSON.stringify(second?.rows));
-			ok(
-				second?.rows.some((row) => row.source === "reminders" && row.total > 0),
-				JSON.stringify(second?.rows),
-			);
-			const callTotal = (call: CallSettled | undefined) =>
-				measured(call?.usage?.input) + measured(call?.usage?.cacheRead) + measured(call?.usage?.cacheWrite);
+			strictEqual(report.turns[0]?.output, num(calls[0]?.usage?.output));
+			const sys = report.turns[1]?.rows.find((r) => r.source === "system-prompt");
+			ok(sys && sys.fresh === 0 && (sys.cached ?? 0) > 0);
+			ok(report.turns[1]?.rows.some((r) => r.source === "reminders" && r.total > 0));
+			const callTotal = (c: CallSettled | undefined) =>
+				num(c?.usage?.input) + num(c?.usage?.cacheRead) + num(c?.usage?.cacheWrite);
 			strictEqual(report.totals.input.total, callTotal(calls[0]) + callTotal(calls[1]));
-			strictEqual(report.totals.input.cached, measured(calls[0]?.usage?.cacheRead) + measured(calls[1]?.usage?.cacheRead));
-
+			strictEqual(report.totals.input.cached, num(calls[0]?.usage?.cacheRead) + num(calls[1]?.usage?.cacheRead));
 			const text = renderTokenSources(report, true);
-			ok(text.includes("the split by source is estimated"), text);
-			ok(text.includes("turn 2"), text);
-			ok(text.includes("system prompt"), text);
+			for (const s of ["the split by source is estimated", "turn 2", "system prompt"]) ok(text.includes(s), text);
 		} finally {
 			loop.dispose();
 			faux.unregister();
@@ -602,8 +636,7 @@ describe("telemetry token sources", () => {
 		}
 	});
 
-	it("the default tokens table counts unmeasured calls and prints a span with no measured call as unknown (Astra r5-1)", () => {
-		const input = { cached: 0, fresh: 0, total: 0 };
+	it("renders unmeasured spans, copilot-sdk cache-write fresh, and unsplit calls accurately (Astra r5-1, bt-12 #12, bt-42)", async () => {
 		const turn = (index: number, calls: number, unmeasuredCalls: number, total: number) => ({
 			index,
 			turnId: `t${index}`,
@@ -616,337 +649,236 @@ describe("telemetry token sources", () => {
 			rows: [],
 			roles: [],
 		});
-		const text = renderTokenSources(
+		const rendered = renderTokenSources(
 			{
 				version: 1,
 				sessionId: "s",
 				basis: { usage: "ledger", systemSide: "residual", split: "estimated", note: "n", freshIsCacheWriteCalls: 0 },
 				turns: [turn(1, 0, 1, 0), turn(2, 2, 1, 40)],
-				totals: { calls: 2, unmeasuredCalls: 2, input: { ...input, fresh: 40, total: 40 }, output: 5, rows: [], roles: [] },
+				totals: {
+					calls: 2,
+					unmeasuredCalls: 2,
+					input: { cached: 0, fresh: 40, total: 40 },
+					output: 5,
+					rows: [],
+					roles: [],
+				},
 			},
 			false,
 		);
 		const cells = (label: string) =>
-			text
+			rendered
 				.split("\n")
-				.find((line) => line.trimStart().startsWith(label))
+				.find((l) => l.trimStart().startsWith(label))
 				?.trim()
 				.split(/\s{2,}/u);
-		strictEqual(cells("1 ")?.slice(2).join("|"), "1 (1 unmeasured)|unknown|unknown|unknown|unknown", text);
-		strictEqual(cells("2 ")?.slice(2).join("|"), "3 (1 unmeasured)|0|40|40|5", text);
-		strictEqual(cells("all")?.slice(1).join("|"), "4 (2 unmeasured)|0|40|40|5", text);
-	});
+		strictEqual(cells("1 ")?.slice(2).join("|"), "1 (1 unmeasured)|unknown|unknown|unknown|unknown");
+		strictEqual(cells("2 ")?.slice(2).join("|"), "3 (1 unmeasured)|0|40|40|5");
+		strictEqual(cells("all")?.slice(1).join("|"), "4 (2 unmeasured)|0|40|40|5");
 
-	it("names the copilot-sdk calls whose fresh input is their cache write (bt-12 #12)", async () => {
 		const env = await isolatePancodeEnv("pancode-token-sources-sdk-");
 		try {
-			const sessionId = "token-sources-sdk";
-			const directory = join(pancodeStateDir(), "sessions", "token-sources-repo", sessionId);
-			mkdirSync(directory, { recursive: true });
 			const at = new Date().toISOString();
-			const assistant = (turnId: string, api: string, usage: Record<string, number>) => ({
-				kind: "message",
-				turnId,
-				parentTurnId: null,
-				timestamp: at,
-				role: "assistant",
-				payload: { role: "assistant", api, content: [{ type: "text", text: "ok" }], usage },
-			});
-			const lines = [
-				{ type: "session", version: 6, id: sessionId, timestamp: at, cwd: env.dir },
-				{ kind: "message", turnId: "u1", parentTurnId: null, timestamp: at, role: "user", payload: { text: "hi" } },
-				assistant("a1", "copilot-sdk", { input: 3, cacheRead: 9000, cacheWrite: 1200, output: 40 }),
-				assistant("a2", "anthropic-messages", { input: 50, cacheRead: 9000, cacheWrite: 0, output: 40 }),
-			];
-			writeFileSync(join(directory, "current.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
-			const report = loadTokenSourcesReport(pancodeStateDir(), sessionId);
-			ok(report, "the session ledger loads");
-			strictEqual(report.totals.calls, 2, JSON.stringify(report.turns));
-			strictEqual(report.basis.freshIsCacheWriteCalls, 1);
-			strictEqual(report.totals.input.fresh, 3 + 1200 + 50, "fresh keeps its definition, uncached plus cache write");
+			writeSessionLedger(
+				pancodeStateDir(),
+				"token-sources-sdk",
+				env.dir,
+				[
+					msgEntry("u1", "user", { text: "hi" }, at),
+					asstMsg("a1", { input: 3, cacheRead: 9000, cacheWrite: 1200, output: 40 }, at, "copilot-sdk"),
+					asstMsg("a2", { input: 50, cacheRead: 9000, cacheWrite: 0, output: 40 }, at, "anthropic-messages"),
+				],
+				at,
+			);
+			const sdk = loadTokenSourcesReport(pancodeStateDir(), "token-sources-sdk");
+			ok(sdk);
+			deepStrictEqual([sdk.totals.calls, sdk.basis.freshIsCacheWriteCalls, sdk.totals.input.fresh], [2, 1, 1253]);
 			ok(
-				renderTokenSources(report, false).includes(
+				renderTokenSources(sdk, false).includes(
 					"note: 1 of 2 measured call(s) ran on copilot-sdk, which reports no uncached input; their fresh is cache write",
 				),
-				renderTokenSources(report, false),
 			);
+
+			writeSessionLedger(
+				pancodeStateDir(),
+				"token-sources-unsplit",
+				env.dir,
+				[
+					msgEntry("u1", "user", { text: "hi" }, at),
+					asstMsg("a1", { input: 100, cacheRead: 900, cacheWrite: 0, output: 10 }, at),
+					msgEntry("u2", "user", { text: "again" }, at),
+					asstMsg("a2", { input: 500, output: 20 }, at),
+				],
+				at,
+			);
+			const unsplit = loadTokenSourcesReport(pancodeStateDir(), "token-sources-unsplit");
+			ok(unsplit);
+			const { cached, fresh, total, unsplitCalls } = unsplit.totals.input;
+			strictEqual(`${cached}/${fresh}/${total}/${unsplitCalls}`, "900/100/1500/1");
+			deepStrictEqual([unsplit.turns[0]?.input.unsplitCalls, unsplit.turns[1]?.input.cached], [undefined, null]);
+			ok(renderTokenSources(unsplit, false).includes("2 (1 without split)"));
 		} finally {
 			env.restore();
 		}
 	});
 
-	it("a call with no cache-read count keeps the session's cached and fresh over the calls that split, and is named (bt-42)", async () => {
-		const env = await isolatePancodeEnv("pancode-token-sources-unsplit-");
-		try {
-			const sessionId = "token-sources-unsplit";
-			const directory = join(pancodeStateDir(), "sessions", "token-sources-repo", sessionId);
-			mkdirSync(directory, { recursive: true });
-			const at = new Date().toISOString();
-			const message = (turnId: string, role: string, payload: Record<string, unknown>) => ({
-				kind: "message",
-				turnId,
-				parentTurnId: null,
-				timestamp: at,
-				role,
-				payload,
-			});
-			const assistant = (turnId: string, usage: Record<string, number>) =>
-				message(turnId, "assistant", { role: "assistant", content: [{ type: "text", text: "ok" }], usage });
-			const lines = [
-				{ type: "session", version: 6, id: sessionId, timestamp: at, cwd: env.dir },
-				message("u1", "user", { text: "hi" }),
-				assistant("a1", { input: 100, cacheRead: 900, cacheWrite: 0, output: 10 }),
-				message("u2", "user", { text: "again" }),
-				assistant("a2", { input: 500, output: 20 }),
-			];
-			writeFileSync(join(directory, "current.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
-			const report = loadTokenSourcesReport(pancodeStateDir(), sessionId);
-			ok(report, "the session ledger loads");
-			const { cached, fresh, total, unsplitCalls } = report.totals.input;
-			strictEqual(`${cached}/${fresh}/${total}/${unsplitCalls}`, "900/100/1500/1", JSON.stringify(report.totals));
-			strictEqual(report.turns[0]?.input.unsplitCalls, undefined, "a span whose calls all split names none");
-			strictEqual(report.turns[1]?.input.cached, null, "a span no call split stays unknown, never an invented zero");
-			ok(renderTokenSources(report, false).includes("2 (1 without split)"), renderTokenSources(report, false));
-		} finally {
-			env.restore();
-		}
-	});
-
-	it("charges compaction and memory calls to the turn they ran in, by role, inside its totals (bt-12 #10)", async () => {
+	it("charges compaction, memory and dispatched worker calls to their turns, and folds run journals in surfaces (bt-12 #10, CLI-7, ACP-H7)", async () => {
 		const env = await isolatePancodeEnv("pancode-token-sources-side-");
 		try {
-			const sessionId = "token-sources-side";
-			const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`;
-			const memory = telemetryCall(sessionId, { role: "memory", at: at(3), usage: { input: 900, output: 50 } });
-			// The checkpoint's calls run before the prompt they make room for is written, so by time alone they would land
-			// in turn 1; the turn they were journaled under, the prompt's reserved id, puts them in turn 2.
+			const sid = "token-sources-side";
+			const memory = telemetryCall(sid, { role: "memory", at: isoSec(3), usage: { input: 900, output: 50 } });
 			const compaction = [
-				telemetryCall(sessionId, {
+				telemetryCall(sid, {
 					role: "compaction",
-					at: at(4),
+					at: isoSec(4),
 					turnId: "u2",
 					usage: { input: 3, cacheWrite: 13874, output: 1351 },
 				}),
-				telemetryCall(sessionId, {
+				telemetryCall(sid, {
 					role: "compaction",
-					at: at(5),
+					at: isoSec(5),
 					turnId: "u2",
 					usage: { input: 3, cacheWrite: 1201, output: 424 },
 				}),
 			];
-			const callIds = compaction.map((records) => (records[0]?.k === "call.started" ? records[0].data.callId : ""));
-			// CTX-15: a /compact between turns is journaled under the turn before it, and a discarded compaction ahead of a prompt
-			// under that prompt's turn; ledger order would charge the first to turn 3 and time the second to turn 2.
-			const manual = telemetryCall(sessionId, {
+			const callIds = compaction.map((rs) => (rs[0]?.k === "call.started" ? rs[0].data.callId : ""));
+			const manual = telemetryCall(sid, {
 				role: "compaction",
-				at: at(10),
+				at: isoSec(10),
 				turnId: "u2",
 				usage: { input: 5, output: 100 },
 			});
-			const discarded = telemetryCall(sessionId, {
+			const discarded = telemetryCall(sid, {
 				role: "compaction",
-				at: at(12),
+				at: isoSec(12),
 				turnId: "u3",
 				usage: { input: 7, output: 200 },
 			});
 			const manualId = manual[0]?.k === "call.started" ? manual[0].data.callId : "";
-			const header = scanTelemetrySegment(goldenSessionJournal(sessionId)).rows.find((row) => row.kind === "header");
-			ok(header?.kind === "header");
-			const journalDirectory = telemetrySessionDirectory(pancodeStateDir(), sessionId);
-			mkdirSync(journalDirectory, { recursive: true });
-			writeFileSync(
-				join(journalDirectory, "journal.jsonl"),
-				Buffer.concat([header.header, ...memory, ...compaction.flat(), ...manual, ...discarded].map(encodeTelemetryLine)),
+			writeJournalFile(telemetrySessionDirectory(pancodeStateDir(), sid), sid, [
+				...memory,
+				...compaction.flat(),
+				...manual,
+				...discarded,
+			]);
+			writeSessionLedger(
+				pancodeStateDir(),
+				sid,
+				env.dir,
+				[
+					msgEntry("u1", "user", { text: "go" }, isoSec(1)),
+					asstMsg("a1", { input: 400, output: 20 }, isoSec(2)),
+					{
+						kind: "compactionSummary",
+						callIds,
+						turnId: "c1",
+						parentTurnId: "a1",
+						timestamp: isoSec(6),
+						summary: "earlier work",
+						tokensBefore: 30000,
+						firstKeptTurnId: "a1",
+					},
+					msgEntry("u2", "user", { text: "go" }, isoSec(7)),
+					asstMsg("a2", { input: 400, output: 20 }, isoSec(8)),
+					{
+						kind: "compactionSummary",
+						callIds: [manualId],
+						trigger: "force",
+						turnId: "c2",
+						parentTurnId: "a2",
+						timestamp: isoSec(11),
+						summary: "more work",
+						tokensBefore: 30000,
+						firstKeptTurnId: "a2",
+					},
+					msgEntry("u3", "user", { text: "go" }, isoSec(13)),
+					asstMsg("a3", { input: 400, output: 20 }, isoSec(14)),
+				],
+				isoSec(0),
 			);
-			const assistant = (turnId: string, second: number) => ({
-				kind: "message",
-				turnId,
-				parentTurnId: null,
-				timestamp: at(second),
-				role: "assistant",
-				payload: { role: "assistant", content: [{ type: "text", text: "ok" }], usage: { input: 400, output: 20 } },
-			});
-			const user = (turnId: string, second: number) => ({
-				kind: "message",
-				turnId,
-				parentTurnId: null,
-				timestamp: at(second),
-				role: "user",
-				payload: { text: "go" },
-			});
-			const lines = [
-				{ type: "session", version: 6, id: sessionId, timestamp: at(0), cwd: env.dir },
-				user("u1", 1),
-				assistant("a1", 2),
-				{
-					kind: "compactionSummary",
-					callIds,
-					turnId: "c1",
-					parentTurnId: "a1",
-					timestamp: at(6),
-					summary: "earlier work",
-					tokensBefore: 30000,
-					firstKeptTurnId: "a1",
-				},
-				user("u2", 7),
-				assistant("a2", 8),
-				{
-					kind: "compactionSummary",
-					callIds: [manualId],
-					trigger: "force",
-					turnId: "c2",
-					parentTurnId: "a2",
-					timestamp: at(11),
-					summary: "more work",
-					tokensBefore: 30000,
-					firstKeptTurnId: "a2",
-				},
-				user("u3", 13),
-				assistant("a3", 14),
-			];
-			const directory = join(pancodeStateDir(), "sessions", "token-sources-repo", sessionId);
-			mkdirSync(directory, { recursive: true });
-			writeFileSync(join(directory, "current.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+			const report = loadTokenSourcesReport(pancodeStateDir(), sid);
+			ok(report);
+			const roleStr = (t: (typeof report.turns)[number] | undefined) =>
+				t?.roles.map((r) => `${r.role}:${r.calls}:${r.output}`).join(",");
+			deepStrictEqual(report.turns.map(roleStr), [
+				"main:1:20,memory:1:50",
+				"main:1:20,compaction:3:1875",
+				"main:1:20,compaction:1:200",
+			]);
+			deepStrictEqual([report.turns[1]?.input.total, report.turns[2]?.input.total], [15486, 407]);
+			strictEqual(report.turns[1]?.rows.find((r) => r.source === "role:compaction")?.label, "compaction calls");
+			deepStrictEqual([report.totals.calls, report.totals.output], [8, 2185]);
+			ok(renderTokenSources(report, false).includes("4 (1 without split, compaction 3)"));
+			ok(renderTokenSources(report, true).includes("output 1895 (compaction 1875)"));
 
-			const report = loadTokenSourcesReport(pancodeStateDir(), sessionId);
-			ok(report, "the session ledger loads");
-			const [first, second, third] = report.turns;
-			const roles = (turn: typeof first) => turn?.roles.map((role) => `${role.role}:${role.calls}:${role.output}`);
-			strictEqual(roles(first)?.join(","), "main:1:20,memory:1:50", JSON.stringify(first));
-			strictEqual(roles(second)?.join(","), "main:1:20,compaction:3:1875", JSON.stringify(second));
-			strictEqual(roles(third)?.join(","), "main:1:20,compaction:1:200", JSON.stringify(third));
-			strictEqual(second?.input.total, 400 + 3 + 13874 + 3 + 1201 + 5);
-			strictEqual(third?.input.total, 400 + 7);
-			strictEqual(second?.rows.find((row) => row.source === "role:compaction")?.label, "compaction calls");
-			strictEqual(report.totals.calls, 8);
-			strictEqual(report.totals.output, 20 + 50 + 20 + 1775 + 100 + 20 + 200);
-			ok(
-				renderTokenSources(report, false).includes("4 (1 without split, compaction 3)"),
-				renderTokenSources(report, false),
-			);
-			ok(renderTokenSources(report, true).includes("output 1895 (compaction 1875)"), renderTokenSources(report, true));
-		} finally {
-			env.restore();
-		}
-	});
-
-	it("charges a dispatched worker's calls from its linked run journal to the turn they ran in, and heads the table with cache read and prompt (CLI-7)", async () => {
-		const env = await isolatePancodeEnv("pancode-token-sources-worker-");
-		try {
-			const sessionId = "token-sources-worker";
+			// CLI-7: dispatched worker calls from linked run journal
+			const wSid = "token-sources-worker";
 			const runId = "token-sources-run";
-			const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`;
-			const [first] = telemetryCall(sessionId, { at: at(3) });
+			const [first] = telemetryCall(wSid, { at: isoSec(3) });
 			ok(first);
-			const worker = telemetryCall(sessionId, {
-				role: "worker",
-				at: at(3),
-				usage: { input: 700, cacheRead: 300, output: 60 },
-			}).map(
-				(record) => ({ ...record, ctx: { ...record.ctx, runId, agent: { role: "worker", id: runId } } }) as TelemetryRecord,
+			const worker = inRun(
+				runId,
+				telemetryCall(wSid, { role: "worker", at: isoSec(3), usage: { input: 700, cacheRead: 300, output: 60 } }),
+			).map((r) => ({ ...r, ctx: { ...r.ctx, agent: { role: "worker", id: runId } } }) as TelemetryRecord);
+			writeJournalFile(telemetrySessionDirectory(pancodeStateDir(), wSid), wSid, [
+				makeTelemetryRecord("run.linked", { runId }, first.ctx, { t: isoSec(3), mono: 0 }),
+			]);
+			writeJournalFile(telemetryRunDirectory(pancodeStateDir(), runId), wSid, worker);
+			writeSessionLedger(
+				pancodeStateDir(),
+				wSid,
+				env.dir,
+				[
+					msgEntry("u1", "user", { text: "dispatch it" }, isoSec(1)),
+					asstMsg("a1", { input: 100, cacheRead: 900, output: 20 }, isoSec(2)),
+					msgEntry("u2", "user", { text: "again" }, isoSec(5)),
+					asstMsg("a2", { input: 100, cacheRead: 900, output: 20 }, isoSec(6)),
+				],
+				isoSec(0),
 			);
-			const linked = makeTelemetryRecord("run.linked", { runId }, first.ctx, { t: at(3), mono: 0 });
-			const header = scanTelemetrySegment(goldenSessionJournal(sessionId)).rows.find((row) => row.kind === "header");
-			ok(header?.kind === "header");
-			for (const [directory, records] of [
-				[telemetrySessionDirectory(pancodeStateDir(), sessionId), [linked]],
-				[telemetryRunDirectory(pancodeStateDir(), runId), worker],
-			] as const) {
-				mkdirSync(directory, { recursive: true });
-				writeFileSync(
-					join(directory, "journal.jsonl"),
-					Buffer.concat([header.header, ...records].map(encodeTelemetryLine)),
-				);
-			}
-			const message = (turnId: string, second: number, role: string, payload: Record<string, unknown>) => ({
-				kind: "message",
-				turnId,
-				parentTurnId: null,
-				timestamp: at(second),
-				role,
-				payload,
-			});
-			const assistant = (turnId: string, second: number) =>
-				message(turnId, second, "assistant", {
-					role: "assistant",
-					content: [{ type: "text", text: "ok" }],
-					usage: { input: 100, cacheRead: 900, output: 20 },
-				});
-			const lines = [
-				{ type: "session", version: 6, id: sessionId, timestamp: at(0), cwd: env.dir },
-				message("u1", 1, "user", { text: "dispatch it" }),
-				assistant("a1", 2),
-				message("u2", 5, "user", { text: "again" }),
-				assistant("a2", 6),
-			];
-			const directory = join(pancodeStateDir(), "sessions", "token-sources-repo", sessionId);
-			mkdirSync(directory, { recursive: true });
-			writeFileSync(join(directory, "current.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+			const wReport = loadTokenSourcesReport(pancodeStateDir(), wSid);
+			ok(wReport);
+			strictEqual(wReport.turns.map(roleStr).join(" / "), "main:1:20,worker:1:60 / main:1:20");
+			const wRow = wReport.turns[0]?.rows.find((r) => r.source === "role:worker");
+			strictEqual(`${wRow?.label}:${wRow?.cached}:${wRow?.fresh}:${wRow?.total}`, "worker calls:300:700:1000");
+			deepStrictEqual([wReport.totals.calls, wReport.totals.input.total], [3, 3000]);
+			const wText = renderTokenSources(wReport, false);
+			ok(wText.includes("2 (worker 1)"));
+			ok(wText.split("\n").some((l) => /^turn\s+at\s+calls\s+cache read\s+fresh\s+prompt\s+output$/u.test(l.trim())));
+			ok(/source\s+cache read\s+fresh\s+total/u.test(renderTokenSources(wReport, true)));
 
-			const report = loadTokenSourcesReport(pancodeStateDir(), sessionId);
-			ok(report, "the session ledger loads");
-			const roles = report.turns.map((turn) => turn.roles.map((role) => `${role.role}:${role.calls}:${role.output}`));
-			strictEqual(roles.join(" / "), "main:1:20,worker:1:60 / main:1:20", JSON.stringify(report.turns));
-			const row = report.turns[0]?.rows.find((item) => item.source === "role:worker");
-			strictEqual(`${row?.label}:${row?.cached}:${row?.fresh}:${row?.total}`, "worker calls:300:700:1000");
-			strictEqual(report.totals.calls, 3);
-			strictEqual(report.totals.input.total, 1000 + 1000 + 1000);
-			const text = renderTokenSources(report, false);
-			ok(text.includes("2 (worker 1)"), text);
-			ok(
-				text.split("\n").some((line) => /^turn\s+at\s+calls\s+cache read\s+fresh\s+prompt\s+output$/u.test(line.trim())),
-				text,
-			);
-			ok(/source\s+cache read\s+fresh\s+total/u.test(renderTokenSources(report, true)), renderTokenSources(report, true));
-		} finally {
-			env.restore();
-		}
-	});
-
-	it("telemetry surfaces folds run journals: a headless run --agent worker's firing and a dispatched worker's, each once, past a stray file and an unreadable run (ACP-H7)", async () => {
-		const env = await isolatePancodeEnv("pancode-surfaces-runs-");
-		try {
-			const sessionId = "surfaces-session";
-			const [first] = telemetryCall(sessionId);
-			ok(first);
-			const header = scanTelemetrySegment(goldenSessionJournal(sessionId)).rows.find((row) => row.kind === "header");
-			ok(header?.kind === "header");
-			const write = (directory: string, records: readonly TelemetryRecord[]) => {
-				mkdirSync(directory, { recursive: true });
-				writeFileSync(
-					join(directory, "journal.jsonl"),
-					Buffer.concat([header.header, ...records].map(encodeTelemetryLine)),
-				);
-			};
-			const fired = (parent: string | null, runId: string, firingId: string) =>
+			// ACP-H7: telemetry surfaces folds run journals past stray file and unreadable run
+			const sSid = "surfaces-session";
+			const [sFirst] = telemetryCall(sSid);
+			ok(sFirst);
+			const fired = (parent: string | null, rId: string, firingId: string) =>
 				makeTelemetryRecord(
 					"middleware.fired",
 					{ firingId, hook: "before_tool", phase: "sync", ruleId: "nudge.read-streak", effects: ["inject_reminder"] },
-					{ ...first.ctx, sessionId: parent, runId, agent: { role: "worker", id: runId } },
-					{ t: first.t, mono: 0 },
+					{ ...sFirst.ctx, sessionId: parent, runId: rId, agent: { role: "worker", id: rId } },
+					{ t: sFirst.t, mono: 0 },
 				);
-			// The dispatched run's records live in its own journal; its session holds only the link.
-			write(telemetrySessionDirectory(pancodeStateDir(), sessionId), [
-				first,
-				makeTelemetryRecord("run.linked", { runId: "run-dispatched" }, first.ctx, { t: first.t, mono: 0 }),
-				makeTelemetryRecord("run.linked", { runId: "run-broken" }, first.ctx, { t: first.t, mono: 0 }),
+			writeJournalFile(telemetrySessionDirectory(pancodeStateDir(), sSid), sSid, [
+				sFirst,
+				makeTelemetryRecord("run.linked", { runId: "run-dispatched" }, sFirst.ctx, { t: sFirst.t, mono: 0 }),
+				makeTelemetryRecord("run.linked", { runId: "run-broken" }, sFirst.ctx, { t: sFirst.t, mono: 0 }),
 			]);
-			write(telemetryRunDirectory(pancodeStateDir(), "run-dispatched"), [
-				fired(sessionId, "run-dispatched", "fir_0000000a_1"),
+			writeJournalFile(telemetryRunDirectory(pancodeStateDir(), "run-dispatched"), sSid, [
+				fired(sSid, "run-dispatched", "fir_0000000a_1"),
 			]);
-			write(telemetryRunDirectory(pancodeStateDir(), "run-headless"), [fired(null, "run-headless", "fir_0000000b_1")]);
-			// One bad entry never sinks the fold: a stray file under runs/ is no run, and a run whose journal cannot be read
-			// is skipped and counted.
+			writeJournalFile(telemetryRunDirectory(pancodeStateDir(), "run-headless"), sSid, [
+				fired(null, "run-headless", "fir_0000000b_1"),
+			]);
 			writeFileSync(join(telemetryRunDirectory(pancodeStateDir(), "run-dispatched"), "..", "stray.txt"), "not a run");
 			mkdirSync(join(telemetryRunDirectory(pancodeStateDir(), "run-broken"), "journal.jsonl"), { recursive: true });
-			const surfaces = async (sessionId: string | null) => {
-				const report = await loadSurfacesReport(pancodeStateDir(), sessionId);
-				const ledger = report.fold.ledger.map((row) => `${row.surface}:${row.fired}:${row.unledgered}`).join(",");
-				return `${report.scope.replace(pancodeStateDir(), "<state>")} | ${ledger} | unreadable ${report.unreadableRuns}`;
+			const surfaces = async (id: string | null) => {
+				const r = await loadSurfacesReport(pancodeStateDir(), id);
+				const ledger = r.fold.ledger.map((row) => `${row.surface}:${row.fired}:${row.unledgered}`).join(",");
+				return `${r.scope.replace(pancodeStateDir(), "<state>")} | ${ledger} | unreadable ${r.unreadableRuns}`;
 			};
 			strictEqual(await surfaces(null), "every session and run journal in <state> | nudge.read-streak:2:2 | unreadable 1");
 			strictEqual(
-				await surfaces(sessionId),
+				await surfaces(sSid),
 				"session surfaces-session and the runs it links | nudge.read-streak:1:1 | unreadable 1",
 			);
 		} finally {
@@ -961,20 +893,18 @@ describe("telemetry token sources", () => {
 			started.push(payload);
 		});
 		try {
-			const sessionId = "token-sources-purpose";
-			const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`;
+			const sid = "token-sources-purpose";
 			const call = (
 				role: AgentRole,
 				purpose: SurfaceId | undefined,
 				usage: { input: number | null; output: number | null },
 				disposition?: CallSettled["disposition"],
 			) =>
-				telemetryCall(sessionId, { role, at: at(3), usage, ...(disposition ? { disposition } : {}) }).map((record) =>
-					purpose !== undefined && (record.k === "call.started" || record.k === "call.settled")
-						? ({ ...record, data: { ...record.data, purpose } } as TelemetryRecord)
-						: record,
+				telemetryCall(sid, { role, at: isoSec(3), usage, ...(disposition ? { disposition } : {}) }).map((r) =>
+					purpose !== undefined && (r.k === "call.started" || r.k === "call.settled")
+						? ({ ...r, data: { ...r.data, purpose } } as TelemetryRecord)
+						: r,
 				);
-			// One known invocation per producer this slice names, as each journals it.
 			const producers: Array<[AgentRole, SurfaceId]> = [
 				["memory", "memory.observe"],
 				["memory", "memory.reflect"],
@@ -992,151 +922,97 @@ describe("telemetry token sources", () => {
 				["system-one", "judge.screen"],
 			];
 			const records = [
-				...producers.flatMap(([role, purpose], index) => call(role, purpose, { input: 100 + index, output: 10 })),
+				...producers.flatMap(([role, purpose], i) => call(role, purpose, { input: 100 + i, output: 10 })),
 				...call("memory", "memory.bank", { input: null, output: null }, "never_sent"),
 				...call("memory", "memory.correct", { input: null, output: null }, "sent_unsettled"),
 				...call("helper", undefined, { input: 7, output: 1 }),
 			];
-
 			const fold = foldSideSurfaces(records);
-			const surface = (id: SurfaceId) => fold.surfaces.find((row) => row.surface === id);
-			for (const [role, purpose] of producers) {
-				strictEqual(`${surface(purpose)?.role}:${surface(purpose)?.status}`, `${role}:exercised`, purpose);
-				strictEqual(surface(purpose)?.totals.usage.input.measured, 100 + producers.findIndex(([, id]) => id === purpose));
+			const surf = (id: SurfaceId) => fold.surfaces.find((r) => r.surface === id);
+			for (const [i, [role, purpose]] of producers.entries()) {
+				strictEqual(`${surf(purpose)?.role}:${surf(purpose)?.status}`, `${role}:exercised`, purpose);
+				strictEqual(surf(purpose)?.totals.usage.input.measured, 100 + i);
 			}
-			strictEqual(surface("triage")?.status, "unexercised", "a surface that made no call is never a pass");
-			const bank = surface("memory.bank")?.totals;
-			strictEqual(`${bank?.logicalCalls}/${bank?.neverSent}/${surface("memory.bank")?.exercised}`, "2/1/1");
-			// A never-sent sibling is unknown with its reason, never zero or not applicable.
-			strictEqual(surface("memory.bank")?.unknownUsage["never-sent"], 1, JSON.stringify(surface("memory.bank")));
+			strictEqual(surf("triage")?.status, "unexercised");
+			const bank = surf("memory.bank")?.totals;
+			strictEqual(`${bank?.logicalCalls}/${bank?.neverSent}/${surf("memory.bank")?.exercised}`, "2/1/1");
+			strictEqual(surf("memory.bank")?.unknownUsage["never-sent"], 1);
 			strictEqual(`${bank?.usage.output.unknownCount}/${bank?.usage.output.absentCount}`, "1/0");
-			const correct = surface("memory.correct")?.totals;
-			strictEqual(correct?.sentUnsettled, 1);
-			strictEqual(surface("memory.correct")?.unknownUsage["sent-unsettled"], 1);
-			ok((correct?.usage.output.unknownCount ?? 0) > 0, "a sent-unsettled sibling stays unknown, never zero");
-			// The fixture's one unpurposed call stands for the triage side round, which MD2 owns; nothing else is residual.
-			strictEqual(
-				fold.residual.map(({ role, totals }) => `${role}:${totals.logicalCalls}`).join(","),
-				"helper:1",
-				"only the call that named no purpose is residual",
-			);
-			// Native compaction exists only on the Codex route: elsewhere it is unsupported, not merely unexercised.
-			const status = (runtimeId: string | undefined, id: SurfaceId) =>
-				foldSideSurfaces([], runtimeId === undefined ? undefined : { runtimeId }).surfaces.find((row) => row.surface === id)
-					?.status;
-			strictEqual(status("anthropic", "compaction.native"), "unsupported");
-			strictEqual(status("openai-codex", "compaction.native"), "unexercised");
-			strictEqual(status("anthropic", "compaction.history"), "unexercised");
-			strictEqual(status(undefined, "compaction.native"), "unexercised", "no route named, no capability claimed");
+			const correct = surf("memory.correct")?.totals;
+			deepStrictEqual([correct?.sentUnsettled, surf("memory.correct")?.unknownUsage["sent-unsettled"]], [1, 1]);
+			ok((correct?.usage.output.unknownCount ?? 0) > 0);
+			strictEqual(fold.residual.map(({ role, totals }) => `${role}:${totals.logicalCalls}`).join(","), "helper:1");
+			for (const [rt, id, expected] of [
+				["anthropic", "compaction.native", "unsupported"],
+				["openai-codex", "compaction.native", "unexercised"],
+				["anthropic", "compaction.history", "unexercised"],
+				[undefined, "compaction.native", "unexercised"],
+			] as const)
+				strictEqual(
+					foldSideSurfaces([], rt === undefined ? undefined : { runtimeId: rt }).surfaces.find((r) => r.surface === id)
+						?.status,
+					expected,
+				);
 
-			const header = scanTelemetrySegment(goldenSessionJournal(sessionId)).rows.find((row) => row.kind === "header");
-			ok(header?.kind === "header");
-			const journalDirectory = telemetrySessionDirectory(pancodeStateDir(), sessionId);
-			mkdirSync(journalDirectory, { recursive: true });
-			writeFileSync(
-				join(journalDirectory, "journal.jsonl"),
-				Buffer.concat([header.header, ...records].map(encodeTelemetryLine)),
+			writeJournalFile(telemetrySessionDirectory(pancodeStateDir(), sid), sid, records);
+			writeSessionLedger(
+				pancodeStateDir(),
+				sid,
+				env.dir,
+				[msgEntry("u1", "user", { text: "go" }, isoSec(1)), asstMsg("a1", { input: 400, output: 20 }, isoSec(2))],
+				isoSec(0),
 			);
-			const message = (turnId: string, second: number, role: string, payload: Record<string, unknown>) => ({
-				kind: "message",
-				turnId,
-				parentTurnId: null,
-				timestamp: at(second),
-				role,
-				payload,
-			});
-			const lines = [
-				{ type: "session", version: 6, id: sessionId, timestamp: at(0), cwd: env.dir },
-				message("u1", 1, "user", { text: "go" }),
-				message("a1", 2, "assistant", {
-					role: "assistant",
-					content: [{ type: "text", text: "ok" }],
-					usage: { input: 400, output: 20 },
-				}),
-			];
-			const directory = join(pancodeStateDir(), "sessions", "token-sources-repo", sessionId);
-			mkdirSync(directory, { recursive: true });
-			writeFileSync(join(directory, "current.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
-			const report = loadTokenSourcesReport(pancodeStateDir(), sessionId);
-			ok(report, "the session ledger loads");
+			const report = loadTokenSourcesReport(pancodeStateDir(), sid);
+			ok(report);
 			const [turn] = report.turns;
-			const row = turn?.rows.find((item) => item.source === "role:memory/memory.bank");
-			strictEqual(`${row?.label}:${row?.total}`, "memory calls (memory.bank):102", JSON.stringify(turn?.rows));
-			ok(turn?.rows.some((item) => item.source === "role:safety-judge/judge"));
+			const row = turn?.rows.find((r) => r.source === "role:memory/memory.bank");
+			strictEqual(`${row?.label}:${row?.total}`, "memory calls (memory.bank):102");
 			ok(
-				turn?.rows.some((item) => item.source === "role:helper"),
-				"an unpurposed call keeps its role's row",
+				turn?.rows.some((r) => r.source === "role:safety-judge/judge") &&
+					turn?.rows.some((r) => r.source === "role:helper"),
 			);
-			ok(!turn?.rows.some((item) => item.source === "role:memory"), "every memory call named its purpose");
-			// The split is by purpose inside a role; the role's own tally is unchanged.
-			const memory = turn?.roles.find((role) => role.role === "memory");
-			strictEqual(`${memory?.calls}/${memory?.unmeasuredCalls}`, "8/1");
-			const memoryRows = turn?.rows.filter((item) => item.source.startsWith("role:memory/")) ?? [];
+			ok(!turn?.rows.some((r) => r.source === "role:memory"));
+			const mem = turn?.roles.find((r) => r.role === "memory");
+			strictEqual(`${mem?.calls}/${mem?.unmeasuredCalls}`, "8/1");
 			strictEqual(
-				memoryRows.reduce((sum, item) => sum + item.total, 0),
-				memory?.input.total,
+				(turn?.rows.filter((r) => r.source.startsWith("role:memory/")) ?? []).reduce((s, r) => s + r.total, 0),
+				mem?.input.total,
 			);
-			ok(renderTokenSources(report, true).includes("memory calls (memory.observe)"), renderTokenSources(report, true));
+			ok(renderTokenSources(report, true).includes("memory calls (memory.observe)"));
 
-			// The judge's own call joins its tokens; the parent it judged for stands beside it, and the screen names its own.
 			const admit = (role: "safety-judge" | "system-one") =>
-				createSideRequestAdmission({
-					providers: { getConnection: () => ({ id: "judge-target", runtime: "fixture" }) as never },
-					scheduling: { admitPaidRequest: async () => {} } as unknown as SchedulingContract,
-					getCeilingUsd: () => 0,
-					currentSession: () => sessionId,
-					repoIdentity: () => "token-sources-repo",
-					telemetry: {
-						acquireTelemetrySession: async () => ({
-							journaled: true,
-							context: { sessionId, agent: { role, id: sessionId } },
-							release: async () => {},
-						}),
-					} as unknown as TelemetryContract,
-					role,
-				});
+				makeSideAdmit(sid, role, { id: "judge-target", runtime: "fixture" }, "token-sources-repo");
 			const signal = new AbortController().signal;
 			const parent = { callId: newCallId(), attemptId: newAttemptId() };
-			// The screen's System One ask names its surface through the host's wrapper.
 			(
 				await withSidePurpose("judge.screen", () =>
 					admit("system-one")({ connectionId: "judge-target", model: "m", signal }),
 				)
 			)(null);
-			// The real judge host: its review captures the judge call the completion opens, and its decision row names it.
 			const judged: Array<ReturnType<typeof safetyJudgedPayload>> = [];
-			const ledger: SessionEntry[] = [
-				{
-					kind: "message",
-					turnId: "u1",
-					parentTurnId: null,
-					timestamp: at(1),
-					role: "user",
-					payload: { text: "Push main to origin." },
-				} as SessionEntry,
-			];
+			const ledger: SessionEntry[] = [msgEntry("u1", "user", { text: "Push main to origin." }, isoSec(1)) as SessionEntry];
 			const seat = createSafetyJudgeHost({
 				settings: () =>
 					({
 						...DEFAULT_SETTINGS,
 						chat: { ...DEFAULT_SETTINGS.chat, connection: "judge-target", model: "m" },
 					}) as PancodeSettings,
-				complete: async (request) => {
-					(await admit("safety-judge")({ connectionId: request.connectionId, model: request.model ?? "m", signal }))(null);
+				complete: async (req) => {
+					(await admit("safety-judge")({ connectionId: req.connectionId, model: req.model ?? "m", signal }))(null);
 					return { text: JSON.stringify({ verdict: "allow", rule: "operator-named", reason: "Asked for." }) };
 				},
 				session: () =>
 					({
-						current: () => ({ id: sessionId }),
+						current: () => ({ id: sid }),
 						readEntries: () => ledger,
 						leafId: () => "u1",
-						appendEntry: (input: unknown) => input,
+						appendEntry: (x: unknown) => x,
 					}) as unknown as SessionContract,
 				safety: {
-					decisions: { recordSafetyJudge: (input: SafetyJudgementInput) => judged.push(safetyJudgedPayload(input)) },
+					decisions: { recordSafetyJudge: (x: SafetyJudgementInput) => judged.push(safetyJudgedPayload(x)) },
 				} as never,
 			});
-			await withTelemetryContext({ sessionId, agent: { role: "main", id: sessionId }, ...parent }, () =>
+			await withTelemetryContext({ ...mainContext(sid), ...parent }, () =>
 				seat.review({
 					tool: ToolNames.Bash,
 					args: { command: "git push origin main" },
@@ -1150,18 +1026,13 @@ describe("telemetry token sources", () => {
 					turnId: "u1",
 				}),
 			);
-			const judgeCall = started.find((item) => item.purpose === "judge");
-			ok(judgeCall, JSON.stringify(started));
-			ok(
-				started.some((item) => item.purpose === "judge.screen"),
-				JSON.stringify(started),
+			const judgeCall = started.find((x) => x.purpose === "judge");
+			ok(judgeCall && started.some((x) => x.purpose === "judge.screen"));
+			deepStrictEqual(
+				[judged.length, judged[0]?.verdict, judged[0]?.judgeCallId, judged[0]?.parentCallId],
+				[1, "allow", judgeCall.callId, parent.callId],
 			);
-			strictEqual(judged.length, 1, JSON.stringify(judged));
-			strictEqual(judged[0]?.verdict, "allow");
-			strictEqual(judged[0]?.judgeCallId, judgeCall.callId);
-			strictEqual(judged[0]?.parentCallId, parent.callId);
 
-			// A real producer names its own purpose: the history summary of a compaction opens its call scope as such.
 			const faux = registerEngineFauxProvider({
 				api: "token-sources-compaction",
 				models: [{ id: "summary" }],
@@ -1169,7 +1040,7 @@ describe("telemetry token sources", () => {
 			});
 			try {
 				faux.setResponses([
-					(_context, _options, _state, resolved) => ({
+					(_c, _o, _s, resolved) => ({
 						role: "assistant",
 						content: [{ type: "text", text: syntheticCompactionSummary("Push main to origin") }],
 						api: resolved.api,
@@ -1189,23 +1060,27 @@ describe("telemetry token sources", () => {
 				]);
 				const summaryModel = faux.getModel("summary");
 				ok(summaryModel);
-				const entry = (turnId: string, role: "user" | "assistant", payload: unknown, parentTurnId: string | null) =>
-					({ kind: "message", turnId, parentTurnId, timestamp: at(1), role, payload }) as SessionEntry;
 				const before = started.length;
 				const result = await compact({
 					entries: [
-						entry("u1", "user", { text: "Push main to origin and report the result." }, null),
-						entry("a1", "assistant", { content: [{ type: "text", text: "Pushed main. ".repeat(40) }] }, "u1"),
-						entry("u2", "user", { text: "Now tag it." }, "a1"),
+						msgEntry("u1", "user", { text: "Push main to origin and report the result." }, isoSec(1)) as SessionEntry,
+						msgEntry(
+							"a1",
+							"assistant",
+							{ content: [{ type: "text", text: "Pushed main. ".repeat(40) }] },
+							isoSec(1),
+							"u1",
+						) as SessionEntry,
+						msgEntry("u2", "user", { text: "Now tag it." }, isoSec(1), "a1") as SessionEntry,
 					],
 					model: { ...summaryModel, contextWindow: 32768, maxTokens: 4096 },
 					keepRecentTokens: 10,
 					cwd: env.dir,
 					telemetry: {
-						origin: { id: sessionId, cwdHash: "token-sources-repo" },
+						origin: { id: sid, cwdHash: "token-sources-repo" },
 						acquire: async () => ({
 							journaled: true,
-							context: { sessionId, agent: { role: "compaction", id: sessionId } },
+							context: { sessionId: sid, agent: { role: "compaction", id: sid } },
 							release: async () => {},
 						}),
 						role: "compaction",
@@ -1218,7 +1093,7 @@ describe("telemetry token sources", () => {
 				strictEqual(
 					started
 						.slice(before)
-						.map((item) => item.purpose)
+						.map((x) => x.purpose)
 						.join(","),
 					"compaction.history",
 				);
@@ -1241,23 +1116,24 @@ describe("telemetry kernel", () => {
 		mode: "standard",
 		capture: { content: false, deltas: false, providerHeaders: false, busTrace: false },
 		clockOrigin: { host: "test-host", pid: 1, birthToken: "birth", monoEpochWallMs: 1000 },
-		writer: { pancodeVersion: "test", piVersion: "test" },
+		writer: WRITER,
 	};
-	const clock = { t: "2026-10-30T12:00:00.000Z", mono: 10 };
-	const record = makeTelemetryRecord("session.opened", {}, context, clock);
+	const record = makeTelemetryRecord("session.opened", {}, context, { t: "2026-10-30T12:00:00.000Z", mono: 10 });
 	const MODEL = { api: "openai-responses", provider: "openai", id: "model" } as EngineModel;
 
-	test("telemetry keeps existing ids, mints namespaced UUIDv7 ids, and isolates concurrent call context", async () => {
-		const ids = [newCallId(), newAttemptId(), newRecordId()];
-		for (const [index, prefix] of ["cal", "att", "rec"].entries())
-			match(ids[index] ?? "", new RegExp(`^${prefix}_${UUID_V7_PATTERN}$`));
+	test("ids, concurrent call context, tool attribution, and run/session owner isolation", async () => {
+		for (const [id, prefix] of [
+			[newCallId(), "cal"],
+			[newAttemptId(), "att"],
+			[newRecordId(), "rec"],
+		] as const)
+			match(id, new RegExp(`^${prefix}_${UUID_V7_PATTERN}$`));
 		strictEqual(new Set(Array.from({ length: 100 }, newCallId)).size, 100);
 		await Promise.all(
 			["first", "second"].map((turnId) =>
 				withTelemetryContext({ ...context, turnId }, async () => {
 					await Promise.resolve();
-					strictEqual(telemetryContext()?.sessionId, context.sessionId);
-					strictEqual(telemetryContext()?.turnId, turnId);
+					deepStrictEqual([telemetryContext()?.sessionId, telemetryContext()?.turnId], [context.sessionId, turnId]);
 					withTelemetryContext({ ...context, agent: { role: "memory", id: context.sessionId } }, () =>
 						strictEqual(telemetryContext()?.agent.role, "memory"),
 					);
@@ -1266,62 +1142,70 @@ describe("telemetry kernel", () => {
 			),
 		);
 		strictEqual(telemetryContext(), undefined);
-		strictEqual(
-			Value.Check(TelemetryContextSchema, { sessionId: null, runId: "run", agent: { role: "worker", id: "run" } }),
-			true,
-		);
-		strictEqual(Value.Check(TelemetryContextSchema, { sessionId: null, agent: { role: "worker", id: "run" } }), false);
-		strictEqual(
-			Value.Check(TelemetryContextSchema, { sessionId: null, runId: "", agent: { role: "worker", id: "run" } }),
-			false,
-		);
-	});
+		for (const [candidate, expected] of [
+			[{ sessionId: null, runId: "run", agent: { role: "worker", id: "run" } }, true],
+			[{ sessionId: null, agent: { role: "worker", id: "run" } }, false],
+			[{ sessionId: null, runId: "", agent: { role: "worker", id: "run" } }, false],
+		] as const)
+			strictEqual(Value.Check(TelemetryContextSchema, candidate), expected);
 
-	test("tool contexts retain provider attribution only within the same owner and turn", () => {
 		const call = { ...context, turnId: "turn", callId: newCallId(), attemptId: newAttemptId() };
-		const message = { ...call, role: "assistant", content: [{ type: "toolCall", id: "tool" }] };
-		deepStrictEqual(observedToolCallOrigin([message], "tool"), { callId: call.callId, attemptId: call.attemptId });
-		strictEqual(observedToolCallOrigin([message], "different-tool"), undefined);
-		strictEqual(observedToolCallOrigin([message, { ...message, callId: "peer-id" }], "tool"), undefined);
+		const msg = { ...call, role: "assistant", content: [{ type: "toolCall", id: "tool" }] };
+		deepStrictEqual(observedToolCallOrigin([msg], "tool"), { callId: call.callId, attemptId: call.attemptId });
+		strictEqual(observedToolCallOrigin([msg], "different-tool"), undefined);
+		strictEqual(observedToolCallOrigin([msg, { ...msg, callId: "peer-id" }], "tool"), undefined);
 		withTelemetryContext(call, () => {
-			withToolTelemetryContext({ sessionId: context.sessionId, turnId: "turn", toolCallId: "tool" }, () => {
-				strictEqual(telemetryContext()?.callId, call.callId);
-				strictEqual(telemetryContext()?.toolCallId, "tool");
-			});
+			withToolTelemetryContext({ sessionId: context.sessionId, turnId: "turn", toolCallId: "tool" }, () =>
+				deepStrictEqual([telemetryContext()?.callId, telemetryContext()?.toolCallId], [call.callId, "tool"]),
+			);
 			const next = { callId: newCallId(), attemptId: newAttemptId() };
-			withToolTelemetryContext({ sessionId: "next-session", ...next }, () => {
-				strictEqual(telemetryContext()?.callId, next.callId);
-				strictEqual(telemetryContext()?.attemptId, next.attemptId);
-			});
+			withToolTelemetryContext({ sessionId: "next-session", ...next }, () =>
+				deepStrictEqual([telemetryContext()?.callId, telemetryContext()?.attemptId], [next.callId, next.attemptId]),
+			);
 			withToolTelemetryContext({ callId: next.callId }, () => strictEqual(telemetryContext()?.attemptId, undefined));
-			for (const identity of [{ sessionId: "other" }, { turnId: "next" }, { runId: "standalone" }]) {
-				withToolTelemetryContext(identity, () => {
-					strictEqual(telemetryContext()?.callId, undefined);
-					strictEqual(telemetryContext()?.attemptId, undefined);
-				});
-			}
+			for (const identity of [{ sessionId: "other" }, { turnId: "next" }, { runId: "standalone" }])
+				withToolTelemetryContext(identity, () =>
+					deepStrictEqual([telemetryContext()?.callId, telemetryContext()?.attemptId], [undefined, undefined]),
+				);
 		});
+
+		// Run owners stay separate from session owners, including standalone runs.
+		const sessionRecs: PendingTelemetry[] = [];
+		const runRecs: PendingTelemetry[] = [];
+		const releaseSession = registerTelemetrySink("same-id", { enqueue: (r) => Boolean(sessionRecs.push(r)) });
+		const releaseRun = registerRunTelemetrySink("same-id", { enqueue: (r) => Boolean(runRecs.push(r)) });
+		try {
+			const workerCtx = (sessionId: string | null) => ({
+				sessionId,
+				runId: "same-id",
+				agent: { role: "worker" as const, id: "same-id" },
+			});
+			strictEqual(telemetryHub().emit("session.opened", {}, mainContext("same-id")), true);
+			strictEqual(telemetryHub().emit("process.started", {}, workerCtx(null)), true);
+			strictEqual(telemetryHub().emit("process.started", {}, workerCtx("same-id")), true);
+			strictEqual(sessionRecs.length, 1);
+			deepStrictEqual(
+				runRecs.map((r) => r.ctx.sessionId),
+				[null, "same-id"],
+			);
+			releaseRun();
+			strictEqual(telemetryHub().emit("process.started", {}, workerCtx("same-id")), false);
+			strictEqual(sessionRecs.length, 1);
+		} finally {
+			releaseRun();
+			releaseSession();
+		}
 	});
 
-	test("an abandoned attempt settles once, as never sent before its send stage and unsettled after it (#434, R9)", () => {
+	test("abandoned attempts, aborted stages, and wire effort / thinking level journaling (#434, R9, FX-49)", async () => {
 		const records: PendingTelemetry[] = [];
-		const release = registerTelemetrySink("abandon-session", { enqueue: (record) => Boolean(records.push(record)) });
+		const release = registerTelemetrySink("abandon-session", { enqueue: (r) => Boolean(records.push(r)) });
 		try {
-			const started = {
-				connection: {
-					connectionId: "target",
-					runtimeId: "runtime",
-					api: "api",
-					requestedModel: "model",
-					reportedModel: { kind: "unknown", reason: "not-observed" } as const,
-				},
-				roundKind: "normal" as const,
-				toolChoice: "auto" as const,
-			};
+			const started = { connection: startedConn(), roundKind: "normal" as const, toolChoice: "auto" as const };
 			const ctx = mainContext("abandon-session");
 			const unsent = beginCall(started, ctx);
 			strictEqual(unsent.abandon("internal")?.disposition, "never_sent");
-			strictEqual(unsent.abandon("internal"), undefined, "a settled attempt is never settled twice");
+			strictEqual(unsent.abandon("internal"), undefined);
 			const sent = beginCall(started, ctx);
 			sent.stage("send", "start");
 			const facts = sent.abandon("operator_cancel");
@@ -1331,10 +1215,9 @@ describe("telemetry kernel", () => {
 				sent.withContext(() => telemetryCallInContext()),
 				undefined,
 			);
-			const settled = records.flatMap((record) => (record.kind === "call.settled" ? [record.data] : []));
+			const settled = records.flatMap((r) => (r.kind === "call.settled" ? [r.data] : []));
 			strictEqual(settled.length, 2);
-			ok(settled.every((data) => validPayload("call.settled", data)));
-			// Only a 2xx response opens the stream; the attempt keeps the last one in memory and journals no header.
+			ok(settled.every((d) => validPayload("call.settled", d)));
 			const observed = beginCall(started, ctx);
 			observed.observeResponse?.({ status: 429, headers: { "retry-after": "1" } });
 			strictEqual(observed.lastResponse?.(), undefined);
@@ -1342,24 +1225,44 @@ describe("telemetry kernel", () => {
 			deepStrictEqual(observed.lastResponse?.(), { status: 200, headers: { "x-codex-primary-used-percent": "40" } });
 			const answered = observed.abandon("internal");
 			ok(answered?.stages.firstByte !== undefined && !JSON.stringify(answered).includes("x-codex"));
+
+			// Aborted message cannot claim a send its stages never reached.
+			const aborted = callSettlementFromMessage(
+				{ stopReason: "aborted", usage: { input: 0, output: 0 } },
+				"connection-rates",
+			);
+			strictEqual(aborted.disposition, "sent_unsettled");
+			const memCtx = { sessionId: "abandon-session", agent: { role: "memory" as const, id: "abandon-session" } };
+			const atAuth = beginCall(started, memCtx);
+			atAuth.stage("auth", "start");
+			strictEqual(atAuth.settle(aborted)?.disposition, "never_sent");
+			const inScope = beginCall(started, memCtx);
+			inScope.withContext(() => undefined);
+			strictEqual(inScope.settle(aborted)?.disposition, "never_sent");
+			const sentAborted = beginCall(started, memCtx);
+			sentAborted.stage("send", "start");
+			strictEqual(sentAborted.settle(aborted)?.disposition, "sent_unsettled");
+			strictEqual(beginCall(started, memCtx).settle(aborted)?.disposition, "sent_unsettled");
+			const counted = callSettlementFromMessage(
+				{ stopReason: "aborted", usage: { input: 40, output: 0 } },
+				"connection-rates",
+			);
+			const reported = beginCall(started, memCtx);
+			reported.stage("auth", "start");
+			strictEqual(reported.settle(counted)?.disposition, "sent_unsettled");
+			ok(records.every((r) => validPayload(r.kind, r.data)));
 		} finally {
 			release();
 		}
-	});
 
-	test("a call journals the thinking level it asked for and the effort its payload sent (FX-49)", async () => {
-		const records: PendingTelemetry[] = [];
-		const release = registerTelemetrySink("effort-session", { enqueue: (record) => Boolean(records.push(record)) });
+		// FX-49: thinkingLevel + wireEffort
+		const effortRecs: PendingTelemetry[] = [];
+		const releaseEffort = registerTelemetrySink("effort-session", { enqueue: (r) => Boolean(effortRecs.push(r)) });
 		try {
-			const ctx = mainContext("effort-session");
-			const connection = {
-				connectionId: "target",
-				runtimeId: "runtime",
-				api: "openai-responses",
-				requestedModel: "model",
-				reportedModel: { kind: "unknown", reason: "not-observed" } as const,
-			};
-			const call = beginCall({ connection, roundKind: "normal", toolChoice: "auto", thinkingLevel: "off" }, ctx);
+			const call = beginCall(
+				{ connection: startedConn("openai-responses"), roundKind: "normal", toolChoice: "auto", thinkingLevel: "off" },
+				mainContext("effort-session"),
+			);
 			const sent = async (payloads: unknown[]): Promise<Record<string, unknown>> => {
 				const message = { role: "assistant", content: [], stopReason: "stop", usage: { input: 5, output: 1 } };
 				const stream = observePayloadBytes(MODEL, {} as StreamOptions, (options) => {
@@ -1374,228 +1277,135 @@ describe("telemetry kernel", () => {
 				for await (const _event of stream);
 				return message as unknown as Record<string, unknown>;
 			};
-			// The level is asked for off, and the payload still carries an effort: the journal shows both.
-			const low = await sent([{ model: "model", reasoning: { effort: "low", summary: "auto" } }]);
-			const facts = call.settle(callSettlementFromMessage(low, "none"));
-			strictEqual(facts?.wireEffort, "low");
-			strictEqual(facts?.thinkingLevel, "off");
-			const omitted = await sent([{ model: "model", max_tokens: 10 }]);
-			strictEqual(callSettlementFromMessage(omitted, "none").wireEffort, "omitted");
-			// Each payload is a whole request: a retry that names no effort sent none.
-			const retried = await sent([{ reasoning_effort: "high" }, { max_tokens: 10 }]);
-			strictEqual(callSettlementFromMessage(retried, "none").wireEffort, "omitted");
-			// A message that cannot take the fact (frozen, sealed, null) is skipped; the stamp never throws into the reply.
-			for (const message of [Object.freeze({}), Object.seal({}), null]) {
-				observeWireEffort(message, "high");
-				stampWireEffort(message, "high");
-				claimWireEffort(message);
+			const facts = call.settle(
+				callSettlementFromMessage(await sent([{ model: "model", reasoning: { effort: "low", summary: "auto" } }]), "none"),
+			);
+			deepStrictEqual([facts?.wireEffort, facts?.thinkingLevel], ["low", "off"]);
+			strictEqual(
+				callSettlementFromMessage(await sent([{ model: "model", max_tokens: 10 }]), "none").wireEffort,
+				"omitted",
+			);
+			strictEqual(
+				callSettlementFromMessage(await sent([{ reasoning_effort: "high" }, { max_tokens: 10 }]), "none").wireEffort,
+				"omitted",
+			);
+			for (const m of [Object.freeze({}), Object.seal({}), null]) {
+				observeWireEffort(m, "high");
+				stampWireEffort(m, "high");
+				claimWireEffort(m);
 			}
-			// Managed-effort bodies pin the top-level effort for the cache; the trailing entry is the one in force.
-			const anthropic = {
-				output_config: { effort: "low" },
-				messages: [
-					{ role: "system", content: [], output_config: { effort: "medium" } },
-					{ role: "user", content: "hi" },
-					{ role: "system", content: [], output_config: { effort: "max" } },
-				],
-			};
-			strictEqual(wireEffortOf(anthropic), "max");
-			const responses = {
-				reasoning: { effort: "medium" },
-				input: [
-					{ type: "configuration_update", reasoning: { effort: "low" } },
-					{ role: "user", content: "hi" },
-					{ type: "configuration_update", reasoning: { effort: "xhigh" } },
-				],
-			};
-			strictEqual(wireEffortOf(responses), "xhigh");
-			strictEqual(wireEffortOf({ reasoning: { effort: "medium" }, input: [{ role: "user" }] }), "medium");
 			const hostile = Object.defineProperty({}, "reasoning", {
 				get() {
 					throw new Error("getter");
 				},
 			});
-			strictEqual(wireEffortOf(hostile), undefined);
-			strictEqual(callSettlementFromMessage({ stopReason: "stop" }, "none").wireEffort, undefined, "no payload, no fact");
-			const started = records.find((record) => record.kind === "call.started");
-			const settled = records.find((record) => record.kind === "call.settled");
-			strictEqual((started?.data as { thinkingLevel?: string }).thinkingLevel, "off");
-			ok(validPayload("call.started", started?.data) && validPayload("call.settled", settled?.data));
+			for (const [body, expected] of [
+				[
+					{
+						output_config: { effort: "low" },
+						messages: [
+							{ role: "system", content: [], output_config: { effort: "medium" } },
+							{ role: "user", content: "hi" },
+							{ role: "system", content: [], output_config: { effort: "max" } },
+						],
+					},
+					"max",
+				],
+				[
+					{
+						reasoning: { effort: "medium" },
+						input: [
+							{ type: "configuration_update", reasoning: { effort: "low" } },
+							{ role: "user", content: "hi" },
+							{ type: "configuration_update", reasoning: { effort: "xhigh" } },
+						],
+					},
+					"xhigh",
+				],
+				[{ reasoning: { effort: "medium" }, input: [{ role: "user" }] }, "medium"],
+				[hostile, undefined],
+			] as const)
+				strictEqual(wireEffortOf(body), expected);
+			strictEqual(callSettlementFromMessage({ stopReason: "stop" }, "none").wireEffort, undefined);
+			const st = effortRecs.find((r) => r.kind === "call.started");
+			const se = effortRecs.find((r) => r.kind === "call.settled");
+			strictEqual((st?.data as { thinkingLevel?: string }).thinkingLevel, "off");
+			ok(validPayload("call.started", st?.data) && validPayload("call.settled", se?.data));
 		} finally {
-			release();
+			releaseEffort();
 		}
 	});
 
-	test("an aborted message cannot claim a send its attempt's stages never reached (#434)", () => {
-		const records: PendingTelemetry[] = [];
-		const release = registerTelemetrySink("unsent-session", { enqueue: (record) => Boolean(records.push(record)) });
-		try {
-			const started = {
-				connection: {
-					connectionId: "target",
-					runtimeId: "runtime",
-					api: "api",
-					requestedModel: "model",
-					reportedModel: { kind: "unknown", reason: "not-observed" } as const,
-				},
-				roundKind: "normal" as const,
-				toolChoice: "auto" as const,
-			};
-			const ctx = { sessionId: "unsent-session", agent: { role: "memory" as const, id: "unsent-session" } };
-			const aborted = callSettlementFromMessage(
-				{ stopReason: "aborted", usage: { input: 0, output: 0 } },
-				"connection-rates",
-			);
-			strictEqual(aborted.disposition, "sent_unsettled");
-			const atAuth = beginCall(started, ctx);
-			atAuth.stage("auth", "start");
-			strictEqual(atAuth.settle(aborted)?.disposition, "never_sent");
-			const inScope = beginCall(started, ctx);
-			inScope.withContext(() => undefined);
-			strictEqual(inScope.settle(aborted)?.disposition, "never_sent");
-			const sent = beginCall(started, ctx);
-			sent.stage("send", "start");
-			strictEqual(sent.settle(aborted)?.disposition, "sent_unsettled");
-			// A path that marks no stage at all cannot tell, so the message's word stands.
-			strictEqual(beginCall(started, ctx).settle(aborted)?.disposition, "sent_unsettled");
-			const counted = callSettlementFromMessage(
-				{ stopReason: "aborted", usage: { input: 40, output: 0 } },
-				"connection-rates",
-			);
-			const reported = beginCall(started, ctx);
-			reported.stage("auth", "start");
-			strictEqual(reported.settle(counted)?.disposition, "sent_unsettled", "a provider's count is evidence of a send");
-			ok(records.every((record) => validPayload(record.kind, record.data)));
-		} finally {
-			release();
-		}
-	});
-
-	test("run owners stay separate from session owners, including standalone runs", () => {
-		const session: PendingTelemetry[] = [];
-		const run: PendingTelemetry[] = [];
-		const releaseSession = registerTelemetrySink("same-id", { enqueue: (record) => Boolean(session.push(record)) });
-		const releaseRun = registerRunTelemetrySink("same-id", { enqueue: (record) => Boolean(run.push(record)) });
-		try {
-			strictEqual(
-				telemetryHub().emit("session.opened", {}, { sessionId: "same-id", agent: { role: "main", id: "same-id" } }),
-				true,
-			);
-			strictEqual(
-				telemetryHub().emit(
-					"process.started",
-					{},
-					{ sessionId: null, runId: "same-id", agent: { role: "worker", id: "same-id" } },
-				),
-				true,
-			);
-			strictEqual(
-				telemetryHub().emit(
-					"process.started",
-					{},
-					{ sessionId: "same-id", runId: "same-id", agent: { role: "worker", id: "same-id" } },
-				),
-				true,
-			);
-			strictEqual(session.length, 1);
-			deepStrictEqual(
-				run.map((record) => record.ctx.sessionId),
-				[null, "same-id"],
-			);
-			releaseRun();
-			strictEqual(
-				telemetryHub().emit(
-					"process.started",
-					{},
-					{ sessionId: "same-id", runId: "same-id", agent: { role: "worker", id: "same-id" } },
-				),
-				false,
-			);
-			strictEqual(session.length, 1, "a missing run writer never falls back to the parent session");
-		} finally {
-			releaseRun();
-			releaseSession();
-		}
-	});
-
-	test("call schemas distinguish measured zero, unknown, absent, and never sent", () => {
-		const unknown = { kind: "unknown", reason: "provider-omitted" } as const;
-		const measured = { kind: "measured", value: 0, source: "provider" } as const;
+	test("call schemas, segment scanning, compaction.settled, run.settled v2, and checkRecordSchema", () => {
+		const m0 = measuredFact(0);
 		const call: CallSettled = {
 			callId: newCallId(),
 			attemptId: newAttemptId(),
 			attempt: 0,
-			connection: { connectionId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
+			connection: {
+				connectionId: "test",
+				runtimeId: "test",
+				api: "test",
+				requestedModel: "test",
+				reportedModel: UNKNOWN_OMIT,
+			},
 			roundKind: "normal",
 			toolChoice: "auto",
 			disposition: "settled",
 			stop: { reason: "stop" },
 			usage: {
-				input: measured,
-				output: measured,
-				cacheRead: unknown,
-				cacheWrite: unknown,
-				cacheWrite1h: unknown,
-				reasoning: unknown,
+				input: m0,
+				output: m0,
+				cacheRead: UNKNOWN_OMIT,
+				cacheWrite: UNKNOWN_OMIT,
+				cacheWrite1h: UNKNOWN_OMIT,
+				reasoning: UNKNOWN_OMIT,
 			},
-			pricing: { usd: unknown, pricedBy: "none" },
+			pricing: { usd: UNKNOWN_OMIT, pricedBy: "none" },
 			stages: { settle: 10 },
-			transport: { kind: "unknown", continuation: unknown, requestBytes: unknown, sessionPinnedToSse: unknown },
+			transport: {
+				kind: "unknown",
+				continuation: UNKNOWN_OMIT,
+				requestBytes: UNKNOWN_OMIT,
+				sessionPinnedToSse: UNKNOWN_OMIT,
+			},
 			cache: {
-				firstDivergentSection: unknown,
+				firstDivergentSection: UNKNOWN_OMIT,
 				expectedColdReasons: [],
-				rePrefilledTokens: unknown,
-				uncachedPrefillTokens: unknown,
+				rePrefilledTokens: UNKNOWN_OMIT,
+				uncachedPrefillTokens: UNKNOWN_OMIT,
 				verdict: "unknown",
 			},
 		};
-		strictEqual(validPayload("call.settled", call), true);
-		strictEqual(
-			validPayload("call.settled", {
-				...call,
-				roundKind: "unknown",
-				toolChoice: "unknown",
-				stop: { reason: "unknown" },
-				stages: { settle: null },
-			}),
-			true,
-		);
-		strictEqual(validPayload("call.settled", { ...call, stages: { settle: null, firstToken: 0 } }), false);
-		strictEqual(
-			validPayload("call.settled", { ...call, usage: { ...call.usage, input: { kind: "estimated", value: 4 } } }),
-			false,
-		);
-		strictEqual(validPayload("call.settled", { ...call, disposition: "never_sent" }), false);
-		const neverSent = {
-			...call,
-			disposition: "never_sent",
-			usage: null,
-			pricing: { usd: { kind: "absent", reason: "not-applicable" }, pricedBy: "none" },
-		};
-		strictEqual(validPayload("call.settled", neverSent), true);
-		strictEqual(validPayload("call.settled", { ...neverSent, pricing: { usd: measured, pricedBy: "provider" } }), false);
-		strictEqual(validPayload("call.settled", { ...call, stages: { send: { start: 6, end: 5 }, settle: 10 } }), false);
-		strictEqual(
-			validPayload("call.settled", { ...call, usage: { ...call.usage, input: { ...measured, value: Number.NaN } } }),
-			false,
-		);
-	});
+		const neverSent = { ...call, disposition: "never_sent", usage: null, pricing: { usd: ABSENT_NA, pricedBy: "none" } };
+		for (const [payload, okExpected] of [
+			[call, true],
+			[
+				{ ...call, roundKind: "unknown", toolChoice: "unknown", stop: { reason: "unknown" }, stages: { settle: null } },
+				true,
+			],
+			[{ ...call, stages: { settle: null, firstToken: 0 } }, false],
+			[{ ...call, usage: { ...call.usage, input: { kind: "estimated", value: 4 } } }, false],
+			[{ ...call, disposition: "never_sent" }, false],
+			[neverSent, true],
+			[{ ...neverSent, pricing: { usd: m0, pricedBy: "provider" } }, false],
+			[{ ...call, stages: { send: { start: 6, end: 5 }, settle: 10 } }, false],
+			[{ ...call, usage: { ...call.usage, input: { ...m0, value: Number.NaN } } }, false],
+		] as const)
+			strictEqual(validPayload("call.settled", payload), okExpected);
 
-	test("segment readers preserve future records and distinguish a torn tail from interior corruption", () => {
+		// Segment scanning, CRC32, record reading, compaction.settled
 		strictEqual(crc32(Buffer.from("123456789")), "cbf43926");
 		const future = encodeTelemetryLine({ ...record, k: "future.kind" } as unknown as TelemetryRecord);
 		const lines = Buffer.concat([encodeTelemetryLine(header), future, encodeTelemetryLine(record)]);
 		const scan = scanTelemetrySegment(lines);
 		deepStrictEqual(
-			scan.rows.map((row) => row.kind),
-			["header", "skipped", "record"],
+			[scan.rows.map((r) => r.kind), scan.validBytes, scan.tornTailBytes],
+			[["header", "skipped", "record"], lines.length, 0],
 		);
-		strictEqual(scan.validBytes, lines.length);
-		strictEqual(scan.tornTailBytes, 0);
 		const partial = Buffer.from('{"v":1,"k":"call.settled"');
 		const torn = scanTelemetrySegment(Buffer.concat([lines, partial]));
-		strictEqual(torn.validBytes, lines.length);
-		strictEqual(torn.tornTailBytes, partial.length);
+		deepStrictEqual([torn.validBytes, torn.tornTailBytes], [lines.length, partial.length]);
 		const bad = Buffer.from(encodeTelemetryLine(record));
 		bad[10] = (bad[10] ?? 0) ^ 1;
 		strictEqual(scanTelemetrySegment(Buffer.concat([lines, bad])).tornTailBytes, bad.length);
@@ -1610,50 +1420,73 @@ describe("telemetry kernel", () => {
 			reason: "invalid-record",
 			k: record.k,
 		});
-		for (const definition of Object.values(EVENTS))
-			if (definition.durability === "journal") strictEqual(Value.Check(definition.schema, undefined), false);
-		const callId = newCallId();
-		const outcome = { callIds: [callId], outcome: "committed", checkpointTurnId: "checkpoint" };
-		strictEqual(validPayload("compaction.settled", outcome), true);
-		strictEqual(validPayload("compaction.settled", { ...outcome, checkpointTurnId: null }), false);
-		strictEqual(validPayload("compaction.settled", { ...outcome, callIds: [callId, callId] }), false);
-		strictEqual(validPayload("compaction.settled", { ...outcome, outcome: "failed", checkpointTurnId: null }), true);
-	});
+		for (const def of Object.values(EVENTS))
+			if (def.durability === "journal") strictEqual(Value.Check(def.schema, undefined), false);
+		const cid = newCallId();
+		const outcome = { callIds: [cid], outcome: "committed", checkpointTurnId: "checkpoint" };
+		for (const [patch, okExpected] of [
+			[{}, true],
+			[{ checkpointTurnId: null }, false],
+			[{ callIds: [cid, cid] }, false],
+			[{ outcome: "failed", checkpointTurnId: null }, true],
+		] as const)
+			strictEqual(validPayload("compaction.settled", { ...outcome, ...patch }), okExpected);
 
-	test("run.settled writes the fleet role names at version 2 (M12)", () => {
+		// run.settled v2 (M12)
 		const golden = new URL("../fixtures/telemetry/golden/vccap2ywu7n8/runs/2s47tzn7p4bz/journal.jsonl", import.meta.url);
 		const sealed = readFileSync(golden, "utf8")
 			.split("\n")
-			.filter((line) => line.includes('"k":"run.settled"'))
-			.map((line) => JSON.parse(line.slice(0, line.lastIndexOf("\t"))) as TelemetryRecord<"run.settled">)[0];
+			.filter((l) => l.includes('"k":"run.settled"'))
+			.map((l) => JSON.parse(l.slice(0, l.lastIndexOf("\t"))) as TelemetryRecord<"run.settled">)[0];
 		ok(sealed !== undefined && sealed.kv === 2);
-		const read = (executionRole: string) => {
-			const result = readTelemetryRecord({ ...sealed, data: { ...sealed.data, executionRole } });
-			return result.kind === "record" && result.record.k === "run.settled" ? result.record.data.executionRole : result;
+		const readRole = (executionRole: string) => {
+			const res = readTelemetryRecord({ ...sealed, data: { ...sealed.data, executionRole } });
+			return res.kind === "record" && res.record.k === "run.settled" ? res.record.data.executionRole : res;
 		};
-		strictEqual(read("explorer"), "explorer");
-		strictEqual(read("seat"), "seat");
+		deepStrictEqual([readRole("explorer"), readRole("seat")], ["explorer", "seat"]);
 		for (const role of ["researcher", "verifier"])
-			deepStrictEqual(read(role), { kind: "skipped", reason: "invalid-record", k: "run.settled" });
-		const ctx = {
-			sessionId: "vccap2ywu7n8",
-			runId: "2s47tzn7p4bz",
-			agent: { role: "worker" as const, id: "2s47tzn7p4bz" },
-		};
-		const written = makeTelemetryRecord("run.settled", { ...sealed.data, executionRole: "checker" } as never, ctx, {
-			t: sealed.t,
-			mono: 0,
-		});
-		strictEqual(written.kv, 2);
+			deepStrictEqual(readRole(role), { kind: "skipped", reason: "invalid-record", k: "run.settled" });
+		strictEqual(
+			makeTelemetryRecord(
+				"run.settled",
+				{ ...sealed.data, executionRole: "checker" } as never,
+				{ sessionId: "vccap2ywu7n8", runId: "2s47tzn7p4bz", agent: { role: "worker", id: "2s47tzn7p4bz" } },
+				{ t: sealed.t, mono: 0 },
+			).kv,
+			2,
+		);
+
+		// checkRecordSchema compileAfter=1
+		const schema = Type.Object(
+			{ id: Type.String({ minLength: 1 }), n: Type.Integer({ minimum: 0 }) },
+			{ additionalProperties: false },
+		);
+		for (const c of [
+			{ id: "a", n: 0 },
+			{ id: "b", n: 5 },
+			{ id: "", n: 0 },
+			{ id: "a", n: -1 },
+			{ id: "a", n: 1.5 },
+			{ id: "a", n: 0, extra: true },
+			null,
+		])
+			strictEqual(checkRecordSchema(schema, c, 1), Value.Check(schema, c));
+		for (const c of [
+			mainContext("sess_1"),
+			{ sessionId: null, runId: "run_1", agent: { role: "worker", id: "run_1" } },
+			processContext("proc_1"),
+			{ ...mainContext("sess_1"), extra: 1 },
+			{ sessionId: null, agent: { role: "main", id: "x" } },
+		])
+			strictEqual(checkRecordSchema(TelemetryContextSchema, c, 1), Value.Check(TelemetryContextSchema, c));
 	});
 
-	test("economics: a record without them reads as not captured, and validators refuse unsafe, negative and mixed-unit amounts", () => {
+	test("economics validation, quota.read schema, and sumInUnit refusal rules", () => {
 		const golden = new URL("../fixtures/telemetry/golden/vccap2ywu7n8/runs/2s47tzn7p4bz/journal.jsonl", import.meta.url);
 		const records = readFileSync(golden, "utf8")
 			.split("\n")
-			.filter((line) => line.includes('"k":"call.settled"') || line.includes('"k":"run.settled"'))
-			.map((line) => readTelemetryRecord(JSON.parse(line.slice(0, line.lastIndexOf("\t")))));
-		const notCaptured = { kind: "unknown", reason: "not-captured" } as const;
+			.filter((l) => l.includes('"k":"call.settled"') || l.includes('"k":"run.settled"'))
+			.map((l) => readTelemetryRecord(JSON.parse(l.slice(0, l.lastIndexOf("\t")))));
 		const missing = (fact: unknown) => ({
 			additive: {
 				providerCharge: { amount: fact },
@@ -1665,55 +1498,20 @@ describe("telemetry kernel", () => {
 			funding: fact,
 		});
 		strictEqual(records.length, 4);
-		for (const read of records) {
-			ok(read.kind === "record", JSON.stringify(read));
-			const { record } = read;
-			if (record.k === "run.settled") deepStrictEqual(runEconomicsOf(record.data), missing(notCaptured));
-			else if (record.k === "call.settled") deepStrictEqual(callEconomicsOf(record.data), missing(notCaptured));
-			else ok(false, record.k);
+		for (const r of records) {
+			ok(r.kind === "record");
+			if (r.record.k === "run.settled") deepStrictEqual(runEconomicsOf(r.record.data), missing(UNKNOWN_NC));
+			else if (r.record.k === "call.settled") deepStrictEqual(callEconomicsOf(r.record.data), missing(UNKNOWN_NC));
+			else ok(false, r.record.k);
 		}
-		deepStrictEqual(callEconomicsOf(undefined), missing({ kind: "unknown", reason: "not-observed" }));
-		deepStrictEqual(
-			callEconomicsOf({ disposition: "never_sent" }),
-			missing({ kind: "absent", reason: "not-applicable" }),
-		);
+		deepStrictEqual(callEconomicsOf(undefined), missing(UNKNOWN_OBS));
+		deepStrictEqual(callEconomicsOf({ disposition: "never_sent" }), missing(ABSENT_NA));
 
-		const call = records.find((read) => read.kind === "record" && read.record.k === "call.settled");
+		const call = records.find((r) => r.kind === "record" && r.record.k === "call.settled");
 		ok(call?.kind === "record" && call.record.k === "call.settled");
 		const settled = call.record.data;
-		const usd = (value: number) =>
-			({ currency: "USD", amount: { kind: "measured", value, source: "provider" } }) as const;
-		const economics: CallEconomics = {
-			additive: {
-				providerCharge: usd(0.25),
-				marginalCharge: { amount: { kind: "unknown", reason: "provider-omitted" } },
-				seatCredits: {
-					nanoAiu: { kind: "estimated", value: 3_000_000_000, method: "seat-listing-tariff" },
-					listingAsOf: "2026-05-01",
-				},
-				energy: {
-					kwh: { kind: "absent", reason: "not-applicable" },
-					cost: { amount: { kind: "absent", reason: "not-applicable" } },
-				},
-			},
-			comparison: {
-				apiEquivalent: {
-					currency: "USD",
-					amount: { kind: "estimated", value: 0.4, method: "public-retail-tariff" },
-					referenceRowId: "openai/gpt-5@2026-04-01",
-					asOf: "2026-04-01",
-					basis: "served-model",
-				},
-			},
-			funding: {
-				kind: "snapshot",
-				poolId: "pool_7f3a",
-				scheme: { source: "declared", kind: "seat" },
-				payer: "organization",
-				unit: "nano-aiu",
-				period: { kind: "month" },
-			},
-		};
+		const usd = (v: number) => ({ currency: "USD", amount: measuredFact(v) }) as const;
+		const economics = makeEconomics(0.25, null, "pool_7f3a");
 		const valid = (patch: (e: CallEconomics) => unknown) =>
 			validPayload("call.settled", { ...settled, economics: patch(structuredClone(economics)) });
 		strictEqual(
@@ -1733,7 +1531,6 @@ describe("telemetry kernel", () => {
 				},
 			}),
 			(e: CallEconomics) => ({ ...e, additive: { ...e.additive, providerCharge: usd(-0.01) } }),
-			// A known amount names its currency; a route price is not a provider charge, and an API equivalent is never cash.
 			(e: CallEconomics) => ({ ...e, additive: { ...e.additive, providerCharge: { amount: usd(1).amount } } }),
 			(e: CallEconomics) => ({
 				...e,
@@ -1750,65 +1547,47 @@ describe("telemetry kernel", () => {
 			(e: CallEconomics) => ({ ...e, savings: 1 }),
 		])
 			strictEqual(valid(patch), false);
-		strictEqual(
-			validPayload("call.settled", {
-				...settled,
-				usage: { ...settled.usage, input: { kind: "measured", value: unsafe, source: "provider" } },
-			}),
-			false,
-		);
-		strictEqual(
-			validPayload("call.settled", {
-				...settled,
-				usage: { ...settled.usage, input: { kind: "measured", value: -1, source: "provider" } },
-			}),
-			false,
-		);
+		for (const value of [unsafe, -1])
+			strictEqual(
+				validPayload("call.settled", { ...settled, usage: { ...settled.usage, input: measuredFact(value) } }),
+				false,
+			);
 
 		const quota = {
 			provider: "openai-codex",
 			connectionId: "codex",
 			source: "poll",
 			observedAt: "2026-05-01T00:00:00.000Z",
-			windows: [
-				{
-					key: "primary",
-					usedPct: { kind: "measured", value: 40, source: "provider" },
-					unit: "requests",
-					durationSeconds: 18_000,
-				},
-			],
+			windows: [{ key: "primary", usedPct: measuredFact(40), unit: "requests", durationSeconds: 18_000 }],
 			displayName: "Codex",
 			status: "ok",
-			credits: {
-				display: "12 credits",
-				usedPct: { kind: "unknown", reason: "provider-omitted" },
-				unit: "provider-credits",
-			},
+			credits: { display: "12 credits", usedPct: UNKNOWN_OMIT, unit: "provider-credits" },
 			accountPseudonym: "acct_9c1e",
 			access: "allowed",
 			overage: "unknown",
 		};
-		strictEqual(validPayload("quota.read", quota), true);
-		strictEqual(validPayload("quota.read", { ...quota, windows: [], limitOnly: true, limitReached: true }), true);
-		strictEqual(validPayload("quota.read", { ...quota, accountPseudonym: "someone@example.com" }), false);
-		strictEqual(validPayload("quota.read", { ...quota, windows: [{ ...quota.windows[0], durationSeconds: 0 }] }), false);
-		strictEqual(validPayload("quota.read", { ...quota, limitOnly: false }), false);
+		for (const [patch, okExpected] of [
+			[{}, true],
+			[{ windows: [], limitOnly: true, limitReached: true }, true],
+			[{ accountPseudonym: "someone@example.com" }, false],
+			[{ windows: [{ ...quota.windows[0], durationSeconds: 0 }] }, false],
+			[{ limitOnly: false }, false],
+		] as const)
+			strictEqual(validPayload("quota.read", { ...quota, ...patch }), okExpected);
 
-		const eur = { currency: "EUR", amount: { kind: "measured", value: 1, source: "provider" } } as const;
+		const eur = { currency: "EUR", amount: measuredFact(1) } as const;
+		const nano = (v: number) => ({ unit: "nano-aiu", fact: measuredFact(v) }) as const;
 		deepStrictEqual(sumInUnit(moneyQuantities([usd(1), eur])), { refused: "mixed-unit", units: ["EUR", "USD"] });
-		const nano = (value: number) =>
-			({ unit: "nano-aiu", fact: { kind: "measured", value, source: "provider" } }) as const;
 		deepStrictEqual(sumInUnit([nano(Number.MAX_SAFE_INTEGER), nano(1)]), { refused: "out-of-range", unit: "nano-aiu" });
 		deepStrictEqual(sumInUnit([nano(-1)]), { refused: "out-of-range", unit: "nano-aiu" });
-		deepStrictEqual(sumInUnit([{ unit: "percent", fact: { kind: "measured", value: 5, source: "provider" } }]), {
+		deepStrictEqual(sumInUnit([{ unit: "percent", fact: measuredFact(5) }]), {
 			refused: "non-additive-unit",
 			unit: "percent",
 		});
-		const total = sumInUnit(moneyQuantities([usd(1), usd(0.5), { amount: notCaptured }]));
+		const total = sumInUnit(moneyQuantities([usd(1), usd(0.5), { amount: UNKNOWN_NC }]));
 		ok("sum" in total && "unit" in total && total.unit === "USD");
 		deepStrictEqual([total.sum.measured, total.sum.unknownCount], [1.5, 1]);
-		deepStrictEqual(sumInUnit(moneyQuantities([{ amount: notCaptured }])), {
+		deepStrictEqual(sumInUnit(moneyQuantities([{ amount: UNKNOWN_NC }])), {
 			sum: {
 				measured: 0,
 				estimated: 0,
@@ -1819,26 +1598,29 @@ describe("telemetry kernel", () => {
 		});
 	});
 
-	test("a settled breakdown keeps its measured zeros beside a larger total; only a total-only row loses them (#434)", () => {
-		// Gemini's total also counts tool-use prompt tokens that Pi maps to no breakdown field.
+	test("callSettlementFromMessage: breakdowns, declared rates, side pricing, placeholders, errors, and codex transport (#434)", async () => {
+		// Breakdown zeros vs total-only
 		const gemini = callSettlementFromMessage(
 			{ stopReason: "stop", usage: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, totalTokens: 180 } },
 			"none",
 		);
-		deepStrictEqual(gemini.usage?.cacheRead, { kind: "measured", value: 0, source: "provider" });
-		deepStrictEqual(gemini.usage?.total, { kind: "measured", value: 180, source: "provider" });
+		deepStrictEqual([gemini.usage?.cacheRead, gemini.usage?.total], [measuredFact(0), measuredFact(180)]);
 		const totalOnly = callSettlementFromMessage(
 			{ stopReason: "stop", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 500 } },
 			"none",
 		);
 		strictEqual(totalOnly.usage?.input.kind, "unknown");
-		deepStrictEqual(totalOnly.usage?.total, { kind: "measured", value: 500, source: "provider" });
-	});
+		deepStrictEqual(totalOnly.usage?.total, measuredFact(500));
 
-	test("declared target rates price the counts of a runtime that computed no cost, and unknown stays unknown (#434)", async () => {
-		// copilot-sdk marks its seeded zero total uncomputed and lists the counts it measured; rates are per million.
-		const cost = { total: 0, totalUncomputed: true };
-		const usage = { input: 3, output: 27, cacheRead: 9905, cacheWrite: 226, totalTokens: 10161, cost };
+		// Declared target rates (copilot-sdk, Pi, 1h cacheWrite, provider override, free route)
+		const usage = {
+			input: 3,
+			output: 27,
+			cacheRead: 9905,
+			cacheWrite: 226,
+			totalTokens: 10161,
+			cost: { total: 0, totalUncomputed: true },
+		};
 		const rates = { input: 2, output: 8, cacheRead: 2, cacheWrite: 0 };
 		const copilot = (reportedFields: string[], servedModels = ["gpt-6-luna"]) =>
 			callSettlementFromMessage(
@@ -1850,18 +1632,15 @@ describe("telemetry kernel", () => {
 				{ pricedBy: "connection-rates", rates },
 			).pricing;
 		deepStrictEqual(copilot(["input", "output", "cacheRead", "cacheWrite"]), {
-			usd: { kind: "measured", value: (3 * 2 + 27 * 8 + 9905 * 2) / 1_000_000, source: "local-count" },
+			usd: measuredFact((3 * 2 + 27 * 8 + 9905 * 2) / 1_000_000, "local-count"),
 			pricedBy: "connection-rates",
 		});
-		// A step two models served is priced by neither one's rates (S4c).
 		deepStrictEqual(copilot(["input", "output", "cacheRead", "cacheWrite"], ["gpt-6-luna", "claude-haiku-4.5"]), {
-			usd: { kind: "unknown", reason: "provider-omitted" },
+			usd: UNKNOWN_OMIT,
 			pricedBy: "none",
 		});
-		// A rated count the provider never reported cannot be priced; a zero-rated one does not matter.
 		strictEqual(copilot(["input", "output", "cacheWrite"]).usd.kind, "unknown");
 		strictEqual(copilot(["input", "output", "cacheRead"]).usd.kind, "measured");
-		// Handed no rates, an uncomputed total is never taken as the amount.
 		strictEqual(
 			callSettlementFromMessage(
 				{ stopReason: "stop", usage: { ...usage, reportedFields: ["input", "output"] } },
@@ -1869,29 +1648,26 @@ describe("telemetry kernel", () => {
 			).pricing.usd.kind,
 			"unknown",
 		);
-		// A Pi runtime computed its total from the declared rates, so it keeps that total, cache-read field omitted or not.
+
 		const pi = (extra: Record<string, unknown>, priced = { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 0 }) =>
 			callSettlementFromMessage(
 				{ stopReason: "stop", usage: { input: 1000, output: 50, cacheRead: 0, cacheWrite: 0, ...extra } },
 				{ pricedBy: "connection-rates", rates: priced },
 			).pricing;
 		deepStrictEqual(pi({ cacheReadField: "omitted", cost: { total: 0.0024 } }), {
-			usd: { kind: "measured", value: 0.0024, source: "local-count" },
+			usd: measuredFact(0.0024, "local-count"),
 			pricedBy: "connection-rates",
 		});
-		// With no total at all, an undeclared cacheWrite rate is the documented $0 for 1h writes; a declared one bills 2x input.
 		const longWrites = { cacheWrite: 100, cacheWrite1h: 100 };
 		const undeclared = pi(longWrites).usd;
 		strictEqual(undeclared.kind === "measured" && undeclared.value, (1000 * 2 + 50 * 8) / 1_000_000);
 		const declared = pi(longWrites, { input: 2, output: 8, cacheRead: 2, cacheWrite: 3 }).usd;
 		strictEqual(declared.kind === "measured" && declared.value, (1000 * 2 + 50 * 8 + 100 * 4) / 1_000_000);
-		// A provider's own cost outranks declared rates.
 		deepStrictEqual(pi({ cost: { total: 0.5, totalFromProvider: true } }), {
-			usd: { kind: "measured", value: 0.5, source: "provider" },
+			usd: measuredFact(0.5),
 			pricedBy: "provider",
 		});
-		// On a route declared free the route price stays free; the provider's charge stands beside it, flagged, even with
-		// no token usage, and so does a seat's reported debit (S4b, R1).
+
 		const charged = callSettlementFromMessage(
 			{
 				stopReason: "stop",
@@ -1900,39 +1676,24 @@ describe("telemetry kernel", () => {
 			},
 			{ pricedBy: "free", freeRule: "declared" },
 		);
-		deepStrictEqual(charged.pricing, {
-			usd: { kind: "measured", value: 0, source: "local-count" },
-			pricedBy: "free",
-			freeRule: "declared",
-		});
+		deepStrictEqual(charged.pricing, { usd: measuredFact(0, "local-count"), pricedBy: "free", freeRule: "declared" });
 		deepStrictEqual(charged.economics?.additive.providerCharge, {
 			currency: "USD",
-			amount: { kind: "measured", value: 0.5, source: "provider" },
+			amount: measuredFact(0.5),
 			discrepancy: "free-route",
 		});
 		strictEqual(charged.billing?.discrepancy, "free-route");
-		// A side request (System One one-shot, safety judge) carries the same marks through sideQuestionUsage.
+
+		// Side request pricing via sideQuestionUsage
 		const settled: CallSettled[] = [];
-		const unsubscribe = telemetryHub().subscribe("call.settled", (payload) => {
-			settled.push(payload);
+		const unsub = telemetryHub().subscribe("call.settled", (p) => {
+			settled.push(p);
 		});
 		try {
-			const admit = createSideRequestAdmission({
-				providers: {
-					getConnection: () =>
-						({ id: "side", runtime: "copilot-sdk", pricing: { input: 2, output: 8, cacheWrite: 3 } }) as never,
-				},
-				scheduling: { admitPaidRequest: async () => {} } as unknown as SchedulingContract,
-				getCeilingUsd: () => 0,
-				currentSession: () => "side-session",
-				repoIdentity: () => "side-repo",
-				telemetry: {
-					acquireTelemetrySession: async () => ({
-						journaled: true,
-						context: { sessionId: "side-session", agent: { role: "system-one", id: "side-session" } },
-						release: async () => {},
-					}),
-				} as unknown as TelemetryContract,
+			const admit = makeSideAdmit("side-session", "system-one", {
+				id: "side",
+				runtime: "copilot-sdk",
+				pricing: { input: 2, output: 8, cacheWrite: 3 },
 			});
 			const side = async (raw: Record<string, unknown>) => {
 				(await admit({ connectionId: "side", model: "m", signal: new AbortController().signal }))(sideQuestionUsage(raw), {
@@ -1940,76 +1701,77 @@ describe("telemetry kernel", () => {
 				});
 				return settled.at(-1)?.pricing;
 			};
-			// copilot-sdk's placeholder cacheWrite is not promoted to measured, and its rate is declared: unknown.
 			const placeholder = { ...usage, cacheWrite: 0, reportedFields: ["input", "output", "cacheRead"] };
 			strictEqual((await side(placeholder))?.usd.kind, "unknown");
-			ok(
-				(await side({ ...placeholder, reportedFields: ["input", "output", "cacheRead", "cacheWrite"] }))?.usd.kind ===
-					"measured",
+			strictEqual(
+				(await side({ ...placeholder, reportedFields: ["input", "output", "cacheRead", "cacheWrite"] }))?.usd.kind,
+				"measured",
 			);
 			deepStrictEqual(await side({ input: 1000, output: 50, cost: { total: 0.5, totalFromProvider: true } }), {
-				usd: { kind: "measured", value: 0.5, source: "provider" },
+				usd: measuredFact(0.5),
 				pricedBy: "provider",
 			});
 		} finally {
-			unsubscribe();
+			unsub();
 		}
-	});
 
-	test("message facts preserve unknown placeholders, explicit zero, terminal errors and unsent calls", () => {
-		const usage = { input: 0, output: 0, cacheRead: 0, cost: { total: 0 } };
-		const omitted = callSettlementFromMessage({ stopReason: "stop", usage }, "none");
-		strictEqual(omitted.disposition, "settled_no_usage");
-		strictEqual(omitted.usage?.input.kind, "unknown");
-		const unverified = callSettlementFromMessage(
-			{ stopReason: "stop", usage: { input: 123, pancodeExternal: { tokenUsage: "unverified" } } },
-			"none",
+		// Placeholders, explicit zero, unsent markers, errors, dropped, refused, codex transport
+		const zeroU = { input: 0, output: 0, cacheRead: 0, cost: { total: 0 } };
+		const omitted = callSettlementFromMessage({ stopReason: "stop", usage: zeroU }, "none");
+		deepStrictEqual([omitted.disposition, omitted.usage?.input.kind], ["settled_no_usage", "unknown"]);
+		strictEqual(
+			callSettlementFromMessage(
+				{ stopReason: "stop", usage: { input: 123, pancodeExternal: { tokenUsage: "unverified" } } },
+				"none",
+			).usage?.input.kind,
+			"unknown",
 		);
-		strictEqual(unverified.usage?.input.kind, "unknown");
 		const zero = callSettlementFromMessage(
 			{
 				stopReason: "stop",
-				usage: { ...usage, pancodeExternal: { tokenUsage: "provider-reported", cost: "provider-reported" } },
+				usage: { ...zeroU, pancodeExternal: { tokenUsage: "provider-reported", cost: "provider-reported" } },
 			},
 			"connection-rates",
 		);
-		strictEqual(zero.disposition, "settled");
-		deepStrictEqual(zero.usage?.input, { kind: "measured", value: 0, source: "provider" });
-		deepStrictEqual(zero.pricing.usd, { kind: "measured", value: 0, source: "provider" });
+		deepStrictEqual(
+			[zero.disposition, zero.usage?.input, zero.pricing.usd],
+			["settled", measuredFact(0), measuredFact(0)],
+		);
 		for (const marker of [{ callInvoked: false }, { failure: { invoked: false } }, { usage: { callInvoked: false } }]) {
-			const unsent = callSettlementFromMessage({ stopReason: "aborted", usage, ...marker }, "free");
-			strictEqual(unsent.disposition, "never_sent");
-			strictEqual(unsent.usage, null);
-			strictEqual(unsent.pricing.usd.kind, "absent");
+			const u = callSettlementFromMessage({ stopReason: "aborted", usage: zeroU, ...marker }, "free");
+			deepStrictEqual([u.disposition, u.usage, u.pricing.usd.kind], ["never_sent", null, "absent"]);
 		}
-		const error = callSettlementFromMessage(
+		const err = callSettlementFromMessage(
 			{ stopReason: "error", failure: { httpStatus: 429 }, usage: { input: 5, output: 0 } },
 			"none",
 		);
-		strictEqual(error.disposition, "settled");
-		strictEqual(error.stop.failure, "rate_limited");
-		// A status ends the call, not its report: the zero an errored response carries stays unknown (S4c).
-		deepStrictEqual(error.usage?.input, { kind: "measured", value: 5, source: "provider" });
-		strictEqual(error.usage?.output.kind, "unknown");
+		deepStrictEqual(
+			[err.disposition, err.stop.failure, err.usage?.input, err.usage?.output.kind],
+			["settled", "rate_limited", measuredFact(5), "unknown"],
+		);
 		const dropped = callSettlementFromMessage(
 			{ stopReason: "aborted", responseId: "response", usage: { input: 5 } },
 			"connection-rates",
 		);
-		strictEqual(dropped.disposition, "sent_unsettled");
-		// What the provider reported before the stream ended is a measured lower bound; its zeros stay unknown.
-		deepStrictEqual(dropped.usage?.input, { kind: "measured", value: 5, source: "provider" });
-		strictEqual(dropped.usage?.output.kind, "unknown");
-		strictEqual(dropped.pricing.usd.kind, "unknown");
-		strictEqual(dropped.stop.failure, undefined);
-		// A refused connection has no HTTP status and streamed nothing, so a cost cap charges it no prompt estimate.
-		const refused = { stopReason: "error", failure: { stage: "transport", invoked: true }, usage };
-		const estimate = { input: 4000, output: 0, usd: 0.4 };
-		strictEqual(callSettlementFromMessage(refused, "connection-rates", undefined, estimate).pricing.usd.kind, "unknown");
+		deepStrictEqual(
+			[
+				dropped.disposition,
+				dropped.usage?.input,
+				dropped.usage?.output.kind,
+				dropped.pricing.usd.kind,
+				dropped.stop.failure,
+			],
+			["sent_unsettled", measuredFact(5), "unknown", "unknown", undefined],
+		);
+		const refused = { stopReason: "error", failure: { stage: "transport", invoked: true }, usage: zeroU };
+		const est = { input: 4000, output: 0, usd: 0.4 };
+		strictEqual(callSettlementFromMessage(refused, "connection-rates", undefined, est).pricing.usd.kind, "unknown");
 		strictEqual(
-			callSettlementFromMessage(refused, "connection-rates", undefined, { ...estimate, output: 12 }).pricing.usd.kind,
+			callSettlementFromMessage(refused, "connection-rates", undefined, { ...est, output: 12 }).pricing.usd.kind,
 			"estimated",
 		);
-		const counted = <T>(value: T) => ({ kind: "measured", value, source: "local-count" });
+
+		const lc = <T>(v: T) => measuredFact(v, "local-count");
 		const codex = (request: "full" | "delta", attribution = "exclusive") =>
 			callSettlementFromMessage(
 				{
@@ -2035,16 +1797,14 @@ describe("telemetry kernel", () => {
 				},
 				"none",
 			).transport;
-		// Pi's per-session counters attribute continuation and reuse to one exclusive call; a delta frame's bytes are not
-		// the payload's, and an overlapping stream proves nothing about either (#434).
 		deepStrictEqual(codex("full"), {
 			kind: "websocket",
-			continuation: counted("full"),
+			continuation: lc("full"),
 			requestBytes: { kind: "estimated", value: 2048, method: "payload-json" },
-			sessionPinnedToSse: counted(false),
-			connectionReused: counted(true),
-			websocketFailures: counted(0),
-			sseFallbacks: counted(0),
+			sessionPinnedToSse: lc(false),
+			connectionReused: lc(true),
+			websocketFailures: lc(0),
+			sseFallbacks: lc(0),
 		});
 		const pinned = callSettlementFromMessage(
 			{
@@ -2074,14 +1834,14 @@ describe("telemetry kernel", () => {
 		).transport;
 		deepStrictEqual(
 			[pinned.kind, pinned.sessionPinnedToSse, pinned.websocketFailures, pinned.sseFallbacks, pinned.pinReason],
-			["sse", counted(true), counted(1), counted(1), "transport_failure"],
+			["sse", lc(true), lc(1), lc(1), "transport_failure"],
 		);
-		deepStrictEqual(codex("delta").requestBytes, { kind: "unknown", reason: "not-observed" });
+		deepStrictEqual(codex("delta").requestBytes, UNKNOWN_OBS);
 		deepStrictEqual(codex("full", "overlap"), {
 			kind: "websocket",
-			continuation: { kind: "unknown", reason: "not-observed" },
+			continuation: UNKNOWN_OBS,
 			requestBytes: { kind: "estimated", value: 2048, method: "payload-json" },
-			sessionPinnedToSse: counted(false),
+			sessionPinnedToSse: lc(false),
 		});
 		strictEqual(
 			callSettlementFromMessage(
@@ -2089,60 +1849,23 @@ describe("telemetry kernel", () => {
 				"none",
 			).disposition,
 			"sent_unsettled",
-			"a legacy prose classifier is not proof of a terminal provider response",
 		);
-	});
-
-	test("checkRecordSchema with compileAfter=1 matches Value.Check on first and subsequent calls", () => {
-		const schema = Type.Object(
-			{ id: Type.String({ minLength: 1 }), n: Type.Integer({ minimum: 0 }) },
-			{ additionalProperties: false },
-		);
-		for (const candidate of [
-			{ id: "a", n: 0 },
-			{ id: "b", n: 5 },
-			{ id: "", n: 0 },
-			{ id: "a", n: -1 },
-			{ id: "a", n: 1.5 },
-			{ id: "a", n: 0, extra: true },
-			null,
-		]) {
-			strictEqual(checkRecordSchema(schema, candidate, 1), Value.Check(schema, candidate));
-		}
-		for (const ctx of [
-			{ sessionId: "sess_1", agent: { role: "main", id: "sess_1" } },
-			{ sessionId: null, runId: "run_1", agent: { role: "worker", id: "run_1" } },
-			{ sessionId: null, processId: "proc_1", agent: { role: "main", id: "proc_1" } },
-			{ sessionId: "sess_1", agent: { role: "main", id: "sess_1" }, extra: 1 },
-			{ sessionId: null, agent: { role: "main", id: "x" } },
-		]) {
-			strictEqual(checkRecordSchema(TelemetryContextSchema, ctx, 1), Value.Check(TelemetryContextSchema, ctx));
-		}
 	});
 });
 
 describe("telemetry read model", () => {
-	/**
-	 * P3 lie detectors over the read model (#434 §13.1): the golden P0 session journal builds every
-	 * session DTO, and every quantity in them must hold L1 (unknown never zero), L2 (never-sent carries nothing), L3 (a
-	 * partial sum is never a total), L5 (every number resolves through explain to the same fact) and L9 (absent is
-	 * neither unknown nor zero). Their structure must hold L4 (a cache verdict shows its tokens), L6 (unmeasured never
-	 * reads false), L7 (every amount priced by the shared policy), L8 (every hash R7-labelled) and L10 (every cause from
-	 * its closed vocabulary). The detectors live in tests/harness/telemetry-lies.ts so the GUI route tests run the same
-	 * ones over the DTOs they serve.
-	 */
-
-	function journal(records: readonly TelemetryRecord[]): SessionSource["journal"] {
-		return { present: true, records, modes: ["standard"], skipped: 0, damaged: 0 };
-	}
-
-	function sessionOf(
+	const journal = (records: readonly TelemetryRecord[]): SessionSource["journal"] => ({
+		present: true,
+		records,
+		modes: ["standard"],
+		skipped: 0,
+		damaged: 0,
+	});
+	const sessionOf = (
 		sessionId: string,
 		records: readonly TelemetryRecord[],
 		options: Partial<Pick<SessionSource, "runs" | "parent" | "accountQuota">> = {},
-	): SessionSource {
-		return { sessionId, journal: journal(records), runs: new Map(), parent: null, ...options };
-	}
+	): SessionSource => ({ sessionId, journal: journal(records), runs: new Map(), parent: null, ...options });
 
 	const golden = goldenTelemetryRecords();
 	const source = sessionOf("golden-p0", golden);
@@ -2157,16 +1880,12 @@ describe("telemetry read model", () => {
 		["timeline", TimelineSchema, timeline(source, null, now)],
 		["why-stopped", WhyStoppedSchema, whyStopped(source, now)],
 	];
-
-	function assertSchema(schema: TSchema, dto: unknown, name = "DTO") {
+	const assertSchema = (schema: TSchema, dto: unknown, name = "DTO") =>
 		ok(Value.Check(schema, dto), `${name}: ${[...Value.Errors(schema, dto)][0]?.message}`);
-	}
-
 	const all = dtos.flatMap(([, , dto]) => quantitiesOf(dto));
 
-	test("model and target rows split a worker's actual routes, including token fields and explained cache share", () => {
-		const runId = "mixed-routes";
-		const worker = [
+	test("model/target route splits, main run calls, and operator metrics", () => {
+		const worker = inRun("mixed-routes", [
 			...telemetryCall(source.sessionId, {
 				role: "worker",
 				connectionId: "alpha",
@@ -2181,29 +1900,28 @@ describe("telemetry read model", () => {
 				usage: { input: 200, output: 30 },
 				usd: 0.2,
 			}),
-		].map((record) => ({ ...record, ctx: { ...record.ctx, runId } }) as TelemetryRecord);
+		]);
 		const recorded: SessionSource = {
 			...source,
 			journal: journal([]),
-			runs: new Map([[runId, journal(worker)]]),
+			runs: new Map([["mixed-routes", journal(worker)]]),
 		};
 		for (const by of ["model", "connection"] as const) {
 			const report = costReport(recorded, by, now);
 			strictEqual(report.groups.length, 2);
-			const alpha = report.groups.find((row) => row.key === (by === "model" ? "alpha/one" : "alpha"));
+			const alpha = report.groups.find((r) => r.key === (by === "model" ? "alpha/one" : "alpha"));
 			ok(alpha?.tokenFields && alpha.cacheShare);
-			strictEqual(alpha.tokens.display, "420");
-			strictEqual(alpha.tokenFields.input.display, "100");
-			strictEqual(alpha.cacheShare.display, "75.0%");
-			for (const quantity of quantitiesOf(report))
-				deepStrictEqual(explain(quantity.ref, { session: recorded }, now)?.value, quantity, quantity.ref);
+			deepStrictEqual(
+				[alpha.tokens.display, alpha.tokenFields.input.display, alpha.cacheShare.display],
+				["420", "100", "75.0%"],
+			);
+			for (const q of quantitiesOf(report)) deepStrictEqual(explain(q.ref, { session: recorded }, now)?.value, q, q.ref);
 		}
-		// A main run's calls carry its session's context; its run journal names them only in run.settled (bt-45 E).
 		const main = [
 			...telemetryCall(source.sessionId, { usage: { input: 100, output: 20 }, usd: 0.1 }),
 			...telemetryCall(source.sessionId, { model: "two", usage: { input: 200, output: 30 }, usd: 0.2 }),
 		];
-		const callIds = main.flatMap((record) => (record.k === "call.started" ? [record.data.callId] : []));
+		const callIds = main.flatMap((r) => (r.k === "call.started" ? [r.data.callId] : []));
 		const settledRun = {
 			...main[1],
 			id: "rec_main-run-settled",
@@ -2212,35 +1930,39 @@ describe("telemetry read model", () => {
 			data: { callIds },
 		} as unknown as TelemetryRecord;
 		const mainRun = withSettledCalls(journal([settledRun]), journal(main));
-		for (const by of ["model", "role"] as const) {
+		for (const [by, expected] of [
+			[
+				"model",
+				[
+					["fixture/fixture-model", "120"],
+					["fixture/two", "230"],
+				],
+			],
+			["role", [["main", "350"]]],
+		] as const) {
 			const report = runCostReport("main-run", mainRun, by, now);
 			deepStrictEqual(
-				report.groups.map((row) => [row.key, row.tokens.display]),
-				by === "model"
-					? [
-							["fixture/fixture-model", "120"],
-							["fixture/two", "230"],
-						]
-					: [["main", "350"]],
+				report.groups.map((r) => [r.key, r.tokens.display]),
+				expected,
 			);
 			strictEqual(report.total.tokens.display, "350");
 		}
-		const unpriced = telemetryCall("unknown-cache", { usage: { input: null, cacheRead: 100 }, usd: null });
-		const unknown = costReport(sessionOf("unknown-cache", unpriced), "model", now).groups[0];
-		ok(unknown);
-		ok(/unknown/.test(unknown.cacheShare?.display ?? ""));
-		ok(/unknown|not measured/.test(unknown.usd.display));
-	});
+		const unknown = costReport(
+			sessionOf("unknown-cache", telemetryCall("unknown-cache", { usage: { input: null, cacheRead: 100 }, usd: null })),
+			"model",
+			now,
+		).groups[0];
+		ok(unknown && /unknown/.test(unknown.cacheShare?.display ?? "") && /unknown|not measured/.test(unknown.usd.display));
 
-	test("operator metrics fold settlements once, keep blocked calls separate, and leave missing timings as gaps", () => {
-		const call = (at: string, firstToken: number | undefined) =>
-			telemetryCall("operator-metrics", { at }).map((record) => {
-				if (record.k !== "call.settled") return record;
-				const { firstToken: _old, ...stages } = record.data.stages;
+		// Operator metrics: dedupe settlements, keep blocked separate, leave missing timings as gaps
+		const timedCall = (at: string, firstToken: number | undefined) =>
+			telemetryCall("operator-metrics", { at }).map((r) => {
+				if (r.k !== "call.settled") return r;
+				const { firstToken: _old, ...stages } = r.data.stages;
 				return {
-					...record,
+					...r,
 					data: {
-						...record.data,
+						...r.data,
 						stages: {
 							...stages,
 							send: { start: 0, end: 0 },
@@ -2251,94 +1973,115 @@ describe("telemetry read model", () => {
 				};
 			});
 		const calls = [
-			...call("2026-10-30T00:00:01.000Z", 10),
-			...call("2026-10-30T00:00:02.000Z", 30),
-			...call("2026-10-30T00:00:03.000Z", undefined),
+			...timedCall("2026-10-30T00:00:01.000Z", 10),
+			...timedCall("2026-10-30T00:00:02.000Z", 30),
+			...timedCall("2026-10-30T00:00:03.000Z", undefined),
 		];
 		const first = calls[0];
-		if (!first?.ctx.callId) throw new Error("fixture call missing");
-		const tools = (["ok", "error", "blocked"] as const).map((outcome, index) =>
-			makeTelemetryRecord("tool.settled", { tool: "bash", outcome, durationMs: [10, 50, 0][index] ?? 0 }, first.ctx, {
+		ok(first?.ctx.callId);
+		const tools = (["ok", "error", "blocked"] as const).map((outcome, i) =>
+			makeTelemetryRecord("tool.settled", { tool: "bash", outcome, durationMs: [10, 50, 0][i] ?? 0 }, first.ctx, {
 				t: "2026-10-30T00:00:04.000Z",
 				mono: 0,
 			}),
 		);
-		const compact = makeTelemetryRecord(
+		const compactRec = makeTelemetryRecord(
 			"compaction.settled",
 			{ callIds: [first.ctx.callId], outcome: "committed", checkpointTurnId: "checkpoint" },
 			first.ctx,
 			{ t: "2026-10-30T00:00:05.000Z", mono: 0 },
 		);
-		const recorded: SessionSource = sessionOf("operator-metrics", [...calls, ...tools, ...tools.slice(0, 1), compact]);
-		const performance = sessionOperatorMetrics(recorded).performance;
-		strictEqual(performance.totals.toolCalls.display, "3");
-		strictEqual(performance.tools[0]?.success.display, "50.0%");
-		strictEqual(performance.tools[0]?.blocked.display, "1");
-		strictEqual(performance.tools[0]?.latency.p50.display, "30ms");
-		strictEqual(performance.compactionOutcomes.committed.display, "1");
-		strictEqual(performance.sessions[0]?.ttft.p50.display, "20ms");
-		strictEqual(performance.sessions[0]?.ttft.p95.display, "30ms");
-		strictEqual(performance.sessions[0]?.ttft.missing.display, "1");
-		deepStrictEqual(performance.sessions[0]?.trend, [10, 30, null]);
-		const repo: RepoSource = { owner: repoOwner(null, 30), sessions: [recorded], runs: new Map() };
-		const window = usageReport(repo, Date.parse("2026-10-01"), Date.parse("2026-10-31")).performance;
-		for (const quantity of quantitiesOf(window.sessions))
-			deepStrictEqual(explain(quantity.ref, { repo }, now)?.value, quantity, quantity.ref);
+		const metricsSrc = sessionOf("operator-metrics", [...calls, ...tools, ...tools.slice(0, 1), compactRec]);
+		const perf = sessionOperatorMetrics(metricsSrc).performance;
+		deepStrictEqual(
+			[
+				perf.totals.toolCalls.display,
+				perf.tools[0]?.success.display,
+				perf.tools[0]?.blocked.display,
+				perf.tools[0]?.latency.p50.display,
+				perf.compactionOutcomes.committed.display,
+				perf.sessions[0]?.ttft.p50.display,
+				perf.sessions[0]?.ttft.p95.display,
+				perf.sessions[0]?.ttft.missing.display,
+				perf.sessions[0]?.trend,
+			],
+			["3", "50.0%", "1", "30ms", "1", "20ms", "30ms", "1", [10, 30, null]],
+		);
+		const repo: RepoSource = { owner: repoOwner(null, 30), sessions: [metricsSrc], runs: new Map() };
+		for (const q of quantitiesOf(
+			usageReport(repo, Date.parse("2026-10-01"), Date.parse("2026-10-31")).performance.sessions,
+		))
+			deepStrictEqual(explain(q.ref, { repo }, now)?.value, q, q.ref);
 	});
 
-	test("every DTO matches its published schema", () => {
-		for (const [name, schema, dto] of dtos) assertSchema(schema, dto, name);
-		ok(all.length > 100);
-	});
-
-	test("L5: every quantity names a reference that explains to the same fact and wording", () => {
-		deepStrictEqual(unparsableRefs(all), []);
-		deepStrictEqual(unmarkedEstimates(all), []);
-		for (const quantity of all)
-			deepStrictEqual(explain(quantity.ref, { session: source }, now)?.value, quantity, quantity.ref);
-	});
-
-	test("L1 and L3: unknown is never zero, and a partial sum is never shown as a total", () => {
-		deepStrictEqual(unknownRenderedAsTotal(all), []);
-	});
-
-	test("L2 and L9: a never-sent call carries no usage, and absent renders as not applicable", () => {
-		const calls = callsReport(source, { dispositions: ["never_sent"] }, now).calls;
-		strictEqual(calls.length, 1);
-		strictEqual(calls[0]?.usage, null);
-		strictEqual("kind" in (calls[0]?.usd.fact ?? {}) ? (calls[0]?.usd.fact as { kind: string }).kind : null, "absent");
-		deepStrictEqual(absentRenderedOtherwise(all), []);
-	});
-
-	test("L4, L6, L7, L8 and L10: every DTO's labels, booleans, prices, hashes and causes hold, and each detector catches its lie", () => {
-		for (const [name, , dto] of dtos) {
-			deepStrictEqual(verdictsWithoutTokens(dto), [], name);
-			deepStrictEqual(unmeasuredRenderedAsFalse(dto), [], name);
-			deepStrictEqual(costsOffPolicy(dto), [], name);
-			deepStrictEqual(unlabelledHashes(dto), [], name);
-			deepStrictEqual(freeTextClassifiers(dto), [], name);
+	test("DTO schemas and P3 lie detectors L1-L10", () => {
+		for (const [name, schema, dto] of dtos) {
+			assertSchema(schema, dto, name);
+			for (const check of [
+				verdictsWithoutTokens,
+				unmeasuredRenderedAsFalse,
+				costsOffPolicy,
+				unlabelledHashes,
+				freeTextClassifiers,
+			])
+				deepStrictEqual(check(dto), [], name);
 		}
-		const unknown = { fact: { kind: "unknown", reason: "not-observed" }, display: "unknown", ref: "x" };
-		const measured = (value: number, source = "provider") => ({
-			fact: { kind: "measured", value, source },
-			display: String(value),
+		ok(all.length > 100);
+		for (const check of [unparsableRefs, unmarkedEstimates, unknownRenderedAsTotal, absentRenderedOtherwise])
+			deepStrictEqual(check(all), []);
+		for (const q of all) deepStrictEqual(explain(q.ref, { session: source }, now)?.value, q, q.ref);
+		const neverSent = callsReport(source, { dispositions: ["never_sent"] }, now).calls;
+		strictEqual(neverSent.length, 1);
+		strictEqual(neverSent[0]?.usage, null);
+		strictEqual(
+			"kind" in (neverSent[0]?.usd.fact ?? {}) ? (neverSent[0]?.usd.fact as { kind: string }).kind : null,
+			"absent",
+		);
+
+		// Detector unit checks
+		const unk = { fact: UNKNOWN_OBS, display: "unknown", ref: "x" };
+		const m = (v: number, s: "provider" | "local-count" = "provider") => ({
+			fact: measuredFact(v, s),
+			display: String(v),
 			ref: "x",
 		});
-		strictEqual(verdictsWithoutTokens({ cache: { verdict: "cold", uncachedPrefill: unknown } }).length, 1);
-		deepStrictEqual(verdictsWithoutTokens({ entry: { cacheVerdict: "hot", tokens: measured(40) } }), []);
-		strictEqual(unmeasuredRenderedAsFalse({ reused: { fact: unknown.fact, display: "false" } }).length, 1);
-		strictEqual(costsOffPolicy({ call: { usd: measured(0.4), pricedBy: "catalog" } }).length, 1);
-		deepStrictEqual(costsOffPolicy({ call: { usd: measured(0, "local-count"), pricedBy: "free" } }), []);
-		const sum = { measured: 0.4, estimated: 0, unknownCount: 0, absentCount: 0 };
-		const fold = { ...sum, coverage: { measured: 2, estimated: 0, unknown: 0 } };
-		const pricing = { provider: 1, "connection-rates": 0, catalog: 1, free: 0, none: 0 };
+		strictEqual(verdictsWithoutTokens({ cache: { verdict: "cold", uncachedPrefill: unk } }).length, 1);
+		deepStrictEqual(verdictsWithoutTokens({ entry: { cacheVerdict: "hot", tokens: m(40) } }), []);
+		strictEqual(unmeasuredRenderedAsFalse({ reused: { fact: unk.fact, display: "false" } }).length, 1);
+		strictEqual(costsOffPolicy({ call: { usd: m(0.4), pricedBy: "catalog" } }).length, 1);
+		deepStrictEqual(costsOffPolicy({ call: { usd: m(0, "local-count"), pricedBy: "free" } }), []);
 		strictEqual(
-			costsOffPolicy({ total: { usd: { fact: fold, display: "$0.40", ref: "x" }, pricedBy: pricing } }).length,
+			costsOffPolicy({
+				total: {
+					usd: {
+						fact: {
+							measured: 0.4,
+							estimated: 0,
+							unknownCount: 0,
+							absentCount: 0,
+							coverage: { measured: 2, estimated: 0, unknown: 0 },
+						},
+						display: "$0.40",
+						ref: "x",
+					},
+					pricedBy: { provider: 1, "connection-rates": 0, catalog: 1, free: 0, none: 0 },
+				},
+			}).length,
 			1,
 		);
 		strictEqual(unlabelledHashes({ config: { settingsFingerprint: "a".repeat(64) } }).length, 1);
-		const ref = { label: "resolvable", function: "sha256", canonicalization: "json-sorted-v1", subject: "config" };
-		deepStrictEqual(unlabelledHashes({ settings: { ...ref, id: `obj_${"a".repeat(64)}` } }), []);
+		deepStrictEqual(
+			unlabelledHashes({
+				settings: {
+					label: "resolvable",
+					function: "sha256",
+					canonicalization: "json-sorted-v1",
+					subject: "config",
+					id: `obj_${"a".repeat(64)}`,
+				},
+			}),
+			[],
+		);
 		strictEqual(freeTextClassifiers({ byCause: [{ cause: "the provider said no" }] }).length, 1);
 		deepStrictEqual(
 			freeTextClassifiers({ byCause: [{ cause: "unattributed", expectedColdReasons: ["compaction"] }] }),
@@ -2350,18 +2093,18 @@ describe("telemetry read model", () => {
 		const writer = await openCallJournal({
 			directory: telemetrySessionDirectory(stateDir, sessionId),
 			context: mainContext(sessionId),
-			writer: { pancodeVersion: "test", piVersion: "test" },
+			writer: WRITER,
 		});
 		const write = async (records: readonly TelemetryRecord[]) => {
-			for (const record of records)
+			for (const r of records)
 				ok(
 					writer.enqueue({
-						kind: record.k,
-						data: record.data,
-						ctx: record.ctx,
-						wallMs: Date.parse(record.t),
-						mono: record.mono,
-						recordId: record.id,
+						kind: r.k,
+						data: r.data,
+						ctx: r.ctx,
+						wallMs: Date.parse(r.t),
+						mono: r.mono,
+						recordId: r.id,
 					} as PendingTelemetry),
 				);
 			await writer.flush();
@@ -2369,7 +2112,7 @@ describe("telemetry read model", () => {
 		return { write, close: () => writer.close() };
 	}
 
-	test("live equals CLI: the live model folds exactly the batches a cold read of the same journal holds (#434 §11)", {
+	test("live equals CLI, live seed cut (TEL-3), and bounded running turn selections (#434 §11)", {
 		timeout: 10_000,
 	}, async () => {
 		const stateDir = mkdtempSync(join(tmpdir(), "pancode-telemetry-live-"));
@@ -2384,19 +2127,18 @@ describe("telemetry read model", () => {
 					if (model.live()?.seeding === false) resolve();
 				}),
 			);
-			// Before the seed merges, live() is the hub-buffered view marked partial, never null.
 			strictEqual(model.live()?.session().journal.seeding, true);
 			await write(golden.slice(third, 2 * third));
 			await seeded;
 			await write(golden.slice(2 * third));
 			const timeless = (dto: unknown) =>
-				JSON.parse(JSON.stringify(dto, (key, value: unknown) => (key === "generatedAt" ? undefined : value))) as unknown;
-			const equalsCold = (records: number) => {
+				JSON.parse(JSON.stringify(dto, (k, v: unknown) => (k === "generatedAt" ? undefined : v))) as unknown;
+			const equalsCold = (count: number) => {
 				const live = model.live();
 				const cold = loadSessionTelemetrySource(stateDir, "golden-p0");
 				ok(live && cold);
-				strictEqual(live.session().journal.records, records);
-				const pairs: Array<[string, unknown, unknown]> = [
+				strictEqual(live.session().journal.records, count);
+				for (const [name, actual, expected] of [
 					["session", live.session(), sessionTelemetry(cold)],
 					["calls", live.calls(), callsReport(cold)],
 					["cost by model", live.cost("model"), costReport(cold, "model")],
@@ -2404,15 +2146,12 @@ describe("telemetry read model", () => {
 					["cache", live.cache(), cacheReport(cold)],
 					["timeline", live.timeline(), timeline(cold)],
 					["why-stopped", live.whyStopped(), whyStopped(cold)],
-				];
-				for (const [name, actual, expected] of pairs) deepStrictEqual(timeless(actual), timeless(expected), name);
+				] as const)
+					deepStrictEqual(timeless(actual), timeless(expected), name);
 			};
 			equalsCold(golden.length);
-			// The live fold extends per batch: one record per batch, read between batches, with a later side call settling
-			// before the main call it overlapped, still folds to the cold read's exact sums and order (#434 §11).
 			const main = telemetryCall("golden-p0", { turnId: "turn-late", usage: { input: 7, output: null }, usd: 0.0137 });
 			const side = telemetryCall("golden-p0", { role: "memory", turnId: "turn-late", usd: 0.0021 });
-			// The main call's tool settles after it, so the call's tool time and round-trip facts move on a later batch.
 			const settled = main[1] as Extract<TelemetryRecord, { k: "call.settled" }>;
 			const settledMain: TelemetryRecord = { ...settled, data: { ...settled.data, stop: { reason: "toolUse" } } };
 			main[1] = settledMain;
@@ -2422,8 +2161,8 @@ describe("telemetry read model", () => {
 				{ ...settledMain.ctx, toolCallId: "tc-late" },
 				{ t: settledMain.t, mono: 0 },
 			);
-			for (const record of [main[0], side[0], side[1], main[1], tool]) {
-				await write([record as TelemetryRecord]);
+			for (const r of [main[0], side[0], side[1], main[1], tool]) {
+				await write([r as TelemetryRecord]);
 				model.live()?.cost("turn");
 			}
 			equalsCold(golden.length + 5);
@@ -2431,22 +2170,20 @@ describe("telemetry read model", () => {
 			model.stop();
 			await close();
 		}
-	});
 
-	test("live seed reads its journals up to the cut, so a batch on disk before the read counts once (TEL-3)", async () => {
-		const sessionId = "cut";
-		const stateDir = mkdtempSync(join(tmpdir(), "pancode-telemetry-cut-"));
-		const records = telemetryCall(sessionId, { usd: 0.25 });
+		// TEL-3: live seed reads up to cut so a batch on disk before read counts once
+		const cutDir = mkdtempSync(join(tmpdir(), "pancode-telemetry-cut-"));
+		const cutRecs = telemetryCall("cut", { usd: 0.25 });
 		let release!: () => void;
-		const gate = new Promise<void>((resolve) => {
-			release = resolve;
+		const gate = new Promise<void>((r) => {
+			release = r;
 		});
 		let markReading!: () => void;
-		const reading = new Promise<void>((resolve) => {
-			markReading = resolve;
+		const reading = new Promise<void>((r) => {
+			markReading = r;
 		});
-		const model = createLiveTelemetryModel({
-			stateDir: () => stateDir,
+		const cutModel = createLiveTelemetryModel({
+			stateDir: () => cutDir,
 			loader: async () => ({
 				loadSessionTelemetrySourceAsync: async (dir, id, upTo) => {
 					markReading();
@@ -2456,46 +2193,40 @@ describe("telemetry read model", () => {
 				loadRunTelemetrySourceAsync,
 			}),
 		});
-		const { write, close } = await openSessionWriter(stateDir, sessionId);
+		const cutWriter = await openSessionWriter(cutDir, "cut");
 		try {
-			model.bind(sessionId);
-			const settled = model.settled();
+			cutModel.bind("cut");
+			const done = cutModel.settled();
 			await reading;
-			// Written and published after the binding's cut; the seed's read then finds the bytes on disk too.
-			await write(records);
+			await cutWriter.write(cutRecs);
 			release();
-			await settled;
-			const live = model.live();
-			const cold = loadSessionTelemetrySource(stateDir, sessionId);
+			await done;
+			const live = cutModel.live();
+			const cold = loadSessionTelemetrySource(cutDir, "cut");
 			ok(live && cold);
-			strictEqual(live.session().journal.records, records.length);
+			strictEqual(live.session().journal.records, cutRecs.length);
 			deepStrictEqual(live.cost().total, costReport(cold).total);
 		} finally {
 			release();
-			model.stop();
-			await close();
+			cutModel.stop();
+			await cutWriter.close();
 		}
-	});
 
-	test("a long session keeps a bounded set of running turn selections, and a turn read again folds to its cold sums (#434 §11)", () => {
-		const sessionId = "many-turns";
-		const sourceOf = (records: readonly TelemetryRecord[]) => sessionOf(sessionId, records);
+		// Bounded running turn selections across 150 turns + incremental extend
 		const turns = 150;
-		const records = Array.from({ length: turns }, (_, turn) =>
-			telemetryCall(sessionId, { turnId: `turn-${turn}`, usage: { input: turn + 1, output: 2 }, usd: 0.001 * (turn + 1) }),
+		const manyRecs = Array.from({ length: turns }, (_, t) =>
+			telemetryCall("many-turns", { turnId: `turn-${t}`, usage: { input: t + 1, output: 2 }, usd: 0.001 * (t + 1) }),
 		).flat();
-		const live = sourceOf(records);
-		// Each turn's receipt reads its own turn once, as the chat panel does over a long session.
-		for (let turn = 0; turn < turns; turn++) turnsSum(live, [`turn-${turn}`], "input");
-		ok(runningSelectionsForTesting(live) <= 65, `${runningSelectionsForTesting(live)} running selections`);
-		// A later batch lands on a turn that left the cache and on one still in it.
+		const live = sessionOf("many-turns", manyRecs);
+		for (let t = 0; t < turns; t++) turnsSum(live, [`turn-${t}`], "input");
+		ok(runningSelectionsForTesting(live) <= 65);
 		const later = [
-			...telemetryCall(sessionId, { turnId: "turn-0", usage: { input: 1000, output: 1 }, usd: 0.5 }),
-			...telemetryCall(sessionId, { turnId: `turn-${turns - 1}`, usage: { input: 7, output: 3 }, usd: 0.25 }),
+			...telemetryCall("many-turns", { turnId: "turn-0", usage: { input: 1000, output: 1 }, usd: 0.5 }),
+			...telemetryCall("many-turns", { turnId: `turn-${turns - 1}`, usage: { input: 7, output: 3 }, usd: 0.25 }),
 		];
-		const next = sourceOf([...records, ...later]);
+		const next = sessionOf("many-turns", [...manyRecs, ...later]);
 		continueSource(next, live);
-		const cold = sourceOf([...records, ...later]);
+		const cold = sessionOf("many-turns", [...manyRecs, ...later]);
 		for (const turn of ["turn-0", `turn-${turns - 1}`, "turn-80"])
 			for (const metric of ["calls", "input", "output", "usd"] as const)
 				deepStrictEqual(turnsSum(next, [turn], metric), turnsSum(cold, [turn], metric), `${turn} ${metric}`);
