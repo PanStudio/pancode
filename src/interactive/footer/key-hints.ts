@@ -3,6 +3,7 @@
 import { PANCODE_APP_KEYBINDINGS } from "../../domains/config/keybindings.js";
 import { getKeybindings, visibleWidth } from "../../engine/tui.js";
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
+import type { RailFocusHint } from "../keyboard-owner.js";
 import { GLYPH } from "../theme/glyphs.js";
 
 const HINT_SEPARATOR = ` ${GLYPH.sep} `;
@@ -27,6 +28,8 @@ export type ComposerKeyContext =
 	| "shell"
 	| "shell-refused"
 	| "stopping"
+	/** A rail holds the keyboard; `KeyHintFacts.focus` says what its keys do. */
+	| "focus"
 	| `command:${string}`
 	| `run-command:${string}`
 	| `usage:${string}`
@@ -41,6 +44,10 @@ export interface KeyHintFacts {
 	thinkingCycles?: boolean;
 	/** True when the operator already uses `feature` (`?` or `key:<action id>`); a learned key leaves the rotation. */
 	learned?: (feature: string) => boolean;
+	/** The focused rail, for the `focus` context. */
+	focus?: RailFocusHint;
+	/** Which empty-composer arrow destinations are live now (keys spec row E). */
+	edges?: { readonly workers: boolean; readonly tasks: boolean; readonly rail: boolean };
 }
 
 /** What an empty idle composer always offers: the key card, the command menu and the model picker (4.2). */
@@ -79,7 +86,7 @@ function catalogEntries(ids: ReadonlyArray<keyof typeof PANCODE_APP_KEYBINDINGS>
 }
 
 /** The keys that answer this moment. They hold still; only the learning beside them changes. */
-function immediateEntries(context: ComposerKeyContext): string[] {
+function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts): string[] {
 	const submit = firstKey("tui.input.submit");
 	const cancel = firstKey("tui.select.cancel");
 	const newline = firstKey("tui.input.newLine");
@@ -119,6 +126,16 @@ function immediateEntries(context: ComposerKeyContext): string[] {
 		case "stopping":
 			// Esc already went in; offering it again read as if the first press had not landed (HS18).
 			return ["Stop sent, waiting for exit"];
+		case "focus": {
+			const focus = facts.focus;
+			if (!focus) return [];
+			return [
+				focus.owner,
+				`${GLYPH.up}${GLYPH.down} move`,
+				...(focus.enter === null ? [] : enter(focus.enter)),
+				...esc(focus.escBack ? "back" : "composer"),
+			];
+		}
 		default:
 			return [];
 	}
@@ -150,7 +167,7 @@ export function footerKeyHint(
 	// Sending is the composer's plain meaning, so with guidance off a draft needs no reminding. Everything else is a
 	// surprise worth stating, and idle keeps its three keys.
 	if (facts.learning === false && context === "send") return null;
-	const pinned = fitWhole(immediateEntries(context), width);
+	const pinned = fitWhole(immediateEntries(context, facts), width);
 	const lead = pinned.join(HINT_SEPARATOR);
 	const room = pinned.length > 0 ? width - visibleWidth(lead) - visibleWidth(HINT_SEPARATOR) : width;
 	const extras =
@@ -169,4 +186,24 @@ function fitWhole(entries: readonly string[], width: number): string[] {
 		kept.push(entry);
 	}
 	return kept;
+}
+
+/**
+ * The empty composer's arrow destinations that are live now, `↓ workers  → tasks  ← rail` (keys spec row E). Narrow,
+ * the labels close up; narrower still, nothing is drawn rather than a cut hint.
+ */
+export function edgeKeyHint(edges: KeyHintFacts["edges"], width: number): string | null {
+	if (!edges) return null;
+	const live = (
+		[
+			[edges.workers, GLYPH.down, "workers"],
+			[edges.tasks, GLYPH.right, "tasks"],
+			[edges.rail, GLYPH.left, "rail"],
+		] as const
+	).filter(([on]) => on);
+	if (live.length === 0) return null;
+	const full = live.map(([, arrow, word]) => `${arrow} ${word}`).join("  ");
+	if (visibleWidth(full) <= width) return full;
+	const compact = live.map(([, arrow, word]) => `${arrow}${word}`).join(" ");
+	return visibleWidth(compact) <= width ? compact : null;
 }

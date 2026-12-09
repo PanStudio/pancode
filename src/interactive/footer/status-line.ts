@@ -54,7 +54,7 @@ import { type ContextOccupancyFacts, contextRailUnit, thinkingRailUnit } from ".
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import { extensionFactLine, extensionFactsKey } from "./extension-facts.js";
 import { liveRunCounts } from "./fleet-band.js";
-import { footerKeyHint } from "./key-hints.js";
+import { edgeKeyHint, footerKeyHint } from "./key-hints.js";
 import { type Notification, notificationGlyph, notificationToken, topNotification } from "./notifications.js";
 
 /** Terminal rows under this are height class H1, reducing every tier to the status bar plus urgent/error alerts. */
@@ -874,6 +874,12 @@ function renderKeyWhisperRow(
 	} else {
 		left = [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", "/ commands")].join(sep);
 		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
+	}
+	// The arrows an empty composer answers, only those live now and only while nothing else owns the keys (row E).
+	if (keyContext === "idle" && state.deckOpen !== true) {
+		const room = left === "" ? leftBudget : leftBudget - visibleWidth(left) - visibleWidth(sep);
+		const edges = edgeKeyHint(state.keyHintFacts?.edges, room);
+		if (edges) left = left === "" ? theme.fg("keyboardHint", edges) : `${left}${sep}${theme.fg("keyboardHint", edges)}`;
 	}
 
 	const rightPrefixRoom = (left ? innerWidth - visibleWidth(left) - 2 : innerWidth) - deckWidth - 3;

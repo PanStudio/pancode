@@ -20,6 +20,7 @@ import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
+import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
@@ -112,6 +113,16 @@ export function createAppInput(scope: ApplicationScope) {
 			.queueEntries()
 			.filter((entry) => entry.origin === undefined)
 			.map((entry) => entry.display?.text ?? entry.text);
+	// One rail holds the keyboard at a time: focusing one gives the other's focus back first (keys spec row F).
+	const railAt = (side: "left" | "right"): RailFocusOwner | null =>
+		side === "left" ? scope.sidebarRail : scope.contextBoard;
+	const rails = (): RailFocusOwner[] => [scope.sidebarRail, scope.contextBoard].filter((rail) => rail !== null);
+	const focusRail = (side: "left" | "right"): boolean => {
+		const target = railAt(side);
+		if (!target?.canFocus()) return false;
+		for (const rail of rails()) if (rail !== target) rail.blur();
+		return target.focus();
+	};
 	const suspendProcess = (): void => {
 		if (process.platform === "win32") {
 			notify("info", "Suspend is not supported on Windows.", "keyboard:suspend");
@@ -222,10 +233,16 @@ export function createAppInput(scope: ApplicationScope) {
 			backgroundActiveDispatch,
 			...(scope.sidebarRail
 				? {
-						toggleSidebar: (options) => scope.sidebarRail?.toggle(options) ?? false,
+						toggleSidebar: (options) =>
+							options?.focus === true ? focusRail("left") : (scope.sidebarRail?.toggle(options) ?? false),
 						getSideRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
 					}
 				: {}),
+			railFocus: {
+				focused: () => rails().find((rail) => rail.isFocused()) ?? null,
+				canFocus: (side) => railAt(side)?.canFocus() === true,
+				focus: focusRail,
+			},
 			toggleContextBoard: () => {
 				const refusal = toggleContextBoard(scope.contextBoard);
 				if (refusal) notify("info", refusal, "keyboard:context-board");

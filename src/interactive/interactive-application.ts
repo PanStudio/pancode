@@ -360,6 +360,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					getTerminalColumns: () => terminal.columns,
 					getViewportRows: () => Math.max(1, terminal.rows ?? process.stdout.rows ?? 24),
 					requestRender: () => tui.requestRender(),
+					onFocusChange: () => refreshPresentationFooter(),
 					onError: (message) => notify("error", message, "sidebar:error"),
 					onActionOutcome: (result) => {
 						const outcome = result.outcome;
@@ -381,6 +382,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					motion: motionClockFor(tui),
 					terminal,
 					requestRender: () => tui.requestRender(),
+					inspect: () => scope.overlayLifecycle.openContextViewOverlayState(),
+					onFocusChange: () => refreshPresentationFooter(),
 				})
 			: null;
 	const appPresentation = createAppPresentation(scope);

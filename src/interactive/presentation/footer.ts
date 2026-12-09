@@ -10,12 +10,18 @@ import { peekHarnessProfile, subscribeHarnessProfile } from "../../core/harness-
 import type { CompactionPayload } from "../../core/telemetry/live-events.js";
 import { dockTop, setDockFooterRows } from "../dock.js";
 import type { FooterDashboardDeps } from "../footer/dashboard.js";
+import type { KeyHintFacts } from "../footer/key-hints.js";
 import { createDropAlerts } from "../telemetry-drops.js";
 import { draftKeyContext } from "./draft.js";
 import type { PresentationScope } from "./scope.js";
 
 export function createPresentationFooter(scope: PresentationScope) {
 	const { deps, factories, requestRender } = scope;
+	const railFacts = (): Pick<KeyHintFacts, "focus" | "edges"> => {
+		const focus = deps.focusedRailHint?.() ?? null;
+		const edges = deps.edgeTargets?.();
+		return { ...(focus ? { focus } : {}), ...(edges ? { edges } : {}) };
+	};
 	const { banner, dispatchBoardStore } = scope.panelsStage;
 	const { contextProgress, currentAgentStatus, fleetBand, harnessFacts, notify } = scope.factsStage;
 	const footerDeps: FooterDashboardDeps = {
@@ -42,6 +48,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 		},
 		getKeyContext: () => {
 			if (dockTop(deps.tui) !== null || scope.composerEditor?.isShowingAutocomplete()) return "surface";
+			if ((deps.getOverlayState?.() ?? "closed") === "closed" && deps.focusedRailHint?.()) return "focus";
 			const text = scope.composerEditor?.getText() ?? "";
 			const trimmed = text.trimStart();
 			const streaming = deps.chat.isStreaming();
@@ -78,6 +85,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 				workers: dispatchBoardStore.rows().length,
 				thinkingCycles: mechanism === "effort-levels" || mechanism === "budget-tokens",
 				learned: (feature: string) => (peekHarnessProfile().profile.features[feature] ?? 0) > 0,
+				...railFacts(),
 			};
 		},
 	};

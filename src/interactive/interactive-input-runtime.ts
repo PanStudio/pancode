@@ -27,7 +27,7 @@ import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import type { KeyBindingDeps } from "./interactive-key-actions.js";
 import { formatKeyLabel } from "./keybinding-manager.js";
-import { type AutonomyRaise, focusedComponent, keyboardOwner } from "./keyboard-owner.js";
+import { type AutonomyRaise, focusedComponent, keyboardOwner, type RailFocusOwner } from "./keyboard-owner.js";
 import { scrollTranscriptPage } from "./layout.js";
 import type { LeaderTarget } from "./leader-key.js";
 import { createLeaderKeyController } from "./leader-key.js";
@@ -89,12 +89,21 @@ export interface InteractiveInputRuntimeDeps {
 		cycleScopedModelBackward(): void;
 		/** Convert the newest attached dispatch into a detached batch and notice the outcome. */
 		backgroundActiveDispatch(): void;
-		/** Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. */
-		toggleSidebar?(options?: { readonly fromLeader?: boolean }): boolean;
+		/**
+		 * Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. With `focus` it enters
+		 * the rail instead, expanding it if needed and never collapsing a visible one (keys spec row E).
+		 */
+		toggleSidebar?(options?: { readonly fromLeader?: boolean; readonly focus?: boolean }): boolean;
 		/** Currently rendered column width of the pinned side rail (`0` when hidden or unmounted). */
 		getSideRailWidth?(): number;
 		/** Show or hide the context board, or say why it cannot show. */
 		toggleContextBoard(): void;
+		/** The rails the actions menu can focus, `left` the side rail and `right` the context board (keys spec row F). */
+		railFocus?: {
+			focused(): RailFocusOwner | null;
+			canFocus(side: "left" | "right"): boolean;
+			focus(side: "left" | "right"): boolean;
+		};
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
 		/** Jump to an internal panel (Chat | Agents | Tasks | Board | Views); the open panel's own key returns to Chat. */
@@ -605,12 +614,24 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					return { ...row, ...(taken ? { key: "" } : {}) };
 				});
 		if (search() || deps.overlay.getState() !== "closed") return [...builtins, ...ownerRows];
+		// The unlettered Focus rows, distinct from the H and K visibility toggles, offered only where focus can succeed.
+		const railFocus = deps.actions.railFocus;
+		const focusRows = railFocus
+			? (
+					[
+						["left", "Focus left rail"],
+						["right", "Focus context board"],
+					] as const
+				).flatMap(([side, label]): LeaderTarget[] =>
+					railFocus.canFocus(side) ? [{ key: "", label, run: () => void railFocus.focus(side) }] : [],
+				)
+			: [];
 		// Host entries join only while the composer has the keyboard; a built-in suffix always wins.
 		const taken = new Set(builtins.flatMap((entry) => [entry.key, ...(entry.aliases ?? [])]).filter(Boolean));
 		const extra = (deps.extraLeaderTargets?.() ?? []).map(
 			(entry): LeaderTarget => (taken.has(entry.key) ? { ...entry, disabledReason: "key taken by PanCode" } : entry),
 		);
-		return [...builtins, ...ownerRows, ...extra];
+		return [...builtins, ...ownerRows, ...focusRows, ...extra];
 	};
 	const quickHelp = deps.tui
 		? createQuickHelp(
@@ -730,11 +751,11 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			}
 			// The arrows reach the chrome by where it sits: Agents below the composer, Tasks to the right, the rail to
 			// the left. Only a first press counts, so Down held while walking history back to an empty draft stops
-			// there instead of opening Agents, and a held Left does not flap the rail.
+			// there instead of opening Agents, and a held Left enters the rail once.
 			const panel = matchesKey(data, "down") ? "agents" : matchesKey(data, "right") ? "tasks" : undefined;
 			if (panel !== undefined || matchesKey(data, "left")) {
 				if (isKeyRepeat(data)) return true;
-				if (panel === undefined) return deps.actions.toggleSidebar?.() ?? false;
+				if (panel === undefined) return deps.actions.toggleSidebar?.({ focus: true }) ?? false;
 				deps.actions.recordFeature?.(panel === "agents" ? "/fleet" : "/tasks");
 				return deps.actions.selectPanel?.(panel) ?? false;
 			}
@@ -771,6 +792,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			} else focused()?.handleInput?.(data);
 			deps.requestRender();
 		},
+		focusedRail: () => deps.actions.railFocus?.focused() ?? null,
 		cancelFocusedOwner: () => {
 			const state = deps.overlay.getState();
 			if (state === "permission-confirm") {

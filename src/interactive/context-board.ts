@@ -9,11 +9,12 @@ import { usageFigure, usageKnownAmount, usageUnmeasured } from "../core/views/us
 import { estimateAgentMessageTokens } from "../domains/session/context-accounting.js";
 import type { ContextLedger, ContextLedgerCategory } from "../domains/session/context-ledger.js";
 import type { TelemetryReadModel, TelemetryView } from "../domains/telemetry/contract.js";
-import { truncateToWidth } from "../engine/tui.js";
+import { matchesKey, truncateToWidth } from "../engine/tui.js";
 import type { AgentMessage } from "../engine/types.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { coldReasonList } from "../session-control/cold-reasons.js";
 import { contextCategorySwatch, contextCategoryToken, contextPercentRole } from "./context-meter.js";
+import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
 import type { TranscriptSide } from "./layout.js";
 import { type MotionClock, tuiMotionAllowed } from "./motion.js";
 import { GLYPH, type PancodeToken, padAnsi, pancodeTheme } from "./theme/index.js";
@@ -31,6 +32,10 @@ import { skinEpoch } from "./theme/tokens.js";
  *
  * Hidden, it subscribes to nothing and costs nothing. Shown, it rebuilds from the live messages' usage and repaints
  * only at a call's end, a pruning, or a resize; the animation is a few frames on the shared motion clock.
+ *
+ * It stays passive until explicitly focused (keys spec row F): then Up and Down walk the summary, the legend and the
+ * session facts, and Enter on the summary, labeled Inspect context, opens the read-only /context view. Nothing on the
+ * board runs a command.
  */
 
 type BlockKind = "pin" | "input" | "reply" | "summary";
@@ -450,9 +455,13 @@ export interface ContextBoardOptions {
 	motion: MotionClock;
 	terminal: { readonly columns: number; readonly rows?: number | undefined };
 	requestRender(): void;
+	/** Open the read-only /context inspection; absent, the summary has no Enter. */
+	inspect?(): void;
+	/** The board took or gave back the keyboard. */
+	onFocusChange?(): void;
 }
 
-export interface ContextBoard extends TranscriptSide {
+export interface ContextBoard extends TranscriptSide, RailFocusOwner {
 	/** Show or hide the board; false when the terminal is too narrow to show it. */
 	toggle(): boolean;
 	dispose(): void;
@@ -496,6 +505,11 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	let sent: AgentMessage[] = [];
 	const listeners: Array<() => void> = [];
 	const motionId = "context-board";
+	let focused = false;
+	/** Index into `stopRows`; 0 is the summary. */
+	let selected = 0;
+	/** The drawn rows Up and Down walk: the summary, legend, used and session facts; never the well or a heading. */
+	let stopRows: number[] = [];
 
 	const changed = (): void => {
 		revision += 1;
@@ -601,7 +615,32 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 
 	// The split measures the board at its own width, the PanTerm rail's columns already taken, then draws it at the
 	// board's width: a measure that would leave the transcript too few columns hides it for that frame.
+	const setFocused = (next: boolean): void => {
+		if (focused === next) return;
+		focused = next;
+		selected = 0;
+		options.onFocusChange?.();
+		options.requestRender();
+	};
+
 	const render = (width: number, viewportRows: number): string[] => {
+		const lines = paint(width, viewportRows);
+		// A board the split no longer draws cannot hold the keyboard; the composer gets it back, no key sent.
+		if (lines.length === 0 && focused) queueMicrotask(() => setFocused(false));
+		const row = focused ? stopRows[selected] : undefined;
+		const line = row === undefined ? undefined : lines[row];
+		if (line === undefined) return lines;
+		const theme = pancodeTheme();
+		const border = theme.fg("border", GLYPH.rail);
+		if (!line.startsWith(border)) return lines;
+		// The border cell becomes a pointer, so the selection reads without color.
+		const marked = [...lines];
+		marked[row as number] =
+			`${theme.paint(GLYPH.right, { fg: "selectedOption", bold: true })}${line.slice(border.length)}`;
+		return marked;
+	};
+
+	const paint = (width: number, viewportRows: number): string[] => {
 		if (!shown || (width > boardWidth() && width - boardWidth() < MIN_MAIN_COLUMNS)) return [];
 		if (stale || (awaitingRuntime && options.chat.screenWindow() !== null)) {
 			stale = false;
@@ -623,7 +662,8 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 		const cells = wellWidth(options.terminal.columns);
 		const panelWidth = railWidth(cells);
 		const height = Math.max(NON_WELL_ROWS + 3, viewportRows);
-		const key = `${panelWidth}|${height}|${revision}|${skinEpoch()}`;
+		const inspectable = focused && options.inspect !== undefined;
+		const key = `${panelWidth}|${height}|${revision}|${skinEpoch()}|${inspectable}`;
 		if (cached?.key === key) return cached.lines;
 		const theme = pancodeTheme();
 		const border = theme.fg("border", GLYPH.rail);
@@ -633,16 +673,15 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 		const rows = height - NON_WELL_ROWS;
 		const percent = ledger.percent;
 		const percentText = percent === null ? "?" : `${Math.round(percent)}%`;
-		const title = theme.style("sectionHeading", "Context", { bold: true });
-		const titlePad = Math.max(1, inner - 7 - percentText.length);
+		const titleText = inspectable ? "Inspect context" : "Context";
+		const title = theme.style("sectionHeading", titleText, { bold: true });
+		const titlePad = Math.max(1, inner - titleText.length - percentText.length);
 		const used = `${formatCount(ledger.usedTokens)} / ${ledger.contextWindow > 0 ? formatCount(ledger.contextWindow) : "?"}`;
 		const [adviceToken, advice, adviceMore] = hint(state, ledger);
 		const entry = (swatch: string, label: string): string => `${swatch} ${theme.fg("annotation", label)}`;
 		const legendRow = (left: string, right: string): string => row(`${padAnsi(left, LEGEND_COLUMN)} ${right}`);
-		const lines = [
-			row(`${title}${" ".repeat(titlePad)}${theme.fg(contextPercentRole(percent), percentText)}`),
-			...paintWell({ state, ledger, animation: queue[0], cells, rows }).map((line) => `${border} ${line}`),
-			row(theme.fg("border", GLYPH.wellFloor.repeat(2 * cells + 2))),
+		const well = paintWell({ state, ledger, animation: queue[0], cells, rows }).map((line) => `${border} ${line}`);
+		const facts = [
 			...LEGEND.map(([left, leftLabel, right, rightLabel]) =>
 				legendRow(entry(contextCategorySwatch(left), leftLabel), entry(contextCategorySwatch(right), rightLabel)),
 			),
@@ -652,10 +691,25 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			),
 			legendRow(entry(theme.fg("info", GLYPH.wellPin), "pin"), entry(theme.fg("warning", GLYPH.wellMarker), "compact")),
 			row(`${theme.fg("counter", used)} ${theme.fg("annotation", "used")}`),
-			row(theme.style("sectionHeading", "Session", { bold: true })),
+		];
+		const session = [
 			...scoreRows(score).map(([label, figure]) => row(`${theme.fg("annotation", label)} ${theme.fg("counter", figure)}`)),
-			row(theme.fg(adviceToken, advice)),
-			row(theme.fg(adviceToken, adviceMore)),
+			...[advice, adviceMore].map((text) => (text === "" ? "" : row(theme.fg(adviceToken, text)))),
+		];
+		const lines = [
+			row(`${title}${" ".repeat(titlePad)}${theme.fg(contextPercentRole(percent), percentText)}`),
+			...well,
+			row(theme.fg("border", GLYPH.wellFloor.repeat(2 * cells + 2))),
+			...facts,
+			row(theme.style("sectionHeading", "Session", { bold: true })),
+			...session.map((line) => (line === "" ? row("") : line)),
+		];
+		const factsAt = 2 + well.length;
+		const sessionAt = factsAt + facts.length + 1;
+		stopRows = [
+			0,
+			...facts.map((_, i) => factsAt + i),
+			...session.flatMap((line, i) => (line === "" ? [] : [sessionAt + i])),
 		];
 		cached = { key, lines };
 		return lines;
@@ -664,6 +718,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	const setShown = (next: boolean): void => {
 		if (shown === next) return;
 		shown = next;
+		if (!shown) setFocused(false);
 		if (shown) {
 			reseed();
 			subscribe();
@@ -693,5 +748,33 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 		},
 		onShownChange: (listener) => listeners.push(listener),
 		dispose: () => setShown(false),
+		isFocused: () => focused && shown,
+		canFocus: () => shown || options.terminal.columns - boardWidth() >= MIN_MAIN_COLUMNS,
+		focus(): boolean {
+			if (!shown) {
+				if (options.terminal.columns - boardWidth() < MIN_MAIN_COLUMNS) return false;
+				setShown(true);
+			}
+			setFocused(true);
+			return true;
+		},
+		blur: () => setFocused(false),
+		handleFocusKey(data: string): boolean {
+			if (!focused || !shown) return false;
+			if (matchesKey(data, "escape")) setFocused(false);
+			else if (matchesKey(data, "up")) selected = Math.max(0, selected - 1);
+			else if (matchesKey(data, "down")) selected = Math.min(Math.max(0, stopRows.length - 1), selected + 1);
+			else if (matchesKey(data, "enter")) {
+				// Only the summary has a destination; Enter on a fact does nothing rather than guess one.
+				if (selected === 0) options.inspect?.();
+			} else return false;
+			options.requestRender();
+			return true;
+		},
+		focusHint: (): RailFocusHint => ({
+			owner: "Context board",
+			enter: selected === 0 && options.inspect !== undefined ? "inspect context" : null,
+			escBack: false,
+		}),
 	};
 }

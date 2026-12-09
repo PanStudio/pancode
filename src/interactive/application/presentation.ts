@@ -133,6 +133,12 @@ export function createAppPresentation(scope: ApplicationScope) {
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
+		focusedRailHint: () =>
+			[scope.sidebarRail, scope.contextBoard].find((rail) => rail?.isFocused() === true)?.focusHint() ?? null,
+		edgeTargets: () => {
+			const panels = scope.appPresentation?.panelRouter.canSwitch() === true;
+			return { workers: panels, tasks: panels, rail: scope.sidebarRail?.canFocus() === true };
+		},
 		getPermissionInspection: () => {
 			if (scope.overlayLifecycle === undefined || scope.overlayLifecycle === null) return "none";
 			if (!scope.overlayLifecycle.canInspectMutation()) return "none";
