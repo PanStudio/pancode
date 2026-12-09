@@ -120,8 +120,8 @@
 - A new PanCode window, or a launch in your home folder or a system folder, opens on a home screen. It lists up to six recent projects, the two newest sessions of each of the first three, and the actions Open a folder, New project and Start here.
 - `interface.home: off` skips the home screen and keeps the startup folder question. It applies from the next window.
 - When an upgrade activates a new build, the home screen relaunches onto it when its window regains focus.
-- In a PanCode window in fullscreen, a Projects and Fleet side rail sits beside the transcript and starts collapsed. `Alt+H` (`Ctrl+G` then `h`), `←` on an empty composer or a click expands it.
-- The side rail lists the current and recent projects and the fleet runs, with runs that need you first. A run opens in the Agents panel, and collapsed, the rail shows how many runs need you.
+- In a fullscreen PanCode window, the side rail shows Workspace, Threads and Fleet beside the transcript. It starts collapsed; `Alt+H` (`Ctrl+G` then `h`), `←` on an empty composer or a click expands it.
+- The side rail opens the workspace file picker, lists threads by session name or first-message preview, and shows live fleet assignments by task and progress. Click a past thread to resume it or a run to inspect it in Agents; the collapsed rail marks work waiting for input with `!`.
 - On a terminal that draws Kitty graphics, the home screen shows the Panos mark as an image above the wordmark.
 
 ### Composer and @ file references
@@ -423,7 +423,7 @@
 - The local date reaches the model as a per-turn clock note instead of in the system prompt, so the prompt is not recompiled at midnight.
 - The Claude Code and Claude SDK runtimes list `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` beside the `sonnet`, `opus` and `haiku` aliases.
 - Full-window model notes also apply to `claude-opus-5-5`.
-- A packaged profile for `qwen4-35b-a3b` sends the thinking level as `reasoning_effort` `off`, `low`, `high` or `xhigh`, which that model's chat template accepts. `medium` runs as `high` and `max` as `xhigh`.
+- A packaged profile for `qwen4-35b-a3b` sends the thinking level as `reasoning_effort` `low`, `high` or `xhigh`, which that model's chat template accepts. `medium` runs as `high` and `max` as `xhigh`. Thinking off sends `reasoning_effort` `none` with `enable_thinking: false`, and no longer a top-level `off`, which the server refuses.
 
 ### Headless runs and checks
 

@@ -11,6 +11,7 @@
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
 import { workspaceConcern } from "../core/workspace-concern.js";
+import type { SessionMeta } from "../domains/session/contract.js";
 import { displayProjectPath, type RecentProjectRecord } from "../domains/session/recent-projects.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import {
@@ -35,6 +36,8 @@ export type SidebarRunGroup = "needs-input" | "running" | "completed";
 /** Shared action union dispatched identically by keyboard paths and PanCode menus. */
 export type SidebarMenuAction =
 	| { kind: "inspect-run"; runId: string }
+	| { kind: "resume-thread"; sessionId: string }
+	| { kind: "browse-files" }
 	| { kind: "open-settings"; area?: SettingsSectionId };
 
 /** One PanCode-owned menu entry attached to a run row or the app rail. */
@@ -63,14 +66,24 @@ export interface SidebarRunItem {
 	needsInput: boolean;
 	live: boolean;
 	detail: string;
+	steps?: { done: number; total: number };
 	earlier: boolean;
 	primaryAction: SidebarMenuAction;
 	menu: ReadonlyArray<SidebarMenuItem>;
 }
 
+export interface SidebarThread {
+	id: string;
+	title: string;
+	state: "Active" | "Needs you" | "Parked" | "Settled" | "Recent";
+	current: boolean;
+}
+
 export interface SidebarNavSnapshot {
 	currentCwd: string;
 	projects: ReadonlyArray<SidebarProjectItem>;
+	threads: readonly SidebarThread[];
+	currentUsage: string;
 	runs: ReadonlyArray<SidebarRunItem>;
 	needsInputCount: number;
 	runningCount: number;
@@ -90,6 +103,13 @@ export interface SidebarNavSnapshotInput {
 	recentProjects: ReadonlyArray<RecentProjectRecord>;
 	/** Live and recent fleet runs from the dispatch board store. */
 	rows: ReadonlyArray<DispatchBoardRow>;
+	currentSession?: SessionMeta | null;
+	/** Visible sessions in rail order, including the current session when there is one. */
+	sessions: readonly SessionMeta[];
+	waitingSessionId?: string | null;
+	parkedSessions?: ReadonlySet<string>;
+	liveSessions?: ReadonlySet<string>;
+	currentUsage?: string;
 	/** Optional extra run ids awaiting operator input. */
 	needsInputRunIds?: ReadonlySet<string>;
 	projectLimit?: number;
@@ -114,7 +134,10 @@ function projectLabel(dir: string): string {
  * request (never a worker's quiet `waiting` model/inter-tool phase) or explicitly
  * flagged in `needsInputRunIds`.
  */
-function rowNeedsInput(row: DispatchBoardRow, needsInputRunIds?: ReadonlySet<string>): boolean {
+export function rowNeedsInput(
+	row: Pick<DispatchBoardRow, "status" | "progress" | "runId">,
+	needsInputRunIds?: ReadonlySet<string>,
+): boolean {
 	if (needsInputRunIds?.has(row.runId) === true) return true;
 	if (row.status !== "running") return false;
 	if (row.progress?.awaitingApproval !== true) return false;
@@ -129,6 +152,7 @@ function runGroup(row: DispatchBoardRow, needsInput: boolean): SidebarRunGroup {
 
 function runDetail(row: DispatchBoardRow, needsInput: boolean): string {
 	if (needsInput) return "needs input";
+	if (row.status === "running") return sanitizeCallTargetText(row.currentTool ?? row.progress?.phase ?? "running");
 	if (row.status === "completed") {
 		const failure = completedRunFailure(row);
 		return failure === null ? "done" : sanitizeCallTargetText(failure.words);
@@ -198,12 +222,20 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 		const inspectAction: SidebarMenuAction = { kind: "inspect-run", runId: row.runId };
 		const item: SidebarRunItem = {
 			runId: row.runId,
-			label: sanitizeCallTargetText(row.agentId),
+			label: sanitizeCallTargetText(row.plan?.name ?? row.taskSummary ?? row.phase?.stepId ?? "") || "Untitled task",
 			group,
 			status: row.status,
 			needsInput,
 			live: !isTerminalStatus(row.status),
 			detail: runDetail(row, needsInput),
+			...(row.plan && row.plan.steps.length > 0
+				? {
+						steps: {
+							done: row.plan.steps.filter((step) => ["passed", "failed", "replayed"].includes(step.state)).length,
+							total: row.plan.steps.length,
+						},
+					}
+				: {}),
 			earlier: row.earlier === true,
 			primaryAction: inspectAction,
 			menu: [
@@ -221,6 +253,29 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 
 	classifiedRuns.sort((a, b) => RUN_GROUP_ORDER[a.item.group] - RUN_GROUP_ORDER[b.item.group] || a.index - b.index);
 	const runs = classifiedRuns.slice(0, runLimit).map(({ item }) => item);
+	const current = input.currentSession;
+	const threads = input.sessions.map((listed): SidebarThread => {
+		const isCurrent = current?.id === listed.id;
+		const session = isCurrent ? { ...listed, ...current } : listed;
+		return {
+			id: session.id,
+			title:
+				sanitizeCallTargetText(session.name ?? "") ||
+				sanitizeCallTargetText(session.firstMessagePreview ?? "") ||
+				"Untitled thread",
+			current: isCurrent,
+			state:
+				input.waitingSessionId === session.id
+					? "Needs you"
+					: isCurrent || input.liveSessions?.has(session.id)
+						? "Active"
+						: input.parkedSessions?.has(session.id)
+							? "Parked"
+							: session.endedAt
+								? "Settled"
+								: "Recent",
+		};
+	});
 
 	const settingsAction: SidebarMenuAction = { kind: "open-settings" };
 	const appActions: SidebarMenuItem[] = [
@@ -236,6 +291,8 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 	return {
 		currentCwd: input.currentCwd,
 		projects,
+		threads,
+		currentUsage: input.currentUsage ?? "",
 		runs,
 		needsInputCount,
 		runningCount,

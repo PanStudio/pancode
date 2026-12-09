@@ -21,6 +21,7 @@ import { createAppTurnSources } from "./application/turn-sources.js";
 import type { ApplicationController } from "./application-controller.js";
 import { createContextBoard } from "./context-board.js";
 import { presentContextCommands } from "./context-command-presentation.js";
+import { isTerminalStatus } from "./dispatch-row-model.js";
 import { createExitSummaryCollector } from "./exit-summary-collector.js";
 import type { InteractiveDeps } from "./interactive-deps.js";
 import { createProcessInteractiveShell, getActiveRenderTrace } from "./interactive-shell.js";
@@ -31,7 +32,8 @@ import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
-import { createSidebarNavController } from "./sidebar-nav.js";
+import { createSidebarNavController, sidebarThreadUsage } from "./sidebar-nav.js";
+import { rowNeedsInput } from "./sidebar-nav-model.js";
 import { createSidebarRail, isSidebarRailEligible, type SidebarRail } from "./sidebar-rail.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
@@ -84,6 +86,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		if (event.type === "agent_end") agentRunEnded = true;
 		if (event.type === "agent_start") {
 			agentRunEnded = false;
+			const thread = sidebarRail?.snapshot()?.threads[0];
+			if (thread?.current && thread.title === "Untitled thread") sidebarRail?.scheduleRefresh(true);
 			visibleEventGeneration += 1;
 			renderTrace?.beginGeneration();
 			return;
@@ -151,12 +155,20 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				: null;
 		},
 	});
+	let sidebarRail: SidebarRail | null = null;
+	let waitingSessionId: string | null = null;
+	let fleetAttention = 0;
 	const sessionFile = createSessionFileRecorder({
 		...(deps.sessionFile ? { path: deps.sessionFile } : {}),
 		snapshot: () => exitSummary.snapshot(),
 		cwd: process.cwd(),
 		onLiveChange: (sessionId, activity, sessionName) => {
 			if (sessionId !== null) updateSessionLiveActivity(sessionId, activity, sessionName);
+			const waiting = activity.waitingOn ? sessionId : null;
+			if (waiting !== waitingSessionId) {
+				waitingSessionId = waiting;
+				sidebarRail?.scheduleRefresh();
+			}
 		},
 	});
 	// The live record follows the permission card and session switches for every live interactive session,
@@ -329,7 +341,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			(scope.appPresentation?.panelRouter.canSwitch() ?? overlays.getState() === "closed")
 		);
 	};
-	const sidebarRail: SidebarRail | null =
+	sidebarRail =
 		tui instanceof TuiAltScreen && isSidebarRailEligible(initialInterface?.mode ?? "regular")
 			? createSidebarRail({
 					initialExpanded: deps.initialSidebarRailExpanded ?? false,
@@ -337,35 +349,18 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					canInteract: () => !scope.leaderArmed && isSidebarSurfaceFree(),
 					canToggleFromLeader: isSidebarSurfaceFree,
 					getToggleKeyLabel: () => scope.keybindings.actionLabel("pancode.sidebar.toggle") || null,
-					getAttentionCount: () =>
-						appPresentation.dispatchBoardStore
-							.rows()
-							.filter(
-								(row) =>
-									row.status === "running" &&
-									row.progress?.awaitingApproval === true &&
-									(row.progress.approvalWindow === undefined ||
-										(row.progress.approvalWindow.decider === "operator" && row.progress.approvalWindow.owner === undefined)),
-							).length,
-					getRefreshFingerprint: () => {
-						const cwd = deps.session?.current()?.cwd ?? process.cwd();
-						const rows = appPresentation.dispatchBoardStore.rows();
-						const runsSig = rows
-							.map(
-								(row) =>
-									`${row.runId}:${row.status}:${row.progress?.awaitingApproval ? 1 : 0}:${row.progress?.approvalWindow?.decider ?? ""}:${row.progress?.approvalWindow?.owner ?? ""}`,
-							)
-							.join(",");
-						return `${cwd}|${runsSig}`;
-					},
+					getAttentionCount: () => fleetAttention + Number(waitingSessionId !== null),
 					getTerminalColumns: () => terminal.columns,
 					getViewportRows: () => Math.max(1, terminal.rows ?? process.stdout.rows ?? 24),
 					requestRender: () => tui.requestRender(),
+					onError: (message) => notify("error", message, "sidebar:error"),
 					onActionOutcome: (result) => {
 						const outcome = result.outcome;
 						if ((outcome.status === "unavailable" || outcome.status === "blocked") && outcome.reason) {
 							notify("info", outcome.reason, `sidebar:${result.kind}`);
 						}
+						if (outcome.status === "not-found")
+							notify("info", "This run is no longer live. Open Agents for its history.", "sidebar:run");
 					},
 				})
 			: null;
@@ -391,9 +386,30 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const { editorSubmit } = appEditor;
 	const appOverlays = createAppOverlays(scope);
 	const { startNewSession } = appOverlays;
+	const parkedSessions = new Set<string>();
 	const sidebarNav = createSidebarNavController({
 		getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
-		getRows: () => appPresentation.dispatchBoardStore.rows(),
+		getRows: () => appPresentation.dispatchBoardStore.liveRows().filter((row) => !isTerminalStatus(row.status)),
+		getCurrentSession: () => deps.session?.current() ?? null,
+		listSessions: () => deps.session?.history() ?? [],
+		getWaitingSessionId: () => waitingSessionId,
+		parkedSessions,
+		getCurrentUsage: (id) => sidebarThreadUsage(deps.telemetry.read?.live() ?? null, id),
+		workspaceActionBlocker: (action) => {
+			if (editor.getText()) return "Finish or clear the composer draft first.";
+			if (
+				action === "resume-thread" &&
+				(deps.chat.isStreaming() || deps.chat.queueEntries().length || editorSubmit.hasActiveEditorBash())
+			) {
+				return "Finish the current work before switching threads.";
+			}
+			return null;
+		},
+		openThread: (id) => scope.overlayLifecycle.openResumeOverlayState(id),
+		browseFiles: () => {
+			tui.setFocus(editor);
+			editor.handleInput("@");
+		},
 		getSelectedRunId: () => appPresentation.dispatchBoard.selectedRow()?.runId ?? null,
 		getOverlayState: () => scope.overlayLifecycle.getState(),
 		isSearchFocused: () => tui instanceof TuiAltScreen && tui.isSearchFocused,
@@ -420,6 +436,59 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		canOpenSettings: () => deps.getSettings !== undefined && deps.writeSettings !== undefined,
 		requestRender: () => tui.requestRender(),
 	});
+	if (sidebarRail) {
+		const rail = sidebarRail;
+		const live = () => rail.scheduleRefresh();
+		const history = () => rail.scheduleRefresh(true);
+		let runSignal: string | null = null;
+		sessionFileCleanups.push(
+			deps.telemetry.subscribe(({ runs }) => {
+				const sessionId = deps.session?.current()?.id;
+				const active = runs.filter(
+					(run) =>
+						!run.foreign && (!sessionId || !run.sessionId || run.sessionId === sessionId) && !isTerminalStatus(run.status),
+				);
+				fleetAttention = active.filter((run) => rowNeedsInput(run)).length;
+				if (!rail.isExpanded()) {
+					runSignal = null;
+					return;
+				}
+				const signal = JSON.stringify(
+					active.map((run) => [
+						run.runId,
+						run.taskSummary,
+						run.status,
+						run.phase?.stepId,
+						run.progress?.phase,
+						run.progress?.currentAction?.tool,
+						rowNeedsInput(run),
+					]),
+				);
+				if (signal !== runSignal) live();
+				runSignal = signal;
+			}),
+			deps.bus.subscribe("session.parked", ({ sessionId, reason }) => {
+				if (reason !== "close" && reason !== "shutdown") parkedSessions.add(sessionId);
+				history();
+			}),
+			deps.bus.subscribe("session.reattached", ({ sessionId }) => {
+				parkedSessions.delete(sessionId);
+				history();
+			}),
+			...(["session.created", "session.renamed"] as const).map((event) => deps.bus.subscribe(event, history)),
+			deps.bus.subscribe("session.title_changed", live),
+			deps.bus.subscribe("context.snapshotted", live),
+		);
+		const stopCost = deps.telemetry.read?.subscribe("cost", live);
+		const stopPlans = deps.fleetRuns?.watch(() => ({
+			started: live,
+			stepDispatched: live,
+			stepSettled: live,
+			settled: live,
+		}));
+		if (stopCost) sessionFileCleanups.push(stopCost);
+		if (stopPlans) sessionFileCleanups.push(stopPlans);
+	}
 	sessionFileCleanups.push(
 		scope.overlayLifecycle.permissionCards().onCardShown((view) => sessionFile.observeApprovalCardShown(view)),
 	);

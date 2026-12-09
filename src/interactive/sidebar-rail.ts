@@ -71,12 +71,11 @@ export interface SidebarRailOptions {
 	readonly getToggleKeyLabel?: () => string | null;
 	/** Lightweight count of fleet runs needing operator attention while collapsed, avoiding disk/IPC work. */
 	readonly getAttentionCount?: () => number;
-	/** Cheap fingerprint whose change schedules a snapshot refresh while the rail is expanded. */
-	readonly getRefreshFingerprint?: () => string;
 	readonly getTerminalColumns?: () => number;
 	readonly getViewportRows?: () => number;
 	readonly requestRender: () => void;
 	readonly onActionOutcome?: (outcome: SidebarActionResult) => void;
+	readonly onError?: (message: string) => void;
 	readonly onExpandedChange?: (expanded: boolean) => void;
 }
 
@@ -91,6 +90,7 @@ export interface SidebarRail {
 	closeMenu(): void;
 	snapshot(): SidebarNavSnapshot | null;
 	refresh(): Promise<SidebarNavSnapshot | null>;
+	scheduleRefresh(history?: boolean): void;
 	dispose(): void;
 }
 
@@ -224,16 +224,14 @@ function renderCollapsedRail(
 	const border = theme.fg("border", GLYPH.rail);
 	const innerWidth = Math.max(1, width - 1);
 	const lines: string[] = [];
-	const expandGlyph = theme.fg("commandHint", GLYPH.submenu);
-	const attentionGlyph = attentionCount > 0 ? theme.fg("warning", GLYPH.warn) : "";
+	const marks = [
+		theme.fg("commandHint", GLYPH.submenu),
+		theme.fg("sectionHeading", "/"),
+		theme.fg("sectionHeading", "#"),
+		attentionCount > 0 ? theme.fg("warning", GLYPH.warn) : theme.fg("sectionHeading", GLYPH.workerAgent),
+	];
 	for (let y = 0; y < height; y += 1) {
-		if (y === 0) {
-			lines.push(frameRow(` ${expandGlyph}`, innerWidth, border));
-		} else if (y === 1 && attentionGlyph.length > 0) {
-			lines.push(frameRow(` ${attentionGlyph}`, innerWidth, border));
-		} else {
-			lines.push(frameRow("", innerWidth, border));
-		}
+		lines.push(frameRow(` ${marks[y] ?? ""}`, innerWidth, border));
 	}
 	const hits: RailHitTarget[] = [];
 	for (let y = 0; y < height; y += 1) {
@@ -296,7 +294,7 @@ function renderExpandedRail(
 	const runs = snapshot?.runs ?? [];
 
 	// Projects section.
-	pushSectionHeading("Projects");
+	pushSectionHeading("/ Workspace");
 	if (snapshot === null && loading) {
 		if (lines.length < bodyLimit) {
 			lines.push(frameRow(`  ${theme.fg("annotation", `Loading${GLYPH.ellipsis}`)}`, innerWidth, border));
@@ -306,13 +304,9 @@ function renderExpandedRail(
 			lines.push(frameRow(`  ${theme.fg("annotation", "No recent projects")}`, innerWidth, border));
 		}
 	} else {
-		// Budget project rows so the Fleet section still gets visible rows on compact screens.
-		const reservedForFleet =
-			runs.length > 0 ? Math.min(runs.length + 2, Math.max(3, Math.floor((bodyLimit - 2) / 2))) : 2;
-		const projectRowCap = Math.max(1, bodyLimit - lines.length - reservedForFleet);
-		let renderedProjects = 0;
-		for (const item of projects) {
-			if (lines.length >= bodyLimit || renderedProjects >= projectRowCap) break;
+		const projectRowCap = Math.max(1, Math.min(3, bodyLimit - lines.length - 8));
+		for (const item of projects.slice(0, projectRowCap)) {
+			if (lines.length >= bodyLimit) break;
 			const marker = projectGlyph(item);
 			const prefix = ` ${theme.fg(marker.tone, marker.glyph)} `;
 			const clippedLabel = truncateToWidth(item.label, Math.max(1, innerWidth - 4), GLYPH.ellipsis, false);
@@ -320,14 +314,36 @@ function renderExpandedRail(
 				? theme.style("selectedOption", clippedLabel, { bg: "selectionBackground" })
 				: theme.fg("secondaryDescription", clippedLabel);
 			lines.push(frameRow(`${prefix}${labelStyled}`, innerWidth, border));
-			renderedProjects += 1;
+			if (item.current && lines.length < bodyLimit) {
+				hits.push({ kind: "action", y: lines.length, startX: 0, endX: innerWidth, action: { kind: "browse-files" } });
+				lines.push(frameRow(`   ${theme.fg("commandHint", "@ Browse files")}`, innerWidth, border));
+			}
 		}
 	}
 
-	// Blank spacer before Fleet when room allows.
-	if (lines.length + 2 < bodyLimit) {
-		lines.push(frameRow("", innerWidth, border));
+	pushSectionHeading("# Threads");
+	const threads = snapshot?.threads ?? [];
+	const threadLimit = Math.min(bodyLimit, Math.max(lines.length + 1, bodyLimit - (runs.length ? 4 : 2)));
+	for (const thread of threads) {
+		if (lines.length >= threadLimit) break;
+		const tone = thread.state === "Needs you" ? "warning" : thread.current ? "selectedOption" : "annotation";
+		const state = theme.fg(tone, thread.state);
+		if (!thread.current) {
+			hits.push({
+				kind: "action",
+				y: lines.length,
+				startX: 0,
+				endX: innerWidth,
+				action: { kind: "resume-thread", sessionId: thread.id },
+			});
+		}
+		lines.push(frameRow(` ${state} ${theme.fg("body", thread.title)}`, innerWidth, border));
+		if (thread.current && snapshot?.currentUsage && lines.length < threadLimit) {
+			lines.push(frameRow(`   ${theme.fg("annotation", snapshot.currentUsage)}`, innerWidth, border));
+		}
 	}
+	if (!threads.length && lines.length < threadLimit)
+		lines.push(frameRow(`  ${theme.fg("annotation", "No threads yet")}`, innerWidth, border));
 
 	// Fleet section (worker runs only — never process tabs).
 	const attentionCount = snapshot?.needsInputCount ?? runs.filter((run) => run.needsInput).length;
@@ -338,10 +354,10 @@ function renderExpandedRail(
 	} else if (activeCount > 0) {
 		fleetSuffix = theme.fg("attention", `${activeCount}`);
 	}
-	pushSectionHeading("Fleet", fleetSuffix);
+	pushSectionHeading(`${GLYPH.workerAgent} Fleet`, fleetSuffix);
 	if (runs.length === 0) {
 		if (lines.length < bodyLimit) {
-			lines.push(frameRow(`  ${theme.fg("annotation", "No fleet runs")}`, innerWidth, border));
+			lines.push(frameRow(`  ${theme.fg("annotation", "No live runs")}`, innerWidth, border));
 		}
 	} else {
 		for (const run of runs) {
@@ -385,6 +401,15 @@ function renderExpandedRail(
 			hits.push({ kind: "row-context", y: rowY, startX: 0, endX: innerWidth, target });
 			if (sameMenuTarget(openMenu, target) && lines.length < bodyLimit) {
 				renderInlineMenuRows(run.menu, innerWidth, border, lines.length, bodyLimit, lines, hits);
+			}
+			if (lines.length < bodyLimit) {
+				const filled = run.steps ? Math.floor((4 * run.steps.done) / run.steps.total) : 0;
+				const progress = run.steps
+					? `${GLYPH.meterFull.repeat(filled)}${GLYPH.meterEmpty.repeat(4 - filled)} ${run.steps.done}/${run.steps.total} `
+					: "";
+				hits.push({ kind: "action", y: lines.length, startX: 0, endX: innerWidth, action: run.primaryAction });
+				hits.push({ kind: "row-context", y: lines.length, startX: 0, endX: innerWidth, target });
+				lines.push(frameRow(`   ${theme.fg(marker.tone, progress + run.detail)}`, innerWidth, border));
 			}
 		}
 	}
@@ -441,8 +466,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	let disposed = false;
 	let refreshSeq = 0;
 	let revision = 0;
-	let lastFingerprint: string | null = null;
-	let scheduledFingerprint: string | null = null;
+	let pendingRefresh: NodeJS.Immediate | undefined;
+	let historyDirty = true;
 	let hitTargets: RailHitTarget[] = [];
 	let renderedWidth = 0;
 	let renderedHeight = 0;
@@ -465,14 +490,12 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		if (!snap.runs.some((run) => run.runId === target.id)) openMenuTarget = null;
 	};
 
-	const refresh = async (): Promise<SidebarNavSnapshot | null> => {
+	const refresh = async (history = true): Promise<SidebarNavSnapshot | null> => {
 		if (disposed) return null;
 		const seq = ++refreshSeq;
 		loading = true;
-		bump();
-		options.requestRender();
 		try {
-			const snap = await options.getNav().readSnapshot();
+			const snap = await options.getNav().readSnapshot(history);
 			if (disposed || seq !== refreshSeq) return null;
 			currentSnapshot = snap;
 			loading = false;
@@ -480,14 +503,27 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			bump();
 			options.requestRender();
 			return snap;
-		} catch {
-			// Refresh failures leave the last known snapshot intact rather than crashing the TUI frame.
+		} catch (error) {
 			if (disposed || seq !== refreshSeq) return null;
+			options.onError?.(`Could not refresh sidebar: ${error instanceof Error ? error.message : String(error)}`);
 			loading = false;
 			bump();
 			options.requestRender();
 			return currentSnapshot;
 		}
+	};
+
+	const scheduleRefresh = (history = false): void => {
+		if (!expanded || disposed) return;
+		historyDirty ||= history;
+		if (pendingRefresh) return;
+		pendingRefresh = setImmediate(() => {
+			pendingRefresh = undefined;
+			if (!expanded || disposed) return;
+			const readHistory = historyDirty;
+			historyDirty = false;
+			void refresh(readHistory);
+		});
 	};
 
 	const setExpanded = (next: boolean): void => {
@@ -496,13 +532,9 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		openMenuTarget = null;
 		bump();
 		options.onExpandedChange?.(expanded);
-		if (expanded) {
-			lastFingerprint = options.getRefreshFingerprint?.() ?? null;
-			scheduledFingerprint = lastFingerprint;
-			void refresh();
-		} else {
-			options.requestRender();
-		}
+		if (expanded) scheduleRefresh(true);
+		else refreshSeq++;
+		options.requestRender();
 	};
 
 	const toggle = (toggleOptions?: { readonly fromLeader?: boolean }): boolean => {
@@ -540,37 +572,15 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			const outcome = await options.getNav().runAction(action);
 			if (disposed) return;
 			options.onActionOutcome?.(outcome);
-			if (expanded) await refresh();
-			else options.requestRender();
-		} catch {
-			// Action execution errors are non-fatal to the TUI loop.
-			if (!disposed) options.requestRender();
+		} catch (error) {
+			if (!disposed) options.onError?.(`Sidebar action failed: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	};
 
-	const maybeScheduleRefresh = (): void => {
-		if (disposed || !expanded) return;
-		const fp = options.getRefreshFingerprint?.() ?? "";
-		if (currentSnapshot === null && !loading && scheduledFingerprint === null) {
-			scheduledFingerprint = fp;
-			lastFingerprint = fp;
-			queueMicrotask(() => {
-				if (!disposed && expanded) void refresh();
-			});
-			return;
-		}
-		if (lastFingerprint !== fp && scheduledFingerprint !== fp) {
-			scheduledFingerprint = fp;
-			lastFingerprint = fp;
-			queueMicrotask(() => {
-				if (!disposed && expanded) void refresh();
-			});
-		}
-	};
+	if (expanded) scheduleRefresh(true);
 
 	const inner: Component = {
 		render(width: number): string[] {
-			maybeScheduleRefresh();
 			const targetWidth = resolveRailWidth(width, expanded, options.getTerminalColumns?.());
 			if (targetWidth <= 0) {
 				hitTargets = [];
@@ -683,9 +693,11 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		closeMenu,
 		snapshot: () => currentSnapshot,
 		refresh,
+		scheduleRefresh,
 		dispose(): void {
 			disposed = true;
 			refreshSeq += 1;
+			clearImmediate(pendingRefresh);
 			openMenuTarget = null;
 			cached = null;
 			hitTargets = [];

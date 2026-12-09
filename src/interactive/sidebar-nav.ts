@@ -8,11 +8,15 @@
  */
 import { homedir } from "node:os";
 import path from "node:path";
+import { factRef } from "../core/telemetry/dto-refs.js";
+import type { SessionMeta } from "../domains/session/contract.js";
 import {
 	collectRecentProjects,
 	existingProjectDir,
 	type RecentProjectRecord,
 } from "../domains/session/recent-projects.js";
+import type { TelemetryView } from "../domains/telemetry/contract.js";
+import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
@@ -46,12 +50,21 @@ export type SidebarSettingsActionResult =
 
 export type SidebarActionResult =
 	| { kind: "run"; outcome: SidebarInspectRunResult }
+	| { kind: "workspace"; outcome: { status: "opened" } | { status: "blocked"; reason: string } }
 	| { kind: "settings"; outcome: SidebarSettingsActionResult };
 
 export interface SidebarNavControllerDeps {
 	getCwd: () => string;
 	getHome?: () => string;
 	getRows: () => ReadonlyArray<DispatchBoardRow>;
+	getCurrentSession: () => SessionMeta | null;
+	listSessions: () => readonly SessionMeta[];
+	getWaitingSessionId: () => string | null;
+	parkedSessions: ReadonlySet<string>;
+	getCurrentUsage: (sessionId: string) => string;
+	openThread: (id: string) => void;
+	browseFiles: () => void;
+	workspaceActionBlocker: (action: "resume-thread" | "browse-files") => string | null;
 	getNeedsInputRunIds?: () => ReadonlySet<string>;
 	getOverlayState: () => OverlayState;
 	/**
@@ -91,7 +104,7 @@ export interface SidebarNavControllerDeps {
 
 export interface SidebarNavController {
 	/** Read a fresh Projects/Fleet/Settings snapshot on demand (zero work at startup). */
-	readSnapshot(): Promise<SidebarNavSnapshot>;
+	readSnapshot(refreshHistory?: boolean): Promise<SidebarNavSnapshot>;
 	/** Select and inspect exact `runId` in PanCode's Fleet Runs view, failing closed if exact selection is unavailable. */
 	inspectRun(runId: string): SidebarInspectRunResult;
 	/** Open PanCode's existing Settings overlay without duplicating settings or bypassing active prompts. */
@@ -102,6 +115,20 @@ export interface SidebarNavController {
 
 function canonicalOrResolved(dir: string): string {
 	return existingProjectDir(dir) ?? path.resolve(dir);
+}
+
+export function sidebarThreadUsage(view: TelemetryView | null, id: string): string {
+	if (!view || view.sessionId !== id) return "";
+	const cost = view.quantity(factRef({ scope: "session", owner: id, metric: "usd" }));
+	const context = view.quantity(factRef({ scope: "context", owner: id, metric: "contextShare" }));
+	return [
+		...(context && "kind" in context.fact && (context.fact.kind === "measured" || context.fact.kind === "estimated")
+			? [`ctx ${context.display}`]
+			: []),
+		...(cost && "coverage" in cost.fact && cost.fact.coverage.measured + cost.fact.coverage.estimated > 0
+			? [cost.display]
+			: []),
+	].join("  ");
 }
 
 /** Create the shared, layout-independent Sidebar C controller for one interactive session. */
@@ -210,20 +237,55 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 		return { status: "opened", ...(area !== undefined ? { area } : {}) };
 	};
 
-	const readSnapshot = async (): Promise<SidebarNavSnapshot> => {
-		const home = currentHome();
-		const activeDir = currentCwd();
-		const recentProjects =
-			deps.listRecentProjects !== undefined
-				? deps.listRecentProjects({ home, limit: projectLimit })
-				: collectRecentProjects({ home, limit: projectLimit, sessionsPerWorkspace: 0 });
+	let history: {
+		cwd: string;
+		currentId: string | null;
+		home: string;
+		activeDir: string;
+		recentProjects: readonly RecentProjectRecord[];
+		sessions: readonly SessionMeta[];
+		liveSessions: Set<string>;
+	} | null = null;
+	const readSnapshot = async (refreshHistory = true): Promise<SidebarNavSnapshot> => {
+		const cwd = deps.getCwd();
+		const currentSession = deps.getCurrentSession();
+		const currentId = currentSession?.id ?? null;
+		if (!history || refreshHistory || history.cwd !== cwd || history.currentId !== currentId) {
+			const home = currentHome();
+			const all = deps.listSessions();
+			const recent = all.slice(0, 6);
+			const sessions = currentSession
+				? [
+						all.find((session) => session.id === currentId) ?? currentSession,
+						...recent.filter((session) => session.id !== currentId).slice(0, 5),
+					]
+				: recent;
+			history = {
+				cwd,
+				currentId,
+				home,
+				activeDir: currentCwd(),
+				sessions,
+				liveSessions: new Set(
+					sessions
+						.filter((session) => session.id !== currentId && sessionLiveOwner(session) !== null)
+						.map((session) => session.id),
+				),
+				recentProjects: deps.listRecentProjects
+					? deps.listRecentProjects({ home, limit: projectLimit })
+					: collectRecentProjects({ home, limit: projectLimit, sessionsPerWorkspace: 0 }),
+			};
+		}
 		const needsInputRunIds = deps.getNeedsInputRunIds?.();
 		return buildSidebarNavSnapshot({
-			currentCwd: activeDir,
-			home,
+			...history,
+			currentCwd: history.activeDir,
+			currentSession,
+			currentUsage: currentSession ? deps.getCurrentUsage(currentSession.id) : "",
+			waitingSessionId: deps.getWaitingSessionId(),
+			parkedSessions: deps.parkedSessions,
 			settingsAvailable: deps.canOpenSettings(),
 			runSelectionAvailable: deps.selectRun !== undefined,
-			recentProjects,
 			rows: deps.getRows(),
 			...(needsInputRunIds !== undefined ? { needsInputRunIds } : {}),
 			projectLimit,
@@ -233,6 +295,16 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 
 	const runAction = async (action: SidebarMenuAction): Promise<SidebarActionResult> => {
 		switch (action.kind) {
+			case "resume-thread":
+			case "browse-files": {
+				const reason = modalInputBlocker("opening workspace items") ?? deps.workspaceActionBlocker(action.kind);
+				if (reason || !yieldSafeOverlay()) {
+					return { kind: "workspace", outcome: { status: "blocked", reason: reason ?? "Finish the active prompt first." } };
+				}
+				if (action.kind === "resume-thread") deps.openThread(action.sessionId);
+				else deps.browseFiles();
+				return { kind: "workspace", outcome: { status: "opened" } };
+			}
 			case "inspect-run":
 				return { kind: "run", outcome: inspectRun(action.runId) };
 			case "open-settings":
