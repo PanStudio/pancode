@@ -377,6 +377,8 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	let unsubscribe: Array<() => void> = [];
 	// A session reset fires before the chat loop swaps the messages and the ledger: the next render reseeds.
 	let stale = false;
+	// A resumed session's messages reach the board with the runtime, which is built after boot: it seeds once more then.
+	let awaitingRuntime = false;
 	let terminalSize = "";
 	const listeners: Array<() => void> = [];
 	const motionId = "context-board";
@@ -419,8 +421,10 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 		}
 	};
 	const reseed = (): void => {
+		const window = options.chat.screenWindow();
+		awaitingRuntime = window === null;
 		ledger = options.chat.contextLedger();
-		state = seedState(options.chat.screenWindow()?.messages ?? [], ledger);
+		state = seedState(window?.messages ?? [], ledger);
 		seenBreaks.clear();
 		for (const entry of options.telemetry?.live()?.cache().breaks ?? []) seenBreaks.add(entry.attemptId);
 		readScore();
@@ -478,7 +482,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	// board's width: a measure that would leave the transcript too few columns hides it for that frame.
 	const render = (width: number, viewportRows: number): string[] => {
 		if (!shown || (width > boardWidth() && width - boardWidth() < MIN_MAIN_COLUMNS)) return [];
-		if (stale) {
+		if (stale || (awaitingRuntime && options.chat.screenWindow() !== null)) {
 			stale = false;
 			reseed();
 			revision += 1;
@@ -545,6 +549,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			queue.length = 0;
 			cached = null;
 			stale = false;
+			awaitingRuntime = false;
 		}
 		for (const listener of listeners) listener();
 		changed();
