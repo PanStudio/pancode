@@ -1,4 +1,4 @@
-From 0f10db27848eb74b57b4967ec14e0ff4726f00f3 Mon Sep 17 00:00:00 2001
+From e892330b796d045c14f413286cec8f0e1d3d3c36 Mon Sep 17 00:00:00 2001
 From: PanTerm Builder <panterm@pancode.dev>
 Date: Tue, 8 Dec 2026 19:30:00 -0600
 Subject: [PATCH] panterm: local control channel to list, open, type into and
@@ -24,6 +24,11 @@ What PanCode gets:
   new, cwd, title, program, args...  -> ok, id (empty cwd/title/program: defaults)
   send, id, text                     -> ok (text is written to the tab as typed)
   focus, id                          -> ok (selects the tab and raises its window)
+- panterm --control <field>... is a client for shells and for PanCode inside
+  WSL, which cannot open a Windows named pipe but can run panterm.exe: it
+  sends the fields to $PANTERM_CONTROL and prints the reply fields, each
+  ending in NUL, exiting 0 on ok, 1 on error and 2 when the channel is
+  unreachable. It runs before argument parsing and needs no --config-dir.
 - A new tab opens in the focused window, runs the given command (else the
   configured [shell]) in cwd (taking the spawn path, as the fork path ignores
   the working directory), and carries title as its tab name.
@@ -34,11 +39,11 @@ What PanCode gets:
  frontends/rioterm/Cargo.toml             |   2 +
  frontends/rioterm/src/application.rs     |  23 +-
  frontends/rioterm/src/context/mod.rs     |   5 +-
- frontends/rioterm/src/main.rs            |   2 +
- frontends/rioterm/src/panterm_control.rs | 475 +++++++++++++++++++++++
+ frontends/rioterm/src/main.rs            |   8 +
+ frontends/rioterm/src/panterm_control.rs | 517 +++++++++++++++++++++++
  frontends/rioterm/src/panterm_tray.rs    |   4 +-
  rio-vt/src/event/mod.rs                  |   6 +
- 7 files changed, 496 insertions(+), 21 deletions(-)
+ 7 files changed, 544 insertions(+), 21 deletions(-)
  create mode 100644 frontends/rioterm/src/panterm_control.rs
 
 diff --git a/frontends/rioterm/Cargo.toml b/frontends/rioterm/Cargo.toml
@@ -126,7 +131,7 @@ index 6dcfefd..2ebf38c 100644
              Some((program, args)) => (program.as_deref(), args.as_slice()),
              None => (
 diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
-index ea08f92..1a3d21f 100644
+index ea08f92..02c2aa4 100644
 --- a/frontends/rioterm/src/main.rs
 +++ b/frontends/rioterm/src/main.rs
 @@ -17,6 +17,7 @@ mod messenger;
@@ -137,7 +142,20 @@ index ea08f92..1a3d21f 100644
  mod panterm_exit;
  mod panterm_geometry;
  mod panterm_policy;
-@@ -243,6 +244,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+@@ -139,6 +140,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     #[cfg(not(windows))]
+     let console_attached = false;
+ 
++    let mut argv = std::env::args_os().skip(1);
++    if argv.next().is_some_and(|arg| arg == "--control") {
++        let fields: Vec<String> = argv.map(|f| f.to_string_lossy().into_owned()).collect();
++        std::process::exit(panterm_control::client(&fields));
++    }
++
+     // Load command line options.
+     let args = cli::Cli::parse();
+ 
+@@ -243,6 +250,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
          rio_window::event_loop::EventLoop::<EventPayload>::with_user_event().build()?;
      #[cfg(windows)]
      panterm_tray::install(window_event_loop.create_proxy(), &tray_dir, hidden);
@@ -147,10 +165,10 @@ index ea08f92..1a3d21f 100644
  
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000..8e6d550
+index 0000000..10859f4
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,517 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<config-dir>/control.sock` (a 0600 unix socket) or `\\.\pipe\PanTerm.Control.<hash>` (a local
 +//! named pipe whose DACL grants only the current user), and drives its own tabs. Each tab's child
@@ -167,6 +185,10 @@ index 0000000..8e6d550
 +//!   Replies `ok`, `id`.
 +//! - `send`, `id`, `text`: write `text` to the tab's input as typed (`\r` is Enter). Replies `ok`.
 +//! - `focus`, `id`: select the tab and raise its window. Replies `ok`.
++//!
++//! `panterm --control <field>...` is a client for shells and for WSL, which cannot open a Windows
++//! named pipe: it sends the fields to `$PANTERM_CONTROL` and prints the reply fields, each ending
++//! in NUL, exiting 0 on `ok`, 1 on `error` and 2 when the channel is unreachable.
 +
 +use crate::router::{Route, Router};
 +use rio_backend::event::{EventPayload, RioEvent, RioEventType, WindowId};
@@ -263,6 +285,27 @@ index 0000000..8e6d550
 +    }
 +}
 +
++/// Run `panterm --control <field>...` and return the exit code.
++pub fn client(fields: &[String]) -> i32 {
++    let reply = std::env::var(CONTROL_ENV)
++        .map_err(|_| io::Error::other(format!("{CONTROL_ENV} is not set")))
++        .and_then(|channel| {
++            let mut conn = imp::connect(&channel)?;
++            write_frame(&mut conn, &encode(fields))?;
++            read_frame(&mut conn)
++        });
++    match reply {
++        Ok(reply) => {
++            let _ = io::stdout().write_all(&reply);
++            i32::from(!reply.starts_with(b"ok\0"))
++        }
++        Err(err) => {
++            eprintln!("panterm --control: {err}");
++            2
++        }
++    }
++}
++
 +/// Remove the socket on exit (`Application::exiting`, which ends the process); a named pipe goes
 +/// with the process.
 +pub fn remove() {
@@ -277,6 +320,10 @@ index 0000000..8e6d550
 +    use super::{serve, TIMEOUT};
 +    use std::os::unix::net::{UnixListener, UnixStream};
 +    use std::path::Path;
++
++    pub fn connect(channel: &str) -> std::io::Result<UnixStream> {
++        UnixStream::connect(channel)
++    }
 +
 +    pub fn listen(
 +        config_dir: &Path,
@@ -319,7 +366,7 @@ index 0000000..8e6d550
 +    use std::os::windows::io::{FromRawHandle, IntoRawHandle};
 +    use std::path::Path;
 +    use windows_sys::Win32::Foundation::{
-+        CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, GENERIC_ALL, HANDLE,
++        CloseHandle, GetLastError, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_ALL, HANDLE,
 +        INVALID_HANDLE_VALUE,
 +    };
 +    use windows_sys::Win32::Security::{
@@ -410,6 +457,19 @@ index 0000000..8e6d550
 +            };
 +            (pipe != INVALID_HANDLE_VALUE).then(|| unsafe { File::from_raw_handle(pipe) })
 +        }
++    }
++
++    pub fn connect(channel: &str) -> std::io::Result<File> {
++        // Every instance can be busy for the moment between a connect and the next instance.
++        for _ in 0..50 {
++            match File::options().read(true).write(true).open(channel) {
++                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
++                    std::thread::sleep(std::time::Duration::from_millis(20));
++                }
++                result => return result,
++            }
++        }
++        File::options().read(true).write(true).open(channel)
 +    }
 +
 +    pub fn listen(
