@@ -220,15 +220,17 @@ function paintWell(frame: Frame): string[] {
 	// A summary is often smaller than a cell; every cell it touches draws dense, so a compaction always leaves its mark.
 	// The tone flips at each block that owns a cell's middle: a reply too small to draw, or one the next prompt no
 	// longer carried, never leaves two neighbouring pieces in one tone.
-	const summaries: Array<[number, number]> = [];
+	const summaries: Array<readonly [number, number, boolean]> = [];
 	const dimmed: boolean[] = [];
 	let offset = 0;
 	let dim = true;
 	for (const block of blocks) {
-		if (block.kind === "summary") summaries.push([offset, offset + block.tokens]);
 		const firstMiddle = (Math.ceil(offset / perCell - 0.5) + 0.5) * perCell;
+		const start = offset;
 		offset += block.tokens;
-		if (firstMiddle < offset) dim = !dim;
+		// A summary always draws, so it always takes the other tone: its dense cells read as one piece.
+		if (block.kind === "summary" || firstMiddle < offset) dim = !dim;
+		if (block.kind === "summary") summaries.push([start, offset, dim]);
 		dimmed.push(dim);
 	}
 	// The falling piece: a wide slab for new input, a one-cell column for a reply, landing on the stack's surface.
@@ -276,13 +278,13 @@ function paintWell(frame: Frame): string[] {
 					blockEnd += blocks[blockIndex]?.tokens ?? 0;
 				}
 				const start = (row * width + col) * perCell;
-				const dense = summaries.some(([a, b]) => a < start + perCell && b > start);
+				const dense = summaries.find(([a, b]) => a < start + perCell && b > start);
 				const flashing = animation?.type === "clear" && animation.ranges.some(([a, b]) => middle >= a && middle < b);
 				painted.push(
 					flashing
 						? [["warning", false], flashOn ? GLYPH.wellFlash : GLYPH.wellEmpty]
 						: [
-								[middle >= state.cached ? "warning" : "meterConversation", dimmed[blockIndex] === true],
+								[middle >= state.cached ? "warning" : "meterConversation", dense ? dense[2] : dimmed[blockIndex] === true],
 								dense ? GLYPH.wellDense : GLYPH.wellCell,
 							],
 				);
