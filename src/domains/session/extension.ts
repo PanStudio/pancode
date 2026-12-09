@@ -9,6 +9,7 @@ import type { SkillActivation } from "../../core/skill-activation.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import type { SessionParkReason as ParkReason } from "../../core/telemetry/live-events.js";
 import { cwdHash, noteSessionDeleted, type PancodeSessionWriter } from "../../engine/session.js";
+import { nameOtherSession } from "./at-rest.js";
 import type { CheckpointMetaUpdates } from "./checkpoint.js";
 import { performCheckpoint, prepareCheckpoint } from "./checkpoint.js";
 import type {
@@ -19,13 +20,7 @@ import type {
 	SessionMeta,
 	TurnInput,
 } from "./contract.js";
-import {
-	hostSkillReceiptDigest,
-	type LabelEntry,
-	type SessionEntry,
-	type SessionInfoEntry,
-	type SkillActivationEntry,
-} from "./entries.js";
+import { hostSkillReceiptDigest, type LabelEntry, type SessionEntry, type SkillActivationEntry } from "./entries.js";
 import { listSessionListing, listSessionsForCwd, resolveSessionIdForCwd } from "./history.js";
 import {
 	appendEntry,
@@ -576,14 +571,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				persistSessionMeta(state);
 				return;
 			}
-			const entry: SessionInfoEntry = {
-				kind: "sessionInfo",
-				turnId: newTurnId(),
-				parentTurnId: null,
-				timestamp: new Date().toISOString(),
-				name,
-			};
-			appendEntryToSessionFile(targetId, entry);
+			nameOtherSession(targetId, name);
 		},
 		deleteSession(id, opts) {
 			if (state?.meta.id === id) {
