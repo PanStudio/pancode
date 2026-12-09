@@ -2256,7 +2256,7 @@ if (action === "activate") {
 		strictEqual(parsed["line-height"], 1);
 		deepStrictEqual(table("title"), { content: "{{ TITLE }}", placeholder: "PanCode" });
 		deepStrictEqual(table("window"), { decorations: "Enabled", opacity: 1, colorspace: "srgb" });
-		deepStrictEqual(table("navigation"), { "hide-if-single": true, mode: "Tab" });
+		deepStrictEqual(table("navigation"), { "hide-if-single": false, mode: "Tab" });
 		deepStrictEqual(table("renderer"), {
 			strategy: "Events",
 			"disable-unfocused-render": false,

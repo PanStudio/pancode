@@ -2127,6 +2127,8 @@ describe("quota tui", () => {
 				return { hide: () => hidden++ };
 			},
 		} as unknown as TUI;
+		const prevTermProgram = process.env.TERM_PROGRAM;
+		delete process.env.TERM_PROGRAM;
 		// /usage reads the tier from the policy table.
 		setPresentationTier("detailed");
 		const handle = openUsageOverlay(tui, telemetry);
@@ -2247,6 +2249,8 @@ describe("quota tui", () => {
 		} finally {
 			handle.hide();
 			setPresentationTier("standard");
+			if (prevTermProgram === undefined) delete process.env.TERM_PROGRAM;
+			else process.env.TERM_PROGRAM = prevTermProgram;
 		}
 		strictEqual(unsubscribed, 1);
 		strictEqual(hidden, 1);

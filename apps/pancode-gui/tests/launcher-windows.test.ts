@@ -509,7 +509,7 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 	assert.doesNotMatch(launchPs1.split("MessageBox")[1] ?? "", /panterm|herdr|\brio\b/iu);
 	const cfg1 = await readFile(join(manifest1.appDirectory, "panterm", "config.toml"), "utf8");
 	assert.ok(cfg1.includes(stableLauncher.replaceAll("\\", "\\\\")), "native fallback runs native PanCode");
-	assert.match(cfg1, /^\[navigation\]\r?\nhide-if-single = true$/mu, "hides single-tab title strip off macOS");
+	assert.match(cfg1, /^\[navigation\]\r?\nhide-if-single = false$/mu, "keeps single-tab strip visible");
 	assert.match(
 		cfg1,
 		/^keys = \[\{ key = "v", with = "control", action = "Paste" \}\]$/mu,
