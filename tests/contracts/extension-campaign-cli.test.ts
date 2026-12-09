@@ -229,6 +229,7 @@ describe("campaign command line", () => {
 		mkdirSync(join(root, "out"));
 		writeFileSync(join(root, "out", "x"), "");
 		const full = await runCampaignCli(args, host());
+		assert.equal(full.exitCode, 2);
 		assert.equal(full.stderr, usage(`--out ${join(root, "out")} already holds files; name an absent or empty directory`));
 	});
 
@@ -282,7 +283,7 @@ describe("campaign command line", () => {
 		);
 	});
 
-	it("runs with the answers text and the longest timeout by default", async () => {
+	it("runs with the answers text and the longest timeout by default, forwards --repeat, and gates --exit-code on fail", async () => {
 		const { args, host, runs } = setup();
 		const answer = await runCampaignCli([...args, "--json"], host());
 		assert.equal(answer.exitCode, 0);
@@ -292,6 +293,17 @@ describe("campaign command line", () => {
 		assert.deepEqual(document.completion, { state: "completed", stopReason: null });
 		assert.equal(document.verdict.aggregate, "partial");
 		assert.equal((await runCampaignCli([...args, "--exit-code"], host())).exitCode, 1);
+
+		const repeated = await runCampaignCli([...args, "--repeat", "2", "--json"], host());
+		assert.equal(repeated.exitCode, 0);
+		assert.equal(runs[2]?.repeat, 2);
+
+		const allFailed = await runCampaignCli(
+			[...args, "--json", "--exit-code"],
+			host({ run: async (input) => result(input, ["failed", "unscripted"]) }),
+		);
+		assert.equal(allFailed.exitCode, 1);
+		assert.equal(JSON.parse(allFailed.stdout).verdict.aggregate, "fail");
 	});
 
 	it("renders the table with its notes", async () => {

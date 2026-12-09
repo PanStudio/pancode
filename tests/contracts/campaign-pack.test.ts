@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { CampaignResult } from "../../hub/packs/extensions/campaign/runtime/types.ts";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
-import { type HeadlessScratch, headlessScratch } from "../harness/headless-run.js";
+import { resetXdgCache } from "../../src/core/xdg.js";
+import { installExtension } from "../../src/domains/extensions/state.js";
+import { type HeadlessScratch, headlessScratch, runCli } from "../harness/headless-run.js";
 import {
 	closeServer,
 	hasToolExchange,
@@ -16,6 +17,7 @@ import {
 	seedOpenAICompatToolOrchestrator,
 	startOpenAICompatFixture,
 } from "../harness/openai-compat-fixture.js";
+import { scratchPancodeEnvVars } from "../harness/scratch-env.js";
 
 const CAMPAIGN_PACK = fileURLToPath(new URL("../../hub/packs/extensions/campaign", import.meta.url));
 
@@ -41,29 +43,21 @@ const DESK_SOURCE = `export default (api) => {
 };
 `;
 
-const ENTRY = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
-
-function cli(
-	args: ReadonlyArray<string>,
-	options: { env: NodeJS.ProcessEnv; cwd: string },
-): Promise<{ status: number | null; stdout: string; stderr: string }> {
-	return new Promise((resolve, reject) => {
-		const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), ENTRY, ...args], {
-			cwd: options.cwd,
-			env: { ...options.env, NO_COLOR: "1" },
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		let stdout = "";
-		let stderr = "";
-		child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-			stdout += chunk;
-		});
-		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-			stderr += chunk;
-		});
-		child.on("error", reject);
-		child.on("close", (status) => resolve({ status, stdout, stderr }));
-	});
+/** Synchronous env swap for in-process extension install (no await inside, matching initializeScratchHome). */
+function withScratchEnv(root: string, fn: () => void): void {
+	const homeEnv = scratchPancodeEnvVars(root, { requireHomePrefix: true });
+	const previous = new Map(Object.keys(homeEnv).map((key) => [key, process.env[key]]));
+	try {
+		Object.assign(process.env, homeEnv);
+		resetXdgCache();
+		fn();
+	} finally {
+		for (const [key, value] of previous) {
+			if (value === undefined) Reflect.deleteProperty(process.env, key);
+			else process.env[key] = value;
+		}
+		resetXdgCache();
+	}
 }
 
 describe("the campaign pack folds one fixture across a roster", { timeout: 300_000 }, () => {
@@ -85,10 +79,12 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 		mkdirSync(desk);
 		writeFileSync(join(desk, "pancode-extension.json"), JSON.stringify(DESK_MANIFEST));
 		writeFileSync(join(desk, "extension.mjs"), DESK_SOURCE);
-		for (const source of [desk, CAMPAIGN_PACK]) {
-			const installed = await cli(["extensions", "install", source, "--user"], { env: scratch.env, cwd: scratch.root });
-			strictEqual(installed.status, 0, installed.stderr);
-		}
+		withScratchEnv(scratch.root, () => {
+			for (const source of [desk, CAMPAIGN_PACK]) {
+				const installed = installExtension(source, { cwd: scratch.root, scope: "user" });
+				ok(installed.extension?.loadable, JSON.stringify(installed.diagnostics));
+			}
+		});
 		fixture = join(scratch.root, "fixture");
 		mkdirSync(join(fixture, ".planning"), { recursive: true });
 		writeFileSync(join(fixture, ".planning", "state.json"), '{"phase":"outline"}\n');
@@ -111,7 +107,7 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 		const credentialsFile = join(scratch.configDir, "credentials.yaml");
 		const readCredentials = () => (existsSync(credentialsFile) ? readFileSync(credentialsFile, "utf8") : null);
 		const credentials = readCredentials();
-		const result = await cli(
+		const result = await runCli(
 			[
 				"campaign",
 				"run",
@@ -129,9 +125,9 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 				"120",
 				"--json",
 			],
-			{ env: scratch.env, cwd: scratch.root },
+			{ env: scratch.env, cwd: scratch.root, timeoutMs: 120_000 },
 		);
-		strictEqual(result.status, 0, `stdout=${result.stdout}\nstderr=${result.stderr}`);
+		strictEqual(result.code, 0, `stdout=${result.stdout}\nstderr=${result.stderr}`);
 		const campaign = JSON.parse(result.stdout) as CampaignResult & {
 			completion: { state: string };
 			verdict: { aggregate: string; entries: Array<{ label: string; status: string }> };
@@ -159,6 +155,9 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 			unanswered: 0,
 		});
 		ok(typeof mock.metrics.tokens.output === "number");
+		// The mock model never calls finish: an undeclared claim the host assesses as unknown, on a run that succeeded.
+		deepStrictEqual(mock.completion, { claimed: null, assessed: "unknown", facts: [] });
+		deepStrictEqual(mock.verification, { outcome: "succeeded", outcomeDetail: null, causes: [], checks: [] });
 
 		strictEqual(broken.label, "absent-target/nope@low");
 		strictEqual(broken.status, "failed");
@@ -172,11 +171,7 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 			strictEqual(typeof entry.metrics.refusals.toolRefusals, "number");
 			strictEqual(typeof entry.metrics.loopGuardBlocks, "number");
 			strictEqual(typeof entry.wallMs, "number");
-			const saved = JSON.parse(readFileSync(join(entry.dir, "entry.json"), "utf8")) as {
-				label: string;
-				status: string;
-				connection: string;
-			};
+			const saved = JSON.parse(readFileSync(join(entry.dir, "entry.json"), "utf8")) as CampaignResult["entries"][number];
 			deepStrictEqual([saved.label, saved.status, saved.connection], [entry.label, entry.status, entry.connection]);
 			ok(existsSync(join(entry.dir, "project", "README.md")), "each entry works in its own fixture copy");
 			// Under an OS sandbox the pack reads a secret file as masked, and copies it empty.
@@ -195,103 +190,5 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 				)
 			: [];
 		deepStrictEqual(operatorSessions, [], "no entry wrote a session into the operator's state");
-
-		const campaignArgs = (roster: string, answers: string, into: string): string[] => [
-			"campaign",
-			"run",
-			"--fixture",
-			fixture,
-			"--roster",
-			join(scratch.root, roster),
-			"--answers",
-			join(scratch.root, answers),
-			"--prompt",
-			"say done",
-			"--out",
-			into,
-		];
-		const reused = await cli(campaignArgs("roster.yaml", "answers.yaml", out), { env: scratch.env, cwd: scratch.root });
-		strictEqual(reused.status, 2, "a used --out is refused before anything runs");
-
-		// A gate the answers file does not script ends the run as unscripted, and the gate still counts as reached.
-		writeFileSync(join(scratch.root, "only-mock.yaml"), "roster:\n  - connection: mock-chat\n    model: mock-model\n");
-		writeFileSync(
-			join(scratch.root, "other-answers.yaml"),
-			"answers:\n  - id: results-acceptance\n    choice: Approve\n",
-		);
-		const stopped = await cli(
-			[...campaignArgs("only-mock.yaml", "other-answers.yaml", join(scratch.root, "out2")), "--json"],
-			{
-				env: scratch.env,
-				cwd: scratch.root,
-			},
-		);
-		strictEqual(stopped.status, 0, stopped.stderr);
-		const [unscripted] = (JSON.parse(stopped.stdout) as CampaignResult).entries;
-		ok(unscripted);
-		deepStrictEqual([unscripted.status, unscripted.exitCode], ["unscripted", 5]);
-		deepStrictEqual(unscripted.metrics.gates, {
-			reached: ["plan-introduction"],
-			interviews: 1,
-			answered: 0,
-			unscripted: 1,
-			unanswered: 0,
-		});
-		strictEqual((JSON.parse(stopped.stdout) as { verdict: { aggregate: string } }).verdict.aggregate, "fail");
-
-		// --exit-code lets the verdict reach the exit code: a roster where no entry completed exits 1 (C19).
-		writeFileSync(join(scratch.root, "only-broken.yaml"), "roster:\n  - connection: absent-target\n    model: nope\n");
-		const gated = await cli(
-			[...campaignArgs("only-broken.yaml", "answers.yaml", join(scratch.root, "out3")), "--json", "--exit-code"],
-			{ env: scratch.env, cwd: scratch.root },
-		);
-		strictEqual(gated.status, 1, gated.stderr);
-		strictEqual((JSON.parse(gated.stdout) as { verdict: { aggregate: string } }).verdict.aggregate, "fail");
-	});
-
-	it("--repeat runs the roster once per pass, and each entry keeps its run's completion and verification", async () => {
-		writeFileSync(
-			join(scratch.root, "repeat.yaml"),
-			"roster:\n  - connection: mock-chat\n    model: mock-model\n    label: mock\n",
-		);
-		const out = join(scratch.root, "out-repeat");
-		const result = await cli(
-			[
-				"campaign",
-				"run",
-				"--fixture",
-				fixture,
-				"--roster",
-				join(scratch.root, "repeat.yaml"),
-				"--answers",
-				join(scratch.root, "answers.yaml"),
-				"--prompt",
-				"say done",
-				"--out",
-				out,
-				"--repeat",
-				"2",
-				"--json",
-			],
-			{ env: scratch.env, cwd: scratch.root },
-		);
-		strictEqual(result.status, 0, result.stderr);
-		const campaign = JSON.parse(result.stdout) as CampaignResult;
-		deepStrictEqual([campaign.schemaVersion, campaign.repeat], [3, 2]);
-		deepStrictEqual(readdirSync(out).sort(), ["01-mock-r1", "01-mock-r2"]);
-		deepStrictEqual(
-			campaign.entries.map((entry) => [entry.index, entry.repetition, entry.status]),
-			[
-				[0, 0, "completed"],
-				[0, 1, "completed"],
-			],
-		);
-		for (const entry of campaign.entries) {
-			const saved = JSON.parse(readFileSync(join(entry.dir, "entry.json"), "utf8")) as CampaignResult["entries"][number];
-			strictEqual(saved.repetition, entry.repetition);
-			// The mock model never calls finish: an undeclared claim the host assesses as unknown, on a run that succeeded.
-			deepStrictEqual(saved.completion, { claimed: null, assessed: "unknown", facts: [] });
-			deepStrictEqual(saved.verification, { outcome: "succeeded", outcomeDetail: null, causes: [], checks: [] });
-		}
 	});
 });

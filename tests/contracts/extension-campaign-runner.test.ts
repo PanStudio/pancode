@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -20,7 +20,11 @@ import {
 	runCampaign,
 	statusOf,
 } from "../../hub/packs/extensions/campaign/runtime/runner.ts";
-import { type CampaignInput, emptyDigest } from "../../hub/packs/extensions/campaign/runtime/types.ts";
+import {
+	type CampaignInput,
+	type CampaignResult,
+	emptyDigest,
+} from "../../hub/packs/extensions/campaign/runtime/types.ts";
 
 const end = (overrides: Partial<ExtensionRunEnd> = {}): ExtensionRunEnd => ({
 	exitCode: 0,
@@ -334,5 +338,34 @@ describe("campaign run", () => {
 		);
 		assert.ok(existsSync(join(campaign.out, "02-two-r2", "entry.json")));
 		assert.equal(result.canceled, true);
+	});
+
+	it("repeats the roster once per pass and records unscripted runs with repetition, completion, and verification", async () => {
+		const fake = fakeRuns([end({ end: RUN_END }), end({ exitCode: 5, outcome: "failed", end: RUN_END })]);
+		const campaign = input({
+			roster: [{ connection: "t", model: "m", thinking: null, label: "one" }],
+			repeat: 2,
+		});
+		const result = await runCampaign(fake.runs, new AbortController().signal, campaign, () => undefined);
+		assert.deepEqual([result.schemaVersion, result.repeat], [3, 2]);
+		assert.deepEqual(readdirSync(campaign.out).sort(), ["01-one-r1", "01-one-r2"]);
+		assert.deepEqual(
+			result.entries.map((entry) => [entry.index, entry.repetition, entry.status, entry.exitCode]),
+			[
+				[0, 0, "completed", 0],
+				[0, 1, "unscripted", 5],
+			],
+		);
+		for (const entry of result.entries) {
+			const saved = JSON.parse(readFileSync(join(entry.dir, "entry.json"), "utf8")) as CampaignResult["entries"][number];
+			assert.equal(saved.repetition, entry.repetition);
+			assert.deepEqual(saved.completion, { claimed: "done", assessed: "partly_done", facts: ["failed_check"] });
+			assert.deepEqual(saved.verification, {
+				outcome: "succeeded",
+				outcomeDetail: null,
+				causes: ["c.one"],
+				checks: [{ command: "npm test", status: "passed" }],
+			});
+		}
 	});
 });
