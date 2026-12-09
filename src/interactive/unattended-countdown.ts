@@ -63,7 +63,9 @@ export function startUnattendedCountdown(input: UnattendedCountdownInput): Unatt
 	const timers = input.timers ?? SYSTEM_UNATTENDED_TIMERS;
 	// Per-frame draining on real terminals; deterministic 1 s ticks for injected clocks, SSH, and reduced motion.
 	const motion = input.timers === undefined && tuiMotionAllowed() ? input.motion : undefined;
-	const tickMs = motion === undefined ? TICK_MS : Number.POSITIVE_INFINITY;
+	// With a frame clock drawing the bar the timer only waits for the deadline, capped where Node's setTimeout would
+	// overflow to 1 ms and spin on a window longer than 24.8 days.
+	const tickMs = motion === undefined ? TICK_MS : 2 ** 31 - 1;
 	let state: UnattendedCountdownState = "running";
 	let deadline = timers.now() + Math.max(0, input.windowMs);
 	let handle: unknown = null;
