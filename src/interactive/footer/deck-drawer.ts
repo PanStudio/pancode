@@ -140,11 +140,12 @@ function formatBudgetRow(
 		right = theme.style(contextPercentRole(pct), `${pctStr}${word}`, { bold: true });
 	}
 
+	const breakdown = contextBreakdownForBar(ctxFacts);
 	const barCells = room >= 92 ? 20 : room >= 64 ? 14 : 10;
 	const bar =
 		!ctxFacts.budget && ctxFacts.ledger
 			? renderContextMeterBar(ctxFacts.ledger, barCells, theme)
-			: buildSegmentedContextBar(theme, barCells, ctxFacts.contextWindow ?? 0, contextBreakdownForBar(ctxFacts), false);
+			: buildSegmentedContextBar(theme, barCells, ctxFacts.contextWindow ?? 0, breakdown, false);
 
 	const qualifier = contextReadingQualifier(ctxFacts);
 	const qual = qualifier ? `${theme.fg("annotation", qualifier)}${qualifier === GLYPH.estimate ? "" : " "}` : "";
@@ -157,7 +158,6 @@ function formatBudgetRow(
 					? `${theme.fg("fieldName", "window")} ${theme.fg("counter", formatCount(win))}`
 					: "";
 
-	const breakdown = contextBreakdownForBar(ctxFacts);
 	const segParts: string[] = [];
 	if (breakdown) {
 		if (breakdown.systemPromptTokens > 0) segParts.push(`sys ${formatCount(breakdown.systemPromptTokens)}`);
@@ -225,9 +225,9 @@ function buildStandingSummary(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
 	quietedFailures: { readonly succeededRetryCount: number; readonly earlierFailureCount: number },
-): { boardSummary: string | null; activeTaskLine: string | null; standingLine: string } {
+): { activeTaskLine: string | null; standingLine: string } {
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
-	let boardSummary: string | null = null;
+	const parts: string[] = [];
 	let activeTaskLine: string | null = null;
 	const board = state.agent.taskBoard;
 	if (board && board.tasks.length > 0) {
@@ -236,7 +236,8 @@ function buildStandingSummary(
 			focusTask(board) ??
 			board.tasks.find((task) => task.status === "blocked") ??
 			board.tasks.find((task) => task.status === "pending");
-		boardSummary = `${theme.fg("fieldName", "board")} ${theme.fg("counter", `${counts.completed}/${counts.total}`)} ${theme.fg("annotation", "done")}`;
+		const done = `${theme.fg("counter", `${counts.completed}/${counts.total}`)} ${theme.fg("annotation", "done")}`;
+		parts.push(`${theme.fg("fieldName", "board")} ${done}`);
 		if (active) {
 			const glyph =
 				active.status === "active"
@@ -244,12 +245,10 @@ function buildStandingSummary(
 					: active.status === "blocked"
 						? theme.fg("warning", GLYPH.warn)
 						: theme.fg("metadata", GLYPH.queued);
-			activeTaskLine = `${glyph} ${theme.fg("fieldValue", clean(active.title))}${sep}${theme.fg("counter", `${counts.completed}/${counts.total}`)} ${theme.fg("annotation", "done")}`;
+			activeTaskLine = `${glyph} ${theme.fg("fieldValue", clean(active.title))}${sep}${done}`;
 		}
 	}
 
-	const parts: string[] = [];
-	if (boardSummary) parts.push(boardSummary);
 	if (state.context.memory) {
 		parts.push(`${theme.fg("fieldName", "memory")} ${theme.fg("annotation", clean(state.context.memory))}`);
 	}
@@ -281,7 +280,7 @@ function buildStandingSummary(
 	if (parts.length === 0) {
 		parts.push(theme.fg("annotation", "ready for turns, workers, or background agents"));
 	}
-	return { boardSummary, activeTaskLine, standingLine: parts.join(sep) };
+	return { activeTaskLine, standingLine: parts.join(sep) };
 }
 
 /** The deck's LOOP row: the same primary loop the bottom rail shows, with its cadence and next fire spelled out. */
@@ -391,12 +390,7 @@ export interface DeckDrawerOptions {
 	readonly themeOverride?: PancodeTheme;
 }
 
-interface DeckMemo {
-	key: string;
-	lines: string[];
-}
-
-let lastDeckMemo: DeckMemo | null = null;
+let lastDeckMemo: { key: string; lines: string[] } | null = null;
 
 /**
  * Render the Alt+U Session-Aware Dynamic Harness Deck driven strictly by `TierPolicy` budgets.
@@ -447,13 +441,14 @@ export function renderDeckDrawer(
 		state.lastCleanTurnSettledAt ?? null,
 	);
 	const telemetry = state.telemetry;
+	const ready = telemetry.kind === "ready" ? telemetry : null;
 	const speed = footerRateSpeed(state);
-	const ttft = telemetry.kind === "ready" ? (telemetry.speed?.ttft ?? null) : null;
-	const rawCost = telemetry.kind === "ready" ? telemetry.cost : null;
+	const ttft = ready?.speed?.ttft ?? null;
+	const rawCost = ready?.cost ?? null;
 	const hasMeasuredCost = rawCost !== null && rawCost !== COST_NOT_MEASURED;
-	const cacheShare = telemetry.kind === "ready" ? (telemetry.promptCache?.share ?? null) : null;
-	const cachedRead =
-		telemetry.kind === "ready" && telemetry.promptCache?.hasRead === true ? telemetry.promptCache.read : null;
+	const cacheShare = ready?.promptCache?.share ?? null;
+	const cachedRead = ready?.promptCache?.hasRead === true ? ready.promptCache.read : null;
+	const turn = ready?.turn ?? null;
 
 	const ctxSnapshot = isContextActivitySnapshot(state.agent.contextActivity) ? state.agent.contextActivity : null;
 	const ctxActivityRunning = ctxSnapshot !== null && ctxSnapshot.status === "running";
@@ -461,6 +456,10 @@ export function renderDeckDrawer(
 		state.context.compactionActive === true ||
 		state.status.phase === "compacting" ||
 		(ctxActivityRunning && ctxSnapshot.kind === "compaction");
+	const streaming =
+		busy &&
+		activeWorkers.length === 0 &&
+		(state.status.phase === "writing" || state.status.phase === "thinking" || state.status.phase === "waiting_model");
 
 	// Row 0: Header (`◥▼◤ PanCode · <semantic title / session / version> [· YOLO confinement]` | live status pills)
 	const liveTitle = state.semanticTitle?.title?.trim() || state.session.name?.trim() || "";
@@ -478,7 +477,6 @@ export function renderDeckDrawer(
 		...(yoloBadge && w >= 92 ? [sessionLabel] : []),
 	].join(sep);
 
-	const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
 	const statusPills: string[] = [];
 	if (unresolved.length > 0) {
 		statusPills.push(
@@ -511,17 +509,13 @@ export function renderDeckDrawer(
 			),
 		);
 	}
-	if (bgCalls.length > 0 || (ctxActivityRunning && !compacting)) {
-		const bgCount = bgCalls.length + (ctxActivityRunning && !compacting ? 1 : 0);
+	const bgCount = bgCalls.length + (ctxActivityRunning && !compacting ? 1 : 0);
+	if (bgCount > 0) {
 		statusPills.push(theme.style("wordmarkCode", `${GLYPH.running} ${bgCount} background`, { bold: true }));
 	}
 	if (busy && state.status.phase === "tool_running") {
 		statusPills.push(theme.style("wordmark", `${GLYPH.running} tool active`, { bold: true }));
-	} else if (
-		busy &&
-		activeWorkers.length === 0 &&
-		(state.status.phase === "writing" || state.status.phase === "thinking" || state.status.phase === "waiting_model")
-	) {
+	} else if (streaming) {
 		statusPills.push(
 			theme.style("wordmark", `${GLYPH.running} streaming${speed && policy.evidence ? ` ${GLYPH.sep} ${speed}` : ""}`, {
 				bold: true,
@@ -539,22 +533,20 @@ export function renderDeckDrawer(
 	}
 	if (!policy.hintRow) {
 		// Compact tier has no Row 2, so `Alt+U fold` lives right inside the compact deck header.
-		statusPills.push(theme.fg("keyboardHint", `${deckKey} fold`));
+		statusPills.push(theme.fg("keyboardHint", `${actionKeyLabel("pancode.status.toggle") ?? "Alt+U"} fold`));
 	}
 
 	const rows: string[] = [lrLine(headerLeft, statusPills.join(sep), innerW)];
 
 	// 1. UNRESOLVED FAILURES BAND (red strictly earned)
-	if (unresolved.length > 0) {
-		const top = unresolved[0];
-		if (top !== undefined) {
-			const reason = clean(top.outcomeDetail ?? top.validationFailure ?? top.status);
-			const more = unresolved.length > 1 ? `${sep}${theme.fg("error", `+${unresolved.length - 1} more`)}` : "";
-			const errBody = `${theme.fg("error", GLYPH.error)} ${theme.style("error", clean(top.agentId), { bold: true })} ${theme.fg("fieldValue", reason)}${sep}${theme.fg("counter", formatElapsed(top.elapsedMs))}${more}`;
-			const model = clean(top.wireModelId.split("/").at(-1) ?? top.wireModelId);
-			const errRight = `${theme.fg("metadata", model)}${sep}${theme.fg("keyboardHint", "/fleet")}`;
-			rows.push(taggedRow(theme, "NEEDS YOU", "error", errBody, errRight, innerW));
-		}
+	const top = unresolved[0];
+	if (top !== undefined) {
+		const reason = clean(top.outcomeDetail ?? top.validationFailure ?? top.status);
+		const more = unresolved.length > 1 ? `${sep}${theme.fg("error", `+${unresolved.length - 1} more`)}` : "";
+		const errBody = `${theme.fg("error", GLYPH.error)} ${theme.style("error", clean(top.agentId), { bold: true })} ${theme.fg("fieldValue", reason)}${sep}${theme.fg("counter", formatElapsed(top.elapsedMs))}${more}`;
+		const model = clean(top.wireModelId.split("/").at(-1) ?? top.wireModelId);
+		const errRight = `${theme.fg("metadata", model)}${sep}${theme.fg("keyboardHint", "/fleet")}`;
+		rows.push(taggedRow(theme, "NEEDS YOU", "error", errBody, errRight, innerW));
 	}
 
 	// 2. COMPACTION BAND (live pipeline stepper + token reclaim delta from real ContextActivitySnapshot)
@@ -591,9 +583,7 @@ export function renderDeckDrawer(
 	// 3. FLEET / WORKERS BAND (bounded by policy.dockRuns)
 	if (activeWorkers.length > 0 && policy.dockRuns > 0) {
 		const shown = activeWorkers.slice(0, Math.min(3, policy.dockRuns));
-		for (let i = 0; i < shown.length; i += 1) {
-			const worker = shown[i];
-			if (!worker) continue;
+		for (const [i, worker] of shown.entries()) {
 			const role = padAnsi(
 				theme.style(
 					worker.gate !== undefined || worker.agentAudience === "shadow" ? "wordmarkCode" : "wordmark",
@@ -613,35 +603,33 @@ export function renderDeckDrawer(
 	}
 
 	// 4. BACKGROUND AGENTS BAND (real BackgroundCall + non-compaction ContextActivitySnapshot)
-	if (bgCalls.length > 0 || (ctxActivityRunning && !compacting)) {
-		for (const call of bgCalls.slice(0, 2)) {
-			const elapsed = formatElapsed(Math.max(0, state.now - call.startedAt));
-			const model = clean(call.model.split("/").at(-1) ?? call.model);
-			const tag = call.purpose.toLowerCase().includes("memory")
-				? "MEMORY"
-				: call.purpose.toLowerCase().includes("judge")
-					? "JUDGE"
-					: "BG AGENT";
-			const detail = `${theme.fg("wordmarkCode", GLYPH.running)} ${theme.fg("fieldValue", clean(call.purpose))}`;
-			const right = `${theme.fg("counter", elapsed)}${sep}${theme.fg("metadata", model)}${sep}${call.blocksTurn ? theme.fg("warning", "blocking") : theme.fg("annotation", "non-blocking")}`;
-			rows.push(taggedRow(theme, tag, "wordmarkCode", detail, right, innerW));
-		}
-		if (ctxActivityRunning && !compacting && ctxSnapshot !== null) {
-			const msg = clean(ctxSnapshot.message);
-			const progress =
-				ctxSnapshot.current !== null && ctxSnapshot.total !== null ? ` (${ctxSnapshot.current}/${ctxSnapshot.total})` : "";
-			const elapsed = theme.fg("counter", formatElapsed(Math.max(0, state.now - ctxSnapshot.startedAtMs)));
-			rows.push(
-				taggedRow(
-					theme,
-					"CONTEXT",
-					"wordmark",
-					`${theme.fg("wordmark", GLYPH.running)} ${theme.fg("fieldValue", `${msg}${progress}`)}`,
-					elapsed,
-					innerW,
-				),
-			);
-		}
+	for (const call of bgCalls.slice(0, 2)) {
+		const elapsed = formatElapsed(Math.max(0, state.now - call.startedAt));
+		const model = clean(call.model.split("/").at(-1) ?? call.model);
+		const tag = call.purpose.toLowerCase().includes("memory")
+			? "MEMORY"
+			: call.purpose.toLowerCase().includes("judge")
+				? "JUDGE"
+				: "BG AGENT";
+		const detail = `${theme.fg("wordmarkCode", GLYPH.running)} ${theme.fg("fieldValue", clean(call.purpose))}`;
+		const right = `${theme.fg("counter", elapsed)}${sep}${theme.fg("metadata", model)}${sep}${call.blocksTurn ? theme.fg("warning", "blocking") : theme.fg("annotation", "non-blocking")}`;
+		rows.push(taggedRow(theme, tag, "wordmarkCode", detail, right, innerW));
+	}
+	if (ctxActivityRunning && !compacting && ctxSnapshot !== null) {
+		const msg = clean(ctxSnapshot.message);
+		const progress =
+			ctxSnapshot.current !== null && ctxSnapshot.total !== null ? ` (${ctxSnapshot.current}/${ctxSnapshot.total})` : "";
+		const elapsed = theme.fg("counter", formatElapsed(Math.max(0, state.now - ctxSnapshot.startedAtMs)));
+		rows.push(
+			taggedRow(
+				theme,
+				"CONTEXT",
+				"wordmark",
+				`${theme.fg("wordmark", GLYPH.running)} ${theme.fg("fieldValue", `${msg}${progress}`)}`,
+				elapsed,
+				innerW,
+			),
+		);
 	}
 
 	// 5. ACTIVE TOOL EXECUTION BAND
@@ -668,14 +656,8 @@ export function renderDeckDrawer(
 	}
 
 	// 6. LIVE STREAMING TELEMETRY BAND
-	if (
-		busy &&
-		!compacting &&
-		activeWorkers.length === 0 &&
-		(state.status.phase === "writing" || state.status.phase === "thinking" || state.status.phase === "waiting_model")
-	) {
+	if (streaming && !compacting) {
 		const elapsed = formatElapsed(Math.max(0, state.now - (state.status.phaseSince ?? state.status.since)));
-		const turn = telemetry.kind === "ready" ? telemetry.turn : null;
 		const phaseWord =
 			state.status.phase === "thinking"
 				? "reasoning"
@@ -746,7 +728,6 @@ export function renderDeckDrawer(
 			const waited = lastTurn?.humanWaitMs ?? 0;
 			const lastElapsed = lastTurn !== null ? formatElapsed(Math.max(0, lastTurn.elapsedMs - waited)) : "";
 			const lastClock = lastElapsed && waited >= 1000 ? `${lastElapsed} (${formatElapsed(waited)} waiting)` : lastElapsed;
-			const turn = telemetry.kind === "ready" ? telemetry.turn : null;
 			const turnMetrics = [
 				...(turn?.prompt ? [`${theme.fg("fieldName", "in")} ${theme.fg("counter", turn.prompt)}`] : []),
 				...(turn?.output ? [`${theme.fg("fieldName", "out")} ${theme.fg("counter", turn.output)}`] : []),
@@ -764,8 +745,8 @@ export function renderDeckDrawer(
 			if (!toolsLine || rows.length >= preTraceLimit) return;
 			const sessionTag = innerW < 68 ? "SESS" : "SESSION";
 			const sessionRight =
-				telemetry.kind === "ready" && telemetry.sessionToolTime !== undefined
-					? theme.fg("annotation", `${telemetry.sessionToolTime} in tools`)
+				ready?.sessionToolTime !== undefined
+					? theme.fg("annotation", `${ready.sessionToolTime} in tools`)
 					: theme.fg("metadata", "session");
 			rows.push(taggedRow(theme, sessionTag, "sectionHeading", toolsLine, sessionRight, innerW));
 		};
