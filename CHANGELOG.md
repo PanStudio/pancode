@@ -229,6 +229,8 @@
 - Live host readiness and resource observations reach the model in the turn reminder. The system prompt keeps only host configuration, so a host check no longer changes the cached system prompt.
 - On `llamacpp`, `lmstudio`, `ollama`, `vllm`, `sglang` and `lemonade`, a response that reports cached tokens without a cache-write count records zero cache writes, so its fresh input and cache reads count as measured.
 - When the compaction route cannot fit a summary in its window, PanCode retries the summary once on the chat route if that route's window is larger. The live rail names the fallback route. A Copilot or content-filter refusal does not fall back.
+- On OpenRouter, main turns on Claude models (`anthropic/*`) ask for the 1-hour prompt cache, as `anthropic` and `anthropic-max` do, so a pause of up to an hour between turns no longer rewrites the whole prompt. A 1-hour cache write costs twice the input price. Workers and side calls keep the 5-minute cache.
+- On `openai-codex`, the cache keepalive that runs while a turn waits on its tools goes over HTTP and leaves the session's WebSocket alone. The next request continues the turn's own response as a delta, where it used to resend the whole request or, after a keepalive reply that finished, continue from the keepalive's reply. A keepalive that gets its reply also keeps the socket open past its 5-minute idle close.
 
 ### Project rules and handbooks
 
