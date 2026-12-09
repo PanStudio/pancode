@@ -99,9 +99,9 @@ export function setThreadSettingsSource(source: (() => ThreadSettingsLayer | nul
 	threadLayerSource = source;
 }
 
-/** The current thread's other folders, for a local worker's sandbox; none outside a session process. */
-export function threadWorkspaceRoots(): string[] {
-	return threadLayerSource?.()?.roots ?? [];
+/** The current session's thread layer, as the next layering reads it; null outside a session process. */
+export function currentThreadLayer(): ThreadSettingsLayer | null {
+	return threadLayerSource?.() ?? null;
 }
 
 export interface SettingsLayerIssue {

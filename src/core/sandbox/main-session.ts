@@ -21,7 +21,7 @@ import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
 import { safeResourceWrite } from "../safe-resource-write.js";
-import { threadWorkspaceRoots } from "../settings-layers.js";
+import { currentThreadLayer } from "../settings-layers.js";
 import { renderCount } from "../telemetry/render.js";
 import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
 import {
@@ -1376,7 +1376,7 @@ function resolveMainSandboxMaskBundle(
 	const revealed = revealedFiles(policy.env.revealFiles);
 	// A goal thread's folders ride the scratch roots to be writable, but they are the operator's projects, not temp
 	// trees: no host tool keeps a code cache there, and a cache mask would leave its mount point in the project.
-	const threadRoots = new Set(threadWorkspaceRoots());
+	const threadRoots = new Set(currentThreadLayer()?.roots ?? []);
 	const tempRoots = ["/tmp", "/var/tmp", tmpdir(), ...policy.secretRoots.scratchRoots]
 		.filter((root) => !threadRoots.has(root))
 		.filter((root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp");

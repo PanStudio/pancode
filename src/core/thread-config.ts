@@ -7,7 +7,9 @@
  * through to the layers below.
  */
 import { type AutonomyLevel, isAutonomyLevel } from "../lib/autonomy/autonomy.js";
+import type { PancodeSettings } from "./config.js";
 import { isPresetSlot, type PresetSlot, parseSlotRoute } from "./presets.js";
+import type { RoutingPatch } from "./session-routing.js";
 import { isRecord } from "./type-guards.js";
 
 export type ThreadConfig = {
@@ -91,4 +93,32 @@ export function threadSettingsBlob(
 	}
 	if (Object.keys(agents).length > 0) drop("presets.agents", "thread agent pins need an active preset; set presets.use");
 	return blob;
+}
+
+/**
+ * The session routing a thread's chat and workers routes give, applied at session scope when a session of the thread
+ * is created or resumed. Null when the thread routes neither, so every other session keeps the route it has.
+ */
+export function threadRoutingPatch(
+	config: ThreadConfig,
+	settings: Readonly<Pick<PancodeSettings, "connections">>,
+): RoutingPatch | null {
+	const leg = (slot: "chat" | "workers") => {
+		const route = config.routes?.[slot] === undefined ? null : parseSlotRoute(config.routes[slot]);
+		const connection = route && settings.connections.find((entry) => entry.id === route.connection);
+		// A route on a connection these settings do not define is dropped by the layer too; keep the session's own.
+		if (!route || !connection) return undefined;
+		return {
+			connection: route.connection,
+			model: route.model ?? connection.defaultModel ?? null,
+			...(route.thinkingLevel !== null ? { thinkingLevel: route.thinkingLevel } : {}),
+		};
+	};
+	const orchestrator = leg("chat");
+	const workersDefault = leg("workers");
+	if (orchestrator === undefined && workersDefault === undefined) return null;
+	return {
+		...(orchestrator !== undefined ? { orchestrator } : {}),
+		...(workersDefault !== undefined ? { workersDefault } : {}),
+	};
 }

@@ -36,6 +36,7 @@ import {
 	setAtPath,
 } from "../core/session-routing.js";
 import {
+	currentThreadLayer,
 	effectiveSettings,
 	type SettingsOrigin,
 	settingsSourceFor,
@@ -45,6 +46,7 @@ import {
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
 import { type HostSettingOrigin, hostInterfaceValues } from "../core/terminal-host.js";
+import { threadRoutingPatch } from "../core/thread-config.js";
 import type { ConfigContract } from "../domains/config/contract.js";
 import { diffSettings } from "../domains/config/index.js";
 import { configureRunEventJournal } from "../domains/dispatch/run-event-journal.js";
@@ -280,6 +282,8 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 				forkParentId = reason === "fork" ? sessionId : null;
 				queueMicrotask(() => getCurrentSettings());
 			}),
+			// A session created into a goal thread (a handoff, Continue in new session, a fork) takes its routes.
+			bus.subscribe("session.created", () => applyThreadRoutes()),
 		];
 		onDrain(() => {
 			for (const unsubscribe of unsubscribeConversationOverrides) unsubscribe();
@@ -522,8 +526,32 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		nextScopedConnection: (direction) => advanceScopedConnection(getCurrentSettings(), direction),
 		apply: (patch, scope) => applyRoutingAtScope(patch, scope, "keybinding"),
 	});
-	const restoreResumedRoute = (pinned?: { route?: boolean; thinking?: boolean }): string | null =>
-		restoreResumedSessionRoute(
+	/**
+	 * The current goal thread's chat and workers routes, at session scope: above the saved settings and the resumed
+	 * session's own recorded route, below a command-line pin. A thread that routes neither changes nothing.
+	 */
+	const applyThreadRoutes = (pinned?: { route?: boolean; thinking?: boolean }): void => {
+		const config = currentThreadLayer()?.config;
+		const patch = config === undefined ? null : threadRoutingPatch(config, getCurrentSettings());
+		if (patch === null) return;
+		const { orchestrator, workersDefault } = patch;
+		const { thinkingLevel, ...route } = orchestrator ?? {};
+		const chat =
+			orchestrator === undefined || pinned?.route === true
+				? undefined
+				: { ...route, ...(thinkingLevel !== undefined && pinned?.thinking !== true ? { thinkingLevel } : {}) };
+		if (chat === undefined && workersDefault === undefined) return;
+		applyRoutingAtScope(
+			{
+				...(chat !== undefined ? { orchestrator: chat } : {}),
+				...(workersDefault !== undefined ? { workersDefault } : {}),
+			},
+			"session",
+			"file",
+		);
+	};
+	const restoreResumedRoute = (pinned?: { route?: boolean; thinking?: boolean }): string | null => {
+		const notice = restoreResumedSessionRoute(
 			{
 				session: session ?? null,
 				currentSettings: getCurrentSettings,
@@ -545,6 +573,9 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			},
 			pinned,
 		);
+		applyThreadRoutes(pinned);
+		return notice;
+	};
 	const routedSessionInput = () => {
 		const settings = getCurrentSettings();
 		return {
