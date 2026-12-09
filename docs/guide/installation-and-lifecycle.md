@@ -178,7 +178,7 @@ versions, the launcher's helper and every version
 named by a live session receipt, a running build record, the desktop app's
 background service or platform launchers (`<state>/gui/background/*.{json,service,plist}`,
 Linux systemd units and XDG desktop entries, macOS `~/Library/LaunchAgents/dev.pancode.gui.*.plist`
-and `~/Applications/PanCode.app/Contents/MacOS/PanCode`, and the Windows Start Menu `PanCode (Windows).lnk`),
+and `~/Applications/PanCode.app/Contents/MacOS/PanCode`, and the Windows Start Menu `PanCode.lnk`),
 or a process of the current user that runs from the root
 (`/proc` on Linux, `ps` on macOS, CIM on Windows). When that inventory is complete,
 everything else goes at once, including a same-version reinstall. When it is not,
@@ -259,7 +259,7 @@ lock, which exits 75. `--help` exits 0.
 
 `install.cmd` has no options of its own. It passes its arguments to
 `install.ps1`, so a CMD user writes PowerShell parameter names such as
-`-Version 0.9.0`. On an interactive desktop session where the graphical app is ready (and neither `--yes`/`-Yes` nor `--no-gui`/`-NoGui` was given), both installers ask `How would you like to start PanCode?` with `1) Graphical app (default)`, `2) Terminal`, and `3) Later`. Otherwise both end with the next step for this home, then `Desktop app: pancode gui` (omitted under `--no-gui`/`-NoGui`).
+`-Version 0.9.0`. On an interactive desktop session where the graphical app is ready (and neither `--yes`/`-Yes` nor `--no-gui`/`-NoGui` was given), both installers ask `How would you like to start PanCode?` with `1) PanCode (default)`, `2) Desktop app in your browser`, and `3) Later`. Otherwise both end with the next step for this home, then `Desktop app: pancode gui` (omitted under `--no-gui`/`-NoGui`).
 The next step is `PanCode <version> is installed.`, `Next:  cd <your project> && pancode` (on Windows `cd <your project>; pancode`, which Windows PowerShell 5.1 accepts) and one line
 about the first launch, such as `The first launch sets up a model. Found: ANTHROPIC_API_KEY.` or
 `Chat uses <connection> / <model>.` While the launcher
@@ -381,11 +381,11 @@ After a successful install on Linux (WSL included), macOS or Windows, `install.s
 
 The installer runs `pancode gui background install --json` and never passes `--handover`: if the background app belongs to another installation, it is left in place and the installer warns `the desktop app runs from another installation and was left as it is; move it to this one with: <launcher> gui background install --handover`. Any other failure is a warning, not an installer failure: `the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)`.
 
-The installer does not echo the command's JSON report. After a successful setup it prints two lines: `background service ready; open PanCode from <location>, or run: pancode gui` (where `<location>` is `Finder > Applications > PanCode (~/Applications/PanCode.app)` on macOS, `your app launcher (PanCode)` on Linux, `the Windows Start Menu (PanCode) or your app launcher` under WSL only when the Windows shortcut succeeded, or `the Start Menu (PanCode (Windows))` on native Windows), followed by `the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>`. The `origin` in the report from `gui background install` names the port the app listens on, which is `7373` while another program holds `4343`.
+The installer does not echo the command's JSON report. After a successful setup it prints two lines: `background service ready; PanCode is in <location>; desktop app in your browser: pancode gui` (where `<location>` is `Finder > Applications > PanCode (~/Applications/PanCode.app)` on macOS, `your app launcher (PanCode)` on Linux, `the Windows Start Menu (PanCode) or your app launcher` under WSL only when the Windows shortcut succeeded, or `the Start Menu (PanCode)` on native Windows), followed by `the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>`. The `origin` in the report from `gui background install` names the port the app listens on, which is `7373` while another program holds `4343`.
 
 On Linux the background app starts at login and appears in the app menu; under WSL it also adds a Start Menu shortcut and a sign-in entry on Windows. On macOS it installs a LaunchAgent linked to `~/Applications/PanCode.app` (`AssociatedBundleIdentifiers`). On native Windows it installs a Task Scheduler logon task and a Start Menu shortcut. Elsewhere the default is quiet, and an explicit `--gui` (or `PANCODE_INSTALL_GUI=1`) warns `the graphical background service runs on Linux, macOS and Windows only; start it here with: pancode gui`.
 
-Once setup finishes on an interactive desktop session with a ready graphical app (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer asks `How would you like to start PanCode?` with `1) Graphical app (default)`, `2) Terminal`, and `3) Later`. Choosing 1 runs `gui background open`; choosing 2 launches the terminal UI; choosing 3 prints `Run: pancode` (or the launcher path when not on `PATH`). [The desktop app](gui.md) covers the app itself.
+Once setup finishes on an interactive desktop session with a ready graphical app (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer asks `How would you like to start PanCode?` with `1) PanCode (default)`, `2) Desktop app in your browser`, and `3) Later`. Choosing 1 says where to open PanCode next time and starts it in this terminal; choosing 2 runs `gui background open`; choosing 3 prints `Run: pancode` (or the launcher path when not on `PATH`). [The desktop app](gui.md) covers the app itself.
 
 ### Start, change settings, or recover
 
@@ -522,7 +522,7 @@ The core files are created automatically during the first run. `settings.yaml` a
 | **Data** | `memory/records.json` | Long-term learning memories (up to 500 records) proposed/approved from runs. At the cap a write evicts undecided proposals first; a record this build cannot read is dropped at the next store write. A store of another version is never touched and reads as an error. `doctor` names a partly unreadable store, and `doctor --fix` rewrites it without the records this build cannot read. | `0o600` (rw-------) | Removed by uninstall / `reset --data`. |
 | **Data** | `tools/<id>/<version>/` | One pinned external program PanCode downloaded on request (`pancode programs install <id>`), with its upstream license text and a `pancode-install.json` recording url, sha256, platform and install time. Binaries `0o755`, documents `0o644`. Only the pinned version is kept: a successful install prunes the versions it supersedes. | `0o755` dir | `pancode programs remove <id>` deletes every version of one tool; removed by uninstall / `reset --data`. |
 | **State** | `telemetry/{process,sessions,runs}/<id>/` | One telemetry scope per process, session and run: its hash-chained `journal.jsonl` segments (safety decisions, approvals and tool facts included), content-addressed `objects/`, and `bundle.json` once sealed. Beside them, `telemetry/consent.json` (research content consent) and `telemetry/install.json` (this installation's random id). See [Layout](../architecture/telemetry.md#layout). | `0o600` (rw-------) for journals, objects, seals and consent | `pancode telemetry prune --apply` applies retention; removed by uninstall / `reset --state`. |
-| **State** | `sessions/<cwdHash>/<id>/` | Session details: `meta.json`, `current.jsonl`, and fork hierarchies `tree.json`, with spilled tool output beside them. | `0o700` directories, `0o600` files | Removed by uninstall / `reset --state`. |
+| **State** | `sessions/<cwdHash>/<id>/` | Session details: `meta.json` and the `current.jsonl` ledger, from which the fork hierarchy is derived, with spilled tool output beside them. | `0o700` directories, `0o600` files | Removed by uninstall / `reset --state`. |
 
 ---
 
@@ -1043,7 +1043,7 @@ the desktop app. It refuses with exit 1 while a process runs from the root, nami
 (`pid N (launched from it)`, or `pid N@host` for another host). It also refuses while the
 desktop app's `server.json`, a `pancode-gui-*.service` unit, a `dev.pancode.*.desktop` entry,
 a macOS `~/Library/LaunchAgents/dev.pancode.gui.*.plist`, `~/Applications/PanCode.app/Contents/MacOS/PanCode`,
-or a Windows Start Menu `PanCode (Windows).lnk`
+or a Windows Start Menu `PanCode.lnk`
 still starts from the root, names that file, and advises
 `pancode gui background install --handover`. It cannot combine with a `--keep-*` flag. For an installer install, uninstall also removes
 every installed version with the Node inside it: only what the installer created inside the install root
