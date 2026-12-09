@@ -4,11 +4,13 @@ import { formatCount } from "../core/format-time.js";
 import type { CacheReportV1 } from "../core/telemetry/dto.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ContextPrunedPayload } from "../core/telemetry/live-events.js";
+import { usageFigure, usageUnmeasured } from "../core/views/usage-words.js";
 import type { ContextLedger, ContextLedgerCategory } from "../domains/session/context-ledger.js";
-import type { TelemetryReadModel } from "../domains/telemetry/contract.js";
+import type { TelemetryReadModel, TelemetryView } from "../domains/telemetry/contract.js";
 import { truncateToWidth } from "../engine/tui.js";
 import type { AgentMessage, Usage } from "../engine/types.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
+import { coldReasonList } from "../session-control/cold-reasons.js";
 import { contextPercentRole } from "./context-meter.js";
 import type { TranscriptSide } from "./layout.js";
 import { type MotionClock, tuiMotionAllowed } from "./motion.js";
@@ -48,8 +50,9 @@ interface BoardState {
 	nextId: number;
 	/** Prefix tokens the next request can still read from cache: the last call's read, cut at any pruning since. */
 	cached: number;
-	/** The read model counted the last call a cache break: the prefix it read ends here. */
+	/** A main call of this turn broke the cache: the prefix it read ends here, and the break says why. */
 	breakAt: number | null;
+	lastBreak: CacheReportV1["breaks"][number] | null;
 }
 
 type Animation =
@@ -60,8 +63,8 @@ const DROP_FRAMES = 6;
 const CLEAR_FRAMES = 4;
 const FRAME_MS = 45;
 const MIN_MAIN_COLUMNS = 60;
-/** Title, floor, used, three score rows and the hint. */
-const NON_WELL_ROWS = 7;
+/** Title, floor, legend, used, three score rows and two hint rows. */
+const NON_WELL_ROWS = 9;
 
 function emptyState(): BoardState {
 	return {
@@ -69,6 +72,7 @@ function emptyState(): BoardState {
 		nextId: 0,
 		cached: 0,
 		breakAt: null,
+		lastBreak: null,
 	};
 }
 
@@ -96,7 +100,8 @@ function shrink(state: BoardState, tokens: number, replyFirst: boolean): Array<[
 	for (const block of state.blocks) {
 		if (left <= 0) break;
 		const before = block.tokens;
-		if (block.kind !== "pin") {
+		// The pin and a summary are never what a provider stops receiving: a compaction's estimate settles on the turns.
+		if (block.kind !== "pin" && block.kind !== "summary") {
 			const cut = Math.min(left, before);
 			ranges.push([offset, offset + cut]);
 			block.tokens -= cut;
@@ -121,7 +126,6 @@ function observeCall(state: BoardState, usage: Usage, ledger: ContextLedger): Bl
 	// A prompt smaller than the stack lost what the provider no longer received: reasoning first, then the oldest.
 	if (growth < 0) shrink(state, -growth, true);
 	const dropped = growth > 0 ? [pushBlock(state, "input", growth)] : [];
-	state.breakAt = null;
 	state.cached = usage.cacheRead;
 	if (usage.output > 0) dropped.push(pushBlock(state, "reply", usage.output));
 	return dropped;
@@ -218,6 +222,13 @@ function paintWell(frame: Frame): string[] {
 	const triggerRow = trigger !== null ? Math.min(rows - 1, Math.floor(trigger / perCell / width)) : -1;
 	const breakRow = state.breakAt !== null && !animation ? Math.floor(state.breakAt / perCell / width) : -1;
 	const flashOn = animation?.type === "clear" && animation.frame % 2 === 0;
+	// A summary is often smaller than a cell; every cell it touches draws dense, so a compaction always leaves its mark.
+	const summaries: Array<[number, number]> = [];
+	let offset = 0;
+	for (const block of blocks) {
+		if (block.kind === "summary") summaries.push([offset, offset + block.tokens]);
+		offset += block.tokens;
+	}
 	// The falling piece: a wide slab for new input, a narrow column for a reply, landing on the stack's surface.
 	let piece: { left: number; top: number; width: number; count: number; token: PancodeToken } | null = null;
 	if (animation?.type === "drop") {
@@ -260,7 +271,10 @@ function paintWell(frame: Frame): string[] {
 					blockIndex += 1;
 					blockEnd += blocks[blockIndex]?.tokens ?? 0;
 				}
-				const kind = blocks[blockIndex]?.kind ?? "input";
+				const start = (row * width + col) * perCell;
+				const kind = summaries.some(([a, b]) => a < start + perCell && b > start)
+					? "summary"
+					: (blocks[blockIndex]?.kind ?? "input");
 				const flashing = animation?.type === "clear" && animation.ranges.some(([a, b]) => middle >= a && middle < b);
 				painted.push(
 					flashing
@@ -282,39 +296,51 @@ function paintWell(frame: Frame): string[] {
 function scoreRows(cache: CacheReportV1 | undefined): Array<[string, string]> {
 	const share = cache?.share;
 	const measured = share !== undefined && !("kind" in share.fact) && share.fact.coverage.measured > 0;
+	const breaks = cache ? `${cache.breaks.length}` : GLYPH.none;
 	return [
-		["cache hit", measured ? share.display : "?"],
-		["from cache", cache ? cache.cacheRead.display : "?"],
-		["breaks", cache ? `${cache.breaks.length} ${GLYPH.sep} ${cache.breakUsd.display}` : "?"],
+		["cache hit", measured ? share.display : GLYPH.none],
+		["from cache", cache ? cache.cacheRead.display : GLYPH.none],
+		[
+			"breaks",
+			cache && cache.breaks.length > 0 && !usageUnmeasured(cache.breakUsd)
+				? `${breaks} ${GLYPH.sep} ${usageFigure(cache.breakUsd)}`
+				: breaks,
+		],
 	];
 }
 
-/** One line naming the lever the board's state calls for. */
-function hint(state: BoardState, ledger: ContextLedger, cache: CacheReportV1 | undefined): [PancodeToken, string] {
-	const last = cache?.breaks.at(-1);
+/** Two lines naming the lever the board's state calls for: the commands are the real ones. */
+function hint(state: BoardState, ledger: ContextLedger): [PancodeToken, string, string] {
+	const last = state.lastBreak;
 	if (state.breakAt !== null && last) {
-		return ["error", `cache broke: ${last.expectedColdReasons?.[0] ?? last.firstDivergentSection.display}`];
+		const reasons = last.expectedColdReasons ?? [];
+		const why = reasons.length > 0 ? coldReasonList(reasons) : `a ${last.firstDivergentSection.display} change`;
+		return ["error", "cache broke after", why];
 	}
 	const trigger = ledger.contextWindow - ledger.reserveTokens;
 	if (ledger.reserveTokens > 0 && ledger.usedTokens >= trigger - ledger.contextWindow * 0.05) {
-		return ["warning", "near the trigger: /compact"];
+		return ["warning", "near the trigger:", "/compact frees room"];
 	}
-	if (state.blocks.length === 0) return ["annotation", "fills at the next call"];
-	return ["annotation", "/context-view explains it"];
+	if (state.blocks.length === 0) return ["annotation", "fills as calls land", ""];
+	return ["annotation", "/context explains it", ""];
 }
+
+const ledgerKey = (ledger: ContextLedger): string =>
+	`${ledger.contextWindow}|${ledger.reserveTokens}|${ledger.usedTokens}|${ledger.percent}`;
 
 export interface ContextBoardOptions {
 	chat: {
 		onEvent(handler: (event: ChatLoopEvent) => void): () => void;
 		onSessionReset?(handler: () => void): () => void;
 		contextLedger(): ContextLedger;
+		isStreaming(): boolean;
 		screenWindow(): { messages: ReadonlyArray<AgentMessage> } | null;
 	};
 	bus: Pick<TelemetryHub, "subscribe">;
 	/** The read model the score is read from; absent shows no score. */
 	telemetry?: Pick<TelemetryReadModel, "live" | "subscribe">;
 	motion: MotionClock;
-	getTerminalColumns(): number;
+	terminal: { readonly columns: number; readonly rows?: number | undefined };
 	requestRender(): void;
 }
 
@@ -324,15 +350,28 @@ export interface ContextBoard extends TranscriptSide {
 	dispose(): void;
 }
 
+/** The main calls' breaks the read model newly lists; a side call's break is not this prefix's. */
+function newMainBreaks(view: TelemetryView, cache: CacheReportV1, seen: Set<string>): CacheReportV1["breaks"] {
+	const fresh = cache.breaks.filter((entry) => !seen.has(entry.attemptId));
+	for (const entry of fresh) seen.add(entry.attemptId);
+	if (fresh.length === 0) return [];
+	const main = new Set(view.calls({ roles: ["main"] }).calls.map((call) => call.attemptId));
+	return fresh.filter((entry) => main.has(entry.attemptId));
+}
+
 export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	let shown = false;
 	let state = emptyState();
 	let ledger: ContextLedger | null = null;
+	let score: CacheReportV1 | undefined;
+	const seenBreaks = new Set<string>();
 	const queue: Animation[] = [];
 	let revision = 0;
 	let cached: { key: string; lines: string[] } | null = null;
 	let unsubscribe: Array<() => void> = [];
-	let breaksSeen = 0;
+	// A session reset fires before the chat loop swaps the messages and the ledger: the next render reseeds.
+	let stale = false;
+	let terminalSize = "";
 	const listeners: Array<() => void> = [];
 	const motionId = "context-board";
 
@@ -362,10 +401,23 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			},
 		});
 	};
+	const readScore = (): void => {
+		const view = options.telemetry?.live() ?? null;
+		score = view?.cache();
+		if (!view || !score) return;
+		const main = newMainBreaks(view, score, seenBreaks);
+		const last = main.at(-1);
+		if (last) {
+			state.breakAt = state.cached;
+			state.lastBreak = last;
+		}
+	};
 	const reseed = (): void => {
 		ledger = options.chat.contextLedger();
 		state = seedState(options.chat.screenWindow()?.messages ?? [], ledger);
-		breaksSeen = options.telemetry?.live()?.cache().breaks.length ?? 0;
+		seenBreaks.clear();
+		for (const entry of options.telemetry?.live()?.cache().breaks ?? []) seenBreaks.add(entry.attemptId);
+		readScore();
 		queue.length = 0;
 		options.motion.stop(motionId);
 	};
@@ -374,6 +426,11 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			ledger = options.chat.contextLedger();
 			const dropped = observeCall(state, event.message.usage, ledger);
 			animate(dropped.map((block) => ({ type: "drop", block, frame: 0 })));
+			changed();
+		} else if (event.type === "agent_start") {
+			// A break stays named until the operator's next turn starts, not just until the next call of its own.
+			state.breakAt = null;
+			state.lastBreak = null;
 			changed();
 		} else if (event.type === "agent_end") {
 			ledger = options.chat.contextLedger();
@@ -390,13 +447,11 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 				if (ranges.length > 0) animate([{ type: "clear", before, ranges, frame: 0 }]);
 				changed();
 			}),
-			// A settled call's journal batch lands just after its chat event; a break it adds is the last call's.
+			// A settled call's journal batch lands just after its chat event: the score is read once per batch.
 			...(options.telemetry
 				? [
 						options.telemetry.subscribe("calls", () => {
-							const breaks = options.telemetry?.live()?.cache().breaks.length ?? 0;
-							if (breaks > breaksSeen) state.breakAt = state.cached;
-							breaksSeen = breaks;
+							readScore();
 							changed();
 						}),
 					]
@@ -404,26 +459,44 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			...(options.chat.onSessionReset
 				? [
 						options.chat.onSessionReset(() => {
-							reseed();
+							stale = true;
 							changed();
 						}),
 					]
 				: []),
 		];
 	};
-	const fits = (): boolean =>
-		options.getTerminalColumns() - railWidth(wellWidth(options.getTerminalColumns())) >= MIN_MAIN_COLUMNS;
+	const boardWidth = (): number => railWidth(wellWidth(options.terminal.columns));
 
-	const render = (_width: number, viewportRows: number): string[] => {
-		if (!shown || ledger === null || !fits()) return [];
-		const cells = wellWidth(options.getTerminalColumns());
-		const width = railWidth(cells);
+	// The split measures the board at its own width, the PanTerm rail's columns already taken, then draws it at the
+	// board's width: a measure that would leave the transcript too few columns hides it for that frame.
+	const render = (width: number, viewportRows: number): string[] => {
+		if (!shown || (width > boardWidth() && width - boardWidth() < MIN_MAIN_COLUMNS)) return [];
+		if (stale) {
+			stale = false;
+			reseed();
+			revision += 1;
+		}
+		// A model or setting change moves the window and the trigger between calls; no call is in flight to carry it.
+		if (!options.chat.isStreaming() || ledger === null) {
+			const next = options.chat.contextLedger();
+			if (ledger === null || ledgerKey(next) !== ledgerKey(ledger)) revision += 1;
+			ledger = next;
+		}
+		// The first frame after a resize lays out at the old viewport height; the next one sees the new.
+		const size = `${options.terminal.columns}x${options.terminal.rows ?? 0}`;
+		if (size !== terminalSize) {
+			if (terminalSize !== "") options.requestRender();
+			terminalSize = size;
+		}
+		const cells = wellWidth(options.terminal.columns);
+		const panelWidth = railWidth(cells);
 		const height = Math.max(NON_WELL_ROWS + 3, viewportRows);
-		const key = `${width}|${height}|${revision}|${skinEpoch()}`;
+		const key = `${panelWidth}|${height}|${revision}|${skinEpoch()}`;
 		if (cached?.key === key) return cached.lines;
 		const theme = pancodeTheme();
 		const border = theme.fg("border", GLYPH.rail);
-		const inner = width - 2;
+		const inner = panelWidth - 2;
 		const row = (text: string): string =>
 			`${border} ${padAnsi(truncateToWidth(text, inner, GLYPH.ellipsis, false), inner)}`;
 		const rows = height - NON_WELL_ROWS;
@@ -432,15 +505,18 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 		const title = theme.style("sectionHeading", "Context", { bold: true });
 		const titlePad = Math.max(1, inner - 7 - percentText.length);
 		const used = `${formatCount(ledger.usedTokens)} / ${ledger.contextWindow > 0 ? formatCount(ledger.contextWindow) : "?"}`;
-		const cache = options.telemetry?.live()?.cache();
-		const [adviceToken, advice] = hint(state, ledger, cache);
+		const [adviceToken, advice, adviceMore] = hint(state, ledger);
 		const lines = [
 			row(`${title}${" ".repeat(titlePad)}${theme.fg(contextPercentRole(percent), percentText)}`),
 			...paintWell({ state, ledger, animation: queue[0], cells, rows }).map((line) => `${border} ${line}`),
 			row(theme.fg("border", GLYPH.wellFloor.repeat(2 * cells + 2))),
+			row(
+				`${theme.fg("meterResults", GLYPH.wellCell)} ${theme.fg("annotation", "cached")} ${theme.fg("warning", GLYPH.wellCell)} ${theme.fg("annotation", "prefill")}`,
+			),
 			row(`${theme.fg("counter", used)} ${theme.fg("annotation", "used")}`),
-			...scoreRows(cache).map(([label, figure]) => row(`${theme.fg("annotation", label)} ${theme.fg("counter", figure)}`)),
+			...scoreRows(score).map(([label, figure]) => row(`${theme.fg("annotation", label)} ${theme.fg("counter", figure)}`)),
 			row(theme.fg(adviceToken, advice)),
+			row(theme.fg(adviceToken, adviceMore)),
 		];
 		cached = { key, lines };
 		return lines;
@@ -458,6 +534,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			options.motion.stop(motionId);
 			queue.length = 0;
 			cached = null;
+			stale = false;
 		}
 		for (const listener of listeners) listener();
 		changed();
@@ -470,7 +547,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 		},
 		shown: () => shown,
 		toggle(): boolean {
-			if (!shown && !fits()) return false;
+			if (!shown && options.terminal.columns - boardWidth() < MIN_MAIN_COLUMNS) return false;
 			setShown(!shown);
 			return true;
 		},

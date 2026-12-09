@@ -377,7 +377,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					bus: deps.bus,
 					...(deps.telemetry.read ? { telemetry: deps.telemetry.read } : {}),
 					motion: motionClockFor(tui),
-					getTerminalColumns: () => terminal.columns,
+					terminal,
 					requestRender: () => tui.requestRender(),
 				})
 			: null;
