@@ -9,10 +9,10 @@ import { pageVerb, SCROLL_PAGE } from "./overlay-frame.js";
 import {
 	MUTATION_PREVIEW_KEY,
 	PERMISSION_COPY_ACTION,
-	PERMISSION_SESSION_SCOPE_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
 	permissionEscapeLayers,
+	REVIEW_CONFIRM_KEY,
 } from "./permission-hint.js";
 
 export type OverlayState =
@@ -69,6 +69,10 @@ interface PermissionOverlayKeyDeps {
 	 * operator has not seen. Deny and stop still act at once.
 	 */
 	isPermissionSettling?: () => boolean;
+	/** A standing-grant review is open over the card (keys spec row A); Esc returns to the card through `cancelPermission`. */
+	isReviewingPermission?: () => boolean;
+	/** The review's own confirmation, a fresh `y`; the lifecycle revalidates the card before it allows. */
+	confirmReviewedPermission?: () => void;
 	/** True while focus is in the explicit steer composer under the open approval card. */
 	isSteeringApproval?: () => boolean;
 	/** First printable key or paste moves focus into the steer composer and inserts `data`. */
@@ -224,16 +228,17 @@ function routePermissionOverlayKey(
 		deps.steerComposerInput?.(data);
 		return true;
 	}
-	if (matchesKey(data, "enter") && !isKeyRelease(data)) {
-		if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermission();
+	// Under a review only its own keys act: `y` allows, Esc goes back to the card (cancelPermission closes the review
+	// rather than denying), Alt+X still stops. Enter, the key that opened it, and every other key do nothing, so a held
+	// or repeated Enter can never grant the wider scope, and typing does not open the steer.
+	if (deps.isReviewingPermission?.() === true) {
+		if (isEscapeKey(data)) deps.cancelPermission();
+		else if (matchesKey(data, REVIEW_CONFIRM_KEY) && !isKeyRepeat(data)) deps.confirmReviewedPermission?.();
+		else if (matchesKeyId(data, PERMISSION_STOP_KEY)) deps.stopTurnFromPermission();
 		return true;
 	}
-	if (
-		matchesKeyId(data, PERMISSION_SESSION_SCOPE_KEY) &&
-		!isKeyRelease(data) &&
-		(deps.canConfirmPermissionForSession?.() ?? false)
-	) {
-		if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermissionForSession?.();
+	if (matchesKey(data, "enter") && !isKeyRelease(data)) {
+		if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermission();
 		return true;
 	}
 	// Reading the mutation is the one thing this dialog does that is not an
@@ -387,6 +392,8 @@ export function routeOverlayKey(
 	if (overlayState === "closed") return false;
 	if (isKeyRelease(data)) return true;
 	if (overlayState === "permission-confirm") {
+		// A paste or a held key under a review is nobody's answer.
+		if (deps.isReviewingPermission?.() === true && (data.includes("\x1b[200~") || isKeyRepeat(data))) return true;
 		if (data.includes("\x1b[200~")) {
 			if (deps.isSteeringApproval?.() === true) deps.steerComposerInput?.(data);
 			else deps.openApprovalSteer?.(data);

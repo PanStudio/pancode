@@ -9,6 +9,7 @@ import {
 	fitHintEntries,
 	type HintEntry,
 	type OverlayEscVerb,
+	pageVerb,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
 import { GLYPH } from "../theme/index.js";
@@ -563,16 +564,16 @@ export class ListOverlayView implements Component {
 			}
 		}
 
-		// PgDn / Ctrl+D and PgUp / Ctrl+U scroll the detail pane, but only
-		// while one is visible; otherwise the keys fall through untouched.
+		// PgDn / Ctrl+D and PgUp / Ctrl+U scroll the detail pane, but only while one is visible; otherwise the keys fall
+		// through untouched. The keys are matched logically so CSI-u encodings page too, and a focused filter keeps
+		// Ctrl+U/D as its own edit keys (keys spec row B).
 		if (this.detailPaneVisible() && !(this.options.explicitSearch && this.isFilterFocused)) {
-			if (data === "\x1b[6~" || data === "\x04") {
-				this.detailScrollOffset += this.detailPage;
-				this.onChange();
-				return;
-			}
-			if (data === "\x1b[5~" || data === "\x15") {
-				this.detailScrollOffset = Math.max(0, this.detailScrollOffset - this.detailPage);
+			const verb = pageVerb(data, this.isFilterFocused);
+			if (verb === "pageDown" || verb === "pageUp") {
+				this.detailScrollOffset = Math.max(
+					0,
+					this.detailScrollOffset + (verb === "pageDown" ? this.detailPage : -this.detailPage),
+				);
 				this.onChange();
 				return;
 			}

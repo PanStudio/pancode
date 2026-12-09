@@ -15,6 +15,7 @@ import {
 	PERMISSION_TERMS_KEY,
 	permissionCopyKeyLabel,
 	permissionKeyLabel,
+	permissionSessionMenuLabel,
 } from "../permission-hint.js";
 import { compactArgumentHint } from "../slash-autocomplete.js";
 import { dotSep, type Fact, factRows, keyName, pancodeTheme, statusChip, titleRow } from "../theme/index.js";
@@ -404,6 +405,7 @@ export function openHelpOverlay(
 					"Commands that leave the sandbox and outward actions are first reviewed by the safety judge, larger dispatch plans ask you, and destructive workspace operations run after a snapshot `/rewind` can undo. YOLO shows no approval cards but still asks you questions; one nobody answers within `safety.unattendedAfterMs` closes with no answer and no option picked. Contained YOLO (the default) keeps default's sandbox, snapshots and judge, and refuses what would need your approval; unconfined YOLO (`safety.yoloConfinement`) skips approvals and the sandbox unless `safety.sandbox` is required. " +
 					"Its first activation shows a one-time acceptance card, and it is refused as root outside a container.",
 				"**Approvals**: a parked call waits for a one-shot operator decision; approving resumes only that call. " +
+					`A sandbox escape that offers a session scope grants it only from the action menu (${permissionSessionMenuLabel()}), whose row names that exact scope. ` +
 					"Workers resolve asks per `fleet.permissions.mode` (Fleet approvals routing in /settings); headless runs deny what the safety judge does not allow.",
 				"**Inspecting a mutation**: a parked `write` or `edit` card carries the target, the byte count, and a `sha256` digest of the exact call arguments. " +
 					`Press ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} to read the complete proposed content, or the complete effective diff against the file on disk, and ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} again to put it away; ${GLYPH.up}/${GLYPH.down} and PgUp/PgDn scroll it. ${permissionKeyLabel(PERMISSION_TERMS_KEY)} opens the standing terms of the decision the same way. ` +
