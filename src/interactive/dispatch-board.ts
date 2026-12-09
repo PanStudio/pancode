@@ -1019,7 +1019,8 @@ export function createDispatchBoardView(
 	const detailWindow = { offset: 0, pageRows: 0 };
 	let collectivesKey: () => boolean = () => false;
 	let inlineSteer: InlineSteerState = null;
-	const inlineInput = new Input();
+	// The lead already ends in ›; Input's own "> " prompt drew a second marker after it.
+	const inlineInput = new Input({ prompt: "" });
 	let bodyRows = 0;
 	let displayedBodyRows = 0;
 	const review = pendingFailureReview(options?.failureReview);
