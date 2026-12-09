@@ -519,6 +519,28 @@ entries:
     provides:
       - kind: skill
         name: fix-issue
+  - kind: skill
+    publisher: pancode
+    name: herdr-contained
+    description: Reaches the operator's Herdr session (panes, tabs, workspaces,
+      agents) from a sandboxed PanCode session, where herdr fails with Operation
+      not permitted because contained commands cannot open Unix sockets. Use
+      only when the operator asks to use Herdr.
+    category: meta
+    audit: pass
+    triggers:
+      - use herdr
+      - herdr operation not permitted
+      - open a herdr pane
+      - drive an agent in another herdr pane
+    version: 0.1.0
+    sourceUrl: packs/skills/meta/herdr-contained
+    sha256: 3b3e307b30d91623f1d81cd1c9ea3052359036af62e7908c8b19b5e64f2d2b9f
+    license: LicenseRef-PanCode-1.0
+    tier: core
+    provides:
+      - kind: skill
+        name: herdr-contained
   - kind: plugin
     publisher: pancode
     name: hpc

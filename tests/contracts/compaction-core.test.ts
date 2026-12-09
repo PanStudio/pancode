@@ -3670,6 +3670,21 @@ describe("runCompactionFlow chat-route fallback on override window overflow", ()
 		deepStrictEqual(failRun.called, ["mid-ov", "big-chat"]);
 	});
 
+	it("falls back to the chat route exactly once on a cold slot, even to a smaller window", async () => {
+		const COLD = "409 model_not_resident: mid-ov";
+		const okRun = setup("mid-ov", "lt-chat");
+		faux.setResponses([okRun.reply(COLD), okRun.reply()]);
+		const result = await okRun.run();
+		ok(result?.checkpointId);
+		deepStrictEqual(okRun.called, ["mid-ov", "lt-chat"]);
+		strictEqual(result.usage?.modelId, "lt-chat");
+
+		const failRun = setup("mid-ov", "lt-chat");
+		faux.setResponses([failRun.reply(COLD), failRun.reply(COLD), failRun.reply()]);
+		await rejects(failRun.run(), /model_not_resident/);
+		deepStrictEqual(failRun.called, ["mid-ov", "lt-chat"]);
+	});
+
 	it("does not fall back when the chat route window is less than or equal to the override window", async () => {
 		for (const chat of ["lt-chat", "eq-chat"] as const) {
 			const { called, entries, reply, run } = setup("mid-ov", chat);
