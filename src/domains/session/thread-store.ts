@@ -15,7 +15,7 @@ import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { findSessionDir, readSessionMeta, SESSION_FILE_MODE } from "../../engine/session.js";
 import { sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import type { SessionMeta } from "./contract.js";
-import { listRecentSessionWorkspaces } from "./history.js";
+import { listSessionListing, listSessionWorkspaces } from "./history.js";
 import { ownedSessionState, persistSessionMeta } from "./manager.js";
 import type {
 	AttachToMemberGoal,
@@ -154,12 +154,13 @@ export const threadForMember: ThreadForMember = (member) => {
 	);
 };
 
-/** Every readable session in every workspace; membership is read from these, never from headers. */
+/**
+ * Every readable session in every workspace, enriched as `/resume` lists them (name, first ask, last activity), so a
+ * goal can fall back to its founder's first ask and resume its most recently active member. Membership is read from
+ * these, never from headers.
+ */
 export const listGoalMembers: ListGoalMembers = () =>
-	listRecentSessionWorkspaces({
-		limit: Number.POSITIVE_INFINITY,
-		sessionsPerWorkspace: Number.POSITIVE_INFINITY,
-	}).flatMap((bucket) => bucket.recentSessions);
+	listSessionWorkspaces().flatMap((workspace) => listSessionListing(workspace.cwd).sessions);
 
 function withCatalogLock<T>(fn: () => T): T {
 	return withStateFileLockSync(join(pancodeStateDir(), "threads", "catalog"), fn);
