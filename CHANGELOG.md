@@ -298,6 +298,7 @@
 - Appending to a long session no longer stats and rereads its ledger on every entry, and resuming one reads it once. Resuming a 19.8 MB session of 6,000 entries went from about 126 ms to 78 ms, and the first read after it from 64 ms to under 1 ms.
 - Settling a model call checks its token economics about six times faster.
 - A turn under a spend limit waits for its call records to be written, not for the disk to confirm them, before it is admitted. The live telemetry view and budget checks may then be one batch of records ahead of the disk. Releasing a turn's telemetry joins the same bound. A crash of PanCode itself loses none of those records, and a power loss loses at most that one batch. Headless runs still wait for the disk before their final usage and economy.
+- A power loss can no longer drop a session's, run's or process's telemetry directory after its records were reported durable: a new one is now synced into its parent, which costs about 7 ms when it first opens on a busy machine. Closing PanCode seals its process telemetry with two fewer disk syncs, from about 64 ms to 46 ms, and the seal is still complete only once the records before it are on disk.
 
 ### Safety
 
