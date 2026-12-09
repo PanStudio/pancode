@@ -257,7 +257,8 @@ export async function prepareInPrefixSummary(
 			const { signal: _turn, maxTokens: _cap, fetch: _fetch, apiKey: _key, ...shape } = last.request.options ?? {};
 			const requested: SimpleStreamOptions & { pancodeCopilotBillable?: CopilotBillableOption } = {
 				...shape,
-				// Isolate Codex replay from WebSocket continuation; leave Anthropic and Responses transport unchanged.
+				// Pi's Codex adapter does not read this flag (only Anthropic thread sessions do), so on a WebSocket transport
+				// this request can still ride the turn's continuation; it states the intent for a transport that honors it.
 				...(last.request.model.api === "openai-codex-responses" ? { disableContinuation: true } : {}),
 				...(last.request.model.api === "copilot-sdk" ? { pancodeCopilotBillable: "host-summary" as const } : {}),
 				...(apiKey !== undefined ? { apiKey } : {}),
