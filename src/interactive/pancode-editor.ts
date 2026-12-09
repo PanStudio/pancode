@@ -15,14 +15,14 @@ import {
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
 import {
-	type CanvasSpringController,
-	canvasSpringFor,
 	type DockEntry,
+	type DockSpringController,
 	decisionRows,
 	dockAdaptiveRows,
 	dockBodyRows,
 	dockCanvasRows,
 	dockGrowthRows,
+	dockSpringFor,
 	dockTop,
 } from "./dock.js";
 import { guardPastedEditorOperator, remapPastedBangOffsets, startsWithPastedOperator } from "./editor-bash.js";
@@ -212,7 +212,7 @@ export class PancodeEditor extends Editor {
 	}
 
 	override applyEdit(operation: Parameters<Editor["applyEdit"]>[0]): void {
-		this.canvasSpring.cancelCollapse();
+		this.dockSpring.cancelCollapse();
 		const before = this.getText();
 		this.suggestionsAreStale();
 		super.applyEdit(operation);
@@ -225,7 +225,7 @@ export class PancodeEditor extends Editor {
 
 	/** The dock registry key; the base class keeps its own reference under a wider type. */
 	private readonly dockHost: ApplicationInputTui;
-	private readonly canvasSpring: CanvasSpringController;
+	private readonly dockSpring: DockSpringController;
 	private railMotion: {
 		fromTone: PancodeToken;
 		toTone: PancodeToken;
@@ -246,7 +246,7 @@ export class PancodeEditor extends Editor {
 	) {
 		super(tui, editorTheme(pancodeTheme()), { autocompleteMaxVisible: PancodeEditor.suggestionListRows(tui) });
 		this.dockHost = tui;
-		this.canvasSpring = canvasSpringFor(tui);
+		this.dockSpring = dockSpringFor(tui);
 	}
 
 	/**
@@ -839,13 +839,15 @@ export class PancodeEditor extends Editor {
 			: grows
 				? dockGrowthRows(this.dockHost, fill)
 				: dockBodyRows(this.dockHost);
-		const visibleCanvasRows = entry.canvas ? this.canvasSpring.openRows(entry, bodyRows, 1) : bodyRows;
 		// Islands have no top rail. Reserve the mode on their key rail before the body lays out any overflow hints.
 		const mode = entry.island && rail.yolo ? theme.fg("yoloLabel", "YOLO") : "";
 		const room = mode ? Math.max(visibleWidth(mode), width - OVERLAY_RULE_BARE) : this.approvalLabelRoom(width);
 		const keyRoom = mode ? Math.max(0, room - visibleWidth(mode) - 3) : room;
 		entry.frame.setRailRoom?.(keyRoom);
-		entry.frame.setDisplayedBodyRows?.(visibleCanvasRows);
+		// Every frame but a decision opens and closes on the one spring; a decision is read the instant it arrives. A page's
+		// height is its budget, known before it lays out, so it learns the rows the spring shows; a menu's is the rows it uses.
+		const springs = entry.approval !== true;
+		if (springs && entry.canvas) entry.frame.setDisplayedBodyRows?.(this.dockSpring.openRows(entry, bodyRows, 1));
 		let body = entry.frame.renderDockBody(contentWidth, Math.max(1, bodyRows));
 		// The frame pads to its budget, and blank rows above the keys say nothing. A short surface keeps the rows its content
 		// has used so far, so a filter that narrows a list or a tab with less to show does not make the rails jump. That
@@ -865,6 +867,7 @@ export class PancodeEditor extends Editor {
 			// An island is framed, so it takes the rows it uses and no compact floor.
 			body = body.slice(0, entry.island ? Math.min(used, shown) : shown);
 		}
+		const visibleRows = springs ? this.dockSpring.openRows(entry, entry.canvas ? bodyRows : body.length, 1) : body.length;
 		const pad = " ".repeat(gutter);
 		// A title that can shorten itself is told the room it may take.
 		const tone = entry.frame.dockTone() ?? "sectionHeading";
@@ -893,12 +896,8 @@ export class PancodeEditor extends Editor {
 		// The dock's keys get the hint role like every other rail; unpainted, they took the terminal's own
 		// foreground, which a light scheme such as Solarized sets below 4.5:1.
 		const bottomRail = this.bottomRail(width, theme, rail, right, room);
-		if (entry.canvas) {
-			this.canvasSpring.captureFrame(entry, { topRail, body: paddedBody, bottomRail, width });
-		}
-		const displayedBody =
-			entry.canvas && visibleCanvasRows < paddedBody.length ? paddedBody.slice(0, visibleCanvasRows) : paddedBody;
-		const lines = [topRail, ...displayedBody, bottomRail];
+		if (springs) this.dockSpring.captureFrame(entry, { topRail, body: paddedBody, bottomRail, width });
+		const lines = [topRail, ...paddedBody.slice(0, visibleRows), bottomRail];
 		// The run's state rides on the top rule, so nothing joins the dock under its key rail. An island is its own frame
 		// and says its own wait, so it has no rule.
 		const shownLines = entry.island ? lines.slice(1) : lines;
@@ -1267,13 +1266,13 @@ export class PancodeEditor extends Editor {
 		const text = this.getText();
 		const mode = composerMode(this.chrome, text);
 		const docked = dockTop(this.dockHost);
-		if (docked !== null && !docked.canvas) {
-			this.canvasSpring.reset();
+		if (docked?.approval === true || docked?.keepComposer === true) {
+			this.dockSpring.reset();
 		} else if (docked === null && this.isShowingAutocomplete()) {
-			this.canvasSpring.cancelCollapse();
+			this.dockSpring.cancelCollapse();
 		}
 		if (docked === null && !this.isShowingAutocomplete()) {
-			const closing = this.canvasSpring.closingLines(safeWidth, Math.max(1, this.getLines().length));
+			const closing = this.dockSpring.closingLines(safeWidth, Math.max(1, this.getLines().length));
 			if (closing !== null) {
 				this.autocompleteRowMap = closing.map(() => -1);
 				return this.paintComposerBody(closing, safeWidth, closing.length - 1, "menuOption");
@@ -1299,7 +1298,7 @@ export class PancodeEditor extends Editor {
 			this.composerRailMotion === undefined &&
 			this.railMotion === null &&
 			this.loopSweepMotion === null &&
-			!this.canvasSpring.isAnimating()
+			!this.dockSpring.isAnimating()
 		) {
 			const cursor = this.getCursor();
 			const yolo = this.chrome.getAutonomy?.() === "yolo";
@@ -1563,7 +1562,7 @@ export class PancodeEditor extends Editor {
 
 	/** Paste is always literal; a later deliberate key submits it. */
 	override handleInput(data: string): void {
-		this.canvasSpring.cancelCollapse();
+		this.dockSpring.cancelCollapse();
 		this.revision += 1;
 		if (this.restoredDraft && !this.bracketedPasteActive && (data === "/" || data === "!") && this.cursorAtEnd()) {
 			this.parkedDraft = this.getExpandedText();

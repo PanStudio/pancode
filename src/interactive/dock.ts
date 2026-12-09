@@ -210,48 +210,49 @@ export function dockViewportRows(tui: object): number {
 	return dockBodyRows(tui) + 2;
 }
 
-export interface CanvasClosingSnapshot {
+export interface DockClosingSnapshot {
 	readonly topRail: string;
 	readonly body: readonly string[];
 	readonly bottomRail: string;
 	readonly width: number;
 }
 
-export interface CanvasSpringController {
-	/** Resolve the visible body rows for an open full-height canvas page (fullscreen spring; regular 1-frame snap). */
+export interface DockSpringController {
+	/** Resolve the visible body rows for an open dock frame (fullscreen spring; regular 1-frame snap). */
 	openRows(entry: DockEntry, targetBodyRows: number, closedBodyRows: number): number;
-	/** Record the latest rendered canvas frame so closing in fullscreen can spring smoothly back to composer height. */
-	captureFrame(entry: DockEntry, snapshot: CanvasClosingSnapshot): void;
-	/** Render the collapsing fullscreen canvas frame while shrinking back to composer height, or `null` when settled. */
+	/** Record the latest rendered dock frame so closing in fullscreen can spring smoothly back to composer height. */
+	captureFrame(entry: DockEntry, snapshot: DockClosingSnapshot): void;
+	/** Render the collapsing fullscreen dock frame while shrinking back to composer height, or `null` when settled. */
 	closingLines(width: number, closedBodyRows: number): string[] | null;
 	/** True while a fullscreen expand or collapse spring is actively moving. */
 	isAnimating(): boolean;
 	/** Immediately settle any active collapse (for example on keypress in the composer). */
 	cancelCollapse(): void;
-	/** Clear active canvas state and stop any running spring (for example when switching to a non-canvas dock). */
+	/** Clear active frame state and stop any running spring (for example when an approval takes the dock). */
 	reset(): void;
 }
 
-export interface CanvasSpringOptions {
+export interface DockSpringOptions {
 	readonly isFullscreen: boolean;
 	readonly clock: MotionClock;
 	readonly enabled?: () => boolean;
 }
 
 /**
- * Fullscreen-only critically damped 220 ms height spring for full-canvas rail pages (`entry.canvas === true`).
+ * Fullscreen-only critically damped 220 ms height spring every dock frame opens and closes on, pages and rail menus
+ * alike, so one motion carries the rails from the composer to whatever they frame.
  *
  * In regular (inline scrollback) mode, `isFullscreen` is false so both expand and collapse snap in one frame,
  * keeping `RegularRoot.noteBottomShrink` to zero extra scrollback wipes. Keyboard input is never blocked:
  * closing uses a visual tail after focus returns to the composer, and any keypress cancels it immediately.
  */
-function createCanvasSpring(options: CanvasSpringOptions): CanvasSpringController {
+function createDockSpring(options: DockSpringOptions): DockSpringController {
 	const enabled = options.enabled ?? (() => tuiMotionAllowed() && process.stdout.isTTY === true);
 	const spring: SpringState = { value: 1, velocity: 0 };
 	let activeEntry: DockEntry | null = null;
 	let targetRows = 1;
 	let phase: "idle" | "expanding" | "collapsing" = "idle";
-	let lastSnapshot: CanvasClosingSnapshot | null = null;
+	let lastSnapshot: DockClosingSnapshot | null = null;
 	let stopTask: (() => void) | null = null;
 
 	const stopSpring = (): void => {
@@ -263,7 +264,7 @@ function createCanvasSpring(options: CanvasSpringOptions): CanvasSpringControlle
 		targetRows = Math.max(1, Math.floor(nextTarget));
 		phase = nextPhase;
 		stopSpring();
-		stopTask = options.clock.start("canvas-rail-spring", {
+		stopTask = options.clock.start("dock-rail-spring", {
 			kind: "oneshot",
 			onTick: (_nowMs, dtSeconds) => {
 				const moving = stepSpring(spring, targetRows, dtSeconds, MOTION_BASE_MS / 1_000);
@@ -297,8 +298,8 @@ function createCanvasSpring(options: CanvasSpringOptions): CanvasSpringControlle
 				return target;
 			}
 			if (activeEntry !== entry) {
-				// Opening a fresh canvas page starts from the composer's current height (or mid-collapse height/velocity!).
-				if (phase !== "collapsing") {
+				// A fresh frame starts from the composer's height, from mid-collapse, or from the frame it replaces.
+				if (phase !== "collapsing" && activeEntry === null) {
 					spring.value = floor;
 					spring.velocity = 0;
 				}
@@ -374,14 +375,14 @@ function createCanvasSpring(options: CanvasSpringOptions): CanvasSpringControlle
 	};
 }
 
-/** True when `tui` owns the alternate screen, where canvas height springs run without touching scrollback. */
+/** True when `tui` owns the alternate screen, where dock height springs run without touching scrollback. */
 function isFullscreenDockHost(tui: TUI): boolean {
 	return tui instanceof TuiAltScreen;
 }
 
-/** Shared canvas spring factory bound to a TUI host. */
-export function canvasSpringFor(tui: ApplicationInputTui): CanvasSpringController {
-	return createCanvasSpring({
+/** Shared dock spring factory bound to a TUI host. */
+export function dockSpringFor(tui: ApplicationInputTui): DockSpringController {
+	return createDockSpring({
 		isFullscreen: isFullscreenDockHost(tui),
 		clock: motionClockFor(tui),
 	});
