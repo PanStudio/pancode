@@ -3,19 +3,19 @@
 /**
  * Read-only evidence for one goal's explicit links, on demand and off the render path. Nothing here discovers or
  * creates a link, writes a ref, fetches, or writes to a forge. Missing Git, gh, auth, network, refs or records answer
- * `unknown`, never success. Callers load this module with a dynamic import, so headless, ACP, CLI and worker runs that
- * never open goal navigation never evaluate it.
+ * `unknown`, never success. It lives in dispatch because a linked plan's owner, liveness and seal are dispatch's
+ * records. Callers load it with a dynamic import, so headless, ACP, CLI and worker runs that never open goal
+ * navigation never evaluate it.
  */
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { gitVia } from "../../core/internal-git-run.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { resolveProgramBinary } from "../../lib/programs/index.js";
-import { liveFleetRoot, readFleetRootRecord } from "../dispatch/fleet-root-record.js";
-import { inspectFleetRootSeal } from "../dispatch/fleet-root-seal.js";
-import { ghEnvironment } from "../report/transport.js";
-import type { SessionMeta } from "./contract.js";
-import type { Evidence, Thread, ThreadLinks } from "./thread-contract.js";
+import { ghEnvironment } from "../report/index.js";
+import type { Evidence, SessionMeta, Thread, ThreadLinks } from "../session/index.js";
+import { liveFleetRoot, readFleetRootRecord } from "./fleet-root-record.js";
+import { inspectFleetRootSeal } from "./fleet-root-seal.js";
 
 const GIT_TIMEOUT_MS = 5_000;
 const FORGE_TIMEOUT_MS = 10_000;

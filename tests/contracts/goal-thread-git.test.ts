@@ -6,9 +6,9 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
+import { type EvidenceCommandRunner, readThreadEvidence } from "../../src/domains/dispatch/thread-evidence.js";
 import type { SessionMeta } from "../../src/domains/session/contract.js";
 import type { Evidence, Thread, ThreadLinks } from "../../src/domains/session/thread-contract.js";
-import { type EvidenceCommandRunner, readThreadEvidence } from "../../src/domains/session/thread-evidence.js";
 import { projectThread } from "../../src/domains/session/thread-projection.js";
 
 const member = { id: "s1", cwd: "/w", createdAt: "2026-12-09T00:00:00.000Z" } as SessionMeta;
