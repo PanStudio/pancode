@@ -121,7 +121,7 @@
 - `interface.home: off` skips the home screen and keeps the startup folder question. It applies from the next window.
 - When an upgrade activates a new build, the home screen relaunches onto it when its window regains focus.
 - In a PanCode window in fullscreen, a Projects and Fleet side rail sits beside the transcript and starts collapsed. `Alt+H` (`Ctrl+G` then `h`), `←` on an empty composer or a click expands it.
-- The side rail lists the current and recent projects and the fleet runs, with runs that need you first. A run opens in the Agents panel, and collapsed, the rail shows how many runs need you.
+- The side rail opens the workspace file picker, lists threads by session name or first-message preview, and shows live fleet assignments by task and progress. Click a past thread to resume it or a run to inspect it in Agents; the collapsed rail marks work waiting for input with `!`.
 - On a terminal that draws Kitty graphics, the home screen shows the Panos mark as an image above the wordmark.
 
 ### Composer and @ file references
