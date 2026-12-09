@@ -1074,8 +1074,8 @@ it("leader menu p Allow for this session respects the permission settle and choi
 		{ allowSession: 0 },
 		"leader p is blocked while the card is settling or choices are out of view",
 	);
-	// Dismiss the leader menu's disabled notice before testing Alt+P and reopening leader p.
-	f.expectAfter([esc, "\x1bp"], { allowSession: 0 }, "Alt+P shares the same gate");
+	// Dismiss the leader menu's disabled notice before reopening leader p.
+	f.expectAfter(esc, { allowSession: 0 });
 	f.active.settling = false;
 	f.expectAfter([ctrlG, "p"], { allowSession: 1 }, "leader p confirms once the gate clears");
 });

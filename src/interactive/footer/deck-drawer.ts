@@ -528,13 +528,12 @@ export function renderDeckDrawer(
 		statusPills.push(`${theme.fg("success", `${GLYPH.ok} idle`)}${cachePill}`);
 	}
 	if (activeWorkers.length > 0 && w >= 88) {
-		const fleetKey = actionKeyLabel("pancode.panel.agents") ?? "Alt+2";
-		statusPills.push(theme.fg("keyboardHint", `${fleetKey} fleet`));
+		const fleetKey = actionKeyLabel("pancode.panel.agents");
+		if (fleetKey !== null) statusPills.push(theme.fg("keyboardHint", `${fleetKey} fleet`));
 	}
-	if (!policy.hintRow) {
-		// Compact tier has no Row 2, so `Alt+U fold` lives right inside the compact deck header.
-		statusPills.push(theme.fg("keyboardHint", `${actionKeyLabel("pancode.status.toggle") ?? "Alt+U"} fold`));
-	}
+	const foldKey = policy.hintRow ? null : actionKeyLabel("pancode.status.toggle");
+	// Compact tier has no Row 2, so `Alt+U fold` lives right inside the compact deck header.
+	if (foldKey !== null) statusPills.push(theme.fg("keyboardHint", `${foldKey} fold`));
 
 	const rows: string[] = [lrLine(headerLeft, statusPills.join(sep), innerW)];
 

@@ -45,21 +45,21 @@ At interactive startup, PanCode inspects environment variables and the host plat
 | Host | Detection signal | What the host takes | What PanCode does | Setting to change |
 | --- | --- | --- | --- | --- |
 | VS Code (Windows, Linux) | `TERM_PROGRAM=vscode`, `VSCODE_INJECTION`, or `VSCODE_IPC_HOOK_CLI` | May take `Ctrl+G` (`workbench.action.gotoLine`) and `Ctrl+K` chords depending on shell-skip and chord settings | Uses `Ctrl+\` first (`Ctrl+G` secondary); native `Alt+<letter>` | Use `Ctrl+\` for the actions menu |
-| VS Code (macOS) | `TERM_PROGRAM=vscode`, `VSCODE_INJECTION`, or `VSCODE_IPC_HOOK_CLI` on macOS | May take `Ctrl+G`; Option composes characters (`µ`, `ø`, `¬`, ...) and `Option+E`/`U` are dead keys | Uses `Ctrl+\` first (`Ctrl+G` secondary); spells `Ctrl+\ <letter>` hints for all `Alt` letters; accepts US Option aliases | `"terminal.integrated.macOptionIsMeta": true` |
+| VS Code (macOS) | `TERM_PROGRAM=vscode`, `VSCODE_INJECTION`, or `VSCODE_IPC_HOOK_CLI` on macOS | May take `Ctrl+G`; Option composes characters (`µ`, `ø`, `¬`, ...) and `Option+E`/`U` are dead keys | Uses `Ctrl+\` first (`Ctrl+G` secondary); spells `Ctrl+\ <letter>` hints for all `Alt` letters | `"terminal.integrated.macOptionIsMeta": true` |
 | Windows Terminal | `WT_SESSION` or `WT_PROFILE_ID` | `Alt+Enter`, `Alt+Space`, and `Ctrl+Shift` chords (none on the `?` card) | Uses `Ctrl+G`; native `Alt+<letter>`; `Ctrl+J` is the portable composer newline | None needed for card shortcuts |
 | PowerShell / conhost | Windows without `WT_*` or `TERM_PROGRAM` | `Ctrl+Z` suspend (unavailable on Windows) | Uses `Ctrl+G`; native `Alt+<letter>` | None needed for card shortcuts |
-| Terminal.app (macOS) | `TERM_PROGRAM=Apple_Terminal` or `__CFBundleIdentifier=com.apple.Terminal` | Option composes characters; `Option+E` and `Option+U` are dead keys | Uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters; accepts US Option aliases | Settings › Profiles › Keyboard › **Use Option as Meta key** |
-| iTerm2 (macOS) | `TERM_PROGRAM=iTerm.app`, `LC_TERMINAL=iTerm2`, or `__CFBundleIdentifier=com.googlecode.iterm2` | Left Option defaults to Normal (composes characters) | Negotiates CSI-u; uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters; accepts US Option aliases | Settings › Profiles › Keys › General › Left Option key: **Esc+** |
-| Ghostty | `TERM_PROGRAM=ghostty`, `GHOSTTY_RESOURCES_DIR`, or `TERM=xterm-ghostty` | On macOS, Option composes characters by default | Negotiates kitty / CSI-u; uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `macos-option-as-alt = true` |
+| Terminal.app (macOS) | `TERM_PROGRAM=Apple_Terminal` or `__CFBundleIdentifier=com.apple.Terminal` | Option composes characters; `Option+E` and `Option+U` are dead keys | Uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters | Settings › Profiles › Keyboard › **Use Option as Meta key** |
+| iTerm2 (macOS) | `TERM_PROGRAM=iTerm.app`, `LC_TERMINAL=iTerm2`, or `__CFBundleIdentifier=com.googlecode.iterm2` | Left Option defaults to Normal (composes characters) | Negotiates CSI-u; uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters | Settings › Profiles › Keys › General › Left Option key: **Esc+** |
+| Ghostty | `TERM_PROGRAM=ghostty`, `GHOSTTY_RESOURCES_DIR`, or `TERM=xterm-ghostty` | On macOS, Option composes characters by default | Negotiates kitty / CSI-u; uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints | macOS: `macos-option-as-alt = true` |
 | GNOME Terminal (and VTE) | `GNOME_TERMINAL_SCREEN` (`VTE_VERSION` for generic VTE) | `Alt` mnemonics and `F10` only when enabled | Uses `Ctrl+G`; native `Alt+<letter>` | Preferences › General: turn off **Enable mnemonics** and the menu accelerator key |
 | Konsole | `KONSOLE_VERSION` | Menu bar takes `Alt+S` (Settings) | Uses `Ctrl+G`; spells `Ctrl+G S`, native `Alt` for other letters | Hide the menu bar (`Ctrl+Shift+M`) |
-| kitty | `KITTY_WINDOW_ID` or `TERM=xterm-kitty` | On macOS, Option composes characters by default | Negotiates kitty protocol (flags 7); uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `macos_option_as_alt yes` in `kitty.conf` |
+| kitty | `KITTY_WINDOW_ID` or `TERM=xterm-kitty` | On macOS, Option composes characters by default | Negotiates kitty protocol (flags 7); uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints | macOS: `macos_option_as_alt yes` in `kitty.conf` |
 | WezTerm | `TERM_PROGRAM=WezTerm` | Nothing on the `?` card (left Option sends Alt by default on macOS) | Negotiates kitty / CSI-u; uses `Ctrl+G`; native `Alt+<letter>` | None needed |
-| Alacritty | `ALACRITTY_WINDOW_ID` or `TERM=alacritty` | On macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `[window] option_as_alt = "Both"` |
+| Alacritty | `ALACRITTY_WINDOW_ID` or `TERM=alacritty` | On macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints | macOS: `[window] option_as_alt = "Both"` |
 | JetBrains (Windows, Linux) | `TERMINAL_EMULATOR=JetBrains-JediTerm` | Main-menu mnemonics take `Alt+U` and `Alt+G` | Uses `Ctrl+G`; spells `Ctrl+G U` and `Ctrl+G G` | Settings › Tools › Terminal › **Override IDE shortcuts** |
-| JetBrains (macOS) | `TERMINAL_EMULATOR=JetBrains-JediTerm` on macOS | Option composes characters by default | Uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters; accepts US Option aliases | Settings › Tools › Terminal › **Use Option as Meta key** (and **Override IDE shortcuts**) |
-| Zed | `ZED_TERM` | On macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `"terminal": { "option_as_meta": true }` |
-| Warp | `TERM_PROGRAM=WarpTerminal` | Own editor shortcuts; on macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: Settings › Features › Keys › **Left Option key is Meta** |
+| JetBrains (macOS) | `TERMINAL_EMULATOR=JetBrains-JediTerm` on macOS | Option composes characters by default | Uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters | Settings › Tools › Terminal › **Use Option as Meta key** (and **Override IDE shortcuts**) |
+| Zed | `ZED_TERM` | On macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints | macOS: `"terminal": { "option_as_meta": true }` |
+| Warp | `TERM_PROGRAM=WarpTerminal` | Own editor shortcuts; on macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints | macOS: Settings › Features › Keys › **Left Option key is Meta** |
 | tmux | `TMUX` | Prefix `Ctrl+B` (not on the card); may block CSI-u by default | Uses `Ctrl+G`; combines with any detected outer terminal layer; `pancode doctor --verbose` prints the `extended-keys` hint (not shown on the `?` card or boot notice) | For CSI-u passthrough: `set -s extended-keys on` |
 | screen | `STY` | Prefix `Ctrl+A` (editor line-start; use `Home` or `Ctrl+A a`) | Uses `Ctrl+G`; combines with any detected outer terminal layer | None needed for card shortcuts |
 | zellij | `ZELLIJ` | `Ctrl+G` (lock mode) | Uses `Ctrl+\` first (`Ctrl+G` secondary) | Use `Ctrl+\` for the actions menu, or choose zellij's **Unlock-First** preset |
@@ -85,26 +85,16 @@ When the terminal sends legacy `ESC <char>`, `modifyOtherKeys` (`CSI 27;<mod>;<c
 
 Uppercase Greek letters fold to lowercase before lookup.
 
-### macOS Option characters (US layout)
+### macOS Option characters
 
-On macOS hosts where Option composes characters by default (Terminal.app, iTerm2, Ghostty, kitty, Alacritty, VS Code, JetBrains, Zed, and Warp), PanCode recognises the US-layout composed characters below as `Alt+<letter>` aliases. Option aliases apply only on the main composer (and permission prompts for `Alt+T` and `Alt+V`) while the host types Option as text, never inside search, settings, or other text fields.
+On macOS hosts where Option composes characters by default (Terminal.app, iTerm2, Ghostty, kitty, Alacritty, VS Code, JetBrains, Zed, and Warp), an Option chord reaches PanCode as the character it typed, such as `µ`, `@` or `#`. PanCode keeps that character as text on the composer, on a permission prompt and in its steer field. A composed character carries no modifier, cannot tell left Option from right, and may be pasted or be a plain letter on another layout, so PanCode never runs a shortcut from one. Use the actions menu (`Ctrl+G <letter>`, or `Ctrl+\ <letter>` in VS Code and zellij), which also accepts Greek letters, or turn on Option as Meta with the setting in the table above.
 
-| Option chord | Character | Action key |
-| --- | --- | --- |
-| `Option+M` | `µ` (U+00B5) | `Alt+M` (Model) |
-| `Option+O` | `ø` | `Alt+O` (Output detail) |
-| `Option+L` | `¬` | `Alt+L` (Hub) |
-| `Option+Q` | `œ` | `Alt+Q` (Queue) |
-| `Option+G` | `©` | `Alt+G` (External editor) |
-| `Option+T` | `†` | `Alt+T` (permission prompt: terms) |
-| `Option+V` | `√` | `Alt+V` (permission prompt: inspect details) |
+### Option as Alt in PanTerm and the graphical app (macOS)
 
-**Send now** (`Alt+S`) and **Stop turn** (`Alt+X`) are excluded so Option aliases never submit a draft or discard a turn; they keep only their real `Alt` key and the actions menu leader (`Ctrl+G S` and `Ctrl+G X`, or `Ctrl+\ S` and `Ctrl+\ X`). `Option+U` is a dead key on the US macOS layout and emits no usable character on its own. Open Details through the actions menu (`Ctrl+G U`, or `Ctrl+\ U` in VS Code and zellij), or enable Option as Meta in your terminal.
+`interface.optionAsAlt` in your user settings decides which Option key runs PanCode shortcuts. `auto` (the default) makes both Option keys Alt on layouts like US, and only left Option where right Option types characters the layout needs, such as `@` on German or `#` on UK. `both` makes either Option key Alt; `left` keeps right Option for typing. A project's settings cannot change it. PanTerm applies a change when its window config is next written (`pancode gui background install`, or a new PanCode window); the graphical app applies it at its next settings read. Other terminals keep their own Option setting from the table above.
 
 ## Known limits
 
-- **macOS with a Greek layout and Option:** Pressing Option with a Greek layout active composes different characters than the US Option table. Use the actions menu (which accepts Greek letters directly) or configure Option as Meta in your terminal.
-- **macOS layouts where a US Option character is a plain letter:** `ß` is not aliased, so typing `ß` on German macOS works normally. On layouts where another aliased character (such as `ø` on Nordic macOS) is typed without Option, the Option alias table interprets it on the main composer while Option-as-text detection is active (never in search, settings, or other text fields). Rebind the affected action in `interface.keybindings` to keep that character free for typing on the composer.
 - **Reattached multiplexer sessions:** A tmux, screen, zellij, or herdr session reattached from another terminal inherits the environment variables of the terminal where the session started. Host detection reflects that original terminal until the multiplexer's environment is updated.
 - **`Cmd` shortcuts on macOS:** Command (`⌘`) chords are handled by macOS and the terminal emulator and never reach the TUI.
 - **Remote SSH sessions:** Most terminals do not forward `TERM_PROGRAM` over SSH (iTerm2 forwards `LC_TERMINAL=iTerm2`). When the outer terminal cannot be identified, PanCode falls back to `Ctrl+G` and native `Alt+<letter>`.

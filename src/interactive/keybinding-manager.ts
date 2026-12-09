@@ -90,7 +90,6 @@ export interface PancodeKeybindingManager {
 	getDescription(id: Keybinding): string;
 	getLabel(id: Keybinding): string;
 	readonly generation: number;
-	readonly optionTypesText: boolean;
 	reload(overrides: Readonly<Record<string, string | string[]>>): void;
 	onReload(listener: () => void): () => void;
 	isDisabled(id: Keybinding): boolean;
@@ -524,10 +523,9 @@ function buildManager(
 	if (install) setKeybindings(inner);
 	let generation = 0;
 	const listeners = new Set<() => void>();
-	const optionTypesText = host?.optionTypesText === true;
 	let memoInput: string | undefined;
 	let memoAliased: string | null = null;
-	// Manager matching applies Greek aliases only; macOS Option aliases stay scoped to composer and permission view keys.
+	// Manager matching applies Greek-layout aliases; a bare macOS Option character stays text.
 	const aliasedInput = (data: string): string | null => {
 		if (data !== memoInput) {
 			memoInput = data;
@@ -585,7 +583,6 @@ function buildManager(
 		get generation() {
 			return generation;
 		},
-		optionTypesText,
 		reload(next) {
 			validated = validateKeybindings(next);
 			inner.setUserBindings(validated.valid);
@@ -667,14 +664,20 @@ function preferredSpelling(
 
 /**
  * The hint spelling of an action from the installed bindings: `Alt+M`, `Ctrl+G Y` for a
- * menu-only action, or null when the operator disabled it or nothing reaches it. Editor
- * and viewport actions spell their first key.
+ * menu-only action, or null when the operator disabled it or nothing reaches it, so a hint
+ * never names a key that does not work. Before PanCode installs its registry the shipped
+ * defaults answer. Editor and viewport actions spell their first key.
  */
 export function actionKeyLabel(
 	actionId: Keybinding,
 	env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | null {
 	const bindings = getKeybindings();
+	const installed = bindings.getDefinition("pancode.leader") !== undefined;
+	const keysOf = (id: Keybinding): ReadonlyArray<KeyId> =>
+		!installed && Object.hasOwn(PANCODE_APP_KEYBINDINGS, id)
+			? (defaultBindingValue(id as PancodeKeybinding) as KeyId[])
+			: bindings.getKeys(id);
 	const user = bindings.getUserBindings()[actionId];
 	if (Array.isArray(user) && user.length === 0) return null;
 	let letter: string | undefined;
@@ -682,9 +685,9 @@ export function actionKeyLabel(
 		const descriptor = PANCODE_APP_KEYBINDINGS[actionId as PancodeKeybinding];
 		if ("leader" in descriptor) letter = descriptor.leader;
 	}
-	const leader = bindings.getKeys("pancode.leader")[0];
+	const leader = keysOf("pancode.leader")[0];
 	const menu = leader && letter ? `${formatKeyLabel(leader)} ${formatKeyLabel(letter)}` : null;
-	return preferredSpelling(bindings.getKeys(actionId), menu, detectTerminalKeySupport(env));
+	return preferredSpelling(keysOf(actionId), menu, detectTerminalKeySupport(env));
 }
 
 /** A modal owner's fixed Alt key has the same portable menu suffix. */
