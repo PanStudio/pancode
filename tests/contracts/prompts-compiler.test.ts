@@ -331,8 +331,7 @@ describe("prompt preconditions", () => {
 			ok(prompt.includes("Declared checks (verify): unit, lint"));
 			ok(prompt.includes('verify({"check":"unit"})'));
 			const many = render(Array.from({ length: 15 }, (_, i) => `c${i}`));
-			ok(many.includes("c11, +3 more"));
-			ok(!many.includes("c12"));
+			ok(many.includes("Declared checks (verify): c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, +3 more"));
 			const none = render([]);
 			ok(!none.includes("Declared checks (verify)"));
 			ok(none.includes("verify({})"));
