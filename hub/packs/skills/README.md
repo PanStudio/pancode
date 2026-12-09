@@ -83,7 +83,7 @@ installed the skill.
 | `coding/` | Implementation, structural search, prototyping and tests |
 | `context/` | Repository orientation and task handoff |
 | `git/` | Tickets, issue fixes, merge conflicts, shipping, worktrees and branch closeout |
-| `meta/` | Skill and extension authoring, skill discovery, PanCode development and credentials |
+| `meta/` | Skill and extension authoring, skill discovery, PanCode development, credentials and Herdr from a contained session |
 | `planning/` | Product intent, architecture, requirements, technical specs, backlog and codebase maps |
 | `research/` | Literature, experiments, scientific debugging and modernization |
 | `workflow/` | Interviews, sprint planning, design review and workflow capture |

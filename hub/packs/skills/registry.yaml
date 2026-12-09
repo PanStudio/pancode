@@ -75,6 +75,10 @@ skills:
     path: meta/find-skills
     version: 0.3.5
     sha256: 63ccbd912d652bdf9a787d1b3911abf1d3d2233f8e8f3db835c615b3a0906faa
+  - name: herdr-contained
+    path: meta/herdr-contained
+    version: 0.1.0
+    sha256: 87d06cf3c4537bb9001adc40323dad9ec50ad2a763c9c28a3507257ec80ff3a6
   - name: pancode-dev
     path: meta/pancode-dev
     version: 0.8.2
