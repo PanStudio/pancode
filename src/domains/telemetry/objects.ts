@@ -45,7 +45,7 @@ const projectPreloadSchema = Type.Union([
 			mode: literalUnion(PROJECT_PRELOAD_MODES),
 			chars: count,
 			lines: count,
-			reason: Type.Union([Type.Literal("size"), Type.Literal("lines"), Type.Literal("no-pancode-md"), Type.Null()]),
+			reason: Type.Union([Type.Literal("size"), Type.Literal("no-pancode-md"), Type.Null()]),
 			nearLimit: Type.Boolean(),
 			label: Type.String(),
 			includedChars: Type.Optional(count),

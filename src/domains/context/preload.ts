@@ -10,16 +10,12 @@ import { renderProjectContextFragment, renderUserContextFragment } from "./panco
 import { safePrefixOffsets, sourceLineCount } from "./preload-prefix.js";
 
 /**
- * Full-preload limits, in UTF-16 code units and rendered lines. The line cap
- * leaves room for a handbook written to the 200-line guideline plus its support
- * fragments; the character cap admits those lines at ~160 units each, the density of
- * a handbook written one rule per line, and only stops pathological line lengths. A partial preload is not a safe
- * fallback: small models rarely follow the omission notice to read the rest, so
- * the rules past the cut never reach them.
+ * Full-preload limit, in UTF-16 code units. Guards against pathological files
+ * only; normal handbooks load whole because small models rarely follow an
+ * omission notice to read the rest.
  */
-export const FULL_PROJECT_CONTEXT_MAX_CHARS = 36_000;
-export const FULL_PROJECT_CONTEXT_MAX_LINES = 220;
-export type ProjectPreloadReason = "size" | "lines" | "no-pancode-md";
+export const FULL_PROJECT_CONTEXT_MAX_CHARS = 200_000;
+export type ProjectPreloadReason = "size" | "no-pancode-md";
 export interface ProjectPreloadSource {
 	path: string;
 	contentHash: string;
@@ -75,7 +71,7 @@ export function selectProjectPreload(
 	const maxBytes = options.maxBytes;
 	const exceedsSize = (text: string): boolean =>
 		text.length > maxChars || (maxBytes !== undefined && Buffer.byteLength(text, "utf8") > maxBytes);
-	const fits = (text: string): boolean => !exceedsSize(text) && renderedLines(text) <= FULL_PROJECT_CONTEXT_MAX_LINES;
+	const fits = (text: string): boolean => !exceedsSize(text);
 	// Delivery follows explicit source ownership on the prompt context: callers
 	// that exclude the user handbook (workers, external peers) omit `userHandbook`.
 	const preloadSources: Array<{ path: string; source: string; kind: "user" | "project" }> = [
@@ -86,7 +82,6 @@ export function selectProjectPreload(
 	const hasProjectSources = context.handbookSources.length > 0;
 	const chars = context.text.length;
 	const lines = renderedLines(context.text);
-	let bindingReason: ProjectPreloadReason | null = null;
 	const classify = (
 		text: string,
 		mode: ProjectPreloadMode,
@@ -104,20 +99,12 @@ export function selectProjectPreload(
 		});
 		const omittedUser = omittedIndices.some((index) => preloadSources[index]?.kind === "user");
 		const omittedProject = omittedIndices.some((index) => preloadSources[index]?.kind === "project");
-		const reason =
-			mode === "none"
-				? "no-pancode-md"
-				: mode !== "partial"
-					? null
-					: (bindingReason ?? (exceedsSize(context.text) ? "size" : "lines"));
+		const reason: ProjectPreloadReason | null = mode === "none" ? "no-pancode-md" : mode === "partial" ? "size" : null;
 		const coverageLabel = omittedFiles
 			.map((source) => {
 				const rel = relative(options.cwd ?? process.cwd(), source.path);
 				const path = !rel ? "PANCODE.md" : relativePathEscapes(rel) ? source.path : rel;
-				const loaded =
-					reason === "size"
-						? `${source.includedChars.toLocaleString("en-US")} of ${source.availableChars.toLocaleString("en-US")} characters`
-						: `${source.includedLines} of ${source.availableLines} lines`;
+				const loaded = `${source.includedChars.toLocaleString("en-US")} of ${source.availableChars.toLocaleString("en-US")} characters`;
 				return `${path}: first ${loaded} loaded; lines ${source.omittedRange?.join("-")} left out`;
 			})
 			.join("; ");
@@ -139,13 +126,13 @@ export function selectProjectPreload(
 			omittedSupportFragments,
 			providerSupportsTools,
 			reason,
-			nearLimit: mode === "full" && (chars > maxChars * 0.9 || lines > FULL_PROJECT_CONTEXT_MAX_LINES * 0.9),
+			nearLimit: mode === "full" && chars > maxChars * 0.9,
 			label:
 				mode === "full"
 					? `all ${lines} lines loaded`
 					: mode === "none"
 						? "none found"
-						: `${coverageLabel || "Project support instructions left out"}${omittedSupportFragments > 0 ? `; ${omittedSupportFragments} support fragments left out` : ""} (${reason === "size" ? `${maxChars.toLocaleString("en-US")}-character` : `${FULL_PROJECT_CONTEXT_MAX_LINES}-line`} preload limit, including supporting instructions). ${shortenAdvice}`,
+						: `${coverageLabel || "Project support instructions left out"}${omittedSupportFragments > 0 ? `; ${omittedSupportFragments} support fragments left out` : ""} (${maxChars.toLocaleString("en-US")}-character preload limit, including supporting instructions). ${shortenAdvice}`,
 		};
 	};
 	if (fits(context.text)) {
@@ -240,7 +227,6 @@ export function selectProjectPreload(
 			fragments[index] =
 				kind === "user" ? renderUserContextFragment(slice, path) : renderProjectContextFragment(slice, path);
 			if (!fits(assemble(reservedNotice))) {
-				bindingReason ??= exceedsSize(assemble(reservedNotice)) ? "size" : "lines";
 				fragments[index] = previous;
 				break;
 			}

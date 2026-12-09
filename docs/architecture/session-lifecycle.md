@@ -291,7 +291,7 @@ An explicit path ending in `.md` keeps the plain Markdown form: a heading, UTC e
 
 During session context loading, `loadProjectPancodeMd` ([pancode-md.ts](../../src/domains/context/pancode-md.ts)) captures readable authored Markdown from root `PANCODE.md` handbooks and directory-scoped `PANCODE.override.md` files. The capture is frozen for the session. Init, refresh, and reset invalidate captured session inputs, refresh preserves handbook bytes, and captured-source hashes are retained separately in accounting and manifest metadata.
 
-Which file wins in a directory, how an override resets the inherited chain, the 36,000-unit and 220-line preload budget, omission notices, and worker routing are specified in [Context Engine](context-engine.md#project-handbooks--preload-hierarchy). A route with tools disabled cannot retrieve an omitted suffix through session tools, so the omission notice names source paths and line ranges instead.
+Which file wins in a directory, how an override resets the inherited chain, the 200,000-unit preload guard-rail, omission notices, and worker routing are specified in [Context Engine](context-engine.md#project-handbooks--preload-hierarchy). A route with tools disabled cannot retrieve an omitted suffix through session tools, so the omission notice names source paths and line ranges instead.
 
 ---
 

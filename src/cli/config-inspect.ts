@@ -30,11 +30,7 @@ import { loadOperatorProfile, renderOperatorProfile } from "../domains/context/o
 // C-3: domain barrels also load execution and indexing code. Keep inspection
 // on the readers so source clients do not wait for that unrelated module graph.
 import { loadProjectPancodeMd } from "../domains/context/pancode-md.js";
-import {
-	FULL_PROJECT_CONTEXT_MAX_CHARS,
-	FULL_PROJECT_CONTEXT_MAX_LINES,
-	selectProjectPreload,
-} from "../domains/context/preload.js";
+import { FULL_PROJECT_CONTEXT_MAX_CHARS, selectProjectPreload } from "../domains/context/preload.js";
 import { loadProjectRules } from "../domains/context/project-rules.js";
 import { listExtensionEntries } from "../domains/extensions/listing.js";
 import { extensionSnapshotFor } from "../domains/extensions/snapshot-access.js";
@@ -185,9 +181,7 @@ function inspectPancodeMd(cwd: string, graph: CustomizationGraph): void {
 				? `all ${preload.lines} lines loaded (user handbook only; no project PANCODE.md)`
 				: preload.label;
 			const userPreloadNearLimit =
-				preload.nearLimit ||
-				(userOnlyFull &&
-					(preload.chars > FULL_PROJECT_CONTEXT_MAX_CHARS * 0.9 || preload.lines > FULL_PROJECT_CONTEXT_MAX_LINES * 0.9));
+				preload.nearLimit || (userOnlyFull && preload.chars > FULL_PROJECT_CONTEXT_MAX_CHARS * 0.9);
 			graph.entries.push({
 				category: "pancode-md",
 				id: basename(userHandbook.path),

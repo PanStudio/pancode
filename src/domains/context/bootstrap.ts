@@ -105,7 +105,7 @@ import {
 	serializePancodeMd,
 	tryReadPancodeMd,
 } from "./pancode-md.js";
-import { FULL_PROJECT_CONTEXT_MAX_CHARS, FULL_PROJECT_CONTEXT_MAX_LINES } from "./preload.js";
+import { FULL_PROJECT_CONTEXT_MAX_CHARS } from "./preload.js";
 import { indexProgressSink } from "./progress.js";
 import {
 	type BootstrapGenerationState,
@@ -1120,7 +1120,7 @@ async function runBootstrapWork(
 	if (preload.mode === "full" && preload.nearLimit) {
 		warn(
 			input.io,
-			`  warning: project context is within 10% of the preload limit (${preload.chars} UTF-16 units of ${FULL_PROJECT_CONTEXT_MAX_CHARS}, ${preload.lines} rendered lines of ${FULL_PROJECT_CONTEXT_MAX_LINES}); further growth may omit authored suffixes\n`,
+			`  warning: project context is within 10% of the preload limit (${preload.chars} UTF-16 units of ${FULL_PROJECT_CONTEXT_MAX_CHARS}); further growth may omit authored suffixes\n`,
 		);
 	}
 	progress(input, {
