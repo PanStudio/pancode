@@ -320,8 +320,14 @@ function hint(state: BoardState, ledger: ContextLedger): [PancodeToken, string, 
 	const last = state.lastBreak;
 	if (state.breakAt !== null && last) {
 		const reasons = last.expectedColdReasons ?? [];
-		const why = reasons.length > 0 ? coldReasonList(reasons) : `a ${last.firstDivergentSection.display} change`;
-		return ["error", "cache broke after", why];
+		if (reasons.length > 0) return ["error", "cache broke after", coldReasonList(reasons)];
+		// A provider that read nothing from an unchanged prefix gives no section; its display is only "unknown".
+		const section = last.firstDivergentSection;
+		const known =
+			(section.fact.kind === "measured" || section.fact.kind === "estimated") && typeof section.fact.value === "string";
+		return known
+			? ["error", "cache broke after", `${section.display} changed`]
+			: ["error", "cache broke:", "cause not reported"];
 	}
 	const trigger = ledger.contextWindow - ledger.reserveTokens;
 	if (ledger.reserveTokens > 0 && ledger.usedTokens >= trigger - ledger.contextWindow * 0.05) {
