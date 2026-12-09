@@ -255,6 +255,18 @@ export function sessionWithMissingCwd(id: string): SessionMeta | null {
 }
 
 /**
+ * One session's row of {@link listSessionListing}, read the same way but without parsing the other ledgers of `cwd`,
+ * so `/resume <id>` costs one transcript instead of every transcript in the project.
+ */
+export function sessionListingFor(cwd: string, id: string): SessionListing {
+	const item = readListingEntry(cwd, join(pancodeStateDir(), "sessions", cwdHash(cwd), id), id);
+	return {
+		sessions: item.kind === "session" ? [item.meta] : [],
+		unreadable: item.kind === "unreadable" ? [item.entry] : [],
+	};
+}
+
+/**
  * Validate a session picked on the pre-boot home screen before leaving Home. Verifies `meta.json` matches `id`, its
  * recorded directory resolves to `expectedRealCwd`, and the session's transcript (`current.jsonl`) parses cleanly via `readListingEntry`.
  */

@@ -13,7 +13,7 @@ import {
 	type HandoffServiceDeps,
 	prepareHandoff,
 } from "../domains/session/handoff-service.js";
-import { sessionWithMissingCwd } from "../domains/session/history.js";
+import { listSessionMetasForCwd, sessionListingFor, sessionWithMissingCwd } from "../domains/session/history.js";
 import {
 	formatUnreadableSessionMessage,
 	type SessionContract,
@@ -295,6 +295,21 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		}
 		const session = deps.session;
 		const preResumeSessionId = session.current()?.id ?? null;
+		if (target !== undefined) {
+			// meta.json names every session, as `pancode run --resume` resolves it; only the target's ledger is read.
+			// Anything but one readable hit takes the full listing below, so misses, ambiguity and unreadable
+			// sessions read exactly as they did.
+			const cwd = session.current()?.cwd ?? process.cwd();
+			const match = resolveSessionTarget(listSessionMetasForCwd(cwd), target);
+			const one = "id" in match ? sessionListingFor(cwd, match.id) : null;
+			const hit = one?.sessions[0];
+			if (one && hit && (hit.id.startsWith(target) || hit.name === target)) {
+				void resumeSession(session, hit.id, preResumeSessionId, one).then(() =>
+					probeResumedCwd(session, preResumeSessionId),
+				);
+				return;
+			}
+		}
 		const listed = readSessionListing(session);
 		if (target !== undefined) {
 			const match = resolveSessionTarget(listed.sessions, target);
