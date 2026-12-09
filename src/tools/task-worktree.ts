@@ -299,16 +299,9 @@ export async function createTaskWorktree(
 	if (!isCanonicalWorktreePathInside(parent, path))
 		throw new Error(`task worktree path escapes its parent for run ${runId}`);
 	await excludeProjectWorktreesFromStatus(canonical);
-	// Bound checkout parallelism for off-disk tasks: fleet workers already compete for CPUs.
-	await gitAsync(canonical, [
-		...(parent !== claimParent ? ["-c", "checkout.workers=4"] : []),
-		"worktree",
-		"add",
-		"-b",
-		branch,
-		path,
-		resolvedBase,
-	]);
+	// Parallel checkout writes the tree in well under half the time of git's sequential default, on the project root's
+	// disk as on an off-disk root. Four workers bound it: fleet workers already compete for CPUs.
+	await gitAsync(canonical, ["-c", "checkout.workers=4", "worktree", "add", "-b", branch, path, resolvedBase]);
 	// Git config outlives the claim, so a branch kept after its claim is
 	// released still names where it was cut and which branch it lands on.
 	// `git branch -D` removes the section with the branch.
