@@ -60,7 +60,6 @@ const NOTES: Record<string, string> = {
 		"PanCode reads this catalog path when resolving hub packs. Saving the path does not install a pack.",
 	"safety.review.enabled":
 		"Conversations in PanCode on the desktop run over ACP, and headless and ACP runs never fire the review. This setting changes terminal sessions only.",
-	"safety.review.connection": "Used by terminal sessions only; ACP runs never fire the review.",
 	"safety.review.cadenceToolCalls": "Used by terminal sessions only; ACP runs never fire the review.",
 	"safety.autonomy":
 		"This is the default for new sessions. A conversation that is already open keeps the autonomy it was bound to.",

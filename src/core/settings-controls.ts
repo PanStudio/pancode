@@ -108,7 +108,6 @@ const MENU_ROWS = new Set([
 	"context.memory.surfaces.bank",
 	"context.memory.sideShare",
 	"context.memory.surfaces.history",
-	"context.memory.thinkingLevel",
 	"context.semantic.enabled",
 	"context.semantic.connection",
 	"context.semantic.model",
@@ -130,8 +129,6 @@ const MENU_ROWS = new Set([
 	"safety.unattendedAfterMs",
 	"safety.yoloConfinement",
 	"safety.judge.enabled",
-	"safety.judge.connection",
-	"safety.judge.model",
 	"interface.exitSummary",
 	"interface.autoUpdate",
 	"telemetry.mode",
@@ -174,8 +171,6 @@ const CHOICES: Record<string, readonly string[]> = {
 	"safety.snapshots": ["auto", "off"],
 	"chat.thinkingLevel": THINKING_LEVELS,
 	"fleet.default.thinkingLevel": THINKING_LEVELS,
-	"chat.steering.triage.thinkingLevel": THINKING_LEVELS,
-	"context.memory.thinkingLevel": THINKING_LEVELS,
 	"context.memory.surfaces.observe": ["off", "on"],
 	"context.memory.surfaces.delivery": MEMORY_DELIVERY_MODES,
 	"context.memory.surfaces.lessons": MEMORY_LESSONS_MODES,
@@ -221,13 +216,7 @@ const NULLABLE_NUMBERS = new Set<string>([
 	"safety.resources.workers.tasks",
 	"safety.resources.workers.cpuPercent",
 ]);
-const OPTIONAL_STRINGS = new Set([
-	"presets.use",
-	"safety.review.connection",
-	"context.compaction.model",
-	"context.compaction.systemPrompt",
-	"store.projectId",
-]);
+const OPTIONAL_STRINGS = new Set(["presets.use", "context.compaction.systemPrompt", "store.projectId"]);
 
 function collectControlPaths(value: unknown, prefix = ""): string[] {
 	if (prefix && (STRUCTURED.has(prefix) || value === null || typeof value !== "object" || Array.isArray(value)))

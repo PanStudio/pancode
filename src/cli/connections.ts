@@ -11,6 +11,7 @@ import {
 } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
+import { presetRoute } from "../core/presets.js";
 import { acpFleetDefaultRefusal } from "../core/runtime-vocabulary.js";
 import { presetLeaves } from "../core/session-routing.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
@@ -302,7 +303,12 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		fleet: "fleet dispatch",
 		memory: "background memory",
 	};
-	const routes = { chat: candidate.chat, fleet: candidate.fleet.default, memory: candidate.context.memory };
+	const memorySlot = presetRoute(candidate, "memory");
+	const routes = {
+		chat: candidate.chat,
+		fleet: candidate.fleet.default,
+		memory: { connection: memorySlot?.connection ?? null, model: memorySlot?.model ?? null },
+	};
 	const inventories = new Map<string, Awaited<ReturnType<typeof resolveSupportedWireModels>>>();
 	const checkedConnections = new Map<string, string>();
 	// The inventory is per connection, so its provenance note is too; roles that share a connection state it once.

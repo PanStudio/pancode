@@ -13,7 +13,7 @@ export {
 	resolveAuthConnection,
 	resolveRuntimeAuthConnection,
 } from "./auth/index.js";
-export { prepareBackgroundModelMetadata } from "./background-model-metadata.js";
+export { prepareBackgroundModelMetadata, refuseColdModel } from "./background-model-metadata.js";
 export {
 	type CacheDeploymentObservation,
 	observeCacheDeployment,
@@ -85,6 +85,7 @@ export {
 	thinkingLevelDisplayWord,
 	thinkingLevelFromChoiceLabel,
 } from "./model-runtime-capabilities.js";
+export { formatPresetRoleRow, type PresetRoleRow, presetRoleRows } from "./preset-roles.js";
 export {
 	type PairedReasoningProbeOptions,
 	type PairedReasoningProbeResult,
@@ -144,7 +145,7 @@ export {
 	resolveProviderReference,
 	supportGroupLabel,
 } from "./support.js";
-export { thinkingEffortFromMap } from "./thinking-control-policy.js";
+export { thinkingEffortFromMap, withReasoningRoom } from "./thinking-control-policy.js";
 export type {
 	CapabilityFlags,
 	ThinkingLevel,

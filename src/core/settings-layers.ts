@@ -41,6 +41,7 @@ import {
 	userStoreProjectIdIssue,
 } from "./config.js";
 import { DEFAULT_SETTINGS } from "./defaults.js";
+import { parseSlotRoute } from "./presets.js";
 import {
 	isProjectKeyVariableName,
 	keepConnectionOrigins,
@@ -727,6 +728,12 @@ const OPERATOR_ONLY_SAFETY_KEYS: ReadonlyArray<{ key: string; message: string }>
 		key: "unattendedAfterMs",
 		message: "the unattended timeout is set only in user settings; project value ignored",
 	},
+	// The judge's rules decide which calls run without the operator; its route is the preset's judge slot.
+	{
+		key: "judge",
+		message:
+			"the safety judge is set only in user settings, and its route by the preset's judge slot; project value ignored",
+	},
 	// Acceptance of yolo is the operator's own, never a repository's (#407).
 	{ key: "yoloAccepted", message: "yolo acceptance is recorded only in user settings; project value ignored" },
 	// A repository could otherwise lift yolo's containment, or accept that for the operator.
@@ -737,58 +744,35 @@ const OPERATOR_ONLY_SAFETY_KEYS: ReadonlyArray<{ key: string; message: string }>
 	},
 ];
 
-/** The judge fields a trusted project may set: its route, never its rules or whether it runs. */
-const PROJECT_JUDGE_ROUTE_KEYS = new Set(["connection", "model"]);
-
 /**
- * A trusted project's `safety.judge`, cut to its route. A project kept fully on
- * one provider had to edit the operator's user file to move the judge there
- * (F-C3). Naming a connection the user layer declares only narrows where the
- * judge's data goes, so connection and model stay; a connection the user layer does
- * not declare, `enabled`, `environment` and the allow and deny rules decide
- * which calls run without the operator and are dropped.
+ * A trusted project's `presets`, with every `judge` slot on a connection the user layer does not declare dropped. A
+ * project kept fully on one provider may move the judge there (F-C3), which only narrows where the judge's data goes;
+ * a connection the repository itself declares would let it pick who reads the calls the judge admits.
  */
-function projectJudgeRoute(
-	judge: unknown,
+function stripProjectJudgeSlots(
+	blob: Record<string, unknown>,
 	origin: SettingsOrigin,
 	issues: SettingsLayerIssue[],
 	userBlob: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-	if (!isRecord(judge)) {
+): Record<string, unknown> {
+	if (!isRecord(blob.presets)) return blob;
+	const declared = (id: string): boolean =>
+		Array.isArray(userBlob?.connections) && userBlob.connections.some((entry) => isRecord(entry) && entry.id === id);
+	let presets: Record<string, unknown> | null = null;
+	for (const [name, body] of Object.entries(blob.presets)) {
+		if (!isRecord(body) || typeof body.judge !== "string") continue;
+		const connection = parseSlotRoute(body.judge)?.connection;
+		if (connection === undefined || declared(connection)) continue;
 		issues.push({
 			origin,
-			path: "safety.judge",
-			message: "the safety judge's route is set as a map; project value ignored",
+			path: `presets.${name}.judge`,
+			message: `a project may point the safety judge only at a connection your user settings declare, and '${connection}' is not one; project slot ignored`,
 		});
-		return undefined;
+		presets ??= { ...blob.presets };
+		const { judge: _dropped, ...rest } = body;
+		presets[name] = rest;
 	}
-	const route: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(judge)) {
-		if (!PROJECT_JUDGE_ROUTE_KEYS.has(key)) {
-			issues.push({
-				origin,
-				path: `safety.judge.${key}`,
-				message: "a project sets only the safety judge's connection and model; project value ignored",
-			});
-			continue;
-		}
-		if (key === "connection" && typeof value === "string") {
-			const declared = Array.isArray(userBlob?.connections)
-				? userBlob.connections.some((entry) => isRecord(entry) && entry.id === value)
-				: false;
-			if (!declared) {
-				// The model was chosen for that connection, so neither half of the route stays.
-				issues.push({
-					origin,
-					path: "safety.judge.connection",
-					message: `a project may point the safety judge only at a connection your user settings declare, and '${value}' is not one; project connection and model ignored`,
-				});
-				return undefined;
-			}
-		}
-		route[key] = value;
-	}
-	return Object.keys(route).length === 0 ? undefined : route;
+	return presets === null ? blob : { ...blob, presets };
 }
 
 const EGRESS_RANK: Record<string, number> = { off: 0, proxied: 1, open: 2 };
@@ -886,14 +870,6 @@ function stripProjectOperatorSafety(
 			stripped = true;
 			if (merged === undefined) delete safety.confine;
 			else safety.confine = merged;
-		}
-	}
-	if (Object.hasOwn(safety, "judge")) {
-		const route = projectJudgeRoute(safety.judge, origin, issues, userBlob);
-		if (!isDeepStrictEqual(route, safety.judge)) {
-			stripped = true;
-			if (route === undefined) delete safety.judge;
-			else safety.judge = route;
 		}
 	}
 	if (!stripped) return blob;
@@ -1278,7 +1254,11 @@ function prepareProjectLayers(
 								stripProjectOperatorSafety(
 									stripProjectRuntimeTrust(
 										stripProjectAutonomy(
-											stripProjectFunding(stripProjectStore(raw.blob, origin, issues), origin, issues),
+											stripProjectFunding(
+												stripProjectJudgeSlots(stripProjectStore(raw.blob, origin, issues), origin, issues, userBlob),
+												origin,
+												issues,
+											),
 											origin,
 											issues,
 											operatorLevel,
@@ -1390,20 +1370,6 @@ function downgradeProjectRemovedConnections(
 			message: `connection '${value}' from user settings is not in this file's connections list; ${effect}`,
 		});
 	};
-	const safety = isRecord(merged.safety) ? merged.safety : {};
-	const judge = isRecord(safety.judge) ? safety.judge : {};
-	if (removed("safety.judge.connection", judge.connection)) {
-		note("safety.judge.connection", judge.connection, "the safety judge uses its default route in this checkout");
-		// The model was chosen for that connection, so neither half of the route stays.
-		if (judge.model !== undefined && judge.model !== null) {
-			paths.add("safety.judge.model");
-			validation.settings.safety.judge.model = DEFAULT_SETTINGS.safety.judge.model;
-		}
-	}
-	const review = isRecord(safety.review) ? safety.review : {};
-	if (removed("safety.review.connection", review.connection)) {
-		note("safety.review.connection", review.connection, "the reviewer uses its default route in this checkout");
-	}
 	const fleet = isRecord(merged.fleet) ? merged.fleet : {};
 	for (const [rawName, roster] of Object.entries(isRecord(fleet.rosters) ? fleet.rosters : {})) {
 		if (!isRecord(roster) || !Array.isArray(roster.members)) continue;

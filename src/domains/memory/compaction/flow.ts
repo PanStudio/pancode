@@ -8,8 +8,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { isColdRouteFailure, markColdRouteFailure } from "../../../core/call-failure.js";
 import type { PancodeSettings } from "../../../core/config.js";
+import type { ThinkingLevel } from "../../../core/defaults.js";
 import type { SideCallAuth } from "../../../core/oauth-retry.js";
+import { sideRoute } from "../../../core/presets.js";
 import { pruneProviderCheckpoints } from "../../../core/provider-checkpoint.js";
 import { providerCheckpointFromMessage } from "../../../core/provider-checkpoint-handle.js";
 import type { EventPayload } from "../../../core/telemetry/events.js";
@@ -28,9 +31,9 @@ import {
 	modelEndpointKey,
 	prepareBackgroundModelMetadata,
 	refineRuntimeConnectionWithModelHints,
+	refuseColdModel,
 	registerForegroundStream,
 	resolveEffectivePricing,
-	resolveModelReference,
 	resolveRuntimeConnection,
 	resolveSideCallAuth,
 	routerEndpointKey,
@@ -79,7 +82,7 @@ export type CompactionFlowBudget = Pick<
 	| "checkpointTokenFigures"
 	| "skipSummaryDigest"
 > & {
-	/** The small-window output cap the summary takes if a `context.compaction.model` override falls back to chat. */
+	/** The small-window output cap the summary takes if a compaction slot's attempt falls back to the chat route. */
 	chatRouteSummaryOutputCap?: number;
 	/** Told before the chat-route fallback attempt, so the live rail names the route the summary now runs on. */
 	onRouteFallback?: (route: { connectionId: string; modelId: string }) => void;
@@ -119,8 +122,10 @@ interface CompactionResolution extends SideCallAuth {
 	 */
 	endpointLimit: number | null;
 	wireModelId: string;
-	/** What the summarizer route resolves for the summary's request with thinking off; above off on an always-on model. */
+	/** What the summarizer route resolves for the summary's requested level; above off on an always-on model. */
 	effectiveThinkingLevel: ResolvedRuntimeConnection["effectiveThinkingLevel"];
+	/** The compaction slot's `:thinking` suffix, off without one or on the chat route. */
+	requestedThinkingLevel: ThinkingLevel;
 	headers?: Record<string, string>;
 	apiKey?: string;
 }
@@ -131,44 +136,33 @@ async function resolveCompactionModel(
 	signal?: AbortSignal,
 	ignoreOverride = false,
 ): Promise<CompactionResolution | null> {
-	const override = ignoreOverride ? undefined : settings.context.compaction.model;
-	let connectionId = settings.chat.connection;
-	let wireModelId = settings.chat.model;
-	if (override !== undefined && override !== null) {
-		let selected: ReturnType<typeof resolveModelReference>;
-		try {
-			selected = resolveModelReference(override, providers, { use: "chat" });
-		} catch {
-			throw new Error("context.compaction.model is an invalid pattern; set a unique connection/model reference");
-		}
-		if (!selected.ref || selected.warning) {
-			throw new Error(
-				"context.compaction.model must match exactly one chat-eligible configured model; set a unique connection/model reference on a loaded HTTP connection with chat enabled",
-			);
-		}
-		connectionId = selected.ref.connection;
-		wireModelId = selected.ref.model;
-	}
+	// The preset's compaction slot, or the chat route when it is unset or the slot's attempt is being retried on chat.
+	const slot = ignoreOverride ? null : sideRoute(settings, "compaction");
+	const connectionId = slot?.connection ?? settings.chat.connection;
+	const wireModelId = slot?.model ?? settings.chat.model;
+	const requestedThinkingLevel = slot?.thinkingLevel ?? "off";
 	if (!connectionId || !wireModelId) return null;
-	await prepareBackgroundModelMetadata(providers, connectionId, signal);
+	await prepareBackgroundModelMetadata(providers, connectionId, wireModelId, signal);
 	const status = providers.list().find((entry) => entry.connection.id === connectionId);
+	const onSlot = slot?.source === "slot";
 	if (!status?.available) {
-		throw new Error(
-			"context.compaction.model connection is unavailable; check the selected connection with pancode connections",
-		);
+		// An unavailable slot is cold like an unloaded model: the summary runs on the chat route instead.
+		const error = new Error("the compaction route's connection is unavailable; check it with pancode connections");
+		throw onSlot ? markColdRouteFailure(error) : error;
 	}
+	if (onSlot) refuseColdModel(providers, connectionId, wireModelId);
 	const resolved = resolveRuntimeConnection(providers, {
 		connectionId,
 		wireModelId,
 		use: "orchestrator",
-		requestedThinkingLevel: "off",
+		requestedThinkingLevel,
 		requireTools: false,
 		requireStreaming: true,
 	});
 	if (!resolved.ok) {
 		// Configured identifiers and provider diagnostics can contain terminal controls.
 		// Keep the failure actionable without echoing arbitrary provider/config text.
-		throw new Error("context.compaction.model cannot run as a summarizer; select an available HTTP chat model");
+		throw new Error("the compaction route cannot run as a summarizer; select an available HTTP chat model");
 	}
 	const route = resolved.connection;
 	let model: EngineModel;
@@ -179,7 +173,7 @@ async function resolveCompactionModel(
 			providers.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null,
 		);
 	} catch {
-		throw new Error("context.compaction.model could not be prepared; check the selected connection/model configuration");
+		throw new Error("the compaction route could not be prepared; check the selected connection/model configuration");
 	}
 	const refined = refineRuntimeConnectionWithModelHints(route, model, providers.knowledgeBase);
 	applyModelCapabilityPatch(model, refined.capabilities);
@@ -192,7 +186,7 @@ async function resolveCompactionModel(
 	);
 	if (connectionRequiresAuth(route.connection, route.runtime) && !sideAuth.apiKey) {
 		throw new Error(
-			"context.compaction.model authentication is unavailable; authenticate the selected connection with pancode auth",
+			"the compaction route's authentication is unavailable; authenticate the selected connection with pancode auth",
 		);
 	}
 	const endpointKey = modelEndpointKey(route.connection, route.wireModelId);
@@ -214,6 +208,7 @@ async function resolveCompactionModel(
 		...(route.runtime.tier !== undefined ? { runtimeTier: route.runtime.tier } : {}),
 		wireModelId: route.wireModelId,
 		effectiveThinkingLevel: refined.effectiveThinkingLevel,
+		requestedThinkingLevel,
 		endpointKey,
 		endpointLimit: endpointBound?.limit ?? null,
 		...sideAuth,
@@ -299,7 +294,20 @@ export async function runCompactionFlow(
 		budget?.signal?.throwIfAborted();
 		const systemPrompt = await readCompactionSystemPrompt(settings.context.compaction.systemPrompt, meta.cwd);
 		budget?.signal?.throwIfAborted();
-		const resolved = await resolveCompactionModel(settings, providers, budget?.signal);
+		let resolved: CompactionResolution | null;
+		// A cold compaction slot hands the summary to the chat route once, before a byte goes to the slot.
+		let resolvedOnChat = false;
+		try {
+			resolved = await resolveCompactionModel(settings, providers, budget?.signal);
+		} catch (error) {
+			if (!isColdRouteFailure(error) || budget?.signal?.aborted) throw error;
+			const chat = await resolveCompactionModel(settings, providers, budget?.signal, true).catch(() => null);
+			const slot = sideRoute(settings, "compaction");
+			if (chat === null || (chat.connectionId === slot.connection && chat.wireModelId === slot.model)) throw error;
+			budget?.onRouteFallback?.({ connectionId: chat.connectionId, modelId: chat.wireModelId });
+			resolved = chat;
+			resolvedOnChat = true;
+		}
 		budget?.signal?.throwIfAborted();
 		if (!resolved) {
 			throw new Error("no model configured; set chat.connection + chat.model");
@@ -323,7 +331,7 @@ export async function runCompactionFlow(
 			onRouteFallback,
 			...compactionBudget
 		} = budget ?? {};
-		const hasOverride = settings.context.compaction.model !== undefined && settings.context.compaction.model !== null;
+		const hasOverride = !resolvedOnChat && sideRoute(settings, "compaction").source === "slot";
 		// A call's own signal wakes it when parked in admission, a split fold's sibling failure included (MD10).
 		const admitSummary = async (hold: AdmissionHold, signal?: AbortSignal): Promise<void> => {
 			if (admission?.summaryAdmitted) return;
@@ -355,7 +363,7 @@ export async function runCompactionFlow(
 			const nativeEnabled =
 				allowNative &&
 				settings.context.compaction.provider === "native" &&
-				!settings.context.compaction.model &&
+				!hasOverride &&
 				route.runtimeId === "openai-codex";
 			let nativeAdmission: Promise<void> | undefined;
 			let nativeAdmissionShared = false;
@@ -415,6 +423,7 @@ export async function runCompactionFlow(
 					},
 					// The summary's output cap reserves reasoning room only when its request still thinks (CTX-3).
 					summaryThinkingLevel: route.effectiveThinkingLevel,
+					...(route.requestedThinkingLevel !== "off" ? { summaryReasoning: route.effectiveThinkingLevel } : {}),
 					...compactionBudget,
 					...(onChatRoute && livePrefix ? { livePrefix } : {}),
 					...(routeSummaryOutputCap !== undefined ? { summaryOutputCap: routeSummaryOutputCap } : {}),
@@ -464,14 +473,16 @@ export async function runCompactionFlow(
 		let activeRoute = resolved;
 		let result: CompactResult;
 		try {
-			result = await runOnRoute(activeRoute, !hasOverride, false);
+			result = await runOnRoute(activeRoute, !hasOverride, resolvedOnChat);
 		} catch (error) {
-			// A summary too large for the `context.compaction.model` override's window, by the local fit check or the
+			// A summary too large for the compaction slot's window, by the local fit check or the
 			// provider's own overflow, runs once more on the chat route unless both routes report known windows and the
 			// chat route's window is no larger than the override's (an unreported 0 window lets the server decide).
+			// A cold slot (the residency guard's 409 or 503) runs once on the chat route whatever its window.
+			const cold = isColdRouteFailure(error);
 			const isWindowFallbackCause =
 				compactionFailureOf(error, false).cause === "window" || isProviderOverflowFailure(error);
-			if (!hasOverride || budget?.signal?.aborted || !isWindowFallbackCause) throw error;
+			if (!hasOverride || budget?.signal?.aborted || !(isWindowFallbackCause || cold)) throw error;
 			let fallback: CompactionResolution | null;
 			try {
 				fallback = await resolveCompactionModel(settings, providers, budget?.signal, true);
@@ -495,7 +506,7 @@ export async function runCompactionFlow(
 				fallback.model.contextWindow > 0 &&
 				activeRoute.model.contextWindow > 0 &&
 				fallback.model.contextWindow <= activeRoute.model.contextWindow;
-			if (sameRoute || smallerOrEqualWindow || fallback === null) throw error;
+			if (sameRoute || (!cold && smallerOrEqualWindow) || fallback === null) throw error;
 			onRouteFallback?.({ connectionId: fallback.connectionId, modelId: fallback.wireModelId });
 			activeRoute = fallback;
 			result = await runOnRoute(activeRoute, false, true);

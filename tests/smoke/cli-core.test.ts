@@ -123,7 +123,7 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 			connections: [{ id: "blade-gateway", runtime: "litellm", url: endpoint, defaultModel }],
 			chat: { connection: "blade-gateway", model: defaultModel, thinkingLevel: "medium" },
 			fleet: { default: { connection: "blade-gateway", model: "mini/ornith1.5-35b-moe-q4km", thinkingLevel: "low" } },
-			context: { memory: { connection: "blade-gateway", model: "zbook/ornith-1.5-35b-a3b" } },
+			presets: { use: "home", home: { memory: "blade-gateway/zbook/ornith-1.5-35b-a3b" } },
 		};
 		writeFileSync(path, JSON.stringify(initial));
 		return { scratch, path, initial, options: { env: scratch.env, cwd: scratch.root } };
@@ -139,8 +139,8 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 				const result = await runCli(["connections", "use", "blade-gateway", flag, backgroundModel], options);
 				strictEqual(result.code, 0, result.stderr);
 				const expected = structuredClone(initial);
-				const route = role === "chat" ? expected.chat : role === "fleet" ? expected.fleet.default : expected.context.memory;
-				route.model = backgroundModel;
+				if (role === "memory") expected.presets.home.memory = `blade-gateway/${backgroundModel}`;
+				else (role === "chat" ? expected.chat : expected.fleet.default).model = backgroundModel;
 				deepStrictEqual(parseYaml(readFileSync(path, "utf8")), expected);
 				strictEqual(result.stdout.trim(), `ok: using connection blade-gateway for ${label}`);
 				const repeated = await runCli(["connections", "use", "blade-gateway", flag, backgroundModel], options);
@@ -196,7 +196,7 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 			const accepted = await runCli(["connections", "use", "blade-gateway", "--background-model", prefixedModel], options);
 			strictEqual(accepted.code, 0, accepted.stderr);
 			const expected = structuredClone(initial);
-			expected.context.memory.model = prefixedModel;
+			expected.presets.home.memory = `blade-gateway/${prefixedModel}`;
 			deepStrictEqual(parseYaml(readFileSync(path, "utf8")), expected);
 			strictEqual(accepted.stdout.trim(), "ok: using connection blade-gateway for background memory");
 		} finally {

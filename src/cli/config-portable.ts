@@ -61,7 +61,7 @@ const EXTRA_SECRET_PATTERNS: ReadonlyArray<RegExp> = [
 const PORTABLE_LEAF_SPEC = `
 chat: thinkingLevel modelPicker.recentLimit maxOutputTokens prewarm cacheKeepalive loopsUntilStopped replyLanguage
 chat.retry: enabled maxRetries baseDelayMs maxDelayMs streamStallMs firstTokenStallMs
-chat.steering.triage: enabled thinkingLevel minQueued timeoutMs autoInterrupt
+chat.steering.triage: enabled minQueued timeoutMs autoInterrupt
 fleet: default.thinkingLevel adaptiveRouting.roles adaptiveRouting.postures permissions.mode permissions.escalation.timeoutMs permissions.escalation.fallback concurrency staggerSharedPrefix worktrees.root
 fleet.retry: maxRetries routeCooldownMs breakerThreshold
 fleet.limits: toolCallsPerRun runTimeoutMs internalRunTimeoutMs

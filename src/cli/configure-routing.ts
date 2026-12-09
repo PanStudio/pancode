@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { PancodeSettings } from "../core/config.js";
 import { readSettings, updateSavedSettingsDocument } from "../core/config.js";
+import { type PresetBody, presetRoute, setActivePresetSlot } from "../core/presets.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
+import { isRecord } from "../core/type-guards.js";
 import { isFleetDefaultEligibleRuntime, isOrchestratorEligibleRuntime } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { runtimeNotRegistered } from "../domains/providers/runtime-not-registered.js";
@@ -23,12 +26,19 @@ function saveRoute(role: "chat" | "fleet" | "memory", connection: string | null,
 		const document = saved as {
 			chat?: Record<string, unknown>;
 			fleet?: Record<string, unknown> & { default?: Record<string, unknown> };
-			context?: Record<string, unknown> & { memory?: Record<string, unknown> };
+			presets?: PancodeSettings["presets"];
 		};
 		if (role === "chat") document.chat = { ...document.chat, connection, model };
 		else if (role === "fleet")
 			document.fleet = { ...document.fleet, default: { ...document.fleet?.default, connection, model } };
-		else document.context = { ...document.context, memory: { ...document.context?.memory, connection, model } };
+		else {
+			// Memory's route is the active preset's memory slot; choosing the chat route unsets it.
+			const presets: PancodeSettings["presets"] = { use: null, ...document.presets };
+			const active = presets.use === null ? undefined : presets[presets.use];
+			if (connection !== null) setActivePresetSlot({ presets }, "memory", connection, model);
+			else if (isRecord(active)) delete (active as PresetBody).memory;
+			document.presets = presets;
+		}
 		const validation = validateSettings(document);
 		if (validation.issues.length) throw new SettingsValidationError(validation.issues);
 		return document;
@@ -49,8 +59,13 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		io.warn("No eligible connections yet. Open Connections and add one first.");
 		return;
 	}
+	const memorySlot = presetRoute(settings, "memory");
 	const currentRoute =
-		role === "chat" ? settings.chat : role === "fleet" ? settings.fleet.default : settings.context.memory;
+		role === "chat"
+			? settings.chat
+			: role === "fleet"
+				? settings.fleet.default
+				: { connection: memorySlot?.connection ?? null, model: memorySlot?.model ?? null };
 	const label = role === "chat" ? "Chat" : role === "fleet" ? "Fleet" : "Proactive memory";
 	const connectionOptions = connections.map((connection) => ({
 		connection,

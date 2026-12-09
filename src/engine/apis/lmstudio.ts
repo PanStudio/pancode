@@ -8,8 +8,10 @@ import {
 	invalidateLmStudioCatalog,
 	type LmStudioLoadedInstance,
 	listLmStudioModels,
+	lmStudioDeploymentFromModelInfo,
 	lmStudioRootUrl,
 	loadedContextLength,
+	type RoutedLmStudioDeployment,
 	requestLmStudioJson,
 	resolveLmStudioInstance,
 } from "../../domains/providers/runtimes/common/lmstudio-http.js";
@@ -706,44 +708,6 @@ async function ensureLmStudioResidencyUnlocked(
 		});
 		return leased(outcome.instanceId ?? model.id);
 	}
-}
-
-/** The LM Studio server and model key behind one LiteLLM route. */
-interface RoutedLmStudioDeployment {
-	controlUrl: string;
-	modelKey: string;
-}
-
-/**
- * Read the LM Studio deployment behind `alias` from a LiteLLM `/v1/model/info` body.
- * Only a route with exactly one deployment that the router declares as
- * `model_info.runtime: lm-studio` qualifies, the same deployment declaration the
- * thinking controls rely on; a host name, port or alias is never taken as evidence.
- */
-function lmStudioDeploymentFromModelInfo(body: unknown, alias: string): RoutedLmStudioDeployment | null {
-	const data = (body as { data?: unknown } | null)?.data;
-	if (!Array.isArray(data)) return null;
-	const rows = data.filter(
-		(row): row is { litellm_params?: Record<string, unknown>; model_info?: Record<string, unknown> } =>
-			typeof row === "object" && row !== null && (row as { model_name?: unknown }).model_name === alias,
-	);
-	if (rows.length !== 1) return null;
-	const [row] = rows;
-	if (row?.model_info?.runtime !== "lm-studio") return null;
-	const apiBase = row.litellm_params?.api_base;
-	const upstream = row.litellm_params?.model;
-	if (typeof apiBase !== "string" || typeof upstream !== "string") return null;
-	// One LiteLLM provider prefix, never more: an LM Studio key may itself hold a slash (openai/gpt-oss-20b).
-	const modelKey = upstream.replace(/^(?:openai|lm_studio)\//u, "");
-	if (modelKey.length === 0) return null;
-	try {
-		const url = new URL(apiBase);
-		if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-	} catch {
-		// An api_base that is not a URL names no server PanCode could load on.
-		return null;
-	}
-	return { controlUrl: lmStudioRootUrl(apiBase), modelKey };
 }
 
 const ROUTED_DEPLOYMENT_TTL_MS = 5 * 60_000;

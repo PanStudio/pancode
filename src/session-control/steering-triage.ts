@@ -18,7 +18,9 @@
  * so the typed picks and the side-model round read the same labels.
  */
 
+import type { PancodeSettings } from "../core/config.js";
 import type { SteeringTriageSettings, ThinkingLevel } from "../core/defaults.js";
+import { sideRoute } from "../core/presets.js";
 import type { SteerRelation, SteerUrgency } from "../core/steering-vocabulary.js";
 import { STEER_RELATIONS, STEER_URGENCIES } from "../core/steering-vocabulary.js";
 import type { SystemOne } from "../domains/system-one/index.js";
@@ -223,17 +225,24 @@ function typedTriageVerdicts(picks: ReadonlyArray<TriagePick>, probabilities: bo
 	}));
 }
 
-/** A bound route takes the round unless the operator named a triage connection, which keeps the side model. */
+/** The triage settings, with whether the active preset routes triage on its own slot. */
+export type TriageSettingsView = SteeringTriageSettings & { slotted: boolean };
+
+export function triageSettingsView(settings: Readonly<PancodeSettings>): TriageSettingsView {
+	return { ...settings.chat.steering.triage, slotted: sideRoute(settings, "triage").source === "slot" };
+}
+
+/** A bound route takes the round unless the active preset sets a triage slot, which keeps the side model. */
 function typedTriageRoute(
-	triage: Pick<SteeringTriageSettings, "connection">,
+	triage: Pick<TriageSettingsView, "slotted">,
 	systemOne: TriageSystemOne | undefined,
 ): TriageSystemOne | null {
-	return !triage.connection && systemOne?.bound() === true ? systemOne : null;
+	return !triage.slotted && systemOne?.bound() === true ? systemOne : null;
 }
 
 /** True when triage is enabled and runs on a bound typed (`kind === "systemone"`) engine rather than a chat LLM. */
 export function hasBoundSystemOneEngine(
-	triage: Pick<SteeringTriageSettings, "enabled" | "connection">,
+	triage: Pick<TriageSettingsView, "enabled" | "slotted">,
 	systemOne: TriageSystemOne | undefined,
 ): boolean {
 	if (!triage.enabled || typedTriageRoute(triage, systemOne) === null) return false;
@@ -243,7 +252,7 @@ export function hasBoundSystemOneEngine(
 
 /** Queue length that starts a round: one when a route answers, so a lone "stop" is read; the side model keeps its setting. */
 export function triageFloor(
-	triage: Pick<SteeringTriageSettings, "connection" | "minQueued">,
+	triage: Pick<TriageSettingsView, "slotted" | "minQueued">,
 	systemOne: TriageSystemOne | undefined,
 ): number {
 	return typedTriageRoute(triage, systemOne) === null ? triage.minQueued : 1;
@@ -257,7 +266,7 @@ export function triageFloor(
  * route failed on stays where the operator left it.
  */
 export async function runTriageRound(input: {
-	readonly triage: Pick<SteeringTriageSettings, "connection" | "minQueued" | "timeoutMs">;
+	readonly triage: Pick<TriageSettingsView, "slotted" | "minQueued" | "timeoutMs">;
 	readonly systemOne: TriageSystemOne | undefined;
 	readonly asked: ReadonlyArray<TriageEntry>;
 	readonly task: () => string;

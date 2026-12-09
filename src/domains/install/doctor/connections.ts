@@ -5,7 +5,7 @@ import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
 import { delegationAgentFor } from "../../../core/delegation-agents.js";
 import { formatCount } from "../../../core/format-time.js";
-import { PRESET_SLOTS, presetRoute } from "../../../core/presets.js";
+import { PRESET_SLOTS, presetRoute, sideRoute } from "../../../core/presets.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import { acpFleetDefaultRefusal } from "../../../core/runtime-vocabulary.js";
 import { getAtPath } from "../../../core/session-routing.js";
@@ -85,9 +85,6 @@ function configuredModelRoles(settings: PancodeSettings, connection: ConnectionD
 		});
 	if (settings.chat.connection === connection.id && settings.chat.model) {
 		roles.push({ role: "chat.model", model: settings.chat.model });
-	}
-	if (settings.context.memory.connection === connection.id && settings.context.memory.model) {
-		roles.push({ role: "memory.model", model: settings.context.memory.model, path: "context.memory.model" });
 	}
 	if (settings.fleet.default.connection === connection.id && settings.fleet.default.model) {
 		roles.push({ role: "fleet.default.model", model: settings.fleet.default.model });
@@ -280,27 +277,25 @@ function nearestModelId(model: string, catalog: readonly string[]): string | nul
 export function connectionIsActive(settings: PancodeSettings, id: string): boolean {
 	return (
 		settings.chat.connection === id ||
-		settings.context.memory.connection === id ||
 		settings.fleet.default.connection === id ||
 		PRESET_SLOTS.some((slot) => presetRoute(settings, slot)?.connection === id) ||
 		Object.values(settings.fleet.rosters).some((roster) => roster.members.some((member) => member.connection === id))
 	);
 }
 
-/** Warn when `context.compaction.model` has a window below the configured compaction threshold of the chat model. */
+/** Warn when the compaction slot's model has a window below the configured compaction threshold of the chat model. */
 function compactionWindowFinding(
 	settings: Readonly<PancodeSettings>,
 	snapshots: ReadonlyMap<string, ConnectionModelSnapshot | null>,
 	observations: ReadonlyMap<string, DoctorProbeObservation | null>,
 ): DoctorFinding | null {
-	const override = settings.context.compaction.model?.trim();
-	const chatConn = override ? settings.connections.find((e) => e.id === settings.chat.connection) : undefined;
+	const slot = sideRoute(settings, "compaction");
+	const chatConn = settings.connections.find((e) => e.id === settings.chat.connection);
 	const chatModel = settings.chat.model ?? chatConn?.defaultModel;
-	if (!override || !chatConn || !chatModel) return null;
-	const slash = override.indexOf("/");
-	const matchedConn = slash > 0 ? settings.connections.find((e) => e.id === override.slice(0, slash)) : undefined;
-	const compModel = matchedConn ? override.slice(slash + 1) : override;
-	if (!compModel) return null;
+	const matchedConn = settings.connections.find((e) => e.id === slot.connection);
+	const compModel = slot.model;
+	if (slot.source !== "slot" || !chatConn || !chatModel || !matchedConn || !compModel) return null;
+	const override = `${slot.connection}/${compModel}`;
 	const pos = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
 	// Per-model sources win over connection-wide windows so a shared connection never hides a smaller compaction model.
 	const windowFor = (c: ConnectionDescriptor, id: string): number | null =>
@@ -316,7 +311,7 @@ function compactionWindowFinding(
 		ok: true,
 		level: "warn",
 		name: "compaction model window",
-		detail: `context.compaction.model '${override}' has a ${formatCount(compWindow)}-token context window, below the ${Math.round(threshold * 100)}% compaction threshold of chat model '${chatConn.id}/${chatModel}' (${formatCount(chatWindow)}). Oversized compaction spans will skip summaries and fall back to eviction; use a larger compaction model or leave context.compaction.model blank`,
+		detail: `compaction slot '${override}' has a ${formatCount(compWindow)}-token context window, below the ${Math.round(threshold * 100)}% compaction threshold of chat model '${chatConn.id}/${chatModel}' (${formatCount(chatWindow)}). Oversized compaction spans will skip summaries and fall back to eviction; use a larger compaction model or leave the preset's compaction slot unset`,
 	};
 }
 
@@ -360,7 +355,14 @@ export async function runDoctorModelChecks(
 		{ getRuntimeRegistry, closestRuntimeId },
 		{ registerBuiltinRuntimes },
 		{ loadPluginRuntimes },
-		{ listKnownModelsForRuntime, readConnectionModelSnapshot, runtimeEnforcement, runtimeListsModelsLive },
+		{
+			formatPresetRoleRow,
+			listKnownModelsForRuntime,
+			presetRoleRows,
+			readConnectionModelSnapshot,
+			runtimeEnforcement,
+			runtimeListsModelsLive,
+		},
 	] = await Promise.all([
 		import("../../providers/registry.js"),
 		import("../../providers/runtimes/builtins.js"),
@@ -632,5 +634,26 @@ export async function runDoctorModelChecks(
 		}
 	}
 	const compWin = compactionWindowFinding(settings, snapshots, observations);
-	return [...findings, ...(compWin ? [compWin] : []), ...(await systemOneFindings(registry, findings, observations))];
+	// The table `/preset` prints, from what this sweep's probes saw.
+	const roleRows =
+		settings.presets.use === null
+			? []
+			: presetRoleRows(settings, (id) => ({ discoveredModelStates: observations.get(id)?.probe.modelStates ?? null }));
+	const roles: DoctorFinding[] =
+		roleRows.length === 0
+			? []
+			: [
+					{
+						ok: true,
+						...(roleRows.some((row) => row.fallback !== null) ? { level: "warn" as const } : {}),
+						name: `preset ${settings.presets.use}`,
+						detail: roleRows.map(formatPresetRoleRow).join("; "),
+					},
+				];
+	return [
+		...findings,
+		...(compWin ? [compWin] : []),
+		...roles,
+		...(await systemOneFindings(registry, findings, observations)),
+	];
 }

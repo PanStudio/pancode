@@ -27,7 +27,7 @@ import {
 	runCompactionFlow,
 } from "../domains/memory/compaction/flow.js";
 import type { CompactInput, CompactResult } from "../domains/memory/compaction/types.js";
-import type { ProvidersContract } from "../domains/providers/index.js";
+import { type ProvidersContract, withReasoningRoom } from "../domains/providers/index.js";
 import {
 	type LlmRequestAdmission,
 	type OneShotPort,
@@ -173,7 +173,15 @@ function createSystemOneOneShot(providers: ProvidersContract, admitRequest: LlmR
 		if (connection === null || wireModelId === null) {
 			throw new Error(`connection '${request.connectionId}' names no model to ask`);
 		}
-		const { model, refined } = prepareBackgroundMemoryModel(providers, request.connectionId, wireModelId);
+		const { model, refined } = prepareBackgroundMemoryModel(
+			providers,
+			request.connectionId,
+			wireModelId,
+			request.thinkingLevel,
+		);
+		// A vote asks for off, resolved the way the memory role resolves; a route that names a level (the judge's slot
+		// suffix) asks for what the model makes of it, with reasoning room beside the answer as triage sizes it.
+		const thinkingLevel = request.thinkingLevel === undefined ? "off" : refined.effectiveThinkingLevel;
 		const sideAuth = await resolveSideCallAuth(
 			providers.auth,
 			refined.connection,
@@ -187,10 +195,8 @@ function createSystemOneOneShot(providers: ProvidersContract, admitRequest: LlmR
 			messages: [],
 			systemPrompt: request.system,
 			userText: request.user,
-			maxTokens: request.maxTokens,
-			// A vote, resolved for thinking off the way the memory role resolves;
-			// the round must ask for the same.
-			thinkingLevel: "off",
+			maxTokens: withReasoningRoom(model.api, request.maxTokens, thinkingLevel),
+			thinkingLevel,
 			signal: request.signal,
 			runtimeId: refined.runtime.id,
 			beforeRequest: async () => {

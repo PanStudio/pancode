@@ -13,7 +13,7 @@ import { codexAccountScope } from "../../core/codex-account.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
-import { resolveMemoryRoute } from "../../core/session-routing.js";
+import { sideRoute } from "../../core/presets.js";
 import type { MemorySurfaceId } from "../../core/side-surfaces.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
@@ -38,11 +38,12 @@ import {
 	modelStreamUsage,
 	recordEndpointThroughput,
 	refineRuntimeConnectionWithModelHints,
+	refuseColdModel,
 	resolveEndpointCapacities,
 	resolveRuntimeConnection,
 	THINKING_LEVELS,
 } from "../providers/index.js";
-import { hasLiveModelCatalog, modelResidencyForStatus } from "../providers/model-discovery.js";
+import { hasLiveModelCatalog } from "../providers/model-discovery.js";
 import { memoryInterventionModelMaxTokens } from "../providers/model-runtime-capabilities.js";
 import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../providers/side-call-auth.js";
 import { observedAnthropicQuota, observedCodexQuota } from "../quota/index.js";
@@ -262,11 +263,11 @@ export function createBackgroundMemoryModelClient(
 		...(sessionSpendUsd === undefined ? {} : { sessionSpendUsd }),
 		...(sideShare === undefined ? {} : { sideShare }),
 	};
-	const memoryRoute = resolveMemoryRoute(settings);
+	const memoryRoute = sideRoute(settings, "memory");
 	const configuredConnection = memoryRoute.connection?.trim();
 	const configuredModel = memoryRoute.model?.trim();
 	if (!configuredConnection || !configuredModel) return null;
-	const thinkingLevel = settings.context.memory.thinkingLevel;
+	const thinkingLevel = memoryRoute.thinkingLevel ?? "off";
 	if (memoryRoute.source === "chat") {
 		if (fallbackOnly) return null;
 		return prepareBackgroundMemoryRoute(
@@ -344,8 +345,7 @@ export function prepareBackgroundMemoryModel(
 		if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
 			throw new Error(`unknown model: ${wireModelId}`);
 		}
-		const residency = modelResidencyForStatus(status, wireModelId);
-		if (residency === "absent" || residency === "loading") throw new Error(`model ${wireModelId} is ${residency}`);
+		refuseColdModel(providers, connectionId, wireModelId);
 	}
 	const resolved = resolveRuntimeConnection(providers, {
 		connectionId,
@@ -353,7 +353,7 @@ export function prepareBackgroundMemoryModel(
 		// Memory reads a trajectory and writes a fixed envelope. Reasoning adds
 		// latency and, on a small local model, routinely consumes the entire
 		// output budget before the envelope is ever written, so the default is off;
-		// `context.memory.thinkingLevel` resolves like the chat route's level.
+		// a memory slot's `:thinking` suffix resolves like the chat route's level.
 		requestedThinkingLevel: thinkingLevel,
 		use: "orchestrator",
 		requireTools: false,
@@ -387,7 +387,7 @@ function leastThinkingLevel(refined: ResolvedRuntimeConnection): ThinkingLevel {
 
 /** A bounded preparation capacity when no foreground actor budget exists. Never activates actor context. */
 export function memoryObservationCapacity(providers: ProvidersContract, settings: Readonly<PancodeSettings>): number {
-	const route = resolveMemoryRoute(settings);
+	const route = sideRoute(settings, "memory");
 	if (!route.connection || !route.model) return 0;
 	try {
 		const { model } = prepareBackgroundMemoryModel(providers, route.connection, route.model);
@@ -557,7 +557,7 @@ function prepareBackgroundMemoryRoute(
 					}
 					// In the step that admitted it, so a concurrent decision on another routing instance already counts it.
 					releaseHold = budget?.sideShare?.hold(request.purpose, request.maxTokens, request.sideShareAttempt);
-					await prepareBackgroundModelMetadata(providers, connectionId, request.signal);
+					await prepareBackgroundModelMetadata(providers, connectionId, wireModelId, request.signal);
 					const { model, refined } = prepareBackgroundMemoryModel(providers, connectionId, wireModelId, thinkingLevel);
 					if (refined.runtimeId !== initial.refined.runtimeId || canonicalEndpointKey(refined.connection) !== routerKey) {
 						throw new Error("background memory connection changed during preparation");
@@ -641,7 +641,7 @@ function prepareBackgroundMemoryRoute(
 									refined.capabilityDecisions.maxTokens > 0
 										? Math.min(request.maxTokens, refined.capabilityDecisions.maxTokens)
 										: request.maxTokens,
-								// `context.memory.thinkingLevel`, never the operator's chat level. Off
+								// The memory slot's `:thinking` suffix, never the operator's chat level. Off
 								// (the default) asks for the least reasoning the model allows: none where
 								// it can turn thinking off, else its lowest level, sent explicitly so the
 								// server's default never runs (C-2). Another level is the route's clamped
@@ -934,8 +934,8 @@ export function createBackgroundMemoryRouting(
 		getDedicatedModelClient: (): TaskMemoryModelClient | null => {
 			const current = getSettings();
 			if (current === undefined || !current.context.memory.enabled) return null;
-			const memoryRoute = resolveMemoryRoute(current);
-			if (memoryRoute.source !== "dedicated") return null;
+			const memoryRoute = sideRoute(current, "memory");
+			if (memoryRoute.source !== "slot") return null;
 			const configuredConnection = memoryRoute.connection?.trim();
 			const configuredModel = memoryRoute.model?.trim();
 			if (!configuredConnection || !configuredModel) return null;
@@ -961,7 +961,7 @@ export function createBackgroundMemoryRouting(
 					current.connections,
 					admitModelFlow,
 					budget,
-					current.context.memory.thinkingLevel,
+					memoryRoute.thinkingLevel ?? "off",
 				);
 				if (dedicated.connectionId === chatConnection && dedicated.wireModelId === chatModel) return null;
 				if (
@@ -1001,6 +1001,6 @@ export function createBackgroundMemoryRouting(
 
 /** Memory is on and its route names both a connection and a model. */
 export function memoryRouteConfigured(settings: Readonly<PancodeSettings>): boolean {
-	const route = resolveMemoryRoute(settings);
+	const route = sideRoute(settings, "memory");
 	return settings.context.memory.enabled && Boolean(route.connection?.trim()) && Boolean(route.model?.trim());
 }

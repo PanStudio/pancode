@@ -6,6 +6,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
+import { sideRoute } from "../../core/presets.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
@@ -273,7 +274,16 @@ export function wireBootMemory(input: BootMemoryInput) {
 			};
 		},
 		usableHistoryTokens: () => liveHistory()?.usable ?? 0,
-		foldPlanner: () => ({ live: cells.chat, compaction: cells.getCurrentSettings().context.compaction }),
+		foldPlanner: () => {
+			const settings = cells.getCurrentSettings();
+			return {
+				live: cells.chat,
+				compaction: {
+					provider: settings.context.compaction.provider,
+					slotted: sideRoute(settings, "compaction").source === "slot",
+				},
+			};
+		},
 		client: createBackgroundMemoryRouting(
 			providers,
 			() => cells.effectiveSettingsForDispatch?.(),

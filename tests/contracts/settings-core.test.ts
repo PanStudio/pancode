@@ -487,11 +487,11 @@ describe("settings controls", () => {
 		saveControl("chat.connection", "second");
 		saveControl("safety.limits.sessionCostUsd", "7");
 		saveControl("chat.modelPicker.favorites", "second/second-model");
-		saveControl("context.compaction.model", "summary-model");
-		saveControl("context.compaction.model", "");
+		saveControl("context.compaction.systemPrompt", "/tmp/summary.md");
+		saveControl("context.compaction.systemPrompt", "");
 		const saved = parseYaml(readFileSync(join(env.dir, "config", "settings.yaml"), "utf8"));
 		assert.equal(saved.chat.model, null);
-		assert.equal(saved.context?.compaction?.model, undefined);
+		assert.equal(saved.context?.compaction?.systemPrompt, undefined);
 		const effective = readSettings();
 		assert.equal(effective.chat.model, "second-model");
 		assert.equal(effective.safety.limits.sessionCostUsd, 7);
@@ -684,7 +684,7 @@ describe("settings export", () => {
 				model: "corp-private-model",
 				thinkingLevel: "high",
 				modelPicker: { cycleSet: ["gw/corp-private-model"], favorites: ["gw/corp-private-model"], recentLimit: 20 },
-				steering: { triage: { enabled: true, connection: "gw", model: "corp-private-model" } },
+				steering: { triage: { enabled: true } },
 			},
 			presets: { use: "fast", fast: { workers: "gw/corp-private-model:low", agents: { coder: "workers" } } },
 			fleet: {
@@ -712,8 +712,8 @@ describe("settings export", () => {
 				concurrency: 4,
 			},
 			context: {
-				compaction: { auto: true, threshold: 0.75, model: "gw/mini", systemPrompt: "/home/alice/prompt.md" },
-				memory: { enabled: true, connection: "gw", model: "corp-private-model" },
+				compaction: { auto: true, threshold: 0.75, systemPrompt: "/home/alice/prompt.md" },
+				memory: { enabled: true },
 				semantic: {
 					enabled: false,
 					connection: "gw",
@@ -739,13 +739,11 @@ describe("settings export", () => {
 				yoloUnconfinedAccepted: true,
 				judge: {
 					enabled: true,
-					connection: "gw",
-					model: "corp-private-model",
 					environment: ["laptop-corp-01"],
 					allow: ["allow corp internal helper"],
 					deny: ["deny private script"],
 				},
-				review: { enabled: true, connection: "gw", cadenceToolCalls: 12 },
+				review: { enabled: true, cadenceToolCalls: 12 },
 			},
 			interface: { outputDetail: "compact", keybindings: { submit: "enter" } },
 			integrations: {

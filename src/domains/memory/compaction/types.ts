@@ -106,6 +106,8 @@ export interface CompactInput extends SideCallAuth {
 	 * room in the summary's output cap (CTX-3); an uncapped summary keys on the model. Absent reads as off.
 	 */
 	summaryThinkingLevel?: ThinkingLevel;
+	/** The reasoning the portable summary request asks for, set when the compaction slot names a level; absent asks none. */
+	summaryReasoning?: ThinkingLevel;
 	/** API key for the model. Optional because local engines accept a fallback handled upstream. */
 	apiKey?: string;
 	/** Per-provider headers to pass through with the stream request. */

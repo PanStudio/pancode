@@ -6,6 +6,8 @@ import { resolveSettingsArea, SETTINGS_AREAS } from "../../core/settings-areas.j
 import {
 	acceptsImageInput,
 	copilotContextTierLabel,
+	formatPresetRoleRow,
+	presetRoleRows,
 	resolveModelCapabilities,
 	resolveModelReference,
 } from "../../domains/providers/index.js";
@@ -127,11 +129,17 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		handle(command, ctx) {
 			if (command.kind !== "preset") return;
-			const presets = ctx.getPresets?.() ?? { use: null };
+			const routing = ctx.getRouting?.();
+			const presets = routing?.presets ?? { use: null };
 			const names = presetNames({ presets });
 			if (command.name === undefined) {
 				const listed = names.map((name) => (name === presets.use ? `${name} (active)` : name)).join(", ");
-				ctx.notice("info", listed ? `presets: ${listed}` : "no presets defined; add them under presets in settings");
+				const lines = [listed ? `presets: ${listed}` : "no presets defined; add them under presets in settings"];
+				if (routing) {
+					const byId = new Map(ctx.providers.list().map((status) => [status.connection.id, status]));
+					lines.push(...presetRoleRows(routing, (id) => byId.get(id)).map(formatPresetRoleRow));
+				}
+				ctx.notice("info", lines.join("\n"));
 			} else if (!names.includes(command.name)) {
 				ctx.notice("error", `no preset named '${command.name}'; defined: ${names.join(", ") || "none"}`);
 			} else if (ctx.applyPreset?.(command.name)) {

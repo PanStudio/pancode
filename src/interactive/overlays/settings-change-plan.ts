@@ -110,12 +110,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "context.compaction.auto":
 			if (value === "true" || value === "false") settings.context.compaction.auto = value === "true";
 			return;
-		case "context.compaction.model": {
-			const trimmed = value.trim();
-			if (trimmed) settings.context.compaction.model = trimmed;
-			else delete settings.context.compaction.model;
-			return;
-		}
 		case "context.compaction.systemPrompt": {
 			const trimmed = value.trim();
 			if (trimmed) settings.context.compaction.systemPrompt = trimmed;
@@ -154,16 +148,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "safety.review.enabled":
 			if (value === "true" || value === "false") settings.safety.review.enabled = value === "true";
 			return;
-		// The watchdog connection is absent by default, and an empty submission is
-		// how the operator says "go back to the default" from a text row. Deleting
-		// the key rather than storing a blank keeps settings.yaml matching what the
-		// config validator accepts.
-		case "safety.review.connection": {
-			const trimmed = value.trim();
-			if (trimmed) settings.safety.review.connection = trimmed;
-			else delete settings.safety.review.connection;
-			return;
-		}
 		case "interface.smoothStreaming":
 			if (value === "off" || value === "auto" || value === "on") settings.interface.smoothStreaming = value;
 			return;
@@ -186,19 +170,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		}
 		case "chat.model":
 			settings.chat.model = value === "(unset)" || value === "" ? null : value;
-			return;
-		case "context.memory.connection": {
-			const connection = value.startsWith("(unset") || value === "" ? null : value;
-			if (connection !== settings.context.memory.connection) {
-				settings.context.memory.model = connection
-					? (settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null)
-					: null;
-			}
-			settings.context.memory.connection = connection;
-			return;
-		}
-		case "context.memory.model":
-			settings.context.memory.model = value === "(unset)" || value === "" ? null : value;
 			return;
 		case "fleet.default.connection": {
 			const connection = value === "(unset)" || value === "" ? null : value;

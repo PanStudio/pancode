@@ -150,24 +150,6 @@ export function selectConnectionSubmenu(
 	};
 }
 
-export function selectOptionalBackgroundConnectionSubmenu(providers: ProvidersContract): SettingSubmenuBuilder {
-	return (currentValue: string, done: (val?: string) => void) => {
-		const statuses = providers
-			.list()
-			.filter((status) => status.runtime !== null && isOrchestratorEligibleRuntime(status.runtime));
-		const items = [
-			{ value: "(unset)", label: "Chat route (no memory model set)" },
-			...statuses.map((status) => ({
-				value: status.connection.id,
-				label: `${status.connection.id} (${status.connection.url ?? "no url"})`,
-			})),
-		];
-		const note =
-			"Unset uses the active chat route because no memory model is set. Turn proactive memory off to disable it.";
-		return selectListSubmenu("Select memory connection", items, note)(currentValue, done);
-	};
-}
-
 export function selectModelSubmenu(
 	providers: ProvidersContract,
 	getActiveConnection: () => string | undefined,

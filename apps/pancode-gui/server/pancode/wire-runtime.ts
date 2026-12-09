@@ -10,8 +10,6 @@ export const ACP_CONNECTION_MODEL_LIMIT = 64;
 export const MODEL_CONNECTION_PATHS: Readonly<Record<string, string>> = {
 	"chat.model": "chat.connection",
 	"fleet.default.model": "fleet.default.connection",
-	"context.memory.model": "context.memory.connection",
-	"context.compaction.model": "chat.connection",
 };
 
 export const MAX_SERVED_ARTIFACT_IDS = 64;

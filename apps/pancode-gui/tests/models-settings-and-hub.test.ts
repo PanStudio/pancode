@@ -590,8 +590,6 @@ describe("model-options", () => {
 	test("every model setting names the connection whose catalog it picks from", () => {
 		assert.equal(MODEL_CONNECTION_PATHS["chat.model"], "chat.connection");
 		assert.equal(MODEL_CONNECTION_PATHS["fleet.default.model"], "fleet.default.connection");
-		assert.equal(MODEL_CONNECTION_PATHS["context.memory.model"], "context.memory.connection");
-		assert.equal(MODEL_CONNECTION_PATHS["context.compaction.model"], "chat.connection");
 	});
 });
 

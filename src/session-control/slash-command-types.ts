@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
 import type { ExtensionOutputV2 } from "@pancode/sdk/extension";
-import type { PresetSettings } from "../core/presets.js";
+import type { PancodeSettings } from "../core/config.js";
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -642,8 +642,8 @@ interface SessionCommandContext {
 	getChatConnection?: () => string | null | undefined;
 	/** The live chat model, including a session-scoped `/model` switch. */
 	getChatModel?: () => string | null | undefined;
-	/** The effective presets, `use` naming the session's active one. */
-	getPresets?: () => Readonly<PresetSettings>;
+	/** The effective routing view; `presets.use` names the session's active preset. */
+	getRouting?: () => Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections" | "fleet">> | undefined;
 	/** Switch this session to a preset; false when the host cannot. */
 	applyPreset?: (name: string) => boolean;
 	/** The session's effective autonomy level. */

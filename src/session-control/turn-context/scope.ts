@@ -93,7 +93,7 @@ export interface TurnContextScope {
 	) => number | null;
 	readonly summaryOnChatRoute: (
 		agentRuntime: CompactionRouteView,
-		compactionModel: string | null | undefined,
+		settings: Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections">>,
 	) => boolean;
 	readonly routeCompaction: (
 		agentRuntime: CompactionRouteView,
@@ -256,7 +256,6 @@ export interface TurnContextScope {
 	// are forced and still run.
 	autoCompactFailures: number;
 	autoCompactWindowPaused: boolean;
-	summaryRouteMemo: { key: string; onChatRoute: boolean } | null;
 	// After a committed summary, automatic summaries wait until the context grows past what it left by a band, so a
 	// floor near the threshold does not pay one summary per tool batch for a few hundred tokens. Forced runs ignore it.
 	summaryRearm: { tokensAfter: number; band: number } | null;

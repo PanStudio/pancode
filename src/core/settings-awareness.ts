@@ -37,8 +37,6 @@ const SAFE_STRING_VALUES = new Set([
 	"chat.model",
 	"fleet.default.connection",
 	"fleet.default.model",
-	"context.memory.connection",
-	"context.memory.model",
 	"fleet.concurrency",
 ]);
 

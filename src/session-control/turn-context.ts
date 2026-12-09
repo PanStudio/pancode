@@ -595,7 +595,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		emptyAutoCompactContextKey: null,
 		autoCompactFailures: 0,
 		autoCompactWindowPaused: false,
-		summaryRouteMemo: null,
 		summaryRearm: null,
 		summaryRearmSeededFor: null,
 		noGainSummaryDigest: null,

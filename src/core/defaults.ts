@@ -184,7 +184,6 @@ interface DurableCompactionSettings {
 	threshold: number;
 	/** C1 / #422: economic input ceiling, independent of the serving window. */
 	maxTokens?: number;
-	model?: string;
 	systemPrompt?: string;
 }
 
@@ -378,15 +377,12 @@ interface InterfaceSettings {
 /**
  * The opt-in turn-end watchdog. Off by default: it spends a worker run per
  * mutating turn, and an operator who has not asked for that must not pay for
- * it. `connection` routes the run somewhere cheap, typically a local model, and
- * falls back to the session's active connection when unset. `cadenceToolCalls`
+ * it. The run dispatches the verifier on its preset slot. `cadenceToolCalls`
  * additionally fires the watchdog every N tool calls inside a turn, which is
  * how mid-turn scope drift becomes visible before the turn ends.
  */
 interface ReviewSettings {
 	enabled: boolean;
-	/** Connection id the watchdog run is dispatched to; the session's active connection when unset. */
-	connection?: string;
 	/** Mid-turn cadence in tool calls; no mid-turn firing when unset. */
 	cadenceToolCalls?: number;
 }
@@ -624,15 +620,11 @@ export interface RoutingActivationSettings {
 /**
  * Experimental. Triage reads the queued steering messages with a side model
  * once the queue settles and relabels them: an unrelated task moves to the end
- * of the turn, a confident stop may interrupt the run. `connection` null uses the
- * session's active connection.
+ * of the turn, a confident stop may interrupt the run. The model is the active
+ * preset's `triage` slot, or the session's active connection when it is unset.
  */
 export interface SteeringTriageSettings {
 	enabled: boolean;
-	connection: string | null;
-	model: string | null;
-	/** Thinking level of the triage side call; `off` sends no reasoning request. */
-	thinkingLevel: ThinkingLevel;
 	/** Queue length that starts a triage round. */
 	minQueued: number;
 	timeoutMs: number;
@@ -722,10 +714,6 @@ interface MemorySettings {
 	 */
 	sideShare: number;
 	surfaces: MemorySurfaceSettings;
-	connection: string | null;
-	model: string | null;
-	/** Thinking level of the memory side call; `off` sends no reasoning request. */
-	thinkingLevel: ThinkingLevel;
 	cadenceToolCalls: number;
 	trajectorySteps: number;
 	maxOutputTokens: number;
@@ -950,10 +938,6 @@ export interface EgressSettings {
 
 interface SafetyJudgeSettings {
 	enabled: boolean;
-	/** Connection the judge asks; null asks the session's main chat route. */
-	connection: string | null;
-	/** Model on that connection; null asks the chat model, or the judge connection's default model. */
-	model: string | null;
 	/** Facts about the operator's environment the judge reads, in their own words. */
 	environment: string[];
 	/** Extra allow rules appended to the judge's default rules. */
@@ -1017,9 +1001,6 @@ export const DEFAULT_SETTINGS = {
 		steering: {
 			triage: {
 				enabled: false,
-				connection: null as string | null,
-				model: null as string | null,
-				thinkingLevel: "off" as ThinkingLevel,
 				minQueued: 2,
 				timeoutMs: 8000,
 				autoInterrupt: true,
@@ -1082,9 +1063,6 @@ export const DEFAULT_SETTINGS = {
 				bank: "rules",
 				history: "off",
 			},
-			connection: null as string | null,
-			model: null as string | null,
-			thinkingLevel: "off" as ThinkingLevel,
 			cadenceToolCalls: 10,
 			trajectorySteps: 8,
 			maxOutputTokens: 2000,
@@ -1154,8 +1132,6 @@ export const DEFAULT_SETTINGS = {
 		yoloUnconfinedAccepted: false,
 		judge: {
 			enabled: true,
-			connection: null,
-			model: null,
 			environment: [] as string[],
 			allow: [] as string[],
 			deny: [] as string[],

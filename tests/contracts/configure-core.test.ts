@@ -529,9 +529,6 @@ test("role map onboarding applies same-family fallback in one batch via configur
 		draft.fleet.default.connection = null;
 		draft.fleet.default.model = null;
 		draft.presets = { use: null };
-		draft.context.memory.connection = null;
-		draft.context.memory.model = null;
-		delete draft.context.compaction.model;
 	});
 	const installed = (id: "copilot-sdk" | "claude-sdk") => ({
 		id,
@@ -1095,7 +1092,7 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 	const env = await isolatePancodeEnvForTest(t, "pancode-configure-batch-");
 	const h = createApprovalHarness(env.dir);
 
-	// Batch creates a connection, pins safety.judge.connection/model to it, and tunes context.compaction.* together.
+	// Batch creates a connection, routes a preset's judge and compaction slots to it, and tunes context.compaction.*.
 	const batchPreview = await h.invoke({
 		action: "preview",
 		changes: [
@@ -1103,19 +1100,18 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 				path: "connections.judge-gw",
 				value: JSON.stringify({ runtime: "openai-compat", url: "http://192.0.2.5:4000/v1", defaultModel: "judge-small" }),
 			},
-			{ path: "safety.judge.connection", value: "judge-gw" },
-			{ path: "safety.judge.model", value: "judge-small" },
+			{ path: "presets.side.judge", value: "judge-gw/judge-small" },
 			{ path: "context.compaction.auto", value: "false" },
 			{ path: "context.compaction.threshold", value: "0.7" },
 			{ path: "context.compaction.maxTokens", value: "250000" },
 			{ path: "context.compaction.provider", value: "native" },
-			{ path: "context.compaction.model", value: "judge-gw/mini" },
+			{ path: "presets.side.compaction", value: "judge-gw/mini" },
 		],
 	});
 	strictEqual(h.asks(), 0, "batch preview requires no approval card");
 	match(
 		outputOf(batchPreview),
-		/--- settings\.yaml[\s\S]*\+\+\+ settings\.yaml[\s\S]*\+ {4}connection: judge-gw[\s\S]*\+ {4}threshold: 0\.7/u,
+		/--- settings\.yaml[\s\S]*\+\+\+ settings\.yaml[\s\S]*\+ {4}judge: judge-gw\/judge-small[\s\S]*\+ {4}threshold: 0\.7/u,
 	);
 
 	const {
@@ -1123,21 +1119,19 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 		detail,
 		card,
 	} = await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(batchPreview) }), () =>
-		strictEqual(readSettings().safety.judge.connection, null, "nothing saved before approval"),
+		strictEqual(readSettings().presets.side, undefined, "nothing saved before approval"),
 	);
 	strictEqual(h.asks(), 1, "whole batch uses one approval card");
-	match(detail, /saves 8 changes to your user settings[\s\S]*--- settings\.yaml/u);
+	match(detail, /saves 7 changes to your user settings[\s\S]*--- settings\.yaml/u);
 	match(card, /Settings change/u);
 	strictEqual(settled.kind, "ok", JSON.stringify(settled));
 	const after = readSettings();
 	strictEqual(after.connections.find((c) => c.id === "judge-gw")?.defaultModel, "judge-small");
-	strictEqual(after.safety.judge.connection, "judge-gw");
-	strictEqual(after.safety.judge.model, "judge-small");
+	deepStrictEqual(after.presets.side, { judge: "judge-gw/judge-small", compaction: "judge-gw/mini" });
 	strictEqual(after.context.compaction.auto, false);
 	strictEqual(after.context.compaction.threshold, 0.7);
 	strictEqual(after.context.compaction.maxTokens, 250_000);
 	strictEqual(after.context.compaction.provider, "native");
-	strictEqual(after.context.compaction.model, "judge-gw/mini");
 
 	// Any operator-only path in a batch rejects the entire batch atomically.
 	const tool = createConfigurePancodeTool(attended);
@@ -1170,7 +1164,7 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(p1) }));
 	strictEqual(readSettings().chat.thinkingLevel, "high");
 
-	// Batch updates gw, adds extra, sets judge + memory routes (coupling context.memory.model), compaction, and a no-op.
+	// Batch updates gw, adds extra, sets the judge, memory and compaction slots, the threshold, and a no-op.
 	const p2 = await h.invoke({
 		action: "preview",
 		changes: [
@@ -1179,20 +1173,16 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 				path: "connections.extra",
 				value: JSON.stringify({ runtime: "openai-compat", url: "http://192.0.2.2:4000/v1", defaultModel: "m2" }),
 			},
-			{ path: "safety.judge.connection", value: "extra" },
-			{ path: "safety.judge.model", value: "m2" },
-			{ path: "context.memory.connection", value: "extra" },
+			{ path: "presets.side.judge", value: "extra/m2" },
+			{ path: "presets.side.memory", value: "extra/m2" },
 			{ path: "context.compaction.threshold", value: "0.65" },
-			{ path: "context.compaction.model", value: "extra/m2" },
+			{ path: "presets.side.compaction", value: "extra/m2" },
 			{ path: "chat.prewarm", value: "false" },
 		],
 	});
 	await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(p2) }));
 	strictEqual(readSettings().connections.length, 2);
-	strictEqual(readSettings().safety.judge.connection, "extra");
-	strictEqual(readSettings().context.memory.connection, "extra");
-	strictEqual(readSettings().context.memory.model, "m2");
-	strictEqual(readSettings().context.compaction.model, "extra/m2");
+	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2", memory: "extra/m2", compaction: "extra/m2" });
 
 	const logPath = join(pancodeStateDir(), "settings-changes.jsonl");
 	const logText = readFileSync(logPath, "utf8");
@@ -1208,9 +1198,9 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	h.cancelOnce();
 	ok((await h.invoke({ action: "rollback" })).kind !== "ok");
 	strictEqual(readSettings().connections.length, 2);
-	strictEqual(readSettings().safety.judge.connection, "extra");
+	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2", memory: "extra/m2", compaction: "extra/m2" });
 
-	// Approved rollback restores Change 2 atomically, including coupled context.memory.model, without clobbering chat.prewarm.
+	// Approved rollback restores Change 2 atomically without clobbering chat.prewarm.
 	const rolledBack2 = await h.approve(h.invoke({ action: "rollback" }));
 	strictEqual(rolledBack2.verdict.kind, "ok", JSON.stringify(rolledBack2.verdict));
 	match(rolledBack2.detail, /rolls back/u);
@@ -1219,12 +1209,8 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(afterRb2.connections[0]?.defaultModel, "orig-model");
 	strictEqual(afterRb2.connections[0]?.auth?.apiKeyEnvVar, "OLD_KEY");
 	strictEqual(afterRb2.connections[0]?.pricing, "free");
-	strictEqual(afterRb2.safety.judge.connection, null);
-	strictEqual(afterRb2.safety.judge.model, null);
-	strictEqual(afterRb2.context.memory.connection, null);
-	strictEqual(afterRb2.context.memory.model, null);
+	strictEqual(afterRb2.presets.side, undefined);
 	strictEqual(afterRb2.context.compaction.threshold, 0.8);
-	strictEqual(afterRb2.context.compaction.model, undefined);
 	strictEqual(afterRb2.chat.thinkingLevel, "high");
 	strictEqual(afterRb2.chat.prewarm, true);
 	updateSettings((settings) => {
@@ -1339,7 +1325,7 @@ function makeIo(
 	};
 }
 
-for (const role of ["chat", "fleet", "memory"] as const) {
+for (const role of ["chat", "fleet"] as const) {
 	test(`${role} selects the chosen connection's live models and preserves default inheritance`, async (t) => {
 		const requests: string[] = [];
 		const url = await startModelsServer(t, { "/chosen/v1/models": ["chosen-default", "chosen-other"] }, requests);
@@ -1360,13 +1346,13 @@ for (const role of ["chat", "fleet", "memory"] as const) {
 				assert.ok(choice);
 				return choice;
 			}
-			assert.equal(label, `${role === "memory" ? "Proactive memory" : role === "chat" ? "Chat" : "Fleet"} model`);
+			assert.equal(label, `${role === "chat" ? "Chat" : "Fleet"} model`);
 			assert.deepEqual(choices, ["Use connection default · chosen-default", "chosen-default", "chosen-other"]);
 			return inherit ? "Use connection default · chosen-default" : "chosen-other";
 		});
 		const route = () => {
 			const saved = parse(readFileSync(file, "utf8"));
-			return role === "chat" ? saved.chat : role === "fleet" ? saved.fleet.default : saved.context.memory;
+			return role === "chat" ? saved.chat : saved.fleet.default;
 		};
 		await assignConnection(io, role);
 		assert.equal(route().connection, "chosen");
@@ -1380,8 +1366,7 @@ for (const role of ["chat", "fleet", "memory"] as const) {
 			connection.defaultModel = "chosen-other";
 		});
 		const settings = readSettings();
-		const effective =
-			role === "chat" ? settings.chat : role === "fleet" ? settings.fleet.default : settings.context.memory;
+		const effective = role === "chat" ? settings.chat : settings.fleet.default;
 		assert.equal(effective.model, "chosen-other", "inherited route follows later connection-default changes");
 		assert.ok(requests.includes("GET /chosen/v1/models"));
 		assert.ok(
@@ -1404,8 +1389,7 @@ test("memory offers the chat route even when no eligible connections exist", asy
 		}),
 		"memory",
 	);
-	assert.equal(readSettings().context.memory.connection, null);
-	assert.equal(readSettings().context.memory.model, null);
+	assert.equal(readSettings().presets.use, null);
 });
 
 test("an unavailable inventory without a configured default cannot invent a route model", async (t) => {

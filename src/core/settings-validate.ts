@@ -167,16 +167,10 @@ function validateSafetyReview(issues: Issues, review: unknown, settings: Pancode
 		issues.add("safety.review", `expected a map, got ${describe(review)}`);
 		return;
 	}
-	issues.unknownKeys("safety.review", review, ["enabled", "connection", "cadenceToolCalls"]);
+	issues.unknownKeys("safety.review", review, ["enabled", "cadenceToolCalls"]);
 	if ("enabled" in review) {
 		const parsed = expectBoolean(issues, "safety.review.enabled", review.enabled);
 		if (parsed !== undefined) settings.safety.review.enabled = parsed;
-	}
-	if ("connection" in review && review.connection !== null) {
-		const parsed = expectString(issues, "safety.review.connection", review.connection);
-		if (parsed !== undefined && settings.connections.some((connection) => connection.id === parsed))
-			settings.safety.review.connection = parsed;
-		else if (parsed !== undefined) issues.add("safety.review.connection", `unknown connection '${parsed}'`);
 	}
 	if ("cadenceToolCalls" in review && review.cadenceToolCalls !== null) {
 		const parsed = expectInteger(issues, "safety.review.cadenceToolCalls", review.cadenceToolCalls, { min: 1 });
@@ -374,41 +368,11 @@ function validateChat(issues: Issues, value: unknown, settings: PancodeSettings)
 					else {
 						const path = "chat.steering.triage";
 						const target = settings.chat.steering.triage;
-						issues.unknownKeys(path, triage, [
-							"enabled",
-							"connection",
-							"model",
-							"thinkingLevel",
-							"minQueued",
-							"timeoutMs",
-							"autoInterrupt",
-						]);
+						issues.unknownKeys(path, triage, ["enabled", "minQueued", "timeoutMs", "autoInterrupt"]);
 						for (const key of ["enabled", "autoInterrupt"] as const) {
 							if (!(key in triage)) continue;
 							const parsed = expectBoolean(issues, `${path}.${key}`, triage[key]);
 							if (parsed !== undefined) target[key] = parsed;
-						}
-						if ("connection" in triage) {
-							if (triage.connection === null) target.connection = null;
-							else {
-								const parsed = expectString(issues, `${path}.connection`, triage.connection);
-								if (parsed !== undefined)
-									target.connection = settings.connections.some((candidate) => candidate.id === parsed) ? parsed : null;
-							}
-						}
-						if ("model" in triage) {
-							if (triage.model === null) target.model = null;
-							else {
-								const parsed = expectString(issues, `${path}.model`, triage.model);
-								if (parsed !== undefined) target.model = parsed;
-							}
-						}
-						// A model without a connection is the session connection's own model choice, which the
-						// active runtime already made; it is dropped the way the memory block drops it.
-						if (!target.connection) target.model = null;
-						if ("thinkingLevel" in triage) {
-							const parsed = expectEnum(issues, `${path}.thinkingLevel`, triage.thinkingLevel, THINKING_LEVELS);
-							if (parsed !== undefined) target.thinkingLevel = parsed;
 						}
 						for (const [key, min] of [
 							["minQueued", 1],
@@ -776,7 +740,6 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 					"maxTokens",
 					"auto",
 					"threshold",
-					"model",
 					"systemPrompt",
 				]);
 				if ("auto" in compaction) {
@@ -795,10 +758,9 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 					const parsed = expectInteger(issues, "context.compaction.maxTokens", compaction.maxTokens, { min: 1 });
 					if (parsed !== undefined) settings.context.compaction.maxTokens = parsed;
 				}
-				for (const key of ["model", "systemPrompt"] as const) {
-					if (!(key in compaction)) continue;
-					const parsed = expectString(issues, `context.compaction.${key}`, compaction[key]);
-					if (parsed !== undefined) settings.context.compaction[key] = parsed;
+				if ("systemPrompt" in compaction) {
+					const parsed = expectString(issues, "context.compaction.systemPrompt", compaction.systemPrompt);
+					if (parsed !== undefined) settings.context.compaction.systemPrompt = parsed;
 				}
 			}
 		}
@@ -810,9 +772,6 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 					"enabled",
 					"sideShare",
 					"surfaces",
-					"connection",
-					"model",
-					"thinkingLevel",
 					"cadenceToolCalls",
 					"trajectorySteps",
 					"maxOutputTokens",
@@ -879,32 +838,6 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 							if (parsed !== undefined) settings.context.memory.surfaces.history = parsed;
 						}
 					}
-				}
-				if ("connection" in memory) {
-					if (memory.connection === null) settings.context.memory.connection = null;
-					else {
-						const parsed = expectString(issues, "context.memory.connection", memory.connection);
-						if (parsed !== undefined)
-							settings.context.memory.connection = settings.connections.some((connection) => connection.id === parsed)
-								? parsed
-								: null;
-					}
-				}
-				if ("model" in memory) {
-					if (memory.model === null) settings.context.memory.model = null;
-					else {
-						const parsed = expectString(issues, "context.memory.model", memory.model);
-						if (parsed !== undefined) settings.context.memory.model = parsed;
-					}
-				}
-				if (!settings.context.memory.connection) settings.context.memory.model = null;
-				else if (settings.context.memory.model === null)
-					settings.context.memory.model =
-						settings.connections.find((connection) => connection.id === settings.context.memory.connection)?.defaultModel ??
-						null;
-				if ("thinkingLevel" in memory) {
-					const parsed = expectEnum(issues, "context.memory.thinkingLevel", memory.thinkingLevel, THINKING_LEVELS);
-					if (parsed !== undefined) settings.context.memory.thinkingLevel = parsed;
 				}
 				for (const [key, min] of [
 					["cadenceToolCalls", 2],
@@ -1110,20 +1043,10 @@ function validateSafety(issues: Issues, value: unknown, settings: PancodeSetting
 			if (!isRecord(safety.judge)) issues.add("safety.judge", `expected a map, got ${describe(safety.judge)}`);
 			else {
 				const judge = safety.judge;
-				issues.unknownKeys("safety.judge", judge, ["enabled", "connection", "model", "environment", "allow", "deny"]);
+				issues.unknownKeys("safety.judge", judge, ["enabled", "environment", "allow", "deny"]);
 				if ("enabled" in judge) {
 					const parsed = expectBoolean(issues, "safety.judge.enabled", judge.enabled);
 					if (parsed !== undefined) settings.safety.judge.enabled = parsed;
-				}
-				if ("connection" in judge && judge.connection !== null) {
-					const parsed = expectString(issues, "safety.judge.connection", judge.connection);
-					if (parsed !== undefined && settings.connections.some((connection) => connection.id === parsed))
-						settings.safety.judge.connection = parsed;
-					else if (parsed !== undefined) issues.add("safety.judge.connection", `unknown connection '${parsed}'`);
-				}
-				if ("model" in judge && judge.model !== null) {
-					const parsed = expectString(issues, "safety.judge.model", judge.model);
-					if (parsed !== undefined) settings.safety.judge.model = parsed;
 				}
 				for (const key of ["environment", "allow", "deny"] as const) {
 					if (!(key in judge)) continue;

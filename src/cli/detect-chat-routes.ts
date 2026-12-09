@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
+import { presetRoute } from "../core/presets.js";
 import { runCommandVector } from "../core/safe-exec.js";
-import { presetLeaves } from "../core/session-routing.js";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
 import { isRecord } from "../core/type-guards.js";
 import { explicitAgentHome, interopDisabled } from "../core/xdg.js";
@@ -558,10 +558,10 @@ export async function adoptDetectedChatRoute(
 	preset?: string,
 ): Promise<AdoptedChatRoute | null> {
 	// The connection dedicated to background memory is not a chat choice anyone made;
-	// taking it without asking would put the visible turn on the memory endpoint. The active preset's memory slot counts,
+	// taking it without asking would put the visible turn on the memory endpoint. The active preset's memory slot is
 	// read from the projected view only for this exclusion; what gets saved stays the saved settings.
 	const projected = preset === undefined ? settings : { ...settings, presets: { ...settings.presets, use: preset } };
-	const memoryId = presetLeaves(projected).context.memory.connection;
+	const memoryId = presetRoute(projected, "memory")?.connection;
 	const memoryConnection = settings.connections.find((entry) => entry.id === memoryId);
 	const candidates = (await detectChatRoutes(settings)).filter(
 		(candidate) =>
@@ -614,7 +614,7 @@ export async function headlessChatRoute(
 	connectionId?: string,
 	{ model, projectConnections = false }: { model?: string; projectConnections?: boolean } = {},
 ): Promise<HeadlessChatRoute> {
-	const memoryConnection = presetLeaves(settings).context.memory.connection;
+	const memoryConnection = presetRoute(settings, "memory")?.connection;
 	const routes: DetectedChatRoute[] = [];
 	let reservedForMemory: string | undefined;
 	for (const candidate of await detectChatRoutes(settings, readLoopbackJson, { headless: true })) {

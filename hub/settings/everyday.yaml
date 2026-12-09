@@ -21,7 +21,6 @@ settings:
     steering:
       triage:
         enabled: false
-        thinkingLevel: 'off'
         minQueued: 2
         timeoutMs: 8000
         autoInterrupt: true
@@ -77,7 +76,6 @@ settings:
         correct: rules
         bank: rules
         history: 'off'
-      thinkingLevel: 'off'
       cadenceToolCalls: 10
       trajectorySteps: 8
       maxOutputTokens: 2000

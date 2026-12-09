@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { mcpLiveStatuses } from "../../cli/mcp.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
+import { sideRoute } from "../../core/presets.js";
 import { armRestartHandoff } from "../../core/restart-handoff.js";
-import { resolveMemoryRoute } from "../../core/session-routing.js";
 import { outerHerdrCoords } from "../../core/terminal-host.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
@@ -201,7 +201,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 			return {
 				enabled: settings.context.memory.enabled,
 				tier: taskMemoryTier(),
-				route: resolveMemoryRoute(settings),
+				route: sideRoute(settings, "memory"),
 				size: taskMemoryBankSize(bank),
 				bank,
 				...projectTaskMemoryActivity(

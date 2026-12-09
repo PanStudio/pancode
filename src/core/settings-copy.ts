@@ -19,8 +19,6 @@ export const SETTINGS_LABELS_BY_ID = {
 	"chat.thinkingLevel": "Thinking level",
 	"chat.connection": "Chat connection",
 	"chat.model": "Chat model",
-	"context.memory.connection": "Memory connection",
-	"context.memory.model": "Memory model",
 	"context.memory.enabled": "Proactive memory",
 	"context.memory.cadenceToolCalls": "Tools between memory updates",
 	"context.memory.trajectorySteps": "Recent steps to remember",
@@ -78,10 +76,8 @@ export const SETTINGS_LABELS_BY_ID = {
 	"interface.smoothStreaming": "Smooth streaming",
 	"interface.desktopNotifications": "Desktop notifications",
 	"safety.review.enabled": "Review changed work",
-	"safety.review.connection": "Review connection",
 	"safety.review.cadenceToolCalls": "Tools between reviews",
 	"integrations.providerPackages": "Provider packages",
-	"context.compaction.model": "Compaction model",
 	"context.compaction.systemPrompt": "Compaction prompt",
 	"integrations.externalAgents.defaults.connectTimeoutMs": "Time for agent to connect",
 	"integrations.externalAgents.defaults.turnTimeoutMs": "Maximum agent turn time",
@@ -113,10 +109,6 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"chat.thinkingLevel": "How much reasoning the chat model uses before answering.",
 	"chat.connection": "Connection that answers in chat.",
 	"chat.model": "Choose which model answers your messages, or let your connection choose.",
-	"context.memory.connection":
-		"Connection for task memory. With no memory connection or model set, memory uses the chat route.",
-	"context.memory.model":
-		"Dedicated task-memory model. With no memory connection or model set, memory uses the chat route.",
 	"context.memory.enabled": "Allow PanCode to update task memory as work progresses.",
 	"context.memory.cadenceToolCalls": "Maximum number of tool uses between memory updates.",
 	"context.memory.trajectorySteps": "How many recent steps PanCode considers when updating memory.",
@@ -184,12 +176,10 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"interface.desktopNotifications":
 		"Get a desktop alert when work finishes or PanCode needs your approval. The alert never includes your conversation.",
 	"safety.review.enabled": "After PanCode changes files, ask a read-only reviewer to check the work.",
-	"safety.review.connection": "Connection used for the review. Leave blank to use the chat connection.",
 	"safety.review.cadenceToolCalls":
 		"Also review during a long turn after this many tool uses; leave blank for an end-of-turn review only.",
 	"integrations.providerPackages":
 		"Additional provider runtime packages loaded when PanCode starts. Install and enable only packages you trust.",
-	"context.compaction.model": "Model used to summarize older conversation. Leave blank to use the chat model.",
 	"context.compaction.systemPrompt":
 		"Optional file with custom summarizing instructions. Leave blank for PanCode's built-in instructions.",
 	"integrations.externalAgents.defaults.connectTimeoutMs": "How long to wait for a delegated agent to connect.",
@@ -293,7 +283,6 @@ export const SETTINGS_HELP_BY_ID: Partial<Record<string, string>> = {
 		"Supported terminals show a brief desktop alert. Alerts never include your prompt, file paths, or model output.",
 	"safety.review.enabled":
 		"The reviewer reads the files changed during the turn and reports blockers in the transcript. It runs in interactive sessions only.",
-	"safety.review.connection": "Choose a connection for the reviewer. Leave blank to use the current chat connection.",
 	"safety.review.cadenceToolCalls":
 		"Set a tool count to check work during a long turn. Leave blank to review only when the turn ends.",
 	"interface.keybindings":
@@ -525,10 +514,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"History mining",
 		"Let the memory model read the repository's earlier sessions while this one is idle and file the lessons it finds. Off by default; pancode memory consolidate tidies the store without a model call either way.",
 	],
-	"context.memory.thinkingLevel": [
-		"Memory thinking",
-		"How much the memory model reasons before it writes a memory step. Off, the default, asks for no reasoning; reasoning spends the memory output budget, and a model that cannot use the chosen level gets its nearest supported one, as in chat.",
-	],
 	"interface.exitSummary": [
 		"Session summary on exit",
 		"Print a summary of the session when PanCode exits. Output detail sizes it: compact a few rows, standard a fact table, detailed up to the terminal's height. Off prints only how to resume.",
@@ -588,14 +573,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	"safety.judge.enabled": [
 		"Safety judge",
 		"At autonomy default, a model reviews each call that would need your approval against your own messages, then runs it or refuses it back to PanCode with a reason. It asks you when it cannot decide, and after 3 refusals in a row or 20 in a session. User settings only.",
-	],
-	"safety.judge.connection": [
-		"Safety judge connection",
-		"Connection the safety judge asks. Leave blank to use the chat connection. User settings only.",
-	],
-	"safety.judge.model": [
-		"Safety judge model",
-		"Model the safety judge asks. Leave blank to use the chat model, or the judge connection's default model. User settings only.",
 	],
 	"safety.judge.environment": [
 		"Safety judge environment",
@@ -688,18 +665,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	"chat.steering.triage.enabled": [
 		"Steering triage",
 		"Experimental. Once messages queued during a run settle, a side model reads them: an unrelated task waits for the end of the turn and a confident stop may interrupt the run. Off, every queued message lands where your key put it.",
-	],
-	"chat.steering.triage.connection": [
-		"Steering triage connection",
-		"Connection the triage round uses. Empty uses the session's active connection.",
-	],
-	"chat.steering.triage.model": [
-		"Steering triage model",
-		"Model the triage round asks on that connection. Empty uses the connection's default model.",
-	],
-	"chat.steering.triage.thinkingLevel": [
-		"Steering triage thinking",
-		"How much the triage model reasons before it labels the queue. Off, the default, asks for no reasoning; a model that cannot use the chosen level gets its nearest supported one, as in chat.",
 	],
 	"chat.steering.triage.minQueued": [
 		"Steering triage queue size",

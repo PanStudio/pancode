@@ -410,8 +410,7 @@ export function compareConfiguredModelProfiles(
 		if (settings.chat.connection === connection.id && settings.chat.model?.trim()) models.add(settings.chat.model.trim());
 		for (const route of [
 			settings.fleet.default,
-			...WORKER_SLOTS.flatMap((slot) => presetRoute(settings, slot) ?? []),
-			settings.context.memory,
+			...[...WORKER_SLOTS, "memory" as const].flatMap((slot) => presetRoute(settings, slot) ?? []),
 		]) {
 			if (route.connection === connection.id && route.model?.trim()) models.add(route.model.trim());
 		}

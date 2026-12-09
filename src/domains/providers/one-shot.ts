@@ -7,6 +7,7 @@
  */
 
 import type { CallObservation } from "../../core/call-failure.js";
+import type { ThinkingLevel } from "../../core/defaults.js";
 
 export interface LlmRequestUsage {
 	/** True only when fields were read directly from provider usage, including explicit zero (#434). */
@@ -58,6 +59,8 @@ export type OneShotPort = (request: {
 	engine?: string;
 	connectionId: string;
 	model: string | null;
+	/** The level the round asks; absent asks for off. */
+	thinkingLevel?: ThinkingLevel;
 	system: string;
 	user: string;
 	schema?: object;

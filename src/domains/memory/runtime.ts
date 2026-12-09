@@ -114,7 +114,7 @@ interface MemoryRuntimeInfrastructure {
 	 */
 	foldPlanner?(): {
 		live: FoldPlannerView;
-		compaction: { readonly provider?: string | undefined; readonly model?: string | null | undefined };
+		compaction: { readonly provider?: string | undefined; readonly slotted?: boolean };
 	};
 	/** Preparation can use its own route before an actor exists; offers still require the actual compactor's fit. */
 	observerHistoryTokens?(): number;

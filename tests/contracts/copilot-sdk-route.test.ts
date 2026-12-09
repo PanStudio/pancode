@@ -1127,8 +1127,7 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	const connection = { id: "copilot-memory", runtime: "copilot-sdk", defaultModel: "three-levels" };
 	settings.connections = [connection];
-	settings.context.memory.connection = connection.id;
-	settings.context.memory.model = "three-levels";
+	settings.presets = { use: "side", side: { memory: `${connection.id}/three-levels` } };
 	const bundle = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	// A side call leaves an empty spare that opens on its own time (PV-2), so the newest session may be that spare.
 	const asked = () => [...fake().sessions].reverse().find((session) => session.prompts.length > 0);
@@ -3534,13 +3533,8 @@ test("steering triage at thinking off on a Copilot model that cannot turn thinki
 	settings.connections = [connection];
 	settings.chat.connection = connection.id;
 	settings.chat.model = "three-levels";
-	settings.chat.steering.triage = {
-		...settings.chat.steering.triage,
-		enabled: true,
-		connection: connection.id,
-		model: "three-levels",
-		thinkingLevel: "off",
-	};
+	settings.chat.steering.triage = { ...settings.chat.steering.triage, enabled: true };
+	settings.presets = { use: "side", side: { triage: `${connection.id}/three-levels:off` } };
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
 	ok((await copilotSdkRuntime.probe(connection as ConnectionDescriptor, {} as ProbeContext)).ok);

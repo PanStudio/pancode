@@ -12,6 +12,7 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { SystemOneUse } from "../../core/defaults.js";
+import { sideRoute } from "../../core/presets.js";
 import { BUILTIN_RUNTIME_BOOT_MANIFEST, findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
 
@@ -89,12 +90,13 @@ export function resolveChoice(settings: Readonly<PancodeSettings>, name: string 
 		return { kind: "engine", name, engine: { kind: "llm", connection, ...(model ? { model } : {}) } };
 	}
 	if (name === "memory") {
-		const { connection, model } = settings.context.memory;
-		if (!connection || !model) {
+		const { connection, model, source } = sideRoute(settings, "memory");
+		if (source !== "slot" || !connection || !model) {
 			return {
 				kind: "unavailable",
 				name,
-				problem: "context.memory names no connection and model, and memory never falls back to the chat route",
+				problem:
+					"the active preset's memory slot names no connection and model, and memory never falls back to the chat route",
 			};
 		}
 		return { kind: "engine", name, engine: { kind: "llm", connection, model } };

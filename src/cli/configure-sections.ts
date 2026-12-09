@@ -14,8 +14,8 @@ import {
 import type { FundingBinding, FundingPool } from "../core/funding-config.js";
 import { FUNDING_ID_PATTERN, FUNDING_PAYERS, FUNDING_PERIODS, isInstitutionalPool } from "../core/funding-config.js";
 import { resolvePackageRoot } from "../core/package-root.js";
-import { presetNames } from "../core/presets.js";
-import { getAtPath, resolveMemoryRoute } from "../core/session-routing.js";
+import { presetNames, sideRoute } from "../core/presets.js";
+import { getAtPath } from "../core/session-routing.js";
 import { SHARED_SETTINGS_AREAS, type SharedSettingsAreaId, settingsPlacementForPath } from "../core/settings-areas.js";
 import { formatControlValue, orderSettingsEntries, type SettingControl } from "../core/settings-controls.js";
 import { renderUsdLimit } from "../core/telemetry/render.js";
@@ -435,26 +435,24 @@ const CONTENT_PARTS = {
 	context: {
 		fields: () => {
 			const settings = readSettings();
-			const memoryRoute = resolveMemoryRoute(settings);
+			const memoryRoute = sideRoute(settings, "memory");
 			return [
 				["Auto-compaction", onOff(settings.context.compaction.auto)],
 				["Compaction threshold", String(settings.context.compaction.threshold)],
-				["Compaction model", settings.context.compaction.model ?? "(chat model)"],
 				["Working-set eviction", onOff(settings.context.workingSet.enabled)],
 				["Tool result cap (bytes)", String(settings.context.toolResultMaxBytes)],
 				[
 					"Memory connection",
-					`${memoryRoute.source === "chat" ? "Chat route (no memory model set): " : ""}${memoryRoute.connection ?? "(unset)"}`,
+					`${memoryRoute.source === "chat" ? "Chat route (preset sets no memory slot): " : ""}${memoryRoute.connection ?? "(unset)"}`,
 				],
-				["Memory model", memoryRoute.model ?? (memoryRoute.source === "chat" ? "(unset)" : "(connection default)")],
+				["Memory model", memoryRoute.model ?? "(unset)"],
 				["Proactive memory", onOff(settings.context.memory.enabled)],
 			];
 		},
 		actions: [
 			{
 				label: "Choose the proactive-memory model",
-				controlPath: "context.memory.connection",
-				hint: "optional; with no memory model set, memory uses the chat route",
+				hint: "writes the active preset's memory slot; unset, memory uses the chat route",
 				run: async (io) => assignConnection(io, "memory"),
 			},
 		],
@@ -802,8 +800,6 @@ const GUIDED_CONTROL_PATHS = new Set([
 	"chat.model",
 	"fleet.default.connection",
 	"fleet.default.model",
-	"context.memory.connection",
-	"context.memory.model",
 	"safety.autonomy",
 	"fleet.permissions.mode",
 	"safety.limits.sessionCostUsd",

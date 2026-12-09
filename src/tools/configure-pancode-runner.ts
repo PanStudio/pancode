@@ -45,7 +45,6 @@ const AUTONOMY_REFUSAL = "autonomy is changed only by the operator through /sett
 const COUPLED_MODEL_BY_CONNECTION: Readonly<Record<string, string>> = {
 	"chat.connection": "chat.model",
 	"fleet.default.connection": "fleet.default.model",
-	"context.memory.connection": "context.memory.model",
 };
 
 function coupledModelPaths(changes: ReadonlyArray<ConfigurePancodeChange>): string[] {

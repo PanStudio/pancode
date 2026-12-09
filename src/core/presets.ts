@@ -109,6 +109,60 @@ export function presetAgentPin(
 	return activePreset(settings)?.agents?.[agentId];
 }
 
+/** The roles that run beside the chat plane: on their preset slot when the active preset sets it, else on the chat route. */
+export const SIDE_SLOTS = ["memory", "compaction", "judge", "triage"] as const satisfies ReadonlyArray<PresetSlot>;
+export type SideSlot = (typeof SIDE_SLOTS)[number];
+export const isSideSlot = (slot: PresetSlot): slot is SideSlot => (SIDE_SLOTS as ReadonlyArray<string>).includes(slot);
+
+/** `slot` when the active preset sets the slot, `chat` when the role follows the chat route. */
+export type SideRoute = {
+	model: string | null;
+	/** The slot's `:thinking` suffix; null asks for off. */
+	thinkingLevel: ThinkingLevel | null;
+} & ({ source: "slot"; connection: string } | { source: "chat"; connection: string | null });
+
+/**
+ * The one route a side role resolves: the active preset's slot, its model defaulting to the connection's, else the
+ * chat route. The slot is the only place these routes are configured.
+ */
+export function sideRoute(
+	settings: Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections">>,
+	slot: SideSlot,
+): SideRoute {
+	const route = presetRoute(settings, slot);
+	if (route === null) {
+		return {
+			connection: settings.chat.connection ?? null,
+			model: settings.chat.model ?? null,
+			thinkingLevel: null,
+			source: "chat",
+		};
+	}
+	const model = route.model ?? settings.connections.find((entry) => entry.id === route.connection)?.defaultModel ?? null;
+	return { connection: route.connection, model, thinkingLevel: route.thinkingLevel, source: "slot" };
+}
+
+/**
+ * Point the active preset's slot at `connection/model`, keeping the slot's `:thinking` suffix. A side role's route
+ * lives only in a preset, so with none active there is nowhere to write it and the caller is told so.
+ */
+export function setActivePresetSlot(
+	settings: Pick<PancodeSettings, "presets">,
+	slot: PresetSlot,
+	connection: string,
+	model: string | null,
+): void {
+	const name = settings.presets.use;
+	const body = name === null ? undefined : settings.presets[name];
+	if (name === null || !isRecord(body)) {
+		throw new Error(
+			`the ${slot} route is a preset slot and no preset is active; set presets.use, or add ${slot}: ${connection}${model ? `/${model}` : ""} to a preset`,
+		);
+	}
+	const thinking = presetRoute(settings, slot)?.thinkingLevel;
+	(body as PresetBody)[slot] = `${connection}${model ? `/${model}` : ""}${thinking ? `:${thinking}` : ""}`;
+}
+
 /** The slot an agent dispatches on: the active preset's pin, else the built-in table, else `workers`. */
 export function agentSlot(settings: Readonly<Pick<PancodeSettings, "presets">>, agentId: string): PresetSlot {
 	return presetAgentPin(settings, agentId) ?? AGENT_SLOTS[agentId] ?? "workers";
@@ -122,12 +176,6 @@ export function agentRoute(
 ): { slot: PresetSlot; route: SlotRoute | null } {
 	const resolved = slot ?? agentSlot(settings, agentId);
 	return { slot: resolved, route: presetRoute(settings, resolved) };
-}
-
-/** `connection/model` text of a slot's route, for consumers that read a model reference. */
-export function presetModelRef(settings: Readonly<Pick<PancodeSettings, "presets">>, slot: PresetSlot): string | null {
-	const route = presetRoute(settings, slot);
-	return route === null ? null : route.model === null ? route.connection : `${route.connection}/${route.model}`;
 }
 
 export function isPresetSlot(value: string): value is PresetSlot {
