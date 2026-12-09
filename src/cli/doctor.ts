@@ -844,7 +844,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 		projectRoot === path.resolve(workspaceRoot)
 			? []
 			: [{ ok: true, level: "info", name: "project root", detail: `${projectRoot} (from ${workspaceRoot})` }];
-	const installRoot = installRootFinding();
+	const installRoot = untouched ? null : installRootFinding();
 	const storageChecks = untouched
 		? []
 		: [
