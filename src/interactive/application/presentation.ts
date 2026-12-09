@@ -332,6 +332,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		...(deps.getSessionId ? { getSessionId: deps.getSessionId } : {}),
 		stateDir: deps.stateDir,
 		interactiveTty: () => process.stdout.isTTY === true,
+		notify: (text) => notify("warning", text, "panterm-lane-tabs"),
 	});
 	getTerminationCoordinator().onDrain(() => pantermLaneTabs.dispose());
 	const terminalColors = followTerminalColors(tui);
