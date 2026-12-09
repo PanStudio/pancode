@@ -47,7 +47,6 @@ const SLOW_FIRST = [
 	"tests/contracts/compaction-core.test.ts",
 	"tests/contracts/dispatch-lifecycle.test.ts",
 	"tests/contracts/bootstrap-grounding.test.ts",
-	"tests/contracts/mux-private-host.test.ts",
 	"tests/contracts/copilot-sdk-route.test.ts",
 	"tests/contracts/safety-gates.test.ts",
 	"tests/contracts/acp-protocol.test.ts",
