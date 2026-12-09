@@ -647,12 +647,9 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	const tombstones = createTombstoneShelf();
 	// Batches handed to the engine and not yet injected; `inFlight` holds their members flat.
 	const handed = createHandedBatches();
-	const takeTombstones = tombstones.take;
-	const restoreTombstones = tombstones.restore;
 	const nextBatchId = (): string => `batch_${++batchSeq}`;
 	// Host messages waiting for the next tool-batch boundary.
 	const host = createHostLane(state);
-	const dropHost = host.drop;
 	const isUnheldOperatorSteer = (entry: QueuedChatMessage): boolean =>
 		entry.kind === "steer" && entry.constraints === undefined && entry.origin === undefined;
 	const mail = createOperatorMailController({
@@ -667,6 +664,10 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 
 	const emitQueueUpdate = (): void => {
 		deps.emitQueueUpdateEvent(queue.map((entry) => ({ ...entry })));
+	};
+	const publishChange = (): void => {
+		queueGeneration += 1;
+		emitQueueUpdate();
 	};
 
 	const toAgentMessage = (text: string): AgentMessage =>
@@ -709,8 +710,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		if (heldFor === "operator" && options?.origin === undefined) typedAfterStop.add(entry);
 		if (options?.front === true) queue.unshift(entry);
 		else queue.push(entry);
-		queueGeneration += 1;
-		emitQueueUpdate();
+		publishChange();
 		report({ type: "queued", entry: { ...entry } });
 		notifySteerArrival(entry);
 		return { ...entry };
@@ -762,7 +762,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			if (!head) continue;
 			const operator = isOperatorEntry(head);
 			const batch = operator
-				? buildOperatorBatch(run, framedOnce ? [] : takeTombstones(), now(), kind, nextBatchId())
+				? buildOperatorBatch(run, framedOnce ? [] : tombstones.take(), now(), kind, nextBatchId())
 				: peerBatch(head, kind, nextBatchId());
 			if (operator) framedOnce = true;
 			const message = toAgentMessage(batch.renderedText);
@@ -772,9 +772,8 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			else agent.followUp(message);
 			for (const entry of run) report({ type: "delivered", entry: { ...entry }, point, waitedMs: waited(entry) });
 		}
-		queueGeneration += 1;
 		mail.syncGrace();
-		emitQueueUpdate();
+		publishChange();
 		return due.length;
 	};
 
@@ -783,13 +782,26 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		queue.splice(at, 1);
 		tombstones.clear();
 		const riding = queue.filter((entry) => entry.constraints === undefined).length;
-		queueGeneration += 1;
-		emitQueueUpdate();
+		publishChange();
 		deps.emitNotice(strandedNotice(afterStop, riding, first));
 		deps.emitQueuedUserTurn(deliveryOf(peerBatch(first, first.kind, nextBatchId())));
 		removed([first], "resubmitted");
 		await deps.submit(first.text, singleResubmitOptions(first));
 		return true;
+	};
+
+	// A prompt that never started: its entries return to the head of the queue.
+	const requeueAtHead = (entries: OwnedQueuedMessage[], holdOperator: boolean | undefined): void => {
+		queue.unshift(...entries);
+		publishChange();
+		reportReturned(entries, "prompt-not-started");
+		if (holdOperator !== true) return;
+		// An operator stop arrived while the prompt waited: an earlier settle may have released an empty queue, so the
+		// returned entries are held again until the operator acts, and no peer prompt carries them meanwhile.
+		heldFor = "operator";
+		typedAfterStop = new WeakSet();
+		reportHeld("operator-stop");
+		announceHeld();
 	};
 
 	return {
@@ -818,11 +830,10 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			if (queue[idx]?.origin !== undefined && (reason === "to-editor" || reason === "sent-now")) return null;
 			const [entry] = queue.splice(idx, 1);
 			if (entry && reason === "removed" && !fromMachine(entry)) {
-				restoreTombstones([{ shortId: entry.shortId, enqueuedAt: entry.enqueuedAt, status: "withdrawn" }]);
+				tombstones.restore([{ shortId: entry.shortId, enqueuedAt: entry.enqueuedAt, status: "withdrawn" }]);
 			}
-			queueGeneration += 1;
 			mail.syncGrace();
-			emitQueueUpdate();
+			publishChange();
 			if (entry && fromMachine(entry)) retire([entry], "the operator removed it", reason === "removed");
 			else if (entry) removed([entry], reason);
 			return entry ?? null;
@@ -834,8 +845,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			const [entry] = queue.splice(idx, 1);
 			if (!entry) return false;
 			queue.splice(target, 0, entry);
-			queueGeneration += 1;
-			emitQueueUpdate();
+			publishChange();
 			return true;
 		},
 		setEntryKind(id, kind) {
@@ -846,8 +856,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			entry.kind = kind;
 			entry.pinned = true;
 			entry.revision += 1;
-			queueGeneration += 1;
-			emitQueueUpdate();
+			publishChange();
 			report({ type: "relabeled", entry: { ...entry }, by: "operator" });
 			if (kind === "steer") mail.wakeNow();
 			else mail.syncGrace();
@@ -860,8 +869,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			// Replaced, not merged: a later label verdict must not inherit the confidence an earlier round recorded.
 			entry.labels = { ...labels };
 			if (kind !== undefined && entry.pinned !== true) entry.kind = kind;
-			queueGeneration += 1;
-			emitQueueUpdate();
+			publishChange();
 			report({ type: "relabeled", entry: { ...entry }, by: "producer" });
 			if (entry.kind === "steer" && previousKind !== "steer") mail.wakeNow();
 			else mail.syncGrace();
@@ -873,12 +881,11 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			if (refused !== null || !entry) return { ok: false, reason: refused ?? "not-found" };
 			const oldShortId = entry.shortId;
 			entry.shortId = ++shortIdSeq;
-			restoreTombstones([
+			tombstones.restore([
 				{ shortId: oldShortId, enqueuedAt: entry.enqueuedAt, status: "replaced", replacedByShortId: entry.shortId },
 			]);
 			rewriteEntry(entry, expansion?.text ?? nextText, nextText, expansion);
-			queueGeneration += 1;
-			emitQueueUpdate();
+			publishChange();
 			report({ type: "edited", entry: { ...entry }, replacedShortId: oldShortId });
 			notifySteerArrival(entry);
 			return { ok: true, entry: { ...entry } };
@@ -888,15 +895,14 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			if (!entry || fromMachine(entry) || entry.constraints !== undefined) return false;
 			entry.pinned = pinned;
 			entry.revision += 1;
-			queueGeneration += 1;
-			emitQueueUpdate();
+			publishChange();
 			report({ type: "relabeled", entry: { ...entry }, by: "operator" });
 			if (pinned && entry.kind === "steer") mail.wakeNow();
 			return true;
 		},
 		clearQueuedMirror(): QueuedChatMessage[] {
 			const drained = [...inFlight.splice(0, inFlight.length), ...queue.splice(0, queue.length)];
-			dropHost();
+			host.drop();
 			mail.clearGrace();
 			heldFor = null;
 			announcedHeld = 0;
@@ -917,7 +923,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		},
 		handOverAtFinishTurn(final) {
 			// A host message rides only a boundary the run continues past; at its final turn it would carry a finished run on.
-			if (final) dropHost();
+			if (final) host.drop();
 			const agent = state.runtime?.agent;
 			if (!agent || heldFor !== null) return;
 			const steered = handOver(agent, "steer", "finish-turn");
@@ -930,7 +936,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		},
 		handOverBeforePrompt(agent, options) {
 			// A host message belongs to the run that queued it; a new prompt starts past it.
-			dropHost();
+			host.drop();
 			const wasHeld = heldFor !== null;
 			if (heldFor !== "operator" || options?.keepOperatorHold !== true) {
 				if (heldFor !== null) reportReleased();
@@ -947,35 +953,24 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			if (expectedHeadId !== undefined && head.id !== expectedHeadId) return null;
 			const members = leadingOperatorSegment(queue, 0, () => true);
 			for (const entry of members) queue.splice(queue.indexOf(entry), 1);
-			const built = buildOperatorBatch(members, takeTombstones(), now(), dominantKind(members), nextBatchId());
+			const built = buildOperatorBatch(members, tombstones.take(), now(), dominantKind(members), nextBatchId());
 			const batch: PromptBatch = { ...built, originSessionId: sessionOf() };
-			queueGeneration += 1;
 			mail.syncGrace();
-			emitQueueUpdate();
+			publishChange();
 			removed(members, "sent-now");
 			return batch;
 		},
 		requeueUnstartedBatch(batch, options) {
-			queue.unshift(...batch.entries);
-			restoreTombstones(batch.tombstones);
-			queueGeneration += 1;
-			emitQueueUpdate();
-			reportReturned(batch.entries, "prompt-not-started");
-			if (options?.holdOperator !== true) return;
-			// An operator stop arrived while the prompt waited: an earlier settle may have released an empty queue, so the
-			// returned entries are held again until the operator acts, and no peer prompt carries them meanwhile.
-			heldFor = "operator";
-			typedAfterStop = new WeakSet();
-			reportHeld("operator-stop");
-			announceHeld();
+			tombstones.restore(batch.tombstones);
+			requeueAtHead(batch.entries, options?.holdOperator);
 		},
 		generation: () => queueGeneration,
 		onRunCancelled({ hold, preserve = false, settle = false }) {
-			dropHost();
+			host.drop();
 			mail.clearGrace();
 			const changed = inFlight.length > 0 || queue.length > 0;
 			reportReturned(inFlight, "run-cancelled");
-			restoreTombstones(handed.drain());
+			tombstones.restore(handed.drain());
 			queue.unshift(...inFlight.splice(0, inFlight.length));
 			queueGeneration += 1;
 			if (!hold && !preserve) {
@@ -997,17 +992,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			state.runtime?.agent.clearAllQueues();
 			if (changed) emitQueueUpdate();
 		},
-		requeueUnstarted(entry, options) {
-			queue.unshift(owned(entry));
-			queueGeneration += 1;
-			emitQueueUpdate();
-			reportReturned([entry], "prompt-not-started");
-			if (options?.holdOperator !== true) return;
-			heldFor = "operator";
-			typedAfterStop = new WeakSet();
-			reportHeld("operator-stop");
-			announceHeld();
-		},
+		requeueUnstarted: (entry, options) => requeueAtHead([owned(entry)], options?.holdOperator),
 		reportDropped,
 		settleSubmit(promptStarted) {
 			// Tombstones clear when a run settles, but survive a prompt that never started and requeued its batch.
@@ -1037,8 +1022,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 				const idx = queue.findIndex((candidate) => candidate.text === text);
 				const entry = idx >= 0 ? queue.splice(idx, 1)[0] : undefined;
 				if (!entry) return null;
-				queueGeneration += 1;
-				emitQueueUpdate();
+				publishChange();
 				batch = soloBatch(entry, now(), nextBatchId());
 			}
 			// The engine just injected this message into the run: this is the
@@ -1059,12 +1043,11 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			const admit = afterStop ? (entry: QueuedChatMessage) => typedAfterStop.has(entry) : () => true;
 			const members = leadingOperatorSegment(queue, start, admit);
 			for (const entry of members) queue.splice(queue.indexOf(entry), 1);
-			const built = buildOperatorBatch(members, takeTombstones(), now(), dominantKind(members), nextBatchId());
+			const built = buildOperatorBatch(members, tombstones.take(), now(), dominantKind(members), nextBatchId());
 			const batch: PromptBatch = { ...built, originSessionId: sessionOf() };
 			// A queued template turn is never framed into another prompt; it waits for its own settle.
 			const riding = queue.filter((entry) => entry.constraints === undefined).length;
-			queueGeneration += 1;
-			emitQueueUpdate();
+			publishChange();
 			deps.emitNotice(strandedNotice(afterStop, riding, head));
 			removed(members, "resubmitted");
 			const paths = unionReferencedPaths(members);
@@ -1094,7 +1077,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			handed.drain();
 			tombstones.clear();
 			if (options?.keepOperator !== true) shortIdSeq = 0;
-			dropHost();
+			host.drop();
 			mail.clearGrace();
 			echoes.clear();
 			heldFor = null;
@@ -1104,8 +1087,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 				typedAfterStop = new WeakSet();
 				reportHeld("session-move");
 			} else announcedHeld = 0;
-			queueGeneration += 1;
-			emitQueueUpdate();
+			publishChange();
 		},
 	};
 }
