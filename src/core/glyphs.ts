@@ -103,6 +103,16 @@ const UNICODE_GLYPHS = {
 	spark: "▁▂▃▄▅▆▇█",
 	// Horizontal 1/8th-block frontier ramp (left-filled, 1/8 to 8/8) for sub-cell context meters.
 	subBar: "▏▎▍▌▋▊▉█",
+	// The context board's well: one two-column cell per glyph pair, walls, floor and the trigger marker.
+	wellCell: "██",
+	wellDense: "▓▓",
+	wellFlash: "░░",
+	wellEmpty: " ·",
+	wellTrigger: "╌╌",
+	wellWallLeft: "▕",
+	wellWallRight: "▏",
+	wellFloor: "▔",
+	wellMarker: "◂",
 	// One mark for an estimated quantity.
 	estimate: "≈",
 	// One mark for a lower bound.
@@ -231,6 +241,15 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	contextReserve: ":",
 	spark: ".:-=+*#@",
 	subBar: "....####",
+	wellCell: "[]",
+	wellDense: "##",
+	wellFlash: "::",
+	wellEmpty: " .",
+	wellTrigger: "--",
+	wellWallLeft: "|",
+	wellWallRight: "|",
+	wellFloor: "=",
+	wellMarker: "<",
 	estimate: "~",
 	atLeast: ">=",
 	info: "i",

@@ -27,6 +27,7 @@ export interface PancodeAppKeybindings {
 	"pancode.suspend": true;
 	"pancode.status.toggle": true;
 	"pancode.sidebar.toggle": true;
+	"pancode.context.board": true;
 	"pancode.session.tree": true;
 	"pancode.decisions.open": true;
 	"pancode.dispatch.background": true;
@@ -126,6 +127,15 @@ export const PANCODE_APP_KEYBINDINGS = {
 		kind: "toggle",
 		repeat: false,
 		leader: "h",
+	},
+	"pancode.context.board": {
+		defaultKeys: "alt+w",
+		label: "Context board",
+		description: "Show or hide the context board beside the fullscreen transcript",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "w",
 	},
 	"pancode.status.toggle": {
 		defaultKeys: "alt+u",

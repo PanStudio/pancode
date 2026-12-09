@@ -11,6 +11,7 @@ import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import type { WorkerEntryState } from "../../session-control/worker-stream.js";
 import type { ApplicationController } from "../application-controller.js";
 import type { ArcadeSession } from "../arcade-overlay.js";
+import type { ContextBoard } from "../context-board.js";
 import type { createDetachedBatchWake } from "../detached-batch-wake.js";
 import type { EditorSubmitController } from "../editor-submit.js";
 import type { createExitSummaryCollector } from "../exit-summary-collector.js";
@@ -109,6 +110,7 @@ export interface ApplicationScope {
 	readonly sidebarNav: SidebarNavController;
 	/** Managed-window Projects/Fleet side rail when host-eligible; null otherwise. */
 	readonly sidebarRail: SidebarRail | null;
+	readonly contextBoard: ContextBoard | null;
 
 	readonly appExtensions: ReturnType<typeof createAppExtensions>;
 	readonly appPresentation: ReturnType<typeof createAppPresentation>;

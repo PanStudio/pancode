@@ -94,6 +94,8 @@ export interface InteractiveInputRuntimeDeps {
 		toggleSidebar?(options?: { readonly fromLeader?: boolean }): boolean;
 		/** Currently rendered column width of the pinned side rail (`0` when hidden or unmounted). */
 		getSideRailWidth?(): number;
+		/** Show or hide the context board, or say why it cannot show. */
+		toggleContextBoard(): void;
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
 		/** Jump to an internal panel (Chat | Agents | Tasks | Board | Views); the open panel's own key returns to Chat. */
@@ -457,6 +459,7 @@ function buildKeyActionDeps(
 		...(deps.actions.toggleSidebar
 			? { toggleSidebar: () => deps.actions.toggleSidebar?.(fromLeader ? { fromLeader: true } : undefined) ?? false }
 			: {}),
+		toggleContextBoard: deps.actions.toggleContextBoard,
 		openDecisions: deps.overlay.openDecisionsOverlayState,
 		backgroundDispatch: deps.actions.backgroundActiveDispatch,
 		openModelSelector: deps.overlay.openModelOverlayState,

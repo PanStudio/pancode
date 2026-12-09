@@ -791,6 +791,7 @@ Three rules cover every key:
 | `Alt+O` | `o` | Cycle output detail: compact, standard, detailed | |
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
 | `Alt+H` | `h` | Expand or collapse the Projects/Fleet side rail, mounted in fullscreen mode inside PanTerm | |
+| `Alt+W` | `w` | Show or hide the context board beside the fullscreen transcript: the window as a well of cached and re-prefilled blocks | |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
 | `Alt+1` | `1` | Switch to the Chat panel | |
 | `Alt+2` | `2` | Switch to the Agents panel | `/fleet` |

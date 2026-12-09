@@ -20,6 +20,8 @@ export interface LayoutParts {
 	chat: TranscriptComponent;
 	/** Optional managed-window left side rail (fullscreen only; never mounted in regular mode). */
 	sideRail?: Component;
+	/** A panel the fullscreen transcript shares its rows with on the right while it is shown. */
+	transcriptSide?: TranscriptSide;
 	/** An extension workspace's board band; empty unless a workspace places one there. */
 	workspace?: Component;
 	pending?: Component;
@@ -41,6 +43,40 @@ export interface LayoutOptions {
 	 * blank below the footer (FX-10).
 	 */
 	requestFullRedraw?: () => void;
+}
+
+/** A panel drawn beside the fullscreen transcript at the transcript viewport's height. */
+export interface TranscriptSide {
+	render(width: number, rows: number): string[];
+	invalidate(): void;
+	shown(): boolean;
+	onShownChange(listener: () => void): void;
+}
+
+const FILL = { basis: 0, grow: 1, shrink: 1, minSize: 1 } as const;
+
+/**
+ * The transcript, beside `side` while it is shown. Hidden, the row holds the transcript alone: a split measures every
+ * child's natural height, which for the transcript is all of its rows, so only a shown side pays for that.
+ */
+function transcriptRow(transcript: ScrollView, side: TranscriptSide | undefined): Component {
+	if (!side) return transcript;
+	const row = new VStack();
+	const split = new HStack();
+	split.addChild(transcript, { ...FILL, minSize: 20 });
+	// The viewport's height from the last layout: toggling the side changes the transcript's width, never its rows.
+	const panel: Component = {
+		render: (width) => side.render(width, transcript.viewportHeight),
+		invalidate: () => side.invalidate(),
+	};
+	split.addChild(panel, { basis: "auto", grow: 0, shrink: 0, minSize: 0 });
+	const place = (): void => {
+		row.clear();
+		row.addChild(side.shown() ? split : transcript, FILL);
+	};
+	place();
+	side.onShownChange(place);
+	return row;
 }
 
 /** An ordinary dock expands in flow; a page takes over the regular screen's existing viewport. */
@@ -336,9 +372,10 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	dock.addChild(parts.editor, { shrink: 1, minSize: 3 });
 	for (const part of footerStack) dock.addChild(part, { shrink: 1, minSize: 1 });
 	const root = new VStack();
+	const row = transcriptRow(transcript, parts.transcriptSide);
 	if (parts.sideRail) {
 		const body = new VStack();
-		body.addChild(transcript, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
+		body.addChild(row, FILL);
 		body.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
 		const columns = new HStack();
 		columns.addChild(parts.sideRail, {
@@ -351,7 +388,7 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 		columns.addChild(body, { basis: 0, grow: 1, shrink: 1, minSize: 20 });
 		root.addChild(columns, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
 	} else {
-		root.addChild(transcript, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
+		root.addChild(row, FILL);
 		root.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
 	}
 	return { root, transcript };

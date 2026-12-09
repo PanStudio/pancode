@@ -214,6 +214,17 @@ export function createAppInput(scope: ApplicationScope) {
 						getSideRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
 					}
 				: {}),
+			toggleContextBoard: () => {
+				const board = scope.contextBoard;
+				if (board?.toggle()) return;
+				notify(
+					"info",
+					board
+						? "The context board needs a wider terminal."
+						: "The context board shows beside the fullscreen transcript: set interface.mode to fullscreen.",
+					"keyboard:context-board",
+				);
+			},
 			selectPanel: (panel) => panelRouter.toggle(panel),
 			canSwitchPanel: () => panelRouter.canSwitch(),
 			hasApprovalCommand: () => commandClipboard.latest() !== null,

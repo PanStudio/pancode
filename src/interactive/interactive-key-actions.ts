@@ -20,6 +20,7 @@ export interface KeyBindingDeps {
 	toggleStatus: () => void;
 	/** Managed-window Projects/Fleet side rail: expand or collapse on demand. */
 	toggleSidebar?: () => boolean;
+	toggleContextBoard: () => void;
 	openDecisions: () => void;
 	backgroundDispatch: () => void;
 	openModelSelector: () => void;
@@ -97,6 +98,9 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 			return true;
 		case "pancode.sidebar.toggle":
 			return deps.toggleSidebar?.() ?? false;
+		case "pancode.context.board":
+			deps.toggleContextBoard();
+			return true;
 		case "pancode.thinking.cycle":
 			deps.cycleThinking();
 			return true;
