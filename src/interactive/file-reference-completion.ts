@@ -273,7 +273,8 @@ function ranked(
 	scopeDepth = 0,
 ): FileCandidate[] {
 	const query = typed.toLowerCase();
-	const scored: Array<{ candidate: FileCandidate; score: number }> = [];
+	// The best rows so far, in order: a keystroke over a 100k-file tree scores every candidate but sorts only these.
+	const best: Array<{ candidate: FileCandidate; score: number }> = [];
 	for (const candidate of pool) {
 		const folderPenalty = folders.length > 0 ? folderCost(candidate.folders, folders) : 0;
 		if (folderPenalty < 0) continue;
@@ -291,10 +292,17 @@ function ranked(
 			(related.has(candidate.isDirectory ? candidate.path : candidate.parent) ? RELATED_BONUS : 0) -
 			(typed !== query && candidate.base.startsWith(typed) ? TYPED_CASE_BONUS : 0) +
 			Math.min(candidate.name.length - query.length, 20) / 2;
-		scored.push({ candidate, score });
+		let at = best.length;
+		for (; at > 0; at -= 1) {
+			const than = best[at - 1];
+			if (than === undefined || score > than.score || (score === than.score && candidate.path > than.candidate.path))
+				break;
+		}
+		if (at === MAX_COMPLETION_ROWS) continue;
+		best.splice(at, 0, { candidate, score });
+		if (best.length > MAX_COMPLETION_ROWS) best.pop();
 	}
-	scored.sort((a, b) => a.score - b.score || (a.candidate.path < b.candidate.path ? -1 : 1));
-	return scored.slice(0, MAX_COMPLETION_ROWS).map((entry) => entry.candidate);
+	return best.map((entry) => entry.candidate);
 }
 
 /** One folder's entries as a file manager lists them: tracked folders, tracked files, then the untracked. */
