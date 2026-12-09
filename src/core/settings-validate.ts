@@ -1201,7 +1201,6 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			"autoUpdate",
 			"guiTurnCapacity",
 			"home",
-			"panes",
 			"keybindings",
 		]);
 		if ("frameRate" in ui) {
@@ -1239,17 +1238,6 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			if (!(key in ui)) continue;
 			const parsed = expectEnum(issues, `interface.${key}`, ui[key], allowed);
 			if (parsed !== undefined) (settings.interface as unknown as Record<string, unknown>)[key] = parsed;
-		}
-		if ("panes" in ui) {
-			if (!isRecord(ui.panes)) issues.add("interface.panes", `expected a map, got ${describe(ui.panes)}`);
-			else {
-				const panes = ui.panes;
-				issues.unknownKeys("interface.panes", panes, ["inEditorTerminal"]);
-				if ("inEditorTerminal" in panes) {
-					const parsed = expectBoolean(issues, "interface.panes.inEditorTerminal", panes.inEditorTerminal);
-					if (parsed !== undefined) settings.interface.panes.inEditorTerminal = parsed;
-				}
-			}
 		}
 		if ("keybindings" in ui)
 			settings.interface.keybindings = validateKeybindings(issues, "interface.keybindings", ui.keybindings);

@@ -441,7 +441,7 @@ The prefix is `WORKER_PROVIDER_HTTP_STATUS_MARKER` in [spec-contract.ts](../../s
 
 ## Run event journal
 
-Live dispatch events exist only in the orchestrator's memory. A second process can follow a run in flight only through a file, so every dispatched run writes each display row twice: the full row to its display feed, `<stateDir>/runs/<runId>/feed.jsonl` ([run-feed.ts](../../src/domains/dispatch/run-feed.ts)), and its structural projection to its telemetry journal at `<stateDir>/telemetry/runs/<runId>/journal.jsonl` as a `run.feed_appended` record ([run-event-journal.ts](../../src/domains/dispatch/run-event-journal.ts)). `pancode fleet view`, `fleet view --follow`, the Agents panel's live stream takeover and `/panes open logs` read the feed. None of them shares memory with the orchestrator, so `fleet view` and `/panes open logs` also work from a second terminal or over SSH. The journal's framing, rotation and seal are described in [journals](telemetry.md#journals).
+Live dispatch events exist only in the orchestrator's memory. A second process can follow a run in flight only through a file, so every dispatched run writes each display row twice: the full row to its display feed, `<stateDir>/runs/<runId>/feed.jsonl` ([run-feed.ts](../../src/domains/dispatch/run-feed.ts)), and its structural projection to its telemetry journal at `<stateDir>/telemetry/runs/<runId>/journal.jsonl` as a `run.feed_appended` record ([run-event-journal.ts](../../src/domains/dispatch/run-event-journal.ts)). `pancode fleet view`, `fleet view --follow`, and the Agents panel's live stream takeover read the feed. None of them shares memory with the orchestrator, so `fleet view` also works from a second terminal or over SSH. The journal's framing, rotation and seal are described in [journals](telemetry.md#journals).
 
 The feed is run state, like the session ledger, not telemetry. It sits in the run's state directory next to its recordings, is never shared, folded or sealed, and is removed with the run's row when the run leaves the ledger ring. The journal projection is what a sealed run scope keeps and a share can carry.
 
@@ -473,7 +473,7 @@ The feed and the journal projection are each capped at 2 MiB per run (`RUN_FEED_
 
 ### Readers
 
-`readRunFeed` reads at most the last 256 KiB (`RUN_FEED_READ_TAIL_BYTES`) of the run's feed and discards a leading partial line. It reports `truncated` when the head was skipped, the writer dropped rows, or the caller's line limit cut the result. `fleet view` keeps the newest 400 transcript lines. The Agents panel's takeover ([run-feed-fold.ts](../../src/domains/dispatch/run-feed-fold.ts)) folds each feed incrementally: it remembers the byte offset it consumed, reads at most 512 KiB per 250 ms poll, restarts a fold when a file shrinks, and keeps 600 stream rows. `/panes open logs` runs `pancode fleet view <runId> --follow --pane` on the newest run's feed.
+`readRunFeed` reads at most the last 256 KiB (`RUN_FEED_READ_TAIL_BYTES`) of the run's feed and discards a leading partial line. It reports `truncated` when the head was skipped, the writer dropped rows, or the caller's line limit cut the result. `fleet view` keeps the newest 400 transcript lines. The Agents panel's takeover ([run-feed-fold.ts](../../src/domains/dispatch/run-feed-fold.ts)) folds each feed incrementally: it remembers the byte offset it consumed, reads at most 512 KiB per 250 ms poll, restarts a fold when a file shrinks, and keeps 600 stream rows.
 
 ### Why the Agents takeover depends on it
 

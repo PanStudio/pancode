@@ -73,11 +73,10 @@ Conditional rows:
 - `interop <agent>`, `fleet host <id>` (SSH preflight cache), `harness` / `harness <file>` (`!!` per unresolved custom agent/skill/settings ref), `playbook <name>` (`WARN` on shadowed name), `reports` (`INFO` `<N> sent, <M> fixed`, listing fixed issues with release).
 - `store root`: store dir + free space ([doctor-store.ts](../../src/cli/doctor-store.ts), [store.md](panstore.md)).
 
-## External tools, PDFs, and panes
+## External tools and PDFs
 
-Tool rows cover `terminal panes` and `external tool <id>` (`asciinema`), never `error` ([doctor-programs.ts](../../src/cli/doctor-programs.ts), [resolve.ts](../../src/lib/programs/resolve.ts)):
-- `terminal panes` (PanCode's pane host) uses PanCode's pinned copy only: ``pane host <pin> (PanCode's pinned copy) at <path>`` (`OK`), ``pane host <pin> is not installed; run `pancode panes install` `` (`WARN`), or `no pinned pane host for this platform; PanCode runs without panes` (`INFO`).
-- `external tool <id>` (other tools such as `asciinema`) prefers `PATH` when version `>= minimumVersion`, else vendored copy (`INFO` when missing):
+Tool rows cover `external tool <id>` (`asciinema`), never `error` ([doctor-programs.ts](../../src/cli/doctor-programs.ts), [resolve.ts](../../src/lib/programs/resolve.ts)):
+- `external tool <id>` prefers `PATH` when version `>= minimumVersion`, else vendored copy (`INFO` when missing):
 
 | Detail | Meaning |
 | --- | --- |
@@ -88,7 +87,6 @@ Tool rows cover `terminal panes` and `external tool <id>` (`asciinema`), never `
 | ``not found (install with `pancode programs install <id>`)`` | Neither `PATH` nor vendored copy resolves. |
 | `not installed and no pinned asset for this platform (<platform>)` | No upstream pinned asset for host platform. |
 
-- `panes ...` ([doctor-panes.ts](../../src/cli/doctor-panes.ts)): Outside PanCode's own pane host, emits only `panes mode`. Inside PanCode's own pane host, emits 4 non-error rows (`panes mode`, `panes socket`, `panes binary`, `panes journal dir`).
 - `pdf attachments`: checks `pdftotext` + `pdfinfo` on `PATH` (`OK` with version, else `INFO` with `brew install poppler` / `scoop install poppler` / `poppler-utils`; runs on uninitialized homes too).
 
 ## HPC toolchain rows

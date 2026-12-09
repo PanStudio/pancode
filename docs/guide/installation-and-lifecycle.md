@@ -235,8 +235,6 @@ lock, which exits 75. `--help` exits 0.
 | `--dry-run` | none | Print the platform, bundle, install root and launcher, then what would run. Nothing is downloaded or changed. |
 | `-h`, `--help` | none | Print the usage text. |
 
-The installer always runs `pancode panes install --json`, as `install.ps1` does, which downloads PanCode's pinned pane host into its own data directory unless that version is already verified there. `PANCODE_PROGRAMS_MIRROR` points it at a local or internal mirror laid out as `herdr/<version>/<asset>`. A `--bundle` install never makes a network call: it keeps pinned copies already in the data directory and reads a `PANCODE_PROGRAMS_MIRROR` that is a local directory or a `file:` URL, ignores a network mirror, and otherwise warns `terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online`. A failure there never fails the install; bare `pancode` then starts in the plain terminal, where `/panes` and `pancode doctor` name the fix, and never downloads on first launch, so run `pancode panes install` when you have network access. After an upgrade moves the pane-host pin, launch updates an already-installed pane host. A copy on `PATH` is never used for PanCode's pane host.
-
 `install.ps1` takes PowerShell parameters with the same meanings. It has no forced target and needs `tar.exe`, which Windows 10 1803 and later include.
 
 | Parameter | Environment | Effect |
@@ -415,15 +413,6 @@ The installers prepare the launcher and directory structure, then end with
 first launch. Neither installer asks you to configure delegation peers
 before your primary model is set up. Upgrading preserves settings and
 credentials; reinstalling the package alone does not reset them.
-
-A launch never downloads the pane host into a home that never had it, which is
-what an npm, pnpm or Bun install sees on its first launch. Bare `pancode` runs in
-the plain terminal without a launch notice until you run `pancode panes install`;
-`/panes` and `pancode doctor` name that command meanwhile.
-When an upgrade moves the pane host pin in a home that had panes, the next launch
-installs the new pin once (`PanCode: setting up terminal panes (one time)...`).
-If that fails, it says so once, continues in the terminal, and does not try again
-for 24 hours; `pancode panes install` retries at any time.
 
 A returning user whose home already exists but has no saved chat route is not
 sent back through configure when a route can be detected; the contract is in
@@ -893,7 +882,7 @@ the build that lists them. Each long-lived process records its build in
 `dist/builds/holds/`, the last five builds keep their file lists in
 `dist/builds/`, and the build deletes every other chunk, so with no session
 running the result equals a clean build. A session that outlives a rebuild
-therefore keeps loading its own features; workers, pane viewers and GUI
+therefore keeps loading its own features; workers and GUI
 sessions started afterwards run the new build.
 `node --import tsx scripts/build/build.ts --clean` empties `dist/` first, and `pnpm run build:release`, which release packages are built with, runs it that way; a session still running from that checkout can then miss a feature it has not loaded yet. In PanCode's
 own source tree, running from that tree's build, the model is also told once
@@ -1039,8 +1028,7 @@ another running session, an unverifiable desktop app installation or a failed de
 root: one alive on this host, or one on another host whose heartbeat is under 180 seconds old. `--yes` does not override
 this, and `--dry-run` lists the sessions and exits 0. Close them or run `pancode session terminate <id>`.
 
-PanCode's private pane hosts (the herdr servers under the state root's `mux/` directory) are stopped
-first on Linux and macOS; one that does not stop is listed as kept. Owned desktop app background services are stopped and disabled next, and their desktop launchers are
+Owned desktop app background services are stopped and disabled first, and their desktop launchers are
 removed using the app's ownership manifests. A build that does not include the desktop app cannot verify them,
 so uninstall leaves them and the state root's `gui` directory in place and prints
 `pancode gui background uninstall && pancode gui launcher uninstall` to run from a build that has it.

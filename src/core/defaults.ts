@@ -291,11 +291,6 @@ export const DEFAULT_WORKING_SET_SETTINGS: WorkingSetSettings = {
  *     whatever this says, and off for workers and headless runs, because it buys
  *     latency for an operator watching the session.
  */
-export interface PanesSettings {
-	/** Open PanCode's private pane host even inside an editor's integrated terminal. */
-	inEditorTerminal: boolean;
-}
-
 /**
  * Transient provider retry controls for the interactive chat loop. These are
  * intentionally small and mirror the session retry helper defaults. Dispatched
@@ -377,7 +372,6 @@ interface InterfaceSettings {
 	 * Read at launch.
 	 */
 	home: "auto" | "off";
-	panes: PanesSettings;
 	keybindings: Record<string, string | string[]>;
 }
 
@@ -1179,9 +1173,6 @@ export const DEFAULT_SETTINGS = {
 		autoUpdate: true,
 		guiTurnCapacity: 4,
 		home: "auto",
-		panes: {
-			inEditorTerminal: false,
-		} as PanesSettings,
 		keybindings: {} as Record<string, string | string[]>,
 	} as InterfaceSettings,
 	integrations: {

@@ -100,9 +100,8 @@ in your browser.
 | Package manifests and component references | [Authoring Plugins](guide/authoring-plugins.md) |
 | Extensions: code in its own process, capability envelope, sandbox, hooks, runtime tools, commands, workspaces, and lifecycle | [Extensions](guide/harness-extensions.md) |
 | TUI layout, responsive behavior, colors, and interaction rules | [TUI Design](architecture/tui-design.md) |
-| Terminal panes beside a session and the files pane: install, keys, settings, doctor, troubleshooting | [Panes and the Files Pane](guide/panes-and-files.md) |
+| The terminal a session runs in, several sessions as tabs, and viewing files from the `@` list | [Terminal, files and the Board panel](guide/panes-and-files.md) |
 | The Board panel and `/views board`: the Data, Chart and Experiment views built from the facts each turn produced | [The Board panel](guide/panes-and-files.md#the-board-panel) |
-| Focus radio in a pane, shipped as the music extension pack; its pane uses the `extension` dock slot | [Music pack](../hub/packs/extensions/music/README.md) |
 | The agent's `browser` tool: pages, Playwright scripts, dev servers, screenshots, host grants and attaching to a running browser | [Browser](guide/tool-usage.md#browser-drive-a-headless-browser-session) |
 | A second terminal on a running session: `/attach observe\|approve\|pair` and `pancode session attach` | [Interactive slash commands](guide/commands-and-modes.md#interactive-slash-commands) |
 | The desktop app: starting it, the background app, the installer option, shell layout, approvals, and what the local server exposes | [PanCode on the desktop](guide/gui.md) (alpha) |
@@ -166,7 +165,7 @@ reference data, and review define the acceptance criteria for a change.
 | Built-in tool contracts, operating boundaries, and core workflows | [Tool Usage](guide/tool-usage.md) |
 | Read-only inspection, exact profiles, filtered counts and group-by totals across CSV, TSV, xlsx, Parquet, JSON, SQLite, HDF5, NetCDF, Zarr and ADIOS2 through the `data` tool | [Data Tool](guide/tool-usage.md#data-inspect-structured-files-through-the-gateway) |
 | Implementing a runtime or inference-server adapter | [Provider Adapter Cookbook](architecture/provider-adapter-cookbook.md) |
-| Delegate to installed coding agents through their supported ACP, headless CLI, or pane modes; inspect and adopt their resources | [Coding Agent Interoperability](guide/interop.md) |
+| Delegate to installed coding agents through their supported ACP or headless CLI modes; inspect and adopt their resources | [Coding Agent Interoperability](guide/interop.md) |
 | Middleware hooks, effects, budgets, and component snapshots | [Middleware and Components](architecture/middleware-and-components.md) |
 | Decision-layer contract: decision points, engines, formation, the runner and capability profiles | [System One Architecture](architecture/system-one.md) |
 | Process exit codes, stdout/stderr rules, JSONL, and `--help` contracts | [Exit Codes and Output](guide/exit-codes-and-output.md) |

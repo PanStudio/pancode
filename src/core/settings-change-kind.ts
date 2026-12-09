@@ -153,7 +153,6 @@ const RESTART_REQUIRED_FIELDS = new Set<string>([
 	"interface.fullscreenScrollbar",
 	// Read when PanCode launches, before any session boots, so the next window observes a change.
 	"interface.home",
-	"interface.panes.inEditorTerminal",
 	"integrations.providerPackages",
 	// Store paths read the roots once per process, so admission, grants and the write agree for a whole session.
 	"store",

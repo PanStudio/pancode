@@ -38,7 +38,6 @@ export const SETTINGS_LABELS_BY_ID = {
 	"fleet.adaptiveRouting.postures": "Automatic routing priorities",
 	"fleet.adaptiveRouting.agentRoles": "Agents using automatic routing",
 	"interface.home": "Home screen",
-	"interface.panes.inEditorTerminal": "Panes in editor terminals",
 	"fleet.history.journal": "Run event journal",
 	"chat.modelPicker.cycleSet": "Models in quick switch",
 	"chat.modelPicker.recentLimit": "Recent models kept",
@@ -138,8 +137,6 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"fleet.adaptiveRouting.agentRoles": "Specific agents allowed to use automatic model selection.",
 	"interface.home":
 		"Show the home screen (recent projects, sessions to resume, start actions) when a new window opens or when PanCode starts in a home or system folder.",
-	"interface.panes.inEditorTerminal":
-		"Open PanCode's private pane host even inside VS Code, JetBrains, or Zed integrated terminals.",
 	"fleet.history.journal": "Save worker activity so you can inspect finished runs later.",
 	"chat.modelPicker.cycleSet": "Models the quick-switch key cycles through.",
 	"chat.modelPicker.recentLimit": "How many recently used models /model remembers.",

@@ -55,7 +55,6 @@ export function buildSettingItems(
 	const scopeList = settings.chat.modelPicker.cycleSet ?? [];
 	const scopeText = scopeList.length > 0 ? scopeList.join(", ") : "(empty)";
 	const compaction = settings.context.compaction;
-	const panes = settings.interface.panes;
 	const orchestratorThinking = thinkingChoices(
 		options?.providers,
 		settings.chat.connection,
@@ -226,7 +225,6 @@ export function buildSettingItems(
 		),
 		...fleetHostActionRows(settings, options),
 		...fleetEndpointRows(options?.providers),
-		settingItem("interface.panes.inEditorTerminal", String(panes.inEditorTerminal), { values: ["false", "true"] }),
 		settingItem("fleet.history.journal", String(settings.fleet.history.journal), { values: ["true", "false"] }),
 		settingItem("connections", "", {
 			description: "Live inference connection inventory and routing roles.",

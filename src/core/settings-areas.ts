@@ -44,7 +44,7 @@ export const SETTINGS_AREAS = [
 	{
 		id: "workspace",
 		label: "Workspace",
-		description: "Panes, files, Git, task copies, the hub, external agents, and plugins.",
+		description: "Files, Git, task copies, the hub, external agents, and plugins.",
 	},
 	{
 		id: "advanced",
@@ -79,7 +79,7 @@ export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly stri
 	workers: ["Default worker", "Automatic routing", "Hosts", "Limits & retries", "Run history", "Loops"],
 	context: ["Compaction", "Context cleanup", "Proactive memory", "Semantic search"],
 	safety: ["Autonomy", "Safety judge", "Worker approvals", "Sandbox", "Review", "Spending & tool limits"],
-	workspace: ["New windows", "Panes", "Git", "Task copies", "Store", "Hub", "External agents", "Plugins"],
+	workspace: ["New windows", "Git", "Task copies", "Store", "Hub", "External agents", "Plugins"],
 	advanced: [
 		"Maintenance",
 		"Retry timing",
@@ -263,7 +263,6 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 	if (under(path, "chat.modelPicker")) return place("models", "Quick switch");
 	if (under(path, "models")) return place("models", "Model tiers");
 	if (under(path, "chat.retry")) return place("advanced", "Retry timing");
-	if (under(path, "interface.panes")) return place("workspace", "Panes");
 	if (under(path, "integrations.git")) return place("workspace", "Git");
 	if (under(path, "store")) return place("workspace", "Store");
 	if (under(path, "integrations.hub")) return place("workspace", "Hub");

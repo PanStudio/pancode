@@ -70,7 +70,6 @@ const ELIGIBLE_PATHS: ReadonlySet<string> = new Set(
 		"presets fleet.defaultHost fleet.rosters fleet.concurrency",
 		"context.memory.connection context.memory.model safety.judge.connection safety.judge.model",
 		"interface.exitSummary interface.terminalProgress interface.outputDetail interface.mode interface.frameRate interface.fullscreenScrollbar interface.smoothStreaming interface.desktopNotifications interface.home",
-		"interface.panes.inEditorTerminal",
 	].flatMap((group) => group.split(" ")),
 );
 const ELIGIBLE_PREFIXES = [

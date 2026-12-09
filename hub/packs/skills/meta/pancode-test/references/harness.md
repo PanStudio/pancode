@@ -33,7 +33,7 @@ node "$cli" run --read-only --connection "${smoke_connection:?missing named conn
 
 Check that `run_end.route` matches the named route. Inspect the exit code, outcome, causes and the changed external state. An exit code for completing the turn is not proof of its claim. A loopback fixture (`tests/harness/openai-compat-fixture.ts`) lets you inspect the real request without a live account; label it fixture evidence. A faux worker is not proof of the SDK or network route.
 
-- **TUI:** drive the workspace CLI in a new herdr tab with these overrides. Keep its pane ID, read the resulting display, quit and close only that tab. No pane host means no TUI observation.
+- **TUI:** drive the workspace CLI in a new herdr tab with these overrides. Keep its pane ID, read the resulting display, quit and close only that tab. Without herdr there is no TUI observation.
 - **Worker:** use a fresh dispatch or `run --read-only --agent <recipe>` for a read-only observation; check the recorded worker route. Main chat does not run that boot path.
 - **ACP:** drive the built `acp` command over JSON-RPC stdio; `tests/smoke/acp-boundary.test.ts` shows the client and session lifecycle. Inspect protocol frames, not terminal rendering.
 - **GUI:** use `gui --foreground --no-open --port 0` for a private candidate server, a scratch profile and the changed API or explicitly requested browser surface. Never start a real browser or sign-in flow as a side effect of a smoke.

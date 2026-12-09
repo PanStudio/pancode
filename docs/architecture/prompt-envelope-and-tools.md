@@ -179,7 +179,6 @@ so a tool whose declared action class disagrees with its plane or with the safet
 | ORCHESTRATE | `monitor` | read | parallel |
 | ORCHESTRATE | `tasks` | read | sequential |
 | ORCHESTRATE | `ledger` | read | sequential |
-| ORCHESTRATE | `panes` | read | sequential |
 | ORCHESTRATE | `limitation`, `consult` | read | parallel |
 | ORCHESTRATE | `decide`, `finish` | read | sequential |
 | ORCHESTRATE | `memory_note` | read | sequential |
@@ -198,7 +197,6 @@ Several tools sit in a plane for containment rather than class:
 | `monitor` | ORCHESTRATE plane, read class, parallel | It never mutates a run. |
 | `tasks` | Read class, sequential | It orchestrates the agent's own work rather than workers. Sequential so two board mutations in one batch cannot interleave. |
 | `ledger` | Read class | A post is a proposal the host admits or refuses into the agent ledger and a read answers from a local mirror, so it touches no workspace. Reviewers and judges have a read-only dispatch restriction, where a write class would block the peer review the board exists for. |
-| `panes` | Read class, sequential | It controls only PanCode-owned terminal panes through the live mux. Sequential so two operations cannot race the same pane registry. |
 | `evidence` | OBSERVE plane, sequential | It only reads canonical evidence, trust status, gate decisions, and findings, but `run` mode may materialize a bundle under PanCode's data directory. |
 | `store` | OBSERVE plane, read class, sequential | Its base class is read, and the classifier judges each call by its op: `tags`, `list`, `stat` and `get` are reads, `create`, `put` and `note` are writes judged at their target in PanCode's data directory, and `remove` or a `put` that would replace a blob asks. Sequential because those writes share one store. A worker's registry leaves the store read-only unless its dispatch granted tags. |
 | `report` | INTERACT plane, read class, sequential | It drafts or offers a report about PanCode and never sends one; it writes only PanCode's own report store. Only the main session's registry registers it. |
@@ -221,8 +219,7 @@ with a dispatch contract, `ask_user` registers only when an interactive or `--an
 exists, `configure_pancode` registers with apply/rollback on an attended interactive session and
 preview-only on a headless main session (including `--answers`), `restart_session` registers on an attended interactive session only when the working directory is PanCode's own source tree and the session runs from that build, `report` registers only on the main session's registry when its report host is bound, `ledger` registers for a worker that bound its
 dispatch's agent-ledger port and for a session that has a dispatch contract
-(there it is gateway-placed and adds no startup prompt entry), and `panes` registers
-only when a pane host answered detection and the mux is live. `web_read` and `web_fetch` are omitted when
+(there it is gateway-placed and adds no startup prompt entry). `web_read` and `web_fetch` are omitted when
 `PANCODE_DISABLE_RETRIEVE_TOOLS=1`. Dispatch tool profiles narrow the surface for workers:
 `minimal-local` is `read`, `grep`, `find`, `ls`, `git`, `context`, `code_nav`,
 and `ledger`; `science-local` adds `verify`; `council-read-only` is `read`, `grep`, `find`, `ls`, `git`, `code_nav` and `context`; `full-agent` keeps everything that
@@ -296,7 +293,7 @@ Tool descriptions are tiered by how much a wrong call costs. The hot tools the m
 
 [tool-surface.ts](../../src/core/tool-surface.ts) owns placement independently of policy planes. A registered spec's explicit `placement` declaration wins. Otherwise a surface rule applies: `find`, `ls` and `count` are gateway-placed on any surface that admits `bash` (`SHELL_COVERED_TOOLS`), because bash already runs `find`, `ls` and `wc` as recognized commands on workspace paths and their schemas would cost every request; a surface without `bash` keeps them attached. Otherwise `TOOL_PLACEMENT` decides.
 
-`TOOL_PLACEMENT` makes these builtins direct: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `count`, `context`, `code_nav`, `self_compact`, `verify`, `run_script`, `gateway`, `dispatch`, `monitor`, `steer`, `tasks`, `ledger`, `panes`, `limitation`, `finish`, `decide`, `consult`, `memory_note` and `ask_user`, each when its dependencies are bound. Gateway capabilities are `artifact`, `web_read`, `web_fetch`, `browser`, `fleet_transfer`, `git`, `evidence`, `credential_present`, `pancode_docs`, `pancode_hub`, `data`, `store`, `memory_recall`, `detail`, `job`, `vision`, `configure_pancode`, `restart_session`, `report`, extension commands (`extension_<id>__<name>`), and trusted local MCP tools (`mcp_<id>__<tool>`).
+`TOOL_PLACEMENT` makes these builtins direct: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `count`, `context`, `code_nav`, `self_compact`, `verify`, `run_script`, `gateway`, `dispatch`, `monitor`, `steer`, `tasks`, `ledger`, `limitation`, `finish`, `decide`, `consult`, `memory_note` and `ask_user`, each when its dependencies are bound. Gateway capabilities are `artifact`, `web_read`, `web_fetch`, `browser`, `fleet_transfer`, `git`, `evidence`, `credential_present`, `pancode_docs`, `pancode_hub`, `data`, `store`, `memory_recall`, `detail`, `job`, `vision`, `configure_pancode`, `restart_session`, `report`, extension commands (`extension_<id>__<name>`), and trusted local MCP tools (`mcp_<id>__<tool>`).
 
 The main session registry overrides that table: `registerAllTools` in [bootstrap.ts](../../src/tools/bootstrap.ts) applies `coordinatorToolPlacement` to every spec, so only `COORDINATOR_DIRECT_TOOLS` carry an attached schema: `read`, `bash`, `edit`, `write`, `grep`, `code_nav`, `context`, `gateway`, `dispatch`, `monitor`, `steer`, `tasks`, `verify`, `ask_user`, `finish`, `consult` when a route is named at startup, and `memory_note` when the session starts with memory on and `context.memory.surfaces.lessons: agent` (both defaults). `grep` and `code_nav` are attached so that finding code never goes through the shell, and `finish` registers only on this main registry. Everything else, `find`, `ls` and `count` included, is reached through the gateway. A promoted extension tool is the one addition: it is attached beside these. Workers keep the table placement plus the shell rule on their admitted surface. The permanent context schema retains workspace, settings, skills, recall and budget.
 

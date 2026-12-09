@@ -30,8 +30,6 @@ agent, their directories (`.windsurf/`, `.clinerules/`, `~/.codeium/windsurf/`,
    /run acp:opencode Review the proposed parser change and its edge cases.
    ```
 
-   `/panes peer <id> <task>` opens the agent in a pane beside you instead.
-
 To give an agent write work as a managed run, add a connection for its headless
 runtime and start it with `/run --connection <id> --worktree <agent> <task>`, so its changes land
 on a branch of their own. That agent runs its own tools, which PanCode
@@ -43,28 +41,26 @@ settings; see the example below.
 ## Delegate work to an installed coding agent
 
 Depending on the peer, PanCode can run a named task through an Agent Client
-Protocol (ACP) connection or a managed headless CLI connection, or open an
-interactive Herdr pane. PanCode remains the main conversation and records a run
-that settles and seals in its telemetry run scope for ACP and headless dispatch.
-A pane is an interactive handoff and has no managed result or run record. External peers
+Protocol (ACP) connection or a managed headless CLI connection. PanCode remains
+the main conversation and records a run that settles and seals in its telemetry
+run scope. External peers
 are selected explicitly; PanCode does not silently switch agents or modes.
 
-| Peer | ACP connection | Headless connection runtime | Pane ID |
-| --- | --- | --- | --- |
-| Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.86.0` | `claude-code` | `claude-code` |
-| Codex | `npx -y @agentclientprotocol/codex-acp@2.1.1` | `codex-cli` | `codex` |
-| OpenCode | Native `opencode acp --cwd .` | `opencode-cli` | `opencode` |
-| GitHub Copilot CLI | Native `copilot --acp` | None | None |
-| Antigravity CLI | Native `agy acp --gemini-dir ~/.gemini --app-data-dir antigravity-cli` | None | `antigravity` |
-| Pi CLI | No verified ACP recipe | `pi-cli` | `pi` |
-| A second PanCode | None | None | `pancode` |
+| Peer | ACP connection | Headless connection runtime |
+| --- | --- | --- |
+| Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.86.0` | `claude-code` |
+| Codex | `npx -y @agentclientprotocol/codex-acp@2.1.1` | `codex-cli` |
+| OpenCode | Native `opencode acp --cwd .` | `opencode-cli` |
+| GitHub Copilot CLI | Native `copilot --acp` | None |
+| Antigravity CLI | Native `agy acp --gemini-dir ~/.gemini --app-data-dir antigravity-cli` | None |
+| Pi CLI | No verified ACP recipe | `pi-cli` |
 
 The recipes live in [interop-agents.ts](../../src/core/interop-agents.ts). Pi has
 no built-in ACP connection. An operator-configured ACP peer entry
 can use a compatible adapter. A pinned bridge counts as verified only when that
 package at the pinned version sits in the project's `node_modules`; otherwise
 inspection reports the adapter as `unknown` and `npx` may fetch it at first
-launch. OpenCode, GitHub Copilot CLI and the Antigravity CLI have no adapter package, so their binary is the whole recipe ([Antigravity CLI over ACP](#antigravity-cli-over-acp)). A `pancode` pane opens another `pancode` against this session's PanCode directories and saved credentials; it takes no brief on its command line, and the model gives it a task through the `panes` tool's `send` action ([Panes](panes-and-files.md)).
+launch. OpenCode, GitHub Copilot CLI and the Antigravity CLI have no adapter package, so their binary is the whole recipe ([Antigravity CLI over ACP](#antigravity-cli-over-acp)).
 
 PanCode starts an external `pi` with `--print --mode json --no-session --no-extensions --no-approve`.
 Pi 0.99 and later also disable their built-in providers under `--no-extensions`, so
@@ -128,7 +124,6 @@ default.
 ```text
 /run --connection opencode-local --worktree coder Fix the parser test and report the checks.
 /run acp:opencode Review the proposed parser change and its edge cases.
-/panes peer --cwd /path/to/project codex Investigate the failing build.
 ```
 
 `/run --worktree` preserves the peer's Git task branch for review and records
@@ -156,7 +151,7 @@ launch. An ACP peer can write without asking, so `/run --read-only` to an ACP pe
 refused for every peer, and a delegation from a read-only session is refused
 too. A peer configured with `toolGovernance: agent-managed` is an explicit
 operator opt-in to peer-owned tools and needs `trustedUnmediated: true` in user
-settings. Delegation and pane handoff are also refused when the
+settings. Delegation is also refused when the
 session carries context restricted by an information-flow rule, because the
 peer's own model requests are not admitted by PanCode; see
 [information flow](information-flow.md).
@@ -235,15 +230,12 @@ that no longer matches the repository; Codex read it in this run.`
 `interop inspect` and `/hub interop` list each peer's modes with a status, a reason,
 and the next setup action. The `acp` row appears for a peer with a built-in
 recipe or an operator-configured ACP entry, the `headless` row for a peer with a
-managed runtime, and the `pane` row for a peer that has a binary name and a
-pane ID in the table above. Statuses are `ready`, `experimental`, and `unavailable`. A
+managed runtime. Statuses are `experimental` and `unavailable`. A
 configured ACP or headless mode is never better than `experimental`, because
 authentication, permission behavior, and the selected model are only proven by a
-live task and its run record. `ready` belongs to a pane, and only when `/hub interop`
-sees a live Herdr pane host. `interop inspect` cannot observe a pane host, so it
-reports a pane with an installed binary as `experimental`. A mode is
-`unavailable` when the CLI is missing, no connection uses the runtime, no ACP entry is
-configured, or the pane host is known to be absent.
+live task and its run record. A mode is
+`unavailable` when the CLI is missing, no connection uses the runtime, or no ACP entry is
+configured.
 
 Connecting a detected peer (`a` in `/hub interop`, or `pancode configure --interop`)
 appends an entry to `integrations.externalAgents.entries` with the registry id,
@@ -546,12 +538,11 @@ presence probe that cannot answer reports `unknown`, never `absent`. The JSON
 form is `{version: 1, generatedAt, detectedAt, knownKinds, agents}`, where
 `knownKinds` counts the registered agent kinds; each agent carries `id`, `label`,
 `presence`, `version`, `hasUserDirectory`, `acp`, `adapter`, `headless`,
-`paneEligible`, `modes`, `configured`, `decision`, `decidedAt`, `decisionStale`,
+`modes`, `configured`, `decision`, `decidedAt`, `decisionStale`,
 `proposed`, `needsNetworkInstall`, and an `inventory` of counts and items with an
 `adoption` word read from the same plan `pancode interop adopt <host> --dry-run` builds: `adopted` when PanCode
 already holds the content, `not adoptable` when no adoption path exists, and `review required` otherwise.
-`paneEligible` is true only for a host with a pane mode whose CLI is installed; a host without one reads
-`pane unsupported`. JSON omits native source paths and declaration values,
+JSON omits native source paths and declaration values,
 including MCP credentials. Any other argument exits 2.
 A cache directory establishes available content; installation and activation
 remain unknown unless a host's installation registry establishes them.

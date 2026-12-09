@@ -16,7 +16,7 @@ src/
 ├── entry/           # orchestrator bootstrap wiring (bootOrchestrator) and its boot stages under entry/boot
 ├── interactive/     # TUI panels, overlays, key routing, dashboard
 ├── lib/             # domain-free shared libraries (autonomy, call-target, fragments, heartbeat, image,
-│                    #   output-mask, panes, programs, scratch-roots, secrets, turn-control,
+│                    #   output-mask, herdr, programs, scratch-roots, secrets, turn-control,
 │                    #   validation-wrappers, worker-wire)
 ├── session-control/ # surface-neutral chat loop, turn lifecycle, slash-command specifications
 ├── tools/           # built-in tool specs and registry admission boundary
@@ -35,7 +35,7 @@ tests/
 
 ## Domains
 
-`src/domains/` holds 32 directories. Not every one is a loaded `DomainModule`. `loadBootDomains` in [domains.ts](../../src/entry/boot/domains.ts) loads config, extensions, plugins, interop, hub, context, providers, safety, prompts, agents, middleware, memory, session, telemetry, scheduling, and dispatch, plus panes when the pane tier is active. Each of those has a `manifest.ts` naming its `dependsOn` list. Memory's module object is declared inline in `domains.ts` around its `MemoryManifest`: it wraps the composition root's `MemoryRuntime`, publishes that runtime's contract and disposes it on stop. The plugins domain publishes no contract; it stays loaded so teardown drops cached plugin snapshots.
+`src/domains/` holds 31 directories. Not every one is a loaded `DomainModule`. `loadBootDomains` in [domains.ts](../../src/entry/boot/domains.ts) loads config, extensions, plugins, interop, hub, context, providers, safety, prompts, agents, middleware, memory, session, telemetry, scheduling, and dispatch. Each of those has a `manifest.ts` naming its `dependsOn` list. Memory's module object is declared inline in `domains.ts` around its `MemoryManifest`: it wraps the composition root's `MemoryRuntime`, publishes that runtime's contract and disposes it on stop. The plugins domain publishes no contract; it stays loaded so teardown drops cached plugin snapshots.
 
 System One is not a loaded domain. The boot pipeline builds it with `createSystemOne` in `buildBootSystemOne` ([system-one.ts](../../src/entry/boot/system-one.ts)) and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop's steering triage. The remaining directories, which are agentives, attach, board-facts, claims, evidence, install, mcp, quota, report, semantic, share, store, system-one, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, attach and user-tasks have no domain-level `index.ts`, so callers import their files.
 
@@ -59,7 +59,6 @@ Library surfaces outside `src/domains/`: the pinned external-program registry is
 | mcp | `src/domains/mcp/**` | The MCP client: protocol framing, the stdio and Streamable HTTP transports, remote servers with OAuth, elicitation, strict configuration loading, and explicit trust. |
 | memory | `src/domains/memory/**` | Approved long-term memory, task bank, proactive task intervention, and the memory runtime contract the inline domain module publishes. |
 | middleware | `src/domains/middleware/**` | Declarative and programmatic lifecycle hooks and budgets. |
-| panes | `src/domains/panes/**` | PanCode's private terminal pane host, including the Yazi file pane and the `extension` dock slot, plus state and session self-reporting to an outer herdr pane. |
 | plugins | `src/domains/plugins/**` | Plugin packages, which are Agent Plugins carrying content: discovery, catalog, and lifecycle. Installing one never runs code; the MCP servers its `mcp.json` declares run only after the operator trusts them. |
 | prompts | `src/domains/prompts/**` | Prompt fragments, system prompt compiler, template hashing. |
 | providers | `src/domains/providers/**` | Connection-first runtime registry, model probing, credentials, pricing resolution. |
@@ -124,9 +123,8 @@ decision.
 | 14 | scheduling | config, telemetry |
 | 15 | dispatch | config, safety, agents, providers, middleware, prompts, scheduling |
 | 16 | memory, module declared inline | context, dispatch, prompts, providers, safety, scheduling, session, telemetry |
-| 17 | panes, only when the pane tier is active | providers |
 
-Telemetry deliberately omits dispatch from its `dependsOn`, even though it listens to the dispatch bus channels, so that scheduling can sit between telemetry and dispatch without a cycle. The panes module is imported dynamically through [with-panes.ts](../../src/entry/with-panes.ts), and only on an interactive boot where `isInsidePancodePaneHost` ([pane-host-socket.ts](../../src/core/pane-host-socket.ts)) returns `true` inside PanCode's own pane host. A headless or ACP boot, or one outside PanCode's pane host, loads no panes domain; an interactive boot inside an operator's outer herdr (`outerHerdrCoords`) lazily loads only [outer-herdr-reporter.ts](../../src/domains/panes/outer-herdr-reporter.ts) to report agent state and session resume metadata.
+Telemetry deliberately omits dispatch from its `dependsOn`, even though it listens to the dispatch bus channels, so that scheduling can sit between telemetry and dispatch without a cycle. An interactive boot inside an operator's own herdr pane (`outerHerdrCoords` in [terminal-host.ts](../../src/core/terminal-host.ts)) lazily loads [outer-reporter.ts](../../src/lib/herdr/outer-reporter.ts) to report agent state and session resume metadata to that pane.
 
 Shutdown stops domains in reverse load order. Each `stop()` runs under a per-hook time budget, and a failure or timeout is logged with a `[pancode:domain-loader]` prefix and does not block the remaining domains.
 
@@ -241,7 +239,7 @@ argument hooks, source provenance, and policy metadata in lightweight surface
 modules. [core-bootstrap.ts](../../src/tools/core-bootstrap.ts) registers `context`, `code_nav`,
 `verify`, `data`, `store`, `web_fetch`, `web_read`, `run_script`, `pancode_docs`,
 and `pancode_hub`. [bootstrap.ts](../../src/tools/bootstrap.ts) registers `ledger`, `monitor`,
-`steer`, `panes`, `report`, and `browser`. `registerAllTools` registers those surfaces in
+`steer`, `report`, and `browser`. `registerAllTools` registers those surfaces in
 the same order as every other built-in; capability discovery, worker
 attestation, provider schema serialization, safety classification, autonomy and
 permission admission, and `before_tool` middleware therefore run without
@@ -251,8 +249,7 @@ built entry never evaluates the orchestrator-only dispatch, monitor, or steer
 runners. The orchestrator-side registration adds `dispatch` after the core
 tools, `monitor` and `steer` when dispatch is composed, with `ledger` behind the
 gateway unless an agent ledger is supplied, the job `monitor` when a job host
-exists without dispatch, `panes` when
-a pane host exists, and `report` when the session's report host is bound. `browser` registers, like `web_fetch` and
+exists without dispatch, and `report` when the session's report host is bound. `browser` registers, like `web_fetch` and
 `web_read`, unless `PANCODE_DISABLE_RETRIEVE_TOOLS=1` disables the network tools.
 
 Dispatch is the one stateful lazy boundary. Its synchronous admission controller

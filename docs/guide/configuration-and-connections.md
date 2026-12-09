@@ -132,7 +132,7 @@ Configure, desktop app Settings and TUI `/settings` share one set of areas; the 
 | Workers | The default worker, automatic routing, hosts, limits and retries, run history, loops |
 | Context and memory | Compaction, working-set eviction, memory, semantic search |
 | Safety and limits | Autonomy, safety judge, approvals, sandbox, review, spending and tool limits |
-| Workspace | Panes, files, Git, task copies, the store, the hub, external agents, plugins |
+| Workspace | Files, Git, task copies, the store, the hub, external agents, plugins |
 | Advanced | Setup tools (version, directories, Run doctor), timing and size limits, experimental engines, raw collections, and the validated full-file editor |
 
 Settings YAML paths shown in the inventory below are canonical. Use [Configuration reference](configuration-reference.md) for the full settings-key/default map and the owning code for exact types.
@@ -200,7 +200,7 @@ In the desktop app, **Connections → Guided setup** runs the same connection wi
 
 This inventory lists compiled defaults and selected optional settings in the version-2 schema. Validation is strict, but additional optional fields exist; see [optional keys](configuration-reference.md#optional-keys-with-no-default) and `src/core/settings-validate.ts` for the accepted schema. Any other key is rejected as unknown.
 
-"When it applies" follows [`settingsChangeKind`](../../src/core/settings-change-kind.ts), whose three buckets the [configuration reference](configuration-reference.md#effect-timing) names hot reload, next turn and restart required. **Immediately** is hot reload: a running process observes the value without rebuilding runtime state. **Next turn** and **next dispatch** are the next-turn bucket, and current work finishes on the old value. **Next session** marks routing defaults copied into session-owned state at launch, which a later save does not push into a running session. **Restart** means process or pane-host setup must be rebuilt.
+"When it applies" follows [`settingsChangeKind`](../../src/core/settings-change-kind.ts), whose three buckets the [configuration reference](configuration-reference.md#effect-timing) names hot reload, next turn and restart required. **Immediately** is hot reload: a running process observes the value without rebuilding runtime state. **Next turn** and **next dispatch** are the next-turn bucket, and current work finishes on the old value. **Next session** marks routing defaults copied into session-owned state at launch, which a later save does not push into a running session. **Restart** means process setup must be rebuilt.
 
 ### Structural and connection catalog
 
@@ -395,7 +395,7 @@ The safety-limit leaves have no one-process `PANCODE_*` overrides. Resolution fo
 | `safety.sandboxUnconfinedLocalWorkers` | `false` | immediately; read at every dispatch admission, and a running worker keeps its spec; user layer only; when this host has no usable OS sandbox under `safety.sandbox: auto`, `true` lets dispatched workers here run their commands unconfined under your account, and `false` refuses such a worker at admission; `required` ignores it, and fleet hosts keep their own `allowUnsandboxed` |
 | `safety.workerIsolation` | `children` | immediately; read at every dispatch admission, and a running worker keeps its route; user layer only; `children` sandboxes a native worker's commands and leaves the worker process on the host with its provider credential; `process` also sends the worker's model calls through a per-launch route on this host that holds the credential, so the worker holds none, and refuses SDK, CLI, ACP, SSH and other launches that cannot work that way |
 | `safety.sandboxCacheMaxGiB` | `4` | immediately; user layer only; GiB the main-session sandbox's tool cache `<cache dir>/sandbox-cache` may hold; once a day at startup, and on `pancode doctor --fix`, its least recently used top-level tool directories are removed until it fits, never while a running process that ran a contained command holds its lease under `<cache dir>/sandbox-cache-leases/`, and nothing outside the directory; `doctor` warns when it is over; `0` is no cap |
-| `safety.confine` | `[]` | immediately, at each host launch; an MCP server, extension or pane already running keeps the confinement it started with; host-launched integrations that run in PanCode's OS sandbox: `hooks`, `git`, `jobs`, `mcp:<server id>` and `extension:<extension id>`; any other runs on the host as before, labelled unconfined; a project layer can only add entries |
+| `safety.confine` | `[]` | immediately, at each host launch; an MCP server or extension already running keeps the confinement it started with; host-launched integrations that run in PanCode's OS sandbox: `hooks`, `git`, `jobs`, `mcp:<server id>` and `extension:<extension id>`; any other runs on the host as before, labelled unconfined; a project layer can only add entries |
 | `safety.homeReads.main` | `open` | next turn; what the main session's sandboxed commands, host verification included, may read under your home: `open` reads the whole filesystem, `listed` hides the home and, on WSL2, the Windows drive mounts, and shows back only the roots the sandbox admits, PanCode's own paths and what `roots` and `toolchains` name; a project layer can only set `listed` |
 | `safety.homeReads.workers` | `open` | next dispatch; the same choice for dispatched workers' sandboxed commands on whichever host they run; a running worker keeps what it started with; a project layer can only set `listed` |
 | `safety.homeReads.roots` | `[]` | next turn for the main session, next dispatch for workers; user layer only; absolute paths, or `~/` paths in the running host's home, shown back read-only under `listed` |
@@ -432,7 +432,6 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `interface.autoUpdate` | `true` | immediately; `false` asks instead of installing: the update notice offers `/upgrade`, which shows its plan and asks first, in place of the native background install and the after-quit npm, pnpm, Bun or Volta update |
 | `interface.guiTurnCapacity` | `4` | next desktop app turn when changed in the app's settings; a change made elsewhere applies when the desktop app's server restarts. Range 1 to 16 |
 | `interface.home` | `auto` | restart (next window); `auto` \| `off`; `auto` shows the home screen in new PanCode windows and when starting in a home or system folder, `off` keeps the startup folder prompt |
-| `interface.panes.inEditorTerminal` | `false` | restart; `true` opens PanCode's private pane host inside VS Code, JetBrains and Zed integrated terminals |
 | `interface.keybindings` | `{}` | immediately |
 
 ### Integrations

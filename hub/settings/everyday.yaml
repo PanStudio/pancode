@@ -142,13 +142,6 @@ settings:
     desktopNotifications: false
     autoUpdate: true
     guiTurnCapacity: 4
-    panes:
-      inEditorTerminal: false
-      files:
-        enabled: false
-        mode: companion
-        profile: managed
-        followCwd: true
   integrations:
     externalAgents:
       defaults:

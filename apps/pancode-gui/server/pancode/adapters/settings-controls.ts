@@ -52,10 +52,6 @@ const READ_ONLY: Array<[prefix: string, reason: string]> = [
 		"interface.desktopNotifications",
 		"This is the terminal's notification setting. PanCode on the desktop does not send notifications.",
 	],
-	[
-		"interface.panes",
-		"Terminal panes belong to the terminal session. PanCode on the desktop shows the value and cannot observe the pane host.",
-	],
 ];
 const NOTES: Record<string, string> = {
 	"context.compaction.systemPrompt":

@@ -1,5 +1,5 @@
 name: fleet
-description: Multi-worker defaults enabling adaptive routing, tmpfs-capable worktrees, and worker panes without machine-specific wiring.
+description: Multi-worker defaults enabling adaptive routing, and tmpfs-capable worktrees without machine-specific wiring.
 pancodeVersion: 0.9.6
 settings:
   chat:
@@ -151,13 +151,6 @@ settings:
     desktopNotifications: true
     autoUpdate: true
     guiTurnCapacity: 8
-    panes:
-      inEditorTerminal: false
-      files:
-        enabled: false
-        mode: companion
-        profile: managed
-        followCwd: true
   integrations:
     externalAgents:
       defaults:

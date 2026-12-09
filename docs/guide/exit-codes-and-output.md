@@ -66,7 +66,7 @@ Subcommand `--help` exits `0` with zero side effects or network probes, writing 
 
 ### Flag positioning
 
-Startup flag rules ([index.ts](../../src/cli/index.ts), [argv.ts](../../src/cli/argv.ts)); directory overrides use `PANCODE_*_DIR` / `PANCODE_HOME` ([environment-variables.md](environment-variables.md)). The `--config-dir`, `--data-dir`, `--state-dir` and `--cache-dir` flags are not startup flags: only `pancode fleet view` and the internal pane command runner accept them, and PanCode passes them to the pane viewers it starts so a viewer reads the same four directories as its parent ([dir-flags.ts](../../src/cli/dir-flags.ts), [viewer-command.ts](../../src/domains/panes/viewer-command.ts)). A missing value reads `<flag> requires a directory path` (`fleet view` exits `2`).
+Startup flag rules ([index.ts](../../src/cli/index.ts), [argv.ts](../../src/cli/argv.ts)); directory overrides use `PANCODE_*_DIR` / `PANCODE_HOME` ([environment-variables.md](environment-variables.md)). The `--config-dir`, `--data-dir`, `--state-dir` and `--cache-dir` flags are not startup flags: only `pancode fleet view` accepts them ([dir-flags.ts](../../src/cli/dir-flags.ts)). A missing value reads `<flag> requires a directory path` (`fleet view` exits `2`).
 
 | Flag(s) | Valid position | Refusal message (`stderr`, exit `2`) |
 | --- | --- | --- |

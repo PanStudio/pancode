@@ -502,25 +502,15 @@ fleet hosts (`fleet.hosts`) over LAN or Tailscale (use
 `pancode fleet hosts discover` to list Tailscale peers) to scale workers across
 machines.
 
-#### PanCode's private pane host over `ssh -tt`
+#### Bare `pancode` over `ssh -tt`
 
 If you launch bare `pancode` directly over `ssh -tt` (not inside `herdr`,
-`tmux`, `zellij` or `screen`), PanCode opens its own private pane host on the
-workstation ([Panes](panes-and-files.md)):
-
-- When the SSH link drops (`SIGHUP`), PanCode detaches the SSH client and leaves
-  the hosted session and its panes running on the workstation. Closing a local
-  (non-SSH) terminal window still ends the workspace as before.
-- On POSIX hosts, running `pancode` again over SSH in the same project directory
-  detaches the launcher that still shows that folder's session and rejoins the
-  running session instead of opening a second host: `SIGHUP` for a previous SSH
-  launcher, `SIGUSR2` for a local terminal, which prints that an SSH terminal took
-  the session over. A local terminal never takes a session over; it starts its own
-  session in the next slot. If a frozen launcher does not detach, PanCode refuses
-  rather than starting a duplicate and prints the `kill -HUP <pid>` or
-  `kill -USR2 <pid>` command to detach it.
-- Ending a hosted session intentionally (`/quit` or `SIGTERM`) stops PanCode and
-  its running command, then tears down the host.
+`tmux`, `zellij` or `screen`), PanCode runs in that SSH terminal
+([The terminal PanCode runs in](panes-and-files.md#the-terminal-pancode-runs-in)).
+When the SSH link drops (`SIGHUP`), PanCode shuts down and exits 129. To keep a
+session running across a dropped link, start it inside your own `herdr` as
+above; to pick a session up again, run `pancode --resume <session id>` or
+`pancode --continue`.
 
 #### Leave work on a host while the laptop sleeps
 
@@ -529,13 +519,11 @@ laptop sleeping:
 
 1. Set up the host from the project root (`pancode fleet hosts setup <id>
    --host <address>`, then `--yes`).
-2. Run bare `pancode` in a plain terminal so it opens its own pane host, and
-   ask Panos to launch the work on that host in the background.
-3. Detach from the pane host ([Files and terminal panes](panes-and-files.md#a-second-terminal-in-the-same-folder-gets-its-own-panes))
-   and close the lid. Closing the window without detaching ends the session.
-4. Back at the laptop, run `pancode` in the same folder to rejoin the session.
-   PanCode reconnects to the host, and Panos collects the finished run and
-   offers to land it.
+2. Run `pancode` and ask Panos to launch the work on that host in the
+   background.
+3. Close the lid. The work keeps running on the host while the laptop sleeps.
+4. Back at the laptop, PanCode reconnects to the host, and Panos collects the
+   finished run and offers to land it.
 5. Run `pancode fleet hosts setup --all --yes` before the next dispatch, so
    each host checkout fast-forwards to the commit you landed.
 
@@ -543,7 +531,7 @@ laptop sleeping:
 
 - **Keep PanCode state out of file-sync tools.** Never sync PanCode's state,
   cache or runtime directories (`$XDG_STATE_HOME/pancode`,
-  `$XDG_CACHE_HOME/pancode`), pane host sockets, lock files or
+  `$XDG_CACHE_HOME/pancode`), sockets, lock files or
   `.pancode/worktrees/` between the laptop and the workstation with Syncthing,
   Dropbox, iCloud or similar tools.
 - **One active editing host per synced checkout.** Never run live editing
@@ -2541,7 +2529,7 @@ hard block.
   against the model's context window: healthy below 80 percent, warn from 80,
   critical from 95.
 - `/fleet`, `Alt+W` (`Ctrl+G` then `w`), and `↓` on an empty composer open the in-process
-  Agents hub (grouped by Needs input, Running, and Completed, with live coding-peer rows,
+  Agents hub (grouped by Needs input, Running, and Completed, with
   inline `Space` steering/prompting, and `Enter`/`→` [live stream takeover](#agents-panel-live-stream-and-takeover)). Settings → Workers (`/settings workers`) holds
   the default worker, the standing placement preference, guided
   SSH add and optional Tailscale discovery, and host rows with readiness and capacity.
@@ -2593,7 +2581,7 @@ hard block.
 
 ### Agents panel live stream and takeover
 
-`Alt+W` (`pancode.dispatchBoard.toggle`, leader suffix `w`) and `/fleet` open the in-process Agents panel in any terminal, with or without a pane host. A dispatch starting, detaching or failing never splits the terminal. To inspect a raw clipped event tail in a separate utility pane, open the logs pane with `/panes open logs` (`pancode fleet view <runId> --follow --pane`).
+`Alt+W` (`pancode.dispatchBoard.toggle`, leader suffix `w`) and `/fleet` open the in-process Agents panel in any terminal. A dispatch starting, detaching or failing never splits the terminal. To follow a run's transcript from another terminal, run `pancode fleet view <runId> --follow`.
 
 A second PanCode process on the same state directory also shows the live workers another process owns in this project, read from their run feeds, and draws their held approval asks as its own permission cards. An answer given there is written to the run's directory, bound to the ask's attempt and arguments, and the owning process applies it and records which process answered; the owner's open card closes. A run whose owning process is gone ends as dead and its asks are withdrawn. Cancelling a followed run records a durable cancel request, which its owner takes and seals as `canceled`. Nothing about another process's runs is journaled by the viewer ([cross-process-fleet.ts](../../src/domains/dispatch/cross-process-fleet.ts)).
 
