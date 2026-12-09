@@ -47,6 +47,8 @@ export function buildBootSettings(input: BootSettingsInput) {
 		yoloRefusal,
 	} = input;
 	const sessionRouting = seedSessionRouting(initialRoutingSettings);
+	// `run --connection/--model/--preset/--thinking` and the interactive route flags outrank a goal thread's routes.
+	const routeRequest = options.headless ?? options.route;
 	// Non-routing settings a session changed "for this session only" via the
 	// /settings overlay. Layered under the routing overlay in the effective
 	// view, so the live session reflects them immediately while settings.yaml
@@ -126,6 +128,10 @@ export function buildBootSettings(input: BootSettingsInput) {
 		bus,
 		startupOverrides,
 		sessionRouting,
+		routePins: {
+			route: [routeRequest?.connection, routeRequest?.model, routeRequest?.preset].some((pin) => pin !== undefined),
+			thinking: options.headless?.thinking !== undefined,
+		},
 		selectModel,
 		clampThinkingLevel,
 	});

@@ -63,6 +63,7 @@ export function routeValidationProjection(
 		// not be able to file a run under another session.
 		ownerSessionId,
 		ownerSessionCwdHash,
+		ownerThreadRoots,
 		resolvedVerification,
 		submissionSelect,
 		resultContractOverride,
@@ -117,6 +118,7 @@ export function routeValidationProjection(
 			...(decisionRefs !== undefined ? { decisionRefs } : {}),
 			...(ownerSessionId !== undefined ? { ownerSessionId } : {}),
 			...(ownerSessionCwdHash !== undefined ? { ownerSessionCwdHash } : {}),
+			...(ownerThreadRoots !== undefined ? { ownerThreadRoots: [...ownerThreadRoots] } : {}),
 			...(resolvedVerification !== undefined
 				? { resolvedVerification: resolvedVerification.map((check) => ({ ...check, argv: [...check.argv] })) }
 				: {}),
