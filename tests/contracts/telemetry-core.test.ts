@@ -164,8 +164,14 @@ const UNKNOWN_OBS = { kind: "unknown", reason: "not-observed" } as const;
 const UNKNOWN_OMIT = { kind: "unknown", reason: "provider-omitted" } as const;
 const UNKNOWN_NC = { kind: "unknown", reason: "not-captured" } as const;
 const ABSENT_NA = { kind: "absent", reason: "not-applicable" } as const;
-const measuredFact = <T>(value: T, source: "provider" | "local-count" = "provider") =>
-	({ kind: "measured", value, source }) as const;
+function measuredFact<T>(value: T): { kind: "measured"; value: T; source: "provider" };
+function measuredFact<T, S extends "provider" | "local-count">(
+	value: T,
+	source: S,
+): { kind: "measured"; value: T; source: S };
+function measuredFact<T>(value: T, source: "provider" | "local-count" = "provider") {
+	return { kind: "measured" as const, value, source };
+}
 const isoSec = (second: number, base = "2026-01-01T00:00:") => `${base}${String(second).padStart(2, "0")}.000Z`;
 const inRun = (runId: string, records: readonly TelemetryRecord[]) =>
 	records.map((r) => ({ ...r, ctx: { ...r.ctx, runId } }) as TelemetryRecord);
