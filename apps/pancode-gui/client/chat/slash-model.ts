@@ -330,7 +330,7 @@ export function exactEntry(entries: readonly SlashEntry[], text: string): SlashE
 /** What a terminal habit does here. A notice keeps the draft and says why nothing ran. */
 export type SlashAliasTarget =
 	| { readonly kind: "command"; readonly command: string; readonly subcommand: string; readonly passRest: boolean }
-	| { readonly kind: "control"; readonly control: "model" | "new" | "help" | "rename" | "mention" }
+	| { readonly kind: "control"; readonly control: "model" | "new" | "help" | "rename" }
 	| { readonly kind: "pane"; readonly view: SlashPaneView }
 	| { readonly kind: "navigate"; readonly path: string }
 	| { readonly kind: "action"; readonly action: SlashAction }
@@ -474,11 +474,6 @@ export const SLASH_ALIASES: readonly SlashAliasSpec[] = [
 		summary: "Open this session's artifacts beside the session",
 		target: { kind: "pane", view: "artifacts" },
 		available: (facts) => facts.paneAvailable,
-	},
-	{
-		names: ["files"],
-		summary: "Pick a file to mention in the message",
-		target: { kind: "control", control: "mention" },
 	},
 	{
 		names: ["trust"],

@@ -677,7 +677,6 @@ export const Composer = memo(function Composer({
 			setDialogSeed(rest);
 			setDialog(target.action);
 		} else if (target.kind === "navigate") void navigate(target.path);
-		else if (target.control === "mention") startMention();
 		else if (target.control === "help") shell?.openHelp();
 		else if (target.control === "new") shell?.startTask();
 		else if (target.control === "model" && !openRoutePicker(sessionId))

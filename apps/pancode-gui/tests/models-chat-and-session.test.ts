@@ -1036,7 +1036,6 @@ describe("slash-model", () => {
 		assert.deepEqual(target("/draft split the parser"), { kind: "action", action: "draft" });
 		assert.deepEqual(target("/reload"), { kind: "action", action: "extensions" });
 		assert.deepEqual(target("/view"), { kind: "pane", view: "artifacts" });
-		assert.deepEqual(target("/files"), { kind: "control", control: "mention" });
 		assert.deepEqual(target("/trust"), { kind: "pane", view: "session" });
 		// A bare hub the catalog refuses opens what the terminal opens; its verbs stay the catalog's.
 		const entries = slashEntries(full);

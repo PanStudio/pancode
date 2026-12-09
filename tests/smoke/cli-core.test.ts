@@ -665,9 +665,7 @@ describe("smoke/built CLI core", { concurrency: false }, () => {
 				paneHost?.detail ?? "",
 				/^pane host \S+ is not installed; run `pancode panes install`|PanCode's pinned copy|no pinned pane host/u,
 			);
-			for (const finding of fixedReport.findings.filter((entry) =>
-				/panes|yazi|external tool (herdr|yazi)/u.test(entry.name),
-			)) {
+			for (const finding of fixedReport.findings.filter((entry) => /panes|external tool herdr/u.test(entry.name))) {
 				if (finding !== paneHost)
 					strictEqual(finding.level === undefined || finding.level === "ok", true, `${finding.name}: ${finding.detail}`);
 				strictEqual(/install with|set interface\.panes/u.test(finding.detail), false, finding.detail);
