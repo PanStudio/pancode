@@ -213,7 +213,7 @@ function operatorAnswersOfToolResult(payload: unknown, asked: AskedQuestions): S
  * context is judged against the judge's destination before a byte leaves.
  */
 export function createSafetyJudgeCompletion(deps: {
-	providers: Pick<ProvidersContract, "getConnection" | "list">;
+	providers: Pick<ProvidersContract, "getConnection" | "list" | "probeConnection">;
 	oneShot: () => OneShotPort;
 	flowRefusal: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	/** The chat route a cold judge slot asks instead. */

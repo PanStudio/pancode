@@ -31,16 +31,29 @@ export async function prepareBackgroundModelMetadata(
 	signal?.throwIfAborted();
 }
 
-/** Refuse a model the connection's last probe saw absent or loading, with an error `isColdRouteFailure` reads. */
+const reprobing = new Set<string>();
+
+/**
+ * Refuse a model the connection's last probe saw absent or loading, with an error `isColdRouteFailure` reads. The
+ * refusal re-reads the connection once in the background (passive, no generation), so the next call sees a model the
+ * operator has since loaded.
+ */
 export function refuseColdModel(
-	providers: Pick<ProvidersContract, "list">,
+	providers: Pick<ProvidersContract, "list" | "probeConnection">,
 	connectionId: string,
 	modelId: string,
 ): void {
 	const status = providers.list().find((entry) => entry.connection.id === connectionId);
 	const residency = modelResidencyForStatus(status, modelId);
-	if (residency === "absent" || residency === "loading")
-		throw markColdRouteFailure(new Error(`model ${modelId} is ${residency}`));
+	if (residency !== "absent" && residency !== "loading") return;
+	if (!reprobing.has(connectionId)) {
+		reprobing.add(connectionId);
+		void providers
+			.probeConnection(connectionId, { reasoning: false, fresh: true })
+			.catch(() => null)
+			.finally(() => reprobing.delete(connectionId));
+	}
+	throw markColdRouteFailure(new Error(`model ${modelId} is ${residency}`));
 }
 
 /**
