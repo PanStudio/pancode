@@ -110,6 +110,8 @@ function lay(segments: ReadonlyArray<{ text: string; action?: HeaderAction }>, r
 
 export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	let entry: GoalEntry | null = null;
+	/** The session the last read was for: a resume at startup or a switch announces itself on no bus event. */
+	let readFor: string | null | undefined;
 	/** Members open in some process, read with the thread so a frame never touches the live registry. */
 	let live: ReadonlySet<string> = new Set();
 	let hits: Hit[] = [];
@@ -120,6 +122,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	const reload = (rescan: boolean): void => {
 		if (disposed) return;
 		try {
+			readFor = deps.current()?.id ?? null;
 			entry = deps.read(rescan);
 			const currentId = deps.current()?.id;
 			live = new Set(
@@ -267,6 +270,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 
 	const render = (width: number): string[] => {
 		hits = [];
+		if ((deps.current()?.id ?? null) !== readFor) schedule();
 		const thread = entry;
 		if (!thread || width < 20) return [];
 		const theme = pancodeTheme();
