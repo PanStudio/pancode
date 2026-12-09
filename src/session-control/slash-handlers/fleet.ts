@@ -24,17 +24,12 @@ import {
 	type CampaignRosterEntry,
 } from "../../lib/campaign/types.js";
 import { isResearchCampaignId } from "../../lib/research/store.js";
-import type {
-	ResearchAutonomy,
-	ResearchDirection,
-	ResearchOpenRequest,
-	ResearchStartRequest,
-} from "../../lib/research/types.js";
+import type { ResearchAutonomy, ResearchDirection, ResearchStartRequest } from "../../lib/research/types.js";
 import { invokeExtensionCommand } from "../extension-line.js";
 import type { BuiltinSlashCommand, SlashCommand, SlashCommandContext } from "../slash-command-types.js";
 import type { ParsedArgs } from "../slash-spec.js";
 import { shareWorkerRun } from "./run.js";
-import { usageError } from "./usage-error.js";
+import { fromArgsOrUsage, usageError } from "./usage-error.js";
 
 export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
@@ -302,10 +297,7 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		description: "Show settled interview decisions and operator revisions",
 		group: "Work",
 		kinds: ["decisions"],
-		fromArgs(parsed) {
-			if (parsed.error) return { kind: "usage-error", command: "decisions", reason: parsed.error };
-			return { kind: "decisions" };
-		},
+		fromArgs: fromArgsOrUsage("decisions", { kind: "decisions" }),
 		handle(_command, ctx) {
 			ctx.openDecisions?.();
 		},
@@ -412,20 +404,13 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			try {
 				runUserTaskCommand(command, ctx.userTasks, ctx);
 			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				ctx.notice("error", message);
+				ctx.notice("error", error instanceof Error ? error.message : String(error));
 			}
 		},
 	},
 ];
 
 const USER_TASK_ID = /^u[1-9]\d*$/u;
-
-function parseArenaContender(value: string): ArenaContenderSpec | null {
-	const slash = value.indexOf("/");
-	if (slash <= 0 || slash === value.length - 1) return null;
-	return { connection: value.slice(0, slash), model: value.slice(slash + 1) };
-}
 
 function arenaFromArgs(parsed: ParsedArgs): SlashCommand {
 	if (parsed.error) return usageError("arena", parsed.error, parsed.subcommand);
@@ -465,12 +450,13 @@ function arenaFromArgs(parsed: ParsedArgs): SlashCommand {
 		};
 	}
 	if (sub !== "run") return usageError("arena", `Unknown subcommand: ${sub}`);
-	const rawContenders = parsed.flagValues.get("--contender") ?? [];
 	const contenders: ArenaContenderSpec[] = [];
-	for (const raw of rawContenders) {
-		const spec = parseArenaContender(raw);
-		if (spec === null) return usageError("arena", `--contender takes <connection>/<model>, got '${raw}'`, "run");
-		contenders.push(spec);
+	for (const raw of parsed.flagValues.get("--contender") ?? []) {
+		const slash = raw.indexOf("/");
+		if (slash <= 0 || slash === raw.length - 1) {
+			return usageError("arena", `--contender takes <connection>/<model>, got '${raw}'`, "run");
+		}
+		contenders.push({ connection: raw.slice(0, slash), model: raw.slice(slash + 1) });
 	}
 	if (contenders.length < ARENA_MIN_CONTENDERS || contenders.length > ARENA_MAX_CONTENDERS) {
 		return usageError(
@@ -729,8 +715,7 @@ function researchFromArgs(parsed: ParsedArgs, trimmed: string): SlashCommand {
 		...(connection !== undefined && model !== undefined ? { connection, model } : {}),
 		...(goal !== undefined ? { goal } : {}),
 	};
-	const request: ResearchOpenRequest = { mode: "start", request: startReq };
-	return { kind: "research", request };
+	return { kind: "research", request: { mode: "start", request: startReq } };
 }
 
 type UserTaskCommands = NonNullable<SlashCommandContext["userTasks"]>;
