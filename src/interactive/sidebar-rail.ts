@@ -326,7 +326,7 @@ function renderExpandedRail(
 	const threadLimit = Math.min(bodyLimit, Math.max(lines.length + 1, bodyLimit - (runs.length ? 4 : 2)));
 	for (const thread of threads) {
 		if (lines.length >= threadLimit) break;
-		const tone = thread.state === "Parked" ? "warning" : thread.current ? "selectedOption" : "annotation";
+		const tone = thread.state === "Needs you" ? "warning" : thread.current ? "selectedOption" : "annotation";
 		const state = theme.fg(tone, thread.state);
 		if (!thread.current) {
 			hits.push({

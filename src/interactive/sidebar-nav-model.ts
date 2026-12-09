@@ -75,7 +75,7 @@ export interface SidebarRunItem {
 export interface SidebarThread {
 	id: string;
 	title: string;
-	state: "Active" | "Parked" | "Settled" | "Recent";
+	state: "Active" | "Needs you" | "Parked" | "Settled" | "Recent";
 	current: boolean;
 }
 
@@ -269,7 +269,7 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 			current: isCurrent,
 			state:
 				input.waitingSessionId === session.id
-					? "Parked"
+					? "Needs you"
 					: isCurrent || input.liveSessions?.has(session.id)
 						? "Active"
 						: input.parkedSessions?.has(session.id)
