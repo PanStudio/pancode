@@ -114,7 +114,7 @@ interface DispatchBoardOverlayKeyDeps {
 	/** Whether the selected run's detail is open, so Esc folds it before it closes the board. */
 	isSelectedDispatchDetailOpen?: () => boolean;
 	scrollSelectedDispatchDetail?: (direction: -1 | 1) => void;
-	/** Full-panel chronological `feed.jsonl` takeover inside Agents (`l`/`Right` opens, `Esc`/`Left`/`h`/`Backspace` returns). */
+	/** Full-panel chronological `feed.jsonl` takeover inside Agents (`Enter`/`Right` on an open detail opens it, `Esc`/`Left`/`Backspace` returns). */
 	isDispatchTakeoverOpen?: () => boolean;
 	openDispatchTakeover?: () => boolean;
 	closeDispatchTakeover?: () => void;

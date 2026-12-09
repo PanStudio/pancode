@@ -59,8 +59,8 @@ Keys inside the Board panel:
 | `1` to `9` | Jump to that view |
 | `Up`, `Down` (`k`, `j`) | Move between rows that open; scroll when the view has none |
 | `PgUp`, `PgDn` (`Ctrl+U`, `Ctrl+D`), `Home`, `End` (`g`, `G`) | Scroll |
-| `Enter`, `Right` (`l`) | Open the status or table row under the cursor one level down, such as one dataset |
-| `Left`, `Backspace` (`h`) | Back up one level |
+| `Enter`, `Right` | Open the status or table row under the cursor one level down, such as one dataset |
+| `Left`, `Backspace` | Back up one level |
 | `r` | Run the view again |
 | `/` | Close the Board panel and start a slash command in the composer |
 | `Esc`, `Alt+K`, `Ctrl+G k` | Close the Board panel and return to Chat |

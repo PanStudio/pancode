@@ -2599,7 +2599,7 @@ When the feed is missing, the stream says no display feed exists (`fleet.history
 
 | Takeover key | Action |
 | --- | --- |
-| `Esc`, `←`, `h`, `Backspace` | Back to the Agents run list at the same run. |
+| `Esc`, `←`, `Backspace` | Back to the Agents run list at the same run. |
 | `↑` `↓`, `k` `j` | Scroll one line. |
 | `PgUp` `PgDn`, `Ctrl+U`, `Ctrl+D` | Scroll half a page up or down. |
 | `g` | Jump to the top. |
