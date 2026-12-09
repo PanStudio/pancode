@@ -103,6 +103,7 @@ interface DispatchBoardOverlayKeyDeps {
 	closeOverlay: () => void;
 	selectPreviousDispatch: () => void;
 	selectNextDispatch: () => void;
+	selectDispatchEdge?: (edge: "first" | "last") => void;
 	steerSelectedDispatch: () => void;
 	cancelSelectedDispatch: () => void;
 	/** First `x` asks: false arms the selected run and holds the key; true means it was armed, so cancel. */
@@ -337,7 +338,8 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	} else if (takeover && data === "t") deps.toggleDispatchTakeoverTask?.();
 	else if (detail && (verb === "pageUp" || verb === "pageDown")) {
 		deps.scrollSelectedDispatchDetail?.(verb === "pageUp" ? -1 : 1);
-	} else if (!takeover && (verb === "up" || verb === "down")) {
+	} else if (!takeover && (verb === "first" || verb === "last")) deps.selectDispatchEdge?.(verb);
+	else if (!takeover && (verb === "up" || verb === "down")) {
 		if (verb === "up") deps.selectPreviousDispatch();
 		else deps.selectNextDispatch();
 	} else if (verb === "toggle" && deps.openInlineSteer !== undefined) deps.openInlineSteer();

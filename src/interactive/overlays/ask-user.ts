@@ -343,6 +343,14 @@ class AskUserOverlayView implements Component {
 			this.deps.requestRender();
 			return;
 		}
+		if (this.list && (verb === "first" || verb === "last")) {
+			// Home and End jump on the page grammar; the list reads arrows only and its jump does not report the move.
+			this.list.setSelectedIndex(verb === "first" ? 0 : Number.MAX_SAFE_INTEGER);
+			const item = this.list.getSelectedItem();
+			if (item) this.list.onSelectionChange?.(item);
+			this.deps.requestRender();
+			return;
+		}
 		// j and k move the options as the arrows do; the list itself reads arrows only.
 		this.list?.handleInput(verb === "up" ? "\x1b[A" : verb === "down" ? "\x1b[B" : data);
 	}

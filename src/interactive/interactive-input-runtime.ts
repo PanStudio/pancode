@@ -153,6 +153,7 @@ export interface InteractiveInputRuntimeDeps {
 	dispatchBoard: {
 		selectPrevious(): void;
 		selectNext(): void;
+		selectEdge?(edge: "first" | "last"): void;
 		toggleDetail(): void;
 		detailExpanded?(): boolean;
 		scrollDetail?(direction: -1 | 1): void;
@@ -331,6 +332,10 @@ function buildOverlayKeyDeps(
 		},
 		selectNextDispatch: () => {
 			deps.dispatchBoard.selectNext();
+			deps.requestRender();
+		},
+		selectDispatchEdge: (edge) => {
+			deps.dispatchBoard.selectEdge?.(edge);
 			deps.requestRender();
 		},
 		toggleSelectedDispatchDetail: () => {

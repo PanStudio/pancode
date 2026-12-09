@@ -769,6 +769,8 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, Displayed
 	selectRun(runId: string, options?: { readonly expandDetail?: boolean }): boolean;
 	selectPrevious(): void;
 	selectNext(): void;
+	/** Home/End on the page grammar: the first or last selectable run. */
+	selectEdge(edge: "first" | "last"): void;
 	resetSelection(): void;
 	/** Open or close the selected row's worker-progress detail. */
 	toggleDetail(): void;
@@ -1139,13 +1141,18 @@ export function createDispatchBoardView(
 		return selected;
 	};
 
-	const moveSelection = (delta: -1 | 1): void => {
+	const moveSelection = (delta: -1 | 1 | "first" | "last"): void => {
 		const currentRows = rows();
 		const visibleRows = selectableBoardRows(currentRows);
 		const selected = normalizeSelection(currentRows, visibleRows);
 		if (!selected || visibleRows.length < 2) return;
 		const index = visibleRows.findIndex((row) => row.runId === selected.runId);
-		const nextIndex = (index + delta + visibleRows.length) % visibleRows.length;
+		const nextIndex =
+			delta === "first"
+				? 0
+				: delta === "last"
+					? visibleRows.length - 1
+					: (index + delta + visibleRows.length) % visibleRows.length;
 		selectedRunId = visibleRows[nextIndex]?.runId ?? selected.runId;
 		chosen = true;
 		detailWindow.offset = 0;
@@ -1328,6 +1335,10 @@ export function createDispatchBoardView(
 		selectNext(): void {
 			if (!hasVisibleTarget()) return;
 			moveSelection(1);
+		},
+		selectEdge(edge): void {
+			if (!hasVisibleTarget()) return;
+			moveSelection(edge);
 		},
 		resetSelection(): void {
 			selectedRunId = null;
