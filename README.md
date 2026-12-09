@@ -242,9 +242,7 @@ to `a.kougkas@gmail.com`.
 
 PanCode speaks [ACP](https://agentclientprotocol.com) and [MCP](https://modelcontextprotocol.io).
 It uses two [Pi libraries](https://github.com/earendil-works/pi): `pi-ai` for
-provider adapters and `pi-tui` for terminal rendering. Its panes use
-[herdr](https://github.com/herdrdev/herdr) (Apache-2.0), whose license ships
-beside the installed binary. See [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
-for dependency and component notices.
+provider adapters and `pi-tui` for terminal rendering. See [NOTICE](NOTICE) and
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for dependency and component notices.
 
 Copyright 2026 Anthony Kougkas.

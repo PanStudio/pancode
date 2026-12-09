@@ -36,21 +36,6 @@ README.md also acknowledges the optional inference and tool integrations
 that operators can connect to PanCode.
 
 --------------------------------------------------------------------
-Pinned external tools
-
-PanCode does not bundle the programs below. `pancode programs install
-<id>` downloads a pinned upstream release on request, verifies it against
-the checksum recorded in src/lib/programs/registry.ts, and places the
-upstream license text beside the binary under the PanCode data directory. Each
-program remains under its own license and copyright; PanCode neither modifies
-nor redistributes it.
-
-herdr (https://herdr.dev, https://github.com/herdrdev/herdr)
-  Copyright the herdr authors.
-  Licensed under the Apache License, Version 2.0.
-  Used as the terminal multiplexer behind PanCode panes.
-
---------------------------------------------------------------------
 Scientific-data readers fetched on first use
 
 PanCode does not bundle the two readers below. The first time a tool reads
