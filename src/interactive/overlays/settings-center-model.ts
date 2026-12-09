@@ -10,7 +10,7 @@ import { SETTINGS_AREAS as SETTINGS_SECTIONS, settingsPlacementForRow } from "..
 import { settingsChangeKind } from "../../core/settings-change-kind.js";
 /** The settings center's row, section and item types, its layout constants, and the per-setting scope and default reads. */
 import { settingsPathForRow } from "../../core/settings-controls.js";
-import { SETTINGS_LABELS_BY_ID } from "../../core/settings-copy.js";
+import type { SETTINGS_LABELS_BY_ID } from "../../core/settings-copy.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import type { InteropProposal } from "../../domains/interop/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
@@ -38,7 +38,6 @@ export const ULTRAWIDE_LAYOUT_MIN_WIDTH = 112;
 export const WIDE_LAYOUT_MIN_WIDTH = 72;
 /** Shown when no runtime is resolvable, so it offers the full vocabulary. */
 export const FALLBACK_THINKING_VALUES: ReadonlyArray<string> = THINKING_LEVELS;
-export const ROW_GAP = "  ";
 /**
  * `workers.escalation` and `workers.resilienceCooldownMs` are optional keys, so
  * the row that shows them and the mutation that writes them both need a
@@ -220,12 +219,5 @@ export function defaultValueFor(id: EditableSettingId): string | undefined {
 	if (id === "integrations.git.commitAttribution") return raw === true ? "enabled" : "disabled";
 	return String(raw);
 }
-
-export const SETTINGS_SECTION_ROWS = Object.fromEntries(
-	SETTINGS_SECTIONS.map((section) => [
-		section.id,
-		(Object.keys(SETTINGS_LABELS_BY_ID) as EditableSettingId[]).filter((id) => sectionForSetting(id) === section.id),
-	]),
-) as unknown as Record<SettingsSectionId, readonly EditableSettingId[]>;
 
 export const SITE_OFF_CHOICE = "(off)";

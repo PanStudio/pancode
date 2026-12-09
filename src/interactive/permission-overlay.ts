@@ -57,8 +57,6 @@ function clampScroll(current: number, delta: number, pageRows: number, maxScroll
 	return Math.max(0, Math.min(current + pageStep(delta, pageRows), maxScroll));
 }
 
-export const PERMISSION_OVERLAY_WIDTH = CARD_CALLOUT_MAX_WIDTH + 4;
-
 /** Composer gutter left of a docked card (`DOCK_GUTTER`), counted toward the callout width. */
 const DOCK_INDENT = 2;
 
