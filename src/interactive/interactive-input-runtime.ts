@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { optionAliasInput } from "../core/terminal-keys.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { PANCODE_APP_KEYBINDING_IDS } from "../domains/config/keybindings.js";
@@ -28,7 +27,7 @@ import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import type { KeyBindingDeps } from "./interactive-key-actions.js";
 import { formatKeyLabel } from "./keybinding-manager.js";
-import { focusedComponent, keyboardOwner } from "./keyboard-owner.js";
+import { type AutonomyRaise, focusedComponent, keyboardOwner, type RailFocusOwner } from "./keyboard-owner.js";
 import { scrollTranscriptPage } from "./layout.js";
 import type { LeaderTarget } from "./leader-key.js";
 import { createLeaderKeyController } from "./leader-key.js";
@@ -64,7 +63,6 @@ export interface InteractiveInputRuntimeDeps {
 	keybindings: {
 		matches(data: string, id: Keybinding): boolean;
 		matchesKey?(data: string, keyId: KeyId): boolean;
-		readonly optionTypesText?: boolean;
 		leaderTargets(): ReadonlyArray<LeaderTarget>;
 		getKeys?(id: Keybinding): ReadonlyArray<string>;
 		getDescription?(id: Keybinding): string;
@@ -82,7 +80,8 @@ export interface InteractiveInputRuntimeDeps {
 		suspendProcess?(): void;
 		canExit(): boolean;
 		cycleOutputStyle(): void;
-		toggleAutonomy?(): void;
+		/** Lower at once; a raise goes through `review`, which commits only on its explicit confirmation. */
+		toggleAutonomy?(review?: (raise: AutonomyRaise) => void): void;
 		recordFeature?(feature: string): void;
 		availableThinkingLevels(): ReadonlyArray<string>;
 		onCycleThinking(): void;
@@ -90,12 +89,21 @@ export interface InteractiveInputRuntimeDeps {
 		cycleScopedModelBackward(): void;
 		/** Convert the newest attached dispatch into a detached batch and notice the outcome. */
 		backgroundActiveDispatch(): void;
-		/** Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. */
-		toggleSidebar?(options?: { readonly fromLeader?: boolean }): boolean;
+		/**
+		 * Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. With `focus` it enters
+		 * the rail instead, expanding it if needed and never collapsing a visible one (keys spec row E).
+		 */
+		toggleSidebar?(options?: { readonly fromLeader?: boolean; readonly focus?: boolean }): boolean;
 		/** Currently rendered column width of the pinned side rail (`0` when hidden or unmounted). */
 		getSideRailWidth?(): number;
 		/** Show or hide the context board, or say why it cannot show. */
 		toggleContextBoard(): void;
+		/** The rails the actions menu can focus, `left` the side rail and `right` the context board (keys spec row F). */
+		railFocus?: {
+			focused(): RailFocusOwner | null;
+			canFocus(side: "left" | "right"): boolean;
+			focus(side: "left" | "right"): boolean;
+		};
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
 		/** Jump to an internal panel (Chat | Agents | Tasks | Board | Views); the open panel's own key returns to Chat. */
@@ -114,6 +122,14 @@ export interface InteractiveInputRuntimeDeps {
 		/** The live card offers its sandbox escape's session option, and choosing it (M-7). */
 		canConfirmPermissionForSession?(): boolean;
 		confirmPermissionForSession?(): void;
+		/** The exact scope the live card's session option grants, as its menu row names it. */
+		permissionSessionScopeLabel?(): string;
+		/** A standing-grant review is open over the card (keys spec row A). */
+		isReviewingPermission?(): boolean;
+		/** The review's `y`: allows the reviewed card once its review was drawn. */
+		confirmReviewedPermission?(): void;
+		/** Show the consequence review for raising autonomy (keys spec row Y). */
+		reviewAutonomyRaise?(raise: AutonomyRaise): void;
 		/** The live card opened within the settle window, so Enter does not allow yet. */
 		isPermissionSettling?(): boolean;
 		/** Explicit steer focus state under an open permission card. */
@@ -220,32 +236,6 @@ export interface InteractiveInputRuntimeDeps {
 	intervals?: ApplicationIntervalCoordinator;
 }
 
-/** Explicit allow-list so a rebind of exit, suspend, autonomy, send, clear, dequeue, background or dismiss never fires via a macOS Option character. */
-const COMPOSER_OPTION_ACTIONS: ReadonlyArray<PancodeKeybinding> = [
-	"pancode.model.select",
-	"pancode.output.cycle",
-	"pancode.hub.toggle",
-	"pancode.status.toggle",
-	"pancode.queue.open",
-	"pancode.editor.external",
-	"pancode.decisions.open",
-	"pancode.session.tree",
-];
-
-function dispatchComposerOptionAlias(
-	data: string,
-	keybindings: InteractiveInputRuntimeDeps["keybindings"],
-	dispatch: (id: PancodeKeybinding) => boolean,
-): boolean {
-	if (keybindings.optionTypesText !== true) return false;
-	const aliased = optionAliasInput(data);
-	if (aliased === null) return false;
-	for (const id of COMPOSER_OPTION_ACTIONS) {
-		if (keybindings.matches(aliased, id)) return dispatch(id);
-	}
-	return false;
-}
-
 interface ApprovalSteerFocus {
 	isSteering(): boolean;
 	setSteering(focused: boolean): void;
@@ -273,8 +263,8 @@ function buildOverlayKeyDeps(
 	return {
 		cancelPermission: () => deps.overlay.cancelPermission?.(),
 		confirmPermission: () => deps.overlay.confirmPermission(),
-		canConfirmPermissionForSession: () => deps.overlay.canConfirmPermissionForSession?.() ?? false,
-		confirmPermissionForSession: () => deps.overlay.confirmPermissionForSession?.(),
+		isReviewingPermission: () => deps.overlay.isReviewingPermission?.() ?? false,
+		confirmReviewedPermission: () => deps.overlay.confirmReviewedPermission?.(),
 		stopTurnFromPermission: () => deps.overlay.stopTurnFromPermission(),
 		isPermissionSettling: () => deps.overlay.isPermissionSettling?.() ?? false,
 		isSteeringApproval: steer.isSteering,
@@ -477,7 +467,14 @@ function buildKeyActionDeps(
 		},
 		dismissNotifications: () => getController().dismissNotifications(),
 		cycleOutputStyle: deps.actions.cycleOutputStyle,
-		...(deps.actions.toggleAutonomy ? { toggleAutonomy: deps.actions.toggleAutonomy } : {}),
+		...(deps.actions.toggleAutonomy
+			? {
+					toggleAutonomy: () =>
+						deps.actions.toggleAutonomy?.(
+							deps.overlay.reviewAutonomyRaise ? (raise) => deps.overlay.reviewAutonomyRaise?.(raise) : undefined,
+						),
+				}
+			: {}),
 		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
 		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
 		...(deps.actions.copyCommand ? { copyCommand: deps.actions.copyCommand } : {}),
@@ -591,7 +588,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					? [
 							{
 								key: "p",
-								label: "Allow for this session",
+								label: deps.overlay.permissionSessionScopeLabel?.() ?? "Allow for this session",
 								...(deps.overlay.isPermissionSettling?.() === true ? { disabledReason: "Read the card first" } : {}),
 								run: () => deps.overlay.confirmPermissionForSession?.(),
 							},
@@ -608,13 +605,33 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					: []),
 			];
 		}
-		if (search() || deps.overlay.getState() !== "closed") return builtins;
+		// A focused owner's own rows (a form's Launch) join after the built-ins and never take a built-in suffix.
+		const ownerRows = search()
+			? []
+			: (owner().menuRows?.() ?? []).map((row): LeaderTarget => {
+					const taken =
+						row.key !== "" && builtins.some((entry) => entry.key === row.key || entry.aliases?.includes(row.key));
+					return { ...row, ...(taken ? { key: "" } : {}) };
+				});
+		if (search() || deps.overlay.getState() !== "closed") return [...builtins, ...ownerRows];
+		// The unlettered Focus rows, distinct from the H and K visibility toggles, offered only where focus can succeed.
+		const railFocus = deps.actions.railFocus;
+		const focusRows = railFocus
+			? (
+					[
+						["left", "Focus left rail"],
+						["right", "Focus context board"],
+					] as const
+				).flatMap(([side, label]): LeaderTarget[] =>
+					railFocus.canFocus(side) ? [{ key: "", label, run: () => void railFocus.focus(side) }] : [],
+				)
+			: [];
 		// Host entries join only while the composer has the keyboard; a built-in suffix always wins.
-		const taken = new Set(builtins.map((entry) => entry.key).filter(Boolean));
+		const taken = new Set(builtins.flatMap((entry) => [entry.key, ...(entry.aliases ?? [])]).filter(Boolean));
 		const extra = (deps.extraLeaderTargets?.() ?? []).map(
 			(entry): LeaderTarget => (taken.has(entry.key) ? { ...entry, disabledReason: "key taken by PanCode" } : entry),
 		);
-		return [...builtins, ...extra];
+		return [...builtins, ...ownerRows, ...focusRows, ...extra];
 	};
 	const quickHelp = deps.tui
 		? createQuickHelp(
@@ -724,9 +741,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				quickHelp.close();
 				return true;
 			}
-			// macOS Option characters apply only here (composer with no overlay or search active).
-			if (dispatchComposerOptionAlias(data, deps.keybindings, (id) => deps.dispatchAction(id, keyActionDeps())))
-				return true;
 			// Keys that mean something only on an empty composer. With a draft in
 			// the buffer they are text or cursor movement, as pi delivers them.
 			if (deps.editor.getText().length > 0 || (deps.editor.isShowingAutocomplete?.() ?? false)) return false;
@@ -737,11 +751,11 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			}
 			// The arrows reach the chrome by where it sits: Agents below the composer, Tasks to the right, the rail to
 			// the left. Only a first press counts, so Down held while walking history back to an empty draft stops
-			// there instead of opening Agents, and a held Left does not flap the rail.
+			// there instead of opening Agents, and a held Left enters the rail once.
 			const panel = matchesKey(data, "down") ? "agents" : matchesKey(data, "right") ? "tasks" : undefined;
 			if (panel !== undefined || matchesKey(data, "left")) {
 				if (isKeyRepeat(data)) return true;
-				if (panel === undefined) return deps.actions.toggleSidebar?.() ?? false;
+				if (panel === undefined) return deps.actions.toggleSidebar?.({ focus: true }) ?? false;
 				deps.actions.recordFeature?.(panel === "agents" ? "/fleet" : "/tasks");
 				return deps.actions.selectPanel?.(panel) ?? false;
 			}
@@ -778,6 +792,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			} else focused()?.handleInput?.(data);
 			deps.requestRender();
 		},
+		focusedRail: () => deps.actions.railFocus?.focused() ?? null,
 		cancelFocusedOwner: () => {
 			const state = deps.overlay.getState();
 			if (state === "permission-confirm") {
@@ -898,7 +913,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				buildOverlayKeyDeps(deps, canToggleOwner, steerFocus),
 				(input, id) => deps.keybindings.matches(input, id),
 				(input, keyId) => deps.keybindings.matchesKey?.(input, keyId) ?? matchesKey(input, keyId),
-				deps.keybindings.optionTypesText === true,
 			),
 		matchesEditorHistory: (data) =>
 			deps.keybindings.matches(data, "tui.editor.historyPrevious") ||

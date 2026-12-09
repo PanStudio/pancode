@@ -111,6 +111,9 @@ export class FocusBox extends Box {
 	undoInput(): boolean {
 		return keyboardOwner(this.inputTarget).undoInput?.() ?? false;
 	}
+	menuRows() {
+		return keyboardOwner(this.inputTarget).menuRows?.() ?? [];
+	}
 
 	/**
 	 * The frame's row budget, handed to every child that lays itself out from
@@ -1078,6 +1081,9 @@ export class PancodeOverlayFrame implements Component {
 	undoInput(): boolean {
 		return keyboardOwner(this.child).undoInput?.() ?? false;
 	}
+	menuRows() {
+		return keyboardOwner(this.child).menuRows?.() ?? [];
+	}
 
 	handleInput(data: string): void {
 		this.child.handleInput?.(data);
@@ -1173,6 +1179,7 @@ export function showPancodeOverlayFrame(
 		hasPendingInput?: unknown;
 		ownsCtrlC?: unknown;
 		undoInput(): boolean;
+		menuRows(): ReturnType<PancodeOverlayFrame["menuRows"]>;
 	} = {
 		render: () => [],
 		invalidate: () => frame.invalidate(),
@@ -1187,6 +1194,7 @@ export function showPancodeOverlayFrame(
 			return frame.ownsCtrlC;
 		},
 		undoInput: () => frame.undoInput(),
+		menuRows: () => frame.menuRows(),
 	};
 	const handle = tui.showOverlay(proxy, {
 		...(nonCapturing !== undefined ? { nonCapturing } : {}),

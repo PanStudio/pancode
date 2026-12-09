@@ -23,6 +23,26 @@ export const MCP_SKILL_APPROVAL_RULE_ID = "mcp-skill-approval";
  */
 export const SHELL_EGRESS_RULE_ID = "shell-egress";
 
+/** The browser tool's asks: first-use install, a host beyond loopback, and attaching to a browser it did not start. */
+export const BROWSER_PROVISION_RULE_ID = "browser-provision";
+export const BROWSER_OUTWARD_HOST_RULE_ID = "browser-outward-host";
+export const BROWSER_ATTACH_RULE_ID = "browser-attach-endpoint";
+
+/**
+ * Rails whose approval outlives the call that asked: an origin or host allowed for the session, session code consent,
+ * an MCP skill version recorded as approved, a browser installed, attached or granted hosts for the session. An
+ * affirmative answer on one of these is reviewed before it commits, on every surface. A rail absent here is not proof
+ * of one-call scope: a settings change is classified by its effect.
+ */
+export const STANDING_GRANT_RULE_IDS: ReadonlySet<string> = new Set([
+	SHELL_EGRESS_RULE_ID,
+	SESSION_CODE_CONSENT_RULE_ID,
+	MCP_SKILL_APPROVAL_RULE_ID,
+	BROWSER_PROVISION_RULE_ID,
+	BROWSER_OUTWARD_HOST_RULE_ID,
+	BROWSER_ATTACH_RULE_ID,
+]);
+
 /** What a shell-egress ask does, where a card names the effect of a call; its synthetic `web_read` reads no file. */
 export const SHELL_EGRESS_EFFECT_TEXT = "connects to the network";
 

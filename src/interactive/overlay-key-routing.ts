@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { optionAliasInput } from "../core/terminal-keys.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { decodePrintableKey, isKeyRelease, isKeyRepeat, type KeyId, matchesKey } from "../engine/tui.js";
 import type { DispatchTakeoverScroll } from "./dispatch-feed-stream.js";
@@ -9,10 +8,10 @@ import { pageVerb, SCROLL_PAGE } from "./overlay-frame.js";
 import {
 	MUTATION_PREVIEW_KEY,
 	PERMISSION_COPY_ACTION,
-	PERMISSION_SESSION_SCOPE_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
 	permissionEscapeLayers,
+	REVIEW_CONFIRM_KEY,
 } from "./permission-hint.js";
 
 export type OverlayState =
@@ -58,9 +57,6 @@ export type OverlayState =
 interface PermissionOverlayKeyDeps {
 	cancelPermission: () => void;
 	confirmPermission: () => void;
-	/** Whether the card offers its sandbox escape's session option, and choosing it (M-7). */
-	canConfirmPermissionForSession?: () => boolean;
-	confirmPermissionForSession?: () => void;
 	stopTurnFromPermission: () => void;
 	/**
 	 * Whether the card opened too recently for Enter to be an answer to it. A
@@ -69,6 +65,10 @@ interface PermissionOverlayKeyDeps {
 	 * operator has not seen. Deny and stop still act at once.
 	 */
 	isPermissionSettling?: () => boolean;
+	/** A standing-grant review is open over the card (keys spec row A); Esc returns to the card through `cancelPermission`. */
+	isReviewingPermission?: () => boolean;
+	/** The review's own confirmation, a fresh `y`; the lifecycle revalidates the card before it allows. */
+	confirmReviewedPermission?: () => void;
 	/** True while focus is in the explicit steer composer under the open approval card. */
 	isSteeringApproval?: () => boolean;
 	/** First printable key or paste moves focus into the steer composer and inserts `data`. */
@@ -176,37 +176,12 @@ function isScrollKey(data: string): boolean {
 	);
 }
 
-function matchesPermissionViewKey(
-	data: string,
-	keyId: KeyId,
-	matchesKeyId: (data: string, keyId: KeyId) => boolean,
-	optionAliases: boolean,
-): boolean {
-	if (matchesKeyId(data, keyId)) return true;
-	if (!optionAliases) return false;
-	const aliased = optionAliasInput(data);
-	return aliased !== null && matchesKeyId(aliased, keyId);
-}
-
-function matchesPermissionAction(
-	data: string,
-	action: PancodeKeybinding,
-	matches: (data: string, id: PancodeKeybinding) => boolean,
-	optionAliases: boolean,
-): boolean {
-	if (matches(data, action)) return true;
-	if (!optionAliases) return false;
-	const aliased = optionAliasInput(data);
-	return aliased !== null && matches(aliased, action);
-}
-
 /** Pure permission overlay key router: returns true when the input was consumed. */
 function routePermissionOverlayKey(
 	data: string,
 	deps: PermissionOverlayKeyDeps,
 	matches: (data: string, id: PancodeKeybinding) => boolean,
 	matchesKeyId: (data: string, keyId: KeyId) => boolean,
-	optionAliases: boolean,
 ): boolean {
 	if (deps.isSteeringApproval?.() === true) {
 		if (isEscapeKey(data)) {
@@ -224,16 +199,17 @@ function routePermissionOverlayKey(
 		deps.steerComposerInput?.(data);
 		return true;
 	}
-	if (matchesKey(data, "enter") && !isKeyRelease(data)) {
-		if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermission();
+	// Under a review only its own keys act: `y` allows, Esc goes back to the card (cancelPermission closes the review
+	// rather than denying), Alt+X still stops. Enter, the key that opened it, and every other key do nothing, so a held
+	// or repeated Enter can never grant the wider scope, and typing does not open the steer.
+	if (deps.isReviewingPermission?.() === true) {
+		if (isEscapeKey(data)) deps.cancelPermission();
+		else if (matchesKey(data, REVIEW_CONFIRM_KEY) && !isKeyRepeat(data)) deps.confirmReviewedPermission?.();
+		else if (matchesKeyId(data, PERMISSION_STOP_KEY)) deps.stopTurnFromPermission();
 		return true;
 	}
-	if (
-		matchesKeyId(data, PERMISSION_SESSION_SCOPE_KEY) &&
-		!isKeyRelease(data) &&
-		(deps.canConfirmPermissionForSession?.() ?? false)
-	) {
-		if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermissionForSession?.();
+	if (matchesKey(data, "enter") && !isKeyRelease(data)) {
+		if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermission();
 		return true;
 	}
 	// Reading the mutation is the one thing this dialog does that is not an
@@ -243,7 +219,7 @@ function routePermissionOverlayKey(
 	// means to go back, not to deny; the card is then as it was and a second Esc
 	// denies. A card with nothing local to inspect leaves the key inert.
 	if (
-		matchesPermissionAction(data, PERMISSION_COPY_ACTION, matches, optionAliases) &&
+		matches(data, PERMISSION_COPY_ACTION) &&
 		!isKeyRelease(data) &&
 		(deps.canCopyPermissionCommand?.() ?? false) &&
 		deps.copyPermissionCommand
@@ -252,7 +228,7 @@ function routePermissionOverlayKey(
 		return true;
 	}
 	if (
-		matchesPermissionViewKey(data, MUTATION_PREVIEW_KEY, matchesKeyId, optionAliases) &&
+		matchesKeyId(data, MUTATION_PREVIEW_KEY) &&
 		!isKeyRelease(data) &&
 		(deps.canInspectMutation?.() ?? false) &&
 		deps.toggleMutationInspection
@@ -261,7 +237,7 @@ function routePermissionOverlayKey(
 		return true;
 	}
 	if (
-		matchesPermissionViewKey(data, PERMISSION_TERMS_KEY, matchesKeyId, optionAliases) &&
+		matchesKeyId(data, PERMISSION_TERMS_KEY) &&
 		deps.togglePermissionTerms &&
 		!(deps.isInspectingMutation?.() ?? false)
 	) {
@@ -382,11 +358,12 @@ export function routeOverlayKey(
 	deps: OverlayKeyDeps,
 	matches: (data: string, id: PancodeKeybinding) => boolean,
 	matchesKeyId: (data: string, keyId: KeyId) => boolean = matchesKey,
-	optionAliases = false,
 ): boolean {
 	if (overlayState === "closed") return false;
 	if (isKeyRelease(data)) return true;
 	if (overlayState === "permission-confirm") {
+		// A paste or a held key under a review is nobody's answer.
+		if (deps.isReviewingPermission?.() === true && (data.includes("\x1b[200~") || isKeyRepeat(data))) return true;
 		if (data.includes("\x1b[200~")) {
 			if (deps.isSteeringApproval?.() === true) deps.steerComposerInput?.(data);
 			else deps.openApprovalSteer?.(data);
@@ -413,7 +390,7 @@ export function routeOverlayKey(
 		return true;
 	}
 	if (overlayState === "permission-confirm") {
-		routePermissionOverlayKey(data, deps, matches, matchesKeyId, optionAliases);
+		routePermissionOverlayKey(data, deps, matches, matchesKeyId);
 		return true;
 	}
 	// Auth overlays own their Esc: the dialog backs out of a typed field before it cancels the sign-in, so the key goes

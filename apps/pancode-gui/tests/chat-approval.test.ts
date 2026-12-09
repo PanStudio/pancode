@@ -305,7 +305,7 @@ test("a shell-egress ask describes a session network grant rather than a one-tim
 	assert.match(actions[2]?.description ?? "", /until the session ends/);
 	assert.equal(
 		keyboardHint(permission({ canStopTurn: true, decision: egressDecision })),
-		"Alt + A allows for this session · Alt + R rejects · Alt + X rejects and stops the turn",
+		"Alt + A reviews “Approve for this session” · Alt + R rejects · Alt + X rejects and stops the turn",
 	);
 });
 

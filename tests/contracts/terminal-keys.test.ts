@@ -5,7 +5,6 @@ import { test } from "node:test";
 import {
 	detectTerminalKeyHost,
 	mapGreekKeyLetter,
-	optionAliasInput,
 	rewriteTerminalKeyInput,
 	type TerminalKeyLayerId,
 	type TerminalLeaderKey,
@@ -247,35 +246,9 @@ const GREEK_ALIAS_CASES: ReadonlyArray<readonly [input: string, expected: string
 	["μ", null],
 ];
 
-const OPTION_ALIAS_CASES: ReadonlyArray<readonly [input: string, expected: string | null]> = [
-	// macOS Option chars (ß and ≈ excluded as submit/discard)
-	["\u00b5", "\x1b[109;3u"],
-	["\u00f8", "\x1b[111;3u"],
-	["\u00ac", "\x1b[108;3u"],
-	["\u0153", "\x1b[113;3u"],
-	["\u00a9", "\x1b[103;3u"],
-	["\u2020", "\x1b[116;3u"],
-	["\u221a", "\x1b[118;3u"],
-	["\u00df", null],
-	["\u2248", null],
-	["\u2202", null],
-	["\u00a5", null],
-	["m", null],
-	[";", null],
-	["\x07", null],
-	["\x1bm", null],
-	["μ", null],
-];
-
 test("rewriteTerminalKeyInput rewrites Greek sequences and passes ASCII/bare input through", () => {
 	for (const [input, expected] of GREEK_ALIAS_CASES) {
 		strictEqual(rewriteTerminalKeyInput(input), expected, JSON.stringify(input));
-	}
-});
-
-test("optionAliasInput rewrites macOS Option chars to CSI-u Alt form", () => {
-	for (const [input, expected] of OPTION_ALIAS_CASES) {
-		strictEqual(optionAliasInput(input), expected, JSON.stringify(input));
 	}
 });
 

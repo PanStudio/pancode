@@ -14,6 +14,14 @@ export function openAppWindow(path: string): void {
 	window.open(`${prefix}${path}`, "_blank", `popup,noopener,width=${window.outerWidth},height=${window.outerHeight}`);
 }
 
+/** True in the installed app's own window, where no browser chrome claims its shortcuts (`Ctrl/Cmd+Shift+N`). */
+export function appWindow(): boolean {
+	return (
+		typeof matchMedia === "function" &&
+		(matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: window-controls-overlay)").matches)
+	);
+}
+
 /** How long a launch waits for this window to become the one the launcher brought forward. */
 const LAUNCH_FOCUS_MS = 1_500;
 

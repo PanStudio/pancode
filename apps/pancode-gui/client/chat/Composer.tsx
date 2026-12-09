@@ -39,7 +39,8 @@ import { workspaceFilesQuery } from "../api/route-queries.js";
 import { Icon } from "../design/icons.js";
 import { StatusMark } from "../design/status.js";
 import { Keycaps } from "../interaction/Keycaps.js";
-import { KEYBINDINGS, matchesKeybinding } from "../interaction/keybindings.js";
+import { KEYBINDINGS } from "../interaction/keybindings.js";
+import { matchesShortcut } from "../interaction/keyboard-context.js";
 import { useDetailsDismiss } from "../interaction/use-details-dismiss.js";
 import { useLayersActive } from "../interaction/use-shortcut.js";
 import { countRender } from "../render/render-probe.js";
@@ -1057,22 +1058,22 @@ export const Composer = memo(function Composer({
 							requestAnimationFrame(() => field.setSelectionRange(plan.caret, plan.caret));
 						}}
 						onKeyDown={(event) => {
-							if (!event.nativeEvent.isComposing && matchesKeybinding(KEYBINDINGS.historySearch, event)) {
+							if (!event.nativeEvent.isComposing && matchesShortcut(KEYBINDINGS.historySearch, event)) {
 								event.preventDefault();
 								setHistorySearch(readHistory());
 								return;
 							}
 							// The stop chord never types into the draft; the page-level shortcut does the stopping.
-							if (matchesKeybinding(KEYBINDINGS.cancelTurn, event)) {
+							if (matchesShortcut(KEYBINDINGS.cancelTurn, event)) {
 								event.preventDefault();
 								return;
 							}
-							if (!event.nativeEvent.isComposing && matchesKeybinding(KEYBINDINGS.mentionFile, event)) {
+							if (!event.nativeEvent.isComposing && matchesShortcut(KEYBINDINGS.mentionFile, event)) {
 								event.preventDefault();
 								startMention();
 								return;
 							}
-							if (matchesKeybinding(KEYBINDINGS.queue, event)) {
+							if (matchesShortcut(KEYBINDINGS.queue, event)) {
 								event.preventDefault();
 								const row = document.querySelector<HTMLElement>(".composer__queue-actions button:not(:disabled)");
 								if (row) row.focus();
@@ -1081,8 +1082,8 @@ export const Composer = memo(function Composer({
 							}
 							// Alt+S delivers the draft as immediate direction, whichever delivery is chosen.
 							if (
-								!event.nativeEvent.isComposing &&
-								matchesKeybinding(KEYBINDINGS.sendNow, event) &&
+								!event.repeat &&
+								matchesShortcut(KEYBINDINGS.sendNow, event) &&
 								running &&
 								draft.text.trim() !== "" &&
 								modes.some((offer) => offer.mode === "next-slot")

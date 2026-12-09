@@ -77,6 +77,11 @@ interface AppActionDescriptor {
 	kind: "toggle" | "cycle" | "send" | "exit" | "edit" | "dismiss";
 	repeat: false;
 	leader?: string;
+	/**
+	 * A second menu letter for the same row, listed once: Workers is strip position `2` and destination `w`. The
+	 * matching Alt letter belongs to it as the leader's does.
+	 */
+	leaderAlias?: string;
 }
 /** Registry order is presentation order on the `?` card and in the Ctrl+G menu. */
 export const PANCODE_APP_KEYBINDINGS = {
@@ -128,14 +133,15 @@ export const PANCODE_APP_KEYBINDINGS = {
 		repeat: false,
 		leader: "h",
 	},
-	// Unbound until the keyboard spec assigns it; `/context board` opens it meanwhile.
 	"pancode.context.board": {
-		defaultKeys: [],
+		defaultKeys: "alt+k",
 		label: "Context board",
 		description: "Show or hide the context board beside the fullscreen transcript",
+		command: "/context board",
 		scope: "composer",
 		kind: "toggle",
 		repeat: false,
+		leader: "k",
 	},
 	"pancode.status.toggle": {
 		defaultKeys: "alt+u",
@@ -155,15 +161,17 @@ export const PANCODE_APP_KEYBINDINGS = {
 		repeat: false,
 		leader: "1",
 	},
+	// Alt+2 is the strip position and Alt+W the named destination: two permanent routes to one action.
 	"pancode.panel.agents": {
-		defaultKeys: "alt+2",
-		label: "Agents panel",
-		description: "Switch to the Agents panel",
+		defaultKeys: ["alt+2", "alt+w"],
+		label: "Workers",
+		description: "Switch to the Workers panel",
 		command: "/fleet",
 		scope: "composer",
 		kind: "toggle",
 		repeat: false,
 		leader: "2",
+		leaderAlias: "w",
 	},
 	"pancode.panel.tasks": {
 		defaultKeys: "alt+3",

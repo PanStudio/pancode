@@ -9,7 +9,8 @@ import { heldSessionQuery } from "../api/session-query.js";
 import { Icon } from "../design/icons.js";
 import { useMediaQuery } from "../design/use-media-query.js";
 import { DeferredViewBoundary } from "../interaction/DeferredView.js";
-import { KEYBINDINGS, matchesKeybinding } from "../interaction/keybindings.js";
+import { KEYBINDINGS } from "../interaction/keybindings.js";
+import { matchesShortcut } from "../interaction/keyboard-context.js";
 import { useShortcutLayer } from "../interaction/use-shortcut.js";
 import { countRender } from "../render/render-probe.js";
 import { ASIDE_DOCK_QUERY } from "../shell/aside-state.js";
@@ -131,7 +132,7 @@ export const SessionPane = memo(function SessionPane({
 		const node = aside.current;
 		if (!open || !wide || !slot || !node) return;
 		const dismissKey = (event: KeyboardEvent) => {
-			if (matchesKeybinding(KEYBINDINGS.escape, event)) {
+			if (matchesShortcut(KEYBINDINGS.escape, event)) {
 				event.stopPropagation();
 				// A drill-in steps back to the Session column first; only the column closes the pane.
 				if (view !== ROOT_VIEW) onViewChange(ROOT_VIEW);
@@ -405,7 +406,7 @@ export const SessionPane = memo(function SessionPane({
 				className="pane__dialog"
 				aria-label="Session pane"
 				onKeyDown={(event) => {
-					if (matchesKeybinding(KEYBINDINGS.sessionPanel, event)) {
+					if (matchesShortcut(KEYBINDINGS.sessionPanel, event)) {
 						event.preventDefault();
 						onClose();
 					}

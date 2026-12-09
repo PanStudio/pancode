@@ -159,6 +159,10 @@ export interface InteractivePresentationDeps {
 	getApprovalSteerTarget?: () => { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
 	/** The overlay holding the keyboard, so a dock can stop naming composer keys while it does. */
 	getOverlayState?: () => string;
+	/** What the focused rail's keys do, or null while no rail holds the keyboard (keys spec row F). */
+	focusedRailHint?: () => import("./keyboard-owner.js").RailFocusHint | null;
+	/** Which empty-composer arrow destinations are live now (keys spec row E). */
+	edgeTargets?: () => { readonly workers: boolean; readonly tasks: boolean; readonly rail: boolean };
 	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */
 	getPermissionInspection?: () => import("./permission-hint.js").PermissionInspectionHint;
 	/** Whether that prompt's terms are open, so the rail's Esc says it hides them rather than denying. */

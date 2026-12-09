@@ -3,6 +3,7 @@
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { isKeyRelease, isKeyRepeat, matchesKey } from "../engine/tui.js";
 import { APPLICATION_DOUBLE_TAP_MS } from "./interrupt-window.js";
+import type { RailFocusOwner } from "./keyboard-owner.js";
 import type { LeaderKeyController } from "./leader-key.js";
 import { isEscapeKey, type OverlayState, overlayOwnsInput } from "./overlay-lifecycle.js";
 import { terminalReportKind } from "./terminal-reports.js";
@@ -123,6 +124,8 @@ export interface ApplicationControllerDeps {
 	canSwitchPanel?: () => boolean;
 	forwardFocusedInput?: (data: string) => void;
 	cancelFocusedOwner?: () => void;
+	/** The rail holding the keyboard beside the composer, or null (keys spec row F). */
+	focusedRail?: () => Pick<RailFocusOwner, "handleFocusKey"> | null;
 	isAutocompleteVisible?: () => boolean;
 	matchesRepeatableInput?: (data: string) => boolean;
 	routeComposerKey?: (data: string) => boolean;
@@ -374,6 +377,13 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			setShutdownArmed(false);
 			return;
 		}
+		// At a focused rail Ctrl+C is its Esc: it backs out of a row menu, then returns to the composer.
+		const rail = deps.getOverlayState() === "closed" ? deps.focusedRail?.() : null;
+		if (rail?.handleFocusKey("\x1b")) {
+			lastCtrlCAt = 0;
+			setShutdownArmed(false);
+			return;
+		}
 		if (deps.getOverlayState() !== "closed" && deps.cancelFocusedOwner) {
 			// Ctrl+C is Esc in every overlay: whatever Esc does there, one layer at a time. The permission card keeps
 			// its own layered handling, where the router's Esc would deny outright.
@@ -510,6 +520,18 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 				return { consume: true };
 			}
 			return undefined;
+		}
+		const rail = deps.getOverlayState() === "closed" ? deps.focusedRail?.() : null;
+		if (rail) {
+			if (rail.handleFocusKey(data)) {
+				// Leaving the rail is a surface closing: the same Esc gesture must not go on to stop the run.
+				if (isEscapeKey(data)) lastOwnerEscapeAt = deps.clock.now();
+				return { consume: true };
+			}
+			// Application keys (the rail toggles, panels, pickers) still work; nothing reaches or edits the draft behind it.
+			if (!GLOBAL_ACTION_ORDER.some((id) => deps.matchesAction(data, id))) {
+				return { consume: true };
+			}
 		}
 		if (isEscapeKey(data) && deps.isAutocompleteVisible?.()) return undefined;
 		if (deps.getOverlayState() === "closed" && deps.closeGlance?.()) {

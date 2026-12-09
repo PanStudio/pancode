@@ -4,7 +4,9 @@ import type { PancodeSettings } from "../core/config.js";
 import { sandboxAvailability } from "../core/sandbox/availability.js";
 import { yoloContainmentNotes } from "../core/sandbox/main-session.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
+import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { AskUserHandler, AskUserQuestion } from "../tools/ask-user.js";
+import type { AutonomyRaise } from "./keyboard-owner.js";
 
 /**
  * Turning yolo on from the terminal (#407). Yolo runs without stopping for the
@@ -25,6 +27,33 @@ export const YOLO_ACCEPT_LABEL = "Turn on YOLO";
 export const YOLO_DECLINE_LABEL = "Stay at Default";
 export const YOLO_UNCONFINED_ACCEPT_LABEL = "Run YOLO unconfined";
 export const YOLO_UNCONFINED_DECLINE_LABEL = "Keep YOLO contained";
+const AUTONOMY_RAISE_LABEL = "Raise to YOLO for this session";
+
+const LEVEL_NAMES: Record<AutonomyLevel, string> = { default: "Default", yolo: "YOLO" };
+
+/**
+ * The review before a keypress raises an accepted session to YOLO (keys spec row Y). It names the session scope and
+ * what changes, and starts on keeping the current level, so a repeated Enter or the opening chord again changes nothing.
+ */
+function autonomyRaiseQuestion(from: AutonomyLevel, settings: PancodeSettings | undefined): AskUserQuestion {
+	const unconfined = settings?.safety.yoloConfinement === "unconfined";
+	return {
+		header: "Autonomy",
+		fixedChoices: true,
+		question: [
+			`Raise this session from ${LEVEL_NAMES[from]} to YOLO?`,
+			"- No approval cards: a call that would need your approval is refused back to PanCode instead.",
+			unconfined
+				? "- YOLO here is unconfined: no sandbox and no safety judge; commands run as you, with your credentials."
+				: "- YOLO stays contained: the sandbox, the safety judge and workspace snapshots stay on.",
+			"Only this session changes; nothing is saved. Lowering back is immediate from the same menu row.",
+		].join("\n"),
+		options: [
+			{ label: `Keep ${LEVEL_NAMES[from]}`, description: "Approval stops stay; nothing changes." },
+			{ label: AUTONOMY_RAISE_LABEL, description: "Switch this session to YOLO now." },
+		],
+	};
+}
 
 /** The acceptance card, asked through the existing ask_user card; its sandbox and judge lines say what this host runs. */
 function yoloAcceptanceQuestion(settings: PancodeSettings | undefined): AskUserQuestion {
@@ -42,11 +71,33 @@ function yoloAcceptanceQuestion(settings: PancodeSettings | undefined): AskUserQ
 			"- Workspace snapshots and the telemetry journals stay on, so /rewind can restore files. YOLO is refused as root outside a container.",
 			"You accept once; safety.yoloAccepted in your user settings records it.",
 		].join("\n"),
+		// Declining comes first, so the card opens on keeping approval stops (keys spec row Y).
 		options: [
-			{ label: YOLO_ACCEPT_LABEL, description: "Record the acceptance and switch to YOLO." },
 			{ label: YOLO_DECLINE_LABEL, description: "Keep approval stops; nothing is saved." },
+			{ label: YOLO_ACCEPT_LABEL, description: "Record the acceptance and switch to YOLO." },
 		],
 	};
+}
+
+/** Raising session autonomy from a keypress: commits only from the review's explicit raise row (keys spec row Y). */
+export function reviewAutonomyRaise(
+	raise: AutonomyRaise,
+	settings: PancodeSettings | undefined,
+	ask: AskUserHandler,
+	notify: YoloActivationDeps["notify"],
+): void {
+	// A first YOLO goes through its one-time acceptance card, which is itself this review.
+	if (raise.to === "yolo" && settings?.safety.yoloAccepted !== true) {
+		raise.commit();
+		return;
+	}
+	void ask([autonomyRaiseQuestion(raise.from, settings)]).then((result) => {
+		if (result.unavailable === true)
+			notify("info", "Raising autonomy needs a free screen; choose it again once this one closes", "keyboard:autonomy");
+		else if (result.cancelled !== true && result.answers[0]?.options?.includes(AUTONOMY_RAISE_LABEL) === true)
+			raise.commit();
+		else notify("info", "Autonomy unchanged", "keyboard:autonomy");
+	});
 }
 
 /** The unconfined acceptance card: today's skip-permissions yolo (#407). */

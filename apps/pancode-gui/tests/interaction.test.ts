@@ -11,6 +11,7 @@ import {
 	KEYBINDINGS,
 	type KeyEventLike,
 	matchesKeybinding,
+	NO_KEYBOARD_CONTEXT,
 } from "../client/interaction/keybindings.js";
 import { prefixScore } from "../client/interaction/prefix-score.js";
 
@@ -70,16 +71,18 @@ test("the matcher is exact: every listed modifier held and no unlisted one", () 
 	assert.ok(!matchesKeybinding(KEYBINDINGS.escape, press("Escape", { ctrlKey: true })));
 	assert.ok(matchesKeybinding(KEYBINDINGS.tabNext, press("ArrowRight")));
 	assert.ok(!matchesKeybinding(KEYBINDINGS.tabNext, press("ArrowRight", { shiftKey: true })));
-	// The exactness rule as a table sweep: an event for one binding matches only that binding.
+	// The exactness rule as a table sweep: an event for one binding matches only that binding. A
+	// Ctrl+Alt chord also needs a left Alt seen going down, since Windows reports AltGr as Ctrl+Alt.
+	const leftAlt = { ...NO_KEYBOARD_CONTEXT, altSide: "left" as const };
 	for (const binding of KEYBINDING_ORDER) {
 		const event = press(binding.key, {
 			ctrlKey: binding.modifiers.includes("primary"),
 			altKey: binding.modifiers.includes("alt"),
 			shiftKey: binding.modifiers.includes("shift"),
 		});
-		const hits = KEYBINDING_ORDER.filter((other) => other.scope === binding.scope && matchesKeybinding(other, event)).map(
-			(other) => other.id,
-		);
+		const hits = KEYBINDING_ORDER.filter(
+			(other) => other.scope === binding.scope && matchesKeybinding(other, event, leftAlt),
+		).map((other) => other.id);
 		assert.deepEqual(hits, [binding.id]);
 	}
 });

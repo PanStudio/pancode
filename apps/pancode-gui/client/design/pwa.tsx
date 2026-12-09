@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { backgroundCapability } from "../../contracts/launch-capability.js";
 import { forgetBrowser, storageAvailable } from "../api/token.js";
+import { appWindow } from "../shell/windows.js";
 
 type InstallPrompt = Event & { prompt(): Promise<unknown>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 
@@ -34,9 +35,7 @@ const read = () => state;
 export function PwaBoot({ enabled }: { enabled: boolean }) {
 	useEffect(() => {
 		update({
-			installed:
-				window.matchMedia("(display-mode: standalone)").matches ||
-				window.matchMedia("(display-mode: window-controls-overlay)").matches,
+			installed: appWindow(),
 		});
 		const ready = (event: Event) => {
 			event.preventDefault();

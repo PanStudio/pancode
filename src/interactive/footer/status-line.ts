@@ -54,7 +54,7 @@ import { type ContextOccupancyFacts, contextRailUnit, thinkingRailUnit } from ".
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import { extensionFactLine, extensionFactsKey } from "./extension-facts.js";
 import { liveRunCounts } from "./fleet-band.js";
-import { footerKeyHint } from "./key-hints.js";
+import { edgeKeyHint, footerKeyHint } from "./key-hints.js";
 import { type Notification, notificationGlyph, notificationToken, topNotification } from "./notifications.js";
 
 /** Terminal rows under this are height class H1, reducing every tier to the status bar plus urgent/error alerts. */
@@ -740,15 +740,17 @@ function renderKeyWhisperRow(
 	const pad = width >= 4 ? " " : "";
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const railSep = theme.fg("separator", ` ${GLYPH.rail} `);
-	const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
-	const deckCue = theme.fg("keyboardHint", state.deckOpen === true ? `${deckKey} fold` : `${deckKey} harness`);
+	const deckKey = actionKeyLabel("pancode.status.toggle");
+	// A disabled details key has no cue: the row never names a key that does nothing.
+	const deckCue =
+		deckKey === null ? "" : theme.fg("keyboardHint", state.deckOpen === true ? `${deckKey} fold` : `${deckKey} harness`);
 	const deckWidth = visibleWidth(deckCue);
 
 	const composeAnchored = (left: string, rightPrefix = ""): string => {
-		const rightFull = rightPrefix ? `${rightPrefix}${railSep}${deckCue}` : deckCue;
+		const rightFull = rightPrefix && deckCue ? `${rightPrefix}${railSep}${deckCue}` : rightPrefix || deckCue;
 		const leftWidth = visibleWidth(left);
 		// The full right side when it fits beside the left, else the deck cue alone; a gap of 2 only beside a left.
-		for (const right of rightPrefix ? [rightFull, deckCue] : [deckCue]) {
+		for (const right of rightPrefix && deckCue ? [rightFull, deckCue] : [rightFull]) {
 			const rightWidth = right === deckCue ? deckWidth : visibleWidth(right);
 			if (leftWidth + (left ? 2 : 0) + rightWidth <= innerWidth)
 				return `${pad}${left}${" ".repeat(innerWidth - leftWidth - rightWidth)}${right}`;
@@ -796,26 +798,31 @@ function renderKeyWhisperRow(
 		const fleetKey = actionKeyLabel("pancode.panel.agents");
 		const isShell = keyContext === "shell";
 		const isHold = keyContext === "hold" || keyContext === "hold-empty";
+		// A focused rail takes Enter and Esc, so the run's steer and cancel keys would be false here.
+		const railKeys =
+			keyContext === "focus" ? footerKeyHint(state.now, false, innerWidth, "focus", state.keyHintFacts) : null;
 		const items: string[] = stopping
 			? [theme.fg("annotation", width >= 80 ? "Cancel sent, waiting for exit" : `Canceling${GLYPH.ellipsis}`)]
-			: isShell
-				? [theme.style("keyboardHint", width >= 80 ? "Esc cancels command" : "Esc cancels", { bold: true })]
-				: isHold
-					? [
-							...(width >= 80 ? [theme.fg("keyboardHint", width >= 96 ? "Enter holds message" : "Enter holds")] : []),
-							theme.style("keyboardHint", "Esc cancels", { bold: true }),
-						]
-					: [
-							theme.fg("keyboardHint", "Enter steers"),
-							theme.style("keyboardHint", "Esc cancels", { bold: true }),
-							// Top rail owns `<queueKey> review` from 60 cols; Fleet band owns `<fleetKey> detail` while visible.
-							...(queued > 0 && queueKey && width < FOOTER_NARROW_CELLS
-								? [theme.fg("keyboardHint", `${queueKey} queue`)]
-								: []),
-							...(workers > 0 && fleetKey && state.fleetBandVisible !== true && state.fleetBoardOpen !== true
-								? [theme.fg("keyboardHint", `${fleetKey} fleet`)]
-								: []),
-						];
+			: railKeys !== null
+				? [theme.fg("keyboardHint", railKeys)]
+				: isShell
+					? [theme.style("keyboardHint", width >= 80 ? "Esc cancels command" : "Esc cancels", { bold: true })]
+					: isHold
+						? [
+								...(width >= 80 ? [theme.fg("keyboardHint", width >= 96 ? "Enter holds message" : "Enter holds")] : []),
+								theme.style("keyboardHint", "Esc cancels", { bold: true }),
+							]
+						: [
+								theme.fg("keyboardHint", "Enter steers"),
+								theme.style("keyboardHint", "Esc cancels", { bold: true }),
+								// Top rail owns `<queueKey> review` from 60 cols; Fleet band owns `<fleetKey> detail` while visible.
+								...(queued > 0 && queueKey && width < FOOTER_NARROW_CELLS
+									? [theme.fg("keyboardHint", `${queueKey} queue`)]
+									: []),
+								...(workers > 0 && fleetKey && state.fleetBandVisible !== true && state.fleetBoardOpen !== true
+									? [theme.fg("keyboardHint", `${fleetKey} fleet`)]
+									: []),
+							];
 		const leftBudget = innerWidth >= deckWidth + 16 ? innerWidth - deckWidth - 2 : innerWidth;
 		let left = "";
 		for (const item of items) {
@@ -843,17 +850,12 @@ function renderKeyWhisperRow(
 		});
 		left = hint ? theme.fg("keyboardHint", hint) : "";
 	} else if (state.deckOpen === true) {
-		const leaderKey = actionKeyLabel("pancode.leader") ?? "Ctrl+G";
+		const leaderKey = actionKeyLabel("pancode.leader");
 		const openItems =
 			width >= 96
-				? [
-						theme.fg("keyboardHint", "? keys"),
-						theme.fg("keyboardHint", `${leaderKey} actions`),
-						theme.fg("keyboardHint", "/usage"),
-						theme.fg("keyboardHint", "/context"),
-					]
-				: [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", "/usage")];
-		left = openItems.join(sep);
+				? ["? keys", ...(leaderKey === null ? [] : [`${leaderKey} actions`]), "/usage", "/context"]
+				: ["? keys", "/usage"];
+		left = openItems.map((item) => theme.fg("keyboardHint", item)).join(sep);
 		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
 	} else if (state.semanticTitle?.title && width >= 80) {
 		// The title's transient state (`drafting`, `reviewing`) stays in the Deck header; idle Row 2 keeps the title.
@@ -877,6 +879,12 @@ function renderKeyWhisperRow(
 	} else {
 		left = [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", "/ commands")].join(sep);
 		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
+	}
+	// The arrows an empty composer answers, only those live now and only while nothing else owns the keys (row E).
+	if (keyContext === "idle" && state.deckOpen !== true) {
+		const room = left === "" ? leftBudget : leftBudget - visibleWidth(left) - visibleWidth(sep);
+		const edges = edgeKeyHint(state.keyHintFacts?.edges, room);
+		if (edges) left = left === "" ? theme.fg("keyboardHint", edges) : `${left}${sep}${theme.fg("keyboardHint", edges)}`;
 	}
 
 	const rightPrefixRoom = (left ? innerWidth - visibleWidth(left) - 2 : innerWidth) - deckWidth - 3;
@@ -1076,7 +1084,7 @@ function renderAlertRow(
 	others: number,
 	dismissable: boolean,
 	width: number,
-	deckKey: string,
+	deckKey: string | null,
 	dismissKeyLabel: string | undefined,
 ): string {
 	const innerWidth = width >= 4 ? width - 2 : width;
@@ -1088,7 +1096,12 @@ function renderAlertRow(
 			? `${dismissKeyLabel.split(/ [·|.] /u).at(-1) ?? ""} dismiss`
 			: "";
 	// Each key names what it does: a bare `Ctrl+G X` beside an alert read as part of its text (F21).
-	const more = others > 0 ? `${deckKey} +${others} more` : cut ? `${deckKey} more` : "";
+	const more =
+		others > 0
+			? `${deckKey === null ? "" : `${deckKey} `}+${others} more`
+			: cut && deckKey !== null
+				? `${deckKey} more`
+				: "";
 	// Under 80 columns only the key to the rest stays: a cut alert with no way to read it on was a dead end at 60.
 	const narrow = width < 80;
 	const keys = (narrow ? [more] : [more, dismiss]).filter(Boolean).join(` ${GLYPH.sep} `);
@@ -1165,6 +1178,8 @@ export function renderStatusLineParts(
 					deckOpen ? 1 : 0,
 					keyContext,
 					state.keyHintFacts?.queued ?? 0,
+					// The focused rail's selection and the live arrow targets change the hint row without a facts revision.
+					JSON.stringify([state.keyHintFacts?.focus ?? null, state.keyHintFacts?.edges ?? null]),
 					state.welcomeVisible ? 1 : 0,
 					state.compactKeysDoor ? 1 : 0,
 					state.fleetBandVisible ? 1 : 0,
@@ -1204,7 +1219,7 @@ export function renderStatusLineParts(
 						(surfaceOwnsKeys && (top.kind === "window" || top.kind === "loop_error"))
 					? top
 					: null;
-		const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
+		const deckKey = actionKeyLabel("pancode.status.toggle");
 		alertRows =
 			shownAlert !== null
 				? [

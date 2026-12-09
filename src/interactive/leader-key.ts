@@ -8,8 +8,16 @@ import { decodePrintableKey, isKeyRelease, isKeyRepeat, type Keybinding, matches
  * that is not one, such as an extension workspace's keys, which runs itself.
  */
 export type LeaderTarget =
-	| { key: string; id: Keybinding; label?: string; disabledReason?: string; run?: undefined }
-	| { key: string; id?: undefined; label: string; disabledReason?: string; run: () => void };
+	| {
+			key: string;
+			/** More suffixes for the same row; the menu lists the row once under `key`. */
+			aliases?: ReadonlyArray<string>;
+			id: Keybinding;
+			label?: string;
+			disabledReason?: string;
+			run?: undefined;
+	  }
+	| { key: string; aliases?: undefined; id?: undefined; label: string; disabledReason?: string; run: () => void };
 export type LeaderKeyState = { status: "idle" } | { status: "pending"; selected: number; notice?: string };
 const IDLE_LEADER_STATE: LeaderKeyState = { status: "idle" };
 interface LeaderKeyRouteDeps {
@@ -66,6 +74,7 @@ function routeLeaderKey(data: string, state: LeaderKeyState, deps: LeaderKeyRout
 			(entry) =>
 				entry.key &&
 				(entry.key === key ||
+					(key != null && entry.aliases?.includes(key) === true) ||
 					(entry.key === "home" && matchesKey(data, "home")) ||
 					(entry.key === "end" && matchesKey(data, "end"))),
 		);

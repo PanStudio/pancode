@@ -85,6 +85,7 @@ export const SETTINGS_LABELS_BY_ID = {
 	connections: "Configured connections",
 	funding: "Funding pools",
 	"interface.keybindings": "Keybinding overrides",
+	"interface.optionAsAlt": "Option key as Alt (macOS)",
 	"integrations.externalAgents.entries": "Available agents",
 	"integrations.hub.catalog": "Hub catalog path",
 	"integrations.hub.remote": "Hub remote",
@@ -190,6 +191,7 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	funding:
 		"Optional user-owned fees, grants, payers and electricity facts for reports. Never grants spending authority.",
 	"interface.keybindings": "Custom key overrides layered on the defaults.",
+	"interface.optionAsAlt": "Which macOS Option key runs PanCode shortcuts in PanTerm and the graphical app.",
 	"integrations.externalAgents.entries": "Other coding agents you can call through /run.",
 	"integrations.hub.catalog": "Path to the private resource catalog; blank uses the one in your config directory.",
 	"integrations.hub.remote": "Git remote the catalog syncs with; blank keeps the hub entirely local.",
@@ -340,6 +342,11 @@ export const SETTINGS_VALUE_HELP_BY_ID: Partial<Record<string, Record<string, st
 	"interface.exitSummary": {
 		on: "print the session summary on exit, sized by output detail",
 		off: "print only the command that resumes the session",
+	},
+	"interface.optionAsAlt": {
+		auto: "both Option keys on layouts like US; left only where right Option types characters such as @ or #",
+		both: "either Option key runs shortcuts",
+		left: "left Option runs shortcuts; right Option types the layout's characters",
 	},
 	"interface.home": {
 		auto: "show the home screen in new PanCode windows and when starting in a home or system folder",

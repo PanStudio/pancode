@@ -7,7 +7,8 @@
  * Renders the operator's goals, their member sessions and Fleet runs beside the transcript from the navigation
  * snapshot alone; rendering never opens a store. Icons are rail sprites: pixels where Kitty graphics reach the screen,
  * glyphs elsewhere. Starts collapsed unless the caller says otherwise, and expand/collapse works through a mouse
- * control and the `pancode.sidebar.toggle` keyboard action.
+ * control and the `pancode.sidebar.toggle` keyboard action. Focused (keys spec row F), Up and Down walk the same
+ * targets a click reaches, Enter runs the click's action and Esc backs out one layer.
  */
 
 import { terminalHost } from "../core/terminal-host.js";
@@ -16,11 +17,13 @@ import type { RailSprite } from "../domains/session/thread-contract.js";
 import {
 	type Component,
 	MouseRegion,
+	matchesKey,
 	type TuiMode,
 	type TuiMouseEvent,
 	truncateToWidth,
 	visibleWidth,
 } from "../engine/tui.js";
+import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
 import type { SidebarActionResult, SidebarNavController } from "./sidebar-nav.js";
 import type {
 	SidebarGoalItem,
@@ -81,9 +84,11 @@ export interface SidebarRailOptions {
 	readonly onActionOutcome?: (outcome: SidebarActionResult) => void;
 	readonly onError?: (message: string) => void;
 	readonly onExpandedChange?: (expanded: boolean) => void;
+	/** The rail took or gave back the keyboard, or its selection moved: what the footer names has changed. */
+	readonly onFocusChange?: () => void;
 }
 
-export interface SidebarRail {
+export interface SidebarRail extends RailFocusOwner {
 	readonly component: Component;
 	isExpanded(): boolean;
 	setExpanded(expanded: boolean): void;
@@ -106,6 +111,8 @@ type RailHitTarget =
 			readonly startX: number;
 			readonly endX: number;
 			readonly action: SidebarMenuAction;
+			/** A row of the open inline menu. */
+			readonly menu?: true;
 	  }
 	| {
 			readonly kind: "menu-trigger";
@@ -217,7 +224,8 @@ function renderInlineMenuRows(
 		const text = truncateToWidth(label, labelWidth, GLYPH.ellipsis, false);
 		const styled = `${theme.fg("annotation", prefix)}${theme.fg(menuItem.enabled ? "commandHint" : "annotation", text)}`;
 		lines.push(frameRow(styled, innerWidth, border));
-		if (menuItem.enabled) hits.push({ kind: "action", y: row, startX: 0, endX: innerWidth, action: menuItem.action });
+		if (menuItem.enabled)
+			hits.push({ kind: "action", y: row, startX: 0, endX: innerWidth, action: menuItem.action, menu: true });
 		row += 1;
 	}
 	return row;
@@ -511,6 +519,71 @@ function renderExpandedRail(
 	return { lines, hits };
 }
 
+/** One keyboard stop: a target a click reaches, keyed by what it does so a refresh keeps the selection. */
+interface FocusStop {
+	readonly key: string;
+	readonly y: number;
+	readonly hit: RailHitTarget;
+}
+
+/**
+ * The rows Up and Down walk, top to bottom: the header toggle, each row's action and its menu trigger, or only the
+ * open menu's rows while one is open. A second hit with the same effect (a run's detail line) is decoration.
+ */
+function focusStops(hits: readonly RailHitTarget[], menuOpen: boolean): FocusStop[] {
+	const stops: FocusStop[] = [];
+	const seen = new Set<string>();
+	const ordered = [...hits].sort((a, b) => a.y - b.y || a.startX - b.startX);
+	for (const hit of ordered) {
+		if (hit.kind === "row-context" || (hit.kind === "toggle" && hit.y !== 0)) continue;
+		if ((hit.kind === "action" && hit.menu === true) !== menuOpen) continue;
+		const key =
+			hit.kind === "toggle"
+				? "toggle"
+				: hit.kind === "menu-trigger"
+					? `menu:${menuTargetKey(hit.target)}`
+					: JSON.stringify(hit.action);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		stops.push({ key, y: hit.y, hit });
+	}
+	return stops;
+}
+
+/** Actions that change only what the rail shows, so the rail keeps the keyboard after Enter. */
+const RAIL_LOCAL_ACTIONS: ReadonlySet<SidebarMenuAction["kind"]> = new Set([
+	"toggle-goal",
+	"goal-filter",
+	"goal-section",
+]);
+
+const ENTER_WORDS: Record<SidebarMenuAction["kind"], string> = {
+	"inspect-run": "inspect",
+	"resume-thread": "resume",
+	"browse-files": "browse",
+	"open-settings": "open",
+	"open-goal": "open",
+	"toggle-goal": "fold/unfold",
+	"goal-filter": "filter",
+	"goal-section": "show/hide",
+	"goal-edit": "choose",
+	"goal-move": "choose",
+	"goal-continue": "choose",
+	"goal-link": "choose",
+	"goal-unlink": "choose",
+};
+
+/** The rail row `y` with its border cell turned into a pointer, so the selection reads without color. */
+function markRow(lines: readonly string[], y: number): string[] {
+	const theme = pancodeTheme();
+	const border = theme.fg("border", GLYPH.rail);
+	const line = lines[y];
+	if (line === undefined || !line.endsWith(border)) return [...lines];
+	const marked = [...lines];
+	marked[y] = `${line.slice(0, -border.length)}${theme.paint(GLYPH.left, { fg: "selectedOption", bold: true })}`;
+	return marked;
+}
+
 /**
  * Create the managed-window Projects/Fleet side rail controller and MouseRegion component.
  * Defaults to collapsed (`false`) unless the caller explicitly passes `initialExpanded`.
@@ -519,6 +592,12 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	let expanded = options.initialExpanded ?? false;
 	let currentSnapshot: SidebarNavSnapshot | null = null;
 	let openMenuTarget: SidebarRailMenuTarget | null = null;
+	let focused = false;
+	/** The selected stop's key, and its index for choosing a neighbour when that row disappears. */
+	let selectedKey: string | null = null;
+	let selectedIndex = 0;
+	/** The trigger a keyboard-opened menu returns the selection to when it closes. */
+	let menuReturnKey: string | null = null;
 	let loading = false;
 	let disposed = false;
 	let refreshSeq = 0;
@@ -541,6 +620,23 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		cached = null;
 	};
 
+	/** Every way a menu opens or closes; a closing menu hands the selection back to its trigger. */
+	const setMenu = (next: SidebarRailMenuTarget | null): void => {
+		openMenuTarget = next;
+		if (next === null && menuReturnKey !== null) {
+			selectedKey = menuReturnKey;
+			menuReturnKey = null;
+		}
+	};
+
+	const setFocused = (next: boolean): void => {
+		if (focused === next) return;
+		focused = next;
+		menuReturnKey = null;
+		options.onFocusChange?.();
+		options.requestRender();
+	};
+
 	const reconcileOpenMenu = (snap: SidebarNavSnapshot): void => {
 		const target = openMenuTarget;
 		if (target === null || target.kind === "rail") return;
@@ -552,7 +648,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 							? goal.row.id === target.id
 							: goal.members.some((member) => member.sessionId === target.id),
 					);
-		if (!present) openMenuTarget = null;
+		if (!present) setMenu(null);
 	};
 
 	const refresh = async (history = true): Promise<SidebarNavSnapshot | null> => {
@@ -594,7 +690,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	const setExpanded = (next: boolean): void => {
 		if (disposed || expanded === next) return;
 		expanded = next;
-		openMenuTarget = null;
+		setMenu(null);
+		if (!next) setFocused(false);
 		bump();
 		options.onExpandedChange?.(expanded);
 		if (expanded) scheduleRefresh(true);
@@ -615,7 +712,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 
 	const toggleMenu = (target: SidebarRailMenuTarget): boolean => {
 		if (disposed || !expanded || !options.canInteract()) return false;
-		openMenuTarget = sameMenuTarget(openMenuTarget, target) ? null : target;
+		setMenu(sameMenuTarget(openMenuTarget, target) ? null : target);
 		bump();
 		options.requestRender();
 		return true;
@@ -623,14 +720,14 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 
 	const closeMenu = (): void => {
 		if (openMenuTarget === null) return;
-		openMenuTarget = null;
+		setMenu(null);
 		bump();
 		options.requestRender();
 	};
 
 	const triggerAction = async (action: SidebarMenuAction): Promise<void> => {
 		if (disposed || !options.canInteract()) return;
-		openMenuTarget = null;
+		setMenu(null);
 		bump();
 		options.requestRender();
 		try {
@@ -644,6 +741,118 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 
 	if (expanded) scheduleRefresh(true);
 
+	const stops = (): FocusStop[] => focusStops(hitTargets, openMenuTarget !== null);
+
+	/** Resolve the selection against the frame being drawn: the same key, else the stop now at its index. */
+	const withSelection = (lines: string[]): string[] => {
+		if (!focused || !expanded) return lines;
+		const current = stops();
+		const index = current.findIndex((stop) => stop.key === selectedKey);
+		const stop = index >= 0 ? current[index] : current[Math.min(selectedIndex, current.length - 1)];
+		if (stop === undefined) return lines;
+		selectedKey = stop.key;
+		selectedIndex = current.indexOf(stop);
+		return markRow(lines, stop.y);
+	};
+
+	const selectedStop = (): FocusStop | undefined => stops().find((stop) => stop.key === selectedKey);
+
+	const activate = (stop: FocusStop): void => {
+		const hit = stop.hit;
+		if (hit.kind === "toggle") {
+			toggle();
+			return;
+		}
+		if (hit.kind === "menu-trigger") {
+			const opening = !sameMenuTarget(openMenuTarget, hit.target);
+			if (toggleMenu(hit.target) && opening) {
+				menuReturnKey = stop.key;
+				selectedKey = null;
+				selectedIndex = 0;
+			}
+			return;
+		}
+		if (hit.kind !== "action") return;
+		// A destination takes the keyboard with it; a fold, filter or section change stays on the rail.
+		if (!RAIL_LOCAL_ACTIONS.has(hit.action.kind)) setFocused(false);
+		void triggerAction(hit.action);
+	};
+
+	/** The layout stops drawing the rail below this width without rendering it again (`layout.ts`). */
+	const drawable = (): boolean => {
+		const cols = options.getTerminalColumns?.();
+		return !disposed && (cols === undefined || cols >= MIN_SIDEBAR_RAIL_TERMINAL_WIDTH);
+	};
+
+	const canFocus = (): boolean =>
+		drawable() && (options.canToggleFromLeader ?? options.canInteract)() && renderedWidth > 0;
+
+	const isFocused = (): boolean => {
+		// Losing the pane gives the keyboard back for good: a later grow restores the rail, not its focus.
+		if (focused && !drawable()) {
+			focused = false;
+			menuReturnKey = null;
+		}
+		return focused && expanded;
+	};
+
+	const focusHint = (): RailFocusHint => {
+		const hit = selectedStop()?.hit;
+		const enter =
+			hit === undefined
+				? null
+				: hit.kind === "toggle"
+					? "hide"
+					: hit.kind === "menu-trigger"
+						? "actions"
+						: hit.kind === "action"
+							? hit.menu === true
+								? "choose"
+								: ENTER_WORDS[hit.action.kind]
+							: null;
+		return { owner: "Goals rail", enter, escBack: openMenuTarget !== null };
+	};
+
+	const handleFocusKey = (data: string): boolean => {
+		if (!isFocused()) return false;
+		const handled = routeFocusKey(data);
+		// The footer refreshed before this key landed; it has to read the selection the key left.
+		if (handled) options.onFocusChange?.();
+		return handled;
+	};
+
+	const routeFocusKey = (data: string): boolean => {
+		if (matchesKey(data, "escape")) {
+			if (openMenuTarget !== null) closeMenu();
+			else setFocused(false);
+			return true;
+		}
+		const delta = matchesKey(data, "up") ? -1 : matchesKey(data, "down") ? 1 : 0;
+		if (delta !== 0) {
+			const current = stops();
+			const index = Math.max(
+				0,
+				current.findIndex((stop) => stop.key === selectedKey),
+			);
+			// The ends hold: Up on the first row stays on the rail (no return trip on a held key).
+			const next = current[Math.min(current.length - 1, Math.max(0, index + delta))];
+			if (next !== undefined) {
+				selectedKey = next.key;
+				selectedIndex = current.indexOf(next);
+			}
+			options.requestRender();
+			return true;
+		}
+		if (matchesKey(data, "enter")) {
+			// Enter acts on the stop drawn in the last frame, by key, never on whatever row now sits at its index.
+			const stop = selectedStop();
+			if (stop !== undefined) activate(stop);
+			options.requestRender();
+			return true;
+		}
+		return false;
+	};
+
 	const inner: Component = {
 		render(width: number): string[] {
 			const targetWidth = resolveRailWidth(width, expanded, options.getTerminalColumns?.());
@@ -651,6 +860,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				hitTargets = [];
 				renderedWidth = 0;
 				renderedHeight = 0;
+				// A rail the layout no longer draws cannot hold the keyboard; the composer gets it back, no key sent.
+				if (focused) queueMicrotask(() => setFocused(false));
 				return [];
 			}
 			const height = Math.max(1, Math.floor(options.getViewportRows?.() ?? 24));
@@ -661,7 +872,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				hitTargets = cached.hits;
 				renderedWidth = cached.width;
 				renderedHeight = cached.height;
-				return cached.lines;
+				return withSelection(cached.lines);
 			}
 			const rendered = expanded
 				? renderExpandedRail(targetWidth, height, currentSnapshot, loading, openMenuTarget, keyLabel || null)
@@ -676,7 +887,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				width: targetWidth,
 				height,
 			};
-			return rendered.lines;
+			return withSelection(rendered.lines);
 		},
 		invalidate(): void {
 			cached = null;
@@ -748,19 +959,26 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		isExpanded: () => expanded,
 		setExpanded,
 		toggle,
-		renderedWidth(): number {
-			if (disposed) return 0;
-			const cols = options.getTerminalColumns?.();
-			if (cols !== undefined && cols < MIN_SIDEBAR_RAIL_TERMINAL_WIDTH) return 0;
-			return renderedWidth;
-		},
+		renderedWidth: () => (drawable() ? renderedWidth : 0),
 		openMenu: () => openMenuTarget,
 		closeMenu,
+		isFocused,
+		canFocus,
+		focus(): boolean {
+			if (!canFocus()) return false;
+			setExpanded(true);
+			setFocused(true);
+			return true;
+		},
+		blur: () => setFocused(false),
+		handleFocusKey,
+		focusHint,
 		snapshot: () => currentSnapshot,
 		refresh,
 		scheduleRefresh,
 		dispose(): void {
 			disposed = true;
+			focused = false;
 			refreshSeq += 1;
 			clearImmediate(pendingRefresh);
 			openMenuTarget = null;

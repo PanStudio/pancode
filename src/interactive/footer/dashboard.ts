@@ -341,7 +341,7 @@ function renderDeckTooSmallHint(width: number, rows: number): string {
 	const baseTheme = pancodeTheme();
 	const theme = onRaisedTheme(baseTheme);
 	const inner = width >= 4 ? width - 2 : Math.max(1, width);
-	const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
+	const deckKey = actionKeyLabel("pancode.status.toggle");
 	const need =
 		width < DECK_MIN_COLS && rows < DECK_MIN_ROWS
 			? `${DECK_MIN_COLS}x${DECK_MIN_ROWS}+`
@@ -349,9 +349,9 @@ function renderDeckTooSmallHint(width: number, rows: number): string {
 				? `${DECK_MIN_COLS}+ cols`
 				: `${DECK_MIN_ROWS}+ rows`;
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
-	const key = theme.fg("keyboardHint", deckKey);
-	const full = `${theme.fg("annotation", `Too small for details (${need})`)}${sep}${key}`;
-	const short = `${theme.fg("annotation", `Need ${need}`)}${sep}${key}`;
+	const key = deckKey === null ? "" : `${sep}${theme.fg("keyboardHint", deckKey)}`;
+	const full = `${theme.fg("annotation", `Too small for details (${need})`)}${key}`;
+	const short = `${theme.fg("annotation", `Need ${need}`)}${key}`;
 	const content =
 		visibleWidth(full) <= inner
 			? full

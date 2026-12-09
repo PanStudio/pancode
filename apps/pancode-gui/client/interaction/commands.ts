@@ -17,6 +17,7 @@ import type { CommandCatalog } from "../../contracts/steering.js";
 import { menuActions, type SlashAction, UNLISTED_COMMANDS } from "../chat/slash-actions.js";
 import type { SessionControlTarget } from "../pages/session-control-model.js";
 import { taskTitle } from "../shell/shell-model.js";
+import { appWindow } from "../shell/windows.js";
 import type { KeybindingId } from "./keybindings.js";
 
 /**
@@ -224,7 +225,8 @@ export function appCommands(situation: CommandSituation, handlers: CommandHandle
 			title: "Open session in a new window",
 			group: "Session",
 			keywords: ["second", "another", "split", "side"],
-			binding: "newWindow",
+			// The chord is live only in the app window; a browser tab keeps it for a private window.
+			...(appWindow() ? { binding: "newWindow" as const } : {}),
 			available: true,
 			run: handlers.openWindow,
 		});

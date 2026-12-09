@@ -1,0 +1,479 @@
+From 069ee11ee682a95bcf09b769f9865f39767fdc8c Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Wed, 9 Dec 2026 10:00:00 -0600
+Subject: [PATCH] panterm: option-as-alt auto resolves Option from the active
+ macOS layout
+
+What PanCode gets:
+- option-as-alt = "auto" makes left Option Alt and keeps right Option for
+  text when the active keyboard layout types some printable ASCII only with
+  Option or Option+Shift (German @ [ ] { } | \, British #); otherwise both
+  Option keys are Alt, as on US and ABC.
+- The layout is read through TISCopyCurrentKeyboardLayoutInputSource and
+  UCKeyTranslate over every key with a fresh dead-key state, cached by input
+  source ID and keyboard type, and read again before the next key after
+  either changes: a layout switch in the same tab, after focus loss, or in a
+  new tab applies at once. A layout without Unicode key data resolves to
+  left and says so once in the log.
+- Each macOS key event carries the Option behavior rio-window applied to it
+  (KeyEventExtMacOS::option_as_alt), and the terminal's ESC-prefix decision
+  reads that value instead of a second string test of the config, so the
+  character rewrite and the encoding never disagree. "both", "left", "right"
+  and "none" behave as before.
+---
+ frontends/rioterm/src/renderer/mod.rs         |   3 -
+ frontends/rioterm/src/router/window.rs        |   1 +
+ frontends/rioterm/src/screen/mod.rs           |  19 ++-
+ rio-window/examples/window.rs                 |   2 +-
+ rio-window/src/platform/macos.rs              |  17 +-
+ .../src/platform_impl/macos/app_delegate.rs   |   1 +
+ rio-window/src/platform_impl/macos/event.rs   |   4 +
+ rio-window/src/platform_impl/macos/mod.rs     |   1 +
+ .../src/platform_impl/macos/panterm_option.rs | 149 ++++++++++++++++++
+ rio-window/src/platform_impl/macos/view.rs    |  45 +++++-
+ 10 files changed, 224 insertions(+), 18 deletions(-)
+ create mode 100644 rio-window/src/platform_impl/macos/panterm_option.rs
+
+diff --git a/frontends/rioterm/src/renderer/mod.rs b/frontends/rioterm/src/renderer/mod.rs
+index 829e32f..065609b 100644
+--- a/frontends/rioterm/src/renderer/mod.rs
++++ b/frontends/rioterm/src/renderer/mod.rs
+@@ -181,8 +181,6 @@ pub struct Renderer {
+     pub confirm_quit: confirm_quit::ConfirmQuit,
+     pub scrollbar: scrollbar::Scrollbar,
+     #[allow(unused)]
+-    pub option_as_alt: String,
+-    #[allow(unused)]
+     pub macos_use_unified_titlebar: bool,
+     // Dynamic background keep track of the original bg color and
+     // the same r,g,b with the mutated alpha channel.
+@@ -246,7 +244,6 @@ impl Renderer {
+             draw_bold_text_with_light_colors: config.draw_bold_text_with_light_colors,
+             macos_use_unified_titlebar: config.window.macos_use_unified_titlebar,
+             config_blinking_interval: config.cursor.blinking_interval.clamp(350, 1200),
+-            option_as_alt: config.option_as_alt.to_lowercase(),
+             config_has_blinking_enabled: config.cursor.blinking,
+             is_window_focused: true,
+             ignore_selection_fg_color: config.ignore_selection_fg_color,
+diff --git a/frontends/rioterm/src/router/window.rs b/frontends/rioterm/src/router/window.rs
+index 5392ee9..fdd99e2 100644
+--- a/frontends/rioterm/src/router/window.rs
++++ b/frontends/rioterm/src/router/window.rs
+@@ -188,6 +188,7 @@ pub fn configure_window(winit_window: &Window, config: &Config) {
+             "both" => winit_window.set_option_as_alt(OptionAsAlt::Both),
+             "left" => winit_window.set_option_as_alt(OptionAsAlt::OnlyLeft),
+             "right" => winit_window.set_option_as_alt(OptionAsAlt::OnlyRight),
++            "auto" => winit_window.set_option_as_alt(OptionAsAlt::Auto),
+             _ => {}
+         }
+ 
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index f3f8f69..0be4374 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -1923,13 +1923,20 @@ impl Screen<'_> {
+ 
+         #[cfg(target_os = "macos")]
+         let alt_send_esc = {
+-            let option_as_alt = &self.renderer.option_as_alt;
++            // PanTerm: the value rio-window applied to this very event, so `auto` and the
++            // window's character handling never disagree.
++            use rio_window::platform::macos::{KeyEventExtMacOS, OptionAsAlt};
+             self.modifiers.state().alt_key()
+-                && (option_as_alt == "both"
+-                    || (option_as_alt == "left"
+-                        && self.modifiers.lalt_state() == ModifiersKeyState::Pressed)
+-                    || (option_as_alt == "right"
+-                        && self.modifiers.ralt_state() == ModifiersKeyState::Pressed))
++                && match key.option_as_alt() {
++                    OptionAsAlt::Both => true,
++                    OptionAsAlt::OnlyLeft => {
++                        self.modifiers.lalt_state() == ModifiersKeyState::Pressed
++                    }
++                    OptionAsAlt::OnlyRight => {
++                        self.modifiers.ralt_state() == ModifiersKeyState::Pressed
++                    }
++                    OptionAsAlt::None | OptionAsAlt::Auto => false,
++                }
+         };
+ 
+         match key.logical_key {
+diff --git a/rio-window/examples/window.rs b/rio-window/examples/window.rs
+index eef29be..9665925 100644
+--- a/rio-window/examples/window.rs
++++ b/rio-window/examples/window.rs
+@@ -683,7 +683,7 @@ impl WindowState {
+             OptionAsAlt::None => OptionAsAlt::OnlyLeft,
+             OptionAsAlt::OnlyLeft => OptionAsAlt::OnlyRight,
+             OptionAsAlt::OnlyRight => OptionAsAlt::Both,
+-            OptionAsAlt::Both => OptionAsAlt::None,
++            OptionAsAlt::Both | OptionAsAlt::Auto => OptionAsAlt::None,
+         };
+         info!("Setting option as alt {:?}", self.option_as_alt);
+         self.window.set_option_as_alt(self.option_as_alt);
+diff --git a/rio-window/src/platform/macos.rs b/rio-window/src/platform/macos.rs
+index 77de346..7951c40 100644
+--- a/rio-window/src/platform/macos.rs
++++ b/rio-window/src/platform/macos.rs
+@@ -593,7 +593,7 @@ impl ActiveEventLoopExtMacOS for ActiveEventLoop {
+ /// Option as alt behavior.
+ ///
+ /// The default is `None`.
+-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
++#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+ pub enum OptionAsAlt {
+     /// The left `Option` key is treated as `Alt`.
+     OnlyLeft,
+@@ -607,4 +607,19 @@ pub enum OptionAsAlt {
+     /// No special handling is applied for `Option` key.
+     #[default]
+     None,
++
++    /// PanTerm: `OnlyLeft` when the active layout types printable ASCII with Option that it
++    /// cannot type without it, otherwise `Both`; resolved again when the input source changes.
++    Auto,
++}
++
++/// PanTerm: the `Option` as `Alt` behavior applied to a key event, with `Auto` resolved.
++pub trait KeyEventExtMacOS {
++    fn option_as_alt(&self) -> OptionAsAlt;
++}
++
++impl KeyEventExtMacOS for crate::event::KeyEvent {
++    fn option_as_alt(&self) -> OptionAsAlt {
++        self.platform_specific.option_as_alt
++    }
+ }
+diff --git a/rio-window/src/platform_impl/macos/app_delegate.rs b/rio-window/src/platform_impl/macos/app_delegate.rs
+index ed41e2c..a4a08bb 100644
+--- a/rio-window/src/platform_impl/macos/app_delegate.rs
++++ b/rio-window/src/platform_impl/macos/app_delegate.rs
+@@ -637,6 +637,7 @@ impl ApplicationDelegate {
+             platform_specific: KeyEventExtra {
+                 text_with_all_modifiers: character.map(SmolStr::new),
+                 key_without_modifiers: logical_key,
++                option_as_alt: Default::default(),
+             },
+         }
+     }
+diff --git a/rio-window/src/platform_impl/macos/event.rs b/rio-window/src/platform_impl/macos/event.rs
+index dc6f84b..4baa025 100644
+--- a/rio-window/src/platform_impl/macos/event.rs
++++ b/rio-window/src/platform_impl/macos/event.rs
+@@ -12,12 +12,14 @@ use crate::keyboard::{
+     Key, KeyCode, KeyLocation, ModifiersKeys, ModifiersState, NamedKey, NativeKey,
+     NativeKeyCode, PhysicalKey,
+ };
++use crate::platform::macos::OptionAsAlt;
+ use crate::platform_impl::platform::ffi;
+ 
+ #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+ pub struct KeyEventExtra {
+     pub text_with_all_modifiers: Option<SmolStr>,
+     pub key_without_modifiers: Key,
++    pub option_as_alt: OptionAsAlt,
+ }
+ 
+ /// Ignores ALL modifiers.
+@@ -117,6 +119,7 @@ pub(crate) fn create_key_event(
+     is_press: bool,
+     is_repeat: bool,
+     key_override: Option<PhysicalKey>,
++    option_as_alt: OptionAsAlt,
+ ) -> KeyEvent {
+     use ElementState::{Pressed, Released};
+     let state = if is_press { Pressed } else { Released };
+@@ -204,6 +207,7 @@ pub(crate) fn create_key_event(
+         platform_specific: KeyEventExtra {
+             text_with_all_modifiers,
+             key_without_modifiers,
++            option_as_alt,
+         },
+     }
+ }
+diff --git a/rio-window/src/platform_impl/macos/mod.rs b/rio-window/src/platform_impl/macos/mod.rs
+index b718231..59e4202 100644
+--- a/rio-window/src/platform_impl/macos/mod.rs
++++ b/rio-window/src/platform_impl/macos/mod.rs
+@@ -14,6 +14,7 @@ mod glass;
+ mod menu;
+ mod monitor;
+ mod observer;
++mod panterm_option;
+ mod view;
+ mod window;
+ mod window_delegate;
+diff --git a/rio-window/src/platform_impl/macos/panterm_option.rs b/rio-window/src/platform_impl/macos/panterm_option.rs
+new file mode 100644
+index 0000000..a71344f
+--- /dev/null
++++ b/rio-window/src/platform_impl/macos/panterm_option.rs
+@@ -0,0 +1,149 @@
++//! PanTerm: resolves `OptionAsAlt::Auto` from the active keyboard layout.
++//!
++//! A layout keeps right Option for text (`OnlyLeft`) when Option or Option+Shift is the
++//! only way to type some printable ASCII character, such as `@` on German or `#` on
++//! British layouts. Otherwise either Option key is Alt (`Both`). The result is cached by
++//! input source and keyboard type and recomputed before the next key after either
++//! changes. A layout that cannot be read resolves to `OnlyLeft`, so text wins.
++
++use std::ffi::c_void;
++
++use core_foundation::base::{CFRelease, TCFType};
++use core_foundation::data::{CFDataGetBytePtr, CFDataRef};
++use core_foundation::string::{CFString, CFStringRef};
++
++use super::ffi;
++use crate::platform::macos::OptionAsAlt;
++
++#[link(name = "Carbon", kind = "framework")]
++extern "C" {
++    static kTISPropertyInputSourceID: CFStringRef;
++}
++
++#[allow(non_upper_case_globals)]
++const kUCKeyActionDown: u16 = 0;
++// `UCKeyTranslate` takes the Carbon `EventModifiers` shifted right by 8.
++const SHIFT: u32 = 0x02;
++const OPTION: u32 = 0x08;
++
++#[derive(Debug, Default)]
++pub(super) struct AutoOptionAsAlt {
++    /// The input source ID and keyboard type `resolved` was computed for.
++    key: Option<(String, u8)>,
++    resolved: OptionAsAlt,
++}
++
++impl AutoOptionAsAlt {
++    /// `OnlyLeft` or `Both` for the active layout. Must run on the main thread.
++    pub(super) fn resolve(&mut self) -> OptionAsAlt {
++        let keyboard_type = unsafe { ffi::LMGetKbdType() };
++        let source = unsafe { ffi::TISCopyCurrentKeyboardLayoutInputSource() };
++        if source.is_null() {
++            return self.fallback(
++                (String::new(), keyboard_type),
++                "no current keyboard layout input source",
++            );
++        }
++        let id = unsafe { source_id(source) };
++        if let Some(id) = &id {
++            if self.key.as_ref() == Some(&(id.clone(), keyboard_type)) {
++                unsafe { CFRelease(source as *mut c_void) };
++                return self.resolved;
++            }
++        }
++        let scanned = unsafe { scan(source, keyboard_type) };
++        unsafe { CFRelease(source as *mut c_void) };
++        let Some(id) = id else {
++            // No ID to cache by: resolve again on the next key rather than risk a stale value.
++            self.key = None;
++            return scanned.unwrap_or(OptionAsAlt::OnlyLeft);
++        };
++        let Some(resolved) = scanned else {
++            return self
++                .fallback((id, keyboard_type), "the layout has no Unicode key data");
++        };
++        tracing::info!("option-as-alt auto: {id} (keyboard type {keyboard_type}) resolves to {resolved:?}");
++        self.key = Some((id, keyboard_type));
++        self.resolved = resolved;
++        resolved
++    }
++
++    /// Text wins when the layout cannot be read; warns once per source.
++    fn fallback(&mut self, key: (String, u8), reason: &str) -> OptionAsAlt {
++        if self.key.as_ref() != Some(&key) {
++            tracing::warn!(
++                "option-as-alt auto: {reason}; right Option types the layout's text and left Option is Alt"
++            );
++        }
++        self.key = Some(key);
++        self.resolved = OptionAsAlt::OnlyLeft;
++        OptionAsAlt::OnlyLeft
++    }
++}
++
++/// `source` must be a live input source.
++unsafe fn source_id(source: ffi::TISInputSourceRef) -> Option<String> {
++    unsafe {
++        let id = ffi::TISGetInputSourceProperty(source, kTISPropertyInputSourceID);
++        (!id.is_null())
++            .then(|| CFString::wrap_under_get_rule(id as CFStringRef).to_string())
++    }
++}
++
++/// Compares the printable ASCII typed with Option against what the layout types without it.
++/// `None` when the layout cannot be translated. `source` must be a live input source.
++unsafe fn scan(source: ffi::TISInputSourceRef, keyboard_type: u8) -> Option<OptionAsAlt> {
++    unsafe {
++        let data =
++            ffi::TISGetInputSourceProperty(source, ffi::kTISPropertyUnicodeKeyLayoutData);
++        if data.is_null() {
++            return None;
++        }
++        let layout = CFDataGetBytePtr(data as CFDataRef) as *const ffi::UCKeyboardLayout;
++        let mut plain = [false; 128];
++        let mut option = [false; 128];
++        let mut translated = false;
++        for code in 0..128u16 {
++            for modifiers in [0, SHIFT, OPTION, OPTION | SHIFT] {
++                let typed = if modifiers & OPTION == 0 {
++                    &mut plain
++                } else {
++                    &mut option
++                };
++                let mut chars = [0 as ffi::UniChar; 4];
++                let mut len: ffi::UniCharCount = 0;
++                // A fresh dead-key state per translation; with dead keys masked a dead key yields
++                // its own character, which the operator can type by following it with Space.
++                let mut dead_keys = 0u32;
++                let status = ffi::UCKeyTranslate(
++                    layout,
++                    code,
++                    kUCKeyActionDown,
++                    modifiers,
++                    keyboard_type as u32,
++                    ffi::kUCKeyTranslateNoDeadKeysMask,
++                    &mut dead_keys,
++                    chars.len() as ffi::UniCharCount,
++                    &mut len,
++                    chars.as_mut_ptr(),
++                );
++                if status != 0 {
++                    continue;
++                }
++                translated = true;
++                for &unit in &chars[..(len as usize).min(chars.len())] {
++                    if (0x20..0x7f).contains(&unit) {
++                        typed[unit as usize] = true;
++                    }
++                }
++            }
++        }
++        translated.then(|| {
++            if (0x20..0x7f).any(|unit| option[unit] && !plain[unit]) {
++                OptionAsAlt::OnlyLeft
++            } else {
++                OptionAsAlt::Both
++            }
++        })
++    }
++}
+diff --git a/rio-window/src/platform_impl/macos/view.rs b/rio-window/src/platform_impl/macos/view.rs
+index dd3b3d1..83fb9bb 100644
+--- a/rio-window/src/platform_impl/macos/view.rs
++++ b/rio-window/src/platform_impl/macos/view.rs
+@@ -22,6 +22,7 @@ use super::event::{
+     code_to_key, code_to_location, create_key_event, event_mods, lalt_pressed,
+     ralt_pressed, scancode_to_physicalkey,
+ };
++use super::panterm_option::AutoOptionAsAlt;
+ use super::window::WinitWindow;
+ use super::window_delegate::WindowDelegate;
+ use super::DEVICE_ID;
+@@ -154,6 +155,8 @@ pub struct ViewState {
+ 
+     /// The state of the `Option` as `Alt`.
+     option_as_alt: Cell<OptionAsAlt>,
++    /// PanTerm: `OptionAsAlt::Auto` resolved for the active layout.
++    option_as_alt_auto: RefCell<AutoOptionAsAlt>,
+ 
+     /// Modifier mask deciding when a key event is forwarded to the IME.
+     /// A key event is forwarded when no modifier is pressed, or when the
+@@ -533,7 +536,8 @@ declare_class!(
+             // Get the characters from the event.
+             let old_ime_state = self.ivars().ime_state.get();
+             self.ivars().forward_key_to_app.set(false);
+-            let event = replace_event(event, self.option_as_alt());
++            let option_as_alt = self.effective_option_as_alt();
++            let event = replace_event(event, option_as_alt);
+ 
+             // Snapshot the NSEvent characters so `insertText:` can tell IME
+             // direct commits (e.g. SKK hiragana mode) from raw key pass-through.
+@@ -616,7 +620,13 @@ declare_class!(
+                 !had_ime_input || self.ivars().forward_key_to_app.get()
+             };
+             if should_forward_key {
+-                let key_event = create_key_event(&event, true, unsafe { event.isARepeat() }, None);
++                let key_event = create_key_event(
++                    &event,
++                    true,
++                    unsafe { event.isARepeat() },
++                    None,
++                    option_as_alt,
++                );
+                 self.queue_event(WindowEvent::KeyboardInput {
+                     device_id: DEVICE_ID,
+                     event: key_event,
+@@ -636,7 +646,8 @@ declare_class!(
+             // Set flag to indicate we're in a key event
+             self.ivars().in_key_event.set(true);
+ 
+-            let event = replace_event(event, self.option_as_alt());
++            let option_as_alt = self.effective_option_as_alt();
++            let event = replace_event(event, option_as_alt);
+             self.update_modifiers(&event, false);
+ 
+             // We want to send keyboard input when we are currently in the ground state.
+@@ -646,7 +657,7 @@ declare_class!(
+             ) {
+                 self.queue_event(WindowEvent::KeyboardInput {
+                     device_id: DEVICE_ID,
+-                    event: create_key_event(&event, false, false, None),
++                    event: create_key_event(&event, false, false, None, option_as_alt),
+                     is_synthetic: false,
+                 });
+             }
+@@ -696,7 +707,13 @@ declare_class!(
+                 .expect("could not find current event");
+ 
+             self.update_modifiers(&event, false);
+-            let event = create_key_event(&event, true, unsafe { event.isARepeat() }, None);
++            let event = create_key_event(
++                &event,
++                true,
++                unsafe { event.isARepeat() },
++                None,
++                self.effective_option_as_alt(),
++            );
+ 
+             self.queue_event(WindowEvent::KeyboardInput {
+                 device_id: DEVICE_ID,
+@@ -959,6 +976,7 @@ impl WinitView {
+             mouse_down_can_move_window,
+             _ns_window: WeakId::new(&window.retain()),
+             option_as_alt: Cell::new(option_as_alt),
++            option_as_alt_auto: Default::default(),
+             forward_to_ime_modifier_mask: Cell::new(ModifiersState::all()),
+             current_key_event_chars: RefCell::new(None),
+         });
+@@ -1127,6 +1145,14 @@ impl WinitView {
+         self.ivars().option_as_alt.get()
+     }
+ 
++    /// PanTerm: the behavior a key event gets now, with `Auto` resolved for the active layout.
++    fn effective_option_as_alt(&self) -> OptionAsAlt {
++        match self.option_as_alt() {
++            OptionAsAlt::Auto => self.ivars().option_as_alt_auto.borrow_mut().resolve(),
++            value => value,
++        }
++    }
++
+     pub(super) fn set_forward_to_ime_modifier_mask(&self, value: ModifiersState) {
+         self.ivars().forward_to_ime_modifier_mask.set(value)
+     }
+@@ -1157,8 +1183,13 @@ impl WinitView {
+                 let physical_key = scancode_to_physicalkey(scancode as u32);
+ 
+                 // We'll correct the `is_press` later.
+-                let mut event =
+-                    create_key_event(ns_event, false, false, Some(physical_key));
++                let mut event = create_key_event(
++                    ns_event,
++                    false,
++                    false,
++                    Some(physical_key),
++                    self.effective_option_as_alt(),
++                );
+ 
+                 let key = code_to_key(physical_key, scancode);
+                 // Ignore processing of unknown modifiers because we can't determine whether

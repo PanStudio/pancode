@@ -153,6 +153,8 @@ const RESTART_REQUIRED_FIELDS = new Set<string>([
 	"interface.fullscreenScrollbar",
 	// Read when PanCode launches, before any session boots, so the next window observes a change.
 	"interface.home",
+	// PanTerm writes it into the window config at launch; the graphical app rereads it on its next settings refresh.
+	"interface.optionAsAlt",
 	"integrations.providerPackages",
 	// Store paths read the roots once per process, so admission, grants and the write agree for a whole session.
 	"store",

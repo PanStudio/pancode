@@ -15,6 +15,7 @@ import {
 	PERMISSION_TERMS_KEY,
 	permissionCopyKeyLabel,
 	permissionKeyLabel,
+	permissionSessionMenuLabel,
 } from "../permission-hint.js";
 import { compactArgumentHint } from "../slash-autocomplete.js";
 import { dotSep, type Fact, factRows, keyName, pancodeTheme, statusChip, titleRow } from "../theme/index.js";
@@ -312,7 +313,7 @@ export function openHelpOverlay(
 				"**Ask about PanCode**: questions about PanCode itself, such as how to switch models or what workers do, get answered from its own settings and docs.",
 				"**Tips** teach as you work: the launchpad, one footer tip at a time, and after some turns a `[tip]` naming a feature that would have helped that turn. A newcomer gets two post-turn tips a session, later one.",
 				"**Tips retire**: a tip stops once you use its feature or key, or after a few showings. What you have learned is kept in `harness-profile.json` in PanCode's state directory; delete it to start the lessons over.",
-				`**Worth knowing**: /model or ${manager.actionLabel("pancode.model.select")} picks a model; /run coder <task> hands work to a background worker, and /run coder --read-only <task> one that cannot change files; /hub skills browses skills, /skill <name> runs one, and /hub installs more; /usage shows quota and spend; /doctor checks the install; ${manager.actionLabel("pancode.leader")} y switches this session to YOLO.`,
+				`**Worth knowing**: /model or ${manager.actionLabel("pancode.model.select")} picks a model; /run coder <task> hands work to a background worker, and /run coder --read-only <task> one that cannot change files; /hub skills browses skills, /skill <name> runs one, and /hub installs more; /usage shows quota and spend; /doctor checks the install; ${manager.actionLabel("pancode.leader")} y reviews raising this session to YOLO.`,
 				"**Quieting them**: Compact output detail in /settings stays quiet.",
 			],
 		},
@@ -404,10 +405,12 @@ export function openHelpOverlay(
 					"Commands that leave the sandbox and outward actions are first reviewed by the safety judge, larger dispatch plans ask you, and destructive workspace operations run after a snapshot `/rewind` can undo. YOLO shows no approval cards but still asks you questions; one nobody answers within `safety.unattendedAfterMs` closes with no answer and no option picked. Contained YOLO (the default) keeps default's sandbox, snapshots and judge, and refuses what would need your approval; unconfined YOLO (`safety.yoloConfinement`) skips approvals and the sandbox unless `safety.sandbox` is required. " +
 					"Its first activation shows a one-time acceptance card, and it is refused as root outside a container.",
 				"**Approvals**: a parked call waits for a one-shot operator decision; approving resumes only that call. " +
+					"A card whose answer outlasts the call (shell egress for an origin, session code consent, an MCP skill version, a browser grant) opens a review of that consequence on Enter; only `y` there allows, and Esc returns to the card. " +
+					`A sandbox escape that offers a session scope grants it only from the action menu (${permissionSessionMenuLabel()}), whose row names that exact scope. ` +
 					"Workers resolve asks per `fleet.permissions.mode` (Fleet approvals routing in /settings); headless runs deny what the safety judge does not allow.",
 				"**Inspecting a mutation**: a parked `write` or `edit` card carries the target, the byte count, and a `sha256` digest of the exact call arguments. " +
 					`Press ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} to read the complete proposed content, or the complete effective diff against the file on disk, and ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} again to put it away; ${GLYPH.up}/${GLYPH.down} and PgUp/PgDn scroll it. ${permissionKeyLabel(PERMISSION_TERMS_KEY)} opens the standing terms of the decision the same way. ` +
-					`Enter still allows and ${permissionKeyLabel(PERMISSION_STOP_KEY)} still stops while either view is open${permissionCopyKeyLabel() !== null ? `; ${permissionCopyKeyLabel()} copies a proposed shell command to the clipboard without allowing or running it` : ""}. The action menu also offers x stop, c copy (when enabled on a command card), v inspect and t terms while the permission card owns input. Esc closes the view and the card is as it was, and only Esc on the card itself denies. The mutation text is shown locally and never enters the transcript, a notice, a desktop notification, or the render trace. ` +
+					`Enter still answers and ${permissionKeyLabel(PERMISSION_STOP_KEY)} still stops while either view is open${permissionCopyKeyLabel() !== null ? `; ${permissionCopyKeyLabel()} copies a proposed shell command to the clipboard without allowing or running it` : ""}. The action menu also offers x stop, c copy (when enabled on a command card), v inspect and t terms while the permission card owns input. Esc closes the view and the card is as it was, and only Esc on the card itself denies. The mutation text is shown locally and never enters the transcript, a notice, a desktop notification, or the render trace. ` +
 					"A worker escalation has no preview because the call's arguments never leave the worker, and its card says so.",
 			],
 		},

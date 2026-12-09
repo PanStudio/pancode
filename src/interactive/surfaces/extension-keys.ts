@@ -59,8 +59,13 @@ export function settleExtensionKeys(
 	}
 	const letters = new Map<string, string>();
 	for (const descriptor of Object.values(PANCODE_APP_KEYBINDINGS))
-		if ("leader" in descriptor && descriptor.leader) letters.set(descriptor.leader, descriptor.label);
-	for (const target of keybindings.leaderTargets()) letters.set(target.key, keybindings.getLabel(target.id));
+		for (const letter of [
+			"leader" in descriptor ? descriptor.leader : undefined,
+			"leaderAlias" in descriptor ? descriptor.leaderAlias : undefined,
+		])
+			if (letter) letters.set(letter, descriptor.label);
+	for (const target of keybindings.leaderTargets())
+		for (const letter of [target.key, ...(target.aliases ?? [])]) letters.set(letter, keybindings.getLabel(target.id));
 	letters.set(WORKSPACE_LEAVE_KEY, "leave the workspace");
 	letters.set(WORKSPACE_FOCUS_KEY, "focus the workspace board");
 	return resolveExtensionKeys(claims, taken, letters);

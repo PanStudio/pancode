@@ -22,6 +22,7 @@ import type { PendingModelScope } from "./overlays/model-scope.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
 import type { SettingsCenterRowId } from "./overlays/settings-center-model.js";
 import { createPermissionSettleWindow } from "./permission-settle.js";
+import { reviewAutonomyRaise } from "./yolo-activation.js";
 
 // Runtime lifecycle construction lives beside the pure modal key router so the
 // application composition root does not own the mutable overlay state.
@@ -233,10 +234,18 @@ export interface OverlayLifecycleController {
 	openCampaignOverlayState(request?: import("../lib/campaign/types.js").CampaignOpenRequest): void;
 	openResearchOverlayState(request?: import("../lib/research/types.js").ResearchOpenRequest): void;
 	openQueueNavigatorState(): void;
+	/** The card's primary answer; on a standing grant it opens the review instead of answering. */
 	confirmPermission(): void;
+	/** A standing-grant review is open over the card. */
+	isReviewingPermission(): boolean;
+	/** The review's own confirmation: allows only the reviewed card, once its review was drawn. */
+	confirmReviewedPermission(): void;
+	/** Raising session autonomy: commits only from its review's explicit raise row (keys spec row Y). */
+	reviewAutonomyRaise(raise: import("./keyboard-owner.js").AutonomyRaise): void;
 	/** The live card offers its sandbox escape's session option (M-7), and choosing it. */
 	canConfirmPermissionForSession(): boolean;
 	confirmPermissionForSession(): void;
+	permissionSessionScopeLabel(): string;
 	/** The live card opened less than `PERMISSION_SETTLE_MS` ago, so Enter does not allow it yet. */
 	isPermissionSettling(): boolean;
 	/** True while focus is in the explicit steer composer under the open approval card. */
@@ -342,6 +351,8 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 	 */
 	let permissionBody: PermissionOverlayBodyHandle | null = null;
 	let approvalSteerFocused = false;
+	/** The card a standing-grant review was opened on; `y` commits only while that card is still the one on screen. */
+	let reviewedRequestId: string | undefined;
 	const permissionSettle = createPermissionSettleWindow({
 		now: deps.now ?? (() => performance.now()),
 		requestRender: () => tui.requestRender(),
@@ -362,6 +373,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		onPermissionOverlayClosed: () => {
 			permissionBody = null;
 			approvalSteerFocused = false;
+			reviewedRequestId = undefined;
 			overlayPermission?.onPermissionOverlayClosed();
 			deps.onOverlayClosed?.();
 		},
@@ -631,12 +643,13 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		);
 	};
 
+	const askTransient = overlayAskUser.transientHandler;
 	return {
 		getState: () => overlayTransitions.state,
 		closeOverlay,
 		finishAuthOverlay: overlayAuth.finish,
 		openAskUserOverlayState: overlayAskUser.handler,
-		openTransientAskUserOverlayState: overlayAskUser.transientHandler,
+		openTransientAskUserOverlayState: askTransient,
 		closeAskUserSession: overlayAskUser.close,
 		isAskUserWaiting: overlayAskUser.isWaiting,
 		resetAskUserCancellation: overlayAskUser.resetCancellation,
@@ -687,18 +700,53 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		},
 		approvalSteerTarget: () =>
 			overlayTransitions.state === "permission-confirm" ? (overlayPermission?.cardOnScreen()?.origin ?? null) : null,
+		// The card's primary answer. On a standing grant it opens the review instead, and repeating it there does
+		// nothing: only the review's own `y` commits (keys spec row A).
 		confirmPermission: () => {
+			const body = permissionBody;
+			if (body?.reviewsStandingGrant() === true) {
+				if (!body.isReviewing() && body.openReview()) reviewedRequestId = overlayPermission?.cardOnScreen()?.requestId;
+				tui.requestRender();
+				return;
+			}
 			overlayPermission?.confirm();
 			footer.refresh();
 			tui.requestRender();
 		},
+		isReviewingPermission: () => permissionBody?.isReviewing() ?? false,
+		confirmReviewedPermission: () => {
+			// Revalidated at commit: the same card, its review drawn, and no settle or out-of-view hold.
+			const body = permissionBody;
+			if (
+				body === null ||
+				!body.reviewReady() ||
+				isPermissionSettling() ||
+				reviewedRequestId === undefined ||
+				overlayPermission?.cardOnScreen()?.requestId !== reviewedRequestId
+			)
+				return;
+			reviewedRequestId = undefined;
+			overlayPermission?.confirm();
+			footer.refresh();
+			tui.requestRender();
+		},
+		reviewAutonomyRaise: (raise) => reviewAutonomyRaise(raise, deps.app.getSettings?.(), askTransient, notify),
 		canConfirmPermissionForSession: () => overlayPermission?.canConfirmForSession() ?? false,
+		// The menu row names the exact scope it grants, never a generic "allow" (keys spec row P).
+		permissionSessionScopeLabel: () => overlayPermission?.cardOnScreen()?.escapeScope?.label ?? "Allow for this session",
 		confirmPermissionForSession: () => {
 			overlayPermission?.confirmForSession();
 			footer.refresh();
 			tui.requestRender();
 		},
 		cancelPermission: () => {
+			// Backing out of a review returns to the intact card; it is not a denial.
+			if (permissionBody?.isReviewing() === true) {
+				permissionBody.closeReview();
+				reviewedRequestId = undefined;
+				tui.requestRender();
+				return;
+			}
 			overlayPermission?.cancel();
 			footer.refresh();
 			tui.requestRender();

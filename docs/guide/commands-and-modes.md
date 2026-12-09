@@ -791,9 +791,10 @@ Three rules cover every key:
 | `Alt+O` | `o` | Cycle output detail: compact, standard, detailed | |
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
 | `Alt+H` | `h` | Expand or collapse the Projects/Fleet side rail, mounted in fullscreen mode inside PanTerm | |
+| `Alt+K` | `k` | Show or hide the context board beside the fullscreen transcript | `/context board` |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
 | `Alt+1` | `1` | Switch to the Chat panel | |
-| `Alt+2` | `2` | Switch to the Agents panel | `/fleet` |
+| `Alt+2 / Alt+W` | `2 / w` | Switch to the Workers panel: `2` is its strip position, `W` names it | `/fleet` |
 | `Alt+3` | `3` | Switch to the Tasks panel | `/tasks` |
 | `Alt+4` | `4` | Switch to the Board panel | `/board` |
 | `Alt+5` | `5` | Switch to the Views panel | `/views` |
@@ -803,14 +804,16 @@ Three rules cover every key:
 | `Alt+C` | `c` | Copy the proposed approval command to the system clipboard | |
 | — | `d` | Move the newest attached dispatch to the background | |
 | — | `x` | Dismiss one notification | |
-| — | `y` | Toggle default and yolo autonomy for this session (the first switch to yolo shows its acceptance card) | |
+| — | `y` | Toggle default and yolo autonomy for this session. Lowering is immediate. Raising opens a review that starts on keeping the current level and changes it only on **Raise to YOLO for this session**; the first switch to yolo shows its acceptance card instead | |
 <!-- keyboard-model:end -->
 
 The panel keys work in any terminal, and the open panel's own key returns to Chat: `Alt+2` opens the Agents panel and a second `Alt+2` closes it.
 
+`Alt+H` and `Alt+K` only show and hide their rails; the draft keeps the keyboard. To use a rail, choose **Focus left rail** or **Focus context board** in the `Ctrl+G` menu (unlettered rows, listed only where the rail can show), or press `←` on an empty composer for the left rail. A focused rail answers `↑`/`↓`, `Enter` and `Esc`, and the footer names it with what those keys do. On the left rail, `Enter` does what a click on the row does, and on a row's `…` it opens the row's menu. On the context board, `Enter` on **Inspect context** opens the read-only `/context` view and runs nothing. `Esc` closes an open row menu, then returns to the composer with the rail still shown; `Ctrl+C` does the same. Hiding a focused rail, or a resize that leaves no room for it, returns the keyboard to the composer.
+
 The menu also carries the transcript entries: `z` undoes the focused editable field, `r` toggles transcript search, `p`/`n` page the transcript up and down, and Home/End jump to its bounds; previous/next prompt are reachable with arrows and Enter. The menu names its seven viewport actions in PanCode's own words: Search transcript, Page up, Page down, Top, Bottom, Previous prompt and Next prompt. Letters `b` and `j` are reserved for an active extension workspace.
 
-On an empty composer: `?` key card, `/` commands, `!` shell command, `@` file mention, Down arrow the Agents panel, Right arrow the task board, Left arrow the side rail. `Esc` stops a run; `Ctrl+C` twice or `Ctrl+D` on an empty idle composer exits; `Ctrl+Z` suspends (run `fg` to resume; unavailable on Windows, and it also works from an open overlay and from transcript search). `/tasks`, `/decisions` and `/tree` keep their boards behind slash commands; scoped model cycling keeps configurable action IDs and has no default key.
+On an empty composer: `?` key card, `/` commands, `!` shell command, `@` file mention, Down arrow the Agents panel, Right arrow the task board, Left arrow into the side rail (expanding it if needed); the footer shows `↓ workers  → tasks  ← rail` for the ones available. `Esc` stops a run; `Ctrl+C` twice or `Ctrl+D` on an empty idle composer exits; `Ctrl+Z` suspends (run `fg` to resume; unavailable on Windows, and it also works from an open overlay and from transcript search). `/tasks`, `/decisions` and `/tree` keep their boards behind slash commands; scoped model cycling keeps configurable action IDs and has no default key.
 
 | Editing or contextual key | Behavior |
 | --- | --- |
@@ -888,7 +891,7 @@ first match wins (`resolveApplicationCtrlCAction`, [application-controller.ts](.
 | Idle with messages queued | Protects the queue and says how to recover it: the queue key (`Alt+Q`), then `a`. |
 | Idle, nothing queued | Arms shutdown and leaves any draft in the composer. The footer counts down `Ctrl+C again to quit`, preceded by `draft kept, printed on quit` when the composer holds text. A second `Ctrl+C` within 3,000 ms (`APPLICATION_DOUBLE_TAP_MS`) exits, and the kept draft is printed to stderr after the terminal is restored, under `Unsent draft, not delivered to PanCode:`. |
 
-In a permission card, `Esc` first closes open details and then open terms, and from the card itself denies the one parked call. `Alt+X` stops the turn, because denying one call does not stop the model from asking again. On a card for a sandbox escape (`unsandboxed: true`) whose only reason is leaving the sandbox, `Alt+P` approves it for this session over the exact scope the card names: the script files it runs (path and content hash), its working directory and its environment assignments, so a rerun of those unchanged files from that directory with that environment no longer asks, and an edited or other script still does. The action menu offers the same local actions: `Ctrl+G x` stops the turn, `Ctrl+G p` approves such an escape for the session, `Ctrl+G v` inspects available mutation details, and `Ctrl+G t` toggles terms while details are closed. These routes follow any rebinding of the menu key; unrelated global actions stay unavailable. Unprefixed letters typed while a card is open go to the composer, never to the card. Denying a permission card is a decision, not a dismissal:
+In a permission card, `Esc` first closes open details and then open terms, and from the card itself denies the one parked call. `Alt+X` stops the turn, because denying one call does not stop the model from asking again. A card whose answer outlasts the call (shell egress for an origin, session code consent, an MCP skill version, a browser grant) opens a review of that consequence on `Enter`; only `y` there allows, and `Esc` returns to the card. On a card for a sandbox escape (`unsandboxed: true`) whose only reason is leaving the sandbox, the action menu's `p` row approves it for this session over the exact scope the card names: the script files it runs (path and content hash), its working directory and its environment assignments, so a rerun of those unchanged files from that directory with that environment no longer asks, and an edited or other script still does. The action menu offers the same local actions: `Ctrl+G x` stops the turn, `Ctrl+G p` approves such an escape for the session, `Ctrl+G v` inspects available mutation details, and `Ctrl+G t` toggles terms while details are closed. These routes follow any rebinding of the menu key; unrelated global actions stay unavailable. Unprefixed letters typed while a card is open go to the composer, never to the card. Denying a permission card is a decision, not a dismissal:
 the parked call is cancelled with `User denied this call at the permission
 prompt. It will not run; no approval is pending.` (`User stopped the turn at
 this call's approval card. It did not run, and the turn is over.` after
@@ -1217,7 +1220,7 @@ Task-board guidance and ordinary continuation preserve proposal-only scope. Defe
 
 Use `/hub` and `/hub skills|plugins|extensions` to browse packs. `/skill <name>` activates a loaded skill; `/hub interop` reviews external coding-agent peers; `/extensions` manages extensions. See [The hub](panhub.md), [Interop](interop.md), and [Extensions and sharing](extensions-and-sharing.md).
 
-With an empty composer, press `?` for the docked key card, `↓` for Agents, `→` for Tasks, or `←` for the side rail. Only the first press of a held arrow counts. The next key closes the key card without taking another action. With a draft, `?` inserts text and the arrows move the cursor.
+With an empty composer, press `?` for the docked key card, `↓` for Agents, `→` for Tasks, or `←` to focus the side rail. Only the first press of a held arrow counts. The next key closes the key card without taking another action. With a draft, `?` inserts text and the arrows move the cursor.
 
 `/usage` opens the docked Activity tab with workspace session history and current consumption. Its six tabs are Activity (`1`), Accounts (`2`), Session (`3`), Models (`4`), Workers (`5`) and Health (`6`); `/usage <tab>` opens on one. Use Tab to switch tabs and PgUp/PgDn, Home or End to read a long tab.
 

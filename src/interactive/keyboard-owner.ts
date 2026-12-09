@@ -9,6 +9,53 @@ import {
 	TuiAltScreen,
 	TuiMainScreen,
 } from "../engine/tui.js";
+import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+
+/**
+ * A row the focused owner adds to the actions menu, such as a form's **Launch this form**. It is selected with the
+ * arrows and Enter like a built-in row; `key` may be empty for an unlettered row, and a built-in suffix always wins.
+ */
+export interface OwnerMenuRow {
+	key: string;
+	label: string;
+	disabledReason?: string;
+	run(): void;
+}
+
+/**
+ * Raising session autonomy. The review names both levels and the consequence, starts on keeping the current level,
+ * and only its own explicit confirmation calls `commit`, which revalidates the level before it changes anything.
+ */
+export interface AutonomyRaise {
+	from: AutonomyLevel;
+	to: AutonomyLevel;
+	commit(): void;
+}
+
+/** What the footer says while a rail holds the keyboard: its name, what Enter does on the selected row, and Esc's step. */
+export interface RailFocusHint {
+	owner: string;
+	/** Null when the selected row has no destination. */
+	enter: string | null;
+	/** True when Esc backs out of an open row menu rather than returning to the composer. */
+	escBack: boolean;
+}
+
+/**
+ * A rail beside the transcript that can hold the keyboard (keys spec rows E and F). Visibility stays the rail's own
+ * toggle; focus is this seam, owned by the application controller, and never held by a rail that cannot render.
+ */
+export interface RailFocusOwner {
+	isFocused(): boolean;
+	/** True when `focus` could succeed now, showing the rail first if it is hidden. */
+	canFocus(): boolean;
+	/** Show the rail if it is hidden, then take the keyboard; false when it cannot render here. */
+	focus(): boolean;
+	blur(): void;
+	/** Up, Down, Enter and Esc while focused; false for any other key. */
+	handleFocusKey(data: string): boolean;
+	focusHint(): RailFocusHint;
+}
 
 /** Internal focus contract for PanCode's existing components and frame wrappers. */
 export interface KeyboardOwner {
@@ -18,6 +65,8 @@ export interface KeyboardOwner {
 	/** Ctrl+C means something of its own here, so it arrives as itself rather than as Esc. */
 	readonly ownsCtrlC?: boolean;
 	undoInput?(): boolean;
+	/** Rows this owner adds to the actions menu while it holds the keyboard. */
+	menuRows?(): ReadonlyArray<OwnerMenuRow>;
 }
 
 export function keyboardOwner(component: object | null): KeyboardOwner {

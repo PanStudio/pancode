@@ -14,6 +14,7 @@
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { readUserOptionAsAlt } from "../../core/option-as-alt.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { LAUNCHER_WINDOW_ENV } from "../../core/terminal-host.js";
 import {
@@ -116,7 +117,24 @@ const WINDOWS_BINDINGS_SECTION = [
 	'keys = [{ key = "v", with = "control", action = "Paste" }]',
 ] as const;
 
-function renderPantermConfigToml(shell: PantermShell, windows: boolean): string {
+/** The first PanTerm whose macOS build resolves `option-as-alt = "auto"` from the active keyboard layout (patch 0011). */
+const OPTION_AS_ALT_AUTO_SINCE = "0.5.32-4";
+
+/**
+ * macOS writes the operator's `interface.optionAsAlt`, except that `auto` falls back to `both` unless the installed
+ * PanTerm understands it. Every other host keeps `both`: it has no Option key, and WSL's PanTerm runs on Windows.
+ */
+function pantermOptionAsAlt(windows: boolean, platform: NodeJS.Platform | undefined): string {
+	if (windows || (platform ?? process.platform) !== "darwin") return "both";
+	const value = readUserOptionAsAlt().value;
+	if (value !== "auto") return value;
+	const version = /([^/\\]+)[/\\]bundle\.noindex[/\\]/u.exec(
+		resolvePantermLocation({ platform: "darwin" })?.path ?? "",
+	)?.[1];
+	return version !== undefined && comparePantermVersionDesc(version, OPTION_AS_ALT_AUTO_SINCE) <= 0 ? "auto" : "both";
+}
+
+function renderPantermConfigToml(shell: PantermShell, windows: boolean, optionAsAlt: string): string {
 	const shellSection = stringifyTomlDocument({ shell: { program: shell.program, args: shell.args } }).trimEnd();
 	return [
 		"# Managed by PanCode (src/lib/panterm/config.ts); omitted keys such as target-fps inherit PanTerm defaults.",
@@ -136,8 +154,8 @@ function renderPantermConfigToml(shell: PantermShell, windows: boolean): string 
 		"scrollback-history-limit = 10000",
 		"# PanCode manages its own outer TUI framing; zero margin removes extra border strips.",
 		"margin = [0]",
-		"# Forward macOS Option+<key> as Alt+<key> so PanCode shortcuts work instead of dead keys.",
-		'option-as-alt = "both"',
+		"# macOS Option as Alt: both sides, left only (right Option types text), or auto (left only where Option types ASCII).",
+		`option-as-alt = "${optionAsAlt}"`,
 		"# JetBrains Mono's 1.32em hhea metrics already give symmetric line spacing at 1.0.",
 		"line-height = 1.0",
 		"",
@@ -201,8 +219,9 @@ function renderPantermConfigToml(shell: PantermShell, windows: boolean): string 
 
 /** The files to write under PanTerm's config directory, by relative path. */
 export function pantermConfigFiles(shell: PantermShell, options: PantermConfigOptions = {}): Record<string, string> {
+	const windows = pantermTargetsWindows(shell, options.platform);
 	return {
-		"config.toml": renderPantermConfigToml(shell, pantermTargetsWindows(shell, options.platform)),
+		"config.toml": renderPantermConfigToml(shell, windows, pantermOptionAsAlt(windows, options.platform)),
 		[join("themes", `${THEME_NAMES.dark}.toml`)]: stringifyTomlDocument({ colors: themeColors("dark") }),
 		[join("themes", `${THEME_NAMES.light}.toml`)]: stringifyTomlDocument({ colors: themeColors("light") }),
 	};

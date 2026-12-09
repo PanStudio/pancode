@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { PANCODE_APP_KEYBINDING_IDS, PANCODE_APP_KEYBINDINGS } from "../../src/domains/config/keybindings.js";
 import { getKeybindings, setKeybindings } from "../../src/engine/tui.js";
-import { actionKeyLabel, createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
+import { actionKeyLabel, createKeybindingManager, formatKeyLabel } from "../../src/interactive/keybinding-manager.js";
 import {
 	MUTATION_PREVIEW_KEY,
 	PERMISSION_STOP_KEY,
@@ -14,26 +14,31 @@ import {
 	permissionKeyLabel,
 } from "../../src/interactive/permission-hint.js";
 import { WORKSPACE_FOCUS_KEY, WORKSPACE_LEAVE_KEY } from "../../src/interactive/surfaces/registry.js";
-import { BUILTIN_SLASH_COMMANDS } from "../../src/session-control/slash-commands.js";
+import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 
 const descriptors = PANCODE_APP_KEYBINDING_IDS.map((id) => {
-	const descriptor: { defaultKeys: string | string[]; leader?: string; command?: string; label: string } =
-		PANCODE_APP_KEYBINDINGS[id];
+	const descriptor: {
+		defaultKeys: string | string[];
+		leader?: string;
+		leaderAlias?: string;
+		command?: string;
+		label: string;
+	} = PANCODE_APP_KEYBINDINGS[id];
 	const keys = Array.isArray(descriptor.defaultKeys) ? descriptor.defaultKeys : [descriptor.defaultKeys];
 	return { id, ...descriptor, keys };
 });
 
 test("every Alt+letter default runs the action whose menu letter is that letter", () => {
-	for (const { id, keys, leader } of descriptors) {
+	for (const { id, keys, leader, leaderAlias } of descriptors) {
 		for (const key of keys) {
 			const letter = /^alt\+([a-z])$/u.exec(key)?.[1];
-			if (letter) strictEqual(leader, letter, `${id}: Alt+${letter} must be Ctrl+G ${letter}`);
+			if (letter) ok([leader, leaderAlias].includes(letter), `${id}: Alt+${letter} must be Ctrl+G ${letter}`);
 		}
 	}
 });
 
 test("menu letters are unique and leave the extension workspace letters free", () => {
-	const letters = descriptors.flatMap(({ leader }) => (leader ? [leader] : []));
+	const letters = descriptors.flatMap(({ leader, leaderAlias }) => [leader, leaderAlias].filter((l) => l !== undefined));
 	strictEqual(new Set(letters).size, letters.length);
 	ok(!letters.includes(WORKSPACE_LEAVE_KEY));
 	ok(!letters.includes(WORKSPACE_FOCUS_KEY));
@@ -42,8 +47,14 @@ test("menu letters are unique and leave the extension workspace letters free", (
 });
 
 test("an action's command exists", () => {
-	const names = new Set(BUILTIN_SLASH_COMMANDS.map((command) => `/${command.name}`));
-	for (const { id, command } of descriptors) if (command) ok(names.has(command), `${id}: ${command} is not a command`);
+	for (const { id, command } of descriptors) {
+		if (!command) continue;
+		const parsed = parseSlashCommand(command);
+		ok(
+			!["unknown", "unknown-command", "usage-error", "empty"].includes(parsed.kind),
+			`${id}: ${command} is not a command`,
+		);
+	}
 });
 
 test("hints spell one route: the direct key, the menu letter, or the menu in a terminal that eats Alt", () => {
@@ -80,9 +91,10 @@ test("the documented key table is the registry", () => {
 	try {
 		const expected = descriptors
 			.filter(({ leader }) => leader !== undefined)
-			.map(({ id, leader, command }) => {
-				const key = actionKeyLabel(id, {});
-				return { key: key?.startsWith("Ctrl+G") ? "—" : key, letter: leader, command };
+			.map(({ id, keys, leader, leaderAlias, command }) => {
+				const key = keys.length > 1 ? keys.map((k) => formatKeyLabel(k)).join(" / ") : actionKeyLabel(id, {});
+				const letter = leaderAlias ? `${leader} / ${leaderAlias}` : leader;
+				return { key: key?.startsWith("Ctrl+G") ? "—" : key, letter, command };
 			});
 
 		test("permission hints follow the portable leader, including rebinding and disabling it", () => {

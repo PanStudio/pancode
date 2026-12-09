@@ -193,6 +193,18 @@
 	letter-spacing: var(--tracking-instrument);
 	color: var(--ink-muted);
 }
+.approval-review {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-width: 0;
+	display: grid;
+	flex-basis: 100%;
+	gap: var(--space-2);
+}
+.approval-review__consequence {
+	margin: 0;
+}
 .approval-card__hint {
 	margin: 0;
 	font-size: var(--text-exact);
