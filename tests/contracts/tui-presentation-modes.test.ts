@@ -532,10 +532,11 @@ test("startup and live tier changes share one bounded welcome policy", () => {
 					ok(lines.every((line) => visibleWidth(line) <= width));
 					match(text, /◥▼◤ PanCode/u);
 					if (style === "compact") {
-						// The header, the blocker it cannot hide, and the tagline.
+						// The header, the blocker it cannot hide, and the tagline. Only the live header, after the connection
+						// check, names a blocker; the boot frame says checking.
 						const facts = lines.map(stripTerminalSequences).filter((line) => !line.includes("██"));
-						strictEqual(facts.length, 3, text);
-						ok(facts[1]?.startsWith("‖ /config"), text);
+						strictEqual(facts.length, header === live ? 3 : 2, text);
+						if (header === live) ok(facts[1]?.startsWith("‖ /config"), text);
 						ok(!/\/help|awareness/u.test(text));
 					} else if (style === "standard") {
 						ok(lines.length <= 11);

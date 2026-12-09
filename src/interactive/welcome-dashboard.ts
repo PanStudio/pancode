@@ -1178,7 +1178,9 @@ export function createBootWelcome(
 		workspace: null,
 		connectionLabel: settings.chat.connection ?? null,
 		modelLabel: model,
-		route: connection && model ? "checking" : "unset",
+		// Only the live header, after the connection check, may say no model is connected: the boot frame read the bare
+		// leaves, so a route only the active preset names drew "nothing can run" until the check replaced it.
+		route: "checking",
 		routeReason: null,
 		projectContext: "checking",
 		submitKeyLabel,
