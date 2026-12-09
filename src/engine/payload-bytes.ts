@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Api, AssistantMessage, AssistantMessageEventStream, Model, StreamOptions } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { type CacheMark, cacheMarksOf, stampCacheMarks } from "../core/telemetry/cache-marks.js";
 import { observeWireEffort, wireEffortOf } from "../core/telemetry/call-effort.js";
 import { zeroUsage } from "./types.js";
 
@@ -10,7 +11,8 @@ import { zeroUsage } from "./types.js";
  * PanCode can see. Its size is taken once the call settles, off the send path, and rides the terminal message the way
  * the Codex transport observation does, so stream wrappers that copy the message keep it (#434). So does the prompt
  * cache key the body was sent under (Codex and Responses `prompt_cache_key`), which only the payload states. The
- * reasoning effort the request carried rides it too, for `call.settled` (FX-49).
+ * reasoning effort the request carried rides it too, for `call.settled` (FX-49), and on a main call the cache
+ * breakpoints it carried.
  */
 export function observePayloadBytes<T extends StreamOptions>(
 	model: Model<Api>,
@@ -18,6 +20,7 @@ export function observePayloadBytes<T extends StreamOptions>(
 	invoke: (options: T | undefined) => AssistantMessageEventStream,
 	/** Research capture's copy of the serialized payload, handed over once when the call ends (#434). */
 	onSettled?: (serialized: string | undefined) => void,
+	main = false,
 ): AssistantMessageEventStream {
 	let payload: unknown;
 	// Each payload a Pi provider hands over is a whole request, a retry included, so the last one names the effort sent
@@ -25,6 +28,7 @@ export function observePayloadBytes<T extends StreamOptions>(
 	// stamps the effort itself.
 	let effort: string | undefined;
 	let requested = false;
+	let marks: CacheMark[] = [];
 	const onPayload = options?.onPayload;
 	const source = invoke({
 		...options,
@@ -33,6 +37,7 @@ export function observePayloadBytes<T extends StreamOptions>(
 			payload = replacement === undefined ? body : replacement;
 			requested = true;
 			effort = wireEffortOf(payload);
+			if (main) marks = cacheMarksOf(payload);
 			return replacement;
 		},
 	} as T);
@@ -40,6 +45,7 @@ export function observePayloadBytes<T extends StreamOptions>(
 	const remember = (message: AssistantMessage): void => {
 		let serialized: string | undefined;
 		if (requested) observeWireEffort(message, effort);
+		if (requested && main) stampCacheMarks(message, marks);
 		const cacheKey =
 			payload !== null && typeof payload === "object"
 				? (payload as { prompt_cache_key?: unknown }).prompt_cache_key

@@ -12,6 +12,7 @@ import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { TuiAltScreen } from "../../engine/tui.js";
+import { toggleContextBoard } from "../context-board.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
@@ -214,6 +215,10 @@ export function createAppInput(scope: ApplicationScope) {
 						getSideRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
 					}
 				: {}),
+			toggleContextBoard: () => {
+				const refusal = toggleContextBoard(scope.contextBoard);
+				if (refusal) notify("info", refusal, "keyboard:context-board");
+			},
 			selectPanel: (panel) => panelRouter.toggle(panel),
 			canSwitchPanel: () => panelRouter.canSwitch(),
 			hasApprovalCommand: () => commandClipboard.latest() !== null,

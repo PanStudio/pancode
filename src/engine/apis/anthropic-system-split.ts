@@ -2,14 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { sha256Hex } from "../../core/hash.js";
+import { ANTHROPIC_OAUTH_IDENTITY } from "../../core/telemetry/cache-marks.js";
 import { isRecord } from "../../core/type-guards.js";
 
 export interface PinnedPromptPrefix {
 	chars: number;
 	hash: string;
 }
-
-const OAUTH_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude.";
 
 function breakpoints(value: unknown): number {
 	if (Array.isArray(value)) return value.reduce((total, child) => total + breakpoints(child), 0);
@@ -38,7 +37,7 @@ export function splitAnthropicSystem(payload: unknown, prefix: PinnedPromptPrefi
 	// Pi's OAuth identity remains before the pinned breakpoint, which covers it (#423).
 	const identityIndex = system.findIndex(
 		(candidate, at) =>
-			at < index && isRecord(candidate) && candidate.type === "text" && candidate.text === OAUTH_IDENTITY,
+			at < index && isRecord(candidate) && candidate.type === "text" && candidate.text === ANTHROPIC_OAUTH_IDENTITY,
 	);
 	const identity = system[identityIndex];
 	const removesIdentityMarker = isRecord(identity) && Object.hasOwn(identity, "cache_control");

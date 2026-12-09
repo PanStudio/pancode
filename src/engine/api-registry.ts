@@ -214,7 +214,13 @@ function wrapEngineStream<TOptions extends StreamOptions & StreamIdleOption>(
 							observeAnthropicResponse(model, effective, (anthropic) =>
 								observeResponsesTransport(model, anthropic, (transport) =>
 									observeResponsesModelId(model, transport, (observed) =>
-										observePayloadBytes(model, observed, (sized) => dispatch(model, context, sized), research?.settle),
+										observePayloadBytes(
+											model,
+											observed,
+											(sized) => dispatch(model, context, sized),
+											research?.settle,
+											scope === "main",
+										),
 									),
 								),
 							),

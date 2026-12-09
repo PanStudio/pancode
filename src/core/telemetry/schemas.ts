@@ -10,6 +10,7 @@ import { Type } from "typebox";
 import { SURFACE_IDS } from "../side-surfaces.js";
 import { THINKING_LEVELS } from "../views/thinking-levels.js";
 import { CACHE_VERDICTS } from "../views/usage-words.js";
+import { CACHE_MARKS } from "./cache-marks.js";
 import { WIRE_EFFORT_PATTERN } from "./call-effort.js";
 import {
 	CallEconomicsSchema,
@@ -222,6 +223,8 @@ export const CallSettledSchema = Type.Object(
 		 * when no request was seen (FX-49).
 		 */
 		wireEffort: Type.Optional(Type.String({ pattern: WIRE_EFFORT_PATTERN })),
+		/** The cache breakpoints a main call's request carried, in prefix order; absent on any other call. */
+		cacheMarks: Type.Optional(Type.Array(vocabulary(CACHE_MARKS))),
 		disposition: Disposition,
 		stop,
 		usage: Type.Union([UsageSchema, Type.Null()]),

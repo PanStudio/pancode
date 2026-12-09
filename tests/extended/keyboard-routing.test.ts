@@ -171,6 +171,7 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		dispatchAction: dispatchInteractiveAction,
 		actions: {
 			canExit: () => !active.streaming && !active.queued && editor.getText().length === 0,
+			toggleContextBoard: () => {},
 			cycleOutputStyle: () => {
 				counts.output++;
 				setPresentationTier(nextOutputStyle(presentationTier()));
@@ -1381,6 +1382,7 @@ it("extracts literal redacted approval commands and routes pancode.command.copy 
 		dispatchAction: dispatchInteractiveAction,
 		actions: {
 			canExit: () => true,
+			toggleContextBoard: noop,
 			cycleOutputStyle: noop,
 			availableThinkingLevels: () => ["off"],
 			onCycleThinking: noop,

@@ -34,6 +34,9 @@ const CONTEXT_CATEGORY_TOKEN: Readonly<Record<ContextLedgerCategory, PancodeToke
 	streaming: "meterConversation",
 };
 
+/** The colour /context paints a category with; the context board draws its cells in the same one. */
+export const contextCategoryToken = (category: ContextLedgerCategory): PancodeToken => CONTEXT_CATEGORY_TOKEN[category];
+
 function contextCategoryGlyph(category: ContextLedgerCategory): string {
 	const { filled, free } = contextBarGlyphs();
 	// The autocompact reserve is held-back headroom, not consumed context; it

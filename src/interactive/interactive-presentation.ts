@@ -41,7 +41,7 @@ import type { ShellSettlement, ToolTallySnapshot } from "./footer/widgets.js";
 import type { HarnessFactsSource } from "./harness-facts.js";
 import type { PancodeKeybindingManager } from "./keybinding-manager.js";
 import { createKeybindingManager } from "./keybinding-manager.js";
-import { buildLayout, preserveTranscriptScroll } from "./layout.js";
+import { buildLayout, preserveTranscriptScroll, type TranscriptSide } from "./layout.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
 import { createPresentationAutocomplete } from "./presentation/autocomplete.js";
@@ -105,6 +105,8 @@ export interface InteractivePresentationDeps {
 	workspaceSurfaces?: WorkspaceSurfaces;
 	/** Optional managed-window Projects/Fleet side rail mounted left of the fullscreen transcript/composer. */
 	sideRail?: Component;
+	/** The context board, sharing the fullscreen transcript's rows on the right while shown. */
+	transcriptSide?: TranscriptSide;
 	getLifecycleHint?: () => string | null;
 	bus: TelemetryHub;
 	providers: ProvidersContract;

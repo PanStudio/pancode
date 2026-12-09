@@ -168,6 +168,7 @@ type SlashCommandVariant =
 	| { kind: "agents"; connect?: boolean }
 	| { kind: "usage"; tab?: UsageTab }
 	| { kind: "context-view" }
+	| { kind: "context-board" }
 	| { kind: "tasks" }
 	| { kind: "decisions" }
 	| { kind: "tasks-add"; text: string; note?: string; expectedOutputs?: string[]; verification?: string[] }
@@ -582,6 +583,8 @@ interface SessionCommandContext {
 	startFleetRun?: (name: string, vars: Readonly<Record<string, string>>, options?: FleetRunStartOptions) => void;
 	/** Open the read-only `/context` overlay: categorized context-window ledger. */
 	openContextView?: () => void;
+	/** Show or hide the context board beside the fullscreen transcript; what stopped it, when it could not show. */
+	toggleContextBoard?: () => string | null;
 	/** Open the read-only `/tasks` overlay: the session task board with receipts. */
 	openTasks?: () => void;
 	/** Open the settled, branch-local interview decision board. */

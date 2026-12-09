@@ -7,6 +7,7 @@ import {
 	uncachedPrefillTokens,
 } from "../../core/cache-telemetry.js";
 import { responseModelIdObservationFromRecord } from "../../core/response-model-id.js";
+import { cacheMarksFact } from "../../core/telemetry/cache-marks.js";
 import { wireEffortFact } from "../../core/telemetry/call-effort.js";
 import { providerChargeEconomics } from "../../core/telemetry/economy.js";
 import type { FailureCause, TurnNoAnswerCause } from "../../core/telemetry/enums.js";
@@ -58,6 +59,7 @@ const SETTLEMENT_STAMPS = [
 	"pancodePromptCacheKey",
 	"responseId",
 	"pancodeWireEffort",
+	"pancodeCacheMarks",
 	"pancodeAbortReason",
 	"copilotBilling",
 	"responseModelIdObservation",
@@ -457,6 +459,7 @@ export function callSettlementFromMessage(
 		},
 		...(typeof raw.responseId === "string" ? { responseId: raw.responseId } : {}),
 		...(neverSent ? {} : wireEffortFact(raw)),
+		...(neverSent ? {} : cacheMarksFact(raw)),
 		...(usd !== null && providerCost && !neverSent
 			? {
 					economics: providerChargeEconomics({

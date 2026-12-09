@@ -89,6 +89,7 @@ export function createPresentationLayout(
 			editor,
 			footer: scope.footer.view,
 			...(deps.sideRail ? { sideRail: deps.sideRail } : {}),
+			...(deps.transcriptSide ? { transcriptSide: deps.transcriptSide } : {}),
 		},
 		{
 			mode: settings.interface?.mode ?? "regular",

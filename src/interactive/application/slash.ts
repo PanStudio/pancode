@@ -9,6 +9,7 @@
 import { readPancodeVersion } from "../../core/package-root.js";
 import { extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
 import { appendNotice, OPERATOR_COMMAND_ENTRY } from "../command-output.js";
+import { toggleContextBoard } from "../context-board.js";
 import { dispatchCouncilThroughRegistry } from "../council-dispatch.js";
 import { appendReloadReport, createInteractiveReload } from "../interactive-reload.js";
 import { createInteractiveSlashRuntime } from "../interactive-slash-runtime.js";
@@ -225,6 +226,7 @@ export function createAppSlash(scope: ApplicationScope) {
 				}
 			: {}),
 		openContextView: () => scope.overlayLifecycle.openContextViewOverlayState(),
+		toggleContextBoard: () => toggleContextBoard(scope.contextBoard),
 		openTasks: () => scope.overlayLifecycle.openTasksOverlayState(),
 		openDecisions: () => scope.overlayLifecycle.openDecisionsOverlayState(),
 		openMemory: () => scope.overlayLifecycle.openMemoryOverlayState(),

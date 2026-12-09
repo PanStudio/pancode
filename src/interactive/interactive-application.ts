@@ -19,6 +19,7 @@ import { createAppSlash } from "./application/slash.js";
 import { createAppStartup } from "./application/startup.js";
 import { createAppTurnSources } from "./application/turn-sources.js";
 import type { ApplicationController } from "./application-controller.js";
+import { createContextBoard } from "./context-board.js";
 import { presentContextCommands } from "./context-command-presentation.js";
 import { isTerminalStatus } from "./dispatch-row-model.js";
 import { createExitSummaryCollector } from "./exit-summary-collector.js";
@@ -26,6 +27,7 @@ import type { InteractiveDeps } from "./interactive-deps.js";
 import { createProcessInteractiveShell, getActiveRenderTrace } from "./interactive-shell.js";
 import { focusedComponent, keyboardOwner } from "./keyboard-owner.js";
 import { returnToLiveEdge } from "./layout.js";
+import { motionClockFor } from "./motion.js";
 import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
@@ -280,6 +282,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get sidebarRail() {
 			return sidebarRail;
 		},
+		get contextBoard() {
+			return contextBoard;
+		},
 		get appExtensions() {
 			return appExtensions;
 		},
@@ -361,6 +366,18 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 						if (outcome.status === "not-found")
 							notify("info", "This run is no longer live. Open Agents for its history.", "sidebar:run");
 					},
+				})
+			: null;
+	// Every fullscreen screen can show the context board; the regular screen's transcript is the terminal's own.
+	const contextBoard =
+		tui instanceof TuiAltScreen
+			? createContextBoard({
+					chat: deps.chat,
+					bus: deps.bus,
+					...(deps.telemetry.read ? { telemetry: deps.telemetry.read } : {}),
+					motion: motionClockFor(tui),
+					terminal,
+					requestRender: () => tui.requestRender(),
 				})
 			: null;
 	const appPresentation = createAppPresentation(scope);
@@ -498,6 +515,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	} finally {
 		sidebarRail?.dispose();
 		goalNav?.dispose();
+		contextBoard?.dispose();
 		workspaceFacts.dispose();
 		clearTimeout(scope.updateTimer);
 		updateAbort.abort();

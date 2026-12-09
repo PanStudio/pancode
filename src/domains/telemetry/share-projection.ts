@@ -124,7 +124,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 	"call.started": CALL,
 	"call.settled": {
 		...CALL,
-		...keep("disposition", "usage", "pricing", "stages", "transport", "interruptedEstimate", "billing"),
+		...keep("disposition", "usage", "pricing", "stages", "transport", "interruptedEstimate", "billing", "cacheMarks"),
 		// A provider's own spelling of the effort, an open token set: readable when it is token-shaped.
 		wireEffort: "token",
 		responseId: "id",
