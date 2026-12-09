@@ -26,7 +26,7 @@ import {
 	scanTelemetrySegment,
 	telemetryChainHead,
 } from "../../../core/telemetry/segment.js";
-import type { WrittenTelemetry } from "../call-journal.js";
+import type { JournalPosition, WrittenTelemetry } from "../call-journal.js";
 import type { ScopeFileEntry } from "../seal.js";
 import {
 	describeSealMismatch,
@@ -67,6 +67,8 @@ interface OpenJournalSegmentDeps {
 	researchBytes: number | undefined;
 	captureNow: () => TelemetryCapture;
 	headerFor: (capture: TelemetryCapture) => SegmentHeader;
+	/** Registers where this writer's bytes start, before it writes one (`cutPublishedTelemetry`). */
+	position: (at: JournalPosition) => void;
 	publish: (event: WrittenTelemetry) => void;
 	setHandle: (handle: FileHandle | undefined) => void;
 }
@@ -167,6 +169,8 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 			: []),
 	];
 	const opening = Buffer.concat(openingLines);
+	const size = prefix.length + opening.length;
+	deps.position({ sequence, size: prefix.length });
 	let handle: FileHandle;
 	if (bytes.length === 0 || scan.tornTailBytes > 0) {
 		await safeResourceWriteAsync(deps.path, Buffer.concat([prefix, opening]), { mode: 0o600 });
@@ -180,10 +184,9 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 	}
 	deps.publish(
 		scan.tornTailBytes > 0 || retired
-			? { kind: "rewritten" }
-			: { kind: "appended", lines: openingLines, origin: header.clockOrigin },
+			? { kind: "rewritten", at: { sequence, size } }
+			: { kind: "appended", lines: openingLines, origin: header.clockOrigin, at: { sequence, size } },
 	);
-	const size = prefix.length + opening.length;
 	chain = chainTelemetryBytes(chain, opening);
 	const live = createHash("sha256").update(prefix).update(opening);
 	const researchCap = deps.researchBytes ?? RESEARCH_SESSION_BYTES;

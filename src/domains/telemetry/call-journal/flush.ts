@@ -191,7 +191,12 @@ export async function flushJournalBatch(state: CallJournalWriterState, deferSync
 		state.live.update(batch);
 		state.persisted += batchCount;
 		if (rotation.length + lines.length > 0)
-			state.publish({ kind: "appended", lines: [...rotation, ...lines], origin: state.header.clockOrigin });
+			state.publish({
+				kind: "appended",
+				lines: [...rotation, ...lines],
+				origin: state.header.clockOrigin,
+				at: { sequence: state.sequence, size: state.size },
+			});
 	} catch {
 		// A partial write is repaired by the next owner. Do not append behind an uncertain tail (#434).
 		state.writeErrors += 1;

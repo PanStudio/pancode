@@ -19,7 +19,14 @@ import { mainAgent, telemetryOwner } from "../../core/telemetry/context.js";
 import type { ClockOrigin, SegmentHeader, TelemetryRecord } from "../../core/telemetry/envelope.js";
 import { makeTelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { EventPayload, JournalEventName } from "../../core/telemetry/events.js";
-import { telemetryJournalFiles, telemetryJournalPath, telemetrySessionDirectory } from "../../core/telemetry/paths.js";
+import {
+	TELEMETRY_JOURNAL_FILE,
+	telemetryJournalFiles,
+	telemetryJournalPath,
+	telemetrySegmentFile,
+	telemetrySegmentSequence,
+	telemetrySessionDirectory,
+} from "../../core/telemetry/paths.js";
 import type { PendingTelemetry, TelemetrySink } from "../../core/telemetry/producer.js";
 import {
 	registerProcessJournalSink,
@@ -113,12 +120,24 @@ export type PersistedTelemetry =
 	  }
 	| { kind: "rewritten" }
 	| { kind: "failed" };
-/** What a writer hands `publish`: the framed lines it just wrote, decoded only when someone listens. */
+/** Where a writer's bytes end: every rotated segment through `sequence`, then `size` bytes of the segment after it. */
+export interface JournalPosition {
+	sequence: number;
+	size: number;
+}
+/**
+ * What a writer hands `publish`: the framed lines it just wrote, decoded only when someone listens, and where the
+ * journal ends with them.
+ */
 export type WrittenTelemetry =
-	| { kind: "appended"; lines: readonly Buffer[]; origin: ClockOrigin }
-	| Exclude<PersistedTelemetry, { kind: "appended" }>;
+	| { kind: "appended"; lines: readonly Buffer[]; origin: ClockOrigin; at: JournalPosition }
+	| { kind: "rewritten"; at: JournalPosition }
+	| { kind: "failed" };
 type PersistedListener = (owner: string, event: PersistedTelemetry) => void;
 const persistedListeners = new Map<string, Set<PersistedListener>>();
+/** Each open writer's published position by owner; a writer registers its position before its first byte. */
+const publishedPositions = new Map<string, JournalPosition>();
+const openCuts = new Set<Map<string, JournalPosition>>();
 const anyOwnerListeners = new Set<PersistedListener>();
 const openJournalHealth = new Map<string, () => JournalHealth>();
 const openJournals = new Map<string, CallJournal>();
@@ -151,6 +170,23 @@ export function subscribePersistedTelemetry(owner: string, listener: PersistedLi
 		set.delete(entry);
 		if (set.size === 0 && persistedListeners.get(owner) === set) persistedListeners.delete(owner);
 	};
+}
+
+function advancePublished(owner: string, at: JournalPosition): void {
+	for (const cut of openCuts) if (!cut.has(owner)) cut.set(owner, publishedPositions.get(owner) ?? at);
+	publishedPositions.set(owner, at);
+}
+
+/**
+ * Where each owner's published lines end as of this call, for a reader subscribed in the same tick: a cold read cut
+ * there (`readCallJournal`'s `upTo`) holds exactly the lines published before the subscription, and every line after
+ * the cut publishes to it later, so the two join with no line lost or held twice (TEL-3). A writer that opens after
+ * the call is cut where it opens. An owner with no writer in this process is not cut: nothing here publishes for it.
+ */
+export function cutPublishedTelemetry(): { at(owner: string): JournalPosition | undefined; stop(): void } {
+	const cut = new Map(publishedPositions);
+	openCuts.add(cut);
+	return { at: (owner) => cut.get(owner), stop: () => openCuts.delete(cut) };
 }
 
 /** Every owner's batches, for a reader that learns which owners it needs only after a cold read (#434). */
@@ -258,6 +294,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 	let unregister: (() => void) | undefined;
 	let registered = false;
 	let handle: FileHandle | undefined;
+	let positioned = false;
 	const hubOwner = telemetryOwner(options.context);
 	// A mode lookup that throws captures standard only; the segment header must still say what it admits (#434).
 	const captureNow = (): TelemetryCapture => {
@@ -270,8 +307,15 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 	const owner = withStateFileLock(
 		path,
 		async () => {
+			const position = (at: JournalPosition) => {
+				positioned = true;
+				advancePublished(hubOwner, at);
+			};
 			// Nothing is decoded for a headless run or worker that nobody reads live (#434).
 			const publish = (event: WrittenTelemetry) => {
+				// A failed writer writes nothing more, so a later cut reads its whole file as the CLI does.
+				if (event.kind === "failed") publishedPositions.delete(hubOwner);
+				else position(event.at);
 				if (subscribed(hubOwner))
 					publishPersisted(hubOwner, event.kind === "appended" ? writtenBatch(event.lines, event.origin) : event);
 			};
@@ -286,6 +330,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 				researchBytes: options.researchBytes,
 				captureNow,
 				headerFor,
+				position,
 				publish,
 				setHandle,
 			});
@@ -512,6 +557,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 		{ timeoutMs: 0 },
 	).finally(async () => {
 		unregister?.();
+		if (positioned) publishedPositions.delete(hubOwner);
 		if (registered) {
 			openJournalHealth.delete(hubOwner);
 			openJournals.delete(hubOwner);
@@ -536,16 +582,21 @@ export interface CallJournalRead {
  * Read-only readers preserve future records and never repair a writer's file (#434). `wanted` is for a caller that
  * reads only `records` whose line holds one of those strings, such as their kinds: lines `scanTelemetrySegment` proves
  * hold no such record are not decoded, so `records` may lack others and `skipped` undercounts, while `damaged`, `modes`, `writer` and each wanted
- * record with its origin are as an unfiltered read's.
+ * record with its origin are as an unfiltered read's. `upTo` reads only the bytes before a `cutPublishedTelemetry` cut.
  */
-export async function readCallJournal(directory: string, wanted?: readonly string[]): Promise<CallJournalRead> {
-	return readCallJournalSnapshot(directory, 3, wanted);
+export async function readCallJournal(
+	directory: string,
+	wanted?: readonly string[],
+	upTo?: JournalPosition,
+): Promise<CallJournalRead> {
+	return readCallJournalSnapshot(directory, 3, wanted, upTo);
 }
 
 async function readCallJournalSnapshot(
 	directory: string,
 	retries: number,
 	wanted: readonly string[] | undefined,
+	upTo: JournalPosition | undefined,
 ): Promise<CallJournalRead> {
 	const result: CallJournalRead = { records: [], skipped: 0, damaged: 0 };
 	let names: string[];
@@ -556,20 +607,28 @@ async function readCallJournalSnapshot(
 		throw error;
 	}
 	const files = telemetryJournalFiles(names);
+	// A cut ends in the live segment it was taken on, which a rotation since has renamed to the next sequence.
+	const rotated = upTo && telemetrySegmentFile(upTo.sequence + 1);
+	const end = rotated && files.includes(rotated) ? rotated : TELEMETRY_JOURNAL_FILE;
 	for (const file of files) {
+		if (upTo && file !== end && (telemetrySegmentSequence(file) ?? Number.POSITIVE_INFINITY) > upTo.sequence) continue;
 		let bytes: Buffer;
 		try {
 			bytes = await readRegularFile(join(directory, file));
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT" && retries > 0)
-				return readCallJournalSnapshot(directory, retries - 1, wanted);
+				return readCallJournalSnapshot(directory, retries - 1, wanted, upTo);
 			throw error;
 		}
-		appendScannedSegment(result, scanTelemetrySegment(bytes, wanted));
+		appendScannedSegment(
+			result,
+			scanTelemetrySegment(upTo && file === end ? bytes.subarray(0, upTo.size) : bytes, wanted),
+		);
 	}
+	// A rotation during the read may have swapped the file a name held, so the read starts over.
 	const after = telemetryJournalFiles(await readdir(directory)).sort();
 	if (after.join("\n") !== [...files].sort().join("\n")) {
-		if (retries > 0) return readCallJournalSnapshot(directory, retries - 1, wanted);
+		if (retries > 0) return readCallJournalSnapshot(directory, retries - 1, wanted, upTo);
 		throw new Error("call journal rotated repeatedly during read");
 	}
 	return result;

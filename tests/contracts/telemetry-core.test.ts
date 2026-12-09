@@ -118,6 +118,7 @@ import {
 } from "../../src/domains/telemetry/share.js";
 import { createLiveTelemetryModel } from "../../src/domains/telemetry/telemetry-live.js";
 import {
+	loadRunTelemetrySourceAsync,
 	loadSessionTelemetrySource,
 	loadSessionTelemetrySourceAsync,
 } from "../../src/domains/telemetry/telemetry-source.js";
@@ -2432,54 +2433,49 @@ describe("telemetry read model", () => {
 		}
 	});
 
-	for (const buffered of [true, false]) {
-		test(`live seed keeps the unseen tail of a partially observed batch (${buffered ? "buffered" : "after seed"})`, async () => {
-			const sessionId = `overlap-${buffered}`;
-			const stateDir = mkdtempSync(join(tmpdir(), "pancode-telemetry-overlap-"));
-			const records = telemetryCall(sessionId, { usd: 0.25 });
-			const cold = sessionOf(sessionId, records.slice(0, 1));
-			let resolveSeed!: (source: SessionSource) => void;
-			const seed = new Promise<SessionSource>((resolve) => {
-				resolveSeed = resolve;
-			});
-			let markReading!: () => void;
-			const reading = new Promise<void>((resolve) => {
-				markReading = resolve;
-			});
-			const model = createLiveTelemetryModel({
-				stateDir: () => stateDir,
-				loader: async () => ({
-					loadSessionTelemetrySourceAsync: () => {
-						markReading();
-						return seed;
-					},
-					loadRunTelemetrySourceAsync: async () => cold.journal,
-				}),
-			});
-			const { write, close } = await openSessionWriter(stateDir, sessionId);
-			try {
-				model.bind(sessionId);
-				const settled = model.settled();
-				await reading;
-				if (!buffered) {
-					resolveSeed(cold);
-					await settled;
-				}
-				// A cold read may see a complete-line prefix before the writer publishes the whole fsync'd batch.
-				await write(records);
-				resolveSeed(cold);
-				await settled;
-				const live = model.live();
-				ok(live);
-				strictEqual(live.session().journal.records, records.length);
-				deepStrictEqual(live.cost().total, costReport({ ...cold, journal: { ...cold.journal, records } }).total);
-			} finally {
-				resolveSeed(cold);
-				model.stop();
-				await close();
-			}
+	test("live seed reads its journals up to the cut, so a batch on disk before the read counts once (TEL-3)", async () => {
+		const sessionId = "cut";
+		const stateDir = mkdtempSync(join(tmpdir(), "pancode-telemetry-cut-"));
+		const records = telemetryCall(sessionId, { usd: 0.25 });
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
 		});
-	}
+		let markReading!: () => void;
+		const reading = new Promise<void>((resolve) => {
+			markReading = resolve;
+		});
+		const model = createLiveTelemetryModel({
+			stateDir: () => stateDir,
+			loader: async () => ({
+				loadSessionTelemetrySourceAsync: async (dir, id, upTo) => {
+					markReading();
+					await gate;
+					return loadSessionTelemetrySourceAsync(dir, id, upTo);
+				},
+				loadRunTelemetrySourceAsync,
+			}),
+		});
+		const { write, close } = await openSessionWriter(stateDir, sessionId);
+		try {
+			model.bind(sessionId);
+			const settled = model.settled();
+			await reading;
+			// Written and published after the binding's cut; the seed's read then finds the bytes on disk too.
+			await write(records);
+			release();
+			await settled;
+			const live = model.live();
+			const cold = loadSessionTelemetrySource(stateDir, sessionId);
+			ok(live && cold);
+			strictEqual(live.session().journal.records, records.length);
+			deepStrictEqual(live.cost().total, costReport(cold).total);
+		} finally {
+			release();
+			model.stop();
+			await close();
+		}
+	});
 
 	test("a long session keeps a bounded set of running turn selections, and a turn read again folds to its cold sums (#434 §11)", () => {
 		const sessionId = "many-turns";

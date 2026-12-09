@@ -27,7 +27,7 @@ import {
 	telemetrySessionsDirectory,
 } from "../../core/telemetry/paths.js";
 import { isRecord } from "../../core/type-guards.js";
-import type { CallJournalRead } from "./call-journal.js";
+import type { CallJournalRead, JournalPosition } from "./call-journal.js";
 import { readCallJournal, readCallJournalSync } from "./call-journal.js";
 import type { JournalSource, ProcessIdentity, SessionSource } from "./read-model-sources.js";
 import { journalSourceFromRead, sessionAccountQuotaWindow, withSettledCalls } from "./read-model-sources.js";
@@ -55,6 +55,8 @@ type Io =
 	| { op: "writtenSince"; paths: readonly string[]; since: number }
 	| { op: "scope"; directory: string };
 type Load<T> = Generator<Io, T, unknown>;
+/** Where the live model's seed cuts a journal directory it also follows; the CLI passes none and reads every byte. */
+export type JournalCut = (directory: string) => JournalPosition | undefined;
 
 /**
  * `wanted` names the only record kinds the caller reads from `records`; the asynchronous read skips decoding lines that
@@ -144,14 +146,14 @@ function performSync(stateDir: string, io: Io): unknown {
 	}
 }
 
-async function performAsync(stateDir: string, io: Io): Promise<unknown> {
+async function performAsync(stateDir: string, io: Io, upTo: JournalCut | undefined): Promise<unknown> {
 	switch (io.op) {
 		case "scope":
 			if (!(await withinStateRootAsync(stateDir, io.directory))) return null;
 			return readTelemetryScopeFiles(io.directory).catch(() => null);
 		case "journal":
 			return (await withinStateRootAsync(stateDir, io.directory))
-				? readCallJournal(io.directory, io.wanted)
+				? readCallJournal(io.directory, io.wanted, upTo?.(io.directory))
 				: { ...EMPTY_READ };
 		case "text":
 			return readStateFile(stateDir, io.path).then(
@@ -193,12 +195,12 @@ function runSync<T>(stateDir: string, load: Load<T>): T {
 	return step.value;
 }
 
-async function runAsync<T>(stateDir: string, load: Load<T>): Promise<T> {
+async function runAsync<T>(stateDir: string, load: Load<T>, upTo?: JournalCut): Promise<T> {
 	let step = load.next();
 	while (!step.done) {
 		let value: unknown;
 		try {
-			value = await performAsync(stateDir, step.value);
+			value = await performAsync(stateDir, step.value, upTo);
 		} catch (error) {
 			step = load.throw(error);
 			continue;
@@ -425,8 +427,12 @@ export function loadRunCallsTelemetrySource(stateDir: string, runId: string): Jo
 }
 
 /** The same read off the event loop's critical path, for the live model and ACP (#434). */
-export function loadRunTelemetrySourceAsync(stateDir: string, runId: string): Promise<JournalSource> {
-	return runAsync(stateDir, loadRun(stateDir, runId));
+export function loadRunTelemetrySourceAsync(
+	stateDir: string,
+	runId: string,
+	upTo?: JournalCut,
+): Promise<JournalSource> {
+	return runAsync(stateDir, loadRun(stateDir, runId), upTo);
 }
 
 function* loadRunScope(stateDir: string, runId: string): Load<TelemetryScopeFiles | null> {
@@ -451,8 +457,12 @@ export function loadSessionTelemetrySource(
 	return runSync(stateDir, withAccountQuota(stateDir, loadSession(stateDir, sessionId, directory, new Set())));
 }
 
-export function loadSessionTelemetrySourceAsync(stateDir: string, sessionId: string): Promise<SessionSource | null> {
-	return runAsync(stateDir, withAccountQuota(stateDir, loadSession(stateDir, sessionId, undefined, new Set())));
+export function loadSessionTelemetrySourceAsync(
+	stateDir: string,
+	sessionId: string,
+	upTo?: JournalCut,
+): Promise<SessionSource | null> {
+	return runAsync(stateDir, withAccountQuota(stateDir, loadSession(stateDir, sessionId, undefined, new Set())), upTo);
 }
 
 /** The keyset after a page of run journals: the last row's write time and id. */

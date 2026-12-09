@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { basename } from "node:path";
 import { canonicalJson } from "../../core/canonical-json.js";
 import type { RunTelemetryV1, SessionTelemetryV1, TelemetryUpdateV1 } from "../../core/telemetry/dto.js";
 import {
@@ -10,8 +11,9 @@ import {
 } from "../../core/telemetry/dto-refs.js";
 import type { EconomyProjection } from "../../core/telemetry/economy.js";
 import type { ClockOrigin, SegmentHeader, TelemetryRecord } from "../../core/telemetry/envelope.js";
+import { telemetryRunDirectory, telemetrySessionDirectory } from "../../core/telemetry/paths.js";
 import type { PersistedTelemetry } from "./call-journal.js";
-import { subscribeAllPersistedTelemetry, subscribePersistedTelemetry } from "./call-journal.js";
+import { cutPublishedTelemetry, subscribeAllPersistedTelemetry, subscribePersistedTelemetry } from "./call-journal.js";
 import type { TelemetryReadModel, TelemetryView } from "./contract.js";
 import { continueSource, prepareSource } from "./read-model/analysis.js";
 import { attemptsTotal, explain, quantityOf, turnsSum } from "./read-model.js";
@@ -25,20 +27,22 @@ import { whyStopped } from "./read-model-why-stopped.js";
 import type { TelemetryScopeFiles } from "./seal.js";
 import { createProcessFollower, mergeNodeAccountQuota } from "./telemetry-live/process-follow.js";
 import { buildHealthState, buildQuotaState } from "./telemetry-live/reports.js";
+import type { JournalCut } from "./telemetry-source.js";
 
 /**
  * The live telemetry read model (#434 §11). It never reads a journal on a render path and never folds per token:
- * binding a session subscribes to every writer's persisted batches first, then seeds from the same cold loader the
- * CLI runs, off the event loop's critical path, and merges the batches that landed meanwhile by record id. From then
- * on each fsync'd batch is decoded with the reader's own decoder, so `live()` equals a cold read of the same files.
+ * binding a session subscribes to every writer's persisted batches and cuts their journals where those batches start,
+ * then seeds from the same cold loader the CLI runs, read up to the cut, off the event loop's critical path, and
+ * appends the batches that landed meanwhile. From then on each written batch is folded as a cold read of its lines
+ * would, so `live()` equals a cold read of the same files, at most one batch ahead of their fsync (TEL-3).
  * Until the seed merges, `live()` is the hub-buffered view with its journal marked `seeding`, never null.
  */
 
 type Mode = SegmentHeader["mode"];
 
 interface TelemetrySourceLoader {
-	loadSessionTelemetrySourceAsync(stateDir: string, sessionId: string): Promise<SessionSource | null>;
-	loadRunTelemetrySourceAsync(stateDir: string, runId: string): Promise<JournalSource>;
+	loadSessionTelemetrySourceAsync(stateDir: string, sessionId: string, upTo?: JournalCut): Promise<SessionSource | null>;
+	loadRunTelemetrySourceAsync(stateDir: string, runId: string, upTo?: JournalCut): Promise<JournalSource>;
 	loadProcessTelemetrySourceAsync?(stateDir: string, processId: string): Promise<JournalSource>;
 	/** A run scope's own files for its seal verdict and result object; absent from a loader that reads none. */
 	loadRunScopeFiles?(stateDir: string, runId: string): TelemetryScopeFiles | null;
@@ -192,7 +196,7 @@ export function telemetryView(
 	};
 }
 
-/** One owner's journal as a cold reader would hold it, plus what arrived while its cold read was in flight. */
+/** One owner's journal as a cold reader would hold it; while seeding, only what was published after the cut. */
 interface Owned {
 	runId: string | undefined;
 	present: boolean;
@@ -201,15 +205,6 @@ interface Owned {
 	skipped: number;
 	damaged: number;
 	seeding: boolean;
-	/** Batches published while seeding; the cold read may already hold a complete-line prefix of one. */
-	batches: Array<readonly TelemetryRecord[]>;
-	/**
-	 * Record ids of the merged cold read while a published batch may still be one the read already held: bytes are
-	 * readable once written but publish only after fsync. Cleared by the first batch the read could not have seen.
-	 */
-	overlap: ReadonlySet<string> | null;
-	appendedWhileSeeding: boolean;
-	rewrittenWhileSeeding: boolean;
 	version: number;
 	snapshot?: { version: number; source: JournalSource };
 	/** The origin of the newest batch or cold read, which the session's lifecycle reads (#434 §6.1). */
@@ -242,6 +237,8 @@ interface Binding {
 	off: Array<() => void>;
 	version: number;
 	view?: { version: number; view: LocalView };
+	/** Where the owners' journals stood when the binding subscribed; the seed reads each up to here. */
+	cut: ReturnType<typeof cutPublishedTelemetry>;
 	/** Settles when the seed installs, or when the binding is replaced before it does. */
 	seeded: { promise: Promise<void>; resolve: () => void };
 }
@@ -255,10 +252,6 @@ function owned(owner: string): Owned {
 		skipped: 0,
 		damaged: 0,
 		seeding: true,
-		batches: [],
-		overlap: null,
-		appendedWhileSeeding: false,
-		rewrittenWhileSeeding: false,
 		version: 0,
 	};
 }
@@ -279,41 +272,28 @@ function journalOf(entry: Owned | undefined): JournalSource {
 	return source;
 }
 
-/** Fold one durable batch as a cold read of its lines would; a run journal keeps only its run's records. */
+/** Fold one written batch as a cold read of its lines would; a run journal keeps only its run's records. */
 function append(entry: Owned, event: Extract<PersistedTelemetry, { kind: "appended" }>): readonly TelemetryRecord[] {
 	const runId = entry.runId;
-	let records = runId === undefined ? event.records : event.records.filter((record) => record.ctx.runId === runId);
+	const records = runId === undefined ? event.records : event.records.filter((record) => record.ctx.runId === runId);
 	entry.present = true;
 	entry.writer = event.origin;
-	if (entry.seeding) {
-		entry.batches.push(records);
-		entry.appendedWhileSeeding = true;
-	} else if (entry.overlap) {
-		const overlap = entry.overlap;
-		records = records.filter((record) => !overlap.has(record.id));
-		if (records.length === 0) return [];
-		entry.overlap = null;
-	}
 	for (const record of records) entry.records.push(record);
 	entry.modes.push(...event.modes);
 	entry.version += 1;
 	return records;
 }
 
-/** The cold read may end inside a published batch, including between a rotation's closing record and its payload. */
+/** The cold read ends at the cut, where the batches published since begin, so it goes in front of them. */
 function merge(entry: Owned, cold: JournalSource): void {
-	const ids = new Set(cold.records.map((record) => record.id));
-	const after = entry.batches.flatMap((batch) => batch.filter((record) => !ids.has(record.id)));
-	entry.records = [...cold.records, ...after];
+	entry.records = [...cold.records, ...entry.records];
 	entry.modes = [...cold.modes, ...entry.modes];
 	entry.skipped += cold.skipped;
 	entry.damaged += cold.damaged;
 	entry.present ||= cold.present;
-	// A batch after the cold read was written later, so its origin is the newer writer.
-	const writer = after.length > 0 ? (entry.writer ?? cold.writer) : (cold.writer ?? entry.writer);
+	// A batch after the cut was written later, so its origin is the newer writer.
+	const writer = entry.writer ?? cold.writer;
 	if (writer) entry.writer = writer;
-	entry.batches = [];
-	entry.overlap = after.length > 0 ? null : ids;
 	entry.seeding = false;
 	entry.version += 1;
 }
@@ -405,8 +385,18 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		verifiedRuns.clear();
 		openRuns.clear();
 		for (const off of binding?.off ?? []) off();
+		binding?.cut.stop();
 		binding?.seeded.resolve();
 	};
+	/** The loader's directory for an owner a cut names; a directory no owner follows is read whole. */
+	const cutAt =
+		(cut: Binding["cut"]): JournalCut =>
+		(directory) => {
+			const id = basename(directory);
+			if (directory === telemetrySessionDirectory(options.stateDir(), id)) return cut.at(sessionOwner(id));
+			if (directory === telemetryRunDirectory(options.stateDir(), id)) return cut.at(runOwner(id));
+			return undefined;
+		};
 
 	const onEvent = (binding: Binding) => (owner: string, event: PersistedTelemetry) => {
 		if (current !== binding) return;
@@ -427,9 +417,9 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 			binding.owners.set(owner, entry);
 		}
 		if (event.kind === "rewritten") {
-			// A torn-tail repair replaced bytes a cold read holds; only a fresh read stays equal to the CLI.
-			if (entry.seeding) entry.rewrittenWhileSeeding = true;
-			else reseed(binding.sessionId);
+			// A torn-tail repair replaced bytes a cold read holds or a cut names; only a fresh read stays equal to the CLI.
+			// A process journal is never in a session's graph, though the seed's any-owner subscription hears it too.
+			if (!owner.startsWith("process:")) reseed(binding.sessionId);
 			return;
 		}
 		const records = append(entry, event);
@@ -441,24 +431,17 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		markDirty(topicsFor(owner, sessionOwner(binding.sessionId), records));
 	};
 
-	/** Merge a run's cold read into what its subscription buffered; a read that raced a batch reads again. */
-	const readRun = async (binding: Binding, entry: Owned, runId: string) => {
-		for (let attempt = 1; attempt <= SEED_ATTEMPTS; attempt += 1) {
-			const cold = await load()
-				.then((loader) => loader.loadRunTelemetrySourceAsync(options.stateDir(), runId))
-				.catch(() => UNREADABLE);
-			if (current !== binding || !entry.seeding) return;
-			const raced = entry.rewrittenWhileSeeding || (cold.damaged > 0 && entry.appendedWhileSeeding);
-			entry.rewrittenWhileSeeding = false;
-			entry.appendedWhileSeeding = false;
-			if (raced && attempt < SEED_ATTEMPTS) continue;
-			merge(entry, cold);
-			binding.version += 1;
-			markDirty(RUN_TOPICS);
-			return;
-		}
+	/** Put a run's cold read, cut where its subscription began, in front of what that subscription buffered. */
+	const readRun = async (binding: Binding, entry: Owned, runId: string, cut: Binding["cut"]) => {
+		const cold = await load()
+			.then((loader) => loader.loadRunTelemetrySourceAsync(options.stateDir(), runId, cutAt(cut)))
+			.catch(() => UNREADABLE);
+		if (current !== binding || !entry.seeding) return;
+		merge(entry, cold);
+		binding.version += 1;
+		markDirty(RUN_TOPICS);
 	};
-	/** A run first referenced after the seed: subscribe, then cold-read it, so no batch falls between the two. */
+	/** A run first referenced after the seed: subscribe and cut in one tick, then cold-read up to the cut. */
 	const track = (binding: Binding, node: Node, runId: string) => {
 		node.runIds.add(runId);
 		const owner = runOwner(runId);
@@ -466,7 +449,8 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		const entry = owned(owner);
 		binding.owners.set(owner, entry);
 		binding.off.push(subscribePersistedTelemetry(owner, onEvent(binding)));
-		void readRun(binding, entry, runId);
+		const cut = cutPublishedTelemetry();
+		void readRun(binding, entry, runId, cut).finally(cut.stop);
 	};
 
 	const install = (binding: Binding, source: SessionSource) => {
@@ -522,7 +506,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		const wildcard = binding.off.splice(0);
 		for (const owner of keep) binding.off.push(subscribePersistedTelemetry(owner, listener));
 		for (const off of wildcard) off();
-		for (const { entry, runId } of late) void readRun(binding, entry, runId);
+		for (const { entry, runId } of late) void readRun(binding, entry, runId, binding.cut);
 		binding.version += 1;
 		markDirty(TELEMETRY_TOPICS);
 		binding.seeded.resolve();
@@ -535,41 +519,22 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 			runs: new Map(),
 			parent: null,
 		});
-		for (let attempt = 1; attempt <= SEED_ATTEMPTS; attempt += 1) {
-			let source: SessionSource | null;
-			try {
-				source = await (await load()).loadSessionTelemetrySourceAsync(options.stateDir(), binding.sessionId);
-			} catch {
-				if (attempt < SEED_ATTEMPTS) continue;
-				if (current !== binding) return;
-				// The CLI would fail this read outright; live keeps the batches it has and calls the rest unknown.
-				install(binding, absent(UNREADABLE));
-				return;
-			}
-			if (current !== binding) return;
-			// A read that met a half-written line or a repaired tail while batches landed reads again.
-			const raced = (owner: string, cold: JournalSource) => {
-				const entry = binding.owners.get(owner);
-				return entry !== undefined && (entry.rewrittenWhileSeeding || (cold.damaged > 0 && entry.appendedWhileSeeding));
-			};
-			let retry = false;
-			for (let node = source; node && !retry; node = node.parent?.source ?? null) {
-				retry ||= raced(sessionOwner(node.sessionId), node.journal);
-				for (const [runId, run] of node.runs) retry ||= raced(runOwner(runId), run);
-			}
-			if (retry && attempt < SEED_ATTEMPTS) {
-				for (const entry of binding.owners.values()) {
-					entry.rewrittenWhileSeeding = false;
-					entry.appendedWhileSeeding = false;
-				}
-				continue;
-			}
-			// No session directory yet: a new session's writer has not opened, so the hub holds everything there is.
-			install(binding, source ?? absent({ present: false, records: [], modes: [], skipped: 0, damaged: 0 }));
-			// The whole-session fold runs once here, in the seed's own task, never on the first render after it.
-			if (binding.root) prepareSource(snapshot(binding, binding.root));
-			return;
-		}
+		// The cut holds across attempts: every batch published since it is still buffered.
+		let source: SessionSource | null | undefined;
+		for (let attempt = 1; attempt <= SEED_ATTEMPTS && source === undefined; attempt += 1)
+			source = await load()
+				.then((loader) => loader.loadSessionTelemetrySourceAsync(options.stateDir(), binding.sessionId, cutAt(binding.cut)))
+				.catch(() => undefined);
+		if (current !== binding) return;
+		// The CLI would fail an unreadable session outright; live keeps the batches it has and calls the rest unknown. No
+		// session directory yet means a new session's writer has not opened, so the hub holds everything there is.
+		install(
+			binding,
+			source ??
+				absent(source === undefined ? UNREADABLE : { present: false, records: [], modes: [], skipped: 0, damaged: 0 }),
+		);
+		// The whole-session fold runs once here, in the seed's own task, never on the first render after it.
+		if (binding.root) prepareSource(snapshot(binding, binding.root));
 	};
 
 	const bindTo = (sessionId: string) => {
@@ -584,6 +549,8 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 			nodes: new Map(),
 			off: [],
 			version: 0,
+			// Taken in the same tick as the subscription, so the cut ends exactly where the subscription's batches begin.
+			cut: cutPublishedTelemetry(),
 			seeded: { promise, resolve },
 		};
 		current = binding;
