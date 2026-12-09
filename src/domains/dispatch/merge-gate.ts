@@ -113,6 +113,13 @@ export function partialResultDetail(branch: string): string {
 }
 
 const DECLARED_CHECK_DETAIL_MAX_CHARS = 120;
+/**
+ * A declared check that says no check applies at all, which asks the host for nothing: `None`, `N/A`, or a first clause
+ * like "No project check applies" or "No check is needed". A request the worker could not run, or a "no check applies"
+ * qualified by but/except/unless, still names something the host must run.
+ */
+const NO_CHECK_APPLIES =
+	/^\s*(?:none|n\/a)\s*\.?\s*$|^\s*no\b[^.;]*?\bchecks?\b[^.;]*?\b(?:appl(?:y|ies)|(?:is|are)\s+(?:needed|required))\b(?![\s\S]*\b(?:but|however|except|unless|although)\b)/iu;
 
 interface MergeGateInput {
 	/** The run's assurance (DESIGN 4.8): the one verdict value the gate reads. */
@@ -339,7 +346,9 @@ export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null
 		input.contract === null
 	)
 		return null;
-	const first = mutationReportChecks(input.contract, input.output).declaredChecks[0];
+	const first = mutationReportChecks(input.contract, input.output).declaredChecks.find(
+		(entry) => !NO_CHECK_APPLIES.test(entry),
+	);
 	if (first === undefined) return null;
 	return {
 		reason: `the worker asked for a check the host did not run (${boundedCheck(first)})`,

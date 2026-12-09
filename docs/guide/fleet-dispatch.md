@@ -1090,7 +1090,9 @@ a worker whose task requested validation but which executed no check, a worker t
 names a check it did not run (`declaredChecks`) with no validation that passed, a task
 that names its check as an exact command the worker never ran to a clean exit, through the
 shell or a passing `verify` check, even when other calls succeeded, and a diff that removes
-existing test cases or deletes a test file. Only three spellings name a command: a backticked
+existing test cases or deletes a test file. A `declaredChecks` entry that says no check applies at all (`None`,
+`N/A`, or a first clause such as "No project check applies" or "No check is needed") names no check and withholds
+nothing. Only three spellings name a command: a backticked
 command after "by running" ("verify by running `make check`"), the colon form "by running:
 <cmd>", and "run `<cmd>` to verify" (or validate, check, test). Plain "by running the tests"
 names nothing and falls under the requested-validation case. `npm test`, `pnpm test`,

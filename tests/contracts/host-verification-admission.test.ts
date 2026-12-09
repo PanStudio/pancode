@@ -11,6 +11,7 @@ import { mutationReportFailures, validateMutation } from "../../src/domains/agen
 import type { ObservedRunEffects, ResultContract } from "../../src/domains/agents/result-contract-types.js";
 import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
+import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { createSessionCodeConsent } from "../../src/domains/safety/session-code-consent.js";
@@ -915,5 +916,21 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 		const evidence = await inspectRunEvidence(stateDir, receipt.runId);
 		strictEqual(evidence.integrity.state, "verified");
 		deepStrictEqual(evidence.quality, { verdict: "fail", failedValidations: ["python3 extra.py"], baselines: [] });
+	});
+});
+
+describe("merge gate: declared checks", () => {
+	it("withholds for a check the host must run, never for an entry that says no check applies", () => {
+		const withheld = (entry: string) =>
+			mergeWithheldDetail({
+				assurance: "unverified",
+				contract: { kind: "mutation-report" },
+				output: JSON.stringify({ mutatedPaths: ["bench/beta.txt"], declaredChecks: [entry], validations: [] }),
+				branch: "pancode/task/x",
+			});
+		for (const entry of ["None", "N/A", "No project check applies to a plain text file in bench/."])
+			strictEqual(withheld(entry), null, entry);
+		for (const entry of ["No browser here to run npm run e2e", "No check applies, but run `npm run e2e` on the host"])
+			match(withheld(entry) ?? "", /the worker asked for a check the host did not run/u, entry);
 	});
 });
