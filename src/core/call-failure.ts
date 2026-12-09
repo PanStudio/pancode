@@ -68,6 +68,23 @@ function failureText(error: unknown): string {
 	return String(error);
 }
 
+const coldRouteFailures = new WeakSet<object>();
+
+/** Mark a refusal to send to a route whose model is not resident. Returns the error. */
+export function markColdRouteFailure<T>(error: T): T {
+	if (typeof error === "object" && error !== null) coldRouteFailures.add(error);
+	return error;
+}
+
+/**
+ * A background role's route is cold: PanCode refused it at preparation, or a residency guard answered 409
+ * `model_not_resident:` or 503 `residency_unknown`. The role then runs once on the chat route, with no retry here.
+ */
+export function isColdRouteFailure(error: unknown): boolean {
+	if (typeof error === "object" && error !== null && coldRouteFailures.has(error)) return true;
+	return /model_not_resident:|residency_unknown/u.test(failureText(error));
+}
+
 /**
  * The wait a refused response names, from `retry-after-ms` or `retry-after` (seconds or an HTTP date). A provider's
  * error text usually drops these headers, and this fetch is the one place every adapter's response passes through.

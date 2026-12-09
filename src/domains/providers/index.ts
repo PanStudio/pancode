@@ -13,7 +13,7 @@ export {
 	resolveAuthConnection,
 	resolveRuntimeAuthConnection,
 } from "./auth/index.js";
-export { prepareBackgroundModelMetadata } from "./background-model-metadata.js";
+export { prepareBackgroundModelMetadata, refuseColdModel } from "./background-model-metadata.js";
 export {
 	type CacheDeploymentObservation,
 	observeCacheDeployment,

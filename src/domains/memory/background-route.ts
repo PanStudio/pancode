@@ -38,11 +38,12 @@ import {
 	modelStreamUsage,
 	recordEndpointThroughput,
 	refineRuntimeConnectionWithModelHints,
+	refuseColdModel,
 	resolveEndpointCapacities,
 	resolveRuntimeConnection,
 	THINKING_LEVELS,
 } from "../providers/index.js";
-import { hasLiveModelCatalog, modelResidencyForStatus } from "../providers/model-discovery.js";
+import { hasLiveModelCatalog } from "../providers/model-discovery.js";
 import { memoryInterventionModelMaxTokens } from "../providers/model-runtime-capabilities.js";
 import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../providers/side-call-auth.js";
 import { observedAnthropicQuota, observedCodexQuota } from "../quota/index.js";
@@ -344,8 +345,7 @@ export function prepareBackgroundMemoryModel(
 		if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
 			throw new Error(`unknown model: ${wireModelId}`);
 		}
-		const residency = modelResidencyForStatus(status, wireModelId);
-		if (residency === "absent" || residency === "loading") throw new Error(`model ${wireModelId} is ${residency}`);
+		refuseColdModel(providers, connectionId, wireModelId);
 	}
 	const resolved = resolveRuntimeConnection(providers, {
 		connectionId,

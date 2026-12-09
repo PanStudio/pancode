@@ -999,7 +999,7 @@ test("the safety judge withholds a script excerpt barred by an information-flow 
 		["cloud", { id: "cloud", runtime: "openai", url: "https://api.openai.com/v1", defaultModel: "gpt-5" }],
 		["local", { id: "local", runtime: "ollama", url: "http://127.0.0.1:11434/v1", defaultModel: "qwen3" }],
 	]);
-	const providers = { getConnection: (id: string) => connections.get(id) ?? null };
+	const providers = { getConnection: (id: string) => connections.get(id) ?? null, list: () => [] };
 	const askDecision = {
 		kind: "ask" as const,
 		classification: { actionClass: "execute" as const, reasons: ["unrecognized command"] },
@@ -1034,6 +1034,7 @@ test("the safety judge withholds a script excerpt barred by an information-flow 
 			settings: () => settings,
 			complete: createSafetyJudgeCompletion({
 				providers,
+				chatRoute: () => ({ connectionId, model }),
 				oneShot: () => async (req) => {
 					prompts.push(req.user);
 					return { text: answer("block", "unclear", reason) };

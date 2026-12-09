@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { markColdRouteFailure } from "../../core/call-failure.js";
 import { PROVIDER_PROBE_TIMEOUT_MS, type ProvidersContract } from "./contract.js";
 import { modelResidencyForStatus } from "./model-discovery.js";
 
@@ -28,6 +29,18 @@ export async function prepareBackgroundModelMetadata(
 		}
 	}
 	signal?.throwIfAborted();
+}
+
+/** Refuse a model the connection's last probe saw absent or loading, with an error `isColdRouteFailure` reads. */
+export function refuseColdModel(
+	providers: Pick<ProvidersContract, "list">,
+	connectionId: string,
+	modelId: string,
+): void {
+	const status = providers.list().find((entry) => entry.connection.id === connectionId);
+	const residency = modelResidencyForStatus(status, modelId);
+	if (residency === "absent" || residency === "loading")
+		throw markColdRouteFailure(new Error(`model ${modelId} is ${residency}`));
 }
 
 /**

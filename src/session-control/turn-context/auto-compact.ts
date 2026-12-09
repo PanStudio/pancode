@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { isColdRouteFailure } from "../../core/call-failure.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { ContextOperationFact } from "../../core/context-operation.js";
 import { CONTEXT_OPERATION_CUSTOM_TYPE, createContextOperation } from "../../core/context-operation.js";
@@ -921,7 +922,8 @@ export function createAutoCompactSummary(
 			emitCompactionActivity("failed", compactionFailureMessage(error));
 			if (windowFailure) throw error;
 			summarySignal?.throwIfAborted();
-			countAutomaticFailure();
+			// A cold compaction slot is the residency guard's answer, not a broken summarizer.
+			if (!isColdRouteFailure(error)) countAutomaticFailure();
 			if (requiredFit && tryEvictionFallback()) {
 				const reason = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/u, "");
 				deps.emitNotice(

@@ -8,10 +8,12 @@
  * the providers or the ledger directly.
  */
 
+import { isColdRouteFailure } from "../core/call-failure.js";
 import type { PancodeSettings } from "../core/config.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
+import { refuseColdModel } from "../domains/providers/background-model-metadata.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
 import type { OneShotPort } from "../domains/providers/one-shot.js";
@@ -211,22 +213,31 @@ function operatorAnswersOfToolResult(payload: unknown, asked: AskedQuestions): S
  * context is judged against the judge's destination before a byte leaves.
  */
 export function createSafetyJudgeCompletion(deps: {
-	providers: Pick<ProvidersContract, "getConnection">;
+	providers: Pick<ProvidersContract, "getConnection" | "list">;
 	oneShot: () => OneShotPort;
 	flowRefusal: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
+	/** The chat route a cold judge slot asks instead. */
+	chatRoute: () => { connectionId: string | null; model: string | null };
+	onRouteFallback?: (from: string, to: { connectionId: string; runtimeId: string; model: string }) => void;
 }): SafetyJudgeCompletion {
-	return async (request) => {
-		const connection = deps.providers.getConnection(request.connectionId);
-		if (connection === null) throw new Error(`connection '${request.connectionId}' is not configured`);
-		const wireModelId = request.model ?? connection.defaultModel ?? null;
-		if (wireModelId === null) throw new Error(`connection '${request.connectionId}' names no model to ask`);
+	const ask = async (
+		request: Parameters<SafetyJudgeCompletion>[0],
+		connectionId: string,
+		model: string | null,
+		refuseCold: boolean,
+	) => {
+		const connection = deps.providers.getConnection(connectionId);
+		if (connection === null) throw new Error(`connection '${connectionId}' is not configured`);
+		const wireModelId = model ?? connection.defaultModel ?? null;
+		if (wireModelId === null) throw new Error(`connection '${connectionId}' names no model to ask`);
+		if (refuseCold) refuseColdModel(deps.providers, connection.id, wireModelId);
 		const refusal = deps.flowRefusal({ connectionId: connection.id, runtimeId: connection.runtime, wireModelId });
 		if (refusal !== null) throw new Error(refusal);
 		const endpointKey = modelEndpointKey(connection, wireModelId);
 		const release = endpointKey === null ? () => {} : registerForegroundStream(endpointKey);
 		try {
 			const answer = await deps.oneShot()({
-				connectionId: request.connectionId,
+				connectionId,
 				model: wireModelId,
 				...(request.thinkingLevel !== undefined ? { thinkingLevel: request.thinkingLevel } : {}),
 				system: request.system,
@@ -238,6 +249,24 @@ export function createSafetyJudgeCompletion(deps: {
 			return { text: answer.text };
 		} finally {
 			release();
+		}
+	};
+	return async (request) => {
+		const chat = deps.chatRoute();
+		const onChat = chat.connectionId === request.connectionId && chat.model === (request.model ?? chat.model);
+		if (onChat || chat.connectionId === null) return ask(request, request.connectionId, request.model ?? null, false);
+		try {
+			return await ask(request, request.connectionId, request.model ?? null, true);
+		} catch (error) {
+			// A cold judge slot asks once on the chat route; the flow refusal and foreground slot are taken again there.
+			if (!isColdRouteFailure(error) || request.signal?.aborted) throw error;
+			const runtimeId = deps.providers.getConnection(chat.connectionId)?.runtime ?? "unknown";
+			deps.onRouteFallback?.(`${request.connectionId}/${request.model ?? "default"}`, {
+				connectionId: chat.connectionId,
+				runtimeId,
+				model: chat.model ?? "default",
+			});
+			return ask(request, chat.connectionId, chat.model, false);
 		}
 	};
 }
