@@ -147,11 +147,12 @@ async function runAttributed(
 		const stopWatchingQueue = bus?.subscribe("run.enqueued", (payload) => {
 			if (payload.agentId === request.agentId && payload.requestOrigin === "user") queuedRunId = payload.runId;
 		});
-		const stopWatchingStart = bus?.subscribe("run.started", (payload) => {
-			if (payload.runId === queuedRunId) queuedRunId = null;
-		});
 		const queuedNotice = setTimeout(() => {
-			if (queuedRunId === null) return;
+			// A run holds its slot while its worker boots, which can pass this delay; only one still waiting on capacity
+			// is queued, or a slow boot read "queued for a worker slot" beside a board showing it running.
+			const id = queuedRunId;
+			if (id === null || !dispatch.snapshot().running.some((run) => run.runId === id && run.outcomePhase === "queued"))
+				return;
 			notice("info", `${request.agentId} is queued for a worker slot and starts when one frees · /fleet shows the queue`);
 			// Every run is enqueued first; one still waiting here was admitted, so its caller need not wait for the slot.
 			admit("queued");
@@ -160,7 +161,6 @@ async function runAttributed(
 		stopQueueWatch = (): void => {
 			clearTimeout(queuedNotice);
 			stopWatchingQueue?.();
-			stopWatchingStart?.();
 		};
 		const handle = await dispatch.dispatch(request);
 		runId = handle.runId;
