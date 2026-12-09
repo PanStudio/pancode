@@ -409,7 +409,7 @@ function renderExpandedRail(
 			].filter((fact) => fact.length > 0);
 			if (facts.length > 0) {
 				const stepsIcon = sprite("steps", `steps:${id}`);
-				push(`  ${stepsIcon}${theme.fg("annotation", clip(facts.join(" "), innerWidth - 2 - visibleWidth(stepsIcon)))}`, {
+				push(`  ${stepsIcon}${theme.fg("attention", clip(facts.join(" "), innerWidth - 2 - visibleWidth(stepsIcon)))}`, {
 					kind: "action",
 					...whole,
 					action: goal.toggleAction,

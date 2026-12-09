@@ -171,7 +171,7 @@ const SPRITES: Readonly<Record<RailSprite, Sprite>> = {
 ................`,
 	},
 	steps: {
-		tone: "annotation",
+		tone: "attention",
 		unicode: "≡",
 		ascii: "#",
 		rows: `
@@ -193,7 +193,7 @@ const SPRITES: Readonly<Record<RailSprite, Sprite>> = {
 ................`,
 	},
 	expand: {
-		tone: "annotation",
+		tone: "commandHint",
 		unicode: "▸",
 		ascii: ">",
 		rows: `
@@ -215,7 +215,7 @@ const SPRITES: Readonly<Record<RailSprite, Sprite>> = {
 ................`,
 	},
 	collapse: {
-		tone: "annotation",
+		tone: "commandHint",
 		unicode: "◂",
 		ascii: "<",
 		rows: `
