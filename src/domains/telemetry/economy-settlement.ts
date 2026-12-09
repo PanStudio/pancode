@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { statSync } from "node:fs";
-import { Value } from "typebox/value";
 import type { PancodeSettings } from "../../core/config.js";
 import { settingsPath, validateSettingsFile } from "../../core/config.js";
 import type { FundingPeriod, FundingPool, FundingResolution } from "../../core/funding-config.js";
@@ -19,6 +18,7 @@ import { CallEconomicsSchema, moneyQuantities, sumInUnit } from "../../core/tele
 import type { FundingSchemeKind, PayerKind } from "../../core/telemetry/enums.js";
 import { NATIVE_UNITS } from "../../core/telemetry/enums.js";
 import type { EstimateMethod, Fact } from "../../core/telemetry/fact.js";
+import { checkRecordSchema } from "../../core/telemetry/record-check.js";
 import type { RunSettled } from "../../core/telemetry/run-schemas.js";
 import type { CallSettled, CallStarted, RunUsageFacts } from "../../core/telemetry/schemas.js";
 import { estimateLocalEnergy } from "../providers/energy-accounting.js";
@@ -508,8 +508,9 @@ function currentSettings(): PancodeSettings | null {
 	const path = settingsPath();
 	let key = `${path}\u0000missing`;
 	try {
-		const stat = statSync(path);
-		key = `${path}\u0000${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+		// Nanosecond times and the device: an edit within one millisecond, or a file on another mount, is a change.
+		const stat = statSync(path, { bigint: true });
+		key = `${path}\u0000${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 	} catch {
 		// No settings file reads as the defaults.
 	}
@@ -741,7 +742,7 @@ export function stampCallEconomics(settled: CallSettled, wallMs: number): CallSe
 		}
 		const inputs = hostInputs(settled, wallMs);
 		const economics = settleCallEconomics(settled, new Date(wallMs), inputs);
-		if (!Value.Check(CallEconomicsSchema, economics)) return settled;
+		if (!checkRecordSchema(CallEconomicsSchema, economics)) return settled;
 		const part = { counts: usageCounts(settled.usage, inputs.runtime.id), usd: knownValue(settled.pricing.usd) };
 		remember(settled.callId, settled.attemptId, { economics, part });
 		return { ...settled, economics };
@@ -811,7 +812,7 @@ function settleRest(
 			at,
 			inputs,
 		);
-		return Value.Check(CallEconomicsSchema, economics) ? economics : missingEconomics(notObserved);
+		return checkRecordSchema(CallEconomicsSchema, economics) ? economics : missingEconomics(notObserved);
 	} catch {
 		return missingEconomics(notObserved);
 	}
