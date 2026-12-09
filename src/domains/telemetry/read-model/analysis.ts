@@ -496,17 +496,19 @@ export function latestLifecycleRecord(records: readonly TelemetryRecord[]): Life
 /**
  * Fold only what `head` appends to the records the analysis already holds, moving every running selection fold by
  * the attempts those records changed. False, with nothing changed, when `head` does not extend what was folded.
+ * `appended` skips the prefix check for a caller that knows `head` only grew by appending.
  */
 function extendAnalysis(
 	analysis: Analysis,
 	head: readonly TelemetryRecord[],
 	runSources: ReadonlyMap<string, JournalSource>,
 	gap: number,
+	appended: boolean,
 ): boolean {
 	const growth = analysis.growth;
 	const folded = growth.head.length;
 	if (head.length < folded) return false;
-	for (let index = 0; index < folded; index += 1) if (head[index] !== growth.head[index]) return false;
+	if (!appended) for (let index = 0; index < folded; index += 1) if (head[index] !== growth.head[index]) return false;
 	const tail = growth.tail;
 	for (let index = folded; index < head.length; index += 1) {
 		const record = head[index] as TelemetryRecord;
@@ -552,20 +554,27 @@ const analyses = new WeakMap<SessionSource, Analysis>();
 
 const lineages = new WeakMap<SessionSource, Analysis>();
 
-const continuations = new WeakMap<
-	SessionSource,
-	{ own: SessionSource | undefined; lineage: SessionSource | undefined }
->();
+interface Continuation {
+	own: SessionSource | undefined;
+	lineage: SessionSource | undefined;
+	/** Whether every read from `own` (`lineage`) to this one was declared an append, so its prefix needs no check. */
+	ownAppended: boolean;
+	lineageAppended: boolean;
+}
+const continuations = new WeakMap<SessionSource, Continuation>();
 
 /**
  * Declare `next` a later read of `previous`: the same session with its own journal grown only by appending, so
- * analyzing it folds just the appended records (#434 §11). The read model verifies the append before relying on it.
+ * analyzing it folds just the appended records (#434 §11). The read model verifies the append before relying on it,
+ * unless `appended` says the caller knows `next`'s records extend `previous`'s, the same objects in the same order.
  */
-export function continueSource(next: SessionSource, previous: SessionSource): void {
+export function continueSource(next: SessionSource, previous: SessionSource, appended = false): void {
 	const prior = continuations.get(previous);
 	continuations.set(next, {
 		own: analyses.has(previous) ? previous : prior?.own,
 		lineage: lineages.has(previous) ? previous : prior?.lineage,
+		ownAppended: appended && (analyses.has(previous) || prior?.ownAppended === true),
+		lineageAppended: appended && (lineages.has(previous) || prior?.lineageAppended === true),
 	});
 }
 
@@ -580,7 +589,7 @@ export function analyze(source: SessionSource): Analysis {
 		base &&
 		prior &&
 		prior.sessionId === source.sessionId &&
-		extendAnalysis(prior, source.journal.records, source.runs, gap)
+		extendAnalysis(prior, source.journal.records, source.runs, gap, continuation?.ownAppended === true)
 	) {
 		analyses.delete(base);
 		analysis = prior;
@@ -614,7 +623,7 @@ export function analyzeLineage(source: SessionSource): Analysis {
 		prior &&
 		prior.sessionId === source.sessionId &&
 		prior.growth.parent === parent &&
-		extendAnalysis(prior, source.journal.records, runs, gap)
+		extendAnalysis(prior, source.journal.records, runs, gap, continuation?.lineageAppended === true)
 	) {
 		lineages.delete(base);
 		analysis = prior;

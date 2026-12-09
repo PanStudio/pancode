@@ -224,7 +224,14 @@ interface Node {
 	accountQuota: readonly TelemetryRecord[];
 	runIds: Set<string>;
 	parent: { sessionId: string; turnId: string; at: string; node: Node | null } | null;
-	snapshot?: { journal: JournalSource; runs: JournalSource[]; parent: SessionSource | null; source: SessionSource };
+	snapshot?: {
+		journal: JournalSource;
+		/** The live array `journal` copied: `append` only pushes to it and a merge replaces it. */
+		records: TelemetryRecord[];
+		runs: JournalSource[];
+		parent: SessionSource | null;
+		source: SessionSource;
+	};
 }
 interface Binding {
 	sessionId: string;
@@ -622,9 +629,10 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 			...(node.ledger ? { ledger: node.ledger } : {}),
 			accountQuota: node.accountQuota,
 		};
-		// The node's journal only grows by appending after its seed, so the read model folds just the new batch (#434).
-		if (cached) continueSource(source, cached.source);
-		node.snapshot = { journal, runs, parent, source };
+		// The node's journal only grows by appending after its seed, so the read model folds just the new batch (#434);
+		// while the live array is the one copied last time, the read model need not check that the prefix held.
+		if (cached) continueSource(source, cached.source, cached.records === node.journal.records);
+		node.snapshot = { journal, records: node.journal.records, runs, parent, source };
 		return source;
 	};
 	/** Before the seed merges: only what the writers persisted since binding, every sum marked partial. */
