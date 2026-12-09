@@ -81,10 +81,6 @@ import {
 	verifiedOutcomeWords,
 } from "./usage-words.js";
 
-const DEFAULT_CONTENT_WIDTH = 104;
-
-const USAGE_OVERLAY_WIDTH = DEFAULT_CONTENT_WIDTH + 4;
-
 /** Each agent role's share of the calls row, in the note column; a role added later still shows, under its own name. */
 const ROLE_WORD: Readonly<Record<AgentRole, string>> = {
 	main: "conversation",
@@ -1238,8 +1234,6 @@ export function openUsageOverlay(
 	);
 	if (options?.tab) body.tab = Math.max(0, USAGE_TAB_NAMES.indexOf(options.tab));
 	const handle = showPancodeOverlayFrame(tui, body, {
-		anchor: "center",
-		width: USAGE_OVERLAY_WIDTH,
 		markerId: "usage",
 		title: "Usage",
 		// The scroll keys are named only while the open view has more than it shows.

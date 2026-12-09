@@ -979,10 +979,7 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 	}
 }
 
-export function openResearchOverlay(
-	tui: TUI,
-	deps: Omit<ResearchOverlayDeps, "requestRender"> & { width: number },
-): OverlayHandle {
+export function openResearchOverlay(tui: TUI, deps: Omit<ResearchOverlayDeps, "requestRender">): OverlayHandle {
 	const view = new ResearchOverlayView({
 		...deps,
 		requestRender: () => tui.requestRender(),
@@ -990,8 +987,6 @@ export function openResearchOverlay(
 	const handle = showPancodeOverlayFrame(tui, view, {
 		markerId: "research",
 		canvas: true,
-		anchor: "center",
-		width: Math.max(40, deps.width),
 		title: () => view.getTitle(),
 		footerHint: (innerWidth) => view.getHint(innerWidth),
 	});

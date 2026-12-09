@@ -79,13 +79,6 @@ export interface OpenDraftOverlayOptions {
 	onClose: () => void;
 }
 
-const MIN_WIDTH = 50;
-const MAX_WIDTH = 110;
-
-function overlayWidth(columns: number): number {
-	return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, columns - 4));
-}
-
 function candidateStatus(phase: DraftCandidatePhase, elapsedMs: number): string {
 	if (phase.kind === "streaming")
 		return `${phase.text.length > 0 ? "writing" : "starting"} ${GLYPH.sep} ${formatWaitClock(elapsedMs)}`;
@@ -304,8 +297,6 @@ export function openDraftOverlay(tui: TUI, options: OpenDraftOverlayOptions): Dr
 	});
 
 	const handle = showPancodeOverlayFrame(tui, focus, {
-		anchor: "center",
-		width: overlayWidth(options.columns),
 		markerId: "draft",
 		title: DRAFT_OVERLAY_TITLE,
 		footerHint: (innerWidth) =>

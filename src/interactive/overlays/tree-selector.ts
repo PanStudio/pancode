@@ -36,7 +36,6 @@ import {
 } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 
-const TREE_OVERLAY_WIDTH = 88;
 /** Rows the list shows while the frame has not said how many it has. */
 const VISIBLE_ROWS = 16;
 const MIN_VISIBLE_ROWS = 3;
@@ -775,8 +774,6 @@ export function openTreeOverlay(tui: TUI, deps: OpenTreeOverlayDeps): OverlayHan
 	// The view is the frame's own child so it receives the dock's row budget.
 	const view = new TreeOverlayView(deps, initial);
 	return showPancodeOverlayFrame(tui, view, {
-		anchor: "center",
-		width: TREE_OVERLAY_WIDTH,
 		markerId: "tree",
 		title: "Session tree",
 		footerHint: (innerWidth: number) => view.getHint(innerWidth),

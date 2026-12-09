@@ -989,9 +989,6 @@ export function openAskUserOverlay(tui: ApplicationInputTui, deps: OpenAskUserOv
 	});
 
 	const handle = showPancodeOverlayFrame(tui, view, {
-		anchor: "top-left",
-		width: "100%",
-		margin: 0,
 		// Not derived from the title: this modal swaps between a waiting title
 		// and a classified decision title without ever changing hands.
 		markerId: "ask-user",

@@ -316,8 +316,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			canvas: true,
 			title: "Agents",
 			footerHint: dispatchBoardHint,
-			anchor: "center",
-			width: Math.max(1, deps.terminal.columns - 4),
 		});
 		deps.transitions.handle = {
 			...handle,
@@ -341,7 +339,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			stateDir: deps.stateDir,
 			sessionId: deps.getSessionId?.() ?? null,
 			bus: deps.bus,
-			width: Math.max(1, deps.terminal.columns - 4),
 			onClose: deps.closeOverlay,
 			onFleetRuns: () => {
 				deps.closeOverlay();
@@ -371,7 +368,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			workspace,
 			mux: deps.mux ?? null,
 			...(request !== undefined ? { initialRequest: request } : {}),
-			width: Math.max(40, deps.terminal.columns - 4),
 			notify: deps.notify,
 			onClose: deps.closeOverlay,
 		});
@@ -396,7 +392,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			providers,
 			workspace,
 			...(request !== undefined ? { initialRequest: request } : {}),
-			width: Math.max(40, deps.terminal.columns - 4),
 			notify: deps.notify,
 			onClose: deps.closeOverlay,
 		});
@@ -415,7 +410,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			runner: researchRunner,
 			workspace,
 			...(request !== undefined ? { initialRequest: request } : {}),
-			width: Math.max(40, deps.terminal.columns - 4),
 			notify: deps.notify,
 			onClose: deps.closeOverlay,
 		});

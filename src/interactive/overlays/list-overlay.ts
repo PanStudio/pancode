@@ -736,12 +736,8 @@ export interface ListOverlayHandle extends OverlayHandle {
 export function openListOverlay(tui: TUI, options: ListOverlayOptions & { markerId: string }): ListOverlayHandle {
 	const view = new ListOverlayView(options, () => tui.requestRender());
 	const handle = showPancodeOverlayFrame(tui, view, {
-		anchor: "center",
-		width: options.fullScreen ? "100%" : 100,
 		...(options.fullScreen
 			? {
-					margin: 0,
-					maxHeight: "100%" as const,
 					visible: (_width: number, rows: number) => {
 						view.setViewportRows(rows);
 						return true;

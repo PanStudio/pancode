@@ -1176,10 +1176,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 	}
 }
 
-export function openArenaOverlay(
-	tui: TUI,
-	deps: Omit<ArenaOverlayDeps, "requestRender"> & { width: number },
-): OverlayHandle {
+export function openArenaOverlay(tui: TUI, deps: Omit<ArenaOverlayDeps, "requestRender">): OverlayHandle {
 	const view = new ArenaOverlayView({
 		...deps,
 		requestRender: () => tui.requestRender(),
@@ -1187,8 +1184,6 @@ export function openArenaOverlay(
 	const handle = showPancodeOverlayFrame(tui, view, {
 		markerId: "arena",
 		canvas: true,
-		anchor: "center",
-		width: Math.max(40, deps.width),
 		title: () => view.getTitle(),
 		footerHint: (innerWidth) => view.getHint(innerWidth),
 	});

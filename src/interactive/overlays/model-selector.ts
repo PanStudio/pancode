@@ -26,21 +26,9 @@ import type { ModelItemsResult, ModelOverlaySummary, ModelRefreshScope, ModelRow
 import { buildModelItems, filterModelRows } from "./model-selector-model.js";
 import { modelTableLines } from "./model-selector-table.js";
 
-const MODEL_OVERLAY_WIDTH = 82;
-const MODEL_OVERLAY_MAX_WIDTH = 120;
-const MODEL_OVERLAY_TERMINAL_PADDING = 8;
 const VISIBLE_ROWS = 10;
 
 const TAB = "\t";
-
-function resolveOverlayWidth(terminalColumns: number): number {
-	// Default 82 fits a typical 80-col terminal with margin. On wider
-	// terminals grow the overlay so connection/runtime columns can stay visible.
-	if (!Number.isFinite(terminalColumns) || terminalColumns <= 0) return MODEL_OVERLAY_WIDTH;
-	const available = terminalColumns - MODEL_OVERLAY_TERMINAL_PADDING;
-	if (available <= MODEL_OVERLAY_WIDTH) return Math.max(1, available);
-	return Math.min(MODEL_OVERLAY_MAX_WIDTH, available);
-}
 
 export interface ModelSelection {
 	connection: string;
@@ -614,7 +602,6 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 		return buildModelItems({ settings: currentSettings(), providers: deps.providers });
 	};
 	const initial = build();
-	const overlayWidth = resolveOverlayWidth(tui.terminal?.columns ?? 0);
 	const activeConnection = currentSettings().chat?.connection?.trim();
 	const activeModel = currentSettings().chat?.model?.trim();
 	const view = new ModelOverlayView(
@@ -648,8 +635,6 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 		tui.requestRender();
 	});
 	const handle = showPancodeOverlayFrame(tui, view, {
-		anchor: "center",
-		width: overlayWidth,
 		markerId: "model",
 		title: "Models",
 		footerHint: (innerWidth) => view.railHint(innerWidth),

@@ -146,7 +146,7 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 	};
 	const open = (next: OverlayState, component: Component = new Text("owned", 0, 0)) => {
 		state = next;
-		handle = showPancodeOverlayFrame(tui, component, { title: next, markerId: "keyboard-test", width: 70 });
+		handle = showPancodeOverlayFrame(tui, component, { title: next, markerId: "keyboard-test" });
 	};
 	const openHub = () => {
 		counts.hub++;

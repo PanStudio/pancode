@@ -672,9 +672,6 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 	};
 }
 
-const REPORT_REVIEW_MIN_WIDTH = 44;
-const REPORT_REVIEW_MAX_WIDTH = 100;
-
 export interface ReportReviewOverlaySession extends OverlayHandle {
 	review: ReportReview;
 }
@@ -696,8 +693,6 @@ export function openReportReviewOverlay(
 	touch = () => body.touch();
 	const focus = new FocusBox(body, { onInput: (data) => review.handleInput(data) });
 	const handle = showPancodeOverlayFrame(tui, focus, {
-		anchor: "center",
-		width: Math.max(REPORT_REVIEW_MIN_WIDTH, Math.min(REPORT_REVIEW_MAX_WIDTH, options.columns - 4)),
 		markerId: "report-review",
 		title: () => review.title(),
 		footerHint: (innerWidth) => fitHintEntries(review.hints(), innerWidth - 3),

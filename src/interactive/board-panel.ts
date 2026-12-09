@@ -33,7 +33,6 @@ import { skinEpoch } from "./theme/tokens.js";
 
 /** Two cells on the left of every body row: the cursor glyph and a separating space. */
 const MARGIN = 2;
-const BOARD_OVERLAY_MARGIN = { top: 0, right: 0, bottom: 0, left: 0 } as const;
 
 interface ViewState {
 	arg?: string;
@@ -602,10 +601,6 @@ export function createBoardPanelController(deps: BoardPanelControllerDeps): Boar
 			activeView = body;
 			showView(targetId);
 			const handle = showFrame(deps.tui, body, {
-				anchor: "top-left",
-				width: "100%",
-				maxHeight: "100%",
-				margin: BOARD_OVERLAY_MARGIN,
 				markerId: "board",
 				title: () => body.getTitle(),
 				footerHint: (innerWidth) => body.getHint(innerWidth),

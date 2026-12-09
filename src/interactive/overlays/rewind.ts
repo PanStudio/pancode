@@ -425,8 +425,6 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 		short: "back",
 	});
 	return showPancodeOverlayFrame(tui, focus, {
-		anchor: "center",
-		width: Math.max(48, Math.min(110, options.columns - 4)),
 		markerId: "rewind-confirm",
 		adaptiveHeight: true,
 		island: true,

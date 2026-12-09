@@ -118,8 +118,6 @@ export function createLeaderMenu(tui: TUI, scope: () => string, keyLabel: (id: K
 			handle = showPancodeOverlayFrame(tui, component, {
 				title: "Actions",
 				markerId: "keyboard-actions",
-				anchor: "top-center",
-				width: 88,
 				nonCapturing: true,
 				adaptiveHeight: true,
 				footerHint: buildResponsiveHint(

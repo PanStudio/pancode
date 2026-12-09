@@ -44,8 +44,6 @@ import { scrollJump } from "./confirm-once.js";
 
 const FLEET_RUN_APPROVAL_OVERLAY_TITLE = "Fleet run approval";
 
-const FLEET_RUN_APPROVAL_MIN_WIDTH = 48;
-const FLEET_RUN_APPROVAL_MAX_WIDTH = 110;
 /** Rows of plan shown at once when the frame has not said how many it has. */
 const FLEET_RUN_APPROVAL_VISIBLE_ROWS = 22;
 /**
@@ -53,10 +51,6 @@ const FLEET_RUN_APPROVAL_VISIBLE_ROWS = 22;
  * so the verdict's step count stands for the list (compact's budget is 2).
  */
 const STEP_LIST_MIN_PREVIEW_ROWS = 3;
-
-function fleetRunApprovalOverlayWidth(columns: number): number {
-	return Math.max(FLEET_RUN_APPROVAL_MIN_WIDTH, Math.min(FLEET_RUN_APPROVAL_MAX_WIDTH, columns - 4));
-}
 
 /** What the overlay renders: an accepted-shaped plan or the reasons there is none. */
 export type FleetRunApprovalSubject =
@@ -420,8 +414,6 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 	const scrolledHint = buildResponsiveHint([{ key: GLYPH.upDown, verb: "scroll" }], esc);
 	const closeHint = buildResponsiveHint([], esc);
 	const handle = showPancodeOverlayFrame(tui, focus, {
-		anchor: "center",
-		width: fleetRunApprovalOverlayWidth(options.columns),
 		markerId: "fleet-run-approval",
 		adaptiveHeight: true,
 		island: true,

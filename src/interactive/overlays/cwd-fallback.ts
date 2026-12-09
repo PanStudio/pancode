@@ -19,7 +19,6 @@ import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import { buildResponsiveHint, createChoiceList, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { collapseHomePath, factRows, pancodeTheme, statusChip } from "../theme/index.js";
 
-const CWD_FALLBACK_OVERLAY_WIDTH = 88;
 /** Reasons surfaced by resolveSessionCwd. Overlay maps each to a description line. */
 export type CwdFallbackReason = "no-cwd" | "missing" | "not-a-directory";
 
@@ -97,8 +96,6 @@ export function openCwdFallbackOverlay(tui: TUI, deps: OpenCwdFallbackOverlayDep
 		},
 	});
 	return showPancodeOverlayFrame(tui, new FocusBox(list), {
-		anchor: "center",
-		width: CWD_FALLBACK_OVERLAY_WIDTH,
 		markerId: "cwd-fallback",
 		title: "Session working directory",
 		// Esc leaves this choice for the session list it was opened from, so the rail says so.

@@ -6,7 +6,6 @@ import type { ContextClearCommandOptions } from "../../session-control/slash-com
 import { buildHint, createChoiceList, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { pancodeTheme } from "../theme/index.js";
 
-const CONTEXT_RESET_OVERLAY_WIDTH = 72;
 export type ContextResetPreview = ReturnType<typeof contextResetPreview>;
 export type ContextResetMutationChoice = "preserve-pancode-md" | "delete-pancode-md";
 
@@ -113,8 +112,6 @@ export function openContextResetOverlay(tui: TUI, deps: OpenContextResetOverlayD
 		invalidate() {},
 	};
 	return showPancodeOverlayFrame(tui, new FocusBox([preview, list], { inputTarget: list }), {
-		anchor: "center",
-		width: CONTEXT_RESET_OVERLAY_WIDTH,
 		markerId: "context-reset",
 		title: "Reset project context",
 		footerHint: buildHint([{ key: "Enter", verb: "select" }]),

@@ -68,16 +68,10 @@ import {
 } from "../theme/index.js";
 import { refWords } from "./hub-words.js";
 
-const MIN_WIDTH = 48;
-const MAX_WIDTH = 110;
 /** Rows the body shows while the frame has not said how many it has. */
 const REVIEW_DEFAULT_ROWS = 20;
 
 const FACT_OPTIONS = { labelRole: "fieldName" as const, stack: "never" as const };
-
-function hubReviewWidth(columns: number): number {
-	return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, columns - 4));
-}
 
 function stepHeadline(step: HubPlanStep): string {
 	return `${step.operation} the ${refWords(step.identity.ref)} in ${step.identity.scope} scope`;
@@ -928,8 +922,6 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 	});
 
 	const handle = showPancodeOverlayFrame(tui, focus, {
-		anchor: "center",
-		width: hubReviewWidth(spec.columns),
 		markerId: "hub-review",
 		title: () => (body.outcome ? "Hub outcome" : spec.title),
 		footerHint: (innerWidth: number) =>

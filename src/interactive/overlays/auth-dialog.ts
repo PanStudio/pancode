@@ -19,8 +19,6 @@ import { buildResponsiveHint, FocusBox, fitRow, type HintEntry, showPancodeOverl
 import { type Fact, factRows, GLYPH, pancodeTheme, selectionRow, statusChip, titleRow } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 
-const AUTH_DIALOG_WIDTH = 88;
-
 export interface AuthDeviceCodeAction {
 	verificationUri: string;
 	userCode: string;
@@ -457,8 +455,6 @@ function createAuthDialogController(
 export function openAuthDialog(tui: TUI, title: string, onCancel: () => void): AuthDialogHandle {
 	const { box, controller, getHint } = createAuthDialogController(tui, title, onCancel);
 	const handle = showPancodeOverlayFrame(tui, box, {
-		anchor: "center",
-		width: AUTH_DIALOG_WIDTH,
 		markerId: "auth",
 		title: "Authentication",
 		footerHint: getHint,

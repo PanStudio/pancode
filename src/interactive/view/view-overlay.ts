@@ -17,10 +17,9 @@ import {
 	VIEW_ARTIFACT_CATEGORIES,
 	viewArtifactDisplayText,
 } from "../../session-control/view-artifacts.js";
-import { dockBodyRows } from "../dock.js";
 import { clockLocal, relative } from "../format-time.js";
 import { localKey } from "../keyboard-owner.js";
-import { buildHint, fitRows, selectionMark, showPancodeOverlayFrame } from "../overlay-frame.js";
+import { buildHint, fitRows, type RowBudgetedBody, selectionMark, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { renderSummaryMarkdown } from "../renderers/branch-summary.js";
 import { inlineImageRows } from "../renderers/tool-images.js";
 import {
@@ -34,10 +33,6 @@ import {
 	rule,
 } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
-
-const VIEW_OVERLAY_WIDTH = "100%";
-const VIEW_OVERLAY_MAX_HEIGHT = "100%";
-const VIEW_OVERLAY_MARGIN = { top: 0, right: 0, bottom: 0, left: 0 } as const;
 
 const LEFT_PANE_MIN_WIDTH = 36;
 const LEFT_PANE_MAX_WIDTH = 72;
@@ -105,7 +100,8 @@ interface LoadedContent {
 
 export interface ViewOverlayOptions {
 	providers: ReadonlyArray<ArtifactProvider>;
-	getBodyHeight: () => number;
+	/** Rows before the page's frame has said how many it has. */
+	getBodyHeight?: () => number;
 	initialFilter?: string;
 	notice?: (level: NotificationLevel, text: string, key?: string) => void;
 	/** Display label for the editor CLI when `o` opens path-backed artifacts (e.g. "VS Code"). */
@@ -480,7 +476,8 @@ function viewFooterHint(
 	);
 }
 
-export class ViewOverlayView implements Component {
+export class ViewOverlayView implements Component, RowBudgetedBody {
+	private bodyRows = 0;
 	private artifacts: ViewArtifact[] = [];
 	/** The children each loaded artifact listed under it, so a reload replaces them and their own children. */
 	private childKeys = new Map<string, string[]>();
@@ -963,8 +960,12 @@ export class ViewOverlayView implements Component {
 		return fitRows(lines, width, height);
 	}
 
+	setBodyRows(rows: number): void {
+		this.bodyRows = rows;
+	}
+
 	render(width: number): string[] {
-		const bodyHeight = Math.max(1, this.options.getBodyHeight());
+		const bodyHeight = Math.max(1, this.bodyRows || (this.options.getBodyHeight?.() ?? 1));
 		const selected = this.selectedArtifact();
 		const selectedKey = selected ? artifactKey(selected) : "";
 		const verification = selected ? this.verifications.get(selectedKey) : undefined;
@@ -1211,25 +1212,14 @@ export class ViewOverlayView implements Component {
 	}
 }
 
-function viewBodyHeight(tui: TUI): number {
-	return dockBodyRows(tui);
-}
-
 export function openViewOverlay(
 	tui: TUI,
 	options: Omit<ViewOverlayOptions, "getBodyHeight" | "requestRender">,
 ): OverlayHandle {
-	const view = new ViewOverlayView({
-		...options,
-		getBodyHeight: () => viewBodyHeight(tui),
-		requestRender: () => tui.requestRender(),
-	});
+	const view = new ViewOverlayView({ ...options, requestRender: () => tui.requestRender() });
 	const handle = showPancodeOverlayFrame(tui, view, {
-		anchor: "top-left",
-		width: VIEW_OVERLAY_WIDTH,
-		maxHeight: VIEW_OVERLAY_MAX_HEIGHT,
-		margin: VIEW_OVERLAY_MARGIN,
 		markerId: "view",
+		canvas: true,
 		title: "Views",
 		footerHint: (innerWidth) => view.getHint(innerWidth),
 	});

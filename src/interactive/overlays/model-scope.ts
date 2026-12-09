@@ -19,8 +19,6 @@ import { FocusBox, fitHintEntries, showPancodeOverlayFrame } from "../overlay-fr
 import { GLYPH, pancodeTheme } from "../theme/index.js";
 import { type ChoiceItem, ChoiceList } from "./settings-submenus.js";
 
-const MODEL_SCOPE_OVERLAY_WIDTH = 72;
-
 export type ModelScopeChoice = "session" | "project" | "global";
 
 /** The swap awaiting a destination. `thinkingLevel` is set only when the operator named one. */
@@ -120,8 +118,6 @@ export function openModelScopeOverlay(tui: TUI, deps: OpenModelScopeOverlayDeps)
 	};
 
 	return showPancodeOverlayFrame(tui, new FocusBox([effect, list], { inputTarget: list }), {
-		anchor: "center",
-		width: MODEL_SCOPE_OVERLAY_WIDTH,
 		markerId: "model-scope",
 		// A narrow rail keeps the model being applied and gives up the connection's name first.
 		title: (context?: { room: number }) => {

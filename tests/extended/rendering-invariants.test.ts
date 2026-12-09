@@ -1570,7 +1570,6 @@ describe("Pi TUI compatibility", () => {
 		const handle = showPancodeOverlayFrame(tui, new Text("body", 0, 0), {
 			title: "Frame",
 			markerId: "test",
-			width: 40,
 			visible: () => visible,
 		});
 		strictEqual(handle.getBounds(), undefined);

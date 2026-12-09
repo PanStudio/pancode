@@ -1053,7 +1053,7 @@ export class PancodeOverlayFrame implements Component {
 export function showPancodeOverlayFrame(
 	tui: TUI,
 	child: Component,
-	options: OverlayOptions & {
+	options: Pick<OverlayOptions, "visible" | "nonCapturing"> & {
 		title: string | ((context?: DockTitleContext) => string);
 		footerHint?: string | ((innerWidth: number) => string | undefined);
 		/** Border and title token; omitted leaves the informational frame. */
@@ -1096,7 +1096,7 @@ export function showPancodeOverlayFrame(
 		approval,
 		ownsStatus,
 		island,
-		...overlayOptions
+		nonCapturing,
 	} = options;
 	const frame = new PancodeOverlayFrame(child, title, footerHint, 0, "left", tone, awaitingInput);
 	const entry = dockMount(
@@ -1134,7 +1134,7 @@ export function showPancodeOverlayFrame(
 		undoInput: () => frame.undoInput(),
 	};
 	const handle = tui.showOverlay(proxy, {
-		...overlayOptions,
+		...(nonCapturing !== undefined ? { nonCapturing } : {}),
 		anchor: "bottom-left",
 		width: "100%",
 		margin: 0,

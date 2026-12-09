@@ -39,9 +39,6 @@ import { skinEpoch } from "../theme/tokens.js";
 import {
 	type BuildSettingItemsOptions,
 	SECTION_LANE_WIDTH,
-	SETTINGS_OVERLAY_MARGIN,
-	SETTINGS_OVERLAY_MAX_HEIGHT,
-	SETTINGS_OVERLAY_WIDTH,
 	SETTINGS_SECTION_DESCRIPTIONS,
 	type SettingsCenterItem,
 	type SettingsCenterLane,
@@ -1677,13 +1674,9 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		tui.requestRender();
 	};
 	const handle = showPancodeOverlayFrame(tui, center, {
-		anchor: "top-left",
-		width: SETTINGS_OVERLAY_WIDTH,
-		maxHeight: SETTINGS_OVERLAY_MAX_HEIGHT,
 		// A capturing overlay must own every horizontal cell. Leaving even a
 		// two-column compositor margin exposes arbitrary transcript and footer
 		// fragments beside the frame, where they read as modal content.
-		margin: SETTINGS_OVERLAY_MARGIN,
 		markerId: "settings",
 		title: "Settings",
 		// A submenu's keys and where Esc lands from it both ride this rail.

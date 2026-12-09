@@ -39,8 +39,6 @@ import {
 import { skinEpoch } from "../theme/tokens.js";
 import { confirmOnceRail, listJump } from "./confirm-once.js";
 
-const QUEUE_NAVIGATOR_OVERLAY_WIDTH = 88;
-
 export interface QueueNavigatorDeps {
 	entries(): ReadonlyArray<QueuedChatMessage>;
 	/** No run is going to take the queue, so no slot is coming for it (#447). */
@@ -413,8 +411,6 @@ class QueueNavigatorBody implements Component, RowBudgetedBody, RailAwareBody {
 export function openQueueNavigatorOverlay(tui: TUI, deps: QueueNavigatorDeps): OverlayHandle {
 	const body = new QueueNavigatorBody(deps);
 	return showPancodeOverlayFrame(tui, body, {
-		anchor: "center",
-		width: QUEUE_NAVIGATOR_OVERLAY_WIDTH,
 		markerId: "queue-navigator",
 		title: () => {
 			const count = deps.entries().length;

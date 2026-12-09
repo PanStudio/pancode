@@ -1012,10 +1012,7 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 	}
 }
 
-export function openCampaignOverlay(
-	tui: TUI,
-	deps: Omit<CampaignOverlayDeps, "requestRender"> & { width: number },
-): OverlayHandle {
+export function openCampaignOverlay(tui: TUI, deps: Omit<CampaignOverlayDeps, "requestRender">): OverlayHandle {
 	const view = new CampaignOverlayView({
 		...deps,
 		requestRender: () => tui.requestRender(),
@@ -1023,8 +1020,6 @@ export function openCampaignOverlay(
 	const handle = showPancodeOverlayFrame(tui, view, {
 		markerId: "campaign",
 		canvas: true,
-		anchor: "center",
-		width: Math.max(40, deps.width),
 		title: () => view.getTitle(),
 		footerHint: (innerWidth) => view.getHint(innerWidth),
 	});

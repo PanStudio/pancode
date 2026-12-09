@@ -63,13 +63,6 @@ export interface OpenSideQuestionOverlayOptions {
 	isRunLive?: () => boolean;
 }
 
-const SIDE_QUESTION_OVERLAY_MIN_WIDTH = 44;
-const SIDE_QUESTION_OVERLAY_MAX_WIDTH = 100;
-
-function sideQuestionOverlayWidth(columns: number): number {
-	return Math.max(SIDE_QUESTION_OVERLAY_MIN_WIDTH, Math.min(SIDE_QUESTION_OVERLAY_MAX_WIDTH, columns - 4));
-}
-
 /**
  * Render the overlay body. Pure so the layout is unit-testable without a TUI:
  * the question in dim above a rule, then the answer, then one status line that
@@ -202,8 +195,6 @@ export function openSideQuestionOverlay(
 	let settled = false;
 	let closed = false;
 	const handle = showPancodeOverlayFrame(tui, body, {
-		anchor: "center",
-		width: sideQuestionOverlayWidth(options.columns),
 		markerId: "side-question",
 		title: SIDE_QUESTION_OVERLAY_TITLE,
 		// Esc means two things here and the footer names the live one: it aborts a

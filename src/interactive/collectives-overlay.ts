@@ -43,7 +43,6 @@ export interface CollectivesOverlayDeps {
 	/** The session whose ledger the view reads; null before the session has one. */
 	readonly sessionId: string | null;
 	readonly bus?: Pick<TelemetryHub, "subscribe">;
-	readonly width: number;
 	readonly onClose: () => void;
 	/** Swap this frame for Fleet Runs; absent, the view offers no swap. */
 	readonly onFleetRuns?: () => void;
@@ -278,8 +277,6 @@ export function openCollectivesOverlay(tui: TUI, deps: CollectivesOverlayDeps): 
 		}
 	}
 	const handle = showPancodeOverlayFrame(tui, body, {
-		anchor: "center",
-		width: deps.width,
 		markerId: "collectives",
 		title: "Collectives",
 		footerHint: (innerWidth) => body.footerHint(innerWidth),

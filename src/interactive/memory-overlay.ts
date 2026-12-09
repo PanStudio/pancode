@@ -34,11 +34,8 @@ import type { ListOverlayItem } from "./overlays/list-overlay-model.js";
 import { chipRow, dotSep, fitUnits, GLYPH, pancodeTheme, rule, statusChip } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
-const DEFAULT_CONTENT_WIDTH = 96;
 const REFRESH_MS = 1_000;
 const EMPTY_RECALL_USE: Readonly<Record<string, RecallUseEntry>> = Object.freeze({});
-
-const MEMORY_OVERLAY_WIDTH = DEFAULT_CONTENT_WIDTH + 4;
 
 function firstLine(content: string): string {
 	return content.replace(/\s+/gu, " ").trim();
@@ -607,8 +604,6 @@ export function openMemoryOverlay(
 		},
 	);
 	const handle = showPancodeOverlayFrame(tui, view, {
-		anchor: "center",
-		width: MEMORY_OVERLAY_WIDTH,
 		markerId: "memory",
 		title: () => `Memory ${GLYPH.sep} inspection`,
 		footerHint: (innerWidth) => view.getHint(innerWidth),

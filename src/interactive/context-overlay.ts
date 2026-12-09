@@ -37,10 +37,6 @@ import {
 	sectionRule,
 } from "./theme/index.js";
 
-const DEFAULT_CONTENT_WIDTH = 68;
-
-const CONTEXT_OVERLAY_WIDTH = DEFAULT_CONTENT_WIDTH + 4;
-
 function formatTokens(n: number): string {
 	return Math.round(Math.max(0, n)).toLocaleString("en-US");
 }
@@ -592,8 +588,6 @@ export function openContextOverlay(
 		() => tui.requestRender(),
 	);
 	const handle = showPancodeOverlayFrame(tui, body, {
-		anchor: "center",
-		width: CONTEXT_OVERLAY_WIDTH,
 		markerId: "context-view",
 		title: "Context window",
 		adaptiveHeight: true,

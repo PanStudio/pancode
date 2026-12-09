@@ -17,15 +17,6 @@ import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { FleetHostSnapshot } from "../../domains/scheduling/cluster.js";
 import type { SettingItem } from "../../engine/tui.js";
 
-export const SETTINGS_OVERLAY_WIDTH = "100%";
-export const SETTINGS_OVERLAY_MAX_HEIGHT = "100%";
-export const SETTINGS_OVERLAY_MARGIN = {
-	top: 1,
-	right: 0,
-	bottom: 1,
-	left: 0,
-} as const;
-
 export const SECTION_LANE_WIDTH = 24;
 /**
  * The width at which the live description earns its own column instead of a

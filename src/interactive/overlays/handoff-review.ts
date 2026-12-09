@@ -44,14 +44,8 @@ let handoffPrepSeq = 0;
 const HANDOFF_REVIEW_OVERLAY_TITLE = "Handoff review";
 const HANDOFF_PREPARING_OVERLAY_TITLE = `Handoff ${GLYPH.sep} preparing`;
 
-const HANDOFF_REVIEW_MIN_WIDTH = 44;
-const HANDOFF_REVIEW_MAX_WIDTH = 100;
 /** Rows of document shown at once when the frame has not said how many it has. */
 const HANDOFF_REVIEW_VISIBLE_ROWS = 20;
-
-function handoffReviewOverlayWidth(columns: number): number {
-	return Math.max(HANDOFF_REVIEW_MIN_WIDTH, Math.min(HANDOFF_REVIEW_MAX_WIDTH, columns - 4));
-}
 
 /** Which extraction round the box is waiting on. */
 export type HandoffPreparationStage = "reading" | "repairing";
@@ -268,8 +262,6 @@ export function openHandoffReviewOverlay(
 		verb: "stay here",
 	});
 	const handle = showPancodeOverlayFrame(tui, focus, {
-		anchor: "center",
-		width: handoffReviewOverlayWidth(options.columns),
 		markerId: "handoff-review",
 		adaptiveHeight: true,
 		island: true,

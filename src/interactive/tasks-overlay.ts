@@ -37,10 +37,7 @@ import { roomyWorkPage, WORK_CARD_GAP, workPageDeck, workPageTop } from "./work-
  * explicitly; the one-second repaint reads only the cheap current-board getter.
  */
 
-const DEFAULT_CONTENT_WIDTH = 84;
 const REFRESH_MS = 1000;
-
-const TASKS_OVERLAY_WIDTH = DEFAULT_CONTENT_WIDTH + 4;
 
 const STATUS_PRESENTATION: Record<TaskBoardTask["status"], { glyph: string; token: PancodeToken; label: string }> = {
 	pending: { glyph: GLYPH.queued, token: "annotation", label: "pending" },
@@ -1375,8 +1372,6 @@ export function openTasksOverlay(
 ): OverlayHandle {
 	const body = new TasksOverlayBody(getBoard, options);
 	const handle = showPancodeOverlayFrame(tui, body, {
-		anchor: "center",
-		width: TASKS_OVERLAY_WIDTH,
 		markerId: "tasks",
 		title: () => "Tasks",
 		footerHint: () => body.footerHint(),

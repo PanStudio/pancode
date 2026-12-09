@@ -46,8 +46,6 @@ import { confirmOnceRail, listJump } from "./confirm-once.js";
 
 const DEFAULT_CONTENT_WIDTH = 88;
 
-const DECISIONS_OVERLAY_WIDTH = DEFAULT_CONTENT_WIDTH + 4;
-
 export { formatDecisionCorrectionTurn } from "../../session-control/decision-correction.js";
 
 export interface OpenDecisionsOverlayOptions {
@@ -610,8 +608,6 @@ export function openDecisionsOverlay(
 		requestRender: options.requestRender ?? (() => tui.requestRender()),
 	});
 	return showPancodeOverlayFrame(tui, body, {
-		anchor: "center",
-		width: DECISIONS_OVERLAY_WIDTH,
 		markerId: "decisions",
 		title: () => "Decisions",
 		footerHint: (innerWidth) => body.footerHint(innerWidth),

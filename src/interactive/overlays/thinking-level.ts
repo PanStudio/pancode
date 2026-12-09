@@ -11,8 +11,6 @@ import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import { buildResponsiveHint, createChoiceList, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { GLYPH } from "../theme/index.js";
 
-const THINKING_LEVEL_OVERLAY_WIDTH = 56;
-
 export interface ThinkingLevelChoice {
 	/** The level as `/thinking <level>` takes it. */
 	value: string;
@@ -40,8 +38,6 @@ export function openThinkingLevelOverlay(tui: TUI, deps: OpenThinkingLevelOverla
 		onCancel: () => deps.onCancel(),
 	});
 	return showPancodeOverlayFrame(tui, new FocusBox(list), {
-		anchor: "center",
-		width: THINKING_LEVEL_OVERLAY_WIDTH,
 		markerId: "thinking-level",
 		title: "Thinking level",
 		footerHint: buildResponsiveHint([{ key: "Enter", verb: "use" }]),
