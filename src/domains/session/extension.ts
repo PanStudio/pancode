@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { readDispatchScopeNotice } from "../../core/dispatch-scope-notice.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { flushPackActivities, PLUGIN_RESOURCE_USE, recordPackActivity } from "../../core/pack-activity.js";
+import { setThreadSettingsSource, type ThreadSettingsLayer } from "../../core/settings-layers.js";
 import type { SkillActivation } from "../../core/skill-activation.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import type { SessionParkReason as ParkReason } from "../../core/telemetry/live-events.js";
@@ -35,7 +36,7 @@ import {
 	startSession,
 	startSessionAsync,
 } from "./manager.js";
-import { requireJoinableThread } from "./thread-store.js";
+import { requireJoinableThread, threadSettingsLayer } from "./thread-store.js";
 import { type ForkResult, forkFromState, forkSessionAtRest } from "./tree/fork.js";
 import { appendEntryToSessionFile, readTreeBundle, removeSessionDirectory, tombstoneSession } from "./tree/manager.js";
 import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot } from "./tree/navigator.js";
@@ -214,7 +215,32 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		);
 	}
 
+	/** The current session's thread config and roots, read fresh so an edit applies on the next settings reload. */
+	function currentThreadLayer(): ThreadSettingsLayer | null {
+		if (!state) return null;
+		try {
+			return threadSettingsLayer(state.meta, presented(state.meta).cwd);
+		} catch {
+			// An unreadable goal record layers nothing; the goal views report the record itself.
+			return null;
+		}
+	}
+
+	/**
+	 * A session switch that changes the thread config reloads settings once, after the switch settles; one that does
+	 * not (every session without thread config) reloads nothing, so its effective settings are untouched.
+	 */
+	let appliedThreadLayer: string | null = null;
+	function syncThreadSettings(): void {
+		const layer = currentThreadLayer();
+		const key = layer === null ? null : JSON.stringify(layer);
+		if (key === appliedThreadLayer) return;
+		appliedThreadLayer = key;
+		queueMicrotask(() => context.getContract("config")?.reload?.());
+	}
+
 	function emitCreated(meta: SessionMeta): void {
+		syncThreadSettings();
 		const opened = hashOf(meta).cwdHash;
 		if (opened !== undefined)
 			context.bus.emit("session.created", { sessionId: meta.id, cwdHash: opened, at: Date.now() });
@@ -344,6 +370,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		binding = null;
 		currentTurnId = leafTurnId;
 		if (via === "resume") applyPendingName();
+		syncThreadSettings();
 		context.bus.emit("session.reattached", {
 			sessionId: next.meta.id,
 			via,
@@ -611,6 +638,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 
 	const extension: DomainExtension = {
 		async start() {
+			setThreadSettingsSource(currentThreadLayer);
 			// Sessions are created lazily by the CLI. Dispatch scope notices reach
 			// every surface only on the live bus; record each in the open session so
 			// a warning such as an overlapping write root stays checkable afterwards.
@@ -631,6 +659,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			});
 		},
 		async stop() {
+			setThreadSettingsSource(null);
 			unsubscribeScopeNotices?.();
 			unsubscribeScopeNotices = null;
 			await createChain;

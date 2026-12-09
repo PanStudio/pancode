@@ -222,6 +222,8 @@ export async function workerSandboxForAsync(input: {
 	pathScope: DispatchPathScope;
 	envelope: Pick<WorkerEnvelope, "write" | "network" | "read" | "sandbox">;
 	settings: Readonly<ReturnType<ConfigContract["get"]>> | undefined;
+	/** The goal thread's other folders for a local worker; a fleet host's paths are its own, so it gets none. */
+	threadRoots?: ReadonlyArray<string>;
 }): Promise<ResolvedWorkerSandbox> {
 	const hoare = isHoareResultContract(input.resultContract);
 	if (hoare && input.runtimeKind !== "http")
@@ -264,6 +266,7 @@ export async function workerSandboxForAsync(input: {
 		...(egress === "proxied" ? { egress: { origins: egressOrigins } } : {}),
 		// The envelope's approved outside read roots ride with the dependency roots: readable, never writable.
 		dependencyRoots: [...sharedDeps.readOnlyRoots, ...input.envelope.read.outside],
+		...(input.threadRoots !== undefined && input.threadRoots.length > 0 ? { threadRoots: input.threadRoots } : {}),
 		...(input.settings !== undefined && !hoare
 			? { env: sandboxEnvPolicy(input.settings), unixSockets: input.settings.safety.sandboxUnixSockets }
 			: {}),

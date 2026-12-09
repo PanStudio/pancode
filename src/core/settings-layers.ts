@@ -5,7 +5,7 @@
  * CLI flags, lowest precedence first:
  *
  *   built-in  <  user settings.yaml  <  project .pancode/settings.yaml
- *             <  project .pancode/settings.local.yaml  <  CLI flags
+ *             <  project .pancode/settings.local.yaml  <  the current goal thread's config  <  CLI flags
  *
  * Layering happens on the raw parsed blobs so each effective leaf can be
  * attributed to the layer that set it, then the merged blob is validated against
@@ -63,6 +63,7 @@ import {
 import { type SettingsIssue, SettingsValidationError } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
+import { type ThreadConfig, threadSettingsBlob } from "./thread-config.js";
 import { isRecord } from "./type-guards.js";
 import {
 	assertOperatorTrustWriter,
@@ -75,7 +76,33 @@ import {
 } from "./workspace-trust.js";
 import { renderYamlPreservingLayout } from "./yaml-preserve.js";
 
-export type SettingsOrigin = "built-in" | "user" | "project" | "project.local" | "cli";
+export type SettingsOrigin = "built-in" | "user" | "project" | "project.local" | "thread" | "cli";
+
+/** The current session's goal thread: the record, its config, and its other folders that passed as roots. */
+export interface ThreadSettingsLayer {
+	path: string;
+	config: ThreadConfig;
+	/**
+	 * The thread's folders other than this process's cwd, canonical and existing. Full workspace roots: they join
+	 * `safety.scratchRoots`, which the main sandbox binds writable and the policy judges deletes in as in the workspace.
+	 */
+	roots: string[];
+}
+
+let threadLayerSource: (() => ThreadSettingsLayer | null) | null = null;
+
+/**
+ * The process's current goal thread, read on every layering so a thread edit and a session switch take effect on the
+ * next reload. Only a process that runs a session registers one; every other reader (the CLI, workers) has none.
+ */
+export function setThreadSettingsSource(source: (() => ThreadSettingsLayer | null) | null): void {
+	threadLayerSource = source;
+}
+
+/** The current session's thread layer, as the next layering reads it; null outside a session process. */
+export function currentThreadLayer(): ThreadSettingsLayer | null {
+	return threadLayerSource?.() ?? null;
+}
 
 export interface SettingsLayerIssue {
 	origin: SettingsOrigin;
@@ -1409,8 +1436,18 @@ function validateLayerStack(
 	user: RawLayer,
 	prepared: PreparedLayers,
 	issues: SettingsLayerIssue[],
+	thread: ThreadSettingsLayer | null,
 ): { settings: PancodeSettings; sources: Record<string, SettingsOrigin> } {
 	const { merged, sources } = mergeLayersWithSources([user, prepared.project, prepared.local]);
+	if (thread !== null) {
+		const drop = (path: string, message: string) => issues.push({ origin: "thread", path, message });
+		const blob = threadSettingsBlob(thread.config, merged, drop);
+		if (thread.roots.length > 0) {
+			const below = isRecord(merged.safety) && Array.isArray(merged.safety.scratchRoots) ? merged.safety.scratchRoots : [];
+			blob.safety = { ...(isRecord(blob.safety) ? blob.safety : {}), scratchRoots: [...below, ...thread.roots] };
+		}
+		mergeInto(merged, blob, "thread", [], sources);
+	}
 	const validation = validateSettings(merged);
 	let downgraded: Set<string> = new Set();
 	// Arrays replace wholesale, so a project layer that sets `connections` supplied every entry.
@@ -1486,6 +1523,7 @@ interface ValidatedLayeredEntry {
 	localText: string | null;
 	localError: string | undefined;
 	localSurfacePath: string | undefined;
+	threadKey: string | null;
 	hasProjectConnections: boolean;
 	layered: LayeredSettings;
 	strictUserIssues: SettingsIssue[] | undefined;
@@ -1528,6 +1566,8 @@ function readLayeredSettingsCore(
 	const projectInfo = captured?.snapshot.files[0];
 	const localInfo = captured?.snapshot.files[1];
 	const home = homedir();
+	const thread = threadLayerSource?.() ?? null;
+	const threadKey = thread === null ? null : JSON.stringify(thread);
 	const cacheKey =
 		captured === undefined ? userFile : `${userFile}\u0000${captured.projectFile}\u0000${captured.localFile}`;
 
@@ -1545,7 +1585,8 @@ function readLayeredSettingsCore(
 			hit.projectSurfacePath === projectInfo?.path &&
 			hit.localText === (localInfo?.text ?? null) &&
 			hit.localError === localInfo?.error &&
-			hit.localSurfacePath === localInfo?.path
+			hit.localSurfacePath === localInfo?.path &&
+			hit.threadKey === threadKey
 		) {
 			if (hit.hasProjectConnections) noteProjectConnections(hit.layered.settings.connections);
 			reportSettingsWarnings(hit.layered.settings);
@@ -1565,7 +1606,7 @@ function readLayeredSettingsCore(
 	const issues: SettingsLayerIssue[] = [];
 	const user = stripUserStoreProjectId(readRawLayer("user", userFile, issues, userRead), issues);
 	const prepared = prepareProjectLayers(cwd, issues, user.blob, captured);
-	const { settings, sources } = validateLayerStack(user, prepared, issues);
+	const { settings, sources } = validateLayerStack(user, prepared, issues, thread);
 	reportSettingsWarnings(settings);
 
 	const strictUserIssues = computeStrictUserIssues ? strictIssuesForUser(user, userFile) : [];
@@ -1586,6 +1627,7 @@ function readLayeredSettingsCore(
 							present: prepared.localRaw.blob !== undefined,
 						},
 					]),
+			...(thread === null ? [] : [{ origin: "thread" as const, path: thread.path, present: true }]),
 		],
 	};
 	if (userRead.kind !== "unreadable") {
@@ -1600,6 +1642,7 @@ function readLayeredSettingsCore(
 			localText: localInfo?.text ?? null,
 			localError: localInfo?.error,
 			localSurfacePath: localInfo?.path,
+			threadKey,
 			hasProjectConnections: sources.connections === "project" || sources.connections === "project.local",
 			layered: cloneLayeredSettings(layered),
 			strictUserIssues: computeStrictUserIssues ? strictUserIssues.map((issue) => ({ ...issue })) : undefined,
@@ -1687,7 +1730,8 @@ export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutato
 			path: settingsPath(),
 			blob: isRecord(saved) ? saved : {},
 		};
-		const before = validateLayerStack(user, prepared, issues).settings;
+		const thread = threadLayerSource?.() ?? null;
+		const before = validateLayerStack(user, prepared, issues, thread).settings;
 		const candidate = structuredClone(before);
 		const next = mutate(candidate) ?? candidate;
 		const candidateValidation = validateSettings(JSON.parse(JSON.stringify(next)));
@@ -1701,6 +1745,7 @@ export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutato
 			{ origin: "user", path: settingsPath(), blob: isRecord(nextSaved) ? nextSaved : {} },
 			prepared,
 			finalIssues,
+			thread,
 		).settings;
 		if (!settingsValuesEqual(final, candidateValidation.settings)) {
 			throw new Error("a higher-precedence project setting prevents this settings update");
@@ -1785,6 +1830,7 @@ export function updateProjectLocalSettings(
 				local: { origin: "project.local", path: localFile, blob: saved as Record<string, unknown> },
 			},
 			stackIssues,
+			threadLayerSource?.() ?? null,
 		).settings;
 		if (stackIssues.length > 0 || !settingsValuesEqual(final, validation.settings)) {
 			throw new Error("project settings save would not produce the requested effective settings");

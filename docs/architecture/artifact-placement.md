@@ -107,7 +107,7 @@ problem.
 | Path | Contents |
 | --- | --- |
 | `sessions/<cwdHash>/<sessionId>/` | `meta.json`, `current.jsonl` and `details/<ref>.txt`, the full detail behind a compact tool result that the gateway `detail` capability fetches (`gateway(op="call", capability="detail", args={ref})`) ([tool-details.ts](../../src/domains/session/tool-details.ts)), and `board-facts.json`, the figures, datasets and queries the session's turns produced, created when the session's board first opens, which a fork copies and a session delete removes ([store.ts](../../src/domains/board-facts/store.ts)), in `0700` directories with `0600` files. `<cwdHash>` is the first 16 hex characters of the SHA-256 of the resolved working directory. |
-| `threads/<id>.json` | One goal thread header per materialized goal (goal, title, disposition, revision, links), `<id>` being `t_<founding session id>`; a session's `meta.json` `threadId` is the only membership pointer, and `catalog.lock` serializes moves and edits ([thread-store.ts](../../src/domains/session/thread-store.ts)) |
+| `threads/<id>.json` | One goal thread header per materialized goal (goal, title, disposition, revision, links, folders, config), `<id>` being `t_<founding session id>`; a session's `meta.json` `threadId` is the only membership pointer, and `catalog.lock` serializes moves and edits ([thread-store.ts](../../src/domains/session/thread-store.ts)) |
 | `telemetry/` | Every telemetry journal, object, seal and bundle, plus `consent.json`, `install.json`, `prune.stamp` and `imported/`; see [telemetry.md](telemetry.md#layout) |
 | `runs.json`, `fleet-runs/<runId>.json` | The run ledger (written mode `0600`) and fleet run records |
 | `agentives/<ledgerId>/<n>.seg` | The agent ledgers, one directory per session or fleet root: numbered segments of framed canonical JSON lines, each line chained to the one before by its SHA-256, a segment closed past 4 MiB. One process writes a ledger, under its lock; the ledger is the durable record of dispatch assignments, attempts and detached batches ([segment.ts](../../src/domains/agentives/segment.ts), [store.ts](../../src/domains/agentives/store.ts)) |
@@ -149,6 +149,11 @@ lives in `PANCODE_VERIFICATION_SLOT_DIR` when that is an absolute path, else in
 OS temp dir, so one host-verification check or base replay runs at a time per machine,
 across PanCode homes. The directory must be the user's own with mode `0700`; otherwise
 checks run without the slot (`src/domains/dispatch/verification-slot.ts`).
+
+A goal thread with no folder runs in `pancode-scratch/<id>/` beside the state root, not under it
+(`$XDG_STATE_HOME/pancode-scratch` on Linux), because PanCode's own roots are read-only to every
+session. Both levels are owner-only and the folder is created when the thread first starts a session
+there ([thread-store.ts](../../src/domains/session/thread-store.ts)).
 
 The clean-exit session summary is built from an in-memory snapshot and is not
 persisted. Route history is a fold over `run.settled` records in the run journals

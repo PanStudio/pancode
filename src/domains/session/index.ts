@@ -118,6 +118,9 @@ export {
 	listGoalMembers,
 	moveGoalMember,
 	threadForMember,
+	threadHome,
+	threadRootProblem,
+	threadScratchDir,
 } from "./thread-store.js";
 export { renderTranscriptMarkdown } from "./transcript-export.js";
 export { activePath, extendsSnapshot, filterEntriesToActivePath, findLastEntry } from "./tree/active-path.js";
