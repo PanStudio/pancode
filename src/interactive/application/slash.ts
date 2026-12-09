@@ -42,12 +42,10 @@ export function createAppSlash(scope: ApplicationScope) {
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
 		frameClock: tui.frameClock,
 		keyboardActions: {
-			menuLabel: (letter) => {
-				const target = keybindings.leaderTargets().find((candidate) => candidate.key === letter);
-				return target
-					? `${keybindings.actionLabel(target.id)} (${keybindings.getLabel(target.id)})`
-					: `Ctrl+G ${letter.toUpperCase()}`;
-			},
+			route: (id) =>
+				keybindings.getKeys(id).length > 0 || keybindings.leaderTargets().some((target) => target.id === id)
+					? keybindings.actionLabel(id)
+					: null,
 		},
 		...(operatorExtensions ? { operatorExtensions } : {}),
 		...(devSession ? { extensionDev: devSession.command } : {}),

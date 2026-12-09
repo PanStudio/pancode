@@ -9,6 +9,7 @@ import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
 import type { AttachOperations } from "../domains/attach/host.js";
+import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import type { ContextInitOptions } from "../domains/context/init-options.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
@@ -377,8 +378,8 @@ export interface FleetRunStartOptions {
 interface SessionCommandContext {
 	eggsCommand?: (action: "status" | "off", id?: string) => string;
 	keyboardActions?: {
-		/** The key, and its Ctrl+G letter, for the action behind a menu letter. */
-		menuLabel(letter: string): string;
+		/** The spelling that runs the action now, after host, rebind and disable; null when nothing reaches it. */
+		route(id: PancodeKeybinding): string | null;
 	};
 	operatorExtensions?: OperatorExtensions;
 	/** The terminal's dev scope: `/extensions dev [folder]`, `mute <id>`, `unmute <id>`. */
