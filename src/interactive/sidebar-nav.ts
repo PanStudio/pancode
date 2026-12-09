@@ -51,7 +51,20 @@ export type SidebarSettingsActionResult =
 export type SidebarActionResult =
 	| { kind: "run"; outcome: SidebarInspectRunResult }
 	| { kind: "workspace"; outcome: { status: "opened" } | { status: "blocked"; reason: string } }
-	| { kind: "settings"; outcome: SidebarSettingsActionResult };
+	| { kind: "settings"; outcome: SidebarSettingsActionResult }
+	| { kind: "goal"; outcome: SidebarGoalActionResult };
+
+/** A goal action's result: `done` re-reads the rail; `blocked` and `unavailable` carry the reason to show. */
+export type SidebarGoalActionResult =
+	| { status: "done" }
+	| { status: "cancelled" }
+	| { status: "blocked"; reason: string }
+	| { status: "unavailable"; reason: string };
+
+export type SidebarGoalAction = Exclude<
+	SidebarMenuAction,
+	{ kind: "inspect-run" | "resume-thread" | "browse-files" | "open-settings" }
+>;
 
 export interface SidebarNavControllerDeps {
 	getCwd: () => string;
@@ -95,6 +108,8 @@ export interface SidebarNavControllerDeps {
 	getSelectedRunId?: () => string | null;
 	openSettings: (area?: SettingsSectionId) => void;
 	canOpenSettings: () => boolean;
+	/** Goal navigation and mutations; absent where goals are unavailable. */
+	runGoalAction?: (action: SidebarGoalAction) => Promise<SidebarGoalActionResult>;
 	/** Injectable metadata-only recent-projects reader for callers or focused verification. */
 	listRecentProjects?: (options: { home: string; limit: number }) => ReadonlyArray<RecentProjectRecord>;
 	requestRender?: () => void;
@@ -309,6 +324,14 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 				return { kind: "run", outcome: inspectRun(action.runId) };
 			case "open-settings":
 				return { kind: "settings", outcome: openSettings(action.area) };
+			default: {
+				const blocked = modalInputBlocker("changing goals");
+				if (blocked !== null) return { kind: "goal", outcome: { status: "blocked", reason: blocked } };
+				if (deps.runGoalAction === undefined) {
+					return { kind: "goal", outcome: { status: "unavailable", reason: "Goals are unavailable in this session." } };
+				}
+				return { kind: "goal", outcome: await deps.runGoalAction(action) };
+			}
 		}
 	};
 
