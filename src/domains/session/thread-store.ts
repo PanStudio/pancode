@@ -7,7 +7,7 @@
  * pointer names it.
  */
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, normalize } from "node:path";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSafeId } from "../../core/safe-id.js";
@@ -180,10 +180,13 @@ export const threadForMember: ThreadForMember = (member) => {
 	);
 };
 
-/** Where a thread with no folder runs: its own directory under the state root, never the operator's home. */
+/**
+ * Where a thread with no folder runs: `$XDG_STATE_HOME/pancode-scratch/<id>`, beside PanCode's state root and never
+ * inside it, since PanCode's own trees are read-only to every session and the floor refuses writes there.
+ */
 export function threadScratchDir(id: string): string {
 	if (!isThreadId(id)) throw new Error(`Invalid goal id: ${String(id)}`);
-	return join(threadDir(), "scratch", id);
+	return join(dirname(pancodeStatePath()), "pancode-scratch", id);
 }
 
 /**
@@ -195,6 +198,8 @@ export function threadHome(thread: Thread): string | null {
 	if (folders === undefined) return null;
 	if (folders[0] !== undefined) return folders[0];
 	const dir = threadScratchDir(thread.id);
+	// Owner-only at both levels: the parent is PanCode's, and a goal's scratch work is the operator's alone.
+	makeDirectorySync(dirname(dir), 0o700);
 	makeDirectorySync(dir, 0o700);
 	return dir;
 }
