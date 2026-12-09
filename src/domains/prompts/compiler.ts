@@ -773,13 +773,14 @@ export const PROMPT_BUDGET_CHARS = {
 	// Measured total once the single turn-ending rule sits in the shared Tool Contract (item 1) and the harness
 	// teaches detach, collect and steer, delegating names the review loop, playbooks and compete, and the v2
 	// identity carries the same Method and Voice as identity.pancode (cp10). attended-yolo sets the row.
-	attended: 29_168,
-	acp: 27_481,
+	// +105 each for the harness line naming PanCode's own host frames (maintainer, 2026-12-08).
+	attended: 29_273,
+	acp: 27_586,
 	// Measured total once the sandbox text states the escape reason and operator card (sandbox D9), the egress
 	// proxy with servers unreachable from outside (sandbox D2), the unified turn-ending rule (item 1), the
 	// detach, collect and steer, and the shared Method and Voice (cp10).
-	headless: 22_268,
-	headlessYolo: 22_566,
+	headless: 22_373,
+	headlessYolo: 22_671,
 	worker: 11_500,
 } as const;
 
