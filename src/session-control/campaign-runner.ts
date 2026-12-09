@@ -116,7 +116,7 @@ export interface CampaignRunnerOptions {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+export const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function isSameOrInside(child: string, parent: string): boolean {
 	const rel = relative(parent, child);
@@ -131,7 +131,7 @@ function physicalPath(target: string): string {
 	}
 }
 
-function processEnv(): Record<string, string> {
+export function processEnv(): Record<string, string> {
 	const env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(process.env)) {
 		if (value !== undefined) env[key] = value;
@@ -322,18 +322,13 @@ function copyFixture(fixture: string, project: string, excludeRoot: string): voi
 				} else {
 					symlinkSync(target, destPath);
 				}
-			} else if (stat.isFile()) {
-				const existing = lstatSync(destPath, { throwIfNoEntry: false });
-				if (existing !== undefined && (existing.isSymbolicLink() || existing.isDirectory())) {
-					rmSync(destPath, { recursive: true, force: true });
-				}
-				copyFileSync(srcPath, destPath);
 			} else {
 				const existing = lstatSync(destPath, { throwIfNoEntry: false });
 				if (existing !== undefined && (existing.isSymbolicLink() || existing.isDirectory())) {
 					rmSync(destPath, { recursive: true, force: true });
 				}
-				writeFileSync(destPath, "");
+				if (stat.isFile()) copyFileSync(srcPath, destPath);
+				else writeFileSync(destPath, "");
 			}
 		}
 	};
@@ -459,8 +454,8 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 		if (statSync(fixture, { throwIfNoEntry: false })?.isDirectory() !== true) {
 			throw new Error(`fixture directory does not exist: ${fixture}`);
 		}
-		if (request.grader !== null) {
-			const grader = resolve(workspace, request.grader);
+		const grader = request.grader !== null ? resolve(workspace, request.grader) : null;
+		if (grader !== null) {
 			if (statSync(grader, { throwIfNoEntry: false })?.isDirectory() !== true) {
 				throw new Error(`grader directory does not exist: ${grader}`);
 			}
@@ -495,8 +490,7 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 		if (resolve(out) === resolve(fixture) || physicalPath(out) === physicalPath(fixture)) {
 			throw new Error(`--out ${out} cannot be the same directory as --fixture`);
 		}
-		if (request.grader !== null) {
-			const grader = resolve(workspace, request.grader);
+		if (grader !== null) {
 			if (isSameOrInside(out, grader) || isSameOrInside(physicalPath(out), physicalPath(grader))) {
 				throw new Error(`--out ${out} is inside --grader ${grader}`);
 			}
@@ -525,7 +519,6 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 	): Promise<void> => {
 		const { signal } = controller;
 		const answersText = request.answers.trim().length > 0 ? request.answers : "answers: []\n";
-		const graderDir = request.grader !== null ? resolve(workspace, request.grader) : null;
 
 		let fatalError: string | null = null;
 		const persistEntryAndManifest = (entry: CampaignEntryResult): void => {
@@ -622,10 +615,10 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 							}
 						}
 						entry.context = readCampaignContextFacts(home);
-						if (graderDir !== null && entry.status !== "canceled") {
+						if (record.grader !== null && entry.status !== "canceled") {
 							if (current) current.progress = `${lead}: grading`;
 							notify();
-							entry.grade = await gradeEntry(verify, graderDir, project, out, signal);
+							entry.grade = await gradeEntry(verify, record.grader, project, out, signal);
 						}
 						if (
 							entry.status === "completed" &&

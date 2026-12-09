@@ -19,7 +19,7 @@ import { resolvePackageRoot } from "../core/package-root.js";
 import { presetLeaves } from "../core/session-routing.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
-import { type PancodeLaunch, type RunEnvPolicy, selfPancodeLaunch } from "../domains/extensions/services/run-env.js";
+import { type RunEnvPolicy, selfPancodeLaunch } from "../domains/extensions/services/run-env.js";
 import { createExtensionRunService, type ExtensionRunService } from "../domains/extensions/services/runs.js";
 import {
 	createExtensionCheckReceipts,
@@ -56,6 +56,7 @@ import {
 	type ArenaMatch,
 	type ArenaRunRequest,
 } from "../lib/arena/types.js";
+import { errorText, processEnv } from "./campaign-runner.js";
 
 const CHECK_TAIL_CHARS = 2000;
 const FRAME_PAGE = 500;
@@ -97,21 +98,6 @@ interface RunnerServices {
 	dispose(): Promise<void>;
 }
 
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
-function processEnv(): Record<string, string> {
-	const env: Record<string, string> = {};
-	for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
-	return env;
-}
-
-function ownLaunch(): PancodeLaunch {
-	const entry = process.argv[1] ?? join(resolvePackageRoot(), "dist/cli/index.js");
-	return selfPancodeLaunch(entry);
-}
-
 function createServices(workspace: string, options?: ArenaRunnerOptions): RunnerServices {
 	const settings = () => readLayeredSettings(workspace).settings;
 	const envPolicy = (): RunEnvPolicy => {
@@ -122,12 +108,11 @@ function createServices(workspace: string, options?: ArenaRunnerOptions): Runner
 			defaultConnection: presetLeaves(current).chat.connection,
 		};
 	};
-	const launch = ownLaunch();
+	const launch = selfPancodeLaunch(process.argv[1] ?? join(resolvePackageRoot(), "dist/cli/index.js"));
 	const sourceEnv = processEnv();
 	const readOnly = (): boolean => options?.standingTurnConstraints?.()?.readOnly === true;
 	const worktrees = createExtensionWorktreeService({ extensionId: "arena", workspace, readOnly });
 	const resolvePlace = async (place: ExtensionWorkPlace): Promise<{ cwd: string; root: string }> => {
-		if (place === "workspace") return { cwd: workspace, root: workspace };
 		if (typeof place === "object" && place !== null && "worktree" in place) return worktrees.resolvePlace(place);
 		return { cwd: workspace, root: workspace };
 	};
@@ -229,8 +214,7 @@ async function captureDiff(
 		if (result.exitCode !== 0) throw new Error(result.stderr.trim() || `git diff exited ${result.exitCode}`);
 		return result.stdout;
 	};
-	const patch = await git([]);
-	writeFileSync(diffPath, patch);
+	writeFileSync(diffPath, await git([]));
 	return readNumstat(await git(["--numstat"]));
 }
 
