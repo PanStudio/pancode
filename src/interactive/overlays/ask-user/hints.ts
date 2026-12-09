@@ -3,7 +3,6 @@
 import type { DecisionPresentation } from "../../../domains/safety/decision-presentation.js";
 import {
 	getKeybindings,
-	matchesKey,
 	stripTerminalSequences,
 	type TUI,
 	visibleWidth,
@@ -14,8 +13,7 @@ import { type EscapeLayers, escapeHintEntry } from "../../escape-layers.js";
 import { formatKeyLabel } from "../../keybinding-manager.js";
 import { fitHintEntries, fitHintEntryList, type HintEntry } from "../../overlay-frame.js";
 import { GLYPH, pancodeTheme } from "../../theme/index.js";
-import type { ViewScrollAction } from "../../view/view-overlay.js";
-import { type Mode, type QuestionState, SEP } from "../ask-user-model.js";
+import { type QuestionState, SEP } from "../ask-user-model.js";
 
 /** The key that moves between a round's questions, spelled once for the rail, the legend and the position row. */
 export const MOVE_KEY = "Tab/Shift+Tab";
@@ -101,16 +99,6 @@ export function scrollIndicator(above: number, total: number, viewRows: number):
 	if (below > 0) parts.push(`${GLYPH.down} ${below} more`);
 	parts.push("PgUp/PgDn");
 	return parts.join("  ");
-}
-
-export function scrollAction(data: string, mode: Mode): ViewScrollAction | null {
-	if (matchesKey(data, "pageUp")) return "page-up";
-	if (matchesKey(data, "pageDown")) return "page-down";
-	// Ctrl+U and Ctrl+D are line-kill and half-page in a text field, so they
-	// stay with the input while one is focused.
-	if (mode === "select" && matchesKey(data, "ctrl+u")) return "half-up";
-	if (mode === "select" && matchesKey(data, "ctrl+d")) return "half-down";
-	return null;
 }
 
 function hintEntries(ctx: AskUserHintState): { entries: HintEntry[]; esc: HintEntry } {

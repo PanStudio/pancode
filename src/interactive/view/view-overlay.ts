@@ -19,7 +19,14 @@ import {
 } from "../../session-control/view-artifacts.js";
 import { clockLocal, relative } from "../format-time.js";
 import { localKey } from "../keyboard-owner.js";
-import { buildHint, fitRows, type RowBudgetedBody, selectionMark, showPancodeOverlayFrame } from "../overlay-frame.js";
+import {
+	buildHint,
+	fitRows,
+	pageVerb,
+	type RowBudgetedBody,
+	selectionMark,
+	showPancodeOverlayFrame,
+} from "../overlay-frame.js";
 import { renderSummaryMarkdown } from "../renderers/branch-summary.js";
 import { inlineImageRows } from "../renderers/tool-images.js";
 import {
@@ -41,7 +48,7 @@ const SEPARATOR = ` ${GLYPH.rail} `;
  * Below this the two panes cannot sit side by side.
  *
  * The list needs 36 columns and a useful detail pane needs 45. Below that the
- * list stacks over the preview at full width; Tab still moves focus.
+ * list stacks over the preview at full width; Enter and Esc still move focus.
  */
 const TWO_PANE_MIN_WIDTH = LEFT_PANE_MIN_WIDTH + 3 + 45;
 /**
@@ -62,15 +69,7 @@ export type ViewVerificationState =
 	| { status: "ok" | "warning"; detail: string }
 	| { status: "fail"; detail: string };
 
-export type ViewScrollAction =
-	| "line-up"
-	| "line-down"
-	| "page-up"
-	| "page-down"
-	| "half-up"
-	| "half-down"
-	| "top"
-	| "bottom";
+type ViewScrollAction = "line-up" | "line-down" | "page-up" | "page-down" | "top" | "bottom";
 
 export interface RenderedViewRow {
 	type: "group" | "empty" | "item";
@@ -308,7 +307,7 @@ function groupedViewRows(artifacts: ReadonlyArray<ViewArtifact>): RenderedViewRo
 	return rows;
 }
 
-export function nextContentScrollOffset(
+function nextContentScrollOffset(
 	current: number,
 	totalLines: number,
 	height: number,
@@ -316,7 +315,6 @@ export function nextContentScrollOffset(
 ): number {
 	const maxOffset = Math.max(0, totalLines - Math.max(1, height));
 	const page = Math.max(1, height - 1);
-	const half = Math.max(1, Math.floor(height / 2));
 	let next = current;
 	switch (action) {
 		case "line-up":
@@ -330,12 +328,6 @@ export function nextContentScrollOffset(
 			break;
 		case "page-down":
 			next += page;
-			break;
-		case "half-up":
-			next -= half;
-			break;
-		case "half-down":
-			next += half;
 			break;
 		case "top":
 			next = 0;
@@ -453,7 +445,7 @@ function viewFooterHint(
 		return buildHint(
 			[
 				{ key: GLYPH.upDown, verb: "select" },
-				{ key: GLYPH.leftRight, verb: "category" },
+				{ key: "Tab", verb: "category" },
 				{ key: "type", verb: "filter" },
 				{ key: "Enter", verb: "detail" },
 			],
@@ -464,7 +456,7 @@ function viewFooterHint(
 		[
 			{ key: "n/p", verb: "item" },
 			{ key: GLYPH.upDown, verb: "scroll" },
-			{ key: GLYPH.leftRight, verb: "category" },
+			{ key: "Tab", verb: "category" },
 			{ key: "PgUp/PgDn", verb: "page" },
 			{ key: "g/G", verb: "top/bottom" },
 			...(canVerify ? [{ key: "v", verb: "verify" }] : []),
@@ -475,6 +467,16 @@ function viewFooterHint(
 		"back to list",
 	);
 }
+
+/** How each grammar move scrolls the preview. */
+const CONTENT_SCROLL: Partial<Record<string, ViewScrollAction>> = {
+	up: "line-up",
+	down: "line-down",
+	pageUp: "page-up",
+	pageDown: "page-down",
+	first: "top",
+	last: "bottom",
+};
 
 export class ViewOverlayView implements Component, RowBudgetedBody {
 	private bodyRows = 0;
@@ -935,7 +937,7 @@ export class ViewOverlayView implements Component, RowBudgetedBody {
 				? narrowHeader
 					? `Preview${position}${sep}i detail`
 					: `Preview${position}${sep}n/p item${sep}i detail${sep}Esc list`
-				: `Preview${position}${sep}Enter/Tab focus`;
+				: `Preview${position}${sep}Enter focus`;
 		const header = [
 			padAnsi(
 				pancodeTheme().fg(this.focus === "content" ? "selectedOption" : "annotation", headerLabel),
@@ -1042,22 +1044,19 @@ export class ViewOverlayView implements Component, RowBudgetedBody {
 
 	handleInput(data: string): void {
 		data = localKey(data);
+		// The list's filter is a text field with focus, so the list reads the grammar as a field does.
+		const verb = pageVerb(data, this.focus === "list");
+		if (verb === "next" || verb === "previous") {
+			this.selectCategory(verb === "next" ? 1 : -1);
+			return;
+		}
 		if (
-			matchesKey(data, "tab") ||
-			matchesKey(data, "shift+tab") ||
-			(this.focus === "list" && matchesKey(data, "enter"))
+			(this.focus === "list" && verb === "select") ||
+			(this.focus === "content" && (verb === "out" || verb === "filter"))
 		) {
 			if (this.focus === "list" && !this.selectedArtifact()) return;
 			this.focus = this.focus === "list" ? "content" : "list";
 			this.options.requestRender?.();
-			return;
-		}
-		if (matchesKey(data, "left")) {
-			this.selectCategory(-1);
-			return;
-		}
-		if (matchesKey(data, "right")) {
-			this.selectCategory(1);
 			return;
 		}
 		if (this.focus === "content" && data === "i") {
@@ -1143,15 +1142,8 @@ export class ViewOverlayView implements Component, RowBudgetedBody {
 		)
 			return true;
 		const total = this.renderedContentLines(this.lastContentWidth).length;
-		let action: ViewScrollAction | null = null;
-		if (matchesKey(data, "up") || data === "k") action = "line-up";
-		else if (matchesKey(data, "down") || data === "j") action = "line-down";
-		else if (data === "\x1b[5~") action = "page-up";
-		else if (data === "\x1b[6~") action = "page-down";
-		else if (data === "\x15") action = "half-up";
-		else if (data === "\x04") action = "half-down";
-		else if (data === "g") action = "top";
-		else if (data === "G") action = "bottom";
+		const verb = pageVerb(data);
+		const action = verb === null ? undefined : CONTENT_SCROLL[verb];
 		if (!action) return false;
 		this.contentScrollOffset = nextContentScrollOffset(this.contentScrollOffset, total, bodyHeight, action);
 		this.options.requestRender?.();

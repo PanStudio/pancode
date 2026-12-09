@@ -24,14 +24,13 @@ import { dockCanvasRows } from "../dock.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
 import { scrollTranscriptPage } from "../layout.js";
 import { motionClockFor } from "../motion.js";
-import { DEFAULT_SELECT_THEME, showPancodeOverlayFrame } from "../overlay-frame.js";
+import { DEFAULT_SELECT_THEME, pageVerb, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { PERMISSION_SETTLE_MS } from "../permission-settle.js";
 import { dotSep, GLYPH, type PancodeTheme, pancodeTheme, sectionLabel, selectionRow } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTimers } from "../unattended-countdown.js";
-import { nextContentScrollOffset } from "../view/view-overlay.js";
 import { renderBody, textCaption, verdictFacts } from "./ask-user/body-layout.js";
-import { footerHint, ledgerEntries, railHint, scrollAction } from "./ask-user/hints.js";
+import { footerHint, ledgerEntries, railHint } from "./ask-user/hints.js";
 import { DEFAULT_ASK_USER_PRESENTATION, requestFactsShown, timeoutWord } from "./ask-user/presentation.js";
 import { AnswerEditor, InputTextControl, type TextControl } from "./ask-user/text-controls.js";
 import type { Mode, QuestionState } from "./ask-user-model.js";
@@ -306,18 +305,11 @@ class AskUserOverlayView implements Component {
 			if (direction !== 0 && this.deps.tui && scrollTranscriptPage(this.deps.tui, direction)) return;
 		}
 
-		// Question navigation must work from both choices and the answer editor.
-		// Bare arrows browse an empty answer; once typing starts they edit text.
-		const canBrowseWithArrows = state.mode !== "text" || !(this.text?.getText() ?? state.inputValue);
-		if (this.questions.length > 1) {
-			if (matchesKey(data, "shift+tab") || (canBrowseWithArrows && matchesKey(data, "left"))) {
-				this.goToRelativeQuestion(-1);
-				return;
-			}
-			if (matchesKey(data, "tab") || (canBrowseWithArrows && matchesKey(data, "right"))) {
-				this.goToRelativeQuestion(1);
-				return;
-			}
+		// Questions are siblings, so Tab and Shift+Tab move between them from the choices and the answer editor alike.
+		const verb = pageVerb(data, state.mode === "text");
+		if (this.questions.length > 1 && (verb === "next" || verb === "previous")) {
+			this.goToRelativeQuestion(verb === "next" ? 1 : -1);
+			return;
 		}
 
 		if (state.mode === "text") {
@@ -351,7 +343,8 @@ class AskUserOverlayView implements Component {
 			this.deps.requestRender();
 			return;
 		}
-		this.list?.handleInput(data);
+		// j and k move the options as the arrows do; the list itself reads arrows only.
+		this.list?.handleInput(verb === "up" ? "\x1b[A" : verb === "down" ? "\x1b[B" : data);
 	}
 
 	/**
@@ -448,17 +441,13 @@ class AskUserOverlayView implements Component {
 	/** True when the key belonged to the question region rather than to a control. */
 	private handleScrollInput(data: string, mode: Mode): boolean {
 		if (!this.questionOverflows) return false;
-		const action = scrollAction(data, mode);
-		if (!action) return false;
+		// Ctrl+U and Ctrl+D are line-kill in a text field, so the grammar leaves them with the input while one is focused.
+		const verb = pageVerb(data, mode === "text");
+		if (verb !== "pageUp" && verb !== "pageDown") return false;
 		// A page is the whole visible region: the question is read in screenfuls, not one overlapping line at a time.
 		const maxScroll = Math.max(0, this.questionTotalRows - this.questionRegionRows);
-		const next =
-			action === "page-up" || action === "page-down"
-				? Math.max(
-						0,
-						Math.min(maxScroll, this.questionScroll + (action === "page-up" ? -1 : 1) * Math.max(1, this.questionRegionRows)),
-					)
-				: nextContentScrollOffset(this.questionScroll, this.questionTotalRows, this.questionRegionRows, action);
+		const step = (verb === "pageUp" ? -1 : 1) * Math.max(1, this.questionRegionRows);
+		const next = Math.max(0, Math.min(maxScroll, this.questionScroll + step));
 		if (next !== this.questionScroll) {
 			this.questionScroll = next;
 			this.deps.requestRender();

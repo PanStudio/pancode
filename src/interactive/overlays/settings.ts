@@ -31,6 +31,7 @@ import {
 	fitRows,
 	type HintEntry,
 	isRowBudgeted,
+	pageVerb,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
 import { editSettingsFile } from "../settings-file-edit.js";
@@ -328,55 +329,35 @@ export class SettingsCenter implements Component {
 			this.filterInput.setValue("");
 			return;
 		}
-		if (matchesKey(data, "tab")) {
-			this.toggleLevel();
-			return;
-		}
-		if (matchesKey(data, "left")) {
-			this.level = "sections";
-			this.pendingValue = null;
-			return;
-		}
-		if (matchesKey(data, "right")) {
-			if (this.level === "sections") this.rowsFromSections = true;
-			this.level = "rows";
-			return;
-		}
-		if (kb.matches(data, "tui.select.up")) {
-			this.moveSelection(-1);
-			return;
-		}
-		if (kb.matches(data, "tui.select.down")) {
-			this.moveSelection(1);
-			return;
-		}
-		if (data === " " && this.level === "rows") {
-			this.cyclePreview();
-			return;
-		}
 		if (data === "*" && this.level === "rows") {
 			this.togglePin();
 			return;
 		}
-		if (kb.matches(data, "tui.select.confirm") || matchesKey(data, "enter")) {
-			if (this.level === "sections") {
-				this.level = "rows";
-				this.rowsFromSections = true;
-				return;
-			}
-			this.activateSelectedItem();
-			return;
-		}
-		if (kb.matches(data, "tui.select.cancel")) {
-			this.back();
-			return;
-		}
-		// Typing always filters: every printable character but Space and `*` starts the filter, in both lanes.
+		// Typing always filters: every printable character but Space and `*` starts the filter, in both lanes, so the
+		// grammar's letter aliases are typed here.
 		if (TYPED_CHARACTER.test(data) && data !== "*") {
 			this.filterDraft = "";
 			this.filterInput.setValue("");
 			this.handleFilterKey(data);
+			return;
 		}
+		// Sections are siblings and their rows one layer in: Tab moves between sections, Right or Enter goes in and Left
+		// or Backspace comes out.
+		const verb = pageVerb(data);
+		if (verb === "next" || verb === "previous" || verb === "out") this.pendingValue = null;
+		if (verb === "next" || verb === "previous") this.moveSection(verb === "next" ? 1 : -1);
+		else if (verb === "out") this.level = "sections";
+		else if (verb === "up" || verb === "down" || kb.matches(data, "tui.select.up") || kb.matches(data, "tui.select.down"))
+			this.moveSelection(verb === "up" || kb.matches(data, "tui.select.up") ? -1 : 1);
+		else if (verb === "toggle" && this.level === "rows") this.cyclePreview();
+		else if (
+			this.level === "sections" &&
+			(verb === "in" || verb === "select" || kb.matches(data, "tui.select.confirm"))
+		) {
+			this.level = "rows";
+			this.rowsFromSections = true;
+		} else if (verb === "select" || kb.matches(data, "tui.select.confirm")) this.activateSelectedItem();
+		else if (kb.matches(data, "tui.select.cancel")) this.back();
 	}
 
 	invalidate(): void {
@@ -495,7 +476,6 @@ export class SettingsCenter implements Component {
 			return buildResponsiveHint(
 				[
 					{ key: "Enter", verb: "open section", short: "open" },
-					...(twoLanes ? [{ key: "Tab", verb: "to rows", short: "rows", critical: true }] : []),
 					{ key: `${GLYPH.up}${GLYPH.down}`, verb: "section", critical: false },
 					filter,
 				],
@@ -507,7 +487,8 @@ export class SettingsCenter implements Component {
 		return buildResponsiveHint(
 			[
 				...(editable ? [{ key: "Enter", verb: "open" }] : []),
-				{ key: "Tab", verb: "to sections", short: "sections", critical: true },
+				{ key: GLYPH.left, verb: "to sections", short: "sections", critical: true },
+				{ key: "Tab", verb: "next section", short: "section", critical: false },
 				{ key: `${GLYPH.up}${GLYPH.down}`, verb: "select", critical: false },
 				...(twoLanes && previewable(item) ? [{ key: "Space", verb: "preview", critical: false }] : []),
 				...(twoLanes && isShortcutRow(item) ? [{ key: "*", verb: "pin", critical: false }] : []),
@@ -705,12 +686,6 @@ export class SettingsCenter implements Component {
 		const section = this.currentSection();
 		if (!section) return null;
 		return section.items[this.rowIndex(section.id)] ?? null;
-	}
-
-	private toggleLevel(): void {
-		if (this.level === "sections") this.rowsFromSections = true;
-		this.level = this.level === "sections" ? "rows" : "sections";
-		this.pendingValue = null;
 	}
 
 	private moveSelection(delta: -1 | 1): void {

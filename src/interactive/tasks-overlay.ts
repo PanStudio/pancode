@@ -23,7 +23,14 @@ import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { stampLocal } from "./format-time.js";
 import type { RowBudgetedBody } from "./overlay-frame.js";
-import { buildHint, cutRowWithEllipsis, fitRow, selectionMark, showPancodeOverlayFrame } from "./overlay-frame.js";
+import {
+	buildHint,
+	cutRowWithEllipsis,
+	fitRow,
+	pageVerb,
+	selectionMark,
+	showPancodeOverlayFrame,
+} from "./overlay-frame.js";
 import { confirmOnceRail } from "./overlays/confirm-once.js";
 import type { PancodeToken } from "./theme/index.js";
 import { GLYPH, onRaisedTheme, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
@@ -1109,25 +1116,23 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		const state = this.state();
 		const rows = selectableRows(state);
 		this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, Math.max(0, rows.length - 1)));
-		if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) {
-			this.page(matchesKey(data, "pageDown") ? 1 : -1);
+		const verb = pageVerb(data);
+		if (verb === "pageUp" || verb === "pageDown") {
+			this.page(verb === "pageDown" ? 1 : -1);
 			return;
 		}
 		if (rows.length === 0) return;
-		if (matchesKey(data, "up") || data === "k") {
-			this.select(this.selectedIndex - 1, rows.length);
+		const step = { up: this.selectedIndex - 1, down: this.selectedIndex + 1, first: 0, last: rows.length - 1 };
+		if (verb === "up" || verb === "down" || verb === "first" || verb === "last") {
+			this.select(step[verb], rows.length);
 			return;
 		}
-		if (matchesKey(data, "down") || data === "j") {
-			this.select(this.selectedIndex + 1, rows.length);
-			return;
-		}
-		if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
-			this.select(sectionJumpIndex(rows, this.selectedIndex, matchesKey(data, "tab") ? 1 : -1), rows.length);
+		if (verb === "next" || verb === "previous") {
+			this.select(sectionJumpIndex(rows, this.selectedIndex, verb === "next" ? 1 : -1), rows.length);
 			return;
 		}
 		const selected = rows[this.selectedIndex];
-		const enter = matchesKey(data, "enter") || data === "\n";
+		const enter = verb === "select" || verb === "in" || data === "\n";
 		if (selected?.kind === "settled" && enter) {
 			this.showSettled = !this.showSettled;
 			this.followSelection = true;
