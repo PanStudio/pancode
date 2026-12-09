@@ -1,4 +1,4 @@
-From e892330b796d045c14f413286cec8f0e1d3d3c36 Mon Sep 17 00:00:00 2001
+From 8b3cba120418caec225be1be80b8b5076a4b36fc Mon Sep 17 00:00:00 2001
 From: PanTerm Builder <panterm@pancode.dev>
 Date: Tue, 8 Dec 2026 19:30:00 -0600
 Subject: [PATCH] panterm: local control channel to list, open, type into and
@@ -35,15 +35,19 @@ What PanCode gets:
 - The event loop answers every request (RioEvent::PantermControl), so the
   channel threads never touch tab state. 0009's window reveal moves into
   panterm_control.rs so focus and the tray share it.
+- Application::exiting ends the process with std::process::exit, so cleanup
+  after application.run never ran: the socket and 0009's tray icon are now
+  removed in exiting, and Quit no longer leaves the icon in the notification
+  area until the pointer passes over it.
 ---
  frontends/rioterm/Cargo.toml             |   2 +
- frontends/rioterm/src/application.rs     |  23 +-
+ frontends/rioterm/src/application.rs     |  25 +-
  frontends/rioterm/src/context/mod.rs     |   5 +-
- frontends/rioterm/src/main.rs            |   8 +
+ frontends/rioterm/src/main.rs            |  11 +-
  frontends/rioterm/src/panterm_control.rs | 517 +++++++++++++++++++++++
  frontends/rioterm/src/panterm_tray.rs    |   4 +-
  rio-vt/src/event/mod.rs                  |   6 +
- 7 files changed, 544 insertions(+), 21 deletions(-)
+ 7 files changed, 546 insertions(+), 24 deletions(-)
  create mode 100644 frontends/rioterm/src/panterm_control.rs
 
 diff --git a/frontends/rioterm/Cargo.toml b/frontends/rioterm/Cargo.toml
@@ -60,7 +64,7 @@ index 3514420..97f65a2 100644
      "Win32_UI_Shell",
      "Win32_UI_WindowsAndMessaging",
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index eb455a6..7ab0581 100644
+index eb455a6..d391ca9 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -822,24 +822,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
@@ -99,11 +103,13 @@ index eb455a6..7ab0581 100644
              RioEventType::Rio(RioEvent::GlyphProtocolInstalled {
                  route_id,
                  registry,
-@@ -2610,6 +2596,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2610,6 +2596,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          // replace it with a safe no-op placeholder.
          self.router.clipboard = Clipboard::new_nop();
  
 +        crate::panterm_control::remove();
++        #[cfg(windows)]
++        crate::panterm_tray::remove();
          std::process::exit(0);
      }
  }
@@ -131,7 +137,7 @@ index 6dcfefd..2ebf38c 100644
              Some((program, args)) => (program.as_deref(), args.as_slice()),
              None => (
 diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
-index ea08f92..02c2aa4 100644
+index ea08f92..437e12a 100644
 --- a/frontends/rioterm/src/main.rs
 +++ b/frontends/rioterm/src/main.rs
 @@ -17,6 +17,7 @@ mod messenger;
@@ -163,6 +169,16 @@ index ea08f92..02c2aa4 100644
  
      let app_id = args.window_options.terminal_options.app_id;
  
+@@ -255,9 +263,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     );
+     let _ = application.run(window_event_loop);
+ 
+-    #[cfg(windows)]
+-    panterm_tray::remove();
+-
+     #[cfg(windows)]
+     unsafe {
+         FreeConsole();
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
 index 0000000..10859f4
