@@ -2,7 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepEqual, equal, match, throws } from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	statSync,
+	symlinkSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { it } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -19,6 +28,7 @@ import {
 	moveGoalMember,
 	requireJoinableThread,
 	threadForMember,
+	threadSettingsLayer,
 } from "../../src/domains/session/thread-store.js";
 import { forkSessionAtRest } from "../../src/domains/session/tree/fork.js";
 import { readSessionMeta, sessionPaths } from "../../src/engine/session.js";
@@ -119,11 +129,13 @@ it("moves a session this process holds through its writer, and refuses stale and
 
 it("homes an implicit goal in its cwd, written only when first materialized; folders and config edit under the lock", async (t) => {
 	const { dir } = await isolatePancodeEnvForTest(t, "goal-folders-");
-	const home = realpathSync(dir);
-	const extra = join(home, "extra");
-	mkdirSync(extra);
+	const home = join(realpathSync(dir), "home");
+	const extra = join(realpathSync(dir), "extra");
+	const elsewhere = join(realpathSync(dir), "elsewhere");
+	for (const folder of [home, extra, elsewhere]) mkdirSync(folder);
 	const s = startSession({ cwd: home });
-	await s.writer.close();
+	const mover = startSession({ cwd: elsewhere });
+	await Promise.all([s.writer.close(), mover.writer.close()]);
 	const member = onDisk(s.meta.id);
 	const synthetic = threadForMember(member);
 	deepEqual([synthetic.revision, synthetic.resources], [0, { folders: [home] }]);
@@ -135,8 +147,21 @@ it("homes an implicit goal in its cwd, written only when first materialized; fol
 	throws(() => editMemberGoal({ ...ref(member), revision: 0 }, { kind: "detach", folder: extra }), GoalChangedError);
 	const missing = join(home, "missing");
 	throws(() => editMemberGoal(ref(member), { kind: "attach", folder: missing }), new RegExp(missing));
+	throws(() => editMemberGoal(ref(member), { kind: "attach", folder: join(dir, "state") }), /PanCode's own folders/);
 	throws(() => editMemberGoal(ref(member), { kind: "config", config: { autonomy: "max" as never } }), /autonomy/);
 	equal(editMemberGoal(ref(member), { kind: "config", config: { autonomy: "default" } }).config?.autonomy, "default");
+
+	// A session moved in from another folder gains the attached folder as a root, never the goal's home.
+	moveGoalMember(ref(onDisk(mover.meta.id)), ref(member), true);
+	deepEqual(threadSettingsLayer(onDisk(mover.meta.id), elsewhere)?.roots, [extra]);
+	deepEqual(threadSettingsLayer(member, home)?.roots, [extra]);
+
+	// A goal saved without folders is homed in its founder's folder, whoever edits it.
+	const file = join(threadsDir(), `${attached.id}.json`);
+	const { resources: _resources, ...bare } = JSON.parse(readFileSync(file, "utf8"));
+	writeFileSync(file, JSON.stringify(bare));
+	const from = onDisk(mover.meta.id);
+	deepEqual(editMemberGoal(ref(from), { kind: "attach", folder: extra }).resources, { folders: [home, extra] });
 
 	editMemberGoal(ref(member), { kind: "detach", folder: home });
 	deepEqual(editMemberGoal(ref(member), { kind: "detach", folder: extra }).resources, { folders: [] });

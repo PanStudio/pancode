@@ -346,7 +346,7 @@ describe("settings authority", () => {
 		match(issue?.message ?? "", /allowUnsandboxed is set only in user settings/u);
 	});
 
-	it("a goal thread's config layers above project local slot by slot, yolo needs acceptance, and none changes nothing", async (t) => {
+	it("a goal thread's config layers above project local slot by slot in every preset, yolo needs acceptance, and none changes nothing", async (t) => {
 		const home = await isolatePancodeEnv("pancode-thread-layer-");
 		t.after(() => {
 			setThreadSettingsSource(null);
@@ -357,7 +357,7 @@ describe("settings authority", () => {
 		mkdirSync(join(home.dir, "config"), { recursive: true });
 		writeFileSync(
 			join(home.dir, "config", "settings.yaml"),
-			`version: 2\nconnections:\n  - { id: gw, runtime: litellm, url: http://192.0.2.1:4000, defaultModel: m }\npresets:\n  use: p\n  p: { chat: gw/a, memory: gw/b }\nsafety:\n  autonomy: default\n  scratchRoots: [${home.dir}/scratch]\n`,
+			`version: 2\nconnections:\n  - { id: gw, runtime: litellm, url: http://192.0.2.1:4000, defaultModel: m }\npresets:\n  use: p\n  p: { chat: gw/a, memory: gw/b }\n  q: { chat: gw/d }\nsafety:\n  autonomy: default\n  scratchRoots: [${home.dir}/scratch]\n`,
 		);
 		const before = readLayeredSettings(workspace);
 		setThreadSettingsSource(() => null);
@@ -369,6 +369,8 @@ describe("settings authority", () => {
 		const layered = readLayeredSettings(workspace);
 		const preset = layered.settings.presets.p as Record<string, string>;
 		deepStrictEqual([preset.chat, preset.memory], ["gw/c:high", "gw/b"]);
+		// A session-scope /preset q still routes the thread's slots.
+		strictEqual((layered.settings.presets.q as Record<string, string>).chat, "gw/c:high");
 		strictEqual(layered.sources["presets.p.chat"], "thread");
 		strictEqual(layered.settings.safety.autonomy, "default");
 		ok(layered.issues.some((issue) => issue.origin === "thread" && issue.path === "safety.autonomy"));
