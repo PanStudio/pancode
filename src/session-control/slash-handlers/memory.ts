@@ -11,7 +11,7 @@ function formatRunVerificationBlock(runId: string, result: SlashRunVerification)
 	const verdict = result.ok
 		? (result.verificationSummary ?? result.trustSummary ?? "run seal verified; result validation unknown")
 		: `failed. ${result.reason}`;
-	return `Verification for ${runId}: ${verdict}\n/view run:${runId} · press i for full details and checks.`;
+	return `Verification for ${runId}: ${verdict}\n/views run:${runId} · press i for full details and checks.`;
 }
 
 export const MEMORY_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
