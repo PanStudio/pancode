@@ -33,7 +33,7 @@ import { modelNickname } from "../theme/labels.js";
 import type { ChatPanelScope } from "./scope.js";
 
 export function createChatEvents(scope: ChatPanelScope) {
-	const { transcript, liveReceipts, now, stamp, messageConnection } = scope;
+	const { transcript, toolCallIds, liveReceipts, now, stamp, messageConnection } = scope;
 	const { markDirty, invalidateEntryCache } = scope.cache;
 	const { trackReceipt } = scope.receipts;
 	const {
@@ -181,7 +181,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 			if (block === null || typeof block !== "object" || Array.isArray(block)) return;
 			const streamed = block as { type?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
 			if (streamed.type !== "toolCall" || typeof streamed.id !== "string" || streamed.id.length === 0) return;
-			const owner = findToolSegmentOwner(transcript, streamed.id);
+			const owner = toolCallIds.has(streamed.id) ? findToolSegmentOwner(transcript, streamed.id) : undefined;
 			const existing = owner?.segment;
 			if (existing && !existing.finished && !existing.executionStarted) {
 				if (owner) invalidateEntryCache(owner.entry);
@@ -204,6 +204,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 					argsComplete: assistantEvent.type === "toolcall_end",
 					isError: false,
 				});
+				toolCallIds.add(streamed.id);
 			}
 			markDirty();
 			return;

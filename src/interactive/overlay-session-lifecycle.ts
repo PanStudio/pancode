@@ -13,7 +13,7 @@ import {
 	type HandoffServiceDeps,
 	prepareHandoff,
 } from "../domains/session/handoff-service.js";
-import { sessionWithMissingCwd } from "../domains/session/history.js";
+import { listSessionMetasForCwd, sessionListingFor, sessionWithMissingCwd } from "../domains/session/history.js";
 import {
 	formatUnreadableSessionMessage,
 	type SessionContract,
@@ -56,7 +56,7 @@ export interface OverlaySessionLifecycleDeps {
 	chatPanel: ChatPanel;
 	/** The one transcript reset: the panel plus every view folded alongside it. */
 	resetTranscript(): void;
-	readStructuredEntries(sessionId: string): SessionEntry[];
+	readStructuredEntries(sessionId: string): ReadonlyArray<SessionEntry>;
 	getSlashNotice(): SlashCommandContext["notice"];
 	onResumeSession?(sessionId: string): void;
 	onForkSession?(parentTurnId: string, input?: { cwd?: string }): void;
@@ -152,6 +152,20 @@ function readSessionListing(session: SessionContract): SessionListing {
 	return session.listing ? session.listing() : { sessions: [...session.history()], unreadable: [] };
 }
 
+/**
+ * `/resume <target>` without the project's full listing: meta.json names every session, as `pancode run --resume`
+ * resolves it, and only the target's ledger is read. Anything but one readable hit returns null so the caller takes
+ * the full listing, and misses, ambiguity and unreadable sessions read exactly as they did.
+ */
+function readTargetListing(session: SessionContract, target: string): { id: string; listing: SessionListing } | null {
+	const cwd = session.current()?.cwd ?? process.cwd();
+	const match = resolveSessionTarget(listSessionMetasForCwd(cwd), target);
+	if (!("id" in match)) return null;
+	const listing = sessionListingFor(cwd, match.id);
+	const hit = listing.sessions[0];
+	return hit && (hit.id.startsWith(target) || hit.name === target) ? { id: hit.id, listing } : null;
+}
+
 /** Hand the handoff document to `$EDITOR`, or say why it could not go. */
 function editHandoffDocument(deps: OverlaySessionLifecycleDeps, current: string): string | null {
 	const resolve = deps.resolveEditor ?? resolveExternalEditor;
@@ -174,7 +188,11 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 	 * session total and the last-turn line are read off the same lineage in the
 	 * same call, so a switch cannot move one and leave the other behind.
 	 */
-	function rescopeToBranch(session: SessionContract, turns: SessionEntry[], leafTurnId: string | null): void {
+	function rescopeToBranch(
+		session: SessionContract,
+		turns: ReadonlyArray<SessionEntry>,
+		leafTurnId: string | null,
+	): void {
 		const defaults = sessionUsageDefaults(session);
 		deps.sessionUsage?.resetSession(defaults.sessionId);
 		deps.setLastTurnSummary?.(lastTurnSummaryFromLedger(turns, defaults, leafTurnId));
@@ -295,9 +313,10 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		}
 		const session = deps.session;
 		const preResumeSessionId = session.current()?.id ?? null;
-		const listed = readSessionListing(session);
+		const targeted = target !== undefined ? readTargetListing(session, target) : null;
+		const listed = targeted?.listing ?? readSessionListing(session);
 		if (target !== undefined) {
-			const match = resolveSessionTarget(listed.sessions, target);
+			const match = targeted ?? resolveSessionTarget(listed.sessions, target);
 			// No selector lists a session whose directory is gone; its exact id still resumes it (C199).
 			const id = "id" in match ? match.id : sessionWithMissingCwd(target)?.id;
 			if (id !== undefined) {
@@ -369,7 +388,15 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 					// abandoned turns.
 					rescopeToBranch(session, turns, turnId);
 					// The transcript just shrank to the chosen turn; say why, and that nothing was lost.
-					const later = (session.tree()?.nodesById[turnId]?.children.length ?? 0) > 0;
+					// A turn has later turns when a message, compaction or branch row hangs from it; only a legacy
+					// tree.json session, which has no message rows, needs the full snapshot to say so.
+					const later = turns.some((entry) => entry.kind === "message")
+						? turns.some(
+								(entry) =>
+									entry.parentTurnId === turnId &&
+									(entry.kind === "message" || entry.kind === "compactionSummary" || entry.kind === "branchSummary"),
+							)
+						: (session.tree()?.nodesById[turnId]?.children.length ?? 0) > 0;
 					deps.notify(
 						"info",
 						later

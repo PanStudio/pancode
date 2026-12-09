@@ -120,7 +120,7 @@ export interface OverlayLifecycleRuntimeDeps {
 	/** Keep the same terminal owner suspended until setup releases stdin. */
 	suspendTerminalAsync?: <T>(run: () => Promise<T>) => Promise<T>;
 	io: import("../session-control/slash-command-types.js").RunIo;
-	readStructuredEntries: (sessionId: string) => import("../domains/session/index.js").SessionEntry[];
+	readStructuredEntries: (sessionId: string) => ReadonlyArray<import("../domains/session/index.js").SessionEntry>;
 	announceTaskMemorySeedOffer: () => void;
 	/** Rescopes the footer's last-turn line when a session overlay changes the branch. */
 	setLastTurnSummary?: (summary: import("./status/index.js").TurnSummary | null) => void;

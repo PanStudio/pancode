@@ -57,20 +57,36 @@ export function renameSessionAtRest(sessionId: string, name: string): PancodeSes
 		const meta = readSessionMeta(sessionId) as SessionMeta;
 		const owner = sessionLiveOwner(meta);
 		if (owner) return owner;
-		const entry: SessionInfoEntry = {
-			kind: "sessionInfo",
-			turnId: newTurnId(),
-			parentTurnId: null,
-			timestamp: new Date().toISOString(),
-			name,
-		};
-		appendEntryToSessionFile(sessionId, entry);
-		const trimmed = name.trim();
-		if (trimmed) meta.name = trimmed;
-		else delete meta.name;
-		atomicWrite(metaPath, JSON.stringify(meta, null, 2), SESSION_FILE_MODE);
+		writeSessionName(sessionId, metaPath, meta, name);
 		return null;
 	});
+}
+
+/**
+ * Name a session this process does not hold, such as another conversation an ACP client labels. The name lands in
+ * meta.json as well as the ledger, because `/resume <name>` and `run --resume` resolve names from meta.json (#443).
+ */
+export function nameOtherSession(sessionId: string, name: string): void {
+	const metaPath = sessionPaths(readSessionMeta(sessionId)).meta;
+	withStateFileLockSync(metaPath, () =>
+		writeSessionName(sessionId, metaPath, readSessionMeta(sessionId) as SessionMeta, name),
+	);
+}
+
+/** The ledger's name entry and meta.json's name, written together under the caller's state lock (#443). */
+function writeSessionName(sessionId: string, metaPath: string, meta: SessionMeta, name: string): void {
+	const entry: SessionInfoEntry = {
+		kind: "sessionInfo",
+		turnId: newTurnId(),
+		parentTurnId: null,
+		timestamp: new Date().toISOString(),
+		name,
+	};
+	appendEntryToSessionFile(sessionId, entry);
+	const trimmed = name.trim();
+	if (trimmed) meta.name = trimmed;
+	else delete meta.name;
+	atomicWrite(metaPath, JSON.stringify(meta, null, 2), SESSION_FILE_MODE);
 }
 
 type SessionRemovalRefusal =

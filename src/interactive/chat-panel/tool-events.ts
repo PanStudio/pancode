@@ -13,12 +13,14 @@ import { approvalAxisText } from "../renderers/tool-approval-cards.js";
 import type { ChatPanelScope } from "./scope.js";
 
 export function createChatToolEvents(scope: ChatPanelScope) {
-	const { transcript, now, stamp } = scope;
+	const { transcript, toolCallIds, now, stamp } = scope;
 	const { invalidateEntryCache, markDirty } = scope.cache;
 	const { settleQueuedRows } = scope.workers;
 	const { startEditPreview, settleUnfinishedToolSegment, ensureAssistant, closeOpenThinking } = scope.segments;
 	const onToolExecutionStart = (event: Extract<ChatLoopEvent, { type: "tool_execution_start" }>): void => {
-		const streamedOwner = findToolSegmentOwner(transcript, event.toolCallId);
+		const streamedOwner = toolCallIds.has(event.toolCallId)
+			? findToolSegmentOwner(transcript, event.toolCallId)
+			: undefined;
 		if (streamedOwner !== undefined && !streamedOwner.segment.finished && !streamedOwner.segment.executionStarted) {
 			invalidateEntryCache(streamedOwner.entry);
 			const streamed = streamedOwner.segment;
@@ -36,10 +38,14 @@ export function createChatToolEvents(scope: ChatPanelScope) {
 		// prior same-id segment unsettled (its end matches the first segment
 		// on lookup). Settle any such orphan now, wherever it lives, so it
 		// does not linger as a counting running line while this call runs.
-		for (const entry of transcript) {
-			if (entry.role !== "assistant") continue;
-			for (const seg of entry.segments) {
-				if (seg.kind === "tool" && seg.id === event.toolCallId && !seg.finished) settleUnfinishedToolSegment(seg);
+		// The owner lookup prefers an unfinished segment, so only an
+		// unfinished owner means there is one to settle.
+		if (streamedOwner !== undefined && !streamedOwner.segment.finished) {
+			for (const entry of transcript) {
+				if (entry.role !== "assistant") continue;
+				for (const seg of entry.segments) {
+					if (seg.kind === "tool" && seg.id === event.toolCallId && !seg.finished) settleUnfinishedToolSegment(seg);
+				}
 			}
 		}
 		const assistant = ensureAssistant();
@@ -61,6 +67,7 @@ export function createChatToolEvents(scope: ChatPanelScope) {
 			isError: false,
 			startedAtMs: now(),
 		});
+		toolCallIds.add(event.toolCallId);
 		markDirty();
 	};
 

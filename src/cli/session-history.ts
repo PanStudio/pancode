@@ -7,11 +7,11 @@
  *
  * | Leaf                                                      | Writes                  | Live owner (6.7)   | Exits                                  |
  * |-----------------------------------------------------------|-------------------------|--------------------|----------------------------------------|
- * | history [--all-projects] [--limit N] [--json]             | nothing                 | reported as `live` | 0; 2 usage                             |
- * | show <s> [--all-projects] [--transcript] [--json]         | nothing                 | allowed            | 0; 1 not_found/ambiguous; 2 usage      |
+ * | history [--all-projects] [--limit N] [--json]             | the listing cache only  | reported as `live` | 0; 2 usage                             |
+ * | show <s> [--all-projects] [--transcript] [--json]         | the listing cache only  | allowed            | 0; 1 not_found/ambiguous; 2 usage      |
  * | export <s> [--format md|html|jsonl] [--out p] [--json]    | the export file only    | allowed            | 0; 1 not_found/ambiguous/io; 2 usage   |
  * | prompts [<s>] [--out p] [--all-projects] [--json]         | the prompts file only   | allowed            | 0; 1 not_found/ambiguous/io; 2 usage   |
- * | artifacts <s> [read <id>] [--all-projects] [--json]       | nothing                 | allowed            | 0; 1 not_found/ambiguous; 2 usage      |
+ * | artifacts <s> [read <id>] [--all-projects] [--json]       | the listing cache only  | allowed            | 0; 1 not_found/ambiguous; 2 usage      |
  * | rename <s> <name> [--json]                                | name entry and meta.json| 1 session_live     | 0; 1 not_found/ambiguous; 2 usage      |
  * | fork <s> [--at <turnId>] [--name <n>] [--json]            | a new session           | allowed            | 0; 1 not_found/ambiguous/io; 2 usage   |
  * | remove <s> [--yes] [--json]                               | removes the session     | 1 session_live     | 0; 1 not_found/ambiguous/session_has_children/declined; 2 usage/confirmation_required |
@@ -21,6 +21,10 @@
  * every session of this directory, oldest first, so a project worked over several sessions has one prompt list. `--all-projects`
  * widens reads only and is refused with exit 2 on rename, fork, remove and compact. `--yes` skips remove's question and never
  * overrides `session_live` or `session_has_children`.
+ *
+ * The listing cache is the disposable per-project file `session-listings/<cwdHash>.json` under the cache root. Every leaf
+ * that lists sessions or resolves `<s>` refreshes it, so a later listing parses only the ledgers that changed; `remove`
+ * drops the removed session's row from it.
  *
  * compact (SPEC L3c) boots a headless session on `<s>` that sends no turn and runs the `/context compact` summarizer
  * once (`runHeadlessCompaction`). `before` and `after` count the entries the next resumed request replays; an exit 0

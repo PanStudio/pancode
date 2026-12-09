@@ -29,8 +29,12 @@ import { operatorTextOfUserPayload } from "../history.js";
  */
 const TURN_PREVIEW_MAX_CHARS = 60;
 
-/** Head of a payload scanned for a preview: room for ANSI codes and whitespace runs that collapse away. */
+/** Most of a payload scanned for a preview: room for ANSI codes and whitespace runs that collapse away. */
 const SANITIZE_SCAN_CHARS = 4096;
+/** The first head cleaned; it doubles up to {@link SANITIZE_SCAN_CHARS} while the cleaned text is too short. */
+const SANITIZE_FIRST_CHARS = 256;
+/** Cleaned characters kept past the row, so a remnant of an escape or sentinel cut at the head's end is never shown. */
+const SANITIZE_CUT_SLACK = 64;
 
 /** Minimal turn shape buildTurnPreview accepts. */
 type TurnPreviewInput = Pick<PancodeTurnRecord, "kind" | "payload">;
@@ -65,12 +69,16 @@ function collapseSingleLine(text: string): string {
  * shows up in a row. Order matters: ANSI removal must run before whitespace
  * collapse because some CSI sequences embed literal spaces.
  */
-function sanitize(text: string): string {
+function sanitize(text: string, want: number): string {
 	// Previews are clamped to a few dozen characters, so only a bounded head
 	// is cleaned; scanning a megabyte payload for a 60-character row made
-	// every /tree snapshot linear in transcript size.
-	const head = text.length > SANITIZE_SCAN_CHARS ? text.slice(0, SANITIZE_SCAN_CHARS) : text;
-	return collapseSingleLine(stripTokenizerSentinels(stripAnsi(head)));
+	// every /tree snapshot linear in transcript size, and cleaning 4 KB of
+	// every turn was still most of a /tree open on a long session.
+	for (let window = SANITIZE_FIRST_CHARS; ; window *= 2) {
+		const head = text.length > window ? text.slice(0, window) : text;
+		const clean = collapseSingleLine(stripTokenizerSentinels(stripAnsi(head)));
+		if (head === text || window >= SANITIZE_SCAN_CHARS || clean.length > want + SANITIZE_CUT_SLACK) return clean;
+	}
 }
 
 function clamp(text: string, max: number): string {
@@ -84,15 +92,15 @@ function clamp(text: string, max: number): string {
  * Payloads may be bare strings, objects with a text property, or pi-ai
  * content blocks. Returns null when no usable text is found.
  */
-function extractPlainText(payload: unknown): string | null {
+function extractPlainText(payload: unknown, want: number): string | null {
 	if (typeof payload === "string") {
-		const sanitized = sanitize(payload);
+		const sanitized = sanitize(payload, want);
 		return sanitized.length > 0 ? sanitized : null;
 	}
 	if (!payload || typeof payload !== "object") return null;
 	const obj = payload as Record<string, unknown>;
 	if (typeof obj.text === "string") {
-		const sanitized = sanitize(obj.text);
+		const sanitized = sanitize(obj.text, want);
 		if (sanitized.length > 0) return sanitized;
 	}
 	if (Array.isArray(obj.content)) {
@@ -103,7 +111,7 @@ function extractPlainText(payload: unknown): string | null {
 			if (b.type === "text" && typeof b.text === "string") parts.push(b.text);
 		}
 		if (parts.length > 0) {
-			const sanitized = sanitize(parts.join(" "));
+			const sanitized = sanitize(parts.join(" "), want);
 			if (sanitized.length > 0) return sanitized;
 		}
 	}
@@ -116,7 +124,7 @@ function extractPlainText(payload: unknown): string | null {
  * tool argument shapes route to their natural identifier; everything else
  * falls back to the first scalar arg.
  */
-function pickToolArg(toolName: string, args: unknown): string {
+function pickToolArg(toolName: string, args: unknown, want: number): string {
 	if (!args || typeof args !== "object") return "";
 	const a = args as Record<string, unknown>;
 	const preferred: Record<string, ReadonlyArray<string>> = {
@@ -135,12 +143,12 @@ function pickToolArg(toolName: string, args: unknown): string {
 	const order = preferred[toolName] ?? [];
 	for (const key of order) {
 		const value = a[key];
-		if (typeof value === "string" && value.length > 0) return sanitize(value);
+		if (typeof value === "string" && value.length > 0) return sanitize(value, want);
 		if (typeof value === "number") return String(value);
 	}
 	// Fallback: first scalar arg, in declaration order.
 	for (const [, value] of Object.entries(a)) {
-		if (typeof value === "string" && value.length > 0) return sanitize(value);
+		if (typeof value === "string" && value.length > 0) return sanitize(value, want);
 		if (typeof value === "number" || typeof value === "boolean") return String(value);
 	}
 	return "";
@@ -165,7 +173,7 @@ interface ToolResultShape {
 	text: string;
 }
 
-function extractToolResult(payload: unknown): ToolResultShape | null {
+function extractToolResult(payload: unknown, want: number): ToolResultShape | null {
 	if (!payload || typeof payload !== "object") return null;
 	const p = payload as Record<string, unknown>;
 	if (!("toolCallId" in p) && !("result" in p) && !("isError" in p)) return null;
@@ -188,7 +196,7 @@ function extractToolResult(payload: unknown): ToolResultShape | null {
 		}
 	}
 	if (text.length === 0 && typeof p.errorMessage === "string") text = p.errorMessage;
-	return { isError, text: sanitize(text) };
+	return { isError, text: sanitize(text, want) };
 }
 
 /**
@@ -216,11 +224,11 @@ function buildTurnPreview(turn: TurnPreviewInput, max: number = TURN_PREVIEW_MAX
 	switch (turn.kind) {
 		case "user": {
 			const text = operatorTextOfUserPayload(turn.payload);
-			return text === null ? "(empty)" : clamp(sanitize(text), budget);
+			return text === null ? "(empty)" : clamp(sanitize(text, budget), budget);
 		}
 		case "assistant": {
 			const stop = assistantStopMarker(turn.payload);
-			const text = extractPlainText(turn.payload);
+			const text = extractPlainText(turn.payload, budget);
 			if (text !== null) return clamp(text, budget);
 			if (stop !== null) return stop;
 			// No text content: typically a tool-call-only turn or a streaming
@@ -259,13 +267,13 @@ function buildTurnPreview(turn: TurnPreviewInput, max: number = TURN_PREVIEW_MAX
 			const shown = displayToolCall(wire.toolName, wire.args);
 			const call = { toolName: shown.toolName, args: shown.viaGateway ? shown.args : wire.args };
 			const via = shown.viaGateway ? " via gateway" : "";
-			const arg = pickToolArg(call.toolName, call.args);
+			const arg = pickToolArg(call.toolName, call.args, budget);
 			const inner = arg.length > 0 ? `"${clamp(arg, Math.max(8, budget - call.toolName.length - via.length - 4))}"` : "";
 			const composed = `${call.toolName}(${inner})${via}`;
 			return clamp(composed, budget);
 		}
 		case "tool_result": {
-			const result = extractToolResult(turn.payload);
+			const result = extractToolResult(turn.payload, budget);
 			if (!result) return "(empty)";
 			const status = result.isError ? "err" : "ok";
 			const head = `[${status}]`;
@@ -274,7 +282,7 @@ function buildTurnPreview(turn: TurnPreviewInput, max: number = TURN_PREVIEW_MAX
 			return `${head} ${clamp(result.text, remaining)}`;
 		}
 		case "system": {
-			const text = extractPlainText(turn.payload);
+			const text = extractPlainText(turn.payload, budget);
 			return text === null ? "(system)" : clamp(text, budget);
 		}
 		case "checkpoint":
@@ -289,7 +297,7 @@ function terminalToolName(payload: unknown): string | null {
 	if (!payload || typeof payload !== "object") return null;
 	const p = payload as { terminalToolResult?: unknown; toolName?: unknown };
 	if (p.terminalToolResult !== true || typeof p.toolName !== "string") return null;
-	return extractPlainText(payload) === null ? p.toolName : null;
+	return extractPlainText(payload, 0) === null ? p.toolName : null;
 }
 
 /**
@@ -308,7 +316,7 @@ export function buildEntryPreviews(
 			seen.add(id);
 			const entry = byId.get(id);
 			if (entry?.kind !== "message" || entry.role === "user") return null;
-			if (entry.role === "assistant" && extractPlainText(entry.payload) !== null) return entry;
+			if (entry.role === "assistant" && extractPlainText(entry.payload, 0) !== null) return entry;
 			id = entry.parentTurnId;
 		}
 		return null;

@@ -72,7 +72,7 @@ export function continuityRenderTime(messages: ReadonlyArray<AgentMessage> | und
 /**
  * Derive replay ownership from the open session.
  *
- * `meta.parentSessionId` and `meta.parentTurnId` are what `enrichForkMeta`
+ * `meta.parentSessionId` and `meta.parentTurnId` are what `startForkChild`
  * stamps on a child, and together they are the fork binding. The header's
  * `parentSession` is a path to the parent's ledger, a different fact, and is
  * deliberately not used as a session id. A session with no fork pointers

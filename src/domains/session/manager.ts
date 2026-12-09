@@ -59,6 +59,8 @@ interface StartSessionInput {
 	model?: string | null;
 	connection?: string | null;
 	workspace?: SessionMeta["workspace"];
+	/** A fork's parent pointers and inherited name, published with the child's first meta.json write. */
+	fork?: Pick<SessionMeta, "parentSessionId" | "parentTurnId" | "name">;
 	initialEntries?: ReadonlyArray<unknown>;
 	parentSession?: string;
 	parentTurnId?: string;
@@ -79,7 +81,9 @@ function engineCreateInput(input: StartSessionInput) {
 		cwd: input.cwd,
 		model: input.model ?? null,
 		connection: input.connection ?? null,
-		...(input.workspace !== undefined ? { metaExtras: { workspace: input.workspace } } : {}),
+		...(input.workspace !== undefined || input.fork !== undefined
+			? { metaExtras: { ...input.fork, ...(input.workspace !== undefined ? { workspace: input.workspace } : {}) } }
+			: {}),
 		...(input.initialEntries !== undefined ? { initialEntries: input.initialEntries } : {}),
 		...(input.parentSession !== undefined ? { parentSession: input.parentSession } : {}),
 		...(input.parentTurnId !== undefined ? { parentTurnId: input.parentTurnId } : {}),

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { forgetExtensionSessionState } from "../../../core/extension-session-files.js";
 import { scheduleProviderCheckpointPrune } from "../../../core/provider-checkpoint.js";
 import { withStateFileLockSync } from "../../../core/state-file-lock.js";
@@ -25,6 +25,7 @@ import { collectSessionEntries } from "../compaction/session-entries.js";
 import type { SessionMeta } from "../contract.js";
 import type { SessionEntry, SessionInfoEntry } from "../entries.js";
 import { pruneSessionLedgers } from "../ledger-retention.js";
+import { forgetCachedListing } from "../listing-cache.js";
 
 /**
  * Domain-level tree-file helpers. Operates directly on the on-disk artifacts
@@ -130,6 +131,7 @@ export function removeSessionDirectory(sessionId: string, closing?: PancodeSessi
 	// The record is already gone under the claim lock; removal needs no lock.
 	rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 	rmSync(join(pancodeStateDir(), "memory", "banks", `${sessionId}.json`), { force: true });
+	forgetCachedListing(basename(dirname(dir)), sessionId);
 	forgetExtensionSessionState(pancodeStateDir(), sessionId);
 	// An undeletable ledger stays; nothing reads it once no session descends from it.
 	void pruneSessionLedgers(pancodeStateDir(), sessionId).catch(() => {});
