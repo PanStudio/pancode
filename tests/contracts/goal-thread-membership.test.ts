@@ -47,6 +47,7 @@ it("reads a legacy singleton without writes; a fork and a restart keep the found
 	const { next } = forkSessionAtRest(parent.meta.id);
 	await next.writer.close();
 	equal(onDisk(next.meta.id).threadId, goal.id);
+	equal(statSync(threadsDir()).mode & 0o777, 0o700);
 	equal(threadForMember(onDisk(next.meta.id)).revision, 1);
 	equal(onDisk(parent.meta.id).threadId, undefined);
 	const resumed = resumeSessionState(next.meta.id).state;
