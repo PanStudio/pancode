@@ -114,11 +114,12 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 				})
 			: null;
 	if (outerHerdrReporter !== null) {
-		termination.onDrain((signal) =>
-			termination.getExitCode() === 0 && !termination.hasExitHandoff()
-				? outerHerdrReporter.release(signal)
-				: outerHerdrReporter.dispose(),
-		);
+		// The release starts at drain and is awaited after the domain stops, so herdr's reply overlaps them.
+		termination.onDrain(() => {
+			if (termination.getExitCode() === 0 && !termination.hasExitHandoff()) void outerHerdrReporter.release();
+			else outerHerdrReporter.dispose();
+		});
+		termination.onPersist(() => outerHerdrReporter.release());
 	}
 	await startInteractive({
 		jobs: jobHost.operations,
