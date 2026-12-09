@@ -282,6 +282,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const liveReceipts = new Set<Extract<TranscriptEntry, { role: "assistant" }>>();
 	/** The `isLive` of each replay block still reporting live, so the frame after one settles is never a cache hit. */
 	const liveReplayBlocks = new Set<() => boolean>();
+	const toolCallIds = new Set<string>();
 	/**
 	 * Each stable entry keeps its render for the last few layout keys (width,
 	 * height budget, style). Alt+O cycles three styles, and holding one render
@@ -350,6 +351,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			return toolEvents;
 		},
 		liveReplayBlocks,
+		toolCallIds,
 		get runSettle() {
 			return runSettle;
 		},
@@ -473,6 +475,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			scope.lastSettledReceipt = null;
 			liveReceipts.clear();
 			liveReplayBlocks.clear();
+			toolCallIds.clear();
 			scope.receiptView = null;
 			scope.runTurnId = undefined;
 			scope.runStartedAt = undefined;
