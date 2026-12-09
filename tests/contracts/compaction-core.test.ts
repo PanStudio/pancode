@@ -418,7 +418,9 @@ describe("overflow fit pins the admitted request", () => {
 			});
 		const events: ChatLoopEvent[] = [];
 		const folds: ContextFoldPayload[] = [];
-		context.bus.subscribe("context.fold", (fold) => folds.push(fold));
+		context.bus.subscribe("context.fold", (fold) => {
+			folds.push(fold);
+		});
 		const piCounts: number[] = [];
 		const published: Array<number | null> = [];
 		let publishedInput: () => number | null = () => null;
@@ -1660,8 +1662,9 @@ describe("overflow compaction fit", () => {
 			ok(entries[result.firstKeptEntryIndex - 1]?.kind !== "modelChange");
 			assertToolBatchesUnsplit(entries, result.firstKeptEntryIndex);
 			const prompt = capturedPrompts[0];
+			ok(prompt);
 			ok(
-				prompt?.userText.includes("TURN-0-USER") &&
+				prompt.userText.includes("TURN-0-USER") &&
 					!prompt.userText.includes("TURN-9-USER") &&
 					!prompt.userText.includes("TURN-7-DONE"),
 			);
@@ -1794,8 +1797,9 @@ describe("overflow compaction fit", () => {
 			ok(firstKept?.kind === "message" && firstKept.role === "assistant");
 			assertToolBatchesUnsplit(entries, result.firstKeptEntryIndex);
 			const prompt = capturedPrompts[0];
+			ok(prompt);
 			ok(
-				prompt?.userText.includes(COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE) &&
+				prompt.userText.includes(COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE) &&
 					prompt.userText.includes("ACTIVE-REQ-MARKER-742") &&
 					!prompt.userText.includes("STEP-4-CALL"),
 			);
@@ -2042,7 +2046,9 @@ describe("step turns start from a compact state on small or uncached routes", ()
 		});
 		emitBus = (event, payload) => fixture.bus.emit(event, payload as never);
 		const continued: string[] = [];
-		fixture.bus.subscribe("turn.continued", (payload) => continued.push((payload as { cause: string }).cause));
+		fixture.bus.subscribe("turn.continued", (payload) => {
+			continued.push((payload as { cause: string }).cause);
+		});
 		const observations: ExtensionObservationV2[] = [];
 		const unobserve = subscribeExtensionObservations(fixture.bus, (obs) => observations.push(obs));
 		if (seed !== null) fixture.loop.resetForSession(seed.leaf);

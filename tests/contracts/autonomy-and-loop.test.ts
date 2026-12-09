@@ -918,7 +918,7 @@ describe("autonomy cap tool boundary", () => {
 		oauth?: boolean;
 		configureSettings?: (settings: PancodeSettings) => void;
 		deps?: Partial<CreateChatLoopDeps>;
-		streamFn?: Parameters<typeof createEngineAgent>[0]["streamFn"];
+		streamFn?: NonNullable<Parameters<typeof createEngineAgent>[0]>["streamFn"];
 	}
 
 	function fixture(opts: FixtureOptions = {}) {
@@ -1093,7 +1093,9 @@ describe("autonomy cap tool boundary", () => {
 		const f = fixture({ run: async () => void emitBudgetRoll(f.bus) });
 		f.settings.safety.autonomy = "yolo";
 		const sources: string[] = [];
-		const unsub = f.bus.subscribe("turn.aborted", (p) => sources.push(p.source));
+		const unsub = f.bus.subscribe("turn.aborted", (p) => {
+			sources.push(p.source);
+		});
 		try {
 			strictEqual(
 				await runHeadlessMainAgent(f.loop, { prompt: "Read the files.", mode: "text", shutdown: idleShutdown }),
@@ -1199,7 +1201,7 @@ describe("autonomy cap tool boundary", () => {
 			let compactions = 0;
 			const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 			const f = fixture({
-				oauth: scenario.oauth,
+				...(scenario.oauth !== undefined ? { oauth: scenario.oauth } : {}),
 				autonomy: autonomyAdapter(autonomy),
 				configureSettings: (s) => {
 					s.chat.retry = { ...s.chat.retry, enabled: true, maxRetries: 1, baseDelayMs: 1, maxDelayMs: 5 };
