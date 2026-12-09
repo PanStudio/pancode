@@ -14,13 +14,18 @@
  */
 import { readFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
+import { runningBuildId } from "../../core/build-info.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
 import { SESSION_FILE_MODE } from "../../engine/session.js";
 
-/** Bump when what history.ts derives into {@link ListingFacts} changes, so no file written before is trusted. */
+/**
+ * Bump when what history.ts derives into {@link ListingFacts} changes, so no file written before is trusted. A file is
+ * also trusted only by the build that wrote it: every landing installs under the same version, and a later build may
+ * derive rows differently without anyone bumping this.
+ */
 const CACHE_FORMAT = 1;
 
 /** The ledger-derived part of one listing row; history.ts applies it to the session's meta.json. */
@@ -90,7 +95,12 @@ function readEntries(file: string): Map<string, CacheEntry> {
 		// Missing or corrupt: start empty and rewrite it on save.
 		return entries;
 	}
-	if (!isRecord(parsed) || parsed.format !== CACHE_FORMAT || parsed.pancodeVersion !== readPancodeVersion())
+	if (
+		!isRecord(parsed) ||
+		parsed.format !== CACHE_FORMAT ||
+		parsed.pancodeVersion !== readPancodeVersion() ||
+		(parsed.build ?? null) !== runningBuildId
+	)
 		return entries;
 	if (!isRecord(parsed.sessions)) return entries;
 	for (const [id, value] of Object.entries(parsed.sessions)) if (isEntry(value)) entries.set(id, value);
@@ -138,7 +148,8 @@ export function openListingCache(bucket: string): ListingCache {
 			}
 			if (dirty) {
 				const sessions = Object.fromEntries(entries);
-				writeCache(file, { format: CACHE_FORMAT, pancodeVersion: readPancodeVersion(), sessions });
+				const stamp = { format: CACHE_FORMAT, pancodeVersion: readPancodeVersion(), build: runningBuildId };
+				writeCache(file, { ...stamp, sessions });
 			}
 			dirty = false;
 		},
