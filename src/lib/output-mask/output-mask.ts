@@ -146,16 +146,6 @@ export function maskCommandOutput(text: string, known: readonly string[], ending
 	return `${maskWhole(head, known, "cut-off")}[... ${count} bytes omitted ...]\n${tail.text}`;
 }
 
-/** Mask one bounded output window, dropping line 0 outright when `truncated` so a cut head secret never leaks. */
-export function maskOutputWindow(text: string, known: readonly string[], truncated: boolean, omitted = 0): string {
-	if (!truncated) return maskCommandOutput(text, known);
-	const newline = text.indexOf("\n");
-	if (newline < 0) return `[... ${omitted + Buffer.byteLength(text, "utf8")} bytes omitted ...]`;
-	const dropped = Buffer.byteLength(text.slice(0, newline + 1), "utf8");
-	const { lead, rest } = stripOrphanedPem(text.slice(newline + 1));
-	return `[... ${omitted + dropped} bytes omitted ...]\n${lead}${maskWhole(rest, known, "complete")}`;
-}
-
 /**
  * Committed text is masked in blocks of at most this many characters. Where a block ends is decided from the block's own
  * text, never from where a piece of the stream happened to end: a quoted value's lead reads across a line break, and a
