@@ -481,7 +481,7 @@ The ledger gives a run its identity, route, budget and lifecycle, and the read m
 
 ## Route history settled labels
 
-Route history is a fold over this host's settled runs, not a file. [route-history.ts](../../src/domains/telemetry/route-history.ts) reads the newest 2,000 run scopes under `<stateDir>/telemetry/runs/` from the last 30 days, by directory time, and turns every `run.settled` that ran under a route decision into one entry. A sealed run outside that bound leaves the fold and is not checked again while the process runs. It re-reads a run only when its bundle, journal segments or objects change, and no index file exists. The route observer ([route-observer.ts](../../src/domains/dispatch/route-observer.ts)) journals each `route.decided` and reduces route quality from the fold.
+Route history is a fold over this host's settled runs, not a file. [route-history.ts](../../src/domains/telemetry/route-history.ts) reads the newest 2,000 run scopes under `<stateDir>/telemetry/runs/` from the last 30 days, by directory time, and turns every `run.settled` that ran under a route decision into one entry. A sealed run outside that bound leaves the fold and is not checked again while the process runs. It re-reads a run only when its bundle, journal segments or objects change. Each sealed run's entry is also kept in `route-history.json` in the cache root under the stat of every file its seal covers, so a new process reads and verifies only the journals that changed since some process last folded them; deleting the file only makes the next process read every journal. The route observer ([route-observer.ts](../../src/domains/dispatch/route-observer.ts)) journals each `route.decided` and reduces route quality from the fold.
 
 An entry has this shape:
 

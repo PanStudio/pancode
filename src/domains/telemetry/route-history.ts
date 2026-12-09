@@ -9,11 +9,15 @@
  * identity, so a dispatch reads only changed runs. Once a sealed run is folded, its key is the stat of its directory,
  * its bundle and every segment and object the seal covers, at paths listed when it was folded, so a cache hit lists no
  * directory and a file rewritten in place is folded again (r5-3). The fold covers the newest runs only, by directory
- * time, as adaptive routing reads no older history. No index file exists.
+ * time, as adaptive routing reads no older history. The journals are the only record: each sealed run's folded entry is
+ * also kept in a disposable file in the cache root under that same key, so a new process takes a run it folded before
+ * without reading and verifying its journal again.
  */
 
-import { lstatSync, readdirSync, type Stats } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
+import { join, relative } from "node:path";
+import { readPancodeVersion } from "../../core/package-root.js";
+import { safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { listStateDirectorySync, withinStateRoot } from "../../core/state-boundary.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
@@ -25,6 +29,8 @@ import {
 	telemetryRunsDirectory,
 } from "../../core/telemetry/paths.js";
 import type { RunSettled } from "../../core/telemetry/run-schemas.js";
+import { isRecord } from "../../core/type-guards.js";
+import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
 import { readRunRecordWithSealedRecords, type SettledRunRecord } from "./run-record.js";
 
 /**
@@ -169,6 +175,59 @@ export interface RouteHistoryFold {
 const HISTORY_MAX_RUNS = 2_000;
 const HISTORY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
+const FOLD_CACHE_FILE = "route-history.json";
+const FOLD_CACHE_FORMAT = 1;
+/** A long session rewrites the file at most this often; a run it sealed since is folded by the next process. */
+const FOLD_CACHE_WRITE_INTERVAL_MS = 60_000;
+
+/** One sealed run as the fold cache file keeps it: what folding its scope produced, under the key it was folded at. */
+interface PersistedRun {
+	key: string;
+	/** The files the seal covers, relative to the run directory. */
+	paths: string[];
+	run: SettledRunFacts | null;
+	reported?: Fact<number>;
+}
+
+function isPersistedRun(value: unknown): value is PersistedRun {
+	if (!isRecord(value) || typeof value.key !== "string" || !Array.isArray(value.paths)) return false;
+	if (!value.paths.every((path) => typeof path === "string")) return false;
+	const run = value.run;
+	return (
+		run === null ||
+		(isRecord(run) &&
+			typeof run.runId === "string" &&
+			typeof run.digest === "string" &&
+			typeof run.sealVerified === "boolean" &&
+			isRecord(run.facts))
+	);
+}
+
+/**
+ * The sealed runs another process folded over this state root. The fold code ships with PanCode, so a file another
+ * version wrote is ignored whole; a missing, unreadable or foreign file is an empty cache.
+ */
+function readFoldCache(stateDir: string): Map<string, PersistedRun> {
+	const runs = new Map<string, PersistedRun>();
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(readFileSync(join(pancodeCachePath(), FOLD_CACHE_FILE), "utf8"));
+	} catch {
+		// No cache yet, or a damaged one: every run is folded from its journal, which rewrites the file.
+		return runs;
+	}
+	if (
+		!isRecord(parsed) ||
+		parsed.format !== FOLD_CACHE_FORMAT ||
+		parsed.pancodeVersion !== readPancodeVersion() ||
+		parsed.stateDir !== stateDir ||
+		!isRecord(parsed.runs)
+	)
+		return runs;
+	for (const [runId, value] of Object.entries(parsed.runs)) if (isPersistedRun(value)) runs.set(runId, value);
+	return runs;
+}
+
 function statOrNull(path: string): Stats | null {
 	try {
 		return lstatSync(path);
@@ -214,17 +273,44 @@ function sortEntries(left: RouteHistoryEntry, right: RouteHistoryEntry): number 
 	return left.settledAt.localeCompare(right.settledAt) || left.digest.localeCompare(right.digest);
 }
 
-/** The incremental fold; an unchanged run hands back the same entry object, so callers can memoize by identity. */
+/** A run scope as the fold holds it. A sealed one keeps the key and covered paths it was folded at. */
+interface FoldedScope {
+	identity: string;
+	sealed: { paths: string[]; key: string } | null;
+	run: SettledRunFacts | null;
+	reported?: Fact<number>;
+	entry: RouteHistoryEntry | null;
+}
+
+/** Write the sealed runs this fold holds for the next process; racing writers each leave a whole, valid file. */
+async function writeFoldCache(stateDir: string, folded: ReadonlyMap<string, FoldedScope>): Promise<void> {
+	const runs: Record<string, PersistedRun> = {};
+	for (const [runId, scope] of folded) {
+		if (scope.sealed === null) continue;
+		const directory = telemetryRunDirectory(stateDir, runId);
+		runs[runId] = {
+			key: scope.sealed.key,
+			paths: scope.sealed.paths.map((path) => relative(directory, path)),
+			run: scope.run,
+			...(scope.reported !== undefined ? { reported: scope.reported } : {}),
+		};
+	}
+	const body = JSON.stringify({ format: FOLD_CACHE_FORMAT, pancodeVersion: readPancodeVersion(), stateDir, runs });
+	await safeResourceWriteAsync(join(pancodeCacheDir(), FOLD_CACHE_FILE), body, { durable: false, mode: 0o600 });
+}
+
+/**
+ * The incremental fold; an unchanged run hands back the same entry object, so callers can memoize by identity. A sealed
+ * run the cache file holds under the key its scope still has is taken from the file instead of its journal.
+ */
 export function createRouteHistoryFold(options: { stateDir: string }): RouteHistoryFold {
-	const cache = new Map<
-		string,
-		{
-			identity: string;
-			sealed: { paths: string[]; key: string } | null;
-			run: SettledRunFacts | null;
-			entry: RouteHistoryEntry | null;
-		}
-	>();
+	const cache = new Map<string, FoldedScope>();
+	/** The cache file's runs, read on the first pass and dropped after the first read has taken what still matches. */
+	let persisted: Map<string, PersistedRun> | null = null;
+	/** A sealed run was folded from its journal since the cache file was last written. */
+	let unpersisted = false;
+	let persistTimer: ReturnType<typeof setTimeout> | null = null;
+	let nextPersistAt = 0;
 	/** Sealed runs outside the bound; a sealed run only ages, so it is never stat'd again while it stays listed. */
 	const retired = new Set<string>();
 	const statKey = (stats: Stats): string => `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;
@@ -272,8 +358,51 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 	};
 	let version = 0;
 	let last: RouteHistoryRead | null = null;
-	// A scope warmed since the last read is a cache hit there, but `last` does not hold it.
-	let warmedSinceRead = false;
+	// A scope warmed or taken from the cache file since the last read is a cache hit there, but `last` does not hold it.
+	let addedSinceRead = false;
+	/**
+	 * The fold of a sealed run whose directory, bundle, segments and objects are unchanged since it was folded, in this
+	 * process or by the one that wrote the cache file; undefined when the run must be read from its journal.
+	 */
+	const sealedHit = (runId: string, directory: string, stats: Stats): FoldedScope | undefined => {
+		const cached = cache.get(runId);
+		if (cached !== undefined)
+			return cached.sealed !== null && cached.sealed.key === sealedKeyOf(directory, stats, cached.sealed.paths)
+				? cached
+				: undefined;
+		persisted ??= readFoldCache(options.stateDir);
+		const stored = persisted.get(runId);
+		// A run scope that is symlinked or leaves the state root is not this host's route history (#434).
+		if (stored === undefined || !withinStateRoot(options.stateDir, directory)) return undefined;
+		const paths = stored.paths.map((path) => join(directory, path));
+		if (stored.key !== sealedKeyOf(directory, stats, paths)) return undefined;
+		const adopted: FoldedScope = {
+			// Never a scope identity, so a later change to the scope is folded again from its journal.
+			identity: "",
+			sealed: { paths, key: stored.key },
+			run: stored.run,
+			...(stored.reported !== undefined ? { reported: stored.reported } : {}),
+			entry: stored.run === null ? null : routeEntryOf(stored.run, stored.reported),
+		};
+		cache.set(runId, adopted);
+		addedSinceRead = true;
+		return adopted;
+	};
+	/** After the caller's synchronous work, so the dispatch that read the history is not held by the write. */
+	const persist = (): void => {
+		if (!unpersisted || persistTimer !== null) return;
+		const wait = Math.max(0, nextPersistAt - Date.now());
+		persistTimer = setTimeout(() => {
+			persistTimer = null;
+			unpersisted = false;
+			nextPersistAt = Date.now() + FOLD_CACHE_WRITE_INTERVAL_MS;
+			writeFoldCache(options.stateDir, cache).catch(() => {
+				// The file is disposable: a failed write costs the next process a fold, nothing more.
+			});
+		}, wait);
+		// The first write lands before a short process exits; a later one never holds a process open.
+		if (wait > 0) persistTimer.unref();
+	};
 	const listRuns = (): string[] => {
 		try {
 			return listStateDirectorySync(options.stateDir, telemetryRunsDirectory(options.stateDir));
@@ -282,7 +411,7 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 			return [];
 		}
 	};
-	const foldRun = (runId: string, identity: string) => {
+	const foldRun = (runId: string, identity: string): FoldedScope => {
 		const directory = telemetryRunDirectory(options.stateDir, runId);
 		// Taken before the read: any later change to the scope's entries moves the directory's own stat.
 		const dir = statOrNull(directory);
@@ -297,8 +426,15 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 			// An unreadable run scope contributes no history.
 			run = null;
 		}
-		const folded = { identity, sealed, run, entry: run === null ? null : routeEntryOf(run, reported) };
+		const folded: FoldedScope = {
+			identity,
+			sealed,
+			run,
+			...(reported !== undefined ? { reported } : {}),
+			entry: run === null ? null : routeEntryOf(run, reported),
+		};
 		cache.set(runId, folded);
+		if (sealed !== null) unpersisted = true;
 		return folded;
 	};
 	/**
@@ -332,38 +468,35 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 	};
 	return {
 		async warm(stopped) {
-			for (const { runId, directory } of boundedScopes()) {
+			for (const { runId, directory, stats } of boundedScopes()) {
 				if (stopped()) return;
+				if (sealedHit(runId, directory, stats) !== undefined) continue;
 				const identity = withinStateRoot(options.stateDir, directory) ? scopeIdentity(directory) : null;
 				if (identity === null || cache.get(runId)?.identity === identity) continue;
 				foldRun(runId, identity);
-				warmedSinceRead = true;
+				addedSinceRead = true;
 				await new Promise<void>((resolve) => setImmediate(resolve).unref());
 			}
+			persist();
 		},
 		read() {
-			let changed = warmedSinceRead;
-			warmedSinceRead = false;
+			let changed = false;
 			const seen = new Set<string>();
 			const entries: RouteHistoryEntry[] = [];
 			const runs: SettledRunFacts[] = [];
 			for (const { runId, directory, stats } of boundedScopes()) {
-				const cached = cache.get(runId);
-				// A sealed run whose directory, bundle, segments and objects are unchanged is the run already folded.
-				if (
-					cached !== undefined &&
-					cached.sealed !== null &&
-					cached.sealed.key === sealedKeyOf(directory, stats, cached.sealed.paths)
-				) {
+				const hit = sealedHit(runId, directory, stats);
+				if (hit !== undefined) {
 					seen.add(runId);
-					if (cached.run !== null) runs.push(cached.run);
-					if (cached.entry !== null) entries.push(cached.entry);
+					if (hit.run !== null) runs.push(hit.run);
+					if (hit.entry !== null) entries.push(hit.entry);
 					continue;
 				}
 				// A run scope that is symlinked or leaves the state root is not this host's route history (#434).
 				const identity = withinStateRoot(options.stateDir, directory) ? scopeIdentity(directory) : null;
 				if (identity === null) continue;
 				seen.add(runId);
+				const cached = cache.get(runId);
 				if (cached !== undefined && cached.identity === identity) {
 					if (cached.run !== null) runs.push(cached.run);
 					if (cached.entry !== null) entries.push(cached.entry);
@@ -374,11 +507,16 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 				if (run !== null) runs.push(run);
 				if (entry !== null) entries.push(entry);
 			}
+			// Every listed run took what the file held for it, so the file is not read again in this process.
+			persisted = new Map();
 			for (const runId of [...cache.keys()]) {
 				if (seen.has(runId)) continue;
 				cache.delete(runId);
 				changed = true;
 			}
+			if (addedSinceRead) changed = true;
+			addedSinceRead = false;
+			persist();
 			if (last !== null && !changed) return last;
 			version += 1;
 			last = { entries: entries.sort(sortEntries), runs, version };

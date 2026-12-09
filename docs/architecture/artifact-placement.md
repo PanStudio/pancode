@@ -151,7 +151,8 @@ checks run without the slot (`src/domains/dispatch/verification-slot.ts`).
 
 The clean-exit session summary is built from an in-memory snapshot and is not
 persisted. Route history is a fold over `run.settled` records in the run journals
-(`src/domains/telemetry/route-history.ts`) and has no file of its own.
+(`src/domains/telemetry/route-history.ts`); its only file is the disposable
+`route-history.json` in the cache root.
 
 ### Cache root: disposable derived files
 
@@ -173,6 +174,7 @@ persisted. Route history is a fold over `run.settled` records in the run journal
 | `sandbox-cache/` | The persistent cache of contained commands: the sandbox points `XDG_CACHE_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `UV_CACHE_DIR`, `PLAYWRIGHT_BROWSERS_PATH`, `JUPYTER_CONFIG_DIR`, `IPYTHONDIR` and `MPLCONFIGDIR` here, so a contained command does not write the operator's `~/.cache` or `~/.npm`; pruned to `safety.sandboxCacheMaxGiB`, least recently used tool directory first ([sandbox-cache.ts](../../src/core/sandbox/sandbox-cache.ts)) |
 | `sandbox-cache-leases/` | One lock per process that ran a contained command (`<host>-<pid>.lock`, held until it exits), the pruner's lock and its daily stamp; the pruner removes nothing from `sandbox-cache/` while a lease is live |
 | `sandbox-npmrc` | The empty npm user config contained commands read when the operator's `~/.npmrc` is masked |
+| `route-history.json` | Each sealed run's route history entry, keyed by the stat of every file its seal covers, so a new process takes a run it folded before without reading and verifying its journal again; dropped whole when the PanCode version or state root changes ([route-history.ts](../../src/domains/telemetry/route-history.ts)) |
 | `skill-frontmatter.json` | Parsed `SKILL.md` frontmatter keyed by file path, mtime and size; dropped whole when the PanCode version changes ([frontmatter-cache.ts](../../src/domains/agents/frontmatter-cache.ts)) |
 | `update-<fingerprint>.json` | Update-check state |
 | `update-logs/` | One log per deferred update run, the newest five kept |
