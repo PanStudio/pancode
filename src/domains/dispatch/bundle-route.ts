@@ -43,15 +43,29 @@ import {
 	routeCandidateKey,
 	toRouteCandidate,
 } from "./route-decision.js";
-import type { RouteObservationHandle } from "./route-observer.js";
+import type { RouteObservationHandle, RouteReadinessEvidenceWindow } from "./route-observer.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import { fleetRootTelemetryContext } from "./run-telemetry.js";
 import type { RunHostIdentity } from "./types.js";
 import type { DispatchFailoverCandidate } from "./validation.js";
 
+/**
+ * What one request's admission reads once and every stage of it shares: the checkout lookup, and the route history
+ * window its preview, forecasts, failover candidates and shadow observation rank on, so they agree with each other.
+ */
+export interface RouteReads {
+	checkoutRoot: CheckoutRootLookup;
+	readiness: RouteReadinessEvidenceWindow;
+}
+
 export function createRouteSelection(rt: DispatchRuntime) {
 	const { options } = rt;
 	const { agents, getEffectiveSettings, now, providers, routeObserver, scheduling, connectionCooldownReason } = rt.core;
+
+	const routeReads = (checkoutRoot: CheckoutRootLookup = checkoutRootLookup()): RouteReads => ({
+		checkoutRoot,
+		readiness: routeObserver.readinessWindow(),
+	});
 
 	function jointRouteInput(
 		req: DispatchRequest,
@@ -59,8 +73,9 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		settings: EffectiveSettings = getEffectiveSettings(),
 		mode: JointRouteResolverInput["mode"] = "shadow",
 		agentIntent?: Parameters<typeof agentRouteCandidates>[0]["intentOverride"],
-		checkoutRoot: CheckoutRootLookup = checkoutRootLookup(),
+		reads: RouteReads = routeReads(),
 	): { input: JointRouteResolverInput; resolution: DispatchPlanTaskResolution } {
+		const { checkoutRoot } = reads;
 		let resolution: DispatchPlanTaskResolution;
 		try {
 			resolution = rt.preview.previewFixed(req, settings, checkoutRoot);
@@ -124,7 +139,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			intent: req.routingIntent ?? defaultRoutingIntent(req),
 			independenceSubject: subject === null || subject === undefined ? null : routeCorrelationFactsForRun(subject),
 			settingsFingerprint,
-			readiness: routeObserver.readinessWindow(),
+			readiness: reads.readiness,
 			cooldown: (connection) =>
 				connectionCooldownReason(connection.connectionId, connection.runtimeId, connection.modelId),
 			facts: (connection, host) =>
@@ -187,8 +202,9 @@ export function createRouteSelection(rt: DispatchRuntime) {
 	function preview(
 		req: DispatchRequest,
 		settings: EffectiveSettings = getEffectiveSettings(),
-		checkoutRoot: CheckoutRootLookup = checkoutRootLookup(),
+		reads: RouteReads = routeReads(),
 	): DispatchPlanTaskResolution {
+		const { checkoutRoot } = reads;
 		const fixed = rt.preview.previewFixed(req, settings, checkoutRoot);
 		const recipe = agents.get(req.agentId);
 		return planActiveRoute({
@@ -199,7 +215,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			fixed,
 			maxAttempts: rt.retry.workersMaxRetries(settings) + 1,
 			resolveDecision: () =>
-				resolveJointRoute(jointRouteInput(req, undefined, settings, "active", undefined, checkoutRoot).input).decision,
+				resolveJointRoute(jointRouteInput(req, undefined, settings, "active", undefined, reads).input).decision,
 			preview: (request) => rt.preview.previewFixed(request, settings, checkoutRoot),
 		});
 	}
@@ -213,16 +229,17 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		req: DispatchRequest,
 		settings: EffectiveSettings = getEffectiveSettings(),
 	): DispatchPlanTaskResolution {
-		const checkoutRoot = checkoutRootLookup();
-		return withPreviewAdmission(req, preview(req, settings, checkoutRoot), settings, checkoutRoot);
+		const reads = routeReads();
+		return withPreviewAdmission(req, preview(req, settings, reads), settings, reads);
 	}
 
 	function withPreviewAdmission(
 		req: DispatchRequest,
 		resolution: DispatchPlanTaskResolution,
 		settings: EffectiveSettings,
-		checkoutRoot: CheckoutRootLookup = checkoutRootLookup(),
+		reads: RouteReads,
 	): DispatchPlanTaskResolution {
+		const { checkoutRoot } = reads;
 		const routed: DispatchRequest = { ...req, agentId: resolution.agentId };
 		const checkedAtRun: string[] = [];
 		if (!externalReadShapeAdmissible(routed, agents.getSpec(routed.agentId)))
@@ -266,7 +283,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 				checkedAtRun.push("session cost ceiling reached: the run waits for a raise");
 			}
 		}
-		const forecasts = previewForecasts(routed, resolution, settings, checkoutRoot);
+		const forecasts = previewForecasts(routed, resolution, settings, reads);
 		return {
 			...resolution,
 			...(checkedAtRun.length === 0 ? {} : { checkedAtRun }),
@@ -284,17 +301,16 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		req: DispatchRequest,
 		resolution: DispatchPlanTaskResolution,
 		settings: EffectiveSettings,
-		checkoutRoot: CheckoutRootLookup = checkoutRootLookup(),
+		reads: RouteReads = routeReads(),
 	): NonNullable<DispatchPlanTaskResolution["forecasts"]> | null {
 		let decision: RouteDecisionV1;
 		try {
 			decision =
 				resolution.routeApproval?.decision ??
-				resolveJointRoute(jointRouteInput(req, undefined, settings, "shadow", undefined, checkoutRoot).input).decision;
+				resolveJointRoute(jointRouteInput(req, undefined, settings, "shadow", undefined, reads).input).decision;
 		} catch {
 			return null;
 		}
-		const readiness = routeObserver.readinessWindow();
 		const executed = routeCandidateKey(decision.executedRoute);
 		const rank = (entry: { rejection: string | null; score: number | null }) =>
 			entry.rejection === null ? -(entry.score ?? Number.NEGATIVE_INFINITY) : Number.POSITIVE_INFINITY;
@@ -308,7 +324,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 				route: `${candidate.agentId} ${candidate.connectionId}/${candidate.modelId}@${candidate.hostId}`,
 				executed: routeCandidateKey(candidate) === executed,
 				forecast: {
-					...readiness.forRoute(candidate, { costUpperBoundUsd: null, factsFresh: true }).forecast,
+					...reads.readiness.forRoute(candidate, { costUpperBoundUsd: null, factsFresh: true }).forecast,
 					exclusion: rejection,
 				},
 			})),
@@ -318,24 +334,26 @@ export function createRouteSelection(rt: DispatchRuntime) {
 
 	const planAgentSelection: DispatchContract["planAgentSelection"] = (input) => {
 		const settings = getEffectiveSettings();
-		const checkoutRoot = checkoutRootLookup();
+		const reads = routeReads();
 		const selection = materializeAgentPlanSelection(input, {
 			resolve: (request, mode, intent) =>
-				resolveJointRoute(jointRouteInput(request, undefined, settings, mode, intent, checkoutRoot).input).decision,
-			preview: (request) => rt.preview.previewFixed(request, settings, checkoutRoot),
+				resolveJointRoute(jointRouteInput(request, undefined, settings, mode, intent, reads).input).decision,
+			preview: (request) => rt.preview.previewFixed(request, settings, reads.checkoutRoot),
 			getAgentSpec: (agentId) => agents.getSpec(agentId),
 		});
 		return {
 			...selection,
-			resolution: withPreviewAdmission(input.request, selection.resolution, settings, checkoutRoot),
+			resolution: withPreviewAdmission(input.request, selection.resolution, settings, reads),
 		};
 	};
 
-	function routeCandidates(req: DispatchRequest): ReadonlyArray<DispatchFailoverCandidate> {
+	function routeCandidates(
+		req: DispatchRequest,
+		reads: RouteReads = routeReads(),
+	): ReadonlyArray<DispatchFailoverCandidate> {
 		const settings = getEffectiveSettings();
-		const checkoutRoot = checkoutRootLookup();
-		const planned = preview(req, settings, checkoutRoot);
-		const input = jointRouteInput(req, undefined, settings, "shadow", undefined, checkoutRoot).input;
+		const planned = preview(req, settings, reads);
+		const input = jointRouteInput(req, undefined, settings, "shadow", undefined, reads).input;
 		const decision = planned.routeApproval?.decision ?? resolveJointRoute(input).decision;
 		const ordered = planned.routeApproval
 			? [decision.selected, ...decision.approvedFallbacks]
@@ -359,9 +377,9 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		req: DispatchRequest,
 		placedHost?: RunHostIdentity,
 		settings: EffectiveSettings = getEffectiveSettings(),
-		checkoutRoot: CheckoutRootLookup = checkoutRootLookup(),
+		reads: RouteReads = routeReads(),
 	): RouteObservationHandle {
-		const { input } = jointRouteInput(req, placedHost, settings, "shadow", undefined, checkoutRoot);
+		const { input } = jointRouteInput(req, placedHost, settings, "shadow", undefined, reads);
 		let decision: RouteDecisionV1;
 		try {
 			const started = process.hrtime.bigint();
@@ -397,6 +415,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		previewForecasts,
 		routeCandidates,
 		routeObservationInput,
+		routeReads,
 		sinklessRunContext,
 	};
 }

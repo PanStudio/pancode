@@ -245,6 +245,8 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const { options } = rt;
 	let req = attempt.req;
 	const { activeRouteObservation, checkoutRoot, preparation, probeClaims, requestedAt, settings, timing } = attempt;
+	// The cooling reroute and the shadow observation rank on one history read.
+	const reads = rt.route.routeReads(checkoutRoot);
 
 	const seat = attempt.ledgerSeat;
 	const collectiveView = seat?.ledger.collective(seat.ref.collective);
@@ -287,7 +289,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 				cooldownKey,
 				failoverModeFor: rt.retry.failoverModeFor,
 				providers,
-				routeCandidates: rt.route.routeCandidates,
+				routeCandidates: (request) => rt.route.routeCandidates(request, reads),
 				connectionBreaker,
 				connectionCooldownReason,
 			},
@@ -401,7 +403,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 			if (req.systemPrompt !== undefined) role.personaPrompt = req.systemPrompt;
 			return toRouteCandidate({ ...rt.preview.previewFixed(req, settings, checkoutRoot), hostId: placed.id }, role);
 		},
-		shadow: () => rt.route.observeShadowRoute(req, placed, settings, checkoutRoot),
+		shadow: () => rt.route.observeShadowRoute(req, placed, settings, reads),
 	});
 
 	if (req.contextSeed) persistWorkerContextSeed(req.contextSeed);

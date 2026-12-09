@@ -251,7 +251,7 @@ export interface RouteObservedOutcome extends RouteRealizedOutcome {
 export interface RouteObserver {
 	/** Register the sealed shadow or active decision for outcome observation. */
 	observe(input: RouteObserveInput): RouteObservationHandle;
-	/** Immutable evidence snapshot shared by every tuple in one joint resolution. */
+	/** Immutable evidence snapshot, read at its first route, shared by every tuple and stage one request admission ranks. */
 	readinessWindow(): RouteReadinessEvidenceWindow;
 	/** Fold retained route history off the dispatch path; a first dispatch pays only for what is still cold. */
 	warmHistory?(stopped: () => boolean): Promise<void>;
@@ -419,10 +419,16 @@ export function createRouteObserver(options: CreateRouteObserverOptions): RouteO
 		return label;
 	};
 	const readinessWindow = (): RouteReadinessEvidenceWindow => {
-		const sources = sourceCache().read();
-		const gateKey = gateEvidenceKey(sources, serialOf);
+		// The history is read at the first route asked for, so a stage that ranks nothing pays no read, and every route
+		// after it reads that same snapshot.
+		let snapshot: { sources: DurableQualitySources; gateKey: string } | undefined;
 		return {
 			forRoute(candidate, current) {
+				if (snapshot === undefined) {
+					const read = sourceCache().read();
+					snapshot = { sources: read, gateKey: gateEvidenceKey(read, serialOf) };
+				}
+				const { sources, gateKey } = snapshot;
 				const key = routeCapabilityKey(candidate);
 				const guard = routeDriftGuard(candidate);
 				const entries = sources.history.filter((entry) => {
