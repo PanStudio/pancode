@@ -16,6 +16,7 @@
 
 import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
 import { join, relative } from "node:path";
+import { readBuildStamp } from "../../core/build-info.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { listStateDirectorySync, withinStateRoot } from "../../core/state-boundary.js";
@@ -184,6 +185,8 @@ const FOLD_CACHE_FORMAT = 1;
 const FOLD_CACHE_WRITE_DELAY_MS = 2_000;
 /** A long session rewrites the file at most this often. */
 const FOLD_CACHE_WRITE_INTERVAL_MS = 60_000;
+/** The build that folded: a dev checkout and an installed PanCode of the same version fold with different code. */
+const foldCacheBuild = (): string => JSON.stringify([readPancodeVersion(), readBuildStamp() ?? null]);
 
 /** One sealed run as the fold cache file keeps it: what folding its scope produced, under the key it was folded at. */
 interface PersistedRun {
@@ -210,7 +213,7 @@ function isPersistedRun(value: unknown): value is PersistedRun {
 
 /**
  * The sealed runs another process folded over this state root. The fold code ships with PanCode, so a file another
- * version wrote is ignored whole; a missing, unreadable or foreign file is an empty cache.
+ * build wrote is ignored whole; a missing, unreadable or foreign file is an empty cache.
  */
 function readFoldCache(stateDir: string): Map<string, PersistedRun> {
 	const runs = new Map<string, PersistedRun>();
@@ -224,7 +227,7 @@ function readFoldCache(stateDir: string): Map<string, PersistedRun> {
 	if (
 		!isRecord(parsed) ||
 		parsed.format !== FOLD_CACHE_FORMAT ||
-		parsed.pancodeVersion !== readPancodeVersion() ||
+		parsed.build !== foldCacheBuild() ||
 		parsed.stateDir !== stateDir ||
 		!isRecord(parsed.runs)
 	)
@@ -300,7 +303,7 @@ async function writeFoldCache(stateDir: string, folded: ReadonlyMap<string, Fold
 			...(scope.reported !== undefined ? { reported: scope.reported } : {}),
 		};
 	}
-	const body = JSON.stringify({ format: FOLD_CACHE_FORMAT, pancodeVersion: readPancodeVersion(), stateDir, runs });
+	const body = JSON.stringify({ format: FOLD_CACHE_FORMAT, build: foldCacheBuild(), stateDir, runs });
 	await safeResourceWriteAsync(join(pancodeCacheDir(), FOLD_CACHE_FILE), body, { durable: false, mode: 0o600 });
 }
 
