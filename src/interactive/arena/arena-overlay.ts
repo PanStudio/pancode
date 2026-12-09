@@ -30,6 +30,7 @@ import {
 	type ArenaAutonomy,
 	type ArenaChoice,
 	type ArenaContenderSpec,
+	type ArenaEntryView,
 	type ArenaLiveContenderStream,
 	type ArenaMatch,
 	type ArenaMatchView,
@@ -485,6 +486,23 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 					? null
 					: readArenaLiveStream(this.deps.runner.dataDir, match, contenderIdx, view.revealed);
 			});
+			const renderPane = (idx: number, entry: ArenaEntryView, paneWidth: number, paneHeight: number): string[] => {
+				const rendered = renderContenderPane({
+					view,
+					entry,
+					live: liveStreams[idx] ?? null,
+					focused: idx === this.focusedPane,
+					contentMode: this.contentMode,
+					scrollOffset: this.paneScrolls[idx] ?? 0,
+					followTail: this.paneFollow[idx] ?? true,
+					width: paneWidth,
+					height: paneHeight,
+					tick: this.tick,
+				});
+				this.paneMaxScrolls[idx] = rendered.maxScroll;
+				this.paneScrolls[idx] = rendered.appliedScroll;
+				return rendered.lines;
+			};
 			const rawLayout = arenaPaneLayout(count, width, this.zoomed);
 			const layout = rawLayout.mode === "grid2x2" && paneAreaHeight < 9 ? { mode: "single" as const, width } : rawLayout;
 
@@ -506,40 +524,10 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 				}
 				const entry = view.entries[this.focusedPane];
 				if (entry !== undefined) {
-					const rendered = renderContenderPane({
-						view,
-						entry,
-						live: liveStreams[this.focusedPane] ?? null,
-						focused: true,
-						contentMode: this.contentMode,
-						scrollOffset: this.paneScrolls[this.focusedPane] ?? 0,
-						followTail: this.paneFollow[this.focusedPane] ?? true,
-						width,
-						height: Math.max(1, paneAreaHeight - (showSwitcher ? 1 : 0)),
-						tick: this.tick,
-					});
-					this.paneMaxScrolls[this.focusedPane] = rendered.maxScroll;
-					this.paneScrolls[this.focusedPane] = rendered.appliedScroll;
-					lines.push(...rendered.lines);
+					lines.push(...renderPane(this.focusedPane, entry, width, Math.max(1, paneAreaHeight - (showSwitcher ? 1 : 0))));
 				}
 			} else if (layout.mode === "columns") {
-				const cols = view.entries.map((entry, idx) => {
-					const rendered = renderContenderPane({
-						view,
-						entry,
-						live: liveStreams[idx] ?? null,
-						focused: idx === this.focusedPane,
-						contentMode: this.contentMode,
-						scrollOffset: this.paneScrolls[idx] ?? 0,
-						followTail: this.paneFollow[idx] ?? true,
-						width: layout.colWidths[idx] ?? 28,
-						height: paneAreaHeight,
-						tick: this.tick,
-					});
-					this.paneMaxScrolls[idx] = rendered.maxScroll;
-					this.paneScrolls[idx] = rendered.appliedScroll;
-					return rendered.lines;
-				});
+				const cols = view.entries.map((entry, idx) => renderPane(idx, entry, layout.colWidths[idx] ?? 28, paneAreaHeight));
 				lines.push(...zipPaneColumns(pancodeTheme(), cols, layout.colWidths));
 			} else {
 				// 2x2 grid for 4 contenders on medium terminals (requires >= 9 rows)
@@ -549,21 +537,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 					const cols = indices.map((idx, colPos) => {
 						const entry = view.entries[idx];
 						if (entry === undefined) return Array.from({ length: rowHeight }, () => "");
-						const rendered = renderContenderPane({
-							view,
-							entry,
-							live: liveStreams[idx] ?? null,
-							focused: idx === this.focusedPane,
-							contentMode: this.contentMode,
-							scrollOffset: this.paneScrolls[idx] ?? 0,
-							followTail: this.paneFollow[idx] ?? true,
-							width: layout.colWidths[colPos] ?? 28,
-							height: rowHeight,
-							tick: this.tick,
-						});
-						this.paneMaxScrolls[idx] = rendered.maxScroll;
-						this.paneScrolls[idx] = rendered.appliedScroll;
-						return rendered.lines;
+						return renderPane(idx, entry, layout.colWidths[colPos] ?? 28, rowHeight);
 					});
 					return zipPaneColumns(pancodeTheme(), cols, layout.colWidths);
 				};
@@ -620,6 +594,10 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 		const header: string[] = [this.renderTabStrip(width), rule(theme, width, { fillToken: "border" })];
 		const body: string[] = [];
 		let focusLine = 0;
+		const heading = (focused: boolean, label: string): string =>
+			theme.style(focused ? "selectedOption" : "groupHeading", `${focused ? GLYPH.cursor : " "} ${label}`, {
+				bold: focused,
+			});
 		const chosenSummary =
 			this.selectedContenders.length === 0
 				? theme.fg("annotation", `none selected ${GLYPH.sep} pick 2 to 4 below with [Space]`)
@@ -636,15 +614,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 
 		// Prompt section
 		const promptFocused = this.newFocus === "prompt";
-		body.push(
-			padAnsi(
-				theme.style(promptFocused ? "selectedOption" : "groupHeading", `${promptFocused ? GLYPH.cursor : " "} Prompt:`, {
-					bold: promptFocused,
-				}),
-				width,
-				GLYPH.ellipsis,
-			),
-		);
+		body.push(padAnsi(heading(promptFocused, "Prompt:"), width, GLYPH.ellipsis));
 		this.promptInput.focused = promptFocused;
 		if (promptFocused) focusLine = body.length;
 		const promptLines = this.promptInput.render(Math.max(1, width - 4));
@@ -667,13 +637,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 			)
 			.join(`  ${GLYPH.sep}  `);
 		if (optsFocused) focusLine = body.length;
-		body.push(
-			padAnsi(
-				`${theme.style(optsFocused ? "selectedOption" : "groupHeading", `${optsFocused ? GLYPH.cursor : " "} Options:`, { bold: optsFocused })} ${optRow}`,
-				width,
-				GLYPH.ellipsis,
-			),
-		);
+		body.push(padAnsi(`${heading(optsFocused, "Options:")} ${optRow}`, width, GLYPH.ellipsis));
 		body.push(rule(theme, width, { fillToken: "divider" }));
 
 		// Contender list section
@@ -681,7 +645,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 		const filterValue = this.contenderFilterInput.getValue();
 		body.push(
 			padAnsi(
-				`${theme.style(listFocused ? "selectedOption" : "groupHeading", `${listFocused ? GLYPH.cursor : " "} Pick 2-4 models`, { bold: listFocused })}  ${theme.fg("annotation", filterValue.length > 0 ? `filter: ${filterValue}` : "(type to filter, Space toggles, Tab moves to prompt)")}`,
+				`${heading(listFocused, "Pick 2-4 models")}  ${theme.fg("annotation", filterValue.length > 0 ? `filter: ${filterValue}` : "(type to filter, Space toggles, Tab moves to prompt)")}`,
 				width,
 				GLYPH.ellipsis,
 			),
@@ -878,9 +842,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 				if (this.newOptionCursor === 0) this.newReadOnly = !this.newReadOnly;
 				else if (this.newOptionCursor === 1) this.newAutonomy = this.newAutonomy === "default" ? "yolo" : "default";
 				else if (this.newOptionCursor === 2 && this.availableChecks.length > 0) {
-					const total = this.availableChecks.length + 1;
-					const next = ((this.newCheckIndex + 1 + 1) % total) - 1;
-					this.newCheckIndex = next;
+					this.newCheckIndex = ((this.newCheckIndex + 2) % (this.availableChecks.length + 1)) - 1;
 				}
 			}
 			this.deps.requestRender();
@@ -1104,25 +1066,17 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 		const page = Math.max(1, this.rows - 8);
 		const current = this.paneScrolls[idx] ?? 0;
 		const max = this.paneMaxScrolls[idx] ?? 0;
-		if (matchesKey(data, "up") || data === "k") {
-			this.paneFollow[idx] = false;
-			this.paneScrolls[idx] = Math.max(0, current - 1);
-		} else if (matchesKey(data, "down") || data === "j") {
-			this.paneFollow[idx] = false;
-			this.paneScrolls[idx] = Math.min(max, current + 1);
-		} else if (matchesKey(data, "pageUp")) {
-			this.paneFollow[idx] = false;
-			this.paneScrolls[idx] = Math.max(0, current - page);
-		} else if (matchesKey(data, "pageDown")) {
-			this.paneFollow[idx] = false;
-			this.paneScrolls[idx] = Math.min(max, current + page);
-		} else if (data === "g") {
-			this.paneFollow[idx] = false;
-			this.paneScrolls[idx] = 0;
-		} else if (data === "G") {
-			this.paneFollow[idx] = true;
-			this.paneScrolls[idx] = max;
-		}
+		let next: number;
+		if (matchesKey(data, "up") || data === "k") next = Math.max(0, current - 1);
+		else if (matchesKey(data, "down") || data === "j") next = Math.min(max, current + 1);
+		else if (matchesKey(data, "pageUp")) next = Math.max(0, current - page);
+		else if (matchesKey(data, "pageDown")) next = Math.min(max, current + page);
+		else if (data === "g") next = 0;
+		else if (data === "G") next = max;
+		else return;
+		// Only `G` re-attaches the pane to the live tail; every other scroll detaches it.
+		this.paneFollow[idx] = data === "G";
+		this.paneScrolls[idx] = next;
 	}
 }
 
