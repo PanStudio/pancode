@@ -373,11 +373,13 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		);
 		const cost = port.inputCost(tail);
 		const window = input.model.contextWindow;
-		// Under a cap the wire's clamp keeps its margin past the input too, and counts that input its own way (chars/3.5
-		// past the newest usage), so the fit takes the larger count (A4) and the output the request names is sent.
+		// Pi's clamp keeps its margin past the input on every route but copilot-sdk, at any window size, and counts that
+		// input its own way (chars/3.5 past the newest usage), so the fit takes the larger count (A4) and the output the
+		// request names is sent. Left to the cap alone, a 64K route passed this check and the wire refused the request.
 		// On uncapped copilot-sdk routes, size fit by summaryOutputReserve rather than model.maxTokens so 100K windows qualify.
-		const margin = capped ? outputClampMargin(input.model.api) : 0;
-		const inputTokens = capped ? Math.max(port.inputTokens(tail), port.clampInputTokens(tail)) : port.inputTokens(tail);
+		const margin = outputClampMargin(input.model.api);
+		const inputTokens =
+			capped || margin > 0 ? Math.max(port.inputTokens(tail), port.clampInputTokens(tail)) : port.inputTokens(tail);
 		const fitOutput =
 			!capped && input.model.api === "copilot-sdk"
 				? summaryOutputReserve(input.model, { summaryOnChatRoute: true, reserveTokens })

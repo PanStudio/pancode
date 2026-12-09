@@ -2852,8 +2852,9 @@ describe("split-turn checkpoint input keeps a whole read the summarizer can fit"
 
 	// rev residual on u10: the live-prefix fit counted the messages after the last request at chars/4, while Pi's
 	// clamp counts the newest usage plus chars/3.5 past it. A summary at the edge lost about an eighth of that part
-	// from the output it names; a capped fit now takes the larger count (A4).
-	it("fits a capped live-prefix summary on the count the wire's clamp reads", async () => {
+	// from the output it names; a capped fit now takes the larger count (A4). The clamp keeps its margin uncapped too:
+	// a 64K route passed the fit without it and the wire refused the request, or cut its output to 1139 tokens.
+	it("fits a live-prefix summary on the count the wire's clamp reads, capped or not", async () => {
 		const resolved = faux.getModel("summary");
 		ok(resolved);
 		const window = 50_000;
@@ -2881,7 +2882,7 @@ describe("split-turn checkpoint input keeps a whole read the summarizer can fit"
 		for (let n = 0; n < 40; n++)
 			history.push(message(`u${n}`, "user", { text: prose(n) }), message(`a${n}`, "assistant", { text: prose(n) }));
 		const sent: Message[] = [{ role: "user", content: [{ type: "text", text: "Read the log." }], timestamp: 1 }];
-		const run = async (logRepeats: number) => {
+		const run = async (logRepeats: number, summaryOutputCap?: number) => {
 			const live: Message[] = [
 				...sent,
 				{
@@ -2920,11 +2921,11 @@ describe("split-turn checkpoint input keeps a whole read the summarizer can fit"
 				model,
 				keepRecentTokens: 1000,
 				requireFit: true,
-				summaryOutputCap: 2461,
+				...(summaryOutputCap !== undefined ? { summaryOutputCap } : {}),
 				livePrefix: async () => ({
 					...prepared,
 					stream: (tail, options) => {
-						ok(options.maxTokens !== undefined, "a capped summary names its output");
+						ok(options.maxTokens !== undefined, "the live summary names its output");
 						streamed.push({ tail, maxTokens: options.maxTokens });
 						const events = createAssistantMessageEventStream();
 						const reply = {
@@ -2955,9 +2956,12 @@ describe("split-turn checkpoint input keeps a whole read the summarizer can fit"
 			return streamed.length;
 		};
 		// A log that fits on both counts rides the cached prefix.
+		strictEqual(await run(1500, 2461), 1);
 		strictEqual(await run(1500), 1);
 		// One that fits only at chars/4 (about 42.2K of 50K against Pi's 46.8K) goes portable.
-		strictEqual(await run(3500), 0);
+		strictEqual(await run(3500, 2461), 0);
+		// Uncapped it names 8192: 37.7K at chars/4 fits without the margin, while the wire would leave about 5K.
+		strictEqual(await run(3000), 0);
 	});
 });
 
