@@ -6,8 +6,8 @@
  * mutation runs under the catalog lock and revalidates what the caller observed; a header is durable before any
  * pointer names it.
  */
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { readStateFileSync } from "../../core/state-boundary.js";
@@ -166,7 +166,7 @@ export const listGoalMembers: ListGoalMembers = () =>
 function withCatalogLock<T>(fn: () => T): T {
 	const dir = join(pancodeStateDir(), "threads");
 	// Owner-only like the session ledgers; the lock and the header write would otherwise create it with the umask.
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	makeDirectorySync(dir, 0o700);
 	return withStateFileLockSync(join(dir, "catalog"), fn);
 }
 
