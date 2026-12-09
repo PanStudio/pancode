@@ -68,8 +68,15 @@ export function stdioPeer() {
 
 type RequestHandler = (params: unknown) => Promise<unknown> | unknown;
 
+export interface FakeTransportOptions {
+	/** Handles server-to-client `transport.request(method, params)` calls; defaults to throwing. */
+	readonly onRequest?: (method: string, params: unknown) => Promise<unknown>;
+	/** Runs when `transport.close()` is invoked, alongside registered `onClose` listeners. */
+	readonly onClose?: () => void;
+}
+
 /** An in-memory peer: the test plays the client and calls the server's handlers directly. */
-export function fakeTransport() {
+export function fakeTransport(options: FakeTransportOptions = {}) {
 	const handlers = new Map<string, RequestHandler>();
 	const notifications: Array<{ method: string; params: unknown }> = [];
 	const closeHandlers: Array<() => void> = [];
@@ -78,8 +85,11 @@ export function fakeTransport() {
 		get closed() {
 			return closed;
 		},
-		request: async () => {
-			throw new Error("the server sends no client requests in this test");
+		request: async <T>(method: string, params?: unknown): Promise<T> => {
+			if (!options.onRequest) {
+				throw new Error("the server sends no client requests in this test");
+			}
+			return (await options.onRequest(method, params)) as T;
 		},
 		notify: (method, params) => {
 			notifications.push({ method, params });
@@ -96,6 +106,7 @@ export function fakeTransport() {
 		close: () => {
 			closed = true;
 			for (const handler of closeHandlers) handler();
+			options.onClose?.();
 		},
 	};
 	const call = async (method: string, params: unknown): Promise<unknown> => {
