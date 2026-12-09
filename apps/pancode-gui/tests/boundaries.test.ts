@@ -56,6 +56,8 @@ const httpModules = new Map([
 	["src/core/shell-quote.ts", new Set(["psSingleQuoted"])],
 	// App state directories are made with the engine's bounded mkdir, so a removed home cannot hold shutdown.
 	["src/core/make-directory.ts", new Set(["makeDirectory"])],
+	// The Start-menu jump list offers the operator's linked folders, read from user settings alone.
+	["src/core/linked-folders.ts", new Set(["readUserLinkedFolders"])],
 	// The GUI opens links with the CLI's opener choice and SSH rule; its loopback check, spawn and reaping stay its own.
 	["src/core/open-browser.ts", new Set(["isSshSession", "urlOpener"])],
 	["src/domains/install/install-method.ts", new Set(["readInstallerRecord"])],

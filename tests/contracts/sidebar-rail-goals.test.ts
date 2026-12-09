@@ -258,7 +258,7 @@ it("renders collapsed non-current goals as strictly one row while keeping curren
 	try {
 		await rail.refresh();
 		const collapsedLines = plain(rail.component.render(28));
-		ok(collapsedLines.some((line) => line.includes("Current work")));
+		ok(collapsedLines.some((line) => line.includes("This thread")));
 		ok(collapsedLines.some((line) => line.includes("Active: current session")));
 		const parkedIndex = collapsedLines.findIndex((line) => line.includes("Parked goal"));
 		ok(parkedIndex >= 0);

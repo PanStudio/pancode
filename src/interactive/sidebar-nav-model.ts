@@ -44,7 +44,7 @@ export type SidebarGoalLink = "plan" | "local" | "forge";
 export type SidebarGoalScope = "current" | "all";
 
 /** Collapsible sections below the primary goal list. */
-export type SidebarGoalSectionId = "sessions" | "settled" | "archived";
+export type SidebarGoalSectionId = "settled" | "archived";
 
 /** Shared action union dispatched identically by keyboard paths and PanCode menus. */
 export type SidebarMenuAction =
@@ -57,7 +57,7 @@ export type SidebarMenuAction =
 	/** Expand or collapse a goal's member detail. */
 	| { kind: "toggle-goal"; threadId: string }
 	| { kind: "goal-filter"; scope: SidebarGoalScope }
-	/** Show or hide the Sessions, Settled, or Archived section. */
+	/** Show or hide the Settled or Archived section. */
 	| { kind: "goal-section"; section: SidebarGoalSectionId }
 	| { kind: "goal-edit"; member: MemberRef; edit: SidebarGoalEdit }
 	/** Move this one session to another goal. */
@@ -118,14 +118,14 @@ export interface SidebarGoalItem {
 	expanded: boolean;
 	/** Present only while expanded. */
 	members: readonly SidebarGoalMember[];
-	/** Collapsible section this row belongs to when revealed (`sessions`, `settled`, or `archived`); absent for primary goals. */
+	/** Collapsible section this row belongs to when revealed (`settled` or `archived`); absent for primary goals. */
 	section?: SidebarGoalSectionId;
 	primaryAction: SidebarMenuAction;
 	toggleAction: SidebarMenuAction;
 	menu: readonly SidebarMenuItem[];
 }
 
-/** The collapsed Sessions, Settled, and Archived sections below the primary goals. */
+/** The collapsed Settled and Archived sections below the open threads. */
 export interface SidebarGoalSection {
 	section: SidebarGoalSectionId;
 	count: number;
@@ -248,30 +248,6 @@ function memberRefOf(row: ThreadRow, sessionId = row.sessionId): MemberRef {
 	return { sessionId, threadId: row.id, revision: row.revision };
 }
 
-/**
- * True only when the operator explicitly made this session into a goal: named it (`titleSource === "user"` or a
- * non-empty stated `goal`), continued it in a new session (multi-session thread), linked it to evidence, or
- * explicitly settled/archived it. Automatic semantic titles on a plain singleton session (which also populate
- * `meta.name`) do not promote it.
- */
-function isMadeGoal(entry: { row: ThreadRow; thread?: Thread; links?: ThreadLinks }): boolean {
-	const { row, thread } = entry;
-	const links = entry.links ?? thread?.links;
-	if (thread?.titleSource === "user") return true;
-	if (thread?.goal !== null && thread?.goal !== undefined && thread.goal.trim().length > 0) return true;
-	if (row.members.length > 1 || row.members.some((meta) => meta.threadId !== undefined)) return true;
-	if (links?.local || links?.forge || links?.plan) return true;
-	if (
-		thread?.disposition === "settled" ||
-		thread?.disposition === "archived" ||
-		row.state === "Settled" ||
-		row.state === "Archived"
-	) {
-		return true;
-	}
-	return false;
-}
-
 function goalMenu(row: ThreadRow, links: ThreadLinks | undefined, expanded: boolean): SidebarMenuItem[] {
 	const member = memberRefOf(row);
 	const toggleDetails = menuItem("goal-toggle-details", expanded ? "Hide details" : "Show details", {
@@ -331,22 +307,14 @@ function goalMembers(row: ThreadRow, currentId: string | null, usage?: (id: stri
 }
 
 const GOAL_SECTION_ORDER: Readonly<Record<SidebarGoalSectionId, number>> = {
-	sessions: 1,
-	settled: 2,
-	archived: 3,
+	settled: 1,
+	archived: 2,
 };
 
-function goalSectionOf(entry: {
-	row: ThreadRow;
-	thread?: Thread;
-	links?: ThreadLinks;
-}): SidebarGoalSectionId | undefined {
-	const { row } = entry;
+/** Every open thread is listed, implicit ones included; only Settled and Archived collapse (maintainer, 2026-12-09). */
+function goalSectionOf(row: ThreadRow): SidebarGoalSectionId | undefined {
 	if (row.state === "Settled") return "settled";
 	if (row.state === "Archived") return "archived";
-	if (!row.current && row.state !== "Active" && row.state !== "Needs you" && !isMadeGoal(entry)) {
-		return "sessions";
-	}
 	return undefined;
 }
 
@@ -357,14 +325,14 @@ function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "g
 		({ row }) => scope === "all" || row.current || row.folders.includes(input.currentCwd),
 	);
 	const shown = input.shownSections ?? new Set<SidebarGoalSectionId>();
-	const counts: Record<SidebarGoalSectionId, number> = { sessions: 0, settled: 0, archived: 0 };
+	const counts: Record<SidebarGoalSectionId, number> = { settled: 0, archived: 0 };
 	const classified: Array<{
 		row: ThreadRow;
 		links: ThreadLinks | undefined;
 		section: SidebarGoalSectionId | undefined;
 	}> = [];
 	for (const entry of visible) {
-		const section = goalSectionOf(entry);
+		const section = goalSectionOf(entry.row);
 		if (section !== undefined) {
 			counts[section] += 1;
 			if (!entry.row.current && !shown.has(section)) continue;
@@ -404,7 +372,7 @@ function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "g
 				scope === "all" ? "All folders" : `${sanitizeCallTargetText(path.basename(input.currentCwd) || input.currentCwd)}/`,
 			toggle: { kind: "goal-filter", scope: scope === "all" ? "current" : "all" },
 		},
-		goalSections: (["sessions", "settled", "archived"] as const).map((section) => ({
+		goalSections: (["settled", "archived"] as const).map((section) => ({
 			section,
 			count: counts[section],
 			shown: shown.has(section),
