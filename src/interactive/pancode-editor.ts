@@ -37,8 +37,9 @@ import {
 } from "./editor-completion.js";
 import { type EditorRailMotion, type EditorRailState, renderEditorRail } from "./editor-rails.js";
 import { steerDraftToken } from "./editor-steer.js";
+import { type FileView, lastFileViewTop, loadFileView, renderFileView } from "./file-viewer.js";
 import { MOTION_BASE_MS, MOTION_SWEEP_MS, motionClockFor, tuiMotionAllowed } from "./motion.js";
-import { centeredWindow, fitHintEntries } from "./overlay-frame.js";
+import { centeredWindow, fitHintEntries, type HintEntry } from "./overlay-frame.js";
 import type { ComposerMode, EditorChrome, RuleUnit } from "./pancode-editor-model.js";
 import {
 	APPROVAL_DRAFT_ROWS,
@@ -60,6 +61,9 @@ import { editorTheme, GLYPH, hasTruecolorMotionPalette, padAnsi, pancodeTheme, r
 import { skinEpoch } from "./theme/tokens.js";
 import { createComposerSurfacePainter } from "./theme/yolo-surface.js";
 
+/** Fewest rows the `@` viewer takes before the list gives up rows to it. */
+const FILE_VIEW_MIN_ROWS = 6;
+
 export class PancodeEditor extends Editor {
 	private pastedBangOffsets = new Set<number>();
 	private bracketedPasteActive = false;
@@ -79,6 +83,10 @@ export class PancodeEditor extends Editor {
 		bottomRail: string;
 	} | null = null;
 	private autocompleteDockOpen = false;
+	/** Right opened the `@` viewer; it stays open while the list does and shows whichever file row is selected. */
+	private fileViewOpen = false;
+	/** The file the viewer last read, how far it has scrolled, and the body rows it drew. */
+	private fileView: { file: FileView; label: string; top: number; rows: number } | null = null;
 	private autocompleteRowMap: number[] | null = null;
 	private autocompleteSourceStart = 0;
 	/** The line a suggestion list was built for, stamped when the list first shows. */
@@ -357,6 +365,22 @@ export class PancodeEditor extends Editor {
 		const list = (this as unknown as { autocompleteList?: { getSelectedItem(): unknown } }).autocompleteList;
 		const item = list?.getSelectedItem() as SlashCompletionItem | null | undefined;
 		return item?.path ? item : null;
+	}
+
+	/** The selected row of an open `@` list when it is a file or folder on disk. */
+	private selectedFileRow(): SlashCompletionItem | null {
+		if (!super.isShowingAutocomplete() || !this.syncSuggestionArming()) return null;
+		const item = this.suggestionEngine().autocompleteList?.getSelectedItem() as SlashCompletionItem | null | undefined;
+		return item?.file ? item : null;
+	}
+
+	/** What the open viewer shows: the selected row's file, read once per selection. */
+	private viewedFile(): NonNullable<PancodeEditor["fileView"]> | null {
+		const row = this.fileViewOpen ? this.selectedFileRow() : null;
+		if (row?.file === undefined) return null;
+		if (this.fileView?.file.absolutePath !== row.file.absolutePath)
+			this.fileView = { file: loadFileView(row.file.absolutePath), label: row.label, top: 0, rows: 0 };
+		return this.fileView;
 	}
 
 	private suggestionEngine(): SuggestionEngine {
@@ -710,10 +734,10 @@ export class PancodeEditor extends Editor {
 												{ key: "Tab", verb: "complete" },
 												{ key: "Esc", verb: "close list" },
 											]
-										: [
+										: (this.fileRailHints() ?? [
 												{ key: "Tab", verb: "complete", critical: true },
 												{ key: "Esc", verb: "close list, keep text", short: "close list" },
-											],
+											]),
 								Math.max(1, room - (scroll ? visibleWidth(scroll) + 3 : 0)),
 							)
 						: "";
@@ -980,14 +1004,15 @@ export class PancodeEditor extends Editor {
 		// The border hook identifies the engine's exact row; labels and glyphs are never guessed.
 		const border = lines.indexOf(this.renderedBottomRail, 1);
 		if (border < 1) return lines;
-		// The list opens compact and grows with its rows toward the growth ceiling.
-		const ceiling = dockGrowthRows(this.dockHost);
+		// The list opens compact and grows with its rows toward the growth ceiling; an open viewer takes the full height.
+		const viewed = this.viewedFile();
+		const ceiling = dockGrowthRows(this.dockHost, viewed !== null);
 		const input = lines.slice(1, border);
 		const cursor = Math.max(
 			0,
 			input.findIndex((line) => line.includes(FAKE_CURSOR_START)),
 		);
-		const [inputStart, inputEnd] = centeredWindow(input.length, cursor, Math.max(1, ceiling - 2));
+		const [inputStart, inputEnd] = centeredWindow(input.length, cursor, Math.max(1, viewed ? 2 : ceiling - 2));
 		const rows = [this.renderTopBorder(width, this.renderedTopHidden + inputStart)];
 		const rowMap = [0];
 		for (let index = inputStart; index < inputEnd; index++) {
@@ -1003,8 +1028,29 @@ export class PancodeEditor extends Editor {
 		const engineItems = hasCount ? suggestions.slice(0, -1) : suggestions;
 		const selectedItem = this.selectedSuggestion();
 		const panel = selectedItem ? this.suggestionPanel(selectedItem, width, theme) : [];
+		let viewerShown = false;
+		if (viewed !== null) {
+			// The viewer sits above the draft, so the list keeps its place under the cursor; it gets what the list leaves,
+			// and a short terminal squeezes the list to its minimum before it squeezes the viewer.
+			const spare = ceiling - rows.length - panel.length;
+			const listWanted = engineItems.length + (hasCount ? 1 : 0);
+			let viewRows = spare - listWanted;
+			if (viewRows < FILE_VIEW_MIN_ROWS) viewRows = spare - Math.min(listWanted, SUGGESTION_MIN_LIST_ROWS);
+			if (viewRows >= 2) {
+				viewerShown = true;
+				viewed.rows = viewRows - 1;
+				viewed.top = Math.min(viewed.top, lastFileViewTop(viewed.file, viewed.rows));
+				rows.splice(
+					1,
+					0,
+					...renderFileView(viewed.file, viewed.label, viewed.top, viewRows, width, theme),
+					rule(theme, width),
+				);
+				rowMap.splice(1, 0, ...Array.from({ length: viewRows + 1 }, () => -1));
+			}
+		}
 		const wanted = rows.length + engineItems.length + (hasCount ? 1 : 0) + panel.length;
-		const bodyRows = dockAdaptiveRows(this.dockHost, wanted - 1);
+		const bodyRows = dockAdaptiveRows(this.dockHost, wanted - 1, viewerShown);
 		const room = Math.max(1, bodyRows + 1 - rows.length);
 		// A short dock keeps a few list rows and gives the panel what is left.
 		const panelRows = Math.min(
@@ -1123,7 +1169,11 @@ export class PancodeEditor extends Editor {
 		if (items.length === 0) appendSuggestion(theme.fg("emptyState", "No suggestions to display"), -1);
 		// The count row exists only when the list overflows, which is when the page keys move it.
 		if (hasCount && listRoom > 1 && last !== undefined)
-			appendSuggestion(`${last.trimEnd()}${theme.fg("keyboardHint", ` ${GLYPH.sep} PgUp/PgDn page`)}`, lines.length - 1);
+			appendSuggestion(
+				// An open viewer owns the page keys, and the rail says so.
+				viewerShown ? last.trimEnd() : `${last.trimEnd()}${theme.fg("keyboardHint", ` ${GLYPH.sep} PgUp/PgDn page`)}`,
+				lines.length - 1,
+			);
 		for (const line of panel.slice(0, panelRows)) {
 			rows.push(padAnsi(`  ${line}`, width));
 			rowMap.push(-1);
@@ -1363,6 +1413,10 @@ export class PancodeEditor extends Editor {
 		}
 		if (super.isShowingAutocomplete()) this.autocompleteDockOpen = true;
 		if (text.length === 0) this.autocompleteDockOpen = false;
+		if (!super.isShowingAutocomplete()) {
+			this.fileViewOpen = false;
+			this.fileView = null;
+		}
 		const rendered = this.autocompleteDockOpen ? this.renderAutocompleteDock(lines, safeWidth, theme) : lines;
 		const painted = this.paintComposerBody(rendered, safeWidth);
 		if (surfaceKey !== null && !this.autocompleteDockOpen) {
@@ -1457,6 +1511,56 @@ export class PancodeEditor extends Editor {
 		}
 	}
 
+	/**
+	 * Right on an `@` file row opens the viewer and on a folder row drills in; Left closes the viewer and the page keys
+	 * scroll it. Up and Down stay with the list. Only an open `@` list owns these keys, so an empty composer never sees them.
+	 */
+	private handleFileViewKey(data: string): boolean {
+		const keybindings = getKeybindings();
+		const row = this.selectedFileRow();
+		if (row === null) return false;
+		if (keybindings.matches(data, "tui.editor.cursorRight")) {
+			if (row.kind === "open-submenu") this.confirmAutocomplete();
+			else this.fileViewOpen = true;
+			return true;
+		}
+		const viewed = this.viewedFile();
+		if (viewed === null) return false;
+		if (keybindings.matches(data, "tui.editor.cursorLeft")) {
+			this.fileViewOpen = false;
+			return true;
+		}
+		const page = keybindings.matches(data, "tui.select.pageDown")
+			? 1
+			: keybindings.matches(data, "tui.select.pageUp")
+				? -1
+				: 0;
+		if (page === 0) return false;
+		const step = Math.max(1, viewed.rows - 1);
+		viewed.top = Math.max(0, Math.min(lastFileViewTop(viewed.file, viewed.rows), viewed.top + page * step));
+		return true;
+	}
+
+	/** The keys an `@` file row adds to the rail: Right to view or open it, and once viewing, Left and the page keys. */
+	private fileRailHints(): HintEntry[] | null {
+		const row = this.selectedFileRow();
+		if (row === null) return null;
+		const close: HintEntry = { key: "Esc", verb: "close list, keep text", short: "close list" };
+		if (this.viewedFile() !== null)
+			return [
+				{ key: "PgUp/PgDn", verb: "scroll", critical: true },
+				{ key: GLYPH.left, verb: "close view", short: "close" },
+				{ key: "Tab", verb: "complete" },
+				close,
+			];
+		const folder = row.kind === "open-submenu";
+		return [
+			{ key: "Tab", verb: "complete", critical: true },
+			{ key: GLYPH.right, verb: folder ? "open folder" : "view file", short: folder ? "open" : "view" },
+			close,
+		];
+	}
+
 	/** Paste is always literal; a later deliberate key submits it. */
 	override handleInput(data: string): void {
 		this.canvasSpring.cancelCollapse();
@@ -1475,6 +1579,7 @@ export class PancodeEditor extends Editor {
 		const textBeforeInput = this.getText();
 		const keybindings = getKeybindings();
 		this.autoOpenPending = false;
+		if (this.handleFileViewKey(data)) return;
 		if (super.isShowingAutocomplete() && keybindings.matches(data, "tui.select.confirm")) {
 			if (this.confirmAutocomplete() === "applied") {
 				if (this.parkedDraft !== null && this.getText().length === 0) this.setText("");
