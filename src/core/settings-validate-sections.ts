@@ -469,7 +469,7 @@ export function validateTelemetry(issues: Issues, rawValue: unknown, settings: P
 
 /**
  * `presets`: each named preset maps slots to `connection[/model][:thinking]` routes and may pin agents to slots. A route
- * on a connection this file does not define is dropped with an issue, as `safety.review.connection` reports one.
+ * on a connection this file does not define is dropped with an issue.
  */
 export function validatePresets(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
 	if (!isRecord(rawValue)) {

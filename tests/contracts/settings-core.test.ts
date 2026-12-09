@@ -743,7 +743,7 @@ describe("settings export", () => {
 					allow: ["allow corp internal helper"],
 					deny: ["deny private script"],
 				},
-				review: { enabled: true, connection: "gw", cadenceToolCalls: 12 },
+				review: { enabled: true, cadenceToolCalls: 12 },
 			},
 			interface: { outputDetail: "compact", keybindings: { submit: "enter" } },
 			integrations: {

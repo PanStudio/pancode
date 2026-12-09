@@ -377,15 +377,12 @@ interface InterfaceSettings {
 /**
  * The opt-in turn-end watchdog. Off by default: it spends a worker run per
  * mutating turn, and an operator who has not asked for that must not pay for
- * it. `connection` routes the run somewhere cheap, typically a local model, and
- * falls back to the session's active connection when unset. `cadenceToolCalls`
+ * it. The run dispatches the verifier on its preset slot. `cadenceToolCalls`
  * additionally fires the watchdog every N tool calls inside a turn, which is
  * how mid-turn scope drift becomes visible before the turn ends.
  */
 interface ReviewSettings {
 	enabled: boolean;
-	/** Connection id the watchdog run is dispatched to; the session's active connection when unset. */
-	connection?: string;
 	/** Mid-turn cadence in tool calls; no mid-turn firing when unset. */
 	cadenceToolCalls?: number;
 }

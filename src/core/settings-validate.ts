@@ -167,16 +167,10 @@ function validateSafetyReview(issues: Issues, review: unknown, settings: Pancode
 		issues.add("safety.review", `expected a map, got ${describe(review)}`);
 		return;
 	}
-	issues.unknownKeys("safety.review", review, ["enabled", "connection", "cadenceToolCalls"]);
+	issues.unknownKeys("safety.review", review, ["enabled", "cadenceToolCalls"]);
 	if ("enabled" in review) {
 		const parsed = expectBoolean(issues, "safety.review.enabled", review.enabled);
 		if (parsed !== undefined) settings.safety.review.enabled = parsed;
-	}
-	if ("connection" in review && review.connection !== null) {
-		const parsed = expectString(issues, "safety.review.connection", review.connection);
-		if (parsed !== undefined && settings.connections.some((connection) => connection.id === parsed))
-			settings.safety.review.connection = parsed;
-		else if (parsed !== undefined) issues.add("safety.review.connection", `unknown connection '${parsed}'`);
 	}
 	if ("cadenceToolCalls" in review && review.cadenceToolCalls !== null) {
 		const parsed = expectInteger(issues, "safety.review.cadenceToolCalls", review.cadenceToolCalls, { min: 1 });

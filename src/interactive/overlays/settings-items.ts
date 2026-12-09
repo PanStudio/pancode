@@ -464,19 +464,7 @@ function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): Sett
 		settingItem("safety.review.enabled", String(watchdog.enabled), {
 			values: ["false", "true"],
 		}),
-		// Both optional keys render their absence rather than a fabricated value:
-		// an unset connection means the session's own, and an unset cadence means the
-		// watchdog fires at turn end only. Submitting an empty value clears them.
-		settingItem("safety.review.connection", watchdog.connection ?? "(session connection)", {
-			submenu: editTextSubmenu(
-				"Connection for reviews",
-				undefined,
-				"Use the chat connection",
-				settings.connections.map((connection) => connection.id),
-			),
-			affordance: "opens picker",
-			editValue: watchdog.connection ?? "",
-		}),
+		// An unset cadence renders its absence: the watchdog fires at turn end only. Submitting an empty value clears it.
 		settingItem(
 			"safety.review.cadenceToolCalls",
 			watchdog.cadenceToolCalls === undefined ? "(turn end only)" : String(watchdog.cadenceToolCalls),

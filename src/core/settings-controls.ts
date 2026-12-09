@@ -216,12 +216,7 @@ const NULLABLE_NUMBERS = new Set<string>([
 	"safety.resources.workers.tasks",
 	"safety.resources.workers.cpuPercent",
 ]);
-const OPTIONAL_STRINGS = new Set([
-	"presets.use",
-	"safety.review.connection",
-	"context.compaction.systemPrompt",
-	"store.projectId",
-]);
+const OPTIONAL_STRINGS = new Set(["presets.use", "context.compaction.systemPrompt", "store.projectId"]);
 
 function collectControlPaths(value: unknown, prefix = ""): string[] {
 	if (prefix && (STRUCTURED.has(prefix) || value === null || typeof value !== "object" || Array.isArray(value)))

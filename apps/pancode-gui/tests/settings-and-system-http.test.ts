@@ -159,7 +159,7 @@ describe("settings controls HTTP", () => {
 			assert.ok(!byPath.has("safety.yoloAccepted"));
 			assert.ok(!byPath.has("safety.yoloUnconfinedAccepted"));
 			assert.equal((await patch({ path: "safety.yoloAccepted", value: "true" })).status, 404);
-			assert.equal(byPath.get("safety.review.connection")?.timingNote, "Terminal sessions only");
+			assert.equal(byPath.get("safety.review.cadenceToolCalls")?.timingNote, "Terminal sessions only");
 			// Only the unconfined value asks first, with the same refusal the other confirm rows use.
 			const confinement = byPath.get("safety.yoloConfinement");
 			assert.equal(confinement?.confirmValue, "unconfined");

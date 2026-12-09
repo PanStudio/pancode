@@ -76,7 +76,6 @@ export const SETTINGS_LABELS_BY_ID = {
 	"interface.smoothStreaming": "Smooth streaming",
 	"interface.desktopNotifications": "Desktop notifications",
 	"safety.review.enabled": "Review changed work",
-	"safety.review.connection": "Review connection",
 	"safety.review.cadenceToolCalls": "Tools between reviews",
 	"integrations.providerPackages": "Provider packages",
 	"context.compaction.systemPrompt": "Compaction prompt",
@@ -177,7 +176,6 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"interface.desktopNotifications":
 		"Get a desktop alert when work finishes or PanCode needs your approval. The alert never includes your conversation.",
 	"safety.review.enabled": "After PanCode changes files, ask a read-only reviewer to check the work.",
-	"safety.review.connection": "Connection used for the review. Leave blank to use the chat connection.",
 	"safety.review.cadenceToolCalls":
 		"Also review during a long turn after this many tool uses; leave blank for an end-of-turn review only.",
 	"integrations.providerPackages":
@@ -285,7 +283,6 @@ export const SETTINGS_HELP_BY_ID: Partial<Record<string, string>> = {
 		"Supported terminals show a brief desktop alert. Alerts never include your prompt, file paths, or model output.",
 	"safety.review.enabled":
 		"The reviewer reads the files changed during the turn and reports blockers in the transcript. It runs in interactive sessions only.",
-	"safety.review.connection": "Choose a connection for the reviewer. Leave blank to use the current chat connection.",
 	"safety.review.cadenceToolCalls":
 		"Set a tool count to check work during a long turn. Leave blank to review only when the turn ends.",
 	"interface.keybindings":

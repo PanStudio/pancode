@@ -1370,11 +1370,6 @@ function downgradeProjectRemovedConnections(
 			message: `connection '${value}' from user settings is not in this file's connections list; ${effect}`,
 		});
 	};
-	const safety = isRecord(merged.safety) ? merged.safety : {};
-	const review = isRecord(safety.review) ? safety.review : {};
-	if (removed("safety.review.connection", review.connection)) {
-		note("safety.review.connection", review.connection, "the reviewer uses its default route in this checkout");
-	}
 	const fleet = isRecord(merged.fleet) ? merged.fleet : {};
 	for (const [rawName, roster] of Object.entries(isRecord(fleet.rosters) ? fleet.rosters : {})) {
 		if (!isRecord(roster) || !Array.isArray(roster.members)) continue;

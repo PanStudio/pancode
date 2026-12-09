@@ -308,7 +308,6 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 					dispatch,
 					bus,
 					...(agents ? { getAgentRoleFacts: agentRoleFactsResolver((id: string) => agents.getSpec(id)) } : {}),
-					connection: (effectiveSettingsForDispatch?.() ?? getCurrentSettings()).safety.review.connection,
 					...(cells.deferredWatchdogNoticeSink ? { emitNotice: cells.deferredWatchdogNoticeSink } : {}),
 				}),
 		}),

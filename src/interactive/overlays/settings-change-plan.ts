@@ -148,16 +148,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "safety.review.enabled":
 			if (value === "true" || value === "false") settings.safety.review.enabled = value === "true";
 			return;
-		// The watchdog connection is absent by default, and an empty submission is
-		// how the operator says "go back to the default" from a text row. Deleting
-		// the key rather than storing a blank keeps settings.yaml matching what the
-		// config validator accepts.
-		case "safety.review.connection": {
-			const trimmed = value.trim();
-			if (trimmed) settings.safety.review.connection = trimmed;
-			else delete settings.safety.review.connection;
-			return;
-		}
 		case "interface.smoothStreaming":
 			if (value === "off" || value === "auto" || value === "on") settings.interface.smoothStreaming = value;
 			return;
