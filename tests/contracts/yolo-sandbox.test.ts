@@ -55,7 +55,8 @@ import {
 	resolveMainSandboxPolicy,
 	yoloContainedNotice,
 } from "../../src/core/sandbox/main-session.js";
-import { readLayeredSettings } from "../../src/core/settings-layers.js";
+import { resolveWorkerSandboxSpec } from "../../src/core/sandbox/worker-policy.js";
+import { readLayeredSettings, setThreadSettingsSource } from "../../src/core/settings-layers.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { mcpToolName, type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
@@ -4273,6 +4274,42 @@ describe("yolo script sandbox", () => {
 		assert.equal(existsSync(join(workspace, "a.txt")), true);
 		assert.equal(existsSync(join(bench, "b.txt")), true);
 		assert.equal(existsSync(join(outside, "c.txt")), false);
+	});
+
+	test("a goal thread's folders are writable beside a worker's cwd only without write boundaries, and get no cache masks", (t) => {
+		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pancode-thread-roots-")));
+		const workspace = join(scratch, "workspace");
+		const extra = join(scratch, "extra");
+		mkdirSync(workspace);
+		mkdirSync(extra);
+		const worker = (writeBoundaries: string[]) =>
+			resolveWorkerSandboxSpec({
+				mode: "auto",
+				readOnly: false,
+				cwd: workspace,
+				writeBoundaries,
+				network: false,
+				threadRoots: [extra],
+			});
+		assert.deepEqual(worker([])?.writableRoots, [workspace, extra]);
+		assert.ok(worker([])?.readOnlyPaths.includes(join(extra, ".git")));
+		assert.deepEqual(worker([`${workspace}/src/`])?.writableRoots, [`${workspace}/src/`]);
+
+		const availability = sandboxAvailability();
+		if (!availability.available || availability.backend !== "bwrap") {
+			t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
+			return;
+		}
+		const policy = resolveMainSandboxPolicy({ workspace, scratchRoots: [extra], pancodeDirs: [] });
+		const masked = () => {
+			const plan = planMainSandboxSpawn(policy, { argv: ["/bin/true"] }, workspace, availability);
+			assert.equal(plan.kind, "sandboxed");
+			return plan.kind === "sandboxed" && plan.args.includes(join(extra, "node-compile-cache"));
+		};
+		assert.equal(masked(), true, "an operator scratch root is a temp root");
+		setThreadSettingsSource(() => ({ path: join(scratch, "t_x.json"), config: {}, roots: [extra] }));
+		t.after(() => setThreadSettingsSource(null));
+		assert.equal(masked(), false, "a thread folder is a project, not a temp root");
 	});
 
 	// #419: git inside a contained script writes objects, refs and the index but never hooks, config or commondir.
