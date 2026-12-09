@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepEqual, equal, match, ok, throws } from "node:assert/strict";
+import { deepEqual, equal, match, throws } from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -39,7 +39,8 @@ it("reads a legacy singleton without writes; a fork and a restart keep the found
 	const metaMtime = statSync(sessionPaths(parent.meta).meta).mtimeMs;
 	const goal = threadForMember(onDisk(parent.meta.id));
 	deepEqual([goal.id, goal.revision, goal.disposition], [`t_${parent.meta.id}`, 0, "open"]);
-	ok(listGoalMembers().some((m) => m.id === parent.meta.id));
+	// Members carry the listing's enrichment, so an unnamed goal can fall back to its founder's first ask.
+	equal(listGoalMembers().find((m) => m.id === parent.meta.id)?.firstMessagePreview, "Make uploads resumable");
 	equal(existsSync(threadsDir()), false);
 	equal(statSync(sessionPaths(parent.meta).meta).mtimeMs, metaMtime);
 
