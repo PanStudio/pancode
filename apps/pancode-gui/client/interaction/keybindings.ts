@@ -3,6 +3,13 @@
 // The single declared table of keyboard chords. Handlers match against entries here, never against
 // key literals, so a shortcut and the help reference that prints it can never drift apart.
 
+import type {
+	KeyboardProjection,
+	OptionAsAlt,
+	PortableKeyOverride,
+	SharedKeyboardIntent,
+} from "../../../../src/core/views/keyboard-actions.js";
+
 export type KeyModifier = "primary" | "alt" | "shift";
 
 /**
@@ -22,6 +29,8 @@ export interface Keybinding {
 	readonly where: string;
 	/** What the reference prints instead of the chord, when the row documents a key policy rather than one chord. */
 	readonly label?: string;
+	/** The intent the terminal binds too; the operator's `interface.keybindings` override for it applies here. */
+	readonly shared?: SharedKeyboardIntent;
 }
 
 export const KEYBINDINGS = {
@@ -49,6 +58,7 @@ export const KEYBINDINGS = {
 		scope: "composer",
 		action: "Send now, during a running turn",
 		where: "Composer focused · a turn is running",
+		shared: "sendNow",
 	},
 	newLine: {
 		id: "newLine",
@@ -73,6 +83,7 @@ export const KEYBINDINGS = {
 		scope: "composer",
 		action: "Go to the queued messages",
 		where: "Message box · messages are waiting on the engine",
+		shared: "queue",
 	},
 	historySearch: {
 		id: "historySearch",
@@ -113,6 +124,7 @@ export const KEYBINDINGS = {
 		scope: "global",
 		action: "Choose the model",
 		where: "Conversation · no dialog open",
+		shared: "model",
 	},
 	outputDetail: {
 		id: "outputDetail",
@@ -121,6 +133,7 @@ export const KEYBINDINGS = {
 		scope: "global",
 		action: "Choose transcript detail",
 		where: "Conversation · no dialog open",
+		shared: "outputDetail",
 	},
 	autonomyMenu: {
 		id: "autonomyMenu",
@@ -137,6 +150,7 @@ export const KEYBINDINGS = {
 		scope: "global",
 		action: "Open the hub",
 		where: "No dialog open",
+		shared: "hub",
 	},
 	overview: {
 		id: "overview",
@@ -145,6 +159,7 @@ export const KEYBINDINGS = {
 		scope: "global",
 		action: "Show or hide the session overview",
 		where: "Conversation · no dialog open",
+		shared: "details",
 	},
 	workers: {
 		id: "workers",
@@ -153,6 +168,7 @@ export const KEYBINDINGS = {
 		scope: "global",
 		action: "Show or hide fleet workers",
 		where: "Conversation · no dialog open",
+		shared: "workers",
 	},
 	escape: {
 		id: "escape",
@@ -307,36 +323,137 @@ export interface KeyEventLike {
 	readonly shiftKey: boolean;
 	/** The physical key. Read only for Alt+letter chords, where macOS Option turns the letter into a symbol. */
 	readonly code?: string;
+	/** True mid-IME-composition: the key belongs to the candidate, never to a shortcut. */
+	readonly isComposing?: boolean;
+	getModifierState?(key: string): boolean;
 }
+
+/**
+ * What decides whether a held Alt is a shortcut modifier or a text key, beyond the event itself. The
+ * dispatcher supplies the live values; a pure caller gets NO_KEYBOARD_CONTEXT, which knows no side.
+ */
+export interface KeyboardContext {
+	readonly mac: boolean;
+	/** The operator's `interface.optionAsAlt`; read only on macOS. */
+	readonly optionAsAlt: OptionAsAlt;
+	/** Which Alt or Option key is held, from its own keydown; null when that was not seen. */
+	readonly altSide: "left" | "right" | null;
+	/** True when the event's target takes text: there an ambiguous Option press types. */
+	readonly editable: boolean;
+}
+
+export const NO_KEYBOARD_CONTEXT: KeyboardContext = { mac: false, optionAsAlt: "auto", altSide: null, editable: false };
+
+/** One concrete chord: a binding's default, or one key of the operator's override. */
+export type Chord = Pick<Keybinding, "key" | "modifiers">;
 
 const ASCII_LETTER = /^[a-z]$/i;
 
-function sameKey(binding: Keybinding, event: KeyEventLike): boolean {
+function sameKey(chord: Chord, event: KeyEventLike): boolean {
 	const { key } = event;
-	if (binding.key.length === 1 && key.length === 1 && binding.key.toLowerCase() === key.toLowerCase()) return true;
-	if (binding.key === key) return true;
+	if (chord.key.length === 1 && key.length === 1 && chord.key.toLowerCase() === key.toLowerCase()) return true;
+	if (chord.key === key) return true;
 	return (
-		binding.modifiers.includes("alt") &&
-		ASCII_LETTER.test(binding.key) &&
+		chord.modifiers.includes("alt") &&
+		ASCII_LETTER.test(chord.key) &&
 		!ASCII_LETTER.test(key) &&
-		event.code === `Key${binding.key.toUpperCase()}`
+		event.code === `Key${chord.key.toUpperCase()}`
 	);
 }
 
 /**
- * True when the event is exactly this binding: the key, every listed modifier held, and no unlisted
- * modifier held. Exactness rather than "at least these" is what stops Alt+A firing during Ctrl+Alt+A.
+ * Whether a held Alt is the chord's modifier rather than text. IME composition always types. On macOS
+ * the Option policy decides: `both` takes either side, `left` only the left one, and `auto` keeps the
+ * right Option for text inside an editable field, where a browser cannot know what the layout's
+ * Option layer types. Elsewhere AltGraph is text, and a Ctrl+Alt chord needs a positively seen left
+ * Alt, because Windows reports AltGr as Ctrl+Alt and the right Alt types on those layouts.
  */
-export function matchesKeybinding(binding: Keybinding, event: KeyEventLike): boolean {
-	if (!sameKey(binding, event)) return false;
-	const wantsPrimary = binding.modifiers.includes("primary");
-	const wantsAlt = binding.modifiers.includes("alt");
-	const wantsShift = binding.modifiers.includes("shift");
+function altIsModifier(chord: Chord, event: KeyEventLike, context: KeyboardContext): boolean {
+	if (!chord.modifiers.includes("alt")) return true;
+	if (event.isComposing === true || event.key === "Process") return false;
+	if (context.mac) {
+		if (context.optionAsAlt === "both") return true;
+		if (context.optionAsAlt === "left" || context.editable) return context.altSide === "left";
+		return true;
+	}
+	if (event.getModifierState?.("AltGraph") === true) return false;
+	return !chord.modifiers.includes("primary") || context.altSide === "left";
+}
+
+/**
+ * True when the event is exactly this chord: the key, every listed modifier held, no unlisted
+ * modifier held, and a held Alt that is a modifier rather than text. Exactness rather than "at least
+ * these" is what stops Alt+A firing during Ctrl+Alt+A.
+ */
+export function matchesKeybinding(
+	chord: Chord,
+	event: KeyEventLike,
+	context: KeyboardContext = NO_KEYBOARD_CONTEXT,
+): boolean {
+	if (!sameKey(chord, event)) return false;
+	const wantsPrimary = chord.modifiers.includes("primary");
+	const wantsAlt = chord.modifiers.includes("alt");
+	const wantsShift = chord.modifiers.includes("shift");
 	const hasPrimary = event.ctrlKey || event.metaKey;
 	if (wantsPrimary !== hasPrimary) return false;
 	if (wantsAlt !== event.altKey) return false;
 	if (wantsShift !== event.shiftKey) return false;
-	return true;
+	return altIsModifier(chord, event, context);
+}
+
+// ---- the operator's overrides ------------------------------------------------------------------
+
+/**
+ * The server's projection of `interface.keybindings` and `interface.optionAsAlt`. Until it is
+ * `ready`, a shared binding has no keyboard route (its control and palette entry still work), so a
+ * default the operator rebound never fires in the meantime, nor after a failed read.
+ */
+export type KeyboardSettings =
+	| { readonly status: "loading" }
+	| { readonly status: "failed"; readonly reason: string }
+	| { readonly status: "ready"; readonly projection: KeyboardProjection };
+
+let keyboardSettings: KeyboardSettings = { status: "loading" };
+const settingsListeners = new Set<() => void>();
+
+export function setKeyboardSettings(next: KeyboardSettings): void {
+	keyboardSettings = next;
+	for (const listener of settingsListeners) listener();
+}
+export function readKeyboardSettings(): KeyboardSettings {
+	return keyboardSettings;
+}
+export function subscribeKeyboardSettings(listener: () => void): () => void {
+	settingsListeners.add(listener);
+	return () => {
+		settingsListeners.delete(listener);
+	};
+}
+
+function override(binding: Keybinding): PortableKeyOverride | undefined {
+	if (binding.shared === undefined || keyboardSettings.status !== "ready") return undefined;
+	return keyboardSettings.projection.overrides[binding.shared];
+}
+
+/** The chords that fire this binding now: its default, the operator's override, or none while settings are unread. */
+export function effectiveChords(binding: Keybinding): readonly Chord[] {
+	if (binding.shared !== undefined && keyboardSettings.status !== "ready") return [];
+	const keys = override(binding)?.keys;
+	if (keys === undefined) return [binding];
+	return keys.map((key) => ({ key: key.slice("alt+".length), modifiers: ["alt"] }));
+}
+
+/** Why a shared binding has fewer routes here than its terminal counterpart, or null when it has its default. */
+export function keybindingNote(binding: Keybinding): string | null {
+	if (binding.shared === undefined) return null;
+	if (keyboardSettings.status === "failed")
+		return `Keyboard settings could not be read (${keyboardSettings.reason}); use the control or the command palette.`;
+	const own = override(binding);
+	if (own === undefined) return null;
+	const omitted = own.omitted.length > 0 ? `Terminal-only keys not bound here: ${own.omitted.join(", ")}.` : "";
+	if (own.keys.length === 0)
+		return `Unbound by interface.keybindings; use the control or the command palette.${omitted ? ` ${omitted}` : ""}`;
+	return omitted || null;
 }
 
 const MODIFIER_LABELS: Readonly<Record<KeyModifier, string>> = {
@@ -357,10 +474,20 @@ const KEY_LABELS: Readonly<Record<string, string>> = {
 	End: "End",
 };
 
-/** The chord as every list prints it (help, palette, settings), for example "Ctrl/Cmd + K", or the row's own label. */
+function formatChord(chord: Chord): string {
+	const parts = chord.modifiers.map((modifier) => MODIFIER_LABELS[modifier]);
+	parts.push(KEY_LABELS[chord.key] ?? chord.key.toUpperCase());
+	return parts.join(" + ");
+}
+
+/**
+ * The chord as every list prints it (help, palette, settings, tooltips), for example "Ctrl/Cmd + K",
+ * or the row's own label. An override prints its own keys; an override of `[]` prints "Unbound".
+ */
 export function formatKeybinding(binding: Keybinding): string {
 	if (binding.label !== undefined) return binding.label;
-	const parts = binding.modifiers.map((modifier) => MODIFIER_LABELS[modifier]);
-	parts.push(KEY_LABELS[binding.key] ?? binding.key.toUpperCase());
-	return parts.join(" + ");
+	const keys = override(binding)?.keys;
+	if (keys === undefined) return formatChord(binding);
+	if (keys.length === 0) return "Unbound";
+	return effectiveChords(binding).map(formatChord).join(" or ");
 }

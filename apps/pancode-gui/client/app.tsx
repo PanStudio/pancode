@@ -22,6 +22,7 @@ import { LEFT_SIDEBAR, RIGHT_SIDEBAR, Splitter } from "./design/Splitter.js";
 import { useMediaQuery } from "./design/use-media-query.js";
 import { appCommands, liveStopTarget, type PaletteTask } from "./interaction/commands.js";
 import { focusComposerSoon } from "./interaction/focus-return.js";
+import { useKeyboardSettingsBoot } from "./interaction/keyboard-context.js";
 import { HelpFrame, PaletteFrame, preloadDialogs } from "./interaction/LazyDialogs.js";
 import { useLayersActive, useShortcut } from "./interaction/use-shortcut.js";
 import { useSetupStatus } from "./pages/connection-onboarding.js";
@@ -280,6 +281,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 		});
 	}, [navigate, client.prefix]);
 
+	useKeyboardSettingsBoot(local);
 	useShortcut("palette", () => openPalette());
 	useShortcut("newWindow", openWindow);
 	useShortcut("help", openHelp);

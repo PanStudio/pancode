@@ -27,8 +27,51 @@ export const SettingRow = Type.Object(
 	},
 	closed,
 );
+const PortableKeyOverride = Type.Object(
+	{
+		keys: Type.Array(Type.String({ pattern: "^alt\\+[a-z]$" }), { maxItems: 26 }),
+		omitted: Type.Array(Type.String({ maxLength: 64 }), { maxItems: 32 }),
+	},
+	closed,
+);
+/**
+ * The user layer's `interface.keybindings` for the actions both surfaces bind, as the app can bind
+ * them, and `interface.optionAsAlt`. `unread` when the user file or either key did not validate: the
+ * app then binds no shared chord rather than defaults the operator may have replaced.
+ */
+export const KeyboardSettingsProjection = Type.Union([
+	Type.Object(
+		{
+			status: Type.Literal("ready"),
+			projection: Type.Object(
+				{
+					// The values of OPTION_AS_ALT_VALUES and the keys of SHARED_KEYBOARD_ACTIONS
+					// (src/core/views/keyboard-actions.ts); the server checks each report against this closed shape.
+					optionAsAlt: Type.Union([Type.Literal("auto"), Type.Literal("both"), Type.Literal("left")]),
+					overrides: Type.Object(
+						{
+							model: Type.Optional(PortableKeyOverride),
+							outputDetail: Type.Optional(PortableKeyOverride),
+							hub: Type.Optional(PortableKeyOverride),
+							details: Type.Optional(PortableKeyOverride),
+							workers: Type.Optional(PortableKeyOverride),
+							queue: Type.Optional(PortableKeyOverride),
+							sendNow: Type.Optional(PortableKeyOverride),
+						},
+						closed,
+					),
+				},
+				closed,
+			),
+		},
+		closed,
+	),
+	Type.Object({ status: Type.Literal("unread"), reason: Type.String({ maxLength: 512 }) }, closed),
+]);
 export const SettingsReport = Type.Object(
 	{
+		/** Optional on the wire type only so an embedded or older report still checks; the server always sends it. */
+		keyboard: Type.Optional(KeyboardSettingsProjection),
 		rows: Type.Array(SettingRow),
 		layers: Type.Array(Type.Object({ origin: SettingsOrigin, path: Type.String(), present: Type.Boolean() }, closed)),
 		issues: Type.Array(
