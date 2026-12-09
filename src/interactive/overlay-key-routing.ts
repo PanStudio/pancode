@@ -12,6 +12,7 @@ import {
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
 	permissionEscapeLayers,
+	REVIEW_CONFIRM_KEY,
 } from "./permission-hint.js";
 
 export type OverlayState =
@@ -68,6 +69,10 @@ interface PermissionOverlayKeyDeps {
 	 * operator has not seen. Deny and stop still act at once.
 	 */
 	isPermissionSettling?: () => boolean;
+	/** A standing-grant review is open over the card (keys spec row A); Esc returns to the card through `cancelPermission`. */
+	isReviewingPermission?: () => boolean;
+	/** The review's own confirmation, a fresh `y`; the lifecycle revalidates the card before it allows. */
+	confirmReviewedPermission?: () => void;
 	/** True while focus is in the explicit steer composer under the open approval card. */
 	isSteeringApproval?: () => boolean;
 	/** First printable key or paste moves focus into the steer composer and inserts `data`. */
@@ -221,6 +226,15 @@ function routePermissionOverlayKey(
 			return true;
 		}
 		deps.steerComposerInput?.(data);
+		return true;
+	}
+	// Under a review only its own keys act: `y` allows, Esc goes back to the card (cancelPermission closes the review
+	// rather than denying), Alt+X still stops. Enter, the key that opened it, and every other key do nothing, so a held
+	// or repeated Enter can never grant the wider scope, and typing does not open the steer.
+	if (deps.isReviewingPermission?.() === true) {
+		if (isEscapeKey(data)) deps.cancelPermission();
+		else if (matchesKey(data, REVIEW_CONFIRM_KEY) && !isKeyRepeat(data)) deps.confirmReviewedPermission?.();
+		else if (matchesKeyId(data, PERMISSION_STOP_KEY)) deps.stopTurnFromPermission();
 		return true;
 	}
 	if (matchesKey(data, "enter") && !isKeyRelease(data)) {
@@ -378,6 +392,8 @@ export function routeOverlayKey(
 	if (overlayState === "closed") return false;
 	if (isKeyRelease(data)) return true;
 	if (overlayState === "permission-confirm") {
+		// A paste or a held key under a review is nobody's answer.
+		if (deps.isReviewingPermission?.() === true && (data.includes("\x1b[200~") || isKeyRepeat(data))) return true;
 		if (data.includes("\x1b[200~")) {
 			if (deps.isSteeringApproval?.() === true) deps.steerComposerInput?.(data);
 			else deps.openApprovalSteer?.(data);

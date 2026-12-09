@@ -240,6 +240,8 @@ export function verdictRows(theme: PancodeTheme, view: ApprovalRequestView, widt
 /** Conversational answer-bar verbs, plus compact fallbacks for narrow widths. */
 const BUTTON_LABEL: Readonly<Record<string, readonly [string, string]>> = {
 	allow: ["Allow", "Allow"],
+	// Enter on a standing grant opens its review; the ellipsis says another step follows.
+	review: [`Allow${GLYPH.ellipsis}`, `Allow${GLYPH.ellipsis}`],
 	"allow for this session": ["session", "session"],
 	deny: ["deny", "deny"],
 	[STOP_VERB]: ["end turn", "stop"],

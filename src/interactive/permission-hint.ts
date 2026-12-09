@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { GLYPH } from "../core/glyphs.js";
+import { getKeybindings } from "../engine/tui.js";
 import type { EscapeLayers } from "./escape-layers.js";
 import { escapeHintEntry } from "./escape-layers.js";
-import { getKeybindings } from "../engine/tui.js";
 import { actionKeyLabel, formatKeyLabel, localActionKeyLabel } from "./keybinding-manager.js";
 import type { HintEntry } from "./overlay-frame.js";
 
@@ -32,6 +32,9 @@ export const PERMISSION_TERMS_KEY = "alt+t";
 /** Alt+S belongs to send-now; this chord is free in the default keybinding registry. */
 export const PERMISSION_STOP_KEY = "alt+x";
 
+/** The key that commits a reviewed standing grant; never Enter, so a held or repeated Enter cannot confirm it. */
+export const REVIEW_CONFIRM_KEY = "y";
+
 /** Rebindable action id that copies a command-bearing approval card's shell command to the clipboard (write-only). */
 export const PERMISSION_COPY_ACTION = "pancode.command.copy" as const;
 
@@ -39,10 +42,7 @@ export const permissionCopyKeyLabel = (env?: Readonly<Record<string, string | un
 	actionKeyLabel(PERMISSION_COPY_ACTION, env);
 
 export const permissionKeyLabel = (
-	key:
-		| typeof MUTATION_PREVIEW_KEY
-		| typeof PERMISSION_TERMS_KEY
-		| typeof PERMISSION_STOP_KEY,
+	key: typeof MUTATION_PREVIEW_KEY | typeof PERMISSION_TERMS_KEY | typeof PERMISSION_STOP_KEY,
 	env?: Readonly<Record<string, string | undefined>>,
 ): string => localActionKeyLabel(key, env);
 
@@ -69,13 +69,16 @@ export function permissionHintEntries(
 	stopVerb = "deny and end turn",
 	choices?: PermissionChoicesHint,
 	copyable = false,
+	reviewed = false,
 ): HintEntry[] {
 	const below = choices === "below";
 	const copyKey = copyable ? permissionCopyKeyLabel() : null;
 	return [
 		below
 			? { key: GLYPH.down, verb: "read choices", critical: true }
-			: { key: "Enter", verb: "allow", short: "allow", critical: true },
+			: reviewed
+				? { key: "Enter", verb: "review allow", short: "review", critical: true }
+				: { key: "Enter", verb: "allow", short: "allow", critical: true },
 		...(terms === undefined || terms === "open" || inspection === "open"
 			? []
 			: [{ key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms", short: "terms", critical: false }]),

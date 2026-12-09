@@ -5,8 +5,12 @@
  */
 
 import {
+	BROWSER_ATTACH_RULE_ID,
+	BROWSER_OUTWARD_HOST_RULE_ID,
+	BROWSER_PROVISION_RULE_ID,
 	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_RULE_ID,
+	STANDING_GRANT_RULE_IDS,
 	workerAuthorityWords,
 } from "../core/views/approval-words.js";
 import {
@@ -32,6 +36,7 @@ import {
 	permissionHintEntries,
 	permissionKeyLabel,
 	permissionSessionMenuLabel,
+	REVIEW_CONFIRM_KEY,
 } from "./permission-hint.js";
 import type { PancodeToken } from "./theme/index.js";
 import { type choiceRows, GLYPH, pancodeTheme, toneRole } from "./theme/index.js";
@@ -148,23 +153,31 @@ export function permissionOverlayHint(
 	readingKeysShown = false,
 	commandUnread = false,
 	copyable = false,
+	reviewed = false,
 ): string {
 	const layer = inspection === "open" || terms === "open";
 	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
 	// Terms hold Enter until the whole command has been on screen, so the rail offers the way down instead.
 	const unread = inspection !== "open" && terms === "open" && commandUnread;
 	// With no main turn a worker card's stop key only denies, as Esc does, so the rail names deny once.
-	const entries = permissionHintEntries(inspection, terms, scrollable, stopVerb ?? undefined, choices, copyable).flatMap(
-		(entry) =>
-			stopVerb === null && entry.key === permissionKeyLabel(PERMISSION_STOP_KEY)
-				? []
-				: commandUnread && entry.key === "Enter" && layer
-					? unread
-						? [{ key: GLYPH.down, verb: "read command", critical: true }]
-						: []
-					: unread && entry.key === GLYPH.upDown
-						? []
-						: [entry],
+	const entries = permissionHintEntries(
+		inspection,
+		terms,
+		scrollable,
+		stopVerb ?? undefined,
+		choices,
+		copyable,
+		reviewed,
+	).flatMap((entry) =>
+		stopVerb === null && entry.key === permissionKeyLabel(PERMISSION_STOP_KEY)
+			? []
+			: commandUnread && entry.key === "Enter" && layer
+				? unread
+					? [{ key: GLYPH.down, verb: "read command", critical: true }]
+					: []
+				: unread && entry.key === GLYPH.upDown
+					? []
+					: [entry],
 	);
 	const copyKey = copyable ? permissionCopyKeyLabel() : null;
 	const onCard = new Set<string>([
@@ -182,6 +195,18 @@ export function permissionOverlayHint(
 	]);
 	return fitHintEntries(
 		entries.filter((entry) => !onCard.has(entry.key)),
+		innerWidth - 3,
+	);
+}
+
+/** The rail under an open review: only `y` commits the standing grant, Esc returns to the intact card. */
+export function permissionReviewHint(innerWidth: number, stopVerb?: string | null): string {
+	return fitHintEntries(
+		[
+			{ key: REVIEW_CONFIRM_KEY, verb: "allow", critical: true },
+			{ key: "Esc", verb: "back to the card", short: "back", critical: true },
+			...(stopVerb === null ? [] : [{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: stopVerb ?? STOP_VERB }]),
+		],
 		innerWidth - 3,
 	);
 }
@@ -222,7 +247,40 @@ export function escapeScopeWords(label: string): string {
 		: label;
 }
 
+/**
+ * Whether allowing this card keeps authority past the call (keys spec row A): a standing-grant rail or an MCP skill
+ * version recorded as approved. Enter then opens a review of that consequence and only `y` there commits. A worker's
+ * approval is never remembered (F8), so its card answers in one press.
+ */
+export function reviewsStandingGrant(view: ApprovalRequestView): boolean {
+	if (view.origin.kind === "worker") return false;
+	return (
+		view.artifact?.kind === "mcp-skill" || (view.axis.kind === "net" && STANDING_GRANT_RULE_IDS.has(view.axis.ruleId))
+	);
+}
+
+/** What allowing a reviewed card keeps, in the card's own words, or null when Enter answers this call only. */
+export function standingGrantWords(view: ApprovalRequestView, presentation: DecisionPresentation): string | null {
+	if (!reviewsStandingGrant(view)) return null;
+	return answerChoices(view, presentation).find((choice) => choice.key === "Enter")?.consequence ?? null;
+}
+
+/** The card's answers; on a standing-grant card Enter reviews and the consequence moves behind the review's `y`. */
 export function permissionChoices(
+	view: ApprovalRequestView,
+	presentation: DecisionPresentation,
+	mainTurn?: boolean,
+): PermissionChoiceList {
+	const choices = answerChoices(view, presentation, mainTurn);
+	if (!reviewsStandingGrant(view)) return choices;
+	return choices.map((choice) =>
+		choice.key === "Enter"
+			? { ...choice, verb: "review", consequence: `then ${REVIEW_CONFIRM_KEY}: ${choice.consequence}` }
+			: choice,
+	);
+}
+
+function answerChoices(
 	view: ApprovalRequestView,
 	presentation: DecisionPresentation,
 	mainTurn?: boolean,
@@ -257,6 +315,17 @@ export function permissionChoices(
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SESSION_CODE_CONSENT_RULE_ID) {
 		return choiceList("runs it, and later test runners this session", "skips it; the next test runner asks again");
+	}
+	if (
+		view.axis.kind === "net" &&
+		(view.axis.ruleId === BROWSER_PROVISION_RULE_ID ||
+			view.axis.ruleId === BROWSER_ATTACH_RULE_ID ||
+			view.axis.ruleId === BROWSER_OUTWARD_HOST_RULE_ID)
+	) {
+		return choiceList(
+			"runs it; an install stays, and an attachment or hosts named above last until this session ends",
+			"skips it; nothing is installed, attached or granted",
+		);
 	}
 	if (view.artifact?.kind === "mcp-skill") {
 		return choiceList(

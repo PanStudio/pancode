@@ -19,7 +19,12 @@ import type { OverlayTransitions } from "../overlay-transitions.js";
 import type { PermissionInspectionHint } from "../permission-hint.js";
 import type { PermissionOverlayBodyHandle } from "../permission-overlay.js";
 import { createPermissionOverlayBody } from "../permission-overlay.js";
-import { permissionOverlayHint, permissionOverlayTone, permissionRailTitle } from "../permission-overlay-model.js";
+import {
+	permissionOverlayHint,
+	permissionOverlayTone,
+	permissionRailTitle,
+	permissionReviewHint,
+} from "../permission-overlay-model.js";
 import { bindDockedWorkerApproval } from "../worker-activity.js";
 
 export interface WirePermissionOverlayContext {
@@ -91,18 +96,22 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 						waiting: overlayPermission.waitingViews(),
 					}),
 				tone: permissionOverlayTone(view),
-				footerHint: (innerWidth) =>
-					permissionOverlayHint(
+				footerHint: (innerWidth) => {
+					const stopVerb = view.origin.kind === "worker" && !app.chat.isStreaming() ? null : undefined;
+					if (body.isReviewing()) return permissionReviewHint(innerWidth, stopVerb);
+					return permissionOverlayHint(
 						innerWidth,
 						inspectionHint(),
 						body.isShowingTerms() ? "open" : "closed",
 						body.isCardScrollable(),
 						body.isShowingChoices(),
-						view.origin.kind === "worker" && !app.chat.isStreaming() ? null : undefined,
+						stopVerb,
 						body.isShowingReadingKeys(),
 						body.choicesOutOfView(),
 						body.canCopyCommand(),
-					),
+						body.reviewsStandingGrant(),
+					);
+				},
 			});
 			if (!overlayTransitions.showPermission(handle)) {
 				handle.hide();
