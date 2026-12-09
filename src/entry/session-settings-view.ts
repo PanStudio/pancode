@@ -131,6 +131,75 @@ function advanceScopedConnection(
 	return { connection: connectionId, model: descriptor?.defaultModel ?? null };
 }
 
+type RouteLeg = "orchestrator" | "workersDefault";
+const ROUTE_KEYS = ["connection", "model", "thinkingLevel"] as const;
+type RouteFields = Partial<SessionRoutingState[RouteLeg]>;
+
+/**
+ * A goal thread's chat and workers routes on the session's live routing: `apply` sets the current goal's at session
+ * scope, `reset` puts back what the previous goal's routes replaced. Every create and resume resets, then applies.
+ */
+function createThreadRouting(deps: {
+	sessionRouting: SessionRoutingState;
+	routePins: SessionSettingsViewDeps["routePins"];
+	getCurrentSettings: () => PancodeSettings;
+	applyRoutingAtScope: (patch: RoutingPatch) => void;
+	bumpSessionState: () => void;
+}) {
+	/** What the current goal's routes set, and what those fields held before, so leaving the goal puts them back. */
+	let threadRouted: Partial<Record<RouteLeg, { applied: RouteFields; before: RouteFields }>> = {};
+	/**
+	 * Leaving a goal (any create or resume) returns the fields its routes set to what they held before, unless the
+	 * operator changed one since, which keeps as any session-scope change does. Runs before the next goal applies.
+	 */
+	const reset = (): void => {
+		const restore: RoutingPatch = {};
+		for (const leg of ["orchestrator", "workersDefault"] as const) {
+			const entry = threadRouted[leg];
+			if (entry === undefined) continue;
+			const back: RouteFields = {};
+			for (const key of ROUTE_KEYS) {
+				if (key in entry.applied && deps.sessionRouting[leg][key] === entry.applied[key])
+					Object.assign(back, { [key]: entry.before[key] });
+			}
+			if (Object.keys(back).length > 0) restore[leg] = back;
+		}
+		threadRouted = {};
+		if (Object.keys(restore).length === 0) return;
+		applyRoutingPatch(deps.sessionRouting, restore);
+		deps.bumpSessionState();
+	};
+	/**
+	 * The current goal thread's chat and workers routes, at session scope: above the saved settings and the resumed
+	 * session's own recorded route, below a command-line pin. A thread that routes neither changes nothing.
+	 */
+	const apply = (pinned = deps.routePins): void => {
+		const config = currentThreadLayer()?.config;
+		const patch = config === undefined ? null : threadRoutingPatch(config, deps.getCurrentSettings());
+		if (patch === null) return;
+		const { orchestrator, workersDefault } = patch;
+		const { thinkingLevel, ...route } = orchestrator ?? {};
+		const legs: Partial<Record<RouteLeg, RouteFields>> = {
+			...(orchestrator === undefined || pinned?.route === true
+				? {}
+				: {
+						orchestrator: {
+							...route,
+							...(thinkingLevel !== undefined && pinned?.thinking !== true ? { thinkingLevel } : {}),
+						},
+					}),
+			...(workersDefault !== undefined ? { workersDefault } : {}),
+		};
+		for (const [leg, applied] of Object.entries(legs) as Array<[RouteLeg, RouteFields]>) {
+			const before: RouteFields = {};
+			for (const key of ROUTE_KEYS) if (key in applied) Object.assign(before, { [key]: deps.sessionRouting[leg][key] });
+			threadRouted[leg] = { applied, before };
+		}
+		if (Object.keys(legs).length > 0) deps.applyRoutingAtScope(legs);
+	};
+	return { reset, apply };
+}
+
 export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	const { config, providers, session, bus, startupOverrides, sessionRouting } = deps;
 	const conversationOverrides = new Map<string, SessionOverrides>();
@@ -532,60 +601,13 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		nextScopedConnection: (direction) => advanceScopedConnection(getCurrentSettings(), direction),
 		apply: (patch, scope) => applyRoutingAtScope(patch, scope, "keybinding"),
 	});
-	type RouteLeg = "orchestrator" | "workersDefault";
-	const ROUTE_KEYS = ["connection", "model", "thinkingLevel"] as const;
-	type RouteFields = Partial<SessionRoutingState[RouteLeg]>;
-	/** What the current goal's routes set, and what those fields held before, so leaving the goal puts them back. */
-	let threadRouted: Partial<Record<RouteLeg, { applied: RouteFields; before: RouteFields }>> = {};
-	/**
-	 * Leaving a goal (any create or resume) returns the fields its routes set to what they held before, unless the
-	 * operator changed one since, which keeps as any session-scope change does. Runs before the next goal applies.
-	 */
-	const resetThreadRoutes = (): void => {
-		const restore: RoutingPatch = {};
-		for (const leg of ["orchestrator", "workersDefault"] as const) {
-			const entry = threadRouted[leg];
-			if (entry === undefined) continue;
-			const back: RouteFields = {};
-			for (const key of ROUTE_KEYS) {
-				if (key in entry.applied && sessionRouting[leg][key] === entry.applied[key])
-					Object.assign(back, { [key]: entry.before[key] });
-			}
-			if (Object.keys(back).length > 0) restore[leg] = back;
-		}
-		threadRouted = {};
-		if (Object.keys(restore).length === 0) return;
-		applyRoutingPatch(sessionRouting, restore);
-		bumpSessionState();
-	};
-	/**
-	 * The current goal thread's chat and workers routes, at session scope: above the saved settings and the resumed
-	 * session's own recorded route, below a command-line pin. A thread that routes neither changes nothing.
-	 */
-	const applyThreadRoutes = (pinned = deps.routePins): void => {
-		const config = currentThreadLayer()?.config;
-		const patch = config === undefined ? null : threadRoutingPatch(config, getCurrentSettings());
-		if (patch === null) return;
-		const { orchestrator, workersDefault } = patch;
-		const { thinkingLevel, ...route } = orchestrator ?? {};
-		const legs: Partial<Record<RouteLeg, RouteFields>> = {
-			...(orchestrator === undefined || pinned?.route === true
-				? {}
-				: {
-						orchestrator: {
-							...route,
-							...(thinkingLevel !== undefined && pinned?.thinking !== true ? { thinkingLevel } : {}),
-						},
-					}),
-			...(workersDefault !== undefined ? { workersDefault } : {}),
-		};
-		for (const [leg, applied] of Object.entries(legs) as Array<[RouteLeg, RouteFields]>) {
-			const before: RouteFields = {};
-			for (const key of ROUTE_KEYS) if (key in applied) Object.assign(before, { [key]: sessionRouting[leg][key] });
-			threadRouted[leg] = { applied, before };
-		}
-		if (Object.keys(legs).length > 0) applyRoutingAtScope(legs, "session", "file");
-	};
+	const { reset: resetThreadRoutes, apply: applyThreadRoutes } = createThreadRouting({
+		sessionRouting,
+		routePins: deps.routePins,
+		getCurrentSettings,
+		applyRoutingAtScope: (patch) => applyRoutingAtScope(patch, "session", "file"),
+		bumpSessionState,
+	});
 	const restoreResumedRoute = (pinned?: { route?: boolean; thinking?: boolean }): string | null => {
 		resetThreadRoutes();
 		const notice = restoreResumedSessionRoute(
