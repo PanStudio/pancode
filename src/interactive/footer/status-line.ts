@@ -87,10 +87,12 @@ const clean = (value: string): string => {
 	return sanitized;
 };
 
-/** Paint a full-width `raisedSurface` bar with 1-cell left and right padding. */
-function paintRaisedRow(theme: PancodeTheme, inner: string, width: number): string {
-	return paintRaisedSurfaceRow(theme, inner, width, GLYPH.ellipsis);
-}
+/** The status bar's context unit forms, widest first. */
+const CONTEXT_FORMS = {
+	bar: { bar: 6, pair: false },
+	bare: { bar: 0, pair: false },
+	percent: { bar: 0, pair: false, prefix: false },
+} as const;
 
 /** Format left identity for Unicode (`default · dir · branch*`) vs ASCII (`default  dir (branch*)`). */
 function formatIdentity(autonomyText: string, cwdText: string, branchText: string, sep: string): string {
@@ -273,10 +275,8 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 		const bg = state.background?.[0];
 		if (bg !== undefined) {
 			const elapsed = width >= 80 ? formatElapsed(Math.max(0, now - bg.startedAt)) : "";
-			const text = elapsed
-				? `${theme.fg("activity", GLYPH.running)} ${theme.fg("activity", clean(bg.purpose))}${sep}${theme.fg("counter", elapsed)}`
-				: `${theme.fg("activity", GLYPH.running)} ${theme.fg("activity", clean(bg.purpose))}`;
-			return fitRoom(text, room);
+			const tail = elapsed ? `${sep}${theme.fg("counter", elapsed)}` : "";
+			return fitRoom(`${theme.fg("activity", GLYPH.running)} ${theme.fg("activity", clean(bg.purpose))}${tail}`, room);
 		}
 		// The same live runs the Fleet band counts, a plan as one run, whether or not the band shows: hiding the count
 		// beside a visible band left the footer reading `✓ ready` alone while a plan ran.
@@ -326,6 +326,11 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 				: theme.fg(token, stripTerminalSequences(fitted));
 		return `${lead} ${paintedSubject}${tail}`;
 	};
+	const waitingForWorkers = (): string => {
+		const live = activeWorkerCount(state.dispatchRows);
+		const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
+		return withClock(spin, width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count, { shortSubject: count });
+	};
 
 	switch (status.phase) {
 		case "tool_blocked":
@@ -363,12 +368,8 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 							: "compacting";
 			return withClock(spin, word, { shortSubject: "compacting" });
 		}
-		case "dispatching": {
-			const live = activeWorkerCount(state.dispatchRows);
-			const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
-			const word = width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count;
-			return withClock(spin, word, { shortSubject: count });
-		}
+		case "dispatching":
+			return waitingForWorkers();
 		case "waiting_model":
 			return withClock(spin, width >= 96 ? "waiting for model" : "waiting", { shortSubject: "waiting" });
 		case "thinking":
@@ -381,18 +382,10 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 			if (name === ToolNames.AskUser) {
 				return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 80 ? "needs input" : "input")}`;
 			}
-			if (name === ToolNames.Dispatch) {
-				const live = activeWorkerCount(state.dispatchRows);
-				const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
-				const word = width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count;
-				return withClock(spin, word, { shortSubject: count });
-			}
+			if (name === ToolNames.Dispatch) return waitingForWorkers();
 			if (tool?.judging === true) return withClock(spin, "checking permission", { shortSubject: "checking" });
 			const phrase = toolActivityPhrase(clean(name));
-			return withClock(spin, phrase.full, {
-				shortSubject: phrase.short,
-				compactClockSep: true,
-			});
+			return withClock(spin, phrase.full, { shortSubject: phrase.short, compactClockSep: true });
 		}
 		default:
 			return withClock(spin, status.phase.replace(/_/gu, " "));
@@ -458,6 +451,19 @@ function renderModelSegment(
 	return paintedModel;
 }
 
+/** One step of the status bar's progressive shedding. */
+interface StatusBarPlan {
+	connection: boolean;
+	autonomy: "full" | "short" | "none";
+	/** -1 omits the cwd. */
+	cwdIndex: number;
+	branch: boolean;
+	think: "marks" | "word" | "none";
+	ctx: "bar" | "bare" | "percent" | "none";
+	modelMax: number;
+	feedbackMax?: number;
+}
+
 /** Build the `raisedSurface` status bar (Row 1 in standard/detailed and compact idle; Row 2 in compact busy). */
 function renderStatusBar(
 	baseTheme: PancodeTheme,
@@ -495,44 +501,9 @@ function renderStatusBar(
 					: width >= 80
 						? "word"
 						: "none";
-	let cachedThinkingMarks: string | null | undefined;
-	let cachedThinkingWord: string | null | undefined;
-	let cachedCtxBar: string | undefined;
-	let cachedCtxBare: string | undefined;
-	let cachedCtxPercent: string | undefined;
-	const getThinkingMarks = (): string | null => {
-		if (cachedThinkingMarks === undefined) {
-			cachedThinkingMarks = initialThink === "marks" && thinking ? thinkingRailUnit(theme, thinking, "marks") : null;
-		}
-		return cachedThinkingMarks;
-	};
-	const getThinkingWord = (): string | null => {
-		if (cachedThinkingWord === undefined) {
-			cachedThinkingWord =
-				(initialThink === "marks" || initialThink === "word") && thinking
-					? thinkingRailUnit(theme, thinking, "word")
-					: null;
-		}
-		return cachedThinkingWord;
-	};
-	const getCtxBar = (): string => {
-		if (cachedCtxBar === undefined) {
-			cachedCtxBar = survival ? "" : contextRailUnit(contextFacts, theme, { bar: 6, pair: false });
-		}
-		return cachedCtxBar;
-	};
-	const getCtxBare = (): string => {
-		if (cachedCtxBare === undefined) {
-			cachedCtxBare = contextRailUnit(contextFacts, theme, { bar: 0, pair: false });
-		}
-		return cachedCtxBare;
-	};
-	const getCtxPercent = (): string => {
-		if (cachedCtxPercent === undefined) {
-			cachedCtxPercent = contextRailUnit(contextFacts, theme, { bar: 0, pair: false, prefix: false });
-		}
-		return cachedCtxPercent;
-	};
+	// Each rail unit is built at most once across the shedding plans below.
+	const ctxUnits: Partial<Record<"bar" | "bare" | "percent", string>> = {};
+	const thinkUnits: Partial<Record<"marks" | "word", string | null>> = {};
 	const initialCtx: "bar" | "bare" | "percent" | "none" = survival
 		? "none"
 		: width < 80 && (isCompact || busy)
@@ -544,24 +515,24 @@ function renderStatusBar(
 	const compactWorkspace =
 		isCompact && feedbackText === null && state.workspaceLine?.trim() ? state.workspaceLine.trim() : null;
 
-	const buildRight = (cfg: {
-		ctx: "bar" | "bare" | "percent" | "none";
-		think: "marks" | "word" | "none";
-		connection: boolean;
-		modelMax: number;
-		feedbackMax?: number;
-	}): string => {
+	const buildRight = (cfg: Pick<StatusBarPlan, "ctx" | "think" | "connection" | "modelMax" | "feedbackMax">): string => {
 		const parts: string[] = [];
 		if (feedbackText && (cfg.feedbackMax ?? 0) > 0) {
 			parts.push(formatCalmFeedback(theme, feedbackText, cfg.feedbackMax ?? 24));
 		} else if (compactWorkspace && (cfg.feedbackMax ?? 0) > 0) {
 			parts.push(truncateToWidth(compactWorkspace, cfg.feedbackMax ?? 24, GLYPH.ellipsis, false));
 		} else {
-			const ctxText =
-				cfg.ctx === "bar" ? getCtxBar() : cfg.ctx === "bare" ? getCtxBare() : cfg.ctx === "percent" ? getCtxPercent() : "";
-			if (ctxText) parts.push(ctxText);
-			const thinkText = cfg.think === "marks" ? getThinkingMarks() : cfg.think === "word" ? getThinkingWord() : null;
-			if (thinkText) parts.push(thinkText);
+			const { ctx, think } = cfg;
+			if (ctx !== "none") {
+				const ctxText = ctxUnits[ctx] ?? contextRailUnit(contextFacts, theme, CONTEXT_FORMS[ctx]);
+				ctxUnits[ctx] = ctxText;
+				if (ctxText) parts.push(ctxText);
+			}
+			if (think !== "none" && thinking !== undefined) {
+				const thinkText = thinkUnits[think] ?? thinkingRailUnit(theme, thinking, think);
+				thinkUnits[think] = thinkText;
+				if (thinkText) parts.push(thinkText);
+			}
 		}
 		parts.push(`${renderModelSegment(theme, state, cfg.connection, cfg.modelMax)}${doorSuffix}`);
 		return parts.join(rightSep);
@@ -572,11 +543,7 @@ function renderStatusBar(
 	const branch = renderBranchSegment(theme, state);
 	const dropCwdFirst = width < 80 && branch !== "" && (isCompact || busy);
 
-	const buildLeft = (cfg: {
-		autonomy: "full" | "short" | "none";
-		cwdIndex: number; // -1 = omitted
-		branch: boolean;
-	}): string => {
+	const buildLeft = (cfg: Pick<StatusBarPlan, "autonomy" | "cwdIndex" | "branch">): string => {
 		const auto = renderAutonomySegment(theme, state, width, cfg.autonomy !== "full");
 		const autoText = auto.text && (cfg.autonomy !== "none" || auto.required) ? auto.text : "";
 		const chosenCwd = cfg.cwdIndex >= 0 ? cwdList[Math.min(cfg.cwdIndex, cwdList.length - 1)] : undefined;
@@ -587,16 +554,6 @@ function renderStatusBar(
 
 	const includeConnection = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;
 	// Try progressive shedding plans until left + gap(2) + right <= innerWidth.
-	type Plan = {
-		connection: boolean;
-		autonomy: "full" | "short" | "none";
-		cwdIndex: number;
-		branch: boolean;
-		think: "marks" | "word" | "none";
-		ctx: "bar" | "bare" | "percent" | "none";
-		modelMax: number;
-		feedbackMax?: number;
-	};
 	const firstCwd = dropCwdFirst ? -1 : 0;
 	const elidedCwd = dropCwdFirst ? -1 : Math.min(1, Math.max(0, cwdList.length - 1));
 	const lastCwd = dropCwdFirst ? -1 : Math.max(0, cwdList.length - 1);
@@ -614,137 +571,40 @@ function renderStatusBar(
 		return rank[initialCtx] <= rank[target] ? initialCtx : target;
 	};
 	// Elide long cwd paths (`~/…/<parent>/<dir>`, then `<dir>`) BEFORE dropping `<connection>` at >= 112 cols.
-	const plans: Plan[] = [
-		{
-			connection: includeConnection,
-			autonomy: "full",
-			cwdIndex: firstCwd,
-			branch: true,
-			think: stepThink("marks"),
-			ctx: stepCtx("bar"),
-			modelMax: 60,
-			feedbackMax: fbFull,
-		},
-		{
-			connection: includeConnection,
-			autonomy: "full",
-			cwdIndex: elidedCwd,
-			branch: true,
-			think: stepThink("marks"),
-			ctx: stepCtx("bar"),
-			modelMax: 50,
-			feedbackMax: fbFull,
-		},
-		{
-			connection: includeConnection,
-			autonomy: "full",
-			cwdIndex: lastCwd,
-			branch: true,
-			think: stepThink("marks"),
-			ctx: stepCtx("bar"),
-			modelMax: 40,
-			feedbackMax: fbFull,
-		},
-		{
-			connection: false,
-			autonomy: "full",
-			cwdIndex: elidedCwd,
-			branch: true,
-			think: stepThink("marks"),
-			ctx: stepCtx("bar"),
-			modelMax: 40,
-			feedbackMax: fbFull,
-		},
-		{
-			connection: false,
-			autonomy: "full",
-			cwdIndex: lastCwd,
-			branch: true,
-			think: stepThink("marks"),
-			ctx: stepCtx("bar"),
-			modelMax: 32,
-			feedbackMax: fbFull,
-		},
-		{
-			connection: false,
-			autonomy: "short",
-			cwdIndex: lastCwd,
-			branch: true,
-			think: stepThink("marks"),
-			ctx: stepCtx("bar"),
-			modelMax: 28,
-			feedbackMax: fbShort,
-		},
-		{
-			connection: false,
-			autonomy: "short",
-			cwdIndex: lastCwd,
-			branch: true,
-			think: stepThink("word"),
-			ctx: stepCtx("bar"),
-			modelMax: 24,
-			feedbackMax: fbShort,
-		},
-		{
-			connection: false,
-			autonomy: "none",
-			cwdIndex: lastCwd,
-			branch: true,
-			think: "none",
-			ctx: stepCtx("bar"),
-			modelMax: 24,
-			feedbackMax: fbShort,
-		},
-		{
-			connection: false,
-			autonomy: "none",
-			cwdIndex: lastCwd,
-			branch: true,
-			think: "none",
-			ctx: stepCtx("bare"),
-			modelMax: 20,
-			feedbackMax: fbShort,
-		},
-		{
-			connection: false,
-			autonomy: "none",
-			cwdIndex: lastCwd,
-			branch: false,
-			think: "none",
-			ctx: stepCtx("bare"),
-			modelMax: 18,
-			feedbackMax: 0,
-		},
-		{
-			connection: false,
-			autonomy: "none",
-			cwdIndex: -1,
-			branch: false,
-			think: "none",
-			ctx: stepCtx("bare"),
-			modelMax: 16,
-			feedbackMax: 0,
-		},
-		{
-			connection: false,
-			autonomy: "none",
-			cwdIndex: -1,
-			branch: false,
-			think: "none",
-			ctx: stepCtx("percent"),
-			modelMax: 16,
-			feedbackMax: 0,
-		},
-		{
-			connection: false,
-			autonomy: "none",
-			cwdIndex: -1,
-			branch: false,
-			think: "none",
-			ctx: "none",
-			modelMax: markOnlyModelMax,
-			feedbackMax: 0,
-		},
+	const wide: StatusBarPlan = {
+		connection: includeConnection,
+		autonomy: "full",
+		cwdIndex: firstCwd,
+		branch: true,
+		think: stepThink("marks"),
+		ctx: stepCtx("bar"),
+		modelMax: 60,
+		feedbackMax: fbFull,
+	};
+	const narrow: StatusBarPlan = {
+		...wide,
+		connection: false,
+		autonomy: "none",
+		cwdIndex: lastCwd,
+		think: "none",
+		modelMax: 24,
+		feedbackMax: fbShort,
+	};
+	const bare: StatusBarPlan = { ...narrow, branch: false, ctx: stepCtx("bare"), feedbackMax: 0 };
+	const plans: StatusBarPlan[] = [
+		wide,
+		{ ...wide, cwdIndex: elidedCwd, modelMax: 50 },
+		{ ...wide, cwdIndex: lastCwd, modelMax: 40 },
+		{ ...wide, connection: false, cwdIndex: elidedCwd, modelMax: 40 },
+		{ ...wide, connection: false, cwdIndex: lastCwd, modelMax: 32 },
+		{ ...narrow, autonomy: "short", think: stepThink("marks"), modelMax: 28 },
+		{ ...narrow, autonomy: "short", think: stepThink("word") },
+		narrow,
+		{ ...narrow, ctx: stepCtx("bare"), modelMax: 20 },
+		{ ...bare, modelMax: 18 },
+		{ ...bare, cwdIndex: -1, modelMax: 16 },
+		{ ...bare, cwdIndex: -1, ctx: stepCtx("percent"), modelMax: 16 },
+		{ ...bare, cwdIndex: -1, ctx: "none", modelMax: markOnlyModelMax },
 	];
 
 	let chosenLeft = "";
@@ -769,7 +629,7 @@ function renderStatusBar(
 		: visibleWidth(chosenRight) <= innerWidth
 			? `${" ".repeat(innerWidth - visibleWidth(chosenRight))}${chosenRight}`
 			: truncateToWidth(chosenRight, innerWidth, GLYPH.ellipsis, false);
-	return paintRaisedRow(baseTheme, inner, width);
+	return paintRaisedSurfaceRow(baseTheme, inner, width, GLYPH.ellipsis);
 }
 
 /** The operator has pressed `?` and run a slash command, so the bars stop teaching those keys. */
@@ -788,12 +648,8 @@ function renderCompactBusyRow(theme: PancodeTheme, state: FooterDashboardRenderS
 	const pad = width >= 4 ? " " : "";
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const workers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
-	const rightParts: string[] = [];
-	if (workers > 0) {
-		const word = width < 80 ? `${workers}w` : `${workers} ${workers === 1 ? "worker" : "workers"}`;
-		rightParts.push(theme.fg("activity", `${GLYPH.workerAgent} ${word}`));
-	}
-	const right = rightParts.join(sep);
+	const word = width < 80 ? `${workers}w` : `${workers} ${workers === 1 ? "worker" : "workers"}`;
+	const right = workers > 0 ? theme.fg("activity", `${GLYPH.workerAgent} ${word}`) : "";
 	const rightWidth = visibleWidth(right);
 
 	const stopping = state.status.phase === "cancelling" || state.keyContext === "stopping";
@@ -890,24 +746,14 @@ function renderKeyWhisperRow(
 
 	const composeAnchored = (left: string, rightPrefix = ""): string => {
 		const rightFull = rightPrefix ? `${rightPrefix}${railSep}${deckCue}` : deckCue;
-		if (left && rightPrefix && visibleWidth(left) + 2 + visibleWidth(rightFull) <= innerWidth) {
-			const gap = innerWidth - visibleWidth(left) - visibleWidth(rightFull);
-			return `${pad}${left}${" ".repeat(gap)}${rightFull}`;
+		const leftWidth = visibleWidth(left);
+		// The full right side when it fits beside the left, else the deck cue alone; a gap of 2 only beside a left.
+		for (const right of rightPrefix ? [rightFull, deckCue] : [deckCue]) {
+			const rightWidth = right === deckCue ? deckWidth : visibleWidth(right);
+			if (leftWidth + (left ? 2 : 0) + rightWidth <= innerWidth)
+				return `${pad}${left}${" ".repeat(innerWidth - leftWidth - rightWidth)}${right}`;
 		}
-		if (left && visibleWidth(left) + 2 + deckWidth <= innerWidth) {
-			const gap = innerWidth - visibleWidth(left) - deckWidth;
-			return `${pad}${left}${" ".repeat(gap)}${deckCue}`;
-		}
-		if (!left && rightPrefix && visibleWidth(rightFull) <= innerWidth) {
-			const gap = innerWidth - visibleWidth(rightFull);
-			return `${pad}${" ".repeat(gap)}${rightFull}`;
-		}
-		if (!left && deckWidth <= innerWidth) {
-			const gap = innerWidth - deckWidth;
-			return `${pad}${" ".repeat(gap)}${deckCue}`;
-		}
-		if (left) return `${pad}${truncateToWidth(left, innerWidth, GLYPH.ellipsis, false)}`;
-		return `${pad}${truncateToWidth(rightFull, innerWidth, GLYPH.ellipsis, false)}`;
+		return `${pad}${truncateToWidth(left || rightFull, innerWidth, GLYPH.ellipsis, false)}`;
 	};
 
 	if (feedback) {
@@ -1029,8 +875,7 @@ function renderKeyWhisperRow(
 		}
 		left = parts.join(sep);
 	} else {
-		const leftItems = [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", "/ commands")];
-		left = leftItems.join(sep);
+		left = [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", "/ commands")].join(sep);
 		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
 	}
 
@@ -1117,7 +962,7 @@ type FooterAlertKind =
 	| "warning"
 	| "info";
 
-export interface FooterAlert {
+interface FooterAlert {
 	readonly kind: FooterAlertKind;
 	readonly text: string;
 	readonly tone: PancodeToken;
@@ -1300,9 +1145,9 @@ export function renderStatusLineParts(
 	const hasExpiringNotice = state.notices.some((notice) => notice.expiresAt !== null);
 	const animating = busy && state.status.phase !== "tool_blocked" && continuousMotionAllowed();
 	const timed = busy || (state.background?.length ?? 0) > 0 || hasExpiringNotice;
-	const activeTheme = themeOverride ?? pancodeTheme();
+	const theme = themeOverride ?? pancodeTheme();
 	// The shimmer's phase is continuous in time, so its key changes on every frame the clock draws.
-	const shimmerTick = animating && hasTruecolorMotionPalette(activeTheme) ? state.now : state.tick;
+	const shimmerTick = animating && hasTruecolorMotionPalette(theme) ? state.now : state.tick;
 	const timeKey = animating
 		? `${Math.floor(state.now / 1000)}:${shimmerTick}`
 		: timed
@@ -1334,7 +1179,6 @@ export function renderStatusLineParts(
 	const memoKey = baseKey !== null ? `${baseKey}|${timeKey}` : null;
 	if (memoKey !== null && lastMemo !== null && lastMemo.key === memoKey) return lastMemo.parts;
 
-	const theme = themeOverride ?? pancodeTheme();
 	const surfaceOwnsKeys = keyContext === "surface" || state.approvalDocked === true;
 	const reduced = w < FOOTER_W1_CELLS || terminalRows < FOOTER_H1_ROWS || surfaceOwnsKeys;
 	const showRow2 = policy.hintRow && !reduced;
@@ -1389,26 +1233,15 @@ export function renderStatusLineParts(
 				: renderPhaseSegment(theme, state, w, innerWidth);
 	const activityRow = compactBusy ? phase : phase ? `${pad}${fitRoom(phase, innerWidth)}` : "";
 	let cachedRow2: string | null = null;
-	const compactDoor =
-		!deckOpen &&
-		!policy.hintRow &&
-		!busy &&
-		!reduced &&
-		state.compactKeysDoor === true &&
-		state.learned?.hydrated === true;
-	const inlineFeedback =
-		!showRow2 && !(!policy.hintRow && !busy && !reduced && alertRows.length === 0) ? feedback : undefined;
-	bodyRows.push(
-		renderStatusBar(theme, state, w, policy, {
-			compactKeysDoor: compactDoor,
-			inlineFeedback,
-		}),
-	);
+	const compactIdle = !policy.hintRow && !busy && !reduced;
+	const compactKeysDoor = !deckOpen && compactIdle && state.compactKeysDoor === true && state.learned?.hydrated === true;
+	const inlineFeedback = !showRow2 && !(compactIdle && alertRows.length === 0) ? feedback : undefined;
+	bodyRows.push(renderStatusBar(theme, state, w, policy, { compactKeysDoor, inlineFeedback }));
 	if (showRow2) {
 		cachedRow2 =
 			staticMemo !== null && staticMemo.row2 !== null ? staticMemo.row2 : renderKeyWhisperRow(theme, state, w, feedback);
 		bodyRows.push(cachedRow2);
-	} else if (!deckOpen && !policy.hintRow && !busy && !reduced && alertRows.length === 0 && feedback !== undefined) {
+	} else if (!deckOpen && compactIdle && alertRows.length === 0 && feedback !== undefined) {
 		// Compact idle setting feedback renders below the status bar in calm body tone (never above, <= 2 rows).
 		bodyRows.push(`${pad}${formatCalmFeedback(theme, feedback.text, innerWidth)}`);
 	}

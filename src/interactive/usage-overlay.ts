@@ -5,7 +5,7 @@ import { formatElapsed } from "../core/format-time.js";
 import { tierPolicy, tierRevision, type UsageSections } from "../core/presentation-tier.js";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import type { Quantity } from "../core/telemetry/dto-quantities.js";
-import { type FactMetric, factRef } from "../core/telemetry/dto-refs.js";
+import type { FactMetric } from "../core/telemetry/dto-refs.js";
 import type { EconomyGroup, EconomyProjection } from "../core/telemetry/economy.js";
 import type { AgentRole } from "../core/telemetry/enums.js";
 import { factKnownValue } from "../core/telemetry/known.js";
@@ -110,10 +110,9 @@ function nonZero(quantity: Quantity | null | undefined): quantity is Quantity {
 
 /** Session timing breakdown from already-recorded telemetry quantities: settle, first token, overhead parts, admission wait. */
 function sessionTimingRow(view: TelemetryView, session: ReturnType<TelemetryView["session"]>): FactRow | null {
-	const read = (metric: FactMetric) => view.quantity(factRef({ scope: "session", owner: view.sessionId, metric }));
-	const settle = positiveDuration(read("settle"));
-	const firstToken = positiveDuration(read("firstToken"));
-	const admissionWait = positiveDuration(read("admissionWait"));
+	const settle = positiveDuration(sessionTokenQuantity(view, "settle"));
+	const firstToken = positiveDuration(sessionTokenQuantity(view, "firstToken"));
+	const admissionWait = positiveDuration(sessionTokenQuantity(view, "admissionWait"));
 	const model = positiveDuration(session.overhead.model);
 	const tool = positiveDuration(session.overhead.tool);
 	const network = positiveDuration(session.overhead.network);
@@ -281,15 +280,14 @@ function tokenRows(view: TelemetryView, model: string | undefined, sections: Usa
  * missing cache-read figure as a call and a never-sent call as a second one, beside a receipt that measured the turn.
  */
 function sessionUsageNotes(view: TelemetryView): string[] {
-	const quantity = (metric: FactMetric) => view.quantity(factRef({ scope: "session", owner: view.sessionId, metric }));
 	return sessionTokenNotes(
 		{
-			input: quantity("input"),
-			output: quantity("output"),
-			cacheRead: quantity("cacheRead"),
-			cacheWrite: quantity("cacheWrite"),
-			reasoning: quantity("reasoning"),
-			total: quantity("total"),
+			input: sessionTokenQuantity(view, "input"),
+			output: sessionTokenQuantity(view, "output"),
+			cacheRead: sessionTokenQuantity(view, "cacheRead"),
+			cacheWrite: sessionTokenQuantity(view, "cacheWrite"),
+			reasoning: sessionTokenQuantity(view, "reasoning"),
+			total: sessionTokenQuantity(view, "total"),
 		},
 		callsStillRunning(view),
 	);
@@ -414,9 +412,9 @@ function summaryRows(
 	sections: UsageSections,
 	receipt: readonly ReceiptPart[] = [],
 	credits: string | null = null,
-	premiumRequests: string | null = null,
 ): FactRow[] {
 	const session = view.session();
+	const premiumRequests = summarizePremiumRequests(view).session;
 	const byRole = view.cost("role");
 	const cache = view.cache();
 	const neverSent = session.own.counts.dispositions.neverSent;
@@ -642,11 +640,11 @@ function modelLines(
 	contentWidth: number,
 	sections: UsageSections,
 	economies: readonly EconomyGroup[],
-	premiumByModel: ReadonlyMap<string, string> = new Map(),
 ): string[] {
 	const theme = pancodeTheme();
 	const groups = view.cost("model").groups;
 	if (groups.length === 0) return [theme.fg("menuDescription", "no model calls recorded for this session")];
+	const premiumByModel = summarizePremiumRequests(view).byModel;
 	const lines: string[] = [];
 	for (const [index, group] of groups.entries()) {
 		if (index > 0) lines.push("");
@@ -726,8 +724,7 @@ function sessionValue(view: TelemetryView, elapsed: string | null, credits: stri
 	// A route that priced no USD but debited seat credits costs those credits, not `cost not measured`.
 	const cost = usdKnown ? totals.usd.display : credits;
 	const costShown = contributed(totals.usd) || cost !== null;
-	const costKnown = cost !== null;
-	const cacheRead = view.quantity(factRef({ scope: "session", owner: view.sessionId, metric: "cacheRead" }));
+	const cacheRead = sessionTokenQuantity(view, "cacheRead");
 	const split = cacheRead === null ? null : freshCachedTokens(totals.tokens.fact, cacheRead.fact);
 	const tokens =
 		split !== null
@@ -736,7 +733,7 @@ function sessionValue(view: TelemetryView, elapsed: string | null, credits: stri
 				? tokensText(tokenFigure)
 				: null;
 	const known = [cost, tokens].filter((part) => part !== null);
-	const unknown = [tokensKnown ? null : "tokens", costShown && !costKnown ? "cost" : null].filter(
+	const unknown = [tokensKnown ? null : "tokens", costShown && cost === null ? "cost" : null].filter(
 		(part) => part !== null,
 	);
 	const running = callsStillRunning(view);
@@ -940,11 +937,6 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 		if (rows > 0) this.height = Math.floor(rows);
 	}
 
-	setHeight(rows: number): void {
-		// The dock reports its own viewport: body rows plus the two rails.
-		this.setBodyRows(Math.max(1, rows - 2));
-	}
-
 	wantsGrowth(): boolean {
 		return this.terminalRows() >= 48;
 	}
@@ -1059,7 +1051,6 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 				...(data.economy ? poolLines(data.economy.projection, contentWidth) : []),
 			];
 		else if (this.tab === 2) {
-			const premium = data.view ? summarizePremiumRequests(data.view).session : null;
 			const unpricedNote = data.view && data.economy ? unpricedModelsNote(data.view, data.economy.projection) : null;
 			body = [
 				titledRule(contentWidth, "Session", "this session, every branch"),
@@ -1072,7 +1063,6 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 								sections,
 								data.economy ? sessionReceipt(data.economy, quota, now, unpricedNote) : [],
 								data.economy ? creditCost(data.economy.projection.total) : null,
-								premium,
 							),
 							data.economy && this.showsEvidence() ? evidenceRows(data.economy.projection, unpricedNote) : [],
 							contentWidth,
@@ -1092,7 +1082,6 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 					: []),
 			];
 		} else if (this.tab === 3) {
-			const premiumByModel = data.view ? summarizePremiumRequests(data.view).byModel : new Map<string, string>();
 			body = [
 				titledRule(contentWidth, "Models", "this session, every branch"),
 				...(sections === "provenance"
@@ -1105,7 +1094,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 						]
 					: []),
 				...(data.view
-					? modelLines(data.view, contentWidth, sections, data.economy?.projection.groups.model ?? [], premiumByModel)
+					? modelLines(data.view, contentWidth, sections, data.economy?.projection.groups.model ?? [])
 					: [theme.fg("annotation", data.missing)]),
 			];
 		} else if (this.tab === 5) body = this.getHealthLines(contentWidth, sections);
@@ -1250,7 +1239,8 @@ export function openUsageOverlay(
 					: []),
 			])(innerWidth),
 		visible: (_width, height) => {
-			body.setHeight(height);
+			// The dock reports its own viewport: body rows plus the two rails.
+			body.setBodyRows(Math.max(1, height - 2));
 			return true;
 		},
 	});

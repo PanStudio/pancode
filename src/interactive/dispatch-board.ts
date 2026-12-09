@@ -89,12 +89,6 @@ import { compactQuantity, completedRunMark } from "./worker-activity.js";
 export { USAGE_NOT_MEASURED } from "../core/views/usage-words.js";
 export const USAGE_NO_CALLS = "no calls yet";
 
-/** A route's slots in use and waiting, counted across the board. */
-interface EndpointLoad {
-	active: number;
-	queued: number;
-}
-
 /** What the selected run is doing now, or how it ended: its `doing` fact, which no tier leaves out. */
 function doingLines(theme: PancodeTheme, row: DispatchBoardRow, width: number, now: number): string[] {
 	const live = row.status === "running" || row.status === "stale";
@@ -120,7 +114,7 @@ function boardFactLines(
 	row: DispatchBoardRow,
 	width: number,
 	facts: readonly BoardFact[] | "all",
-	load: EndpointLoad | null,
+	load: { active: number; queued: number } | null,
 	evidence: RunEvidencePresentation | undefined,
 	now: number,
 ): { lines: string[]; hidden: number } {
@@ -301,57 +295,6 @@ interface TableSlice {
 	selectedLineIndex: number;
 }
 
-function buildTableSlice(
-	theme: PancodeTheme,
-	table: RunTable,
-	items: ReadonlyArray<DispatchBoardItem>,
-	counts: Record<AgentHubGroup, number>,
-	firstEarlier: number,
-	selectedIndex: number,
-	start: number,
-	count: number,
-	width: number,
-	detailExpanded: boolean,
-	options: { header: boolean; groups: boolean; earlier: boolean },
-): TableSlice {
-	const { window, position } = windowRows(table.rows, start, count);
-	const lines: string[] = [];
-	let selectedLineIndex = -1;
-	let currentGroup: AgentHubGroup | null = null;
-	let insertedEarlier = false;
-	for (let offset = 0; offset < window.length; offset += 1) {
-		const idx = start + offset;
-		const item = items[idx];
-		if (options.groups && item !== undefined) {
-			const group = itemAgentGroup(item);
-			if (group !== currentGroup) {
-				currentGroup = group;
-				lines.push(agentGroupRule(theme, currentGroup, counts[currentGroup], width));
-			}
-		}
-		if (options.earlier && !insertedEarlier && firstEarlier >= 0 && idx >= firstEarlier) {
-			insertedEarlier = true;
-			lines.push(earlierSessionsRule(theme, items.length - firstEarlier, width));
-		}
-		const rowLine = window[offset];
-		if (rowLine !== undefined) {
-			if (idx === selectedIndex) selectedLineIndex = lines.length;
-			lines.push(rowLine);
-		}
-	}
-	if (options.header && table.header !== null) {
-		lines.unshift(table.header);
-		if (selectedLineIndex >= 0) selectedLineIndex += 1;
-	}
-	if (position) {
-		// An open detail adds only how many runs it is hiding.
-		const hidden = position.total - (position.end - position.start + 1);
-		const keys = detailExpanded ? [`${hidden} hidden while the detail is open`] : [];
-		lines.push(positionRow(theme, { ...position, unit: "runs", keys }, width));
-	}
-	return { lines, selectedLineIndex };
-}
-
 /** The header, the rows in `tableBudget` around the cursor, group headers, earlier-sessions rule and position row. */
 function tableWindowLines(
 	theme: PancodeTheme,
@@ -366,24 +309,52 @@ function tableWindowLines(
 	const counts: Record<AgentHubGroup, number> = { "needs-input": 0, running: 0, completed: 0 };
 	for (const item of items) counts[itemAgentGroup(item)] += 1;
 	const firstEarlier = items.findIndex(itemFromEarlierSession);
+	const slice = (start: number, count: number, options: { header: boolean; groups: boolean; earlier: boolean }) => {
+		const { window, position } = windowRows(table.rows, start, count);
+		const lines: string[] = [];
+		let selectedLineIndex = -1;
+		let currentGroup: AgentHubGroup | null = null;
+		let insertedEarlier = false;
+		for (let offset = 0; offset < window.length; offset += 1) {
+			const idx = start + offset;
+			const item = items[idx];
+			if (options.groups && item !== undefined) {
+				const group = itemAgentGroup(item);
+				if (group !== currentGroup) {
+					currentGroup = group;
+					lines.push(agentGroupRule(theme, currentGroup, counts[currentGroup], width));
+				}
+			}
+			if (options.earlier && !insertedEarlier && firstEarlier >= 0 && idx >= firstEarlier) {
+				insertedEarlier = true;
+				lines.push(earlierSessionsRule(theme, items.length - firstEarlier, width));
+			}
+			const rowLine = window[offset];
+			if (rowLine !== undefined) {
+				if (idx === selectedIndex) selectedLineIndex = lines.length;
+				lines.push(rowLine);
+			}
+		}
+		if (options.header && table.header !== null) {
+			lines.unshift(table.header);
+			if (selectedLineIndex >= 0) selectedLineIndex += 1;
+		}
+		if (position) {
+			// An open detail adds only how many runs it is hiding.
+			const hidden = position.total - (position.end - position.start + 1);
+			const keys = detailExpanded ? [`${hidden} hidden while the detail is open`] : [];
+			lines.push(positionRow(theme, { ...position, unit: "runs", keys }, width));
+		}
+		return { lines, selectedLineIndex };
+	};
+	const variants = [
+		{ header: true, groups: true, earlier: true },
+		{ header: false, groups: true, earlier: false },
+		{ header: true, groups: false, earlier: false },
+		{ header: false, groups: false, earlier: false },
+	] as const;
 	const [start] = centeredWindow(table.rows.length, selectedIndex, tableBudget);
-	const full = buildTableSlice(
-		theme,
-		table,
-		items,
-		counts,
-		firstEarlier,
-		selectedIndex,
-		start,
-		tableBudget,
-		width,
-		detailExpanded,
-		{
-			header: true,
-			groups: true,
-			earlier: true,
-		},
-	);
+	const full = slice(start, tableBudget, variants[0]);
 	if (maxLines === undefined || full.lines.length <= maxLines) return full;
 
 	// Tight terminal height: drop table/group headers and shrink the window before allowing frame overflow
@@ -392,28 +363,9 @@ function tableWindowLines(
 	if (selectedLine === undefined) return { lines: [], selectedLineIndex: -1 };
 	if (maxLines <= 1) return { lines: [selectedLine], selectedLineIndex: 0 };
 
-	const variants = [
-		{ header: true, groups: true, earlier: true },
-		{ header: false, groups: true, earlier: false },
-		{ header: true, groups: false, earlier: false },
-		{ header: false, groups: false, earlier: false },
-	] as const;
-
 	if (table.rows.length <= maxLines) {
 		for (const variant of variants) {
-			const candidate = buildTableSlice(
-				theme,
-				table,
-				items,
-				counts,
-				firstEarlier,
-				selectedIndex,
-				0,
-				table.rows.length,
-				width,
-				detailExpanded,
-				variant,
-			);
+			const candidate = slice(0, table.rows.length, variant);
 			if (candidate.lines.length <= maxLines) return candidate;
 		}
 		return {
@@ -426,39 +378,11 @@ function tableWindowLines(
 	for (let count = Math.min(tableBudget, avail); count >= 1; count -= 1) {
 		const [winStart] = centeredWindow(table.rows.length, selectedIndex, count);
 		for (const variant of variants) {
-			const candidate = buildTableSlice(
-				theme,
-				table,
-				items,
-				counts,
-				firstEarlier,
-				selectedIndex,
-				winStart,
-				count,
-				width,
-				detailExpanded,
-				variant,
-			);
+			const candidate = slice(winStart, count, variant);
 			if (candidate.lines.length <= maxLines) return candidate;
 		}
 	}
-	const fallback = buildTableSlice(
-		theme,
-		table,
-		items,
-		counts,
-		firstEarlier,
-		selectedIndex,
-		selectedIndex,
-		1,
-		width,
-		detailExpanded,
-		{
-			header: false,
-			groups: false,
-			earlier: false,
-		},
-	);
+	const fallback = slice(selectedIndex, 1, variants[3]);
 	const lines = fallback.lines.slice(0, maxLines);
 	return {
 		lines,
@@ -661,20 +585,14 @@ function formatDispatchBoardBody(
 		width: factsOuter,
 		lines,
 	});
+	const maxLines = budgetKnown ? Math.max(1, room - notes.length) : undefined;
+	const tableAt = (tableBudget: number) =>
+		tableWindowLines(theme, table, items, selectedIndex, tableBudget, listWidth, detailExpanded, maxLines);
 	if (split) {
 		// Side by side, the list keeps every row the budget holds and the facts need no fold marker.
 		const listRows = Math.max(1, room - head - notes.length - dividerRows);
 		const tableBudget = table.rows.length <= listRows ? table.rows.length : Math.max(1, listRows - 1);
-		const tableSlice = tableWindowLines(
-			theme,
-			table,
-			items,
-			selectedIndex,
-			tableBudget,
-			listWidth,
-			detailExpanded,
-			budgetKnown ? Math.max(1, room - notes.length) : undefined,
-		);
+		const tableSlice = tableAt(tableBudget);
 		const list = [...tableSlice.lines, ...notes];
 		const facts = factsAt(room, false);
 		if (page) {
@@ -710,16 +628,7 @@ function formatDispatchBoardBody(
 			? table.rows.length
 			: Math.max(1, Math.min(table.rows.length - 1, tableRoom - detailRows - 1))
 		: Math.min(table.rows.length, Math.max(1, Math.min(halfTable, tableRoom - 1 - previewRows)));
-	const tableSlice = tableWindowLines(
-		theme,
-		table,
-		items,
-		selectedIndex,
-		tableBudget,
-		listWidth,
-		detailExpanded,
-		budgetKnown ? Math.max(1, room - notes.length) : undefined,
-	);
+	const tableSlice = tableAt(tableBudget);
 	const list = [...tableSlice.lines, ...notes];
 	if (detail === null) return { lines: list, selectedLineIndex: tableSlice.selectedLineIndex };
 	const facts = factsAt(room - list.length, true);
@@ -954,21 +863,14 @@ function renderShortBoardFallback(
 function renderInlineSteerBarLines(inlineSteer: InlineSteerState, inlineInput: Input, width: number): string[] {
 	if (inlineSteer === null) return [];
 	const theme = pancodeTheme();
+	const divider = theme.fg("divider", GLYPH.innerDivider.repeat(Math.max(1, width)));
 	if (inlineSteer.status === "target-gone") {
 		const note = `${inlineSteer.message}${SEP}[Esc] dismiss`;
-		return [
-			theme.fg("divider", GLYPH.innerDivider.repeat(Math.max(1, width))),
-			truncateToWidth(` ${theme.fg("warning", note)}`, width, GLYPH.ellipsis, false),
-		];
+		return [divider, truncateToWidth(` ${theme.fg("warning", note)}`, width, GLYPH.ellipsis, false)];
 	}
 	const lead = `Steer ${sanitizeCallTargetText(inlineSteer.label)} ${GLYPH.crumb} `;
-	const paintedLead = theme.fg("selectedOption", lead);
-	const inputWidth = Math.max(8, width - visibleWidth(lead));
-	const inputLine = inlineInput.render(inputWidth)[0] ?? "";
-	return [
-		theme.fg("divider", GLYPH.innerDivider.repeat(Math.max(1, width))),
-		truncateToWidth(`${paintedLead}${inputLine}`, width, GLYPH.ellipsis, false),
-	];
+	const inputLine = inlineInput.render(Math.max(8, width - visibleWidth(lead)))[0] ?? "";
+	return [divider, truncateToWidth(`${theme.fg("selectedOption", lead)}${inputLine}`, width, GLYPH.ellipsis, false)];
 }
 
 /**
@@ -1035,41 +937,26 @@ export function createDispatchBoardView(
 		return displayedBodyRows > 0 ? displayedBodyRows : bodyRows;
 	};
 	const isTargetHeightTooShort = (): boolean => bodyRows > 0 && bodyRows <= 2;
-	const isTooShortForInlineSteer = (): boolean => {
-		const shown = effectiveDisplayedRows();
-		return shown > 0 && shown <= 2;
-	};
 	const hasVisibleTarget = (): boolean => {
 		const currentRows = rows();
 		if (currentRows.length === 0) return false;
 		const shown = effectiveDisplayedRows();
 		if (shown > 0 && shown <= 2) return false;
-		if (shown > 0 && bodyRows > 0 && shown < bodyRows) {
-			const selected = normalizeSelection(currentRows);
-			if (selected === null || renderedSelectedLine === null) return false;
-			return (
-				renderedSelectedLine.runId === selected.runId &&
-				renderedSelectedLine.lineIndex >= 0 &&
-				renderedSelectedLine.lineIndex < shown
-			);
-		}
-		if (shown > 0 && renderedSelectedLine !== null) {
-			const selected = normalizeSelection(currentRows);
-			if (selected === null) return false;
-			if (renderedSelectedLine.runId === selected.runId) {
-				return renderedSelectedLine.lineIndex >= 0 && renderedSelectedLine.lineIndex < shown;
-			}
-		}
-		return true;
+		// A clipped body needs the selected row drawn inside it; an unclipped one only rejects a row drawn below it.
+		const clipped = bodyRows > 0 && shown < bodyRows;
+		if (shown <= 0 || (!clipped && renderedSelectedLine === null)) return true;
+		const selected = normalizeSelection(currentRows);
+		if (selected === null || renderedSelectedLine === null) return false;
+		if (renderedSelectedLine.runId !== selected.runId) return !clipped;
+		return renderedSelectedLine.lineIndex >= 0 && renderedSelectedLine.lineIndex < shown;
 	};
 	const detailExpanded = (): boolean => expanded && hasVisibleTarget();
 
 	const findLiveInlineTarget = (currentRows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow | null => {
-		if (inlineSteer === null || inlineSteer.status !== "active") return null;
-		const target = inlineSteer;
-		const match = currentRows.find((row) => row.runId === target.row.runId);
-		if (match === undefined) return null;
-		return isDispatchBoardRowSteerable(match) ? match : null;
+		if (inlineSteer?.status !== "active") return null;
+		const runId = inlineSteer.row.runId;
+		const match = currentRows.find((row) => row.runId === runId);
+		return match !== undefined && isDispatchBoardRowSteerable(match) ? match : null;
 	};
 
 	const canOpenInlineSteer = (): boolean =>
@@ -1099,19 +986,18 @@ export function createDispatchBoardView(
 			match === undefined
 				? `Worker ${safeLabel} is no longer available; draft cancelled.`
 				: `Worker ${safeLabel} is no longer running; draft cancelled.`;
-		inlineSteer = {
-			status: "target-gone",
-			row: target.row,
-			label: target.label,
-			message,
-			notified: false,
-		};
+		inlineSteer = { status: "target-gone", row: target.row, label: target.label, message, notified: false };
 		inlineInput.setValue("");
 		inlineInput.focused = false;
 		memo = null;
 	};
 
-	const renderInlineSteerBar = (width: number): string[] => renderInlineSteerBarLines(inlineSteer, inlineInput, width);
+	const closeInlineSteer = (): void => {
+		inlineSteer = null;
+		inlineInput.setValue("");
+		inlineInput.focused = false;
+		memo = null;
+	};
 
 	const normalizeSelection = (
 		currentRows: ReadonlyArray<DispatchBoardRow>,
@@ -1142,6 +1028,7 @@ export function createDispatchBoardView(
 	};
 
 	const moveSelection = (delta: -1 | 1 | "first" | "last"): void => {
+		if (!hasVisibleTarget()) return;
 		const currentRows = rows();
 		const visibleRows = selectableBoardRows(currentRows);
 		const selected = normalizeSelection(currentRows, visibleRows);
@@ -1169,7 +1056,7 @@ export function createDispatchBoardView(
 			const budget = bodyRows > 0 ? bodyRows : DOCK_BODY_ROWS_MAX;
 			const activeTakeover = takeover.snapshot();
 			if (activeTakeover !== null) {
-				const inlineRows = renderInlineSteerBar(safeWidth);
+				const inlineRows = renderInlineSteerBarLines(inlineSteer, inlineInput, safeWidth);
 				const targetRow = currentRows.find((entry) => entry.runId === activeTakeover.view.runId) ?? null;
 				const bodyBudget = Math.max(3, budget - inlineRows.length);
 				const lines = renderDispatchTakeoverView({
@@ -1190,16 +1077,16 @@ export function createDispatchBoardView(
 				review.shown(targetRow?.runId ?? null, activeTakeover.view.detailRow, shownRows);
 				return combined;
 			}
+			const inlineKey =
+				inlineSteer === null
+					? ""
+					: inlineSteer.status === "target-gone"
+						? `gone:${inlineSteer.row.runId}:${inlineSteer.message}`
+						: `active:${inlineSteer.row.runId}`;
 			// At 1-2 granted target body rows, table + inline steer would be sliced off-screen; render a single-line fallback.
 			// During canvas spring expansion on a taller terminal, keep laying out the full target page so the reveal does not flash this fallback.
 			if (isTargetHeightTooShort()) {
-				const inlineShortKey =
-					inlineSteer === null
-						? ""
-						: inlineSteer.status === "target-gone"
-							? `gone:${inlineSteer.row.runId}:${inlineSteer.message}`
-							: `active:${inlineSteer.row.runId}`;
-				const fallbackKey = `short|${safeWidth}|${budget}|${skinEpoch()}|${inlineShortKey}|${currentRows.map(rowSignature).join(";")}`;
+				const fallbackKey = `short|${safeWidth}|${budget}|${skinEpoch()}|${inlineKey}|${currentRows.map(rowSignature).join(";")}`;
 				renderedSelectedLine = null;
 				renderedInlineEndRow = null;
 				if (memo?.key === fallbackKey) return memo.lines;
@@ -1217,19 +1104,13 @@ export function createDispatchBoardView(
 					.join(",") ?? "";
 			const entries = dispatchBoardHintEntries(view);
 			const esc = dispatchBoardEscapeEntry(view);
-			let keyRows = droppedKeyRows(entries, safeWidth, esc);
-			const inlineRows = renderInlineSteerBar(safeWidth);
+			const inlineRows = renderInlineSteerBarLines(inlineSteer, inlineInput, safeWidth);
 			const reservedRows = inlineRows.length;
 			const capKeyRows = (candidate: string[]): string[] =>
 				bodyRows > 0 ? candidate.slice(0, Math.max(0, budget - reservedRows - 1)) : candidate;
-			keyRows = capKeyRows(keyRows);
-			const inlineKey =
-				inlineSteer === null
-					? ""
-					: inlineSteer.status === "target-gone"
-						? `gone:${inlineSteer.row.runId}:${inlineSteer.message}`
-						: `active:${inlineSteer.row.runId}:${inlineInput.getValue()}`;
-			const key = `${safeWidth}|${budget}|${selectedRunId}|${detailExpanded()}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
+			let keyRows = capKeyRows(droppedKeyRows(entries, safeWidth, esc));
+			const draftKey = inlineSteer?.status === "active" ? `:${inlineInput.getValue()}` : "";
+			const key = `${safeWidth}|${budget}|${selectedRunId}|${detailExpanded()}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}${draftKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
 			// The reveal animation reuses a layout, so its detail can come into view without a new one. A review drops the
 			// layout, because the unread note is part of it.
 			if (memo?.key === key && review.shown(selectedRunId, review.detailLine, displayedBodyRows)) memo = null;
@@ -1328,32 +1209,20 @@ export function createDispatchBoardView(
 			memo = null;
 			return true;
 		},
-		selectPrevious(): void {
-			if (!hasVisibleTarget()) return;
-			moveSelection(-1);
-		},
-		selectNext(): void {
-			if (!hasVisibleTarget()) return;
-			moveSelection(1);
-		},
-		selectEdge(edge): void {
-			if (!hasVisibleTarget()) return;
-			moveSelection(edge);
-		},
+		selectPrevious: () => moveSelection(-1),
+		selectNext: () => moveSelection(1),
+		selectEdge: (edge) => moveSelection(edge),
 		resetSelection(): void {
 			selectedRunId = null;
 			chosen = false;
 			expanded = false;
 			review.target = null;
 			takeover.reset();
-			inlineSteer = null;
+			closeInlineSteer();
 			displayedBodyRows = 0;
 			renderedSelectedLine = null;
 			renderedInlineEndRow = null;
-			inlineInput.setValue("");
-			inlineInput.focused = false;
 			detailWindow.offset = 0;
-			memo = null;
 			normalizeSelection(rows());
 		},
 		toggleDetail(): void {
@@ -1422,19 +1291,11 @@ export function createDispatchBoardView(
 			memo = null;
 			return row;
 		},
-		closeInlineSteer(): void {
-			inlineSteer = null;
-			inlineInput.setValue("");
-			inlineInput.focused = false;
-			memo = null;
-		},
+		closeInlineSteer,
 		handleInlineSteerInput(data: string): InlineSteerInputOutcome {
 			if (inlineSteer === null) return { kind: "cancel" };
 			if (matchesKey(data, "escape")) {
-				inlineSteer = null;
-				inlineInput.setValue("");
-				inlineInput.focused = false;
-				memo = null;
+				closeInlineSteer();
 				return { kind: "cancel" };
 			}
 			reconcileInlineTarget(rows());
@@ -1451,17 +1312,14 @@ export function createDispatchBoardView(
 			}
 			// Never type into or submit hidden steer input when displayed height clips it off-screen.
 			const shown = effectiveDisplayedRows();
-			if (isTooShortForInlineSteer() || (shown > 0 && renderedInlineEndRow !== null && renderedInlineEndRow > shown)) {
+			if (shown > 0 && (shown <= 2 || (renderedInlineEndRow !== null && renderedInlineEndRow > shown))) {
 				return { kind: "typing" };
 			}
 			if (matchesKey(data, "enter")) {
 				if (!canSubmitInlineSteer()) return { kind: "typing" };
 				const text = inlineInput.getValue().trim();
 				const row = inlineSteer.row;
-				inlineSteer = null;
-				inlineInput.setValue("");
-				inlineInput.focused = false;
-				memo = null;
+				closeInlineSteer();
 				if (text.length === 0) return { kind: "cancel" };
 				return { kind: "submit", text, row };
 			}

@@ -62,11 +62,6 @@ function muted(text: string): string {
 	return pancodeTheme().fg("menuOption", text);
 }
 
-/** Only an operator's task says whose it is; on the agent's own board every other row would repeat `agent`. */
-function taskOriginLabel(task: TaskBoardTask): string | null {
-	return task.origin === "user" ? `operator ${task.userTaskId ?? "step"}` : null;
-}
-
 /** An active row whose dispatched runs are still going: its work is with them until they report. */
 function taskIsWaiting(task: TaskBoardTask): boolean {
 	return task.status === "active" && hasRunInFlight(task);
@@ -131,7 +126,8 @@ function taskStateClause(task: TaskBoardTask): string {
 					? "check failed"
 					: "unverified"
 				: null,
-		taskOriginLabel(task),
+		// Only an operator's task says whose it is; on the agent's own board every other row would repeat `agent`.
+		task.origin === "user" ? `operator ${task.userTaskId ?? "step"}` : null,
 		waiting ? null : taskRunsClause(task),
 	]
 		.filter((part): part is string => part !== null)
@@ -230,14 +226,13 @@ function oneLine(text: string): string {
 }
 
 /** The newest line of a note kept as a log: lines are appended, so the last one is the latest. */
-function latestNoteLine(note: string | undefined): string | null {
-	return (
-		(note ?? "")
-			.split("\n")
-			.map((line) => line.trim())
-			.filter((line) => line.length > 0)
-			.at(-1) ?? null
-	);
+function latestNote(note: string | undefined): TaskNote | null {
+	const latest = (note ?? "")
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0)
+		.at(-1);
+	return latest === undefined ? null : { text: latest, blocked: false };
 }
 
 /** The latest word on a row: a blocked reason, which reads in warning ink, or any other note, which stays quiet. */
@@ -252,15 +247,13 @@ function boardTaskNote(task: TaskBoardTask, userTasks: ReadonlyArray<UserTask>):
 	if (task.status === "completed") return task.evidence ? { text: task.evidence, blocked: false } : null;
 	if (task.status === "cancelled") return task.reason ? { text: task.reason, blocked: false } : null;
 	const linked = task.userTaskId === undefined ? undefined : userTasks.find((item) => item.id === task.userTaskId);
-	const latest = latestNoteLine(linked?.note);
-	return latest === null ? null : { text: latest, blocked: false };
+	return latestNote(linked?.note);
 }
 
 /** Why an operator task is blocked, or the newest line of its note. */
 function userTaskNote(task: UserTask): TaskNote | null {
 	if (task.status === "blocked" && task.blockedReason) return { text: task.blockedReason, blocked: true };
-	const latest = latestNoteLine(task.note);
-	return latest === null ? null : { text: latest, blocked: false };
+	return latestNote(task.note);
 }
 
 /** The note under a row: one line cut to the width, or all of it wrapped when the row shows its receipt. */
@@ -355,7 +348,7 @@ function boardTaskRows(
 
 /** An operator's call on a linked task that the agent's row has not caught up with: done or dropped while the row is still open. */
 function operatorOverride(task: TaskBoardTask, userTasks: ReadonlyArray<UserTask>): UserTask | null {
-	if (task.status !== "active" && task.status !== "pending" && task.status !== "blocked") return null;
+	if (!taskIsLive(task)) return null;
 	const linked = userTasks.find((item) => item.id === task.userTaskId);
 	return linked?.status === "done" || linked?.status === "dropped" ? linked : null;
 }
@@ -549,26 +542,10 @@ function sectionHeading(label: string, width: number, summary?: string): string 
 }
 
 function userTasksSummary(tasks: ReadonlyArray<UserTask>): string {
-	let open = 0;
-	let active = 0;
-	let blocked = 0;
-	let done = 0;
-	let dropped = 0;
-	for (const task of tasks) {
-		if (task.status === "open") open += 1;
-		else if (task.status === "handed" || task.status === "picked") active += 1;
-		else if (task.status === "blocked") blocked += 1;
-		else if (task.status === "done") done += 1;
-		else if (task.status === "dropped") dropped += 1;
-	}
-	return [
-		open > 0 ? `${open} open` : null,
-		active > 0 ? `${active} active` : null,
-		blocked > 0 ? `${blocked} blocked` : null,
-		done > 0 ? `${done} done` : null,
-		dropped > 0 ? `${dropped} dropped` : null,
-	]
-		.filter((part): part is string => part !== null)
+	const counts = { open: 0, active: 0, blocked: 0, done: 0, dropped: 0 };
+	for (const task of tasks) counts[task.status === "handed" || task.status === "picked" ? "active" : task.status] += 1;
+	return Object.entries(counts)
+		.flatMap(([word, count]) => (count > 0 ? [`${count} ${word}`] : []))
 		.join(` ${GLYPH.sep} `);
 }
 
@@ -1201,7 +1178,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			...(selected?.kind === "user" && (selected.task.status === "open" || selected.task.status === "handed")
 				? [{ key: "h", verb: "hand" }]
 				: []),
-			...(selected?.kind === "user" && selected.task.status !== "done" && selected.task.status !== "dropped"
+			...(selected?.kind === "user" && !userTaskIsSettled(selected.task)
 				? [
 						{ key: "d", verb: "done" },
 						{ key: "x", verb: "remove" },

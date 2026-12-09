@@ -46,7 +46,6 @@ import {
 	type SettingsCenterRowId,
 	type SettingsCenterSection,
 	type SettingsCenterSelection,
-	type SettingsNavigationDepth,
 	ULTRAWIDE_LAYOUT_MIN_WIDTH,
 	WIDE_LAYOUT_MIN_WIDTH,
 } from "./settings-center-model.js";
@@ -120,6 +119,11 @@ const INSPECTOR_ROWS = 4;
 /** List rows the strip may never take from the lanes above it. */
 const MIN_LIST_ROWS = 6;
 
+/** Group headers are context, never a stop for the cursor or a counted setting. */
+function isSelectableRow(item: SettingsCenterItem | undefined): boolean {
+	return item !== undefined && item.presentationKind !== "group-header";
+}
+
 /**
  * `9 settings`, or `3 connections` for the connections table, where the rows are not
  * settings. Under a filter the section holds only its matching rows, so the size
@@ -127,10 +131,9 @@ const MIN_LIST_ROWS = 6;
  * for "Add a connection" used to say `0 connections` over a table that had two.
  */
 function sectionCount(section: SettingsCenterSection, whole: SettingsCenterSection = section): string {
-	const isSetting = (item: SettingsCenterItem): boolean => item.presentationKind !== "group-header";
-	const matches = section.items.filter(isSetting).length;
+	const matches = section.items.filter(isSelectableRow).length;
 	const filtered = whole !== section;
-	const count = whole.items.filter(isSetting).length;
+	const count = whole.items.filter(isSelectableRow).length;
 	const noun = section.items.some((row) => row.id === "settings.more")
 		? "entries"
 		: count === 1
@@ -238,7 +241,7 @@ export class SettingsCenter implements Component {
 		const row = section?.items[rowIndex] ?? null;
 		return {
 			lane: this.level,
-			depth: this.depth(),
+			depth: this.submenuComponent ? "detail" : this.level,
 			section: section?.id ?? this.selectedSectionId,
 			rowIndex,
 			rowId: row?.id ?? null,
@@ -286,10 +289,11 @@ export class SettingsCenter implements Component {
 		}
 		this.normalizeSelection();
 		this.renderedWidth = width;
+		// An open submenu takes the two-lane work layout at every wide width.
 		const lines =
 			width < WIDE_LAYOUT_MIN_WIDTH
 				? this.renderNarrow(width, bodyHeight)
-				: width >= ULTRAWIDE_LAYOUT_MIN_WIDTH
+				: width >= ULTRAWIDE_LAYOUT_MIN_WIDTH && !this.submenuComponent
 					? this.renderUltraWide(width, bodyHeight)
 					: this.renderWide(width, bodyHeight);
 		const fitted = fitRows(lines, width, bodyHeight);
@@ -310,7 +314,7 @@ export class SettingsCenter implements Component {
 		if (isKeyRelease(data)) return;
 		this.stateEpoch += 1;
 		if (matchesKey(data, "escape")) {
-			this.back();
+			backOutOneLayer(this.escapeLayers());
 			return;
 		}
 		if (this.filterDraft !== null) {
@@ -322,23 +326,18 @@ export class SettingsCenter implements Component {
 			return;
 		}
 		const kb = getKeybindings();
-		if (data === "/") {
-			// A fresh draft, because typed text appended to a committed query read as `judgesettings`
-			// when someone typed /settings with the screen still open. Esc restores the committed one.
-			this.filterDraft = "";
-			this.filterInput.setValue("");
-			return;
-		}
 		if (data === "*" && this.level === "rows") {
 			this.togglePin();
 			return;
 		}
 		// Typing always filters: every printable character but Space and `*` starts the filter, in both lanes, so the
-		// grammar's letter aliases are typed here.
+		// grammar's letter aliases are typed here. `/` opens the editor without typing itself. Each starts a fresh
+		// draft, because typed text appended to a committed query read as `judgesettings` when someone typed /settings
+		// with the screen still open. Esc restores the committed one.
 		if (TYPED_CHARACTER.test(data) && data !== "*") {
 			this.filterDraft = "";
 			this.filterInput.setValue("");
-			this.handleFilterKey(data);
+			if (data !== "/") this.handleFilterKey(data);
 			return;
 		}
 		// Sections are siblings and their rows one layer in: Tab moves between sections, Right or Enter goes in and Left
@@ -357,7 +356,7 @@ export class SettingsCenter implements Component {
 			this.level = "rows";
 			this.rowsFromSections = true;
 		} else if (verb === "select" || kb.matches(data, "tui.select.confirm")) this.activateSelectedItem();
-		else if (kb.matches(data, "tui.select.cancel")) this.back();
+		else if (kb.matches(data, "tui.select.cancel")) backOutOneLayer(this.escapeLayers());
 	}
 
 	invalidate(): void {
@@ -428,19 +427,6 @@ export class SettingsCenter implements Component {
 		];
 	}
 
-	private back(): void {
-		backOutOneLayer(this.escapeLayers());
-	}
-
-	/** What the next Esc does, in the words the rail shows. */
-	escapeVerb(): string {
-		return innermostEscapeLayer(this.escapeLayers())?.verb ?? "close settings";
-	}
-
-	private depth(): SettingsNavigationDepth {
-		return this.submenuComponent ? "detail" : this.level;
-	}
-
 	/** Where the next key goes, in the order `handleInput` routes it. */
 	private keyOwner(): "filter" | "submenu" | SettingsCenterLane {
 		if (this.filterDraft !== null) return "filter";
@@ -461,7 +447,7 @@ export class SettingsCenter implements Component {
 	railHint(innerWidth: number): string {
 		// The destination keeps its words on a narrow rail (`to sections`, never a bare `back`), and the
 		// short spelling leaves a 40-column rail room for the key that opens the row.
-		const esc: HintEntry = escapeHintEntry(this.escapeLayers()) ?? { key: "Esc", verb: this.escapeVerb() };
+		const esc: HintEntry = escapeHintEntry(this.escapeLayers()) ?? { key: "Esc", verb: "close settings" };
 		const owner = this.keyOwner();
 		if (owner === "submenu") {
 			const keys = isSubmenuSurface(this.submenuComponent) ? this.submenuComponent.railKeys() : [];
@@ -531,18 +517,6 @@ export class SettingsCenter implements Component {
 	}
 
 	/**
-	 * The area and group names are searchable too, so "delegation" finds what lives under Agents & Delegation. Each
-	 * term matches on its own, in any order and any field, and filler words are not required: "Add connection" found
-	 * nothing while "Add a connection" found the wizard (B04).
-	 */
-	private matchesFilter(item: SettingsCenterItem, context: string, terms: readonly string[]): boolean {
-		const haystack = [item.label ?? "", item.configPath ?? "", item.description ?? "", item.currentValue ?? "", context]
-			.join("\n")
-			.toLowerCase();
-		return terms.every((term) => haystack.includes(term));
-	}
-
-	/**
 	 * The catalog the operator can currently reach. Group headers survive only as
 	 * context for a matching row beneath them, never as results or stops, and a
 	 * section with no matching row disappears from the list entirely.
@@ -562,7 +536,7 @@ export class SettingsCenter implements Component {
 		const results = all
 			.filter((section) => section.id !== "recent")
 			.map((section) => ({ ...section, items: this.filterSectionItems(section.items, section.label, terms) }))
-			.filter((section) => section.items.some((item) => this.isSelectableRow(item)));
+			.filter((section) => section.items.some(isSelectableRow));
 		this.filtered = { all, epoch: this.stateEpoch, query, results };
 		return results;
 	}
@@ -594,6 +568,11 @@ export class SettingsCenter implements Component {
 		| { shortcuts: SettingsShortcuts; rows: SettingsRowPlacement[]; sections: SettingsCenterSection[] }
 		| undefined;
 
+	/**
+	 * The area and group names are searchable too, so "delegation" finds what lives under Agents & Delegation. Each
+	 * term matches on its own, in any order and any field, and filler words are not required: "Add connection" found
+	 * nothing while "Add a connection" found the wizard (B04).
+	 */
 	private filterSectionItems(
 		items: readonly SettingsCenterItem[],
 		sectionLabel: string,
@@ -603,12 +582,16 @@ export class SettingsCenter implements Component {
 		let pendingHeader: SettingsCenterItem | null = null;
 		let groupLabel = "";
 		for (const item of items) {
-			if (!this.isSelectableRow(item)) {
+			if (!isSelectableRow(item)) {
 				pendingHeader = item;
 				groupLabel = item.label;
 				continue;
 			}
-			if (!this.matchesFilter(item, `${sectionLabel} ${groupLabel}`, terms)) continue;
+			const context = `${sectionLabel} ${groupLabel}`;
+			const haystack = [item.label ?? "", item.configPath ?? "", item.description ?? "", item.currentValue ?? "", context]
+				.join("\n")
+				.toLowerCase();
+			if (!terms.every((term) => haystack.includes(term))) continue;
 			if (pendingHeader) {
 				kept.push(pendingHeader);
 				pendingHeader = null;
@@ -635,23 +618,19 @@ export class SettingsCenter implements Component {
 		if (!section) return 0;
 		const rowId = this.rowIdBySection.get(sectionId);
 		const identityIndex = rowId ? section.items.findIndex((item) => item.id === rowId) : -1;
-		if (identityIndex >= 0 && this.isSelectableRow(section.items[identityIndex])) return identityIndex;
+		if (identityIndex >= 0 && isSelectableRow(section.items[identityIndex])) return identityIndex;
 		return this.selectableRowIndex(section, this.rowIndexBySection.get(sectionId) ?? 0);
-	}
-
-	private isSelectableRow(item: SettingsCenterItem | undefined): boolean {
-		return item !== undefined && item.presentationKind !== "group-header";
 	}
 
 	private selectableRowIndex(section: SettingsCenterSection, rowIndex: number): number {
 		if (section.items.length === 0) return 0;
 		const clamped = Math.max(0, Math.min(rowIndex, section.items.length - 1));
-		if (this.isSelectableRow(section.items[clamped])) return clamped;
+		if (isSelectableRow(section.items[clamped])) return clamped;
 		for (let distance = 1; distance < section.items.length; distance += 1) {
 			const after = clamped + distance;
-			if (this.isSelectableRow(section.items[after])) return after;
+			if (isSelectableRow(section.items[after])) return after;
 			const before = clamped - distance;
-			if (this.isSelectableRow(section.items[before])) return before;
+			if (isSelectableRow(section.items[before])) return before;
 		}
 		return 0;
 	}
@@ -660,7 +639,7 @@ export class SettingsCenter implements Component {
 		const next = this.selectableRowIndex(section, rowIndex);
 		this.rowIndexBySection.set(section.id, next);
 		const item = section.items[next];
-		if (item && this.isSelectableRow(item)) this.rowIdBySection.set(section.id, item.id);
+		if (item && isSelectableRow(item)) this.rowIdBySection.set(section.id, item.id);
 	}
 
 	private normalizeSelection(): void {
@@ -700,7 +679,7 @@ export class SettingsCenter implements Component {
 		const section = this.currentSection();
 		if (!section) return;
 		const selectable = section.items
-			.map((item, index) => (this.isSelectableRow(item) ? index : -1))
+			.map((item, index) => (isSelectableRow(item) ? index : -1))
 			.filter((index) => index >= 0);
 		if (selectable.length === 0) return;
 		const current = selectable.indexOf(this.rowIndex(section.id));
@@ -748,7 +727,7 @@ export class SettingsCenter implements Component {
 				this.setRowIndex(
 					next,
 					next.items.findIndex((row) =>
-						closing ? row.id === item.id : this.isSelectableRow(row) && !section.items.includes(row),
+						closing ? row.id === item.id : isSelectableRow(row) && !section.items.includes(row),
 					),
 				);
 			this.pendingValue = null;
@@ -776,10 +755,7 @@ export class SettingsCenter implements Component {
 				this.options.onEditSettingsFile?.(choice.value === "project" ? "project" : "user");
 				this.options.requestRender?.();
 			};
-			list.onCancel = () => {
-				this.submenuComponent = null;
-				this.options.requestRender?.();
-			};
+			list.onCancel = () => this.closeSubmenu();
 			this.submenuComponent = new SubmenuWrapper(item.label, list, [{ key: "Enter", verb: "open" }], "Which file?");
 			return;
 		}
@@ -810,10 +786,7 @@ export class SettingsCenter implements Component {
 						this.activateSelectedItem();
 					},
 				});
-			list.onCancel = () => {
-				this.submenuComponent = null;
-				this.options.requestRender?.();
-			};
+			list.onCancel = () => this.closeSubmenu();
 			const timing = effectTiming(item);
 			this.submenuComponent = new SubmenuWrapper(
 				item.label,
@@ -822,6 +795,11 @@ export class SettingsCenter implements Component {
 				`Now ${formatSettingsValue(item.configPath, item.currentValue)}${timing === null ? "" : ` ${GLYPH.sep} a change applies ${timing}`}`,
 			);
 		}
+	}
+
+	private closeSubmenu(): void {
+		this.submenuComponent = null;
+		this.options.requestRender?.();
 	}
 
 	/** The item's own editor, opened on `value`; what it submits goes to the scope card, and Esc there comes back here. */
@@ -854,9 +832,8 @@ export class SettingsCenter implements Component {
 			return;
 		}
 		if (!plan) {
-			this.submenuComponent = null;
 			this.pendingValue = null;
-			this.options.requestRender?.();
+			this.closeSubmenu();
 			return;
 		}
 		this.openScopeConfirm(plan, back);
@@ -875,10 +852,7 @@ export class SettingsCenter implements Component {
 			}
 			this.options.requestRender?.();
 		};
-		list.onCancel = () => {
-			this.submenuComponent = null;
-			this.options.requestRender?.();
-		};
+		list.onCancel = () => this.closeSubmenu();
 		const wrapper = new SubmenuWrapper("Change not saved", list, [{ key: "Enter", verb: "choose" }]);
 		wrapper.setProblem(valueProblem(error));
 		this.submenuComponent = wrapper;
@@ -918,9 +892,8 @@ export class SettingsCenter implements Component {
 				if (item) this.showChangeError(item, plan.selectedValue, error);
 				return;
 			}
-			this.submenuComponent = null;
 			this.pendingValue = null;
-			this.options.requestRender?.();
+			this.closeSubmenu();
 		};
 		list.onSelect = (opt) => finish(opt.value as "session" | "project" | "global" | "cancel");
 		list.onCancel = () => finish("cancel");
@@ -991,21 +964,21 @@ export class SettingsCenter implements Component {
 		const section = this.currentSection();
 		if (!section) return null;
 		const item = this.level === "rows" ? this.selectedItem() : null;
-		const selectable = section.items.filter((entry) => this.isSelectableRow(entry));
+		const selectable = section.items.filter(isSelectableRow);
 		const home =
 			item !== null && section.id === "recent" ? SETTINGS_SECTIONS.find((area) => area.id === item.section) : undefined;
 		const origin = item === null ? null : this.originFor(item);
-		const fullValue = ((): string | null => {
-			if (item === null) return null;
-			const display = this.displayValueFor(item, true);
-			return clippedSettingValue(pancodeTheme(), item, rowsWidth, this.labelWidthFor(section, rowsWidth), {
-				selected: true,
-				displayValue: display.value,
-				pending: display.pending,
-				pinned: this.isPinned(item),
-				origin,
-			});
-		})();
+		const display = item === null ? null : this.displayValueFor(item, true);
+		const fullValue =
+			item === null || display === null
+				? null
+				: clippedSettingValue(pancodeTheme(), item, rowsWidth, this.labelWidthFor(section, rowsWidth), {
+						selected: true,
+						displayValue: display.value,
+						pending: display.pending,
+						pinned: this.isPinned(item),
+						origin,
+					});
 		const detail = tierPolicy().pickerDetail;
 		const file = detail === "pane" && origin !== null ? (this.options.settingsFileFor?.(origin) ?? null) : null;
 		return {
@@ -1015,9 +988,7 @@ export class SettingsCenter implements Component {
 			counts: { label: this.sectionCount(section), changed: selectable.filter((entry) => isModified(entry)).length },
 			item,
 			...(fullValue === null ? {} : { fullValue }),
-			...(item !== null && this.pendingValue !== null && this.pendingValue !== item.currentValue
-				? { previewValue: this.pendingValue }
-				: {}),
+			...(display?.pending ? { previewValue: display.value } : {}),
 			origin,
 			pinned: item !== null && this.isPinned(item),
 			pinnable: isShortcutRow(item),
@@ -1058,21 +1029,6 @@ export class SettingsCenter implements Component {
 		if (this.sections().length === 0) return [...head, ...this.emptyFilterLines(width, bodyRows)];
 		const { left: leftWidth, separator, separatorWidth } = this.laneWidths(width);
 		const left = this.renderSectionLane(leftWidth, bodyRows);
-		if (this.submenuComponent) {
-			const workWidth = Math.max(1, width - leftWidth - separatorWidth);
-			const work = this.renderWorkLane(workWidth, bodyRows);
-			return [
-				...head,
-				...this.joinLanes(
-					[
-						{ lines: left, width: leftWidth },
-						{ lines: work, width: workWidth },
-					],
-					bodyRows,
-					separator,
-				),
-			];
-		}
 		const rest = Math.max(2, width - leftWidth - separatorWidth * 2);
 		let detailWidth = Math.max(DETAIL_LANE_MIN_WIDTH, Math.min(DETAIL_LANE_MAX_WIDTH, Math.floor(rest * 0.4)));
 		let centerWidth = Math.max(1, rest - detailWidth);
@@ -1103,10 +1059,7 @@ export class SettingsCenter implements Component {
 	private filterEditorLines(width: number): string[] {
 		if (this.filterDraft === null) {
 			if (this.filterQuery.length === 0) return [];
-			const matches = this.sections().reduce(
-				(count, section) => count + section.items.filter((item) => this.isSelectableRow(item)).length,
-				0,
-			);
+			const matches = this.sections().reduce((count, section) => count + section.items.filter(isSelectableRow).length, 0);
 			// `Esc clears` only while the filter is the next thing Esc backs out of; under an open edit or scope card Esc means that layer.
 			const escClears = innermostEscapeLayer(this.escapeLayers())?.verb === "clear filter";
 			const text = `filter ${GLYPH.quoteOpen}${this.filterQuery}${GLYPH.quoteClose} ${GLYPH.sep} ${matches} ${matches === 1 ? "match" : "matches"}${escClears ? ` ${GLYPH.sep} Esc clears` : ""} ${GLYPH.sep} / starts over`;
@@ -1237,7 +1190,7 @@ export class SettingsCenter implements Component {
 		const filtering = this.effectiveFilterQuery().length > 0;
 		return this.sections().map((section) => {
 			const selected = section.id === this.selectedSectionId;
-			const matchCount = section.items.filter((item) => this.isSelectableRow(item)).length;
+			const matchCount = section.items.filter(isSelectableRow).length;
 			const modifiedCount = section.items.filter((item) => isModified(item)).length;
 			const badge = filtering
 				? theme.fg("positionCount", `${matchCount}`)
@@ -1302,34 +1255,32 @@ export class SettingsCenter implements Component {
 		const sourceColumn = this.sourceColumn();
 		const lines: string[] = [];
 		const starts: number[] = [];
-		{
-			// Models opens with the connections table; the rest of the area renders as setting rows.
-			const tableItems = section.items.filter((item) => item.id === "connections" || item.connectionConsole !== undefined);
-			const table =
-				tableItems.length > 0 ? renderConnectionTable(theme, tableItems, selectedId, width, labelWidth) : undefined;
-			section.items.forEach((item, index) => {
-				starts.push(lines.length);
-				const tableIndex = table ? tableItems.indexOf(item) : -1;
-				if (table && tableIndex >= 0) {
-					const from = table.starts[tableIndex] ?? table.lines.length;
-					const to = table.starts[tableIndex + 1] ?? table.lines.length;
-					lines.push(...table.lines.slice(from, to));
-					return;
-				}
-				const isSelected = index === selected && cursorVisible;
-				// A pending Space preview belongs to the row it was made on, so the filter keeps it hidden.
-				const display = this.displayValueFor(item, isSelected && this.filterDraft === null);
-				lines.push(
-					renderSettingRow(theme, item, width, labelWidth, {
-						selected: isSelected,
-						displayValue: display.value,
-						pending: display.pending,
-						pinned: this.isPinned(item),
-						origin: sourceColumn ? this.originFor(item) : null,
-					}),
-				);
-			});
-		}
+		// Models opens with the connections table; the rest of the area renders as setting rows.
+		const tableItems = section.items.filter((item) => item.id === "connections" || item.connectionConsole !== undefined);
+		const table =
+			tableItems.length > 0 ? renderConnectionTable(theme, tableItems, selectedId, width, labelWidth) : undefined;
+		section.items.forEach((item, index) => {
+			starts.push(lines.length);
+			const tableIndex = table ? tableItems.indexOf(item) : -1;
+			if (table && tableIndex >= 0) {
+				const from = table.starts[tableIndex] ?? table.lines.length;
+				const to = table.starts[tableIndex + 1] ?? table.lines.length;
+				lines.push(...table.lines.slice(from, to));
+				return;
+			}
+			const isSelected = index === selected && cursorVisible;
+			// A pending Space preview belongs to the row it was made on, so the filter keeps it hidden.
+			const display = this.displayValueFor(item, isSelected && this.filterDraft === null);
+			lines.push(
+				renderSettingRow(theme, item, width, labelWidth, {
+					selected: isSelected,
+					displayValue: display.value,
+					pending: display.pending,
+					pinned: this.isPinned(item),
+					origin: sourceColumn ? this.originFor(item) : null,
+				}),
+			);
+		});
 		if (lines.length <= height) return lines;
 		const visible = Math.max(1, height - 1);
 		const [start] = centeredWindow(lines.length, starts[selected] ?? 0, visible);
@@ -1338,7 +1289,7 @@ export class SettingsCenter implements Component {
 		// title counts: lines would add the group headings, so a title of 12 settings
 		// sat over `1–10 of 13 rows`.
 		const ordinals = section.items.flatMap((item, index) =>
-			this.isSelectableRow(item) && item.id !== "connections" ? [starts[index] ?? 0] : [],
+			isSelectableRow(item) && item.id !== "connections" ? [starts[index] ?? 0] : [],
 		);
 		const shown = ordinals.flatMap((line, ordinal) =>
 			line >= start && line < start + window.length ? [ordinal + 1] : [],
@@ -1487,10 +1438,6 @@ export interface SettingsOverlayHandle extends OverlayHandle {
 	refreshRows(): void;
 }
 
-function settingsBodyHeight(tui: TUI): number {
-	return dockBodyRows(tui);
-}
-
 /**
  * The file each settings layer reads, home collapsed, resolved once per
  * origin while the overlay is open: the project lookup walks the directory
@@ -1565,9 +1512,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		editConnection: (connectionId) => launchWizard(connectionId),
 		requestRefresh: () => refreshRows(),
 		getConnectionOperation: (connectionId) => {
-			const keyboardOwningOperation = connectionOperations.entries().next().value as
-				| [string, { operation: "connect" | "probe"; token: object }]
-				| undefined;
+			const keyboardOwningOperation = connectionOperations.entries().next().value;
 			return keyboardOwningOperation?.[0] === connectionId ? keyboardOwningOperation[1].operation : null;
 		},
 		onConnectionOperationChange: (connectionId, operation, operationToken) => {
@@ -1582,7 +1527,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 	if (deps.getInteropProposals) buildOptions.getInteropProposals = deps.getInteropProposals;
 	const items = buildSettingItems(deps.getSettings(), buildOptions);
 	const center = new SettingsCenter(items, {
-		getBodyHeight: () => settingsBodyHeight(tui),
+		getBodyHeight: () => dockBodyRows(tui),
 		prepareChange: (item, value) =>
 			createSettingsChangePlan(deps.getSettings(), item, value, Boolean(deps.commitSetting)),
 		shortcuts: listSettingsShortcuts(),

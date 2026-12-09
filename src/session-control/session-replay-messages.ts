@@ -18,7 +18,6 @@ import { AUTONOMOUS_CAP_REASON, BUDGET_ROLL_REASON, EXPLORATION_STALLED_REASON }
 import { foldDecisionBoard } from "../domains/session/decision-board.js";
 import type {
 	BashExecutionEntry,
-	BranchSummaryEntry,
 	CompactionSummaryEntry,
 	HostInsertRecord,
 	MessageEntry,
@@ -325,8 +324,8 @@ export function richMessageFromEntry(entry: MessageEntry, maxTextChars?: number)
 	return message as unknown as AgentMessage;
 }
 
-function toolCallsFromMessage(message: AgentMessage): Array<{ id: string; name: string }> {
-	const content = (message as { content?: unknown }).content;
+/** The tool calls in a message's content blocks, in issue order; a call without an id is not one. */
+function toolCallsInContent(content: unknown): Array<{ id: string; name: string }> {
 	if (!Array.isArray(content)) return [];
 	const calls: Array<{ id: string; name: string }> = [];
 	for (const block of content) {
@@ -339,15 +338,11 @@ function toolCallsFromMessage(message: AgentMessage): Array<{ id: string; name: 
 	return calls;
 }
 
-function toolCallIdsFromMessage(message: AgentMessage): string[] {
-	return toolCallsFromMessage(message).map((call) => call.id);
-}
-
 /** Assistant messages rebuilt from standalone tool_call rows; each continues the batch before it. */
 const standaloneToolCalls = new WeakSet<object>();
 
 function recordToolCallsFromMessage(message: AgentMessage, seen: Set<string>): void {
-	for (const id of toolCallIdsFromMessage(message)) seen.add(id);
+	for (const call of toolCallsInContent((message as { content?: unknown }).content)) seen.add(call.id);
 }
 
 /**
@@ -427,7 +422,7 @@ function createOrderedReplaySink(recorded: ReadonlySet<string>): {
 			// Consecutive assistant messages (one standalone tool_call entry per
 			// call) share one batch; anything else starts a new one.
 			if (message.role === "assistant") {
-				const calls = toolCallsFromMessage(message);
+				const calls = toolCallsInContent(message.content);
 				callOrder.push(...calls.map((call) => call.id));
 				if (calls.length > 0 && message.stopReason !== "aborted" && message.stopReason !== "error")
 					batch = batch ? { ...batch, calls: [...batch.calls, ...calls] } : { calls, timestamp: message.timestamp };
@@ -464,7 +459,7 @@ export function toolResultContent(result: unknown, unbounded = false): unknown[]
 }
 
 function isTextResult(value: unknown): value is { text: string } {
-	return payloadObject(value)?.text !== undefined && typeof (value as { text?: unknown }).text === "string";
+	return typeof payloadObject(value)?.text === "string";
 }
 
 function toolResultMessageFromEntry(entry: MessageEntry): AgentMessage {
@@ -665,21 +660,7 @@ function toolCallIdsInEntry(entry: SessionEntry): string[] {
 	if (entry.kind !== "message") return [];
 	if (entry.role === "tool_call") return [extractToolCall(entry).id];
 	if (entry.role !== "assistant") return [];
-	const obj = payloadObject(entry.payload);
-	if (!Array.isArray(obj?.content)) return [];
-	const ids: string[] = [];
-	for (const block of obj.content) {
-		if (!block || typeof block !== "object") continue;
-		const record = block as Record<string, unknown>;
-		if (record.type !== "toolCall") continue;
-		if (typeof record.id === "string" && record.id.length > 0) ids.push(record.id);
-	}
-	return ids;
-}
-
-function toolResultIdInEntry(entry: SessionEntry): string | null {
-	if (entry.kind !== "message" || entry.role !== "tool_result") return null;
-	return extractToolResult(entry).id;
+	return toolCallsInContent(payloadObject(entry.payload)?.content).map((call) => call.id);
 }
 
 function findPriorToolCallEntry(
@@ -708,7 +689,7 @@ function repairToolResultOrphans(
 		for (const id of toolCallIdsInEntry(entry)) seenToolCalls.add(id);
 	};
 	for (const entry of selected) {
-		const resultId = toolResultIdInEntry(entry);
+		const resultId = entry.kind === "message" && entry.role === "tool_result" ? extractToolResult(entry).id : null;
 		if (resultId !== null && !seenToolCalls.has(resultId)) {
 			const dependency = findPriorToolCallEntry(allEntries, resultId, compactionIndex);
 			if (dependency !== null && !emittedTurnIds.has(dependency.turnId)) {
@@ -736,8 +717,7 @@ export function selectReplayEntries(
 	turns: ReadonlyArray<SessionEntry>,
 	options: RehydrateChatPanelOptions = {},
 ): SessionEntry[] {
-	const active = filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
-	const entries = truncateAtTurn(active, options.uptoTurnId, turns);
+	const entries = activeEntriesBeforeCompactionCut(turns, options);
 	if (options.includePreCompaction === true) return entries;
 	// The cut itself is the working-set layer's definition of "what the model
 	// can see", shared with the eviction policy input so the two cannot drift.
@@ -794,14 +774,6 @@ export function retireActiveUserContextForNextOperator(
 			message.content[0]?.type !== "text" ||
 			message.content[0].text !== text,
 	);
-}
-
-function compactionContextText(entry: CompactionSummaryEntry): string {
-	return `${COMPACTION_SUMMARY_PREFIX}${entry.summary}${COMPACTION_SUMMARY_SUFFIX}`;
-}
-
-function branchContextText(entry: BranchSummaryEntry): string {
-	return `${BRANCH_SUMMARY_PREFIX}${entry.summary}${BRANCH_SUMMARY_SUFFIX}`;
 }
 
 const CHECKPOINT_DECISIONS_CAP = 12;
@@ -875,13 +847,6 @@ function skillActivationContextText(entry: Extract<SessionEntry, { kind: "skillA
 	const activation = entry.activation;
 	const turn = activation.turnId ? ` turn=${activation.turnId}` : "";
 	return `Active skill loaded: ${activation.name} source=${activation.source} hash=${activation.hash} path=${activation.filePath} triggeredBy=${activation.triggeredBy}${turn}. Continue honoring this skill unless the user changes direction.`;
-}
-
-function replaySkillContext(turns: ReadonlyArray<SessionEntry>, options: RehydrateChatPanelOptions) {
-	const activeEntries = activeEntriesBeforeCompactionCut(turns, options);
-	const skillState = latestSkillContextState(activeEntries);
-	const evidence = activeEntriesBeforeCompactionCut(options.skillContextEntries ?? turns, options);
-	return { activeEntries, skillState, verified: captureSkillContext(evidence, skillState) };
 }
 
 /** Price the same complete message bodies that model replay sends (#422, #423). */
@@ -1021,7 +986,12 @@ export function renderReplayElements(
 ): ReplayRender {
 	const seenToolCalls = new Set<string>();
 	const failedToolCalls = new Set<string>();
-	const { activeEntries, skillState, verified } = replaySkillContext(turns, options);
+	const activeEntries = activeEntriesBeforeCompactionCut(turns, options);
+	const skillState = latestSkillContextState(activeEntries);
+	const verified = captureSkillContext(
+		activeEntriesBeforeCompactionCut(options.skillContextEntries ?? turns, options),
+		skillState,
+	);
 	const postureEntries = activeEntriesBeforeCompactionCut(turns, options, false);
 	const postureGeneration = readPostureGeneration(postureEntries);
 	const postureUpdates = new Map<string, { entry: SessionEntry; text: string }>();
@@ -1084,16 +1054,13 @@ export function renderReplayElements(
 			);
 		switch (entry.kind) {
 			case "message": {
-				const text = textBlockFromEntry(entry);
 				if (entry.role === "user" || entry.role === "assistant") {
 					if (entry.role === "assistant" && messageFailure(entry)) {
-						const message = richMessageFromEntry(entry, MAX_REPLAY_TEXT_CHARS);
-						if (message) recordToolCallsFromMessage(message, failedToolCalls);
+						for (const id of toolCallIdsInEntry(entry)) failedToolCalls.add(id);
 						break;
 					}
-					const message = refusedPrompts.has(entry.turnId)
-						? richMessageFromEntry(entry, MAX_REPLAY_TEXT_CHARS)
-						: replayMessageFromEntry(entry);
+					// Replay keeps the original provider prefix (#423); only a prompt the server refused is bounded.
+					const message = richMessageFromEntry(entry, refusedPrompts.has(entry.turnId) ? MAX_REPLAY_TEXT_CHARS : undefined);
 					if (message) {
 						out.push(message, entry.turnId);
 						recordToolCallsFromMessage(message, seenToolCalls);
@@ -1101,18 +1068,15 @@ export function renderReplayElements(
 				} else if (entry.role === "tool_call") {
 					const call = extractToolCall(entry);
 					if (!seenToolCalls.has(call.id) && !failedToolCalls.has(call.id)) {
-						const message = replayMessageFromEntry(entry);
-						if (!message) break;
+						const message = toolCallMessageFromEntry(entry);
 						out.push(message, entry.turnId);
 						recordToolCallsFromMessage(message, seenToolCalls);
 					}
 				} else if (entry.role === "tool_result") {
-					const result = extractToolResult(entry);
-					if (seenToolCalls.has(result.id ?? entry.turnId)) {
+					if (seenToolCalls.has(extractToolResult(entry).id ?? entry.turnId))
 						out.stageToolResult(toolResultMessageFromEntry(entry), entry.turnId);
-					}
 				} else if (entry.role === "system") {
-					appendContextMessage(out, "user", `System note: ${text}`, entry);
+					appendContextMessage(out, "user", `System note: ${textBlockFromEntry(entry)}`, entry);
 				}
 				break;
 			}
@@ -1120,15 +1084,16 @@ export function renderReplayElements(
 				if (!entry.excludeFromContext) appendContextMessage(out, "user", bashContextText(entry), entry);
 				break;
 			case "branchSummary":
-				appendContextMessage(out, "user", branchContextText(entry), entry);
+				appendContextMessage(out, "user", `${BRANCH_SUMMARY_PREFIX}${entry.summary}${BRANCH_SUMMARY_SUFFIX}`, entry);
 				break;
 			case "compactionSummary": {
-				const message = makeTextMessage("user", compactionContextText(entry), entry.timestamp);
+				const summary = `${COMPACTION_SUMMARY_PREFIX}${entry.summary}${COMPACTION_SUMMARY_SUFFIX}`;
+				const message = makeTextMessage("user", summary, entry.timestamp);
 				if (entry.providerCheckpoint) {
 					Object.assign(message, { pancodeProviderCheckpoint: entry.providerCheckpoint });
 					out.push(message, entry.turnId);
 					// Constraints and recall refs remain inspectable host data after the opaque splice (#423).
-					out.push(makeTextMessage("user", compactionContextText(entry), entry.timestamp), entry.turnId);
+					out.push(makeTextMessage("user", summary, entry.timestamp), entry.turnId);
 				} else out.push(message, entry.turnId);
 				const checkpointIndex = activeEntries.findIndex((candidate) => candidate.turnId === entry.turnId);
 				const board = checkpointIndex < 0 ? null : foldTaskBoard(activeEntries.slice(0, checkpointIndex));
