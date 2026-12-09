@@ -3404,9 +3404,11 @@ describe("session-integrity", () => {
 				throws(() => createSession({ cwd: scratch.dir }), /no progress/u);
 			});
 			const files = fs.readdirSync(scratch.dir, { recursive: true }) as string[];
-			ok(files.some((path) => path.endsWith("meta.json")));
+			// The ledger is written first, so a failed one publishes no record for /resume to refuse.
 			strictEqual(
-				files.some((path) => path.endsWith("current.jsonl.tmp") || path.endsWith("current.jsonl")),
+				files.some(
+					(path) => path.endsWith("meta.json") || path.endsWith("current.jsonl.tmp") || path.endsWith("current.jsonl"),
+				),
 				false,
 			);
 		});
