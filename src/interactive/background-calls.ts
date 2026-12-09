@@ -33,6 +33,13 @@ const PURPOSES: Readonly<Record<string, { purpose: string; blocksTurn: boolean }
 	prewarm: { purpose: "prewarm", blocksTurn: false },
 };
 
+/**
+ * A memory call that starts this soon after the last one settled continues that run: the guardian chains its calls
+ * back to back, and a per-call clock showed a minutes-long burst as one job stuck at "81ms". Other purposes keep a
+ * clock per call, so two judge verdicts never read as one long blocking call.
+ */
+const RUN_GAP_MS = 1_500;
+
 export interface BackgroundCallTracker {
 	/** Oldest first; a blocking call leads because the turn is waiting on it. */
 	active(): ReadonlyArray<BackgroundCall>;
@@ -45,22 +52,29 @@ export function createBackgroundCallTracker(
 	now: () => number = Date.now,
 ): BackgroundCallTracker {
 	const calls = new Map<string, BackgroundCall>();
+	let memoryRun: { settledAt: number; startedAt: number } | null = null;
 	// A presentation built without a live bus has nothing to track.
 	if (typeof bus?.subscribe !== "function") return { active: () => [], dispose: () => {} };
 	const unsubscribe = [
 		bus.subscribe("call.started", (payload, context) => {
 			const known = context ? PURPOSES[context.agent.role] : undefined;
 			if (!known || calls.has(payload.callId)) return;
+			const at = now();
+			const run = known.purpose === PURPOSES.memory?.purpose ? memoryRun : null;
 			calls.set(payload.callId, {
 				callId: payload.callId,
 				model: payload.connection.requestedModel,
-				startedAt: now(),
+				startedAt: run !== null && at - run.settledAt <= RUN_GAP_MS ? run.startedAt : at,
 				...known,
 			});
 			onChange();
 		}),
 		bus.subscribe("call.settled", (payload) => {
-			if (calls.delete(payload.callId)) onChange();
+			const call = calls.get(payload.callId);
+			if (call === undefined) return;
+			calls.delete(payload.callId);
+			if (call.purpose === PURPOSES.memory?.purpose) memoryRun = { settledAt: now(), startedAt: call.startedAt };
+			onChange();
 		}),
 	];
 	return {

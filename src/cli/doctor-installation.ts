@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
 import { readBoundedFileSync } from "../core/bounded-file.js";
@@ -13,6 +13,7 @@ import { resolvePancodeDirs } from "../core/xdg.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { inspectInstallation } from "../domains/install/install-method.js";
 import { deriveWslMountRoot, resolvePantermLocation, resolveWindowsPantermLocation } from "../lib/panterm/config.js";
+import { resolveWslManifestPanterm } from "../lib/panterm/control.js";
 import { inspectGuiBackground } from "./gui.js";
 
 function pathPresent(path: string): boolean {
@@ -434,6 +435,58 @@ function windowsLauncherDoctorFindings(
 	];
 }
 
+function runnable(path: string): boolean {
+	try {
+		accessSync(path, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * WSL opens and focuses Windows PanTerm tabs by running its panterm.exe, which a drvfs `metadata` mount can hold at
+ * 0644. Only the copy this home's launcher manifest names, under a PanCode install receipt, is checked or changed: an
+ * isolated home never reaches the operator's own install, and doctor never probes Windows for one. Silent while it runs.
+ */
+function wslPantermControlFindings(fix: boolean, platform: NodeJS.Platform): DoctorFinding[] {
+	if (platform !== "linux" || !(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)) return [];
+	const binary = resolveWslManifestPanterm(process.env).binary;
+	if (binary === null || runnable(binary)) return [];
+	const receipt = readStrictText(join(dirname(binary), "pancode-install.json"));
+	try {
+		if ((JSON.parse(receipt ?? "null") as { owner?: unknown } | null)?.owner !== "pancode") return [];
+	} catch {
+		return [];
+	}
+	const name = "PanTerm control";
+	const noexec: DoctorFinding = {
+		ok: true,
+		level: "warn",
+		name,
+		detail: `WSL cannot run ${binary} although it is executable, so its drive is likely mounted noexec; PanCode cannot open PanTerm tabs until its mount options allow programs`,
+	};
+	if (((statSync(binary, { throwIfNoEntry: false })?.mode ?? 0) & 0o111) !== 0) return [noexec];
+	if (!fix) {
+		return [
+			{
+				ok: true,
+				level: "warn",
+				name,
+				detail: `${binary} is not executable from WSL, so PanCode cannot open PanTerm tabs; run \`pancode doctor --fix\``,
+			},
+		];
+	}
+	try {
+		chmodSync(binary, 0o755);
+	} catch (error) {
+		return [{ ok: false, name, detail: `${binary}: ${error instanceof Error ? error.message : String(error)}` }];
+	}
+	return runnable(binary)
+		? [{ ok: true, name, detail: `made ${binary} executable from WSL`, repaired: true }]
+		: [noexec];
+}
+
 export async function installationFindings(fix: boolean): Promise<DoctorFinding[]> {
 	const platform = process.platform;
 	const installation = inspectInstallation();
@@ -452,6 +505,7 @@ export async function installationFindings(fix: boolean): Promise<DoctorFinding[
 	}
 	rows.push(...windowsLauncherDoctorFindings(stateDir, process.env, platform));
 	rows.push(...guiOrphanFindings(stateDir, process.env, platform));
+	rows.push(...wslPantermControlFindings(fix, platform));
 	// Old release packages have no completion record; source checkouts can always rebuild one.
 	if (installation.kind === "source" || existsSync(join(installation.root, "dist/build.json"))) {
 		let missing = missingBuildFiles(installation.root);
