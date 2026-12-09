@@ -193,6 +193,8 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 	let discoveryMs = DISCOVERY_MIN_MS;
 	let historyUnanswered = 0;
 	let historyCalls = 0;
+	/** Monotonic time before which a capped burst makes no history call; only a new idle period clears it. */
+	let historyHoldUntil = 0;
 	/** The model tier failed; stay parked until a turn or settings change says to look again. */
 	let parkedUnavailable = false;
 	/** The background budget refused a step; the next turn end or settings change decides again. */
@@ -232,6 +234,7 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 		source = null;
 		historyUnanswered = 0;
 		historyCalls = 0;
+		historyHoldUntil = 0;
 		parkedUnavailable = false;
 		parkedBudget = false;
 		capacityRetryMs = CAPACITY_RETRY_MIN_MS;
@@ -311,6 +314,12 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 			setState("idle");
 			return null;
 		}
+		const holdMs = historyHoldUntil - performance.now();
+		if (holdMs > 0) {
+			// A step-settled or settings wake must not buy a capped burst another call before its backoff runs out.
+			setState("idle");
+			return holdMs;
+		}
 		const scope = deps.scopeKey();
 		if (scope !== sourceScope) {
 			// A new session or repository: whatever the old source was reading
@@ -355,7 +364,9 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 		historyCalls += 1;
 		if (historyCalls < HISTORY_BURST_CALLS) return 0;
 		setState("idle");
-		return discoveryBackoff();
+		const delay = discoveryBackoff();
+		historyHoldUntil = performance.now() + delay;
+		return delay;
 	}
 
 	function discoveryBackoff(): number {
@@ -591,7 +602,10 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 				idleSinceMs = performance.now();
 				discoveryMs = DISCOVERY_MIN_MS;
 			}
-			if (reason === "turn-end") historyCalls = 0;
+			if (reason === "turn-end") {
+				historyCalls = 0;
+				historyHoldUntil = 0;
+			}
 			if (reason === "turn-end" || reason === "settings") {
 				parkedUnavailable = false;
 				parkedBudget = false;

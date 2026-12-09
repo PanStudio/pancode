@@ -2367,6 +2367,9 @@ describe("memory history pacing", () => {
 			guardian.wake("settings");
 			await settle();
 			strictEqual(calls, 8);
+			guardian.wake("step-settled");
+			await settle();
+			strictEqual(calls, 8, "a wake inside the backoff buys no call");
 			guardian.wake("turn-end");
 			t.mock.timers.tick(1_500);
 			await settle();

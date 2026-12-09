@@ -469,9 +469,10 @@ export function createHistoryReviewSource(input: {
 }
 
 /**
- * Another live process holds this session open. Its owner's turn-end passes review it as it grows, and this guardian
- * mines it once it closes; reading it now spent one call per excerpt chasing a transcript still being written. A ledger
- * whose meta.json is not readable yet is judged by the live registry alone.
+ * Another live process holds this session open. Reading it now spent one call per excerpt chasing a transcript still
+ * being written, so it waits until it closes; its owner never mines it, since every guardian excludes its own session,
+ * and the next guardian to look after that reads it whole. A ledger whose meta.json is not readable yet is judged by
+ * the live registry alone.
  */
 function heldOpenElsewhere(ledger: SessionLedgerStat): boolean {
 	const read = readSessionMetaFile(join(dirname(ledger.path), "meta.json"), ledger.sessionId);

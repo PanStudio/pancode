@@ -34,8 +34,9 @@ const PURPOSES: Readonly<Record<string, { purpose: string; blocksTurn: boolean }
 };
 
 /**
- * A call that starts this soon after one of its purpose settled continues that run: the memory guardian chains its
- * calls back to back, and a per-call clock showed a minutes-long burst as one job stuck at "81ms".
+ * A memory call that starts this soon after the last one settled continues that run: the guardian chains its calls
+ * back to back, and a per-call clock showed a minutes-long burst as one job stuck at "81ms". Other purposes keep a
+ * clock per call, so two judge verdicts never read as one long blocking call.
  */
 const RUN_GAP_MS = 1_500;
 
@@ -51,7 +52,7 @@ export function createBackgroundCallTracker(
 	now: () => number = Date.now,
 ): BackgroundCallTracker {
 	const calls = new Map<string, BackgroundCall>();
-	const lastSettled = new Map<string, { at: number; startedAt: number }>();
+	let memoryRun: { settledAt: number; startedAt: number } | null = null;
 	// A presentation built without a live bus has nothing to track.
 	if (typeof bus?.subscribe !== "function") return { active: () => [], dispose: () => {} };
 	const unsubscribe = [
@@ -59,11 +60,11 @@ export function createBackgroundCallTracker(
 			const known = context ? PURPOSES[context.agent.role] : undefined;
 			if (!known || calls.has(payload.callId)) return;
 			const at = now();
-			const run = lastSettled.get(known.purpose);
+			const run = known.purpose === PURPOSES.memory?.purpose ? memoryRun : null;
 			calls.set(payload.callId, {
 				callId: payload.callId,
 				model: payload.connection.requestedModel,
-				startedAt: run !== undefined && at - run.at <= RUN_GAP_MS ? run.startedAt : at,
+				startedAt: run !== null && at - run.settledAt <= RUN_GAP_MS ? run.startedAt : at,
 				...known,
 			});
 			onChange();
@@ -72,7 +73,7 @@ export function createBackgroundCallTracker(
 			const call = calls.get(payload.callId);
 			if (call === undefined) return;
 			calls.delete(payload.callId);
-			lastSettled.set(call.purpose, { at: now(), startedAt: call.startedAt });
+			if (call.purpose === PURPOSES.memory?.purpose) memoryRun = { settledAt: now(), startedAt: call.startedAt };
 			onChange();
 		}),
 	];
