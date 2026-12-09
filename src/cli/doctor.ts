@@ -10,6 +10,7 @@ import {
 	type SafetySettings,
 } from "../core/defaults.js";
 import { parseDuration } from "../core/duration.js";
+import type { FrameClock } from "../core/frame-clock.js";
 import { GLYPH } from "../core/glyphs.js";
 import { canonicalizePath } from "../core/path-canonical.js";
 import { pancodeWorkspaceRoot } from "../core/project-root.js";
@@ -150,7 +151,18 @@ interface DoctorCollectOptions {
 	/** Run the deep checks as well. */
 	deep?: DoctorDeepOptions | false;
 	workspaceRoot?: string;
+	/** The running TUI's frame clock, so `/doctor` reports the rate it renders at rather than the configured one. */
+	render?: DoctorRenderRate;
 }
+
+type DoctorRenderRate = Pick<FrameClock, "rate" | "peakRate" | "overrunCount">;
+
+/**
+ * herdr presents a pane frame at most once per 16 ms (`MIN_RENDER_INTERVAL`, herdr `src/app/mod.rs:39`, pinned 0.9.5),
+ * apart from short bursts right after a keystroke, so the screen gets about 62 frames a second inside it whatever
+ * PanCode renders.
+ */
+const HERDR_PRESENT_FPS = 62;
 
 function readUserSettings(): PancodeSettings | null {
 	try {
@@ -603,9 +615,13 @@ function attentionReport(findings: ReadonlyArray<DoctorFinding>, fix = false): s
 	return `${formatDoctorReport([...shown])}\n${fixSummary}${setup}${summary}; \`pancode doctor --verbose\` prints every row\n`;
 }
 
-function terminalHostFinding(workspaceRoot: string, userSettings: PancodeSettings | null): DoctorFinding | null {
+function terminalHostFinding(
+	workspaceRoot: string,
+	userSettings: PancodeSettings | null,
+	render: DoctorRenderRate | undefined,
+): DoctorFinding | null {
 	const host = terminalHost();
-	if (host.panterm === null) return null;
+	if (host.panterm === null && render === undefined) return null;
 	let sources: Record<string, unknown> = {};
 	let settings = userSettings ?? DEFAULT_SETTINGS;
 	try {
@@ -617,7 +633,7 @@ function terminalHostFinding(workspaceRoot: string, userSettings: PancodeSetting
 	}
 	const hostValues = hostInterfaceValues((key) => sources[key] !== undefined);
 	const effectiveMode = hostValues["interface.mode"] ?? settings.interface.mode;
-	const effectiveFrameRate = hostValues["interface.frameRate"] ?? settings.interface.frameRate;
+	const effectiveFrameRate = render?.rate ?? hostValues["interface.frameRate"] ?? settings.interface.frameRate;
 	const modeOrigin =
 		hostValues["interface.mode"] !== undefined
 			? "terminal"
@@ -631,20 +647,27 @@ function terminalHostFinding(workspaceRoot: string, userSettings: PancodeSetting
 				? "settings"
 				: "default";
 	const refreshMhz = terminalRefreshMilliHertz();
-	const refreshLabel =
-		refreshMhz === null
-			? "monitor refresh not reported"
-			: `monitor ${(refreshMhz / 1000).toFixed(refreshMhz % 1000 === 0 ? 0 : 2)} Hz`;
-	const hostLabel = host.herdr !== null ? "embedded terminal (managed panes)" : "embedded terminal";
+	const pantermLabels =
+		host.panterm === null
+			? []
+			: [
+					host.herdr !== null ? "embedded terminal (managed panes)" : "embedded terminal",
+					refreshMhz === null
+						? "monitor refresh not reported"
+						: `monitor ${(refreshMhz / 1000).toFixed(refreshMhz % 1000 === 0 ? 0 : 2)} Hz`,
+				];
 	return {
 		ok: true,
 		level: "info",
 		name: "terminal",
 		detail: [
-			hostLabel,
-			refreshLabel,
+			...pantermLabels,
 			`interface.mode=${effectiveMode} (${modeOrigin})`,
 			`interface.frameRate=${effectiveFrameRate} fps (${rateOrigin})`,
+			...(render !== undefined ? [`peak ${render.peakRate} fps, ${render.overrunCount} frames dropped`] : []),
+			...(host.herdr !== null && effectiveFrameRate > HERDR_PRESENT_FPS
+				? [`managed panes show at most ${HERDR_PRESENT_FPS} fps`]
+				: []),
 		].join(` ${GLYPH.sep} `),
 	};
 }
@@ -878,7 +901,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// configured. It reads statfs and placement.json and creates nothing, so it
 	// runs on an untouched home too.
 	const storeChecks = storeFindings(workspaceRoot);
-	const terminalCheck = terminalHostFinding(workspaceRoot, userSettings);
+	const terminalCheck = terminalHostFinding(workspaceRoot, userSettings, options.render);
 	const keyChecks = [...(terminalCheck === null ? [] : [terminalCheck]), keysFinding()];
 	// The pane sweep pings a socket and reads PATH; it creates nothing except the
 	// journal directory it is asked about, which is inside the state root doctor

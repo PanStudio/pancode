@@ -37,6 +37,8 @@ export interface FrameClock {
 	readonly frameCount: number;
 	/** Count of grid slots skipped because render work or stalls exceeded one period. */
 	readonly overrunCount: number;
+	/** Most frames emitted within one second since the rate last changed: the rate the renderer reached under load. */
+	readonly peakRate: number;
 	readonly now: () => number;
 	readonly setTimeout: (callback: () => void, delayMs: number) => FrameClockTimerHandle;
 	readonly clearTimeout: (handle: FrameClockTimerHandle) => void;
@@ -83,6 +85,9 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 	let sink: ((nowMs: number) => void) | null = null;
 	let frameCount = 0;
 	let overrunCount = 0;
+	let peakRate = 0;
+	let secondStart = Number.NEGATIVE_INFINITY;
+	let secondFrames = 0;
 	let lastEmitAt = Number.NEGATIVE_INFINITY;
 	let gridOrigin = 0;
 	let nextSlot = 1;
@@ -116,6 +121,12 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 		pending = false;
 		lastEmitAt = nowMs;
 		frameCount += 1;
+		if (nowMs - secondStart >= 1_000) {
+			secondStart = nowMs;
+			secondFrames = 0;
+		}
+		secondFrames += 1;
+		if (secondFrames > peakRate) peakRate = secondFrames;
 		phase = "beforeFrame";
 		try {
 			if (oneShotBeforeFrame.size > 0) {
@@ -190,6 +201,9 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 		get overrunCount() {
 			return overrunCount;
 		},
+		get peakRate() {
+			return peakRate;
+		},
 		now: getNow,
 		setTimeout: scheduleTimer,
 		clearTimeout: cancelTimerHandle,
@@ -201,6 +215,8 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 			if (next === rate) return;
 			rate = next;
 			periodMs = 1_000 / rate;
+			peakRate = 0;
+			secondStart = Number.NEGATIVE_INFINITY;
 			if (Number.isFinite(lastEmitAt)) anchor(lastEmitAt);
 			if (timer !== null) {
 				clearScheduledTimer();

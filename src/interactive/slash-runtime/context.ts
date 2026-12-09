@@ -76,6 +76,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 			const findings = await collectDoctorFindings({
 				workspaceRoot: cwd(),
 				deep: deep ? { providers: deps.providers, ...(autonomy ? { autonomy } : {}) } : false,
+				...(deps.frameClock ? { render: deps.frameClock } : {}),
 			});
 			if (scope.settingsReloadFailure !== null)
 				findings.unshift({

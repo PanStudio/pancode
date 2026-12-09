@@ -39,6 +39,7 @@ export function createAppSlash(scope: ApplicationScope) {
 	const slashRuntime = createInteractiveSlashRuntime({
 		recordFeature,
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
+		frameClock: tui.frameClock,
 		keyboardActions: {
 			menuLabel: (letter) => {
 				const target = keybindings.leaderTargets().find((candidate) => candidate.key === letter);

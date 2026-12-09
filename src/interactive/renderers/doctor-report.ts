@@ -19,7 +19,9 @@ export function renderDoctorReport(
 	const warnings = findings.filter((finding) => finding.ok && finding.level === "warn");
 	const information = findings.filter((finding) => finding.ok && finding.level === "info");
 	const passed = findings.filter((finding) => finding.ok && finding.level !== "warn" && finding.level !== "info");
-	const routineCount = passed.length + information.length;
+	// The terminal row answers "what am I rendering at", so it stays unfolded as in the CLI report.
+	const terminal = information.filter((finding) => finding.name === "terminal");
+	const routineCount = passed.length + information.length - terminal.length;
 	return renderTranscriptReport(
 		{
 			title: "Doctor",
@@ -50,6 +52,7 @@ export function renderDoctorReport(
 							...passed.map((finding) => ({ label: finding.name, value: "OK", detail: finding.detail })),
 						]
 					: [
+							...terminal.map((finding) => ({ label: finding.name, value: "INFO", detail: finding.detail })),
 							...(policy.evidence && passed.length > 0
 								? [{ label: "OK", value: passed.map((finding) => finding.name).join(` ${GLYPH.sep} `) }]
 								: []),

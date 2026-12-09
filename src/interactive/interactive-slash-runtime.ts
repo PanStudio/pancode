@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../core/config.js";
+import type { FrameClock } from "../core/frame-clock.js";
 import type { PendingSkillRequest } from "../core/skill-activation.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
@@ -170,6 +171,8 @@ export interface InteractiveSlashRuntimeDeps {
 	readStructuredEntries: (sessionId: string) => ReadonlyArray<SessionEntry>;
 	/** The live telemetry view whose turn spend `/export` receipts read, as the transcript's do (#434 §11.3). */
 	getTelemetry?: () => TelemetryView | null;
+	/** The TUI's frame clock, whose live and peak rates `/doctor` reports. */
+	frameClock?: Pick<FrameClock, "rate" | "peakRate" | "overrunCount">;
 	/**
 	 * Leaf lookup for `/export`, so the export follows the branch the session
 	 * is actually on. current.jsonl still holds the abandoned turns after a
