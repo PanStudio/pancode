@@ -1935,6 +1935,10 @@ describe("responses pinned round tools", () => {
 		);
 		strictEqual(after.body.tool_choice, "required");
 		deepStrictEqual([after.record?.choice, after.record?.downgradeReason], ["required", rejection]);
+		// The unattended finish round's reminder names its tool, so its fallback keeps the list the earlier rounds cached.
+		const announced = await wire(model, [{ ...pinned, announced: true }], "fixture", connectionId);
+		strictEqual(JSON.stringify(announced.body.tools), JSON.stringify(plain.body.tools));
+		strictEqual(announced.body.tool_choice, "required");
 		// The mark is kept in the state root, so a fresh process on the same target, endpoint and model narrows at once.
 		ok(readFileSync(join(env.dir, "state", "tool-choice-routes.json"), "utf8").includes("Invalid tool_choice"));
 		const script = `

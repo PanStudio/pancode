@@ -90,7 +90,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 				model,
 				request,
 				streamOptions,
-				attemptToolRounds(state.synthesisToolLock, middlewareChoice),
+				attemptToolRounds(state.synthesisToolLock, middlewareChoice, state.finishRoundSpent),
 				scope.localRuntime.connectionId,
 			);
 			const actual = finalizeAttempt(

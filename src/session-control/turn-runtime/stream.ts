@@ -12,6 +12,7 @@ import { applyModelAdmission, type ModelAdmissionEvent } from "../../core/model-
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { telemetryCaptures } from "../../core/telemetry/producer.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
+import { ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import { callSettlementFromMessage, reportedModelFromMessage } from "../../domains/telemetry/call-facts.js";
@@ -39,11 +40,24 @@ import type { StallWatchdog } from "./watchdog.js";
 
 type MiddlewareChoice = ReturnType<MiddlewareToolChoiceControl["current"]>;
 
-/** An attempt's tool rounds. A locked round has no named tool to require; it is text-only. */
-export function attemptToolRounds(synthesisLock: boolean, choice: MiddlewareChoice): (ToolRound | undefined)[] {
+/**
+ * An attempt's tool rounds. A locked round has no named tool to require; it is text-only. The unattended finish
+ * round's reminder names `finish`, so it is announced and a route that cannot name the tool keeps the full list.
+ */
+export function attemptToolRounds(
+	synthesisLock: boolean,
+	choice: MiddlewareChoice,
+	finishRoundSpent: boolean,
+): (ToolRound | undefined)[] {
 	return [
 		synthesisLock || choice.kind === "none" ? { kind: "text-only" } : undefined,
-		choice.kind === "required" && !synthesisLock ? { kind: "required", toolName: choice.toolName } : undefined,
+		choice.kind === "required" && !synthesisLock
+			? {
+					kind: "required",
+					toolName: choice.toolName,
+					...(finishRoundSpent && choice.toolName === ToolNames.Finish ? { announced: true } : {}),
+				}
+			: undefined,
 	];
 }
 
@@ -84,7 +98,7 @@ export function createTranscriptStream(
 			currentModel,
 			currentContext,
 			options,
-			attemptToolRounds(state.synthesisToolLock, middlewareChoice),
+			attemptToolRounds(state.synthesisToolLock, middlewareChoice, state.finishRoundSpent),
 			scope.localRuntime.connectionId,
 		);
 		delete scope.localRuntime.lastProviderStatus;

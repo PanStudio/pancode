@@ -119,13 +119,14 @@ function claudeVersionAtLeast(
 /**
  * One model round's tool routing, derived from the host's lock, middleware and
  * terminal-handoff state. `required` names one declared tool; `handoff` marks
- * the host-owned terminal result tool, whose round allows at most one call.
+ * the host-owned terminal result tool, whose round allows at most one call;
+ * `announced` marks a round whose request tail names the tool in words.
  * Anthropic retains the work surface to preserve its cached prefix (#423).
  */
 export type ToolRound =
 	| { kind: "text-only" }
 	| { kind: "tools-removed"; stripFirst?: boolean }
-	| { kind: "required"; toolName: string; handoff?: boolean };
+	| { kind: "required"; toolName: string; handoff?: boolean; announced?: boolean };
 
 export interface ControlledRequest {
 	toolRounds?: ToolRoundRecord[];
@@ -332,10 +333,14 @@ function toolsRemovedRound(
  * so a local engine reuses the earlier rounds' prefill instead of rendering a
  * new tool block (dynamo measured about 0.9 s against 0.15 s warm). The
  * narrowed "required" request rides along as the
- * fallback for a server that rejects the object form (llama.cpp, LM Studio);
- * that rejection, or a reply that ignores the choice, is remembered per connection,
+ * fallback for a server that rejects the object form (llama.cpp, LM Studio).
+ * An announced round's fallback keeps the full list under "required": the
+ * reminder names the tool, and a narrowed list there cost every unattended
+ * finish round a prefill of the whole transcript. A requirement nothing names
+ * stays narrowed, since "required" alone would let another tool run.
+ * That rejection, or a reply that ignores the choice, is remembered per connection,
  * endpoint and model in the state root, and later pinned rounds there, in
- * this process or a later one, narrow from the start.
+ * this process or a later one, send the fallback from the start.
  */
 function requiredRound(
 	model: EngineModel,
@@ -358,7 +363,9 @@ function requiredRound(
 	const toolChoice = NAMED_CHOICE[api](name, automatic) as NonNullable<SimpleStreamOptions["toolChoice"]>;
 	let next: SimpleStreamOptions = { ...options, toolChoice };
 	const narrowed: Context =
-		api === "anthropic-messages" || isOpenAIResponsesApi(api)
+		api === "anthropic-messages" ||
+		isOpenAIResponsesApi(api) ||
+		(api === "openai-completions" && round.announced === true)
 			? context
 			: { ...resolved, tools: tools.filter((tool) => tool.name === name) };
 	if (!automatic && api === "anthropic-messages") {
