@@ -73,10 +73,9 @@ function sessionGoalPort(session: SessionContract): TasksThreadPort {
 		async read() {
 			const current = session.current();
 			if (!current) return null;
-			const [goals, { sessionLiveOwner }, { projectThread }] = await Promise.all([
+			const [goals, { sessionLiveOwner }] = await Promise.all([
 				import("../domains/session/index.js"),
 				import("../lib/heartbeat/live-owner.js"),
-				import("../domains/session/thread-projection.js"),
 			]);
 			store = goals;
 			const thread = goals.threadForMember(current);
@@ -91,7 +90,7 @@ function sessionGoalPort(session: SessionContract): TasksThreadPort {
 				: null;
 			const live = new Set(members.filter((meta) => meta.id === current.id || sessionLiveOwner(meta)).map((m) => m.id));
 			openElsewhere = live.size - 1;
-			const row = projectThread(thread, members, {
+			const row = goals.projectThread(thread, members, {
 				currentId: current.id,
 				live,
 				waiting: new Set(),

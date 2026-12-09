@@ -44,7 +44,7 @@ import type { OverlayTransitions } from "./overlay-transitions.js";
 import { openCwdFallbackOverlay } from "./overlays/cwd-fallback.js";
 import { openHandoffReviewOverlay } from "./overlays/handoff-review.js";
 import { openMessagePickerOverlay } from "./overlays/message-picker.js";
-import { openSessionOverlay } from "./overlays/session-selector.js";
+import { type OpenSessionOverlayDeps, openSessionOverlay } from "./overlays/session-selector.js";
 import { openTreeOverlay } from "./overlays/tree-selector.js";
 import { lastTurnSummaryFromLedger, toolCountsFromLedger } from "./session-last-turn.js";
 import { settleChatBeforeSessionSwitch } from "./session-switch-settlement.js";
@@ -184,6 +184,35 @@ function editHandoffDocument(deps: OverlaySessionLifecycleDeps, current: string)
 	if (result.ok) return result.text ?? current;
 	if (result.error) deps.notify("warning", `handoff: ${result.error}`, "handoff:editor-failed");
 	return null;
+}
+
+/**
+ * `/resume` goal rows and the resume callback beside them. A member recorded in another folder is not in this
+ * folder's listing; adding it keeps the live-owner refusal in resumeSession seeing the session it is about to open.
+ */
+function goalResume(
+	goalRows: OverlaySessionLifecycleDeps["goalRows"],
+	listed: SessionListing,
+	resume: (sessionId: string, listing: SessionListing) => void,
+): Pick<OpenSessionOverlayDeps, "goalRows" | "onResume"> {
+	let members: readonly SessionMeta[] = [];
+	return {
+		...(goalRows
+			? {
+					goalRows: (sessions: readonly SessionMeta[]) => {
+						const rows = goalRows(sessions);
+						members = rows.flatMap((row) => row.members);
+						return rows;
+					},
+				}
+			: {}),
+		onResume: (sessionId) => {
+			const member = listed.sessions.some((meta) => meta.id === sessionId)
+				? undefined
+				: members.find((meta) => meta.id === sessionId);
+			resume(sessionId, member ? { ...listed, sessions: [...listed.sessions, member] } : listed);
+		},
+	};
 }
 
 export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps): OverlaySessionLifecycle {
@@ -343,34 +372,11 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			if ("miss" in match) emitCommandNotice(deps.getSlashNotice(), "warn", "resume", match.miss);
 		}
 		deps.transitions.state = "resume";
-		const goalRows = deps.goalRows;
-		let goalMembers: readonly SessionMeta[] = [];
 		deps.transitions.handle = openResumeOverlay(deps.tui, {
 			session,
 			listing: listed,
 			...(target !== undefined ? { initialQuery: target } : {}),
-			...(goalRows
-				? {
-						goalRows: (sessions: readonly SessionMeta[]) => {
-							const rows = goalRows(sessions);
-							goalMembers = rows.flatMap((row) => row.members);
-							return rows;
-						},
-					}
-				: {}),
-			onResume: (sessionId) => {
-				// A member recorded in another folder is not in this folder's listing; adding it keeps the
-				// live-owner refusal in resumeSession seeing the session it is about to open.
-				const member = listed.sessions.some((meta) => meta.id === sessionId)
-					? undefined
-					: goalMembers.find((meta) => meta.id === sessionId);
-				void resumeSession(
-					session,
-					sessionId,
-					preResumeSessionId,
-					member ? { ...listed, sessions: [...listed.sessions, member] } : listed,
-				);
-			},
+			...goalResume(deps.goalRows, listed, (id, l) => void resumeSession(session, id, preResumeSessionId, l)),
 			onClose: () => {
 				deps.transitions.close();
 				queueMicrotask(() => {

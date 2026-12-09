@@ -5,7 +5,7 @@
  * picker, and runs every goal mutation behind the operator's confirmation on the ask-user card. Evidence reads
  * are asynchronous, on demand, cached by goal identity and revision, and never run in render.
  */
-import { runCommandVector } from "../core/safe-exec.js";
+import { gitExecFileAsync } from "../core/internal-git-run.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import {
 	attachToMemberGoal,
@@ -13,6 +13,7 @@ import {
 	effectiveThreadId,
 	listGoalMembers,
 	moveGoalMember,
+	projectThread,
 	threadForMember,
 } from "../domains/session/index.js";
 import type {
@@ -24,7 +25,6 @@ import type {
 	ThreadRow,
 	ThreadRun,
 } from "../domains/session/thread-contract.js";
-import { projectThread } from "../domains/session/thread-projection.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
@@ -111,20 +111,20 @@ function threadRuns(rows: ReadonlyArray<DispatchBoardRow>): ThreadRun[] {
 
 async function git(cwd: string, args: string[]): Promise<string | null> {
 	try {
-		const result = await runCommandVector("git", ["--no-optional-locks", ...args], {
+		const { stdout } = await gitExecFileAsync(["--no-optional-locks", ...args], {
 			cwd,
-			workspaceRoot: cwd,
-			timeoutMs: GIT_TIMEOUT_MS,
+			encoding: "utf8",
+			timeout: GIT_TIMEOUT_MS,
 		});
-		return result.exitCode === 0 ? result.stdout.trim() : null;
+		return stdout.trim();
 	} catch {
-		// An unreadable repository is unknown evidence; the link is refused below.
+		// A failing command, timeout or unreadable repository is unknown; the link is refused.
 		return null;
 	}
 }
 
 /** `https://github.com/o/r/pull/12`, `github.com/o/r#12` or `o/r#12` (github.com). */
-export function parseForgeRef(text: string, kind: "pr" | "issue"): NonNullable<ThreadLinks["forge"]> | null {
+function parseForgeRef(text: string, kind: "pr" | "issue"): NonNullable<ThreadLinks["forge"]> | null {
 	const url = /^(?:https:\/\/)?([a-z0-9.-]+)\/([\w.-]+)\/([\w.-]+)\/(pull|issues)\/(\d+)\/?$/iu.exec(text);
 	const short = /^(?:([a-z0-9.-]+)\/)?([\w.-]+)\/([\w.-]+)#(\d+)$/iu.exec(text);
 	const [host, owner, repo, number] = url
@@ -145,8 +145,7 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 	let disposed = false;
 
 	const loadEvidence =
-		deps.loadEvidence ??
-		(async () => (await import("../domains/dispatch/thread-evidence.js")).readThreadEvidence);
+		deps.loadEvidence ?? (async () => (await import("../domains/dispatch/thread-evidence.js")).readThreadEvidence);
 
 	/** Starts the read once per goal identity, revision and links; a stale reply is discarded. */
 	const evidenceFor = (thread: Thread, goalMembers: readonly SessionMeta[]): Evidence => {
