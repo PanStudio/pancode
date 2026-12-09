@@ -384,10 +384,25 @@ export function isSecretPath(relative: string, absolute: string, directory: bool
 	return kind !== null && contentIsSecret(kind, absolute);
 }
 
+/** Whether `root` or a directory above it holds `.git`. Elsewhere `git ls-files` can only fail, and costs two spawns. */
+function mayBeInCheckout(root: string): boolean {
+	for (let dir = root; ; dir = path.dirname(dir)) {
+		try {
+			if (statSync(path.join(dir, ".git"), { throwIfNoEntry: false }) !== undefined) return true;
+		} catch {
+			// An entry that cannot be read may still be a checkout: git decides.
+			return true;
+		}
+		if (path.dirname(dir) === dir) return false;
+	}
+}
+
 function scanRoot(root: string, exclude: ReadonlySet<string>): RootScan {
 	const candidates: SecretCandidate[] = [];
 	const state: WalkState = { directories: 0, visited: 0, capped: false, exclude };
-	const listing = git(root, ["ls-files", "-z", "-v", "--cached", "--others", "--directory"]);
+	const listing = mayBeInCheckout(root)
+		? git(root, ["ls-files", "-z", "-v", "--cached", "--others", "--directory"])
+		: null;
 	if (listing === null) {
 		walk(root, [{ relative: "", depth: 0, out: candidates }], state);
 		return { candidates, capped: state.capped };
