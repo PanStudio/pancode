@@ -53,6 +53,8 @@ export type ThreadRun = {
 	live: boolean;
 	needsYou: boolean;
 	completed: boolean;
+	/** A fleet root's known step counts (`runId === rootId`); absent when the denominator is unknown. */
+	steps?: { done: number; total: number };
 };
 
 export type Evidence = {
