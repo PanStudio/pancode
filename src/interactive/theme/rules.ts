@@ -22,6 +22,21 @@ export function padAnsi(text: string, width: number, ellipsis = ""): string {
 	return truncateToWidth(text, Math.max(0, width), ellipsis, true);
 }
 
+/** Side-by-side pane columns as rows: each cell fitted to its column's width, columns joined by a border-ink rail. */
+export function zipPaneColumns(
+	theme: PancodeTheme,
+	columns: ReadonlyArray<ReadonlyArray<string>>,
+	widths: ReadonlyArray<number>,
+): string[] {
+	const sep = theme.fg("border", ` ${GLYPH.rail} `);
+	const height = columns.reduce((max, col) => Math.max(max, col.length), 0);
+	const rows: string[] = [];
+	for (let row = 0; row < height; row += 1) {
+		rows.push(columns.map((col, idx) => padAnsi(col[row] ?? "", widths[idx] ?? 1, GLYPH.ellipsis)).join(sep));
+	}
+	return rows;
+}
+
 /** A row closed on the ellipsis within `width` cells; a row too full for the mark gives up its end to it. */
 export function closeWithEllipsis(row: string, width: number): string {
 	const mark = visibleWidth(GLYPH.ellipsis);

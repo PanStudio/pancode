@@ -49,7 +49,7 @@ import {
 	selectionMark,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
-import { dotSep, emptyState, GLYPH, padAnsi, pancodeTheme, rule } from "../theme/index.js";
+import { dotSep, emptyState, GLYPH, padAnsi, pancodeTheme, rule, zipPaneColumns } from "../theme/index.js";
 import {
 	type ArenaContenderOption,
 	arenaContenderOptions,
@@ -58,7 +58,6 @@ import {
 	renderContenderPane,
 	renderMatchHistoryRow,
 	renderStandingsLines,
-	zipArenaColumns,
 } from "./arena-model.js";
 
 const LIVE_POLL_MS = 300;
@@ -541,7 +540,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 					this.paneScrolls[idx] = rendered.appliedScroll;
 					return rendered.lines;
 				});
-				lines.push(...zipArenaColumns(cols, layout.colWidths));
+				lines.push(...zipPaneColumns(pancodeTheme(), cols, layout.colWidths));
 			} else {
 				// 2x2 grid for 4 contenders on medium terminals (requires >= 9 rows)
 				const topHeight = Math.floor((paneAreaHeight - 1) / 2);
@@ -566,7 +565,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 						this.paneScrolls[idx] = rendered.appliedScroll;
 						return rendered.lines;
 					});
-					return zipArenaColumns(cols, layout.colWidths);
+					return zipPaneColumns(pancodeTheme(), cols, layout.colWidths);
 				};
 				lines.push(...renderRow([0, 1], topHeight));
 				lines.push(rule(theme, width, { fillToken: "border" }));

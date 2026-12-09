@@ -21,11 +21,10 @@ import type {
 	CampaignSummary,
 } from "../../lib/campaign/types.js";
 import { selectionLabel, selectionMark } from "../overlay-frame.js";
-import { dotSep, GLYPH, padAnsi, pancodeTheme, rule, spinnerFrame } from "../theme/index.js";
+import { dotSep, GLYPH, padAnsi, pancodeTheme, rule, spinnerFrame, zipPaneColumns } from "../theme/index.js";
 
 const SPLIT_MIN_WIDTH = 96;
 const COMPARE_MIN_WIDTH = 72;
-const PANE_SEP = ` ${GLYPH.rail} `;
 const PANE_SEP_WIDTH = 3;
 
 export type CampaignSplitGrid =
@@ -196,21 +195,6 @@ function tallyPairs(counts: Record<string, number>): string {
 function fitLine(text: string, width: number): string {
 	const clipped = visibleWidth(text) > width ? truncateToWidth(text, width, GLYPH.ellipsis, true) : text;
 	return padAnsi(clipped, width);
-}
-
-export function zipTwoColumns(
-	left: ReadonlyArray<string>,
-	right: ReadonlyArray<string>,
-	lw: number,
-	rw: number,
-): string[] {
-	const height = Math.max(left.length, right.length);
-	const sep = pancodeTheme().fg("border", PANE_SEP);
-	const out: string[] = [];
-	for (let row = 0; row < height; row++) {
-		out.push(`${fitLine(left[row] ?? "", lw)}${sep}${fitLine(right[row] ?? "", rw)}`);
-	}
-	return out;
 }
 
 export function renderCampaignHeader(
@@ -712,7 +696,7 @@ export function renderCampaignCompareView(input: {
 	if (layout.mode === "columns") {
 		const left = renderCompareColumn(leftTitle, "baseline", baseline, null, baselineStream, layout.leftWidth);
 		const right = renderCompareColumn(rightTitle, "candidate", candidate, baseline, candidateStream, layout.rightWidth);
-		combined = zipTwoColumns(left, right, layout.leftWidth, layout.rightWidth);
+		combined = zipPaneColumns(pancodeTheme(), [left, right], [layout.leftWidth, layout.rightWidth]);
 	} else {
 		combined = [
 			...renderCompareColumn(leftTitle, "baseline", baseline, null, baselineStream, layout.width),

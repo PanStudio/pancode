@@ -45,7 +45,7 @@ import {
 	selectionMark,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
-import { dotSep, GLYPH, pancodeTheme, rule } from "../theme/index.js";
+import { dotSep, GLYPH, pancodeTheme, rule, zipPaneColumns } from "../theme/index.js";
 import {
 	type CampaignDetailTab,
 	type CampaignModelOption,
@@ -57,7 +57,6 @@ import {
 	renderCampaignHeader,
 	renderCampaignListLines,
 	renderCampaignMatrixPane,
-	zipTwoColumns,
 } from "./campaign-model.js";
 
 const LIVE_POLL_MS = 450;
@@ -960,7 +959,7 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 				height: bodyHeight,
 			});
 			this.detailScroll = Math.min(this.detailScroll, right.maxScroll);
-			lines.push(...zipTwoColumns(left, right.lines, layout.leftWidth, layout.rightWidth));
+			lines.push(...zipPaneColumns(pancodeTheme(), [left, right.lines], [layout.leftWidth, layout.rightWidth]));
 		} else {
 			const showSwitcher = bodyHeight >= 4;
 			const paneHeight = showSwitcher ? bodyHeight - 1 : bodyHeight;

@@ -26,7 +26,6 @@ import { selectionLabel, selectionMark } from "../overlay-frame.js";
 import { dotSep, GLYPH, padAnsi, pancodeTheme, rule, spinnerFrame } from "../theme/index.js";
 
 const SPLIT_MIN_WIDTH = 96;
-const PANE_SEP = ` ${GLYPH.rail} `;
 const PANE_SEP_WIDTH = 3;
 
 export type ResearchSplitGrid =
@@ -48,21 +47,6 @@ export function researchSplitLayout(totalWidth: number, zoomed: boolean): Resear
 function fitLine(text: string, width: number): string {
 	const clipped = visibleWidth(text) > width ? truncateToWidth(text, width, GLYPH.ellipsis, true) : text;
 	return padAnsi(clipped, width);
-}
-
-export function zipResearchColumns(
-	left: ReadonlyArray<string>,
-	right: ReadonlyArray<string>,
-	lw: number,
-	rw: number,
-): string[] {
-	const height = Math.max(left.length, right.length);
-	const sep = pancodeTheme().fg("border", PANE_SEP);
-	const out: string[] = [];
-	for (let row = 0; row < height; row++) {
-		out.push(`${fitLine(left[row] ?? "", lw)}${sep}${fitLine(right[row] ?? "", rw)}`);
-	}
-	return out;
 }
 
 function formatMetric(value: number | null): string {

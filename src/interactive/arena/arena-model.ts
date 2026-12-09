@@ -26,7 +26,6 @@ import { dotSep, GLYPH, padAnsi, pancodeTheme, rule } from "../theme/index.js";
 /** Narrowest side-by-side pane column that still reads cleanly. */
 const ARENA_MIN_COL_WIDTH = 28;
 /** Vertical separator between side-by-side panes. */
-const ARENA_PANE_SEP = ` ${GLYPH.rail} `;
 const ARENA_PANE_SEP_WIDTH = 3;
 
 function arenaSpinnerGlyph(tick: number): string {
@@ -293,21 +292,6 @@ export function renderContenderPane(options: RenderContenderPaneOptions): {
 		maxScroll,
 		appliedScroll,
 	};
-}
-
-/** Zip side-by-side pane columns into horizontal rows with a vertical divider. */
-export function zipArenaColumns(
-	columns: ReadonlyArray<ReadonlyArray<string>>,
-	widths: ReadonlyArray<number>,
-): string[] {
-	const theme = pancodeTheme();
-	const sep = theme.fg("border", ARENA_PANE_SEP);
-	const height = columns.reduce((max, col) => Math.max(max, col.length), 0);
-	const rows: string[] = [];
-	for (let row = 0; row < height; row += 1) {
-		rows.push(columns.map((col, idx) => padAnsi(col[row] ?? "", widths[idx] ?? 1, GLYPH.ellipsis)).join(sep));
-	}
-	return rows;
 }
 
 /** Render the Elo standings table for the Arena Standings tab. */

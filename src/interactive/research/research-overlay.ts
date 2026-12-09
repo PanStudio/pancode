@@ -38,7 +38,7 @@ import {
 	selectionMark,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
-import { GLYPH, pancodeTheme, rule } from "../theme/index.js";
+import { GLYPH, pancodeTheme, rule, zipPaneColumns } from "../theme/index.js";
 import {
 	type ResearchDetailTab,
 	renderHillClimbChart,
@@ -48,7 +48,6 @@ import {
 	renderResearchTimelinePane,
 	researchSplitLayout,
 	researchTimelineRows,
-	zipResearchColumns,
 } from "./research-model.js";
 
 const LIVE_POLL_MS = 600;
@@ -926,7 +925,7 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 				...(proc ? { runnerStep: proc.step, runnerTail: proc.tail } : {}),
 			});
 			this.detailScroll = Math.min(this.detailScroll, right.maxScroll);
-			lines.push(...zipResearchColumns(left, right.lines, layout.leftWidth, layout.rightWidth));
+			lines.push(...zipPaneColumns(pancodeTheme(), [left, right.lines], [layout.leftWidth, layout.rightWidth]));
 		} else {
 			const showSwitcher = bodyH >= 4;
 			const paneH = showSwitcher ? bodyH - 1 : bodyH;
