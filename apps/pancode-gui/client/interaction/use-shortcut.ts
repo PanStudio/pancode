@@ -4,7 +4,8 @@
 // so a dialog silences every global binding for as long as it is open and the innermost layer wins.
 
 import { type RefObject, useEffect, useId, useRef, useSyncExternalStore } from "react";
-import { KEYBINDINGS, type KeybindingId, matchesKeybinding, type ShortcutScope } from "./keybindings.js";
+import { KEYBINDINGS, type KeybindingId, type ShortcutScope } from "./keybindings.js";
+import { matchesShortcut } from "./keyboard-context.js";
 import { FOCUSABLE_SELECTOR } from "./use-focus-trap.js";
 
 /** Layers currently claiming the keyboard, in the order they were pushed. */
@@ -70,9 +71,10 @@ export interface ShortcutOptions {
 }
 
 /**
- * Bind one declared keybinding at document level. The handler runs only when the binding's scope is
- * the active layer's scope. `preventDefault` happens only after a match, so unbound keys always
- * reach the browser. The handler lives in a ref so a caller need not memoise it.
+ * Bind one declared keybinding at document level, as the operator's overrides have it. The handler
+ * runs only when the binding's scope is the active layer's scope. `preventDefault` happens only after
+ * a match, so unbound keys always reach the browser. A held key's repeats are not fresh presses: they
+ * never approve, toggle or open a second time. The handler lives in a ref so a caller need not memoise it.
  */
 export function useShortcut(
 	id: KeybindingId,
@@ -88,7 +90,7 @@ export function useShortcut(
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (activeScope() !== binding.scope) return;
 			if (layer !== undefined && !isTopLayer(layer)) return;
-			if (!matchesKeybinding(binding, event)) return;
+			if (event.repeat || !matchesShortcut(binding, event)) return;
 			event.preventDefault();
 			latest.current(event);
 		};

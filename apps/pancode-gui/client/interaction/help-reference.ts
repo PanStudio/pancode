@@ -6,7 +6,7 @@
 
 import { SLASH_ALIASES } from "../chat/slash-model.js";
 import type { navigation } from "../design/navigation.js";
-import { formatKeybinding, INTERVIEW_KEYBINDING_NAMESPACE, KEYBINDING_ORDER } from "./keybindings.js";
+import { formatKeybinding, INTERVIEW_KEYBINDING_NAMESPACE, KEYBINDING_ORDER, keybindingNote } from "./keybindings.js";
 
 // The task screens are the rail's own and are not in the navigation table, but the reference still explains them.
 type NavPath = (typeof navigation)[number]["path"] | "/" | "/sessions" | "/hosts";
@@ -103,12 +103,16 @@ export const COMPOSER_NOTES: readonly { term: string; action: string; where: str
 	{ term: "F2", action: "Rename the session", where: "Session name in the header focused" },
 ];
 
-const KEYBOARD_ENTRIES: readonly HelpEntry[] = [
-	...KEYBINDING_ORDER.map((binding) => ({
-		bindingId: binding.id,
-		term: formatKeybinding(binding),
-		meaning: `${binding.action}. ${binding.where}.`,
-	})),
+/** Read on every access, so the reference prints the operator's overrides as they are now. */
+const keyboardEntries = (): readonly HelpEntry[] => [
+	...KEYBINDING_ORDER.map((binding) => {
+		const note = keybindingNote(binding);
+		return {
+			bindingId: binding.id,
+			term: formatKeybinding(binding),
+			meaning: `${binding.action}. ${binding.where}.${note === null ? "" : ` ${note}`}`,
+		};
+	}),
 	...COMPOSER_NOTES.map((note) => ({ term: note.term, meaning: `${note.action}. ${note.where}.` })),
 ];
 
@@ -153,7 +157,9 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
 		id: "keyboard",
 		title: "Keyboard",
 		lede: "Keyboard shortcuts. Use Tab to move between controls, then Enter or Space to activate them.",
-		entries: KEYBOARD_ENTRIES,
+		get entries() {
+			return keyboardEntries();
+		},
 	},
 	{
 		id: "working-freedom",

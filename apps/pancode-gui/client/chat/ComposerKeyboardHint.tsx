@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { Keycaps } from "../interaction/Keycaps.js";
+import { effectiveChords, formatKeybinding, KEYBINDINGS } from "../interaction/keybindings.js";
+import { useKeyboardSettings } from "../interaction/keyboard-context.js";
 import { type Attachment, attachmentSummary } from "./attachments-model.js";
 import type { DraftEstimate } from "./composer-model.js";
 
@@ -14,11 +17,14 @@ export function ComposerKeyboardHint({
 }: {
 	hintId: string;
 	enterSends: boolean;
-	/** Alt+S delivers the draft as immediate direction. */
+	/** Send now (Alt+S by default) delivers the draft as immediate direction. */
 	sendsNow: boolean;
 	attachments: readonly Attachment[];
 	estimate: DraftEstimate | null;
 }) {
+	useKeyboardSettings();
+	// An unbound or not yet read send-now chord is not drawn; the `+` menu's Send now still is.
+	const sendNowChord = effectiveChords(KEYBINDINGS.sendNow).length > 0 ? formatKeybinding(KEYBINDINGS.sendNow) : null;
 	return (
 		<p
 			className="composer__hint composer__keyboard-hint"
@@ -40,10 +46,10 @@ export function ComposerKeyboardHint({
 						</span>
 					</>
 				)}{" "}
-				{sendsNow ? (
+				{sendsNow && sendNowChord !== null ? (
 					<>
 						<span>
-							· <Keycaps chord="Alt + S" /> sends now
+							· <Keycaps chord={sendNowChord} /> sends now
 						</span>{" "}
 					</>
 				) : null}

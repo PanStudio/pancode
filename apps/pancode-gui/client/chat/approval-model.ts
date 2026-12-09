@@ -21,10 +21,16 @@
 
 import {
 	actionClassWords,
+	BROWSER_ATTACH_RULE_ID,
+	BROWSER_OUTWARD_HOST_RULE_ID,
+	BROWSER_PROVISION_RULE_ID,
 	decisionTierLabel,
+	MCP_SKILL_APPROVAL_RULE_ID,
 	reversibilityWords,
+	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_EFFECT_TEXT,
 	SHELL_EGRESS_RULE_ID,
+	STANDING_GRANT_RULE_IDS,
 	safetyNetRailText,
 	UNREAD_COMMAND_EFFECT,
 	unansweredWords,
@@ -62,8 +68,9 @@ function isShellEgress(decision: PermissionDecisionFacts | undefined): boolean {
 export const cardEyebrow = (decision: PermissionDecisionFacts | undefined): string =>
 	isShellEgress(decision) ? "Approval needed · this session" : CARD_EYEBROW;
 
-export const keyboardHint = (permission: Pick<Permission, "canStopTurn" | "decision">): string => {
-	const base = isShellEgress(permission.decision) ? "Alt + A allows for this session · Alt + R rejects" : KEYBOARD_HINT;
+export const keyboardHint = (permission: Pick<Permission, "canStopTurn" | "decision" | "sessionScope">): string => {
+	const allow = approvalActions(permission).find((action) => action.variant === "primary");
+	const base = allow?.review === undefined ? KEYBOARD_HINT : `Alt + A reviews “${allow.label}” · Alt + R rejects`;
 	return permission.canStopTurn ? `${base} · Alt + X rejects and stops the turn` : base;
 };
 
@@ -381,6 +388,11 @@ export interface ApprovalAction {
 	readonly description: string;
 	/** The declared keybinding id, or null for an answer that has no chord. */
 	readonly keybinding: "allowOnce" | "reject" | null;
+	/**
+	 * Set on an affirmative whose grant outlives this call, or whose request carries no facts to say it
+	 * does not: the consequence a review states before a separate confirmation sends the answer.
+	 */
+	readonly review?: string;
 }
 
 const REJECT: ApprovalAction = {
@@ -428,6 +440,48 @@ const EGRESS_ALLOW: ApprovalAction = {
 };
 
 /**
+ * The primary answer on rails whose approval outlives the call (STANDING_GRANT_RULE_IDS). The wire
+ * value stays `allow-once`; what it grants is the rail's, so the button says so.
+ */
+const STANDING_ALLOW: Readonly<Record<string, Pick<ApprovalAction, "label" | "description">>> = {
+	[SESSION_CODE_CONSENT_RULE_ID]: {
+		label: "Approve for this session",
+		description: "Runs this test runner and, for the rest of this session, later test runners without asking.",
+	},
+	[MCP_SKILL_APPROVAL_RULE_ID]: {
+		label: "Approve this skill version",
+		description: "Records this skill version as approved and loads it. PanCode does not ask about this version again.",
+	},
+	[BROWSER_PROVISION_RULE_ID]: {
+		label: "Approve install",
+		description:
+			"Installs the browser component under PanCode's data directory, where it stays. A host or browser this request also names is granted for the rest of this session.",
+	},
+	[BROWSER_ATTACH_RULE_ID]: {
+		label: "Approve for this session",
+		description:
+			"Attaches to this browser for the rest of this session; PanCode can read and drive every page it has open.",
+	},
+	[BROWSER_OUTWARD_HOST_RULE_ID]: {
+		label: "Approve for this session",
+		description: "Lets the browser's pages reach these hosts for the rest of this session.",
+	},
+};
+const UNCLASSIFIED_REVIEW =
+	"PanCode sent no classification with this request. The answer is a one-time approval, but this card cannot confirm that nothing it allows outlives the call.";
+
+/**
+ * Whether the affirmative needs a review first: its rail grants beyond this call, or the request
+ * carries no rule to say it does not. A rail absent from the standing list is one call.
+ */
+function standingReview(decision: PermissionDecisionFacts | undefined, allow: ApprovalAction): string | null {
+	const axis = decision?.axis;
+	if (axis === undefined) return UNCLASSIFIED_REVIEW;
+	if (axis.kind !== "safety-net" || !STANDING_GRANT_RULE_IDS.has(axis.ruleId)) return null;
+	return allow.description;
+}
+
+/**
  * Destructive-safe first, affirmative last. The turn-ending refusal is drawn only when the agent
  * announced it: an engine with no tool registry announces nothing, and the card must still work
  * with the two answers that have always been on the wire.
@@ -435,11 +489,20 @@ const EGRESS_ALLOW: ApprovalAction = {
 export function approvalActions(
 	permission: Pick<Permission, "canStopTurn" | "sessionScope" | "decision">,
 ): readonly ApprovalAction[] {
+	const axis = permission.decision?.axis;
+	const rail = axis?.kind === "safety-net" ? STANDING_ALLOW[axis.ruleId] : undefined;
+	const primary = isShellEgress(permission.decision)
+		? EGRESS_ALLOW
+		: rail === undefined
+			? ALLOW_ONCE
+			: { ...ALLOW_ONCE, ...rail };
+	const review = standingReview(permission.decision, primary);
+	const allow = review === null ? primary : { ...primary, review };
 	if (isShellEgress(permission.decision)) {
-		return permission.canStopTurn ? [EGRESS_REJECT, REJECT_AND_STOP, EGRESS_ALLOW] : [EGRESS_REJECT, EGRESS_ALLOW];
+		return permission.canStopTurn ? [EGRESS_REJECT, REJECT_AND_STOP, allow] : [EGRESS_REJECT, allow];
 	}
-	const allow = permission.sessionScope === undefined ? [ALLOW_ONCE] : [ALLOW_SESSION, ALLOW_ONCE];
-	return permission.canStopTurn ? [REJECT, REJECT_AND_STOP, ...allow] : [REJECT, ...allow];
+	const allows = permission.sessionScope === undefined ? [allow] : [ALLOW_SESSION, allow];
+	return permission.canStopTurn ? [REJECT, REJECT_AND_STOP, ...allows] : [REJECT, ...allows];
 }
 
 // ---- the concrete thing being approved -------------------------------------------------------

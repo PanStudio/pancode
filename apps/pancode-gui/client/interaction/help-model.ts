@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { COMPOSER_NOTES, searchHelp } from "./help-reference.js";
 import type { KeybindingId } from "./keybindings.js";
-import { formatKeybinding, KEYBINDINGS } from "./keybindings.js";
+import { formatKeybinding, KEYBINDINGS, keybindingNote } from "./keybindings.js";
 
 export const HELP_VIEWS = [
 	{ id: "guide", title: "Using PanCode" },
@@ -75,7 +75,7 @@ export function helpContent(query: string, view: HelpView) {
 			.map((binding) => ({
 				id: binding.id,
 				action: binding.action,
-				where: binding.where,
+				where: [binding.where, keybindingNote(binding)].filter(Boolean).join(". "),
 				keys: formatKeybinding(binding),
 			}));
 		if (id === "conversation")

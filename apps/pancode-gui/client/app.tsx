@@ -22,6 +22,7 @@ import { LEFT_SIDEBAR, RIGHT_SIDEBAR, Splitter } from "./design/Splitter.js";
 import { useMediaQuery } from "./design/use-media-query.js";
 import { appCommands, liveStopTarget, type PaletteTask } from "./interaction/commands.js";
 import { focusComposerSoon } from "./interaction/focus-return.js";
+import { useKeyboardSettingsBoot } from "./interaction/keyboard-context.js";
 import { HelpFrame, PaletteFrame, preloadDialogs } from "./interaction/LazyDialogs.js";
 import { useLayersActive, useShortcut } from "./interaction/use-shortcut.js";
 import { useSetupStatus } from "./pages/connection-onboarding.js";
@@ -46,7 +47,7 @@ import {
 import { staleBundle } from "./shell/stale-bundle-model.js";
 import { useApplyTheme } from "./shell/theme.js";
 import { WindowTitlebar } from "./shell/WindowTitlebar.js";
-import { launchedPath, openAppWindow, whenFocused } from "./shell/windows.js";
+import { appWindow, launchedPath, openAppWindow, whenFocused } from "./shell/windows.js";
 import type { WizardExit } from "./wizard/Wizard.js";
 import type { WizardMode } from "./wizard/wizard-model.js";
 import "./shell/shell.css";
@@ -280,8 +281,10 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 		});
 	}, [navigate, client.prefix]);
 
+	useKeyboardSettingsBoot(local);
 	useShortcut("palette", () => openPalette());
-	useShortcut("newWindow", openWindow);
+	// A browser tab reserves the chord for a private window; only an app window may claim it.
+	useShortcut("newWindow", openWindow, { enabled: appWindow() });
 	useShortcut("help", openHelp);
 	useShortcut("sidebar", revealSidebar);
 	useShortcut("newTask", startTask);

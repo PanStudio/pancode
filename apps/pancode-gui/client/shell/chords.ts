@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { KEYBINDINGS, type Keybinding } from "../interaction/keybindings.js";
 
-const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+import { KEYBINDINGS, type Keybinding } from "../interaction/keybindings.js";
+import { mac } from "../interaction/keyboard-context.js";
 
 /** A short, platform-true chord for a tooltip: "⇧⌘O" on a Mac, "Ctrl + Shift + O" elsewhere, as Help prints it. */
 export function chordHint(id: keyof typeof KEYBINDINGS): string {

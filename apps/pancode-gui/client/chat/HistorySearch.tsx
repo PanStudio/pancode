@@ -7,7 +7,8 @@
  */
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { KEYBINDINGS, matchesKeybinding } from "../interaction/keybindings.js";
+import { KEYBINDINGS } from "../interaction/keybindings.js";
+import { matchesShortcut } from "../interaction/keyboard-context.js";
 import { type HistoryMatch, historyExcerpt, searchHistory } from "./composer-history.js";
 import "./slash-palette.css";
 
@@ -62,7 +63,7 @@ export function HistorySearch({
 						if (event.nativeEvent.isComposing) return;
 						const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 						// Ctrl+R again steps to the next older match, as it does in a shell.
-						if ((event.key === "ArrowDown" && plain) || matchesKeybinding(KEYBINDINGS.historySearch, event)) {
+						if ((event.key === "ArrowDown" && plain) || matchesShortcut(KEYBINDINGS.historySearch, event)) {
 							event.preventDefault();
 							move(1);
 							return;
