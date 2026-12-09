@@ -22,6 +22,7 @@ import { FleetService } from "../../server/services/fleet.js";
 import { HostAttachments } from "../../server/services/host-attach.js";
 import { HubService } from "../../server/services/hub.js";
 import { OperationRegistry } from "../../server/services/operations.js";
+import { AppProblem } from "../../server/services/problem.js";
 import { ProblemReportsService } from "../../server/services/problem-reports.js";
 import { ProgramsService } from "../../server/services/programs.js";
 import { ProjectReviewService } from "../../server/services/project-review.js";
@@ -36,7 +37,7 @@ import { TraceService } from "../../server/services/traces.js";
 import { WorkspaceService } from "../../server/services/workspaces.js";
 import { AppFiles } from "../../server/state/files.js";
 import { WorkerHost } from "../../server/worker/host.js";
-import type { WorkerSettings } from "../../server/worker/protocol.js";
+import type { Method, Methods, WorkerSettings } from "../../server/worker/protocol.js";
 import { sourceCli } from "./hub-fixture.js";
 import { scratchHome } from "./scratch-home.js";
 import { closeWithTest } from "./test-cleanup.js";
@@ -50,7 +51,7 @@ type HarnessOptions = Parameters<typeof boot>[1];
  */
 export function harness(settings: WorkerSettings = {}, options: HarnessOptions = {}) {
 	const booting = boot(settings, options);
-	closeWithTest(async () => (await booting.catch(() => undefined))?.close());
+	if (options.autoClose !== false) closeWithTest(async () => (await booting.catch(() => undefined))?.close());
 	return booting;
 }
 
@@ -66,10 +67,15 @@ async function boot(
 		clientDir?: string;
 		pwa?: boolean;
 		/**
-		 * false: no domain lanes. A test that drives only the supervisor and session routes never calls them, and
-		 * booting two lanes costs seconds of CPU per harness. A call reaching one rejects.
+		 * Controls domain worker lane spawning:
+		 * - "lazy" (default): spawns reads/ops WorkerHosts only on their first call.
+		 * - "reads": boots reads eagerly, spawns ops lazily on first call.
+		 * - true: boots both reads and ops eagerly and awaits ready().
+		 * - false: no domain lanes; any call reaching one rejects.
 		 */
-		lanes?: boolean;
+		lanes?: boolean | "reads" | "lazy";
+		/** false: caller closes the harness in its own suite-level after() hook. */
+		autoClose?: boolean;
 	} = {},
 ) {
 	const home = await scratchHome();
@@ -79,10 +85,13 @@ async function boot(
 	// CliRunner's: the reads lane's machine registry read spawns the CLI too, and without the override it found no
 	// CLI on a runner with neither a root dist/ nor pancode on PATH and answered 503.
 	const cliEnv = { PANCODE_WEB_CLI: sourceCli, ...env };
-	const lane = (name: "reads" | "ops") =>
-		options.lanes === false
-			? (absentLane(name) as unknown as WorkerHost)
-			: new WorkerHost(name, { fixture: true, ...settings }, cliEnv);
+	const laneMode = options.lanes ?? "lazy";
+	const createLane = (name: "reads" | "ops") => new WorkerHost(name, { fixture: true, ...settings }, cliEnv);
+	const lane = (name: "reads" | "ops"): WorkerHost => {
+		if (laneMode === false) return absentLane(name) as unknown as WorkerHost;
+		if (laneMode === true || (laneMode === "reads" && name === "reads")) return createLane(name);
+		return new LazyWorkerHost(() => createLane(name)) as unknown as WorkerHost;
+	};
 	const reads = lane("reads"),
 		ops = lane("ops");
 	const hub = new EventHub(),
@@ -208,15 +217,18 @@ async function boot(
 			await Promise.all([reads.close(), ops.close()]);
 			await home.close();
 		})());
-	// A test's own budgets start once both domain lanes listen. A cold lane spends
-	// seconds evaluating root src/** first, and a request that waited out that boot
-	// was charged for it against WorkerHost's 30 s queue deadline. Tests of cold
-	// lanes construct a WorkerHost themselves.
-	try {
-		await Promise.all([reads.ready(), ops.ready()]);
-	} catch (error) {
-		await close();
-		throw error;
+	// Eager lanes wait for ready() so the caller's own budgets exclude cold tsx startup.
+	// Lazy lanes spawn on first call and never pay startup when unused.
+	const eagerReady: Promise<void>[] = [];
+	if (laneMode === true) eagerReady.push(reads.ready(), ops.ready());
+	else if (laneMode === "reads") eagerReady.push(reads.ready());
+	if (eagerReady.length > 0) {
+		try {
+			await Promise.all(eagerReady);
+		} catch (error) {
+			await close();
+			throw error;
+		}
 	}
 	return {
 		home,
@@ -239,6 +251,43 @@ async function boot(
 		close,
 	};
 }
+/** Spawns a WorkerHost on first call so tests that never touch a lane pay zero thread startup cost. */
+class LazyWorkerHost {
+	private host: WorkerHost | undefined;
+	private closed = false;
+	constructor(private readonly create: () => WorkerHost) {}
+	private ensure(): WorkerHost {
+		if (this.closed) throw new AppProblem("unavailable", "Domain worker queue is full or closed. Retry shortly.");
+		if (this.host === undefined) this.host = this.create();
+		return this.host;
+	}
+	ready(): Promise<void> {
+		return this.ensure().ready();
+	}
+	get threadId() {
+		return this.host?.threadId;
+	}
+	get pendingCount() {
+		return this.host?.pendingCount ?? 0;
+	}
+	get laneCount() {
+		return this.host?.laneCount ?? 0;
+	}
+	call<M extends Method>(
+		method: M,
+		params: Methods[M]["params"],
+		options?: { deadlineMs?: number; progress?: (message: string) => void; background?: boolean },
+	): Promise<Methods[M]["result"]> {
+		if (this.closed)
+			return Promise.reject(new AppProblem("unavailable", "Domain worker queue is full or closed. Retry shortly."));
+		return this.ensure().call(method, params, options);
+	}
+	async close() {
+		this.closed = true;
+		await this.host?.close();
+	}
+}
+
 /** A stand-in for a lane the harness did not boot: ready and close settle, every other method rejects. */
 function absentLane(name: string): object {
 	return new Proxy(
