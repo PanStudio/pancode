@@ -200,6 +200,10 @@ const openrouterRuntime: RuntimeDescriptor = {
 			provider: "openrouter",
 			defaultBaseUrl: OPENROUTER_BASE_URL,
 			defaultHeaders: OPENROUTER_HEADERS,
+			// The anthropic runtime's main-thread 1-hour cache; it reaches only the `anthropic-messages` routes. Measured
+			// on anthropic/claude-haiku-5.5, 2026-12-09: OpenRouter honors `ttl: "1h"`, reports the write as
+			// `ephemeral_1h_input_tokens` and bills it at 2x input, as Anthropic does.
+			mainThreadCacheRetention: "long",
 		});
 	},
 };
