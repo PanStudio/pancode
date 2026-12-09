@@ -136,7 +136,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		focusedRailHint: () =>
 			[scope.sidebarRail, scope.contextBoard].find((rail) => rail?.isFocused() === true)?.focusHint() ?? null,
 		edgeTargets: () => {
-			const panels = scope.appPresentation?.panelRouter.canSwitch() === true;
+			const panels = panelRouter.canSwitch();
 			return { workers: panels, tasks: panels, rail: scope.sidebarRail?.canFocus() === true };
 		},
 		getPermissionInspection: () => {

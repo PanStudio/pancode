@@ -798,26 +798,31 @@ function renderKeyWhisperRow(
 		const fleetKey = actionKeyLabel("pancode.panel.agents");
 		const isShell = keyContext === "shell";
 		const isHold = keyContext === "hold" || keyContext === "hold-empty";
+		// A focused rail takes Enter and Esc, so the run's steer and cancel keys would be false here.
+		const railKeys =
+			keyContext === "focus" ? footerKeyHint(state.now, false, innerWidth, "focus", state.keyHintFacts) : null;
 		const items: string[] = stopping
 			? [theme.fg("annotation", width >= 80 ? "Cancel sent, waiting for exit" : `Canceling${GLYPH.ellipsis}`)]
-			: isShell
-				? [theme.style("keyboardHint", width >= 80 ? "Esc cancels command" : "Esc cancels", { bold: true })]
-				: isHold
-					? [
-							...(width >= 80 ? [theme.fg("keyboardHint", width >= 96 ? "Enter holds message" : "Enter holds")] : []),
-							theme.style("keyboardHint", "Esc cancels", { bold: true }),
-						]
-					: [
-							theme.fg("keyboardHint", "Enter steers"),
-							theme.style("keyboardHint", "Esc cancels", { bold: true }),
-							// Top rail owns `<queueKey> review` from 60 cols; Fleet band owns `<fleetKey> detail` while visible.
-							...(queued > 0 && queueKey && width < FOOTER_NARROW_CELLS
-								? [theme.fg("keyboardHint", `${queueKey} queue`)]
-								: []),
-							...(workers > 0 && fleetKey && state.fleetBandVisible !== true && state.fleetBoardOpen !== true
-								? [theme.fg("keyboardHint", `${fleetKey} fleet`)]
-								: []),
-						];
+			: railKeys !== null
+				? [theme.fg("keyboardHint", railKeys)]
+				: isShell
+					? [theme.style("keyboardHint", width >= 80 ? "Esc cancels command" : "Esc cancels", { bold: true })]
+					: isHold
+						? [
+								...(width >= 80 ? [theme.fg("keyboardHint", width >= 96 ? "Enter holds message" : "Enter holds")] : []),
+								theme.style("keyboardHint", "Esc cancels", { bold: true }),
+							]
+						: [
+								theme.fg("keyboardHint", "Enter steers"),
+								theme.style("keyboardHint", "Esc cancels", { bold: true }),
+								// Top rail owns `<queueKey> review` from 60 cols; Fleet band owns `<fleetKey> detail` while visible.
+								...(queued > 0 && queueKey && width < FOOTER_NARROW_CELLS
+									? [theme.fg("keyboardHint", `${queueKey} queue`)]
+									: []),
+								...(workers > 0 && fleetKey && state.fleetBandVisible !== true && state.fleetBoardOpen !== true
+									? [theme.fg("keyboardHint", `${fleetKey} fleet`)]
+									: []),
+							];
 		const leftBudget = innerWidth >= deckWidth + 16 ? innerWidth - deckWidth - 2 : innerWidth;
 		let left = "";
 		for (const item of items) {

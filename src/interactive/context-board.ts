@@ -457,7 +457,7 @@ export interface ContextBoardOptions {
 	requestRender(): void;
 	/** Open the read-only /context inspection; absent, the summary has no Enter. */
 	inspect?(): void;
-	/** The board took or gave back the keyboard. */
+	/** The board took or gave back the keyboard, or its selection moved: what the footer names has changed. */
 	onFocusChange?(): void;
 }
 
@@ -768,6 +768,8 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 				// Only the summary has a destination; Enter on a fact does nothing rather than guess one.
 				if (selected === 0) options.inspect?.();
 			} else return false;
+			// The footer refreshed before this key landed; it has to read the selection the key left.
+			options.onFocusChange?.();
 			options.requestRender();
 			return true;
 		},

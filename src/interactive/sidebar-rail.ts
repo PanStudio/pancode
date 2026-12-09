@@ -84,7 +84,7 @@ export interface SidebarRailOptions {
 	readonly onActionOutcome?: (outcome: SidebarActionResult) => void;
 	readonly onError?: (message: string) => void;
 	readonly onExpandedChange?: (expanded: boolean) => void;
-	/** The rail took or gave back the keyboard. */
+	/** The rail took or gave back the keyboard, or its selection moved: what the footer names has changed. */
 	readonly onFocusChange?: () => void;
 }
 
@@ -815,6 +815,13 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 
 	const handleFocusKey = (data: string): boolean => {
 		if (!isFocused()) return false;
+		const handled = routeFocusKey(data);
+		// The footer refreshed before this key landed; it has to read the selection the key left.
+		if (handled) options.onFocusChange?.();
+		return handled;
+	};
+
+	const routeFocusKey = (data: string): boolean => {
 		if (matchesKey(data, "escape")) {
 			if (openMenuTarget !== null) closeMenu();
 			else setFocused(false);
