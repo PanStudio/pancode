@@ -85,8 +85,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		if (event.type === "agent_end") agentRunEnded = true;
 		if (event.type === "agent_start") {
 			agentRunEnded = false;
-			const thread = sidebarRail?.snapshot()?.threads[0];
-			if (thread?.current && thread.title === "Untitled thread") sidebarRail?.scheduleRefresh(true);
+			const goal = sidebarRail?.snapshot()?.goals.find((item) => item.row.current);
+			if (goal?.label === "Untitled goal") sidebarRail?.scheduleRefresh(true);
 			visibleEventGeneration += 1;
 			renderTrace?.beginGeneration();
 			return;
@@ -373,7 +373,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const { editorSubmit } = appEditor;
 	const appOverlays = createAppOverlays(scope);
 	const { startNewSession } = appOverlays;
-	const parkedSessions = new Set<string>();
 	const DRAFT_BLOCKER = "Finish or clear the composer draft first.";
 	const leaveBlocker = (): string | null =>
 		editor.getText()
@@ -397,9 +396,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
 		getRows: () => appPresentation.dispatchBoardStore.liveRows().filter((row) => !isTerminalStatus(row.status)),
 		getCurrentSession: () => deps.session?.current() ?? null,
-		listSessions: () => deps.session?.history() ?? [],
-		getWaitingSessionId: () => waitingSessionId,
-		parkedSessions,
 		getCurrentUsage: (id) => sidebarThreadUsage(deps.telemetry.read?.live() ?? null, id),
 		workspaceActionBlocker: (action) =>
 			action === "resume-thread" ? leaveBlocker() : editor.getText() ? DRAFT_BLOCKER : null,
@@ -466,16 +462,10 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				if (signal !== runSignal) live();
 				runSignal = signal;
 			}),
-			deps.bus.subscribe("session.parked", ({ sessionId, reason }) => {
-				if (reason !== "close" && reason !== "shutdown") parkedSessions.add(sessionId);
-				history();
-			}),
-			deps.bus.subscribe("session.reattached", ({ sessionId }) => {
-				parkedSessions.delete(sessionId);
-				history();
-			}),
-			...(["session.created", "session.renamed"] as const).map((event) => deps.bus.subscribe(event, history)),
-			deps.bus.subscribe("session.title_changed", live),
+			// A semantic title can name the goal header, which the rail reads only on a member rescan.
+			...(
+				["session.parked", "session.reattached", "session.created", "session.renamed", "session.title_changed"] as const
+			).map((event) => deps.bus.subscribe(event, history)),
 			deps.bus.subscribe("context.snapshotted", live),
 		);
 		const stopCost = deps.telemetry.read?.subscribe("cost", live);

@@ -3,16 +3,13 @@
 /**
  * Layout-independent Sidebar C data model and contextual menu specifications.
  *
- * Projects PanCode's own project history, fleet runs, and the Settings
- * destination into one neutral snapshot. Projects is read-only. Makes no
+ * Projects goals, fleet runs, and the Settings destination into one neutral snapshot. Makes no
  * assumption about persistent rail versus on-demand drawer presentation: every surface (rail, drawer, keyboard, or menu)
  * reads the same items and dispatches the same {@link SidebarMenuAction} values.
  */
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
-import { workspaceConcern } from "../core/workspace-concern.js";
 import type { SessionMeta } from "../domains/session/contract.js";
-import { displayProjectPath, type RecentProjectRecord } from "../domains/session/recent-projects.js";
 import type { MemberRef, RailSprite, ThreadLinks, ThreadRow, ThreadState } from "../domains/session/thread-contract.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import {
@@ -24,8 +21,6 @@ import {
 } from "./dispatch-row-model.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
 
-/** Default cap on project rows shown in a navigation rail or drawer. */
-const DEFAULT_PROJECT_LIMIT = 8;
 /** Default cap on fleet run rows shown in a navigation rail or drawer. */
 const DEFAULT_RUN_LIMIT = 8;
 
@@ -72,15 +67,6 @@ export interface SidebarMenuItem {
 	action: SidebarMenuAction;
 }
 
-export interface SidebarProjectItem {
-	dir: string;
-	label: string;
-	display: string;
-	current: boolean;
-	sessions: number | null;
-	lastActivityAt: string | null;
-}
-
 export interface SidebarRunItem {
 	runId: string;
 	label: string;
@@ -93,13 +79,6 @@ export interface SidebarRunItem {
 	earlier: boolean;
 	primaryAction: SidebarMenuAction;
 	menu: ReadonlyArray<SidebarMenuItem>;
-}
-
-export interface SidebarThread {
-	id: string;
-	title: string;
-	state: "Active" | "Needs you" | "Parked" | "Settled" | "Recent";
-	current: boolean;
 }
 
 /** One session of an expanded goal, already sanitized to one terminal-safe line. */
@@ -157,8 +136,6 @@ export interface SidebarNavSnapshot {
 	goals: readonly SidebarGoalItem[];
 	goalFilter: SidebarGoalFilter;
 	goalSections: readonly SidebarGoalSection[];
-	projects: ReadonlyArray<SidebarProjectItem>;
-	threads: readonly SidebarThread[];
 	currentUsage: string;
 	runs: ReadonlyArray<SidebarRunItem>;
 	needsInputCount: number;
@@ -169,22 +146,13 @@ export interface SidebarNavSnapshot {
 export interface SidebarNavSnapshotInput {
 	/** Canonical current session workspace path. */
 	currentCwd: string;
-	/** Canonical user home path. */
-	home: string;
 	/** Whether PanCode's Settings overlay can open in this session. */
 	settingsAvailable: boolean;
 	/** Whether the Fleet Runs board supports exact run selection by run id. */
 	runSelectionAvailable: boolean;
-	/** Metadata-only recent projects collected from session history. */
-	recentProjects: ReadonlyArray<RecentProjectRecord>;
 	/** Live and recent fleet runs from the dispatch board store. */
 	rows: ReadonlyArray<DispatchBoardRow>;
 	currentSession?: SessionMeta | null;
-	/** Visible sessions in rail order, including the current session when there is one. */
-	sessions: readonly SessionMeta[];
-	waitingSessionId?: string | null;
-	parkedSessions?: ReadonlySet<string>;
-	liveSessions?: ReadonlySet<string>;
 	currentUsage?: string;
 	/** Optional extra run ids awaiting operator input. */
 	needsInputRunIds?: ReadonlySet<string>;
@@ -195,7 +163,6 @@ export interface SidebarNavSnapshotInput {
 	shownSections?: ReadonlySet<"settled" | "archived">;
 	/** Per-member context and cost, empty when unmeasured. */
 	memberUsage?: (sessionId: string) => string;
-	projectLimit?: number;
 	runLimit?: number;
 }
 
@@ -216,10 +183,6 @@ const RUN_GROUP_ORDER: Readonly<Record<SidebarRunGroup, number>> = {
 
 const NO_SETTINGS_REASON = "Settings is unavailable in this session";
 const NO_RUN_SELECTION_REASON = "Direct run selection is unavailable on the Fleet Runs board";
-
-function projectLabel(dir: string): string {
-	return sanitizeCallTargetText(path.basename(dir) || dir);
-}
 
 /**
  * True only when a running worker is parked on an operator-owned approval/input
@@ -250,23 +213,6 @@ function runDetail(row: DispatchBoardRow, needsInput: boolean): string {
 		return failure === null ? "done" : sanitizeCallTargetText(failure.words);
 	}
 	return dispatchStatusPresentation(row.status, { compact: true }).label;
-}
-
-function projectRowItem(input: {
-	dir: string;
-	home: string;
-	current: boolean;
-	sessions: number | null;
-	lastActivityAt: string | null;
-}): SidebarProjectItem {
-	return {
-		dir: input.dir,
-		label: projectLabel(input.dir),
-		display: sanitizeCallTargetText(displayProjectPath(input.dir, input.home)),
-		current: input.current,
-		sessions: input.sessions,
-		lastActivityAt: input.lastActivityAt,
-	};
 }
 
 const GOAL_STATE_ORDER: Readonly<Record<ThreadState, number>> = {
@@ -387,7 +333,8 @@ function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "g
 		goals,
 		goalFilter: {
 			scope,
-			label: scope === "all" ? "All folders" : `${projectLabel(input.currentCwd)}/`,
+			label:
+				scope === "all" ? "All folders" : `${sanitizeCallTargetText(path.basename(input.currentCwd) || input.currentCwd)}/`,
 			toggle: { kind: "goal-filter", scope: scope === "all" ? "current" : "all" },
 		},
 		goalSections: (["settled", "archived"] as const).map((section) => ({
@@ -401,39 +348,7 @@ function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "g
 
 /** Build a pure, layout-independent Projects/Fleet/Settings snapshot for Sidebar C surfaces. */
 export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): SidebarNavSnapshot {
-	const projectLimit = Math.max(1, Math.floor(input.projectLimit ?? DEFAULT_PROJECT_LIMIT));
 	const runLimit = Math.max(0, Math.floor(input.runLimit ?? DEFAULT_RUN_LIMIT));
-
-	const recentByDir = new Map<string, RecentProjectRecord>();
-	for (const record of input.recentProjects) {
-		if (!recentByDir.has(record.dir)) recentByDir.set(record.dir, record);
-	}
-
-	const projects: SidebarProjectItem[] = [];
-	const seenDirs = new Set<string>();
-
-	const pushProject = (dir: string, current: boolean): void => {
-		if (seenDirs.has(dir) || projects.length >= projectLimit) return;
-		if (!current && workspaceConcern(dir, input.home) !== null) return;
-		seenDirs.add(dir);
-		const history = recentByDir.get(dir);
-		projects.push(
-			projectRowItem({
-				dir,
-				home: input.home,
-				current,
-				sessions: history?.sessions ?? null,
-				lastActivityAt: history?.lastActivityAt ?? null,
-			}),
-		);
-	};
-
-	// Always anchor on the active session workspace, then recent history.
-	pushProject(input.currentCwd, true);
-	for (const record of input.recentProjects) {
-		pushProject(record.dir, false);
-	}
-
 	let needsInputCount = 0;
 	let runningCount = 0;
 	const classifiedRuns = input.rows.map((row, index) => {
@@ -475,30 +390,6 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 
 	classifiedRuns.sort((a, b) => RUN_GROUP_ORDER[a.item.group] - RUN_GROUP_ORDER[b.item.group] || a.index - b.index);
 	const runs = classifiedRuns.slice(0, runLimit).map(({ item }) => item);
-	const current = input.currentSession;
-	const threads = input.sessions.map((listed): SidebarThread => {
-		const isCurrent = current?.id === listed.id;
-		const session = isCurrent ? { ...listed, ...current } : listed;
-		return {
-			id: session.id,
-			title:
-				sanitizeCallTargetText(session.name ?? "") ||
-				sanitizeCallTargetText(session.firstMessagePreview ?? "") ||
-				"Untitled thread",
-			current: isCurrent,
-			state:
-				input.waitingSessionId === session.id
-					? "Needs you"
-					: isCurrent || input.liveSessions?.has(session.id)
-						? "Active"
-						: input.parkedSessions?.has(session.id)
-							? "Parked"
-							: session.endedAt
-								? "Settled"
-								: "Recent",
-		};
-	});
-
 	const settingsAction: SidebarMenuAction = { kind: "open-settings" };
 	const appActions: SidebarMenuItem[] = [
 		{
@@ -512,8 +403,6 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 
 	return {
 		currentCwd: input.currentCwd,
-		projects,
-		threads,
 		...buildGoals(input),
 		currentUsage: input.currentUsage ?? "",
 		runs,
