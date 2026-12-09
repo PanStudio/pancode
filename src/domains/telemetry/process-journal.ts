@@ -138,8 +138,9 @@ export function createProcessJournal(
 				const journal = await writer;
 				if (!journal) return ready !== null;
 				if (dropped > 0) unavailable();
-				// The opening transfer can fill the queue; drain it so the terminal record always has room.
-				await journal.flush();
+				// The opening transfer can fill the queue; drain it so the terminal record always has room. The drain only
+				// writes: the fsync after process.exited syncs every byte before it too.
+				await journal.writePending();
 				const persisted = journal.health().persisted;
 				const queued = journal.enqueue(
 					stamp("process.exited", { exitCode, uptimeMs: Math.max(0, Math.round(process.uptime() * 1000)) }),
