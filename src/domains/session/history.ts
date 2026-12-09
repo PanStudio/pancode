@@ -299,14 +299,9 @@ export function validateReadableSessionForHome(
 	} catch {
 		return { ok: false, unreadable: false, message: "Session folder is no longer available." };
 	}
-	const hash = cwdHash(meta.cwd);
-	const cache = openListingCache(hash);
-	const item = readListingEntry(meta.cwd, join(pancodeStateDir(), "sessions", hash, meta.id), meta.id, cache);
-	cache.save();
-	if (item.kind === "session") return { ok: true, meta: item.meta };
-	if (item.kind === "unreadable") {
-		return { ok: false, unreadable: true, message: formatUnreadableSessionMessage(item.entry) };
-	}
+	const { sessions, unreadable } = sessionListingFor(meta.cwd, meta.id);
+	if (sessions[0]) return { ok: true, meta: sessions[0] };
+	if (unreadable[0]) return { ok: false, unreadable: true, message: formatUnreadableSessionMessage(unreadable[0]) };
 	return { ok: false, unreadable: false, message: "Session is no longer available." };
 }
 

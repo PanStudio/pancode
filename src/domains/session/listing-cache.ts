@@ -89,15 +89,19 @@ function isEntry(value: unknown): value is CacheEntry {
 	);
 }
 
+/** The file's JSON, or undefined when it is missing or corrupt. */
+function readCacheFile(file: string): unknown {
+	try {
+		return JSON.parse(readFileSync(file, "utf8"));
+	} catch {
+		// Missing or corrupt reads as nothing cached; the next save rewrites it.
+		return undefined;
+	}
+}
+
 function readEntries(file: string): Map<string, CacheEntry> {
 	const entries = new Map<string, CacheEntry>();
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(readFileSync(file, "utf8"));
-	} catch {
-		// Missing or corrupt: start empty and rewrite it on save.
-		return entries;
-	}
+	const parsed = readCacheFile(file);
 	if (
 		!isRecord(parsed) ||
 		parsed.format !== CACHE_FORMAT ||
@@ -169,13 +173,7 @@ export function openListingCache(bucket: string): ListingCache {
  */
 export function forgetCachedListing(bucket: string, id: string): void {
 	const file = cacheFile(pancodeCachePath(), bucket);
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(readFileSync(file, "utf8"));
-	} catch {
-		// No file, or none this can edit: nothing of the session is cached readably.
-		return;
-	}
+	const parsed = readCacheFile(file);
 	if (!isRecord(parsed) || !isRecord(parsed.sessions) || !Object.hasOwn(parsed.sessions, id)) return;
 	delete parsed.sessions[id];
 	writeCache(file, parsed);
