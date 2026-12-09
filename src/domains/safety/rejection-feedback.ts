@@ -169,7 +169,7 @@ function boundLine(line: string): string[] {
 
 /**
  * A blocked call's result as an operator reads it. The closing instruction and an operator-approval remedy are
- * addressed to the model, so the row drops them; the result itself keeps every line for /view.
+ * addressed to the model, so the row drops them; the result itself keeps every line for /views.
  */
 export function withoutModelRejectionAdvice(text: string): string {
 	return text

@@ -183,7 +183,7 @@ const EXCEPTIONAL_TRUST_STATES: ReadonlySet<string> = new Set([
 /**
  * The run's verdict in plain words. Under it the axis record shows only when an axis is out of the ordinary (unknown,
  * failed, inferred), folded or open: an ordinary sealed run's axes only restate the verdict in the receipt's
- * vocabulary, so for it they stay in /view.
+ * vocabulary, so for it they stay in /views.
  */
 export function trustCardLines(
 	theme: PancodeTheme,
@@ -281,7 +281,7 @@ export function dispatchCardBody(
 	if (row.plan !== undefined) return planCardBody(theme, row, row.plan, contentWidth);
 	const usage = dispatchUsageText(row.usage);
 	const cost = usage.cost;
-	// The card says what went wrong in plain words, folded or open; the receipt's own words are the record's, in /view.
+	// The card says what went wrong in plain words, folded or open; the receipt's own words are the record's, in /views.
 	const detail = workerFailureHeadline(terminalDetail(row));
 
 	const presentation = dispatchStatusPresentation(row.status, {

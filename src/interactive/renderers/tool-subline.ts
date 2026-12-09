@@ -182,7 +182,7 @@ export function blockReasonClause(reason: string): string {
 
 /**
  * A refusal's tail in an operator's words. `short` and the denial reason are written for the model and the audit,
- * so the action class and the third-person "User" stay there, in /view.
+ * so the action class and the third-person "User" stay there, in /views.
  */
 /** The first words of the denial PanCode writes for a card nobody answered (`unattendedPermissionReason`). */
 export const UNATTENDED_REFUSAL = /^The operator did not answer this \S+ approval within (\d+) s/u;

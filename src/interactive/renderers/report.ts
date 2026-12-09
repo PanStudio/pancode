@@ -23,7 +23,7 @@ export interface TranscriptReport {
 	compactSummary?: string;
 	rows: ReadonlyArray<TranscriptReportRow>;
 	level?: NoticeLevel;
-	/** Text producers retain their original layout for Detailed and /view. */
+	/** Text producers retain their original layout for Detailed and /views. */
 	text?: string;
 }
 

@@ -530,10 +530,10 @@ export function renderToolPreview(
 		return rows;
 	}
 	// A refused skill load states its reason on the row; its message is the
-	// model's instruction and stays in /view.
+	// model's instruction and stays in /views.
 	if (finished !== undefined && skillRefusalOf(finished) !== null) return rows;
 	// A call PanCode denied because nobody answered states that on its row and in the notice under it; the body is the
-	// model's instruction (`name it as an open decision in your final reply`), which stays in /view.
+	// model's instruction (`name it as an open decision in your final reply`), which stays in /views.
 	if (finished?.outcome === "blocked" && UNATTENDED_REFUSAL.test(finished.blockReason ?? "")) return rows;
 	const skill = finished ? skillLoadFacts(finished) : null;
 	// The tool surface a loaded skill declares and the one line that says what

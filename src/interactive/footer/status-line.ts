@@ -183,7 +183,7 @@ function humanizeToolName(name: string): string {
 	return cleaned.length > 0 ? cleaned : "tool";
 }
 
-/** Concise argument-free activity phrase per tool kind; full commands stay in the transcript cell and /view. */
+/** Concise argument-free activity phrase per tool kind; full commands stay in the transcript cell and /views. */
 function toolActivityPhrase(name: string): { full: string; short: string } {
 	if (name === ToolNames.Bash || name === "bash") return { full: "running shell", short: "shell" };
 	const verb = callActionVerb(name);

@@ -72,7 +72,7 @@ export function createChatLoopRouteMove(
 			if (wait === "retry-wait") recovery.cancelRetryCountdown();
 			else if (!alreadyStopped && inFlight) {
 				// The stall path's seam, because this is the same event to everything below it: PanCode aborted a silent call
-				// with no operator stop behind it, and the run goes on. The reason stays in the ledger for /view.
+				// with no operator stop behind it, and the run goes on. The reason stays in the ledger for /views.
 				state.streamStallReason = `aborted to move this request to ${candidate.connection.connection.id}/${candidate.connection.wireModelId}: no output had arrived from ${inFlight.connectionId}/${inFlight.wireModelId}`;
 				state.streamStallStage = null;
 				turnRuntime.cancelRunWatchdog();
