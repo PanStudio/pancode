@@ -93,34 +93,46 @@ interface TreeMeasure {
 	unreadable: number;
 }
 
+/** Paths one tree walk lstats at once: one await per path left the walk slower than the sync one it replaced. */
+const MEASURE_CONCURRENCY = 64;
+
 /**
  * Size and last use of one tree without following links. A directory's atime
  * is skipped because listing it, as this walk does, refreshes it; a file's is
- * kept, since lstat never opens the file.
+ * kept, since lstat never opens the file. The walk goes a level at a time, up
+ * to {@link MEASURE_CONCURRENCY} paths at once; the totals do not depend on order.
  */
 async function measureTree(root: string): Promise<TreeMeasure> {
 	const total: TreeMeasure = { bytes: 0, lastUsedMs: 0, unreadable: 0 };
-	const stack = [root];
-	while (stack.length > 0) {
-		const current = stack.pop() as string;
+	const visit = async (current: string): Promise<string[]> => {
 		let stats: Awaited<ReturnType<typeof lstat>>;
 		try {
 			stats = await lstat(current);
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") total.unreadable += 1;
-			continue;
+			return [];
 		}
 		const used = stats.isDirectory() ? stats.mtimeMs : Math.max(stats.mtimeMs, stats.atimeMs);
 		total.lastUsedMs = Math.max(total.lastUsedMs, used);
 		if (!stats.isDirectory()) {
 			total.bytes += stats.size;
-			continue;
+			return [];
 		}
 		try {
-			for (const name of await readdir(current)) stack.push(path.join(current, name));
+			return (await readdir(current)).map((name) => path.join(current, name));
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") total.unreadable += 1;
+			return [];
 		}
+	};
+	let level = [root];
+	while (level.length > 0) {
+		const next: string[] = [];
+		for (let index = 0; index < level.length; index += MEASURE_CONCURRENCY) {
+			for (const children of await Promise.all(level.slice(index, index + MEASURE_CONCURRENCY).map(visit)))
+				for (const child of children) next.push(child);
+		}
+		level = next;
 	}
 	return total;
 }
