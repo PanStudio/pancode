@@ -8,7 +8,6 @@ import type { Quantity } from "../core/telemetry/dto-quantities.js";
 import { type FactMetric, factRef } from "../core/telemetry/dto-refs.js";
 import type { EconomyQuantities } from "../core/telemetry/economy.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
-import { factKnownValue } from "../core/telemetry/known.js";
 import { freshCachedTokens, renderUpperBound } from "../core/telemetry/render.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
@@ -19,7 +18,6 @@ import {
 	usageGap,
 	usageLineFigure,
 	usageLineNotes,
-	usageSaysNothing,
 } from "../core/views/usage-words.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import {
@@ -41,7 +39,7 @@ import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { COUNCIL_SEALED_REPORT_AGENT_ID } from "../session-control/council.js";
 import type { WorkerRunResultFacts } from "../session-control/worker-stream.js";
 import { TURN_TIMING_ENTRY } from "./command-output.js";
-import { contributed, sessionTokenQuantity } from "./turn-spend.js";
+import { positiveDuration, sessionTokenQuantity } from "./turn-spend.js";
 import {
 	neverSentCallCount,
 	sentCallCount,
@@ -296,15 +294,6 @@ function tokenFacts(view: TelemetryView, model?: string): { figures: string[]; t
 function tokenBreakdown(view: TelemetryView, model?: string): string {
 	const { figures, notes } = tokenFacts(view, model);
 	return [...figures, ...notes].join(` ${GLYPH.sep} `);
-}
-
-/** A positive known duration from a read-model quantity; null when absent, unknown-only, or zero. */
-function positiveDuration(quantity: Quantity | null | undefined): string | null {
-	if (!quantity || !contributed(quantity)) return null;
-	const knownVal = factKnownValue(quantity.fact);
-	if (!Number.isFinite(knownVal) || knownVal <= 0) return null;
-	const figure = usageLineFigure(quantity);
-	return usageSaysNothing(figure) ? null : figure;
 }
 
 export function exitSpend(

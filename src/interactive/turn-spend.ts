@@ -96,6 +96,15 @@ export function contributed(quantity: Quantity): boolean {
 		: fact.coverage.measured + fact.coverage.estimated + fact.unknownCount > 0;
 }
 
+/** A positive known duration from a read-model quantity; null when absent, unknown-only, or zero. */
+export function positiveDuration(quantity: Quantity | null | undefined): string | null {
+	if (!quantity || !contributed(quantity)) return null;
+	const knownVal = known(quantity);
+	if (!Number.isFinite(knownVal) || knownVal <= 0) return null;
+	const figure = usageLineFigure(quantity);
+	return usageSaysNothing(figure) ? null : figure;
+}
+
 /** Shown when it holds something other than a measured zero. */
 function nonZero(quantity: Quantity): boolean {
 	const fact = quantity.fact;
@@ -291,14 +300,6 @@ export function turnQuantityReader(
  * `detachedRunIds` names the worker runs still going when the turn ended. Their turn reads its own calls, tokens and cost
  * with every worker run's spend in `workers`; without the runs in view, the count alone leaves their calls out.
  */
-/** A positive known duration from a read-model quantity; undefined when absent, unknown-only, or zero. */
-function positiveDuration(quantity: Quantity | null | undefined): string | undefined {
-	if (!quantity || !contributed(quantity)) return undefined;
-	const knownVal = known(quantity);
-	if (!Number.isFinite(knownVal) || knownVal <= 0) return undefined;
-	const figure = usageLineFigure(quantity);
-	return usageSaysNothing(figure) ? undefined : figure;
-}
 
 export function turnSpend(
 	view: TelemetryView,
@@ -353,9 +354,9 @@ export function turnSpend(
 		...measuredCacheWrite(cacheWrite),
 		...(answeringCallId === undefined ? {} : { answer: answerSpend(view, turnId, answeringCallId) }),
 		...(workers === null ? {} : { workers }),
-		...(firstToken !== undefined ? { firstToken } : {}),
-		...(toolTime !== undefined ? { toolTime } : {}),
-		...(admissionWait !== undefined ? { admissionWait } : {}),
+		...(firstToken !== null ? { firstToken } : {}),
+		...(toolTime !== null ? { toolTime } : {}),
+		...(admissionWait !== null ? { admissionWait } : {}),
 	};
 }
 

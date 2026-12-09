@@ -70,7 +70,7 @@ import {
 	sparkline,
 } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
-import { contributed, sessionTokenQuantity } from "./turn-spend.js";
+import { contributed, positiveDuration, sessionTokenQuantity } from "./turn-spend.js";
 import {
 	economyEvidence,
 	economyReceipt,
@@ -106,15 +106,6 @@ function nonZero(quantity: Quantity | null | undefined): quantity is Quantity {
 	return "kind" in fact
 		? fact.kind === "unknown" || fact.kind === "estimated" || (fact.kind === "measured" && fact.value > 0)
 		: fact.unknownCount > 0 || factKnownValue(fact) > 0;
-}
-
-/** A positive known duration from a read-model quantity; null when absent, unknown-only, or zero. */
-function positiveDuration(quantity: Quantity | null | undefined): string | null {
-	if (!quantity || !contributed(quantity)) return null;
-	const knownVal = factKnownValue(quantity.fact);
-	if (!Number.isFinite(knownVal) || knownVal <= 0) return null;
-	const figure = usageLineFigure(quantity);
-	return usageSaysNothing(figure) ? null : figure;
 }
 
 /** Session timing breakdown from already-recorded telemetry quantities: settle, first token, overhead parts, admission wait. */

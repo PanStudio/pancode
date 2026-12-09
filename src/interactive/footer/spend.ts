@@ -6,11 +6,10 @@ import { type FactMetric, factRef } from "../../core/telemetry/dto-refs.js";
 import type { EconomyQuantities } from "../../core/telemetry/economy.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import { renderCompactCount, renderCount } from "../../core/telemetry/render.js";
-import { usageLineFigure, usageSaysNothing } from "../../core/views/usage-words.js";
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import { RATE_MIN_WINDOW_MS } from "../../session-control/assistant-generation-timing.js";
 import { type ReasoningUsageView, reasoningFromQuantity } from "../status/reasoning.js";
-import { contributed, measuredCount, turnQuantityReader, turnSpend } from "../turn-spend.js";
+import { contributed, measuredCount, positiveDuration, turnQuantityReader, turnSpend } from "../turn-spend.js";
 
 /**
  * What the footer shows of the session's spend, read from the telemetry read model's live view (#434 §11.3): the
@@ -95,14 +94,6 @@ const knownValue = (quantity: Quantity): { value: number; estimated: boolean } |
 	"kind" in quantity.fact && (quantity.fact.kind === "measured" || quantity.fact.kind === "estimated")
 		? { value: quantity.fact.value, estimated: quantity.fact.kind === "estimated" }
 		: null;
-
-function positiveDuration(quantity: Quantity | null | undefined): string | null {
-	if (!quantity || !contributed(quantity)) return null;
-	const knownVal = factKnownValue(quantity.fact);
-	if (!Number.isFinite(knownVal) || knownVal <= 0) return null;
-	const figure = usageLineFigure(quantity);
-	return usageSaysNothing(figure) ? null : figure;
-}
 
 function footerSpeed(call: CallRowV1): FooterSpeed {
 	const output = call.usage ? knownValue(call.usage.output) : null;
