@@ -169,7 +169,7 @@ test("PanCode's task worktree add, commit, merge and cleanup run no hook from co
 		Object.assign(process.env, env);
 		const worktree = await createTaskWorktree(fixture.root, "run-hooks");
 		writeFileSync(join(worktree.path, "a.txt"), "two\n");
-		const receipt = applyTaskWorktree({ worktree, apply: "merge", authoredPaths: null });
+		const receipt = await applyTaskWorktree({ worktree, apply: "merge", authoredPaths: null });
 		strictEqual(receipt.applied, true, `${label}: the task merged`);
 		strictEqual(readFileSync(join(fixture.root, "a.txt"), "utf8"), "two\n");
 		cleanupTaskWorktree(worktree, true);

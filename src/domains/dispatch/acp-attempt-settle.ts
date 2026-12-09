@@ -391,7 +391,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 					acpRecipe !== null && acpRecipe.capabilityClass !== "verification" && acpRecipe.capabilityClass !== "read-only"
 						? acpRecipe.id
 						: undefined;
-				worktreeReceipt = applyTaskWorktree({
+				worktreeReceipt = await applyTaskWorktree({
 					worktree: req.taskWorktree,
 					apply: attendedMergeNeedsCard ? "preserve" : (req.apply ?? "merge"),
 					protectedPaths: getProtectedArtifactState().artifacts.map((artifact) => artifact.path),

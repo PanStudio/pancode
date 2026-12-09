@@ -1418,7 +1418,16 @@ const HealthSchema = Type.Object(
 		),
 		producer: Type.Object({ unownedRecords: liveCount, sinkFailures: liveCount }, closed),
 		/** Event-loop delay over the latest health window; unknown until a window is observed. */
-		loopLag: Type.Object({ p50: liveCount, p99: liveCount, max: liveCount }, closed),
+		loopLag: Type.Object(
+			{
+				p50: liveCount,
+				p99: liveCount,
+				max: liveCount,
+				/** The window's longest named synchronous wait; absent when none ran. */
+				longest: Type.Optional(Type.Object({ label: Type.String(), ms: liveCount }, closed)),
+			},
+			closed,
+		),
 	},
 	closed,
 );

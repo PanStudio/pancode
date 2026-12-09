@@ -166,6 +166,7 @@
 - Worker cards show how long a run queued once the wait reaches one second. An expanded card adds end-to-end time, routing time and how long host checks ran.
 - `/loop status` shows how long the last run took.
 - Dates and times in `/usage`, the activity view, extension and memory views, notices and exported transcripts follow your `TZ`.
+- Each health window names its longest wait on git, such as `git add` and how long it took, in `pancode telemetry health` and the health view.
 
 ### Arena, campaigns and research
 
@@ -276,6 +277,7 @@
 - When a dispatch plan rolls back, a queued worker that never started settles as canceled instead of failed.
 - An external ACP agent with `projectContext: "bounded"` gets the project handbook projected for its role and working paths, capped at 6,000 characters, with rules about PanCode's own tools and recipes left out.
 - `/poll` reports a partial round as `N of M members answered` and names the failed and skipped seats, as `/council` does.
+- A worker's settle commit, a task landing, task worktree pruning and the sandbox secret scan no longer freeze the terminal while git runs. On a test machine the settle commit had blocked input for about 0.7 s.
 
 ### Headless runs
 

@@ -217,7 +217,19 @@ export const HealthSampledSchema = Type.Object(
 		windowMs: duration,
 		/** Event-loop delay past the sampler's resolution; absent when no sample landed in the window. */
 		loopLag: Type.Optional(
-			Type.Object({ samples: Type.Integer({ minimum: 1 }), p50Ms: duration, p99Ms: duration, maxMs: duration }, closed),
+			Type.Object(
+				{
+					samples: Type.Integer({ minimum: 1 }),
+					p50Ms: duration,
+					p99Ms: duration,
+					maxMs: duration,
+					/** The window's longest synchronous wait PanCode named, such as `git add`; absent when none ran. */
+					longest: Type.Optional(
+						Type.Object({ label: Type.String({ pattern: "^git( [a-z][a-z-]*)?$", maxLength: 64 }), ms: duration }, closed),
+					),
+				},
+				closed,
+			),
 		),
 		rssBytes: count,
 		/** Every journal writer the process holds open: records queued now, and records they dropped since opening. */

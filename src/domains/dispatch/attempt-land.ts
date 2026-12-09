@@ -90,7 +90,7 @@ export async function landAttemptWorktree(
 				rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()),
 			);
 		const commitAgentId = lifecycle.runRole === "builder" ? lifecycle.recipe?.id : undefined;
-		worktreeReceipt = applyTaskWorktree({
+		worktreeReceipt = await applyTaskWorktree({
 			worktree: req.taskWorktree,
 			apply:
 				mergeWithheld || attendedMergeNeedsCard || failedVerification || cappedPartial || assuranceHeld
@@ -226,7 +226,7 @@ export async function landAttemptWorktree(
 					// A live claim reads as a running task to fleet land; the closing settle repeats this harmlessly.
 					settleTaskWorktree(req.taskWorktree, preview);
 					await options?.beforeLandSnapshot?.(req.taskWorktree.root).catch(() => undefined);
-					const landed = landHeldTaskBranch({
+					const landed = await landHeldTaskBranch({
 						worktree: req.taskWorktree,
 						preview,
 						shown: landPin,

@@ -636,7 +636,7 @@ function buildCompeteJudgeRequest(input: {
 	};
 }
 
-function captureCompeteCandidates(input: {
+async function captureCompeteCandidates(input: {
 	deps: RegisteredDispatchToolDeps;
 	base: DispatchRequest;
 	group: string;
@@ -647,7 +647,9 @@ function captureCompeteCandidates(input: {
 	const { deps, base, group, root, worktrees, candidateRuns } = input;
 	const outsideRootsByCandidate = new Map<string, string[]>();
 	const commitsByCandidate = new Map<string, string>();
-	const stats = worktrees.map((worktree, index) => {
+	const stats: string[] = [];
+	// One candidate at a time: the commits write worktrees of one repository.
+	for (const [index, worktree] of worktrees.entries()) {
 		const candidate = candidateRuns[index];
 		const receipt = candidate?.receipt;
 		const failed = receipt !== undefined && isPipelineStepFailure(receipt);
@@ -678,7 +680,7 @@ function captureCompeteCandidates(input: {
 				candidate.receipt.executionRole === "builder" || candidate.receipt.executionRole === "recovery"
 					? candidate.receipt.agentId
 					: undefined;
-			const committed = commitCandidateWork(worktree, commitMessage, recorded, mergeRoots, candidateAgentId);
+			const committed = await commitCandidateWork(worktree, commitMessage, recorded, mergeRoots, candidateAgentId);
 			commitsByCandidate.set(candidateTag, committed.accounted.commit);
 			const left = leftUncommittedReport(committed.leftUncommitted);
 			if (left !== undefined) candidate.leftUncommitted = left;
@@ -692,8 +694,8 @@ function captureCompeteCandidates(input: {
 			}
 		}
 		const diffStat = candidateDiffStat(root, worktree.branch);
-		return failed ? `builder failed (${diffStat}${outsideNote})` : `${diffStat}${outsideNote}`;
-	});
+		stats.push(failed ? `builder failed (${diffStat}${outsideNote})` : `${diffStat}${outsideNote}`);
+	}
 	const candidateEvidence = candidateRuns.map((run, index) => {
 		const worktree = worktrees[index];
 		return {
@@ -958,7 +960,7 @@ export async function runCompete(
 			const stoppedCandidates = stoppedOutcome();
 			if (stoppedCandidates !== null) return stoppedCandidates;
 			const { stats, candidateEvidence, preservedDiffs, outsideRootsByCandidate, commitsByCandidate } =
-				captureCompeteCandidates({ deps, base, group, root, worktrees, candidateRuns });
+				await captureCompeteCandidates({ deps, base, group, root, worktrees, candidateRuns });
 			const judgePacket = buildCompeteJudgePacket(
 				worktrees.map((worktree, position) => ({ ...worktree, index: position + 1 })),
 				candidateEvidence,

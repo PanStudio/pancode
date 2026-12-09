@@ -130,7 +130,7 @@ function printQuota(dto: QuotaStateV1): string {
 function printHealth(dto: HealthV1): string {
 	const lines = [
 		`producer  unowned records ${dto.producer.unownedRecords.display} · sink failures ${dto.producer.sinkFailures.display}`,
-		`loop lag  p50 ${dto.loopLag.p50.display} · p99 ${dto.loopLag.p99.display} · max ${dto.loopLag.max.display}`,
+		`loop lag  p50 ${dto.loopLag.p50.display} · p99 ${dto.loopLag.p99.display} · max ${dto.loopLag.max.display}${dto.loopLag.longest !== undefined ? ` · longest wait ${dto.loopLag.longest.label} ${dto.loopLag.longest.ms.display}` : ""}`,
 		`journals  ${dto.journals.length === 0 ? "none open in this process" : `${dto.journals.length} open`}`,
 	];
 	if (dto.journals.length > 0)

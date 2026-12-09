@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { EventLoopUtilization } from "node:perf_hooks";
 import { createHistogram, performance as perf } from "node:perf_hooks";
+import { takeLongestBlockingSpan } from "../../core/blocking-span.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import type { JournalHealth } from "./call-journal.js";
 
@@ -45,6 +46,7 @@ export function createHealthWindows(input: {
 		const now = performance.now();
 		const writers = input.writers();
 		const windowMs = now - windowStart;
+		const longest = takeLongestBlockingSpan();
 		input.record({
 			windowMs,
 			...(lag.count > 0
@@ -54,6 +56,7 @@ export function createHealthWindows(input: {
 							p50Ms: ms(lag.percentile(50)),
 							p99Ms: ms(lag.percentile(99)),
 							maxMs: ms(lag.max),
+							...(longest !== null ? { longest } : {}),
 						},
 					}
 				: {}),
@@ -84,6 +87,8 @@ export function createHealthWindows(input: {
 		start(): void {
 			if (sampler) return;
 			lag.reset();
+			// A span from before sampling started belongs to no window.
+			takeLongestBlockingSpan();
 			utilization = perf.eventLoopUtilization();
 			lastTick = windowStart = performance.now();
 			sampler = setInterval(() => {

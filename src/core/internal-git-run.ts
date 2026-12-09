@@ -19,6 +19,7 @@ import {
 	spawnSync,
 } from "node:child_process";
 import { promisify } from "node:util";
+import { noteBlockingSpan } from "./blocking-span.js";
 import { internalGitArgv } from "./internal-git.js";
 
 /**
@@ -36,6 +37,26 @@ import { internalGitArgv } from "./internal-git.js";
 
 type At<T> = Omit<T, "cwd"> & { cwd?: string | undefined };
 
+/** `git <subcommand>` past the global options, or `git`: a span label never carries a path or a value. */
+function gitSpanLabel(args: ReadonlyArray<string>): string {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index] as string;
+		if (arg === "-C" || arg === "-c") index += 1;
+		else if (!arg.startsWith("-")) return /^[a-z][a-z-]*$/u.test(arg) ? `git ${arg}` : "git";
+	}
+	return "git";
+}
+
+/** Runs a sync form and notes how long it held the event loop, so a health window can name it. */
+function blocking<T>(args: ReadonlyArray<string>, run: () => T): T {
+	const started = performance.now();
+	try {
+		return run();
+	} finally {
+		noteBlockingSpan(gitSpanLabel(args), performance.now() - started);
+	}
+}
+
 export function gitExecFileSync(
 	args: ReadonlyArray<string>,
 	options: At<ExecFileSyncOptionsWithStringEncoding>,
@@ -45,7 +66,7 @@ export function gitExecFileSync(
 	options?: At<ExecFileSyncOptionsWithBufferEncoding>,
 ): Buffer;
 export function gitExecFileSync(args: ReadonlyArray<string>, options: At<ExecFileSyncOptions> = {}): string | Buffer {
-	return execFileSync("git", internalGitArgv(args, options.cwd), options);
+	return blocking(args, () => execFileSync("git", internalGitArgv(args, options.cwd), options));
 }
 
 export function gitSpawnSync(
@@ -60,7 +81,7 @@ export function gitSpawnSync(
 	args: ReadonlyArray<string>,
 	options: At<SpawnSyncOptions> = {},
 ): SpawnSyncReturns<string | Buffer> {
-	return spawnSync("git", internalGitArgv(args, options.cwd), options);
+	return blocking(args, () => spawnSync("git", internalGitArgv(args, options.cwd), options));
 }
 
 export function gitExecFile(

@@ -3,7 +3,7 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
-import { gitExecFileAsync, gitExecFileSync } from "../core/internal-git-run.js";
+import { gitExecFileSync, gitSpawn } from "../core/internal-git-run.js";
 import { isStrictDescendant } from "../core/path-containment.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
 
@@ -27,14 +27,64 @@ export function git(root: string, args: string[], options: GitOptions = {}): str
 	return gitBytes(root, args, options).toString("utf8").trim();
 }
 
-export async function gitAsync(root: string, args: string[], options: GitOptions = {}): Promise<string> {
-	const { stdout } = await gitExecFileAsync(["-C", root, ...args], {
-		encoding: "utf8",
-		timeout: 30_000,
-		...options,
-		env: dropHostTerminalEnv(withoutRepositoryEnv(options.env)),
+/**
+ * {@link gitBytes} off the event loop, with its session, closed stdin, timeout and per-stream output limit. A failure
+ * carries execFileSync's `status`, `stdout`, `stderr` and `code` (`ETIMEDOUT`, `ENOBUFS`), so {@link gitFailureReason}
+ * reads both alike. `execFile` cannot serve: it drops `detached` and leaves stdin open.
+ */
+export function gitBytesAsync(root: string, args: string[], options: GitOptions = {}): Promise<Buffer> {
+	const maxBuffer = options.maxBuffer ?? 1024 * 1024;
+	return new Promise((resolve, reject) => {
+		const child = gitSpawn(["-C", root, ...args], {
+			stdio: ["ignore", "pipe", "pipe"],
+			...TOOL_SESSION_SPAWN,
+			env: dropHostTerminalEnv(withoutRepositoryEnv(options.env)),
+		});
+		let code: string | undefined;
+		const stop = (reason: string): void => {
+			code ??= reason;
+			child.kill();
+		};
+		const timer = setTimeout(() => stop("ETIMEDOUT"), 30_000);
+		const collect = (chunks: Buffer[]) => {
+			let bytes = 0;
+			return (chunk: Buffer): void => {
+				bytes += chunk.byteLength;
+				if (bytes > maxBuffer) stop("ENOBUFS");
+				else chunks.push(chunk);
+			};
+		};
+		const stdout: Buffer[] = [];
+		const stderr: Buffer[] = [];
+		child.stdout?.on("data", collect(stdout));
+		child.stderr?.on("data", collect(stderr));
+		child.on("error", (error) => {
+			clearTimeout(timer);
+			reject(error);
+		});
+		child.on("close", (status, signal) => {
+			clearTimeout(timer);
+			if (status === 0 && code === undefined) return resolve(Buffer.concat(stdout));
+			const err = Buffer.concat(stderr);
+			// execFileSync's message: the command, then git's own complaint, which callers surface as error.message.
+			const failure = new Error(
+				`Command failed: ${child.spawnargs.join(" ")}${err.length > 0 ? `\n${err.toString("utf8")}` : ""}`,
+			);
+			reject(
+				Object.assign(failure, {
+					status,
+					signal,
+					...(code !== undefined ? { code } : {}),
+					stdout: Buffer.concat(stdout),
+					stderr: err,
+				}),
+			);
+		});
 	});
-	return stdout.trim();
+}
+
+export async function gitAsync(root: string, args: string[], options: GitOptions = {}): Promise<string> {
+	return (await gitBytesAsync(root, args, options)).toString("utf8").trim();
 }
 
 export function gitErrorOutput(error: unknown, stream: "stdout" | "stderr"): string {

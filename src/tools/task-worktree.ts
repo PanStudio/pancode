@@ -449,7 +449,7 @@ export function withWorktreeLandingOutcome<T extends TaskWorktreeReceipt>(
 		: { ...worktree, detail: landing.detail };
 }
 
-export function applyTaskWorktree(input: {
+export async function applyTaskWorktree(input: {
 	worktree: TaskWorktree;
 	apply: TaskWorktreeApply;
 	protectedPaths?: ReadonlyArray<string>;
@@ -479,7 +479,7 @@ export function applyTaskWorktree(input: {
 	 * cleanup compares the worktree with it. Kept off the receipt, which is sealed.
 	 */
 	onAccounted?: (accounted: TaskWorktreePreview) => void;
-}): TaskWorktreeReceipt {
+}): Promise<TaskWorktreeReceipt> {
 	const { worktree } = input;
 	const before = checkTaskWorktreeHead(worktree);
 	if (!before.ok) return headMovedReceipt(worktree, input.apply, before.detail);
@@ -512,7 +512,7 @@ export function applyTaskWorktree(input: {
 			input.commitMessage === undefined || input.commitMessage === null
 				? undefined
 				: stripAuthoredTrailers(input.commitMessage);
-		const committed = commitWorktreePath(
+		const committed = await commitWorktreePath(
 			worktree.path,
 			COMMIT_IDENTITY,
 			authored !== undefined && authored.length > 0 ? `${authored}\n\n${taskLine}` : taskLine,

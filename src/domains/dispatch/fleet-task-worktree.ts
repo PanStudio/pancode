@@ -87,11 +87,11 @@ export interface FleetKeptWorktree {
  * nothing was. Never throws: the run's own outcome stands, and a claim left active is what restart recovery reads as a
  * crash.
  */
-export function keepFleetTaskWorktree(
+export async function keepFleetTaskWorktree(
 	worktree: TaskWorktree,
 	run: { fleetRootId: string; commitMessage: string; agentId?: string; resumeRootId: string | null },
 	onNotice?: (text: string, kind?: "progress") => void,
-): FleetKeptWorktree | null {
+): Promise<FleetKeptWorktree | null> {
 	const { fleetRootId } = run;
 	try {
 		if (!taskWorktreeHoldsWork(worktree)) {
@@ -115,7 +115,7 @@ export function keepFleetTaskWorktree(
 		try {
 			// The fleet keeps no per-file write record across steps and code steps, so every untracked file is taken,
 			// exactly what `fleet land --yes` commits for a worktree it finds uncommitted.
-			const receipt = applyTaskWorktree({
+			const receipt = await applyTaskWorktree({
 				worktree,
 				apply: "preserve",
 				commitMessage: run.commitMessage,

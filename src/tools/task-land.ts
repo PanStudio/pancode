@@ -338,16 +338,16 @@ function squashCommit(plan: TaskLandPlan, source: string, message: string | unde
 	};
 }
 
-export function executeTaskLand(
+export async function executeTaskLand(
 	plan: TaskLandPlan,
 	options: { message?: string; keep?: boolean; agentId?: string } = {},
-): TaskLandResult {
+): Promise<TaskLandResult> {
 	if (plan.refusal !== null) throw new Error(plan.refusal);
 	const tipNow = git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]);
 	if (tipNow !== plan.tip) throw new Error(`${plan.branch} moved since it was planned; plan again`);
 	let source = plan.tip;
 	if (plan.uncommitted > 0 && plan.worktree !== null) {
-		commitWorktreePath(plan.worktree.path, COMMIT_IDENTITY, `PanCode task ${plan.runId}`, {
+		await commitWorktreePath(plan.worktree.path, COMMIT_IDENTITY, `PanCode task ${plan.runId}`, {
 			// Only what the run's commit left out stays out. The run journal keeps tool
 			// outcomes without their paths, so a run that never reached that commit has
 			// no record of what it wrote and every untracked file lands.
@@ -394,7 +394,7 @@ export function executeTaskLand(
 		landed = landing;
 	}
 	// Current plan.worktree is handled below with its leftOut/ignored drift checks; prune other already-merged runs.
-	for (const failure of pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId })) {
+	for (const failure of await pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId })) {
 		writeDiagnostic(`[dispatch] task worktree pruning preserved ${failure.runId}: ${failure.message}\n`);
 	}
 	pruneCompeteCheckpointRefs(plan.root);
@@ -614,13 +614,13 @@ export function landCardPinDrift(plan: TaskLandPlan, shown: LandCardPin): string
  * a running task, and removes the worktree when it seals the receipt, so this
  * keeps it.
  */
-export function landHeldTaskBranch(input: {
+export async function landHeldTaskBranch(input: {
 	worktree: TaskWorktree;
 	preview: TaskWorktreePreview;
 	shown: LandCardPin;
 	protectedPaths: ReadonlyArray<string>;
 	agentId?: string;
-}): { landed: string | null; destination: string } {
+}): Promise<{ landed: string | null; destination: string }> {
 	const drift = taskWorktreeChangedSincePreview(input.worktree, input.preview);
 	if (drift !== null) throw new Error(`task worktree ${input.worktree.runId} ${drift} since the card showed it`);
 	const plan = planTaskLand({
@@ -635,10 +635,12 @@ export function landHeldTaskBranch(input: {
 	const refusal = hostLandRefusal(plan, input.protectedPaths);
 	if (refusal !== null) throw new Error(refusal);
 	return {
-		landed: executeTaskLand(plan, {
-			keep: true,
-			...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
-		}).landed,
+		landed: (
+			await executeTaskLand(plan, {
+				keep: true,
+				...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
+			})
+		).landed,
 		destination: plan.destination,
 	};
 }
