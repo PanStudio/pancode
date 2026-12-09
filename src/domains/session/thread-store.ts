@@ -6,12 +6,14 @@
  * mutation runs under the catalog lock and revalidates what the caller observed; a header is durable before any
  * pointer names it.
  */
-import { join } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, normalize } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { readStateFileSync } from "../../core/state-boundary.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { type ThreadConfig, threadConfigIssue } from "../../core/thread-config.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { findSessionDir, readSessionMeta, SESSION_FILE_MODE } from "../../engine/session.js";
 import { sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
@@ -30,6 +32,7 @@ import type {
 	ThreadEdit,
 	ThreadForMember,
 	ThreadLinks,
+	ThreadResources,
 } from "./thread-contract.js";
 
 /** What the caller observed has moved on: the member changed goal, or the goal changed revision. Refresh and retry. */
@@ -89,6 +92,18 @@ function linksIssue(links: unknown): string | null {
 	return null;
 }
 
+function resourcesIssue(resources: unknown): string | null {
+	if (resources === undefined) return null;
+	if (!resources || typeof resources !== "object" || Array.isArray(resources)) return "resources is not an object";
+	const { folders } = resources as ThreadResources;
+	if (!Array.isArray(folders)) return "resources folders is not a list";
+	for (const folder of folders) {
+		if (typeof folder !== "string" || !isAbsolute(folder) || normalize(folder) !== folder || /.[\\/]$/.test(folder))
+			return "resources folder is not a canonical absolute path";
+	}
+	return new Set(folders).size === folders.length ? null : "resources folders repeat";
+}
+
 function threadIssue(value: unknown, id: string): string | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return "not an object";
 	const t = value as Partial<Thread>;
@@ -100,7 +115,9 @@ function threadIssue(value: unknown, id: string): string | null {
 	if (!DISPOSITIONS.has(t.disposition as string)) return "unknown disposition";
 	if (!Number.isSafeInteger(t.revision) || (t.revision as number) <= 0) return "revision is not a positive integer";
 	if (!isIso(t.createdAt) || !isIso(t.updatedAt)) return "timestamps are not ISO";
-	return linksIssue(t.links);
+	return (
+		linksIssue(t.links) ?? resourcesIssue(t.resources) ?? (t.config === undefined ? null : threadConfigIssue(t.config))
+	);
 }
 
 function loadThread(id: string): Thread | null {
@@ -217,7 +234,34 @@ function oneLine(text: string): string | null {
 	return line.length > 0 ? line : null;
 }
 
-function applyEdit(thread: Thread, edit: ThreadEdit, founder: boolean): Thread | null {
+/** An attached folder exists, is a directory, and is stored by its real path so two spellings never both attach. */
+function canonicalFolder(folder: string): string {
+	if (typeof folder !== "string" || !isAbsolute(folder)) throw new Error(`Folder is not an absolute path: ${folder}`);
+	let real: string;
+	try {
+		real = realpathSync(folder);
+	} catch (error) {
+		throw new Error(`Folder ${folder} cannot be attached: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	if (!statSync(real).isDirectory()) throw new Error(`Folder ${folder} is not a directory`);
+	return real;
+}
+
+function realOrNull(path: string): string | null {
+	try {
+		return realpathSync(path);
+	} catch {
+		// Missing or unreadable: the caller matches by the stored spelling instead.
+		return null;
+	}
+}
+
+/** The thread's folders; a thread recorded before folders were keeps its member's own cwd as home. */
+function foldersOf(thread: Thread, member: SessionMeta): string[] {
+	return thread.resources ? [...thread.resources.folders] : [canonicalFolder(member.cwd)];
+}
+
+function applyEdit(thread: Thread, edit: ThreadEdit, founder: boolean, member: SessionMeta): Thread | null {
 	switch (edit.kind) {
 		case "rename": {
 			const title = oneLine(edit.title);
@@ -243,13 +287,35 @@ function applyEdit(thread: Thread, edit: ThreadEdit, founder: boolean): Thread |
 			const { links: _prior, ...rest } = thread;
 			return Object.keys(links).length > 0 ? { ...rest, links } : rest;
 		}
+		case "attach": {
+			const folder = canonicalFolder(edit.folder);
+			const folders = foldersOf(thread, member);
+			return folders.includes(folder) ? null : { ...thread, resources: { folders: [...folders, folder] } };
+		}
+		case "detach": {
+			const folders = foldersOf(thread, member);
+			// A folder that no longer exists still detaches by the path it was attached under.
+			const at = folders.findIndex((folder) => folder === normalize(edit.folder) || folder === realOrNull(edit.folder));
+			if (at === -1) throw new Error(`Folder ${edit.folder} is not attached to this goal`);
+			folders.splice(at, 1);
+			return { ...thread, resources: { folders } };
+		}
+		case "config": {
+			const config: ThreadConfig = Object.fromEntries(
+				Object.entries(edit.config).filter(([, value]) => value !== undefined),
+			) as ThreadConfig;
+			const issue = threadConfigIssue(config);
+			if (issue !== null) throw new Error(`Invalid goal ${issue}`);
+			const { config: _prior, ...rest } = thread;
+			return Object.keys(config).length > 0 ? { ...rest, config } : rest;
+		}
 	}
 }
 
 export const editMemberGoal: EditMemberGoal = (expected, edit) =>
 	withCatalogLock(() => {
-		const { thread } = observed(expected);
-		const next = applyEdit(thread, edit, expected.threadId === `t_${expected.sessionId}`);
+		const { member, thread } = observed(expected);
+		const next = applyEdit(thread, edit, expected.threadId === `t_${expected.sessionId}`, member);
 		return next === null ? thread : save(next);
 	});
 

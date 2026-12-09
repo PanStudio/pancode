@@ -6,7 +6,10 @@
  * A thread is an operator goal that owns 1..n sessions. Session `meta.json` `threadId` is the sole membership
  * pointer; absent means the implicit singleton `t_<ownSessionId>`.
  */
+import type { ThreadConfig } from "../../core/thread-config.js";
 import type { SessionMeta } from "./contract.js";
+
+export type { ThreadConfig };
 
 export type Disposition = "open" | "parked" | "settled" | "archived";
 
@@ -15,6 +18,14 @@ export type ThreadLinks = {
 	forge?: { host: string; owner: string; repo: string; kind: "pr" | "issue"; number: number };
 	plan?: { sessionId: string; rootId: string };
 };
+
+/**
+ * Folders the thread works in: absolute, canonical, unique. `folders[0]` is home (its sessions' cwd and the source of
+ * project `.pancode/` settings); every other folder is a full workspace root with the same read and write authority.
+ * An empty list is a thread with no folder, which runs in its own scratch directory. An absent `resources` is a
+ * thread whose sessions keep their own cwd, as before folders were recorded.
+ */
+export type ThreadResources = { folders: string[] };
 
 /** `pancodeStateDir()/threads/<id>.json`, v1. A synthetic header that was never written has revision 0. */
 export type Thread = {
@@ -28,6 +39,9 @@ export type Thread = {
 	createdAt: string;
 	updatedAt: string;
 	links?: ThreadLinks;
+	resources?: ThreadResources;
+	/** Panos settings for this thread, layered above the project's local settings. */
+	config?: ThreadConfig;
 };
 
 /** What the caller observed: a member, its effective goal and that goal's revision. Stale observations are refused. */
@@ -44,7 +58,13 @@ export type ThreadEdit =
 	| { kind: "semantic"; title: string }
 	| { kind: "goal"; goal: string }
 	| { kind: "disposition"; value: Disposition }
-	| { kind: "links"; links: ThreadLinks };
+	| { kind: "links"; links: ThreadLinks }
+	/** An existing directory, canonicalized; the first folder of a thread with none becomes home. */
+	| { kind: "attach"; folder: string }
+	/** Detaching home makes the next folder home; detaching the last leaves the thread with no folder. */
+	| { kind: "detach"; folder: string }
+	/** Replaces the whole thread config; an empty object removes it. */
+	| { kind: "config"; config: ThreadConfig };
 
 export type ThreadRun = {
 	runId: string;
