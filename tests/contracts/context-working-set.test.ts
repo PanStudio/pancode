@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
-import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it, type TestContext } from "node:test";
 import { decodeHTML } from "entities";
 import { marked, type Tokens } from "marked";
 import { Type } from "typebox";
@@ -22,6 +22,7 @@ import { scanTelemetrySegment } from "../../src/core/telemetry/segment.js";
 import { runBootstrap } from "../../src/domains/context/bootstrap.js";
 import { acceptHandbookProposal, proposalId } from "../../src/domains/context/bootstrap-proposals.js";
 import type { LiveBudgetView } from "../../src/domains/context/budget/live-view.js";
+import { setCodewikiInProcessForTesting } from "../../src/domains/context/codewiki/coordinator.js";
 import {
 	applyInitImplications,
 	bootstrapInputFromInitOptions,
@@ -139,6 +140,9 @@ function useScratchProject(prefix: string): void {
 		env.restore();
 	});
 }
+
+before(() => setCodewikiInProcessForTesting(true));
+after(() => setCodewikiInProcessForTesting(false));
 
 const AT = "2026-09-21T09:00:00.000Z";
 

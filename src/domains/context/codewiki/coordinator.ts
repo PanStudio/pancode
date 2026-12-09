@@ -33,6 +33,11 @@ const NAV_WORKER_IDLE_MS = 5 * 60_000;
  */
 const CODEWIKI_FOREIGN_LEASE_MS = 60_000;
 const workspaceTails = new Map<string, Promise<void>>();
+let inProcessForTesting = false;
+
+export function setCodewikiInProcessForTesting(enabled: boolean): void {
+	inProcessForTesting = enabled;
+}
 
 function buildWorkerUrl(): URL {
 	if (!import.meta.url.endsWith(".ts")) return new URL("./codewiki/build-worker.js", import.meta.url);
@@ -73,6 +78,10 @@ async function executeInWorker(
 	signal?: AbortSignal,
 ): Promise<CodewikiBuildWorkerOutcome> {
 	signal?.throwIfAborted();
+	if (inProcessForTesting) {
+		const { executeCodewikiBuildOutcome } = await import("./build-operation.js");
+		return executeCodewikiBuildOutcome(request, onProgress ? { onProgress } : {});
+	}
 	const worker = startBuildWorker({ request });
 	let exited = false;
 	const exit = new Promise<void>((resolve) => {

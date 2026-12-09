@@ -282,7 +282,7 @@ describe("bash-exec-settlement", () => {
 			const dir = mkdtempSync(join(tmpdir(), "pancode-bash-deadline-"));
 			const marker = join(dir, "started");
 			const controller = new AbortController();
-			const deadlineAt = performance.now() + 1_000;
+			const deadlineAt = performance.now() + 700;
 			setRunDeadline(deadlineAt);
 			// The run's shutdown abort, armed before the command's timer as `--timeout` arms its timer at boot.
 			setTimeout(() => controller.abort(), Math.ceil(deadlineAt - performance.now()));
@@ -332,7 +332,7 @@ describe("bash-exec-settlement", () => {
 
 		// FX-32: a hung command held a lane for minutes with no output; safety.limits.bashIdleSeconds (off by default) ends it.
 		it("stops a silent, CPU-idle command as a typed idle timeout and spares one that keeps the CPU busy", async () => {
-			const idle = await bashTool.run({ command: "echo started; sleep 30", timeout_ms: 3_600_000 }, { bashIdleMs: 400 });
+			const idle = await bashTool.run({ command: "echo started; sleep 30", timeout_ms: 3_600_000 }, { bashIdleMs: 250 });
 			strictEqual(idle.kind, "error");
 			if (idle.kind !== "error") return;
 			strictEqual(idle.details?.outcome, "timeout");
@@ -343,16 +343,16 @@ describe("bash-exec-settlement", () => {
 				/started[\s\S]*stopped as idle \(safety\.limits\.bashIdleTimeoutMs\)[\s\S]*next call runs normally/u,
 			);
 			if (process.platform !== "linux") return;
-			// Silent for five idle windows, but busy: CPU in the process tree counts as activity.
+			// Silent for four idle windows, but busy: CPU in the process tree counts as activity.
 			const busy = await bashTool.run(
-				{ command: "end=$((SECONDS+2)); while [ $SECONDS -lt $end ]; do :; done; echo done" },
-				{ bashIdleMs: 400 },
+				{ command: "end=$((SECONDS+1)); while [ $SECONDS -lt $end ]; do :; done; echo done" },
+				{ bashIdleMs: 250 },
 			);
 			strictEqual(busy.kind, "ok", busy.kind === "error" ? busy.message : "");
 			// The shell leaves a silent, busy child holding stdout and exits: once the shell is reaped the child still counts.
 			const orphan = await bashTool.run(
-				{ command: "(end=$((SECONDS+2)); while [ $SECONDS -lt $end ]; do :; done; echo done) & exit 0" },
-				{ bashIdleMs: 400 },
+				{ command: "(end=$((SECONDS+1)); while [ $SECONDS -lt $end ]; do :; done; echo done) & exit 0" },
+				{ bashIdleMs: 250 },
 			);
 			strictEqual(orphan.kind, "ok", orphan.kind === "error" ? orphan.message : "");
 			match(JSON.stringify(orphan), /done/u);
@@ -360,10 +360,10 @@ describe("bash-exec-settlement", () => {
 
 		// u90: a hung test run is not tick-silent, its timers still wake; under 1% of one core across the window is idle.
 		it("stops a silent command that wakes every 500 ms as idle", { timeout: 60_000 }, async () => {
-			// Each wake spins 2 ms, 0.4% of one core: its tick count moves every few seconds, inside every idle window, so only
+			// Each wake spins 0.5 ms per 250 ms (~0.2% of one core): its tick count moves inside every idle window, so only
 			// the share of a core can call it idle, and the stop names that share as its cause.
-			const waker = `${JSON.stringify(process.execPath)} -e 'setInterval(() => { const end = performance.now() + 2; while (performance.now() < end); }, 500)'`;
-			const idle = await bashTool.run({ command: waker, timeout_ms: 30_000 }, { bashIdleMs: 6_000 });
+			const waker = `${JSON.stringify(process.execPath)} -e 'setInterval(() => { const end = performance.now() + 0.5; while (performance.now() < end); }, 250)'`;
+			const idle = await bashTool.run({ command: waker, timeout_ms: 30_000 }, { bashIdleMs: 1_500 });
 			strictEqual(idle.kind, "error");
 			if (idle.kind !== "error") return;
 			strictEqual(idle.details?.timedOutBy, "idle", idle.message);
@@ -724,10 +724,10 @@ describe("bash-output-cap", () => {
 	});
 
 	it("says a non-test timeout stopped only that command and leaves the shell usable", async () => {
-		const result = await bashTool.run({ command: "sleep 5 > /dev/null", timeout_ms: 1500 });
+		const result = await bashTool.run({ command: "sleep 5 > /dev/null", timeout_ms: 350 });
 		strictEqual(result.kind, "error");
 		if (result.kind !== "error") return;
-		match(result.message, /ran past its own 1\.5 s \(1500 ms\) timeout and was stopped/u);
+		match(result.message, /ran past its own 350 ms timeout and was stopped/u);
 		match(result.message, /printed nothing/u);
 		match(result.message, /bash tool still works/u);
 		ok(!/Validation did not finish|Narrow the test selection/u.test(result.message));
