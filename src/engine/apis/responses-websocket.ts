@@ -133,7 +133,12 @@ function armIdle(key: string, lane: Lane): void {
  */
 export function keepResponsesWebSocketSession(flavor: ResponsesWebSocketFlavor, session: string): void {
 	const prefix = `${healthKey(flavor, session)}\n`;
-	for (const [key, lane] of lanes) if (key.startsWith(prefix) && !lane.busy) armIdle(key, lane);
+	for (const [key, lane] of lanes) if (key.startsWith(prefix) && !lane.busy && !spent(lane)) armIdle(key, lane);
+}
+
+/** A lane the next request would replace: past the socket age limit, or closed by the provider. */
+function spent(lane: Lane): boolean {
+	return performance.now() - lane.createdAt > MAX_SOCKET_AGE_MS || lane.socket.readyState !== OPEN;
 }
 
 /** #427 AC4: forget a session's sockets and cooldown, as an auth reset does once a credential is refreshed. */
@@ -540,11 +545,7 @@ export function responsesWebSocketFetch(options: ResponsesWebSocketFetchOptions)
 		// One request in flight per socket: an overlapping call of the same session gets a socket of its own.
 		const shared = laneKey !== undefined && lane?.busy !== true;
 		if (lane?.busy) lane = undefined;
-		else if (
-			lane &&
-			laneKey &&
-			(performance.now() - lane.createdAt > MAX_SOCKET_AGE_MS || lane.socket.readyState !== OPEN)
-		) {
+		else if (lane && laneKey && spent(lane)) {
 			retire(laneKey, lane, "connection_age_limit");
 			lane = undefined;
 		}
