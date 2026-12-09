@@ -50,6 +50,10 @@ export function createAppOverlays(scope: ApplicationScope) {
 	const { editorSubmit, interactiveTickers, resetTranscript, adoptExistingConversation, suspendTerminalAsync } =
 		scope.appEditor;
 	scope.overlayLifecycle = createOverlayLifecycle({
+		goalRows: (sessions) => {
+			if (!scope.goalNav) throw new Error("goals are unavailable without a session");
+			return scope.goalNav.rowsFor(sessions);
+		},
 		// While the game is paused for a card, its phrase is held back from the card.
 		openAskUserOverlay: (host, card) =>
 			openAskUserOverlay(host, {

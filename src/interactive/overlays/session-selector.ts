@@ -3,8 +3,10 @@
 import { basename } from "node:path";
 import { tierPolicy } from "../../core/presentation-tier.js";
 import type { SessionContract, SessionListing, SessionMeta, UnreadableSession } from "../../domains/session/index.js";
+import type { ThreadRow, ThreadState } from "../../domains/session/thread-contract.js";
 import type { TuiMouseEvent, TuiMouseEventResult } from "../../engine/tui.js";
 import {
+	fuzzyMatch,
 	getKeybindings,
 	Input,
 	matchesKey,
@@ -77,6 +79,7 @@ class SessionSelectList extends SelectList {
 		private readonly sessionItems: SessionItem[],
 		private readonly visibleSessions: number,
 		private readonly hasUnreadable: boolean,
+		private readonly unit: string,
 	) {
 		super(sessionItems, visibleSessions, DEFAULT_SELECT_THEME);
 	}
@@ -112,7 +115,7 @@ class SessionSelectList extends SelectList {
 			rows.push(
 				positionRow(
 					theme,
-					{ start: start + 1, end, total: this.sessionItems.length, unit: "sessions", keys: ["PgUp/PgDn page"] },
+					{ start: start + 1, end, total: this.sessionItems.length, unit: this.unit, keys: ["PgUp/PgDn page"] },
 					width,
 				),
 			);
@@ -173,15 +176,23 @@ const SESSION_STATUS_LEGEND_WITH_UNREADABLE = [SESSION_STATUS.open, SESSION_STAT
 	.map((status) => `${status.glyph} ${status.meaning}`)
 	.join(` ${GLYPH.sep} `);
 
+/**
+ * The session's folder: its leaf, or the whole recorded path when it is not the current session's folder, so resuming
+ * across folders is visible before it happens.
+ */
+function folderLabel(meta: SessionMeta, currentCwd?: string): string {
+	const crosses = currentCwd !== undefined && meta.cwd !== undefined && meta.cwd !== currentCwd;
+	return sanitizeCallTargetText(meta.cwd ? (crosses ? meta.cwd : basename(meta.cwd)) : "") || "no folder";
+}
+
 /** The turn count, folder and route; `status` leads with the marker alone or with its meaning in words. */
-function metaStrip(meta: SessionMeta, status: "glyph" | "words"): string {
+function metaStrip(meta: SessionMeta, status: "glyph" | "words", currentCwd?: string): string {
 	const open = liveSessionOwner(meta) ? SESSION_STATUS.open : SESSION_STATUS.closed;
 	const count = typeof meta.messageCount === "number" ? meta.messageCount : 0;
 	const countLabel = count === 1 ? "1 turn" : `${count} turns`;
 	const lead = status === "glyph" ? [`${open.glyph} ${countLabel}`] : [`${open.glyph} ${open.word}`, countLabel];
-	const folder = sanitizeCallTargetText(meta.cwd ? basename(meta.cwd) : "") || "no folder";
 	// meta.json describes the session, not its spend; the picker shows no spend (#434).
-	return [...lead, folder, shortConnection(meta)].join(` ${GLYPH.sep} `);
+	return [...lead, folderLabel(meta, currentCwd), shortConnection(meta)].join(` ${GLYPH.sep} `);
 }
 
 /** What the detailed tier adds for the selection: the id `--resume` takes, the whole folder, and the open state. */
@@ -225,21 +236,138 @@ function unreadableSessionItem(session: UnreadableSession, now: number): Session
  * The saved name, first message or fallback identity stays visible as metadata yields.
  * Keep the canonical ID as the selection value, independent of display text.
  */
-function buildSessionItems(entries: ReadonlyArray<PickerSessionEntry>, now: number = Date.now()): SessionItem[] {
-	return entries.map((entry) => {
-		if (entry.kind === "unreadable") return unreadableSessionItem(entry.session, now);
-		const { meta } = entry;
-		const labels = meta.labels?.map(sanitizeCallTargetText).filter(Boolean).join(", ");
-		const labelText = labels ? `labels: ${labels}` : "";
-		const join = (strip: string): string => [strip, labelText].filter(Boolean).join(` ${GLYPH.sep} `);
-		return {
-			value: meta.id,
-			label: previewLine(meta),
-			description: join(metaStrip(meta, "glyph")),
-			status: join(metaStrip(meta, "words")),
-			facts: sessionFacts(meta),
-			when: relative(meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt, now, { fallback: GLYPH.none }),
-		};
+function sessionItem(meta: SessionMeta, now: number, currentCwd?: string): SessionItem {
+	const labels = meta.labels?.map(sanitizeCallTargetText).filter(Boolean).join(", ");
+	const labelText = labels ? `labels: ${labels}` : "";
+	const join = (strip: string): string => [strip, labelText].filter(Boolean).join(` ${GLYPH.sep} `);
+	return {
+		value: meta.id,
+		label: previewLine(meta),
+		description: join(metaStrip(meta, "glyph", currentCwd)),
+		status: join(metaStrip(meta, "words", currentCwd)),
+		facts: sessionFacts(meta),
+		when: relative(activityAt(meta), now, { fallback: GLYPH.none }),
+	};
+}
+
+function buildSessionItems(entries: ReadonlyArray<PickerSessionEntry>, now: number): SessionItem[] {
+	return entries.map((entry) =>
+		entry.kind === "unreadable" ? unreadableSessionItem(entry.session, now) : sessionItem(entry.meta, now),
+	);
+}
+
+function activityAt(meta: SessionMeta): string {
+	return meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? "";
+}
+
+/** A goal the picker lists: its row and its resumable members, most recently active first. */
+interface PickerGoal {
+	row: ThreadRow;
+	members: SessionMeta[];
+}
+
+/** Multi-member goal rows select by this prefix, never a session id, so they never reach `onResume`. */
+const GOAL_VALUE_PREFIX = "goal:";
+const GOAL_STATE_ORDER: readonly ThreadState[] = ["Needs you", "Active", "Parked", "Settled"];
+
+/** Newest first; ties keep their order. */
+function byRecency(a: string, b: string): number {
+	return a === b ? 0 : a > b ? -1 : 1;
+}
+
+/**
+ * Goals in list order: the current goal, then by state, then by latest member activity. Archived goals and goals
+ * with no resumable member are not listed.
+ */
+function pickerGoals(rows: readonly ThreadRow[]): PickerGoal[] {
+	return rows
+		.flatMap((row) => {
+			if (row.state === "Archived") return [];
+			const members = row.members
+				.filter((meta) => meta.hasModelTurn !== false)
+				.sort((a, b) => byRecency(activityAt(a), activityAt(b)));
+			return members.length > 0 ? [{ row, members }] : [];
+		})
+		.sort(
+			(a, b) =>
+				Number(b.row.current) - Number(a.row.current) ||
+				GOAL_STATE_ORDER.indexOf(a.row.state) - GOAL_STATE_ORDER.indexOf(b.row.state) ||
+				byRecency(activityAt(a.members[0] as SessionMeta), activityAt(b.members[0] as SessionMeta)),
+		);
+}
+
+/** Every token is in the title, literally or as a fuzzy subsequence; an empty query matches. */
+function titleMatches(title: string, tokens: readonly string[]): boolean {
+	const lower = title.toLowerCase();
+	return tokens.every((token) => lower.includes(token.toLowerCase()) || fuzzyMatch(token, title).matches);
+}
+
+/** A goal's own row: its title, then its state, reason, member count and, across folders, folder count. */
+function goalItem(goal: PickerGoal, now: number, currentCwd?: string): SessionItem {
+	const { row, members } = goal;
+	const single = members.length === 1 ? members[0] : undefined;
+	const folders = new Set(members.map((meta) => meta.cwd ?? ""));
+	const strip = [
+		row.state,
+		sanitizeCallTargetText(row.reason),
+		members.length === 1 ? "1 session" : `${members.length} sessions`,
+		folders.size > 1 ? `${folders.size} folders` : "",
+		single ? folderLabel(single, currentCwd) : "",
+	]
+		.filter(Boolean)
+		.join(` ${GLYPH.sep} `);
+	const id = sanitizeCallTargetText(row.id) || "unknown";
+	return {
+		value: single ? single.id : `${GOAL_VALUE_PREFIX}${row.id}`,
+		label: sanitizeCallTargetText(row.title) || "Untitled goal",
+		description: strip,
+		status: strip,
+		facts: single
+			? sessionFacts(single)
+			: [
+					{ label: "goal", value: id, fit: "clip" },
+					{ label: "folders", value: [...folders].map(sanitizeCallTargetText).join(", ") || "no folder", fit: "clip" },
+					{ label: "state", value: strip, fit: "clip" },
+				],
+		when: relative(activityAt(members[0] as SessionMeta), now, { fallback: GLYPH.none }),
+	};
+}
+
+/** Members sit indented under their goal and select by their own session id. */
+function memberItem(meta: SessionMeta, now: number, currentCwd?: string): SessionItem {
+	const item = sessionItem(meta, now, currentCwd);
+	return { ...item, label: `  ${item.label}`, description: `  ${item.description ?? ""}` };
+}
+
+/**
+ * The goal rows a query keeps. A title hit shows the goal, its members when expanded; a goal matched only through
+ * members shows expanded with just those members.
+ */
+function buildGoalItems(
+	goals: readonly PickerGoal[],
+	query: string,
+	expanded: ReadonlySet<string>,
+	now: number,
+	currentCwd?: string,
+): SessionItem[] {
+	const tokens = query.trim().split(/\s+/u).filter(Boolean);
+	return goals.flatMap((goal) => {
+		const titleHit = titleMatches(goal.row.title, tokens);
+		const matched = new Set(
+			titleHit
+				? goal.members.map((meta) => meta.id)
+				: filterPickerEntries(
+						goal.members.map((meta) => ({ kind: "session" as const, meta })),
+						query,
+					).map(pickerEntryId),
+		);
+		if (matched.size === 0) return [];
+		const head = goalItem(goal, now, currentCwd);
+		if (goal.members.length === 1 || (titleHit && !expanded.has(goal.row.id))) return [head];
+		return [
+			head,
+			...goal.members.filter((meta) => matched.has(meta.id)).map((meta) => memberItem(meta, now, currentCwd)),
+		];
 	});
 }
 
@@ -251,6 +379,11 @@ export interface OpenSessionOverlayDeps {
 	onClose: () => void;
 	/** Prefills the search box, so `/resume <id>` that missed opens already filtered. */
 	initialQuery?: string;
+	/**
+	 * The goals that own the listing's sessions, possibly with members from other folders. Present, the picker lists
+	 * goals and expands a multi-member goal to its sessions; absent or failing, it lists sessions.
+	 */
+	goalRows?: (sessions: readonly SessionMeta[]) => readonly ThreadRow[];
 }
 
 /**
@@ -293,12 +426,22 @@ function createSessionOverlayBox(
 	entries: ReadonlyArray<PickerSessionEntry>,
 	onSelect: (sessionId: string) => void,
 	onClose: () => void,
-	options: { escapeGraceMs?: number; initialQuery?: string; requestRender?: () => void } = {},
+	options: {
+		escapeGraceMs?: number;
+		initialQuery?: string;
+		requestRender?: () => void;
+		/** Listed goals replace the readable sessions; unreadable entries follow them. */
+		goals?: readonly PickerGoal[];
+		/** The current session's folder; members recorded elsewhere show their whole path. */
+		currentCwd?: string;
+	} = {},
 ): FocusBox & { dispose(): void; escapeLayers(): EscapeLayers } {
 	const input = new Input();
 	const noMatchView = new Text("");
-	const allEntries = [...entries];
-	let filtered = [...entries];
+	const { goals, currentCwd } = options;
+	const allEntries = goals ? entries.filter((entry) => entry.kind === "unreadable") : [...entries];
+	const expanded = new Set<string>();
+	let items: SessionItem[] = [];
 	let lastQuery = "";
 	let selectedSessionId: string | undefined;
 	// Sessions the dock has room for: one or two rows each (by tier) under the
@@ -306,7 +449,7 @@ function createSessionOverlayBox(
 	// the selection's facts; never more than a page of the tier. Zero means the
 	// frame has not said yet, so the page cap stands.
 	let visibleBudget = sessionPageCap();
-	let list = buildList(filtered);
+	let list = buildList();
 	let pendingEscape = "";
 	let pendingEscapeTimer: ReturnType<typeof setTimeout> | null = null;
 	const box = new FocusBox(input, { onInput: handleInput }) as FocusBox & {
@@ -359,17 +502,22 @@ function createSessionOverlayBox(
 	}
 	return box;
 
-	function buildList(entries: ReadonlyArray<PickerSessionEntry>): SelectList {
-		const items = buildSessionItems(entries);
+	function buildList(): SelectList {
+		const now = Date.now();
+		const shown = filterPickerEntries(allEntries, lastQuery);
+		items = [
+			...(goals ? buildGoalItems(goals, lastQuery, expanded, now, currentCwd) : []),
+			...buildSessionItems(shown, now),
+		];
 		const visible = Math.min(visibleBudget, Math.max(1, items.length || 1));
 		const list = new SessionSelectList(
 			items,
 			visible,
-			entries.some((entry) => entry.kind === "unreadable"),
+			shown.some((entry) => entry.kind === "unreadable"),
+			goals ? "rows" : "sessions",
 		);
 		list.onSelect = (item: SelectItem): void => {
-			onSelect(item.value);
-			closeOverlay();
+			choose(item.value);
 		};
 		list.onCancel = (): void => {
 			escapeOnce();
@@ -380,9 +528,9 @@ function createSessionOverlayBox(
 	function rebuildChildren(): void {
 		box.clear();
 		box.addChild(input);
-		if (filtered.length === 0) {
+		if (items.length === 0) {
 			// With nothing to filter, the miss is not the filter's: say the list is empty instead of offering to clear it.
-			const none = allEntries.length === 0;
+			const none = allEntries.length === 0 && !goals?.length;
 			noMatchView.setText(
 				emptyState(
 					pancodeTheme(),
@@ -403,9 +551,8 @@ function createSessionOverlayBox(
 	function applyFilter(): void {
 		// Keep identity through reordering and an empty-result query/undo.
 		selectedSessionId = list.getSelectedItem()?.value ?? selectedSessionId;
-		filtered = filterPickerEntries(allEntries, lastQuery);
-		list = buildList(filtered);
-		const selectedIndex = filtered.findIndex((entry) => pickerEntryId(entry) === selectedSessionId);
+		list = buildList();
+		const selectedIndex = items.findIndex((item) => item.value === selectedSessionId);
 		if (selectedIndex >= 0) list.setSelectedIndex(selectedIndex);
 		selectedSessionId = list.getSelectedItem()?.value ?? selectedSessionId;
 		rebuildChildren();
@@ -413,14 +560,25 @@ function createSessionOverlayBox(
 
 	function commitSelection(): void {
 		const selected = list.getSelectedItem();
-		if (!selected) return;
-		onSelect(selected.value);
-		closeOverlay();
+		if (selected) choose(selected.value);
+	}
+
+	/** A multi-member goal toggles its members in place; any other row resumes its exact session. */
+	function choose(value: string): void {
+		if (!value.startsWith(GOAL_VALUE_PREFIX)) {
+			onSelect(value);
+			closeOverlay();
+			return;
+		}
+		const id = value.slice(GOAL_VALUE_PREFIX.length);
+		if (!expanded.delete(id)) expanded.add(id);
+		applyFilter();
+		options.requestRender?.();
 	}
 
 	function moveSelectionByPage(direction: -1 | 1): void {
 		const selected = list.getSelectedItem();
-		const currentIndex = selected ? filtered.findIndex((entry) => pickerEntryId(entry) === selected.value) : 0;
+		const currentIndex = selected ? items.findIndex((item) => item.value === selected.value) : 0;
 		const targetIndex = currentIndex + direction * visibleBudget;
 		list.setSelectedIndex(targetIndex);
 		box.invalidate();
@@ -504,6 +662,20 @@ function createSessionOverlayBox(
 	}
 }
 
+/** The listing's goals, or undefined so the picker lists sessions as it does without a goal provider. */
+function readGoals(
+	goalRows: OpenSessionOverlayDeps["goalRows"],
+	sessions: readonly SessionMeta[],
+): PickerGoal[] | undefined {
+	if (!goalRows) return undefined;
+	try {
+		return pickerGoals(goalRows(sessions));
+	} catch {
+		// A goal store that cannot answer must not cost the operator the session list.
+		return undefined;
+	}
+}
+
 export function openSessionOverlay(tui: TUI, deps: OpenSessionOverlayDeps): OverlayHandle {
 	const listed =
 		deps.listing ??
@@ -521,6 +693,8 @@ export function openSessionOverlay(tui: TUI, deps: OpenSessionOverlayDeps): Over
 			return aAt === bAt ? pickerEntryId(a).localeCompare(pickerEntryId(b)) : aAt > bAt ? -1 : 1;
 		});
 	}
+	const goals = readGoals(deps.goalRows, listed.sessions);
+	const currentCwd = goals ? deps.session.current()?.cwd : undefined;
 	const box = createSessionOverlayBox(
 		entries,
 		(sessionId) => deps.onResume(sessionId),
@@ -528,6 +702,8 @@ export function openSessionOverlay(tui: TUI, deps: OpenSessionOverlayDeps): Over
 		{
 			...(deps.initialQuery !== undefined ? { initialQuery: deps.initialQuery } : {}),
 			requestRender: () => tui.requestRender(),
+			...(goals ? { goals } : {}),
+			...(currentCwd !== undefined ? { currentCwd } : {}),
 		},
 	);
 	const handle = showPancodeOverlayFrame(tui, box, {

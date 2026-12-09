@@ -271,6 +271,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get startNewSession() {
 			return startNewSession;
 		},
+		get goalNav() {
+			return goalNav;
+		},
 		get sidebarNav() {
 			return sidebarNav;
 		},

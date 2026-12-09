@@ -20,9 +20,11 @@ import {
 	type SessionEntry,
 	type SessionListing,
 	SessionLiveError,
+	type SessionMeta,
 	UnreadableSessionError,
 } from "../domains/session/index.js";
 import { resolveSessionTarget } from "../domains/session/names.js";
+import type { ThreadRow } from "../domains/session/thread-contract.js";
 import type { TelemetryContract } from "../domains/telemetry/index.js";
 import type { ApplicationInputTui } from "../engine/tui.js";
 import { liveSessionOwner } from "../lib/heartbeat/live-owner.js";
@@ -64,7 +66,7 @@ export interface OverlaySessionLifecycleDeps {
 	 * Mint a fresh session, the same hook `/new` uses. `/handoff` needs the one
 	 * session-creation path the orchestrator owns rather than a second one.
 	 */
-	onNewSession?(): void;
+	onNewSession?(input?: { threadId?: string }): void;
 	/** The session's settled decision board, which wins over extracted decisions. */
 	getDecisionBoard?(): ReadonlyArray<DecisionLedgerEntry>;
 	absorbFlow?: HandoffServiceDeps["absorbFlow"];
@@ -94,6 +96,8 @@ export interface OverlaySessionLifecycleDeps {
 	stderr(text: string): void;
 	notify(level: NotificationLevel, text: string, key?: string): void;
 	openSessionOverlay?: typeof openSessionOverlay;
+	/** The goals owning the `/resume` listing's sessions; absent, the picker lists sessions. */
+	goalRows?: (sessions: readonly SessionMeta[]) => readonly ThreadRow[];
 	openTreeOverlay?: typeof openTreeOverlay;
 	openMessagePickerOverlay?: typeof openMessagePickerOverlay;
 	openCwdFallbackOverlay?: typeof openCwdFallbackOverlay;
@@ -339,11 +343,34 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			if ("miss" in match) emitCommandNotice(deps.getSlashNotice(), "warn", "resume", match.miss);
 		}
 		deps.transitions.state = "resume";
+		const goalRows = deps.goalRows;
+		let goalMembers: readonly SessionMeta[] = [];
 		deps.transitions.handle = openResumeOverlay(deps.tui, {
 			session,
 			listing: listed,
 			...(target !== undefined ? { initialQuery: target } : {}),
-			onResume: (sessionId) => void resumeSession(session, sessionId, preResumeSessionId, listed),
+			...(goalRows
+				? {
+						goalRows: (sessions: readonly SessionMeta[]) => {
+							const rows = goalRows(sessions);
+							goalMembers = rows.flatMap((row) => row.members);
+							return rows;
+						},
+					}
+				: {}),
+			onResume: (sessionId) => {
+				// A member recorded in another folder is not in this folder's listing; adding it keeps the
+				// live-owner refusal in resumeSession seeing the session it is about to open.
+				const member = listed.sessions.some((meta) => meta.id === sessionId)
+					? undefined
+					: goalMembers.find((meta) => meta.id === sessionId);
+				void resumeSession(
+					session,
+					sessionId,
+					preResumeSessionId,
+					member ? { ...listed, sessions: [...listed.sessions, member] } : listed,
+				);
+			},
 			onClose: () => {
 				deps.transitions.close();
 				queueMicrotask(() => {

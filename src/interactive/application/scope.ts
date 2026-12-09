@@ -22,6 +22,7 @@ import type { createInteractiveSubscriptions } from "../interactive-subscription
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
 import type { createSessionFileRecorder } from "../session-file.js";
 import type { SessionTranscript } from "../session-transcript.js";
+import type { GoalNav } from "../sidebar-goals.js";
 import type { SidebarNavController } from "../sidebar-nav.js";
 import type { SidebarRail } from "../sidebar-rail.js";
 import type { TerminalLease } from "../terminal-lease.js";
@@ -107,6 +108,8 @@ export interface ApplicationScope {
 	readonly startNewSession: (input?: { threadId?: string }) => Promise<void>;
 	/** Layout-independent Sidebar C controller shared by future rail/drawer views and keyboard/menu paths. */
 	readonly sidebarNav: SidebarNavController;
+	/** Goal navigation, shared by the rail and `/resume`; null without a session contract. */
+	readonly goalNav: GoalNav | null;
 	/** Managed-window Projects/Fleet side rail when host-eligible; null otherwise. */
 	readonly sidebarRail: SidebarRail | null;
 

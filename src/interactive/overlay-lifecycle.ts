@@ -11,7 +11,7 @@ import { createOverlayModelSelectors } from "./overlay-model-selectors.js";
 import type { OverlayPermissionLifecycle } from "./overlay-permission-lifecycle.js";
 import type { HubOpenRequest } from "./overlay-resource-openers.js";
 import { createOverlayResourceOpeners } from "./overlay-resource-openers.js";
-import { createOverlaySessionLifecycle } from "./overlay-session-lifecycle.js";
+import { createOverlaySessionLifecycle, type OverlaySessionLifecycleDeps } from "./overlay-session-lifecycle.js";
 import { createOverlayTransitions } from "./overlay-transitions.js";
 import type { PermissionOverlayBodyHandle } from "./permission-overlay.js";
 
@@ -81,6 +81,8 @@ function interopProposalsFor(
 
 export interface OverlayLifecycleRuntimeDeps {
 	onOverlayClosed?: () => void;
+	/** Goal rows for `/resume`; the picker lists sessions flat when this is absent or throws. */
+	goalRows?: OverlaySessionLifecycleDeps["goalRows"];
 	/** Monotonic milliseconds; stamps each permission card's open time. Defaults to `performance.now`. */
 	now?: () => number;
 	/** Wall-clock ms of the operator's last keystroke; a lapsed question window latches "away" until the next one. */
@@ -502,6 +504,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.onResumeSession ? { onResumeSession: deps.app.onResumeSession } : {}),
 		...(deps.app.onForkSession ? { onForkSession: deps.app.onForkSession } : {}),
 		...(deps.app.onNewSession ? { onNewSession: deps.app.onNewSession } : {}),
+		...(deps.goalRows ? { goalRows: deps.goalRows } : {}),
 		...(deps.app.getDecisionBoard ? { getDecisionBoard: deps.app.getDecisionBoard } : {}),
 		...(deps.app.absorbFlow ? { absorbFlow: deps.app.absorbFlow } : {}),
 		terminal: deps.terminal,
