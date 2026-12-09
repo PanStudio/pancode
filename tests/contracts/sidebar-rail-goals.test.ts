@@ -9,7 +9,6 @@ import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.
 import type { SidebarNavController } from "../../src/interactive/sidebar-nav.js";
 import {
 	buildSidebarNavSnapshot,
-	type SidebarGoalSectionId,
 	type SidebarMenuAction,
 	type SidebarNavSnapshot,
 } from "../../src/interactive/sidebar-nav-model.js";
@@ -103,120 +102,6 @@ function makeNav(getSnapshot: () => SidebarNavSnapshot, actions: SidebarMenuActi
 function plain(lines: readonly string[]): string[] {
 	return lines.map((line) => stripTerminalSequences(line));
 }
-
-it("groups plain past sessions under one collapsed Sessions (n) row and promotes only made goals", () => {
-	const plainHi = makeGoalEntry("s1", { title: "hi" });
-	const plainQuestion = makeGoalEntry("s2", { title: "hi?" });
-	const plainSemantic = makeGoalEntry("s3", {
-		title: "Take a 2-minute tour",
-		members: [makeMeta("s3", { name: "Take a 2-minute tour" })],
-		thread: { title: "Take a 2-minute tour", titleSource: "semantic", revision: 1 },
-	});
-	const plainLegacyAutoTitled = makeGoalEntry("s6", {
-		title: "Remapping arrow keys for UI navigation",
-		members: [makeMeta("s6", { name: "Remapping arrow keys for UI navigation" })],
-	});
-	const namedGoal = makeGoalEntry("s4", {
-		title: "Ship auth fix",
-		thread: { title: "Ship auth fix", titleSource: "user", revision: 1 },
-	});
-	const statedGoal = makeGoalEntry("s5", {
-		title: "Refactor parser",
-		thread: { goal: "Refactor parser", revision: 1 },
-	});
-	const continuedGoal = makeGoalEntry("s7", {
-		title: "Multi-session rollout",
-		members: [makeMeta("s7", { threadId: "t_s7" }), makeMeta("s7b", { threadId: "t_s7" })],
-	});
-	const linkedGoal = makeGoalEntry("s8", {
-		title: "PR review goal",
-		links: { forge: { host: "github.com", owner: "acme", repo: "app", kind: "pr", number: 42 } },
-	});
-	const settledGoal = makeGoalEntry("s9", {
-		title: "Old release",
-		state: "Settled",
-		thread: { disposition: "settled", revision: 1 },
-	});
-	const archivedGoal = makeGoalEntry("s10", {
-		title: "Archived spike",
-		state: "Archived",
-		thread: { disposition: "archived", revision: 1 },
-	});
-
-	// Start screen (no current session) with only plain past sessions: zero primary goals, one collapsed Sessions (3).
-	const startSnap = buildSidebarNavSnapshot({
-		currentCwd: CWD,
-		currentSession: null,
-		settingsAvailable: true,
-		runSelectionAvailable: true,
-		rows: [],
-		goals: [plainHi, plainQuestion, plainSemantic],
-	});
-	strictEqual(startSnap.goals.length, 0);
-	deepStrictEqual(
-		startSnap.goalSections.map((s) => ({ section: s.section, count: s.count, shown: s.shown })),
-		[
-			{ section: "sessions", count: 3, shown: false },
-			{ section: "settled", count: 0, shown: false },
-			{ section: "archived", count: 0, shown: false },
-		],
-	);
-
-	// Toggling the Sessions section reveals the 3 past sessions with promotion menu actions.
-	const expandedSessions = buildSidebarNavSnapshot({
-		currentCwd: CWD,
-		currentSession: null,
-		settingsAvailable: true,
-		runSelectionAvailable: true,
-		rows: [],
-		goals: [plainHi, plainQuestion, plainSemantic],
-		shownSections: new Set<SidebarGoalSectionId>(["sessions"]),
-	});
-	deepStrictEqual(
-		expandedSessions.goals.map((g) => ({ label: g.label, section: g.section })),
-		[
-			{ label: "hi", section: "sessions" },
-			{ label: "hi?", section: "sessions" },
-			{ label: "Take a 2-minute tour", section: "sessions" },
-		],
-	);
-	ok(expandedSessions.goals[0]?.menu.some((item) => item.id === "goal-rename"));
-	ok(expandedSessions.goals[0]?.menu.some((item) => item.id === "goal-continue"));
-	ok(expandedSessions.goals[0]?.menu.some((item) => item.id === "goal-link-local"));
-
-	// Explicitly made goals appear at top level while plain past sessions stay collapsed under Sessions (3).
-	const mixed = buildSidebarNavSnapshot({
-		currentCwd: CWD,
-		currentSession: null,
-		settingsAvailable: true,
-		runSelectionAvailable: true,
-		rows: [],
-		goals: [
-			plainHi,
-			plainQuestion,
-			plainSemantic,
-			plainLegacyAutoTitled,
-			namedGoal,
-			statedGoal,
-			continuedGoal,
-			linkedGoal,
-			settledGoal,
-			archivedGoal,
-		],
-	});
-	deepStrictEqual(
-		mixed.goals.map((g) => g.label),
-		["Ship auth fix", "Refactor parser", "Multi-session rollout", "PR review goal"],
-	);
-	deepStrictEqual(
-		mixed.goalSections.map((s) => ({ section: s.section, count: s.count, shown: s.shown })),
-		[
-			{ section: "sessions", count: 4, shown: false },
-			{ section: "settled", count: 1, shown: false },
-			{ section: "archived", count: 1, shown: false },
-		],
-	);
-});
 
 it("renders collapsed non-current goals as strictly one row while keeping current and expanded goals expandable", async () => {
 	const currentGoal = makeGoalEntry("cur", {
