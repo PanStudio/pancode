@@ -498,7 +498,7 @@ interface UserHookRegistrationDeps {
 	recordReceipt: HookReceiptSink;
 	/** Synchronous command runner. Injected so tests need no real subprocess. */
 	runCommand: UserHookCommandRunner;
-	/** Asynchronous command runner used by awaited command hooks (`before_tool`, `turn_start`). Falls back to `runCommand`. */
+	/** Runs commands without blocking the host except at the synchronous on_compaction boundary. */
 	runCommandAsync?: UserHookAsyncCommandRunner;
 	now?: () => number;
 	/** Published project hooks stop executing after their approved surface changes or is revoked. */
@@ -558,6 +558,10 @@ export function userHookToRegistration(
 			if (sessionsRun.has(session)) return false;
 			sessionsRun.add(session);
 		}
+		if (deps.isTrusted?.() === false) {
+			deps.recordReceipt({ ...baseReceipt(input), outcome: "skipped" });
+			return false;
+		}
 		return true;
 	};
 	const recordAndHandleError = (input: MiddlewareHookInput, err: unknown): MiddlewareEffect[] => {
@@ -586,44 +590,40 @@ export function userHookToRegistration(
 		throw err;
 	};
 	const runSync = (input: MiddlewareHookInput): MiddlewareEffect[] => {
-		if (!shouldRun(input)) return [];
 		try {
-			if (deps.isTrusted?.() === false) {
-				deps.recordReceipt({ ...baseReceipt(input), outcome: "skipped" });
-				return [];
-			}
-			return evaluateHook(hook, deps, baseReceipt(input), input);
+			return shouldRun(input) ? evaluateHook(hook, deps, baseReceipt(input), input) : [];
 		} catch (err) {
 			return recordAndHandleError(input, err);
 		}
 	};
 	const runAsync = async (input: MiddlewareHookInput): Promise<MiddlewareEffect[]> => {
-		if (!shouldRun(input)) return [];
 		try {
-			if (deps.isTrusted?.() === false) {
-				deps.recordReceipt({ ...baseReceipt(input), outcome: "skipped" });
-				return [];
-			}
-			return await evaluateCommandHookAsync(hook, deps, baseReceipt(input), input);
+			if (!shouldRun(input)) return [];
+			const base = baseReceipt(input);
+			if (hook.spec.kind !== "command" || !deps.runCommandAsync) return evaluateHook(hook, deps, base, input);
+			const startedAt = performance.now();
+			const result = await deps.runCommandAsync(hook.spec.argv, commandRunOptions(hook, hook.spec, input));
+			return settleCommandResult(hook, hook.spec, deps, base, result, startedAt);
 		} catch (err) {
 			return recordAndHandleError(input, err);
 		}
 	};
-	// Command hooks at turn_start and before_tool run in the awaited async phase:
-	// turn_start gates the turn through awaitTurnStart, and before_tool runs non-blocking
-	// and fails closed on timeout or launch failure (SAF-13).
-	const awaitedCommand = hook.spec.kind === "command" && (hook.on === "turn_start" || hook.on === "before_tool");
+	// At after_tool and turn_end synchronous rules go first, then all user declarations in registration order.
+	// At admission only commands move to the awaited gate: before_tool fails closed on timeout or launch failure
+	// (SAF-13), and in-run continuations still receive their synchronous turn_start reminders. Compaction has no gate.
+	const awaited =
+		hook.on === "after_tool" || hook.on === "turn_end" || (hook.spec.kind === "command" && hook.on !== "on_compaction");
 	const registration: MiddlewareHookRegistration = {
 		id: hook.id,
 		description: `${hook.spec.kind} hook from ${hook.source.origin} (${hook.source.sourcePath})`,
 		hooks: [hook.on],
 		// The operator declared the trigger; the class names its kind, point and layer (#431).
 		evidence: `${hook.spec.kind}-hook:${hook.on}@${hook.source.origin.replace(".", "-")}`,
-		evaluate: (input) => (awaitedCommand ? [] : runSync(input)),
-		...(awaitedCommand ? { awaited: true as const, evaluateAsync: (input: MiddlewareHookInput) => runAsync(input) } : {}),
+		evaluate: awaited ? () => [] : runSync,
+		...(awaited ? { awaited: true as const, evaluateAsync: runAsync } : {}),
 	};
 	// A command's first run is its costly one (a cold spawn), not in-process warmup.
-	if (hook.spec.kind === "command") registration.spawnsProcess = true;
+	if (!awaited && hook.spec.kind === "command") registration.spawnsProcess = true;
 	if (hook.tools !== undefined) registration.toolNames = [...hook.tools];
 	return registration;
 }
@@ -812,21 +812,5 @@ function evaluateHook(
 	}
 	const startedAt = performance.now();
 	const result = deps.runCommand(hook.spec.argv, commandRunOptions(hook, hook.spec, input));
-	return settleCommandResult(hook, hook.spec, deps, base, result, startedAt);
-}
-
-async function evaluateCommandHookAsync(
-	hook: NormalizedUserHook,
-	deps: UserHookRegistrationDeps,
-	base: Omit<HookReceipt, "outcome">,
-	input: MiddlewareHookInput,
-): Promise<MiddlewareEffect[]> {
-	if (hook.spec.kind !== "command") return evaluateHook(hook, deps, base, input);
-	const startedAt = performance.now();
-	const options = commandRunOptions(hook, hook.spec, input);
-	const result =
-		deps.runCommandAsync !== undefined
-			? await deps.runCommandAsync(hook.spec.argv, options)
-			: deps.runCommand(hook.spec.argv, options);
 	return settleCommandResult(hook, hook.spec, deps, base, result, startedAt);
 }

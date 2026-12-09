@@ -152,6 +152,7 @@
 - Standard shows six rows of `bash` output instead of three, and a successful `bash` preview no longer repeats the command.
 - A successful call approved under YOLO shows its auto-approval line only in Detailed or when you open the call. Failed calls, and YOLO chains that left steps unrun, still show it.
 - A call that waited a second or more for approval or hooks shows that time next to its duration, as in `(4s approval, 2s hooks)`.
+- PanCode waits for `after_tool` and `turn_end` user hooks in declaration order after synchronous rules, without freezing the terminal while a command runs. If you press Esc during a turn-end hook, its reminders and continuation requests are discarded.
 - A safety judge verdict appears only on the tool call it reviewed.
 - An answered interview round closes at once instead of waiting for the model's next round.
 - In fullscreen, a transcript you scrolled up stays put when the layout shrinks or you steer mid-stream.

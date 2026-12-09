@@ -161,16 +161,16 @@ export function createTurnEnd(
 		// `finish` is turn-terminal: a declared turn never continues, and what a nudge would have asked is sealed
 		// as a fact above. An undeclared turn keeps today's continuations.
 		const declaredTurn = state.turnCompletion !== null;
-		// Observation is not recovery authority. No reminder or continuation
-		// may restart a failed or operator-canceled foreground turn.
-		if (stopReason === "aborted") {
+		// Esc can arrive while a hook is running, after the assistant already reported a normal stop.
+		const interrupted = stopReason === "aborted" || state.activeInterruptReason !== null;
+		if (interrupted) {
 			const removed: PendingReminder[] = [];
 			for (let index = pendingReminders.length - 1; index >= 0; index--) {
 				if (pendingReminders[index]?.deferred) removed.push(...pendingReminders.splice(index, 1));
 			}
 			releaseFirings(entryFirings(removed));
 		}
-		if (stopReason === "error" || stopReason === "aborted") {
+		if (stopReason === "error" || interrupted) {
 			suppressUnentered(firings, entered);
 			return false;
 		}

@@ -3444,6 +3444,15 @@ describe("contained yolo", () => {
 		strictEqual(rigorResolution({ cwd, containedYolo: false }).rigor, "normal");
 	});
 
+	test("a cancellation during turn_end prevents the pending nudge from starting another turn", async () => {
+		const turn = finishGateTurn(true);
+		const settling = turn.finish();
+		turn.state.activeInterruptReason = "Canceled at your request.";
+		await settling;
+		strictEqual(turn.state.continuation.requested, false);
+		strictEqual(turn.middleware.flushPendingReminders(), "");
+	});
+
 	test("contained yolo's finish gate keeps its own nudge and records an exhausted check as unverified", async () => {
 		const turn = finishGateTurn(true);
 		await turn.finish();
