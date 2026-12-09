@@ -13,7 +13,7 @@ const digest = (value: unknown): string => sha256Hex(JSON.stringify(value) ?? ""
  * Only the fields a provider serializes enter an entry's digest. PanCode annotates messages after they settle (call ids,
  * accounting, failures), and those annotations never reach the wire, so they must not read as a changed prefix.
  */
-function wireFields(message: Message | SystemMessage): Record<string, unknown> {
+export function wireFields(message: Message | SystemMessage): Record<string, unknown> {
 	if (message.role === "system") {
 		return {
 			role: message.role,
@@ -39,6 +39,8 @@ function wireFields(message: Message | SystemMessage): Record<string, unknown> {
 		provider: fields.provider,
 		model: fields.model,
 		stopReason: fields.stopReason,
+		// Pi's Anthropic serializer places a reply's recorded effort before it as a mid-conversation system message.
+		providerThinkingLevel: fields.providerThinkingLevel,
 	};
 }
 

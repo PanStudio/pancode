@@ -21,7 +21,14 @@
  * tokens on a slot cache) so the caller can weigh it against the portable request.
  */
 
-import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type {
+	Api,
+	AssistantMessageEventStream,
+	Context,
+	Message,
+	Model,
+	SimpleStreamOptions,
+} from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { engineMainStreamSimple } from "./api-registry.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
@@ -29,6 +36,7 @@ import { type CacheKeepaliveRequest, cacheLifetimeMs, copilotBillingTier } from 
 import { normalizeContext } from "./context.js";
 import { hasIdleCopilotConversation } from "./copilot/stream.js";
 import type { CopilotBillableOption } from "./provider-diagnostics.js";
+import { wireFields } from "./request-structure.js";
 import type { EngineAgent } from "./types.js";
 
 /** Anthropic's documented price multipliers on base input, used when the catalog row carries no cache prices. */
@@ -184,6 +192,31 @@ export function inPrefixRequestRefusal(
 	return null;
 }
 
+/** The working set's marker for an evicted tool body; its fields are fixed and in order (working-set/marker.ts). */
+const EVICTION_MARKER = /^\[evicted ref=\S+ reason=\S+ [\s\S]*\]$/u;
+
+/**
+ * Whether `live` sends what `sent` sent: equal on the wire, or the working set's projection of it, a tool body replaced
+ * by its marker or a closed turn's thinking dropped (src/domains/context/working-set/project.ts).
+ */
+function sentAs(sent: Message, live: Message | undefined): boolean {
+	if (!live) return false;
+	const before = wireFields(sent);
+	const after = JSON.stringify(wireFields(live));
+	if (JSON.stringify(before) === after) return true;
+	if (sent.role === "toolResult" && live.role === "toolResult")
+		return (
+			live.content.length === 1 &&
+			live.content[0]?.type === "text" &&
+			EVICTION_MARKER.test(live.content[0].text) &&
+			JSON.stringify({ ...before, content: live.content }) === after
+		);
+	return (
+		sent.role === "assistant" &&
+		JSON.stringify({ ...before, content: sent.content.filter((block) => block.type !== "thinking") }) === after
+	);
+}
+
 /**
  * Rebuild the live request and check it can be served from the last request's cache entry. A refusal names why;
  * any refusal means the portable summary is the only honest route.
@@ -218,13 +251,11 @@ export async function prepareInPrefixSummary(
 	}
 	if (pending.size > 0) return "pending-tools";
 	// The cache serves only a byte-identical prefix. Anything the last request carried that the live transcript no
-	// longer starts with (a recompiled prompt, an eviction, a locked synthesis round) is a miss, not a discount.
+	// longer starts with (a recompiled prompt, a locked synthesis round) is a miss, not a discount. A working-set
+	// eviction since then is not: the summary replaces that history, so the request resends what the cache holds.
 	const sent = normalizeContext(last.request.context).messages;
-	if (
-		sent.length > live.length ||
-		sent.some((message, index) => JSON.stringify(message) !== JSON.stringify(live[index]))
-	)
-		return "prefix-moved";
+	if (sent.length > live.length || sent.some((message, index) => !sentAs(message, live[index]))) return "prefix-moved";
+	const prefix = [...sent, ...live.slice(sent.length)];
 	if (
 		model.api === "copilot-sdk" &&
 		!hasIdleCopilotConversation({
@@ -241,9 +272,9 @@ export async function prepareInPrefixSummary(
 	const apiKey = (await agent.getApiKey?.(model.provider)) ?? last.request.options?.apiKey;
 	signal?.throwIfAborted();
 	const cached = last.promptTokens;
-	const context = (tail: string): Context => ({ messages: [...live, tailMessage(tail)] });
+	const context = (tail: string): Context => ({ messages: [...prefix, tailMessage(tail)] });
 	const appended = (tail: string): number =>
-		estimateInputTokensFromContext({ messages: [...live.slice(sent.length), tailMessage(tail)] });
+		estimateInputTokensFromContext({ messages: [...prefix.slice(sent.length), tailMessage(tail)] });
 	const { read, write, slack } = pricing;
 	return {
 		model: { id: last.request.model.id, provider: last.request.model.provider },
