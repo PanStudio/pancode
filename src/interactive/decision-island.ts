@@ -26,11 +26,11 @@ import { onRaisedTheme, paintRaisedSurfaceSpan } from "./theme/yolo-surface.js";
 function compactKeyLabel(rawKey: string, platform: NodeJS.Platform = process.platform): string {
 	const canonical = keyName(rawKey);
 	if (asciiOnly()) return canonical;
-	if (canonical === "Enter") return "↵";
+	if (canonical === "Enter") return GLYPH.enterKey;
 	if (canonical === "Esc") return "Esc";
 	if (platform === "darwin") {
 		const altSingle = /^Alt\+([A-Za-z0-9])$/u.exec(canonical);
-		if (altSingle?.[1] !== undefined) return `⌥${altSingle[1].toUpperCase()}`;
+		if (altSingle?.[1] !== undefined) return `${GLYPH.optionKey}${altSingle[1].toUpperCase()}`;
 	}
 	return canonical;
 }

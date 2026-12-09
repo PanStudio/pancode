@@ -54,6 +54,9 @@ const UNICODE_GLYPHS = {
 	// Arrow key pairs as a hint names them: list movement and tab switching.
 	upDown: "↑↓",
 	leftRight: "←→",
+	// Enter and macOS Option in a compact key label (`↵`, `⌥X`).
+	enterKey: "↵",
+	optionKey: "⌥",
 	// Between the steps of a breadcrumb (`/fleet › run`, a settings trail). One entry, so a split matches its join.
 	crumb: "›",
 	// A slash command whose verbs open a submenu.
@@ -196,6 +199,8 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	right: ">",
 	upDown: "^v",
 	leftRight: "<>",
+	enterKey: "Enter",
+	optionKey: "Alt+",
 	crumb: ">",
 	submenu: ">",
 	hollow: "o",
