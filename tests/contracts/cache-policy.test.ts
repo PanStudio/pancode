@@ -886,7 +886,8 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 		url: string;
 		frames: Payload[];
 		upgrades: IncomingMessage[];
-		posts: number;
+		/** The bodies of the requests sent over HTTP. */
+		posts: Payload[];
 		close(): Promise<void>;
 	}
 
@@ -900,11 +901,14 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 		const frames: Payload[] = [];
 		const upgrades: IncomingMessage[] = [];
 		const sockets = new Set<Socket>();
-		let posts = 0;
+		const posts: Payload[] = [];
 		const server: Server = createServer((request, response) => {
-			posts += 1;
-			request.resume();
+			const chunks: Buffer[] = [];
+			request.on("data", (chunk: Buffer) => chunks.push(chunk));
 			request.on("end", () => {
+				const raw = Buffer.concat(chunks);
+				const body = request.headers["content-encoding"] === "zstd" ? zstdDecompressSync(raw) : raw;
+				posts.push(JSON.parse(body.toString("utf8")) as Payload);
 				response.writeHead(200, { "content-type": "text/event-stream" });
 				for (const event of options.sse ?? []) response.write(`data: ${JSON.stringify(event)}\n\n`);
 				response.end();
@@ -978,9 +982,7 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 			url: `http://127.0.0.1:${port}`,
 			frames,
 			upgrades,
-			get posts() {
-				return posts;
-			},
+			posts,
 			close: async () => {
 				for (const socket of sockets) socket.destroy();
 				await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -1037,9 +1039,10 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 
 	afterEach(() => closeResponsesWebSockets());
 
-	test("a tool round continues on the same socket as a delta and replays the handshake's turn state", async (t) => {
+	test("a tool round continues on the same socket as a delta past an HTTP cache keepalive and replays the turn state", async (t) => {
 		const server = await backend({
 			handshake: { "x-codex-turn-state": "ts-1" },
+			sse: textEvents("keep_1", "OK"),
 			onFrame: (_frame, connection, index) => {
 				for (const event of index === 0 ? toolCallEvents("resp_1") : textEvents("resp_2", "done")) connection.send(event);
 			},
@@ -1054,6 +1057,12 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 		strictEqual(a.transport?.counters?.connectionsCreated, 1);
 		const toolCall = a.message.content.find((part) => part.type === "toolCall");
 		ok(toolCall && toolCall.type === "toolCall");
+		const kept = await replayCacheKeepalive(
+			{ model, context: first, options: { apiKey, sessionId: "ws-turn" } },
+			16,
+			AbortSignal.timeout(5000),
+		);
+		strictEqual(kept.stopReason, "stop", kept.errorMessage);
 		const second: Context = {
 			...first,
 			messages: [
@@ -1087,7 +1096,8 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 		strictEqual((continued?.client_metadata as Payload)["x-codex-turn-state"], "ts-1");
 		strictEqual(server.upgrades[0]?.headers["x-codex-turn-state"], undefined, "the token never rides the handshake");
 		strictEqual(server.upgrades[0]?.headers["openai-beta"], "responses_websockets=2026-02-06");
-		strictEqual(server.posts, 0);
+		strictEqual(server.posts.length, 1);
+		deepStrictEqual(server.posts[0]?.input, opening?.input, "the keepalive reads the prefix the socket wrote");
 	});
 
 	test("the turn after a generate:false warm chains to the warm response with only the new message", async (t) => {
@@ -1118,35 +1128,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 		strictEqual(turn.transport?.request, "delta");
 	});
 
-	test("a cache keepalive goes over HTTP and the next request still continues the turn's own response", async (t) => {
-		const server = await backend({
-			sse: textEvents("keep_1", "OK"),
-			onFrame: (_frame, connection, index) => {
-				for (const event of index === 0 ? toolCallEvents("resp_1") : textEvents("resp_2", "done")) connection.send(event);
-			},
-		});
-		t.after(() => server.close());
-		const model = codexAt(server.url);
-		const first: Context = { systemPrompt: "Fixture.", tools, messages: [user("inspect", 1)] };
-		const a = await call(model, first, "ws-keepalive");
-		const toolCall = a.message.content.find((part) => part.type === "toolCall");
-		ok(toolCall && toolCall.type === "toolCall");
-		const kept = await replayCacheKeepalive(
-			{ model, context: first, options: { apiKey, sessionId: "ws-keepalive" } },
-			16,
-			new AbortController().signal,
-		);
-		strictEqual(kept.stopReason, "stop", kept.errorMessage);
-		const result = { role: "toolResult", toolCallId: toolCall.id, toolName: "read", content: [], isError: false };
-		await call(
-			model,
-			{ ...first, messages: [...first.messages, a.message, { ...result, timestamp: 2 } as never] },
-			"ws-keepalive",
-		);
-		strictEqual(server.posts, 1);
-		strictEqual(server.frames[1]?.previous_response_id, "resp_1");
-	});
-
 	test("a lost continuation resends the request in full once, and the call succeeds", async (t) => {
 		const server = await backend({
 			onFrame: (frame, connection, index) => {
@@ -1174,7 +1155,7 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 		strictEqual(b.transport?.counters?.deltaRequests, 1);
 		strictEqual(b.transport?.counters?.fullContextRequests, 1);
 		strictEqual(b.transport?.request, "full");
-		strictEqual(server.posts, 0, "recovery stays on the socket");
+		strictEqual(server.posts.length, 0, "recovery stays on the socket");
 	});
 
 	test("a refused handshake sends the request over SSE and pins the session for the cooldown", async (t) => {
@@ -1197,7 +1178,7 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 		strictEqual(b.message.stopReason, "stop", b.message.errorMessage);
 		strictEqual(server.upgrades.length, 1, "the cooled session does not retry the socket");
 		strictEqual(b.transport?.fallbackActive, true);
-		strictEqual(server.posts, 2);
+		strictEqual(server.posts.length, 2);
 	});
 
 	test("a frame too big for the socket goes over SSE without pinning the session", async (t) => {
@@ -1212,7 +1193,7 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 		strictEqual(a.transport?.mode, "sse");
 		strictEqual(a.transport?.fallbackActive, false);
 		strictEqual(a.transport?.counters?.websocketFailures, 0);
-		strictEqual(server.posts, 1);
+		strictEqual(server.posts.length, 1);
 	});
 
 	test("the public API's frame drops the HTTP-only fields and streams back as SSE", async (t) => {
