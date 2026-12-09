@@ -134,7 +134,7 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		name: "arena",
 		rank: 2,
 		acp: false,
-		description: "Run one prompt on 2-4 models side by side in blind PanCode panes, vote, and view standings",
+		description: "Run one prompt on 2-4 models side by side, vote blind, and view standings",
 		group: "Work",
 		kinds: ["arena"],
 		subcommandDescriptions: {
