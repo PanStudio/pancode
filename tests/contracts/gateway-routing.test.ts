@@ -57,7 +57,7 @@ import { limitationTool } from "../../src/tools/limitation.js";
 import type { RegistryVerdict, ToolRegistry } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { RUN_SCRIPT_TOOL_NAME, runScriptToolSurface } from "../../src/tools/run-script-surface.js";
-import { gitTool } from "../../src/tools/safe-exec.js";
+import { createGitTool } from "../../src/tools/safe-exec.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -138,7 +138,7 @@ describe("gateway authority", () => {
 			...(readOnly ? { readOnly: true } : {}),
 		});
 		registry.register({ ...createArtifactTool({ getCwd: () => cwd }), placement });
-		registry.register({ ...gitTool, placement });
+		registry.register({ ...createGitTool(), placement });
 		registry.register(createGatewayTool({ registry }));
 		registry.onPermissionRequired((call, decision, meta) => {
 			parks.push({

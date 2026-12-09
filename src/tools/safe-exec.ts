@@ -382,5 +382,3 @@ export function createGitTool(deps: { getSettings?: () => Readonly<PancodeSettin
 		},
 	};
 }
-
-export const gitTool: ToolSpec = createGitTool();
