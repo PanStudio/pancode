@@ -127,10 +127,6 @@ function lastPendingFor(fold: RunFold, tool: string): StreamRow | undefined {
 	return undefined;
 }
 
-function hasPendingTool(fold: RunFold): boolean {
-	return fold.rows.some((row) => row.kind === "tool" && row.pending === true);
-}
-
 function appendText(cursor: FoldCursor, at: string, text: string): void {
 	const fold = cursor.fold;
 	const last = fold.rows[fold.rows.length - 1];
@@ -200,7 +196,6 @@ function applyEvent(cursor: FoldCursor, line: Extract<RunFeedLine, { kind: "even
 		case "pancode_tool_finish": {
 			cursor.paragraphBreak = true;
 			const tool = line.tool ?? "tool";
-			const outcome = line.outcome;
 			let row = line.callId !== undefined ? cursor.pendingById.get(line.callId) : undefined;
 			if (line.callId !== undefined) cursor.pendingById.delete(line.callId);
 			row ??= lastPendingFor(fold, tool);
@@ -214,10 +209,10 @@ function applyEvent(cursor: FoldCursor, line: Extract<RunFeedLine, { kind: "even
 				});
 			}
 			row.pending = false;
-			if (outcome !== undefined) row.outcome = outcome;
+			if (line.outcome !== undefined) row.outcome = line.outcome;
 			if (line.durationMs !== undefined) row.durationMs = line.durationMs;
 			if (line.reason !== undefined) row.reason = line.reason;
-			fold.phase = hasPendingTool(fold) ? "tool" : "waiting";
+			fold.phase = fold.rows.some((row) => row.kind === "tool" && row.pending === true) ? "tool" : "waiting";
 			return;
 		}
 		case "message_end":
@@ -290,6 +285,7 @@ function applyLine(cursor: FoldCursor, line: RunFeedLine): void {
 	const fold = cursor.fold;
 	switch (line.kind) {
 		case "open":
+		case "result":
 			return;
 		case "event":
 			applyEvent(cursor, line);
@@ -297,8 +293,6 @@ function applyLine(cursor: FoldCursor, line: RunFeedLine): void {
 		case "journal_truncated":
 			fold.truncated = true;
 			pushRow(cursor, { at: line.at, kind: "note", text: "the feed reached its size cap; later events were dropped" });
-			return;
-		case "result":
 			return;
 		case "terminal":
 			settleReportRow(cursor);
