@@ -75,8 +75,6 @@ export class SessionEntriesIndex {
 			this.entries.length !== this.completeEntries ||
 			!sameSnapshot(this.stat, before) ||
 			before.size !== BigInt(this.offset) ||
-			after.dev !== before.dev ||
-			after.ino !== before.ino ||
 			after.size !== before.size + BigInt(bytes.length)
 		)
 			return;
