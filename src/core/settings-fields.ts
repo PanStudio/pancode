@@ -147,6 +147,7 @@ export const SETTINGS_FIELD_NAMES = [
 	"hub",
 	"lifecycle",
 	"limits",
+	"linkedFolders",
 	"litellm",
 	"liveCheckConnections",
 	"lmstudio",

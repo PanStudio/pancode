@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { resolvePancodeDirs } from "../pancode/http-shims.js";
+import { readUserLinkedFolders, resolvePancodeDirs } from "../pancode/http-shims.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 
 export const RECENT_LAUNCHER_LIMIT = 5;
@@ -136,6 +136,21 @@ async function readSessionWorkspaces(stateDir: string): Promise<Array<{ path: st
 		}
 	}
 	return rows;
+}
+
+/**
+ * The operator's linked folders (`interface.linkedFolders`) from the user settings `env` names, for the Start-menu
+ * jump list beside recent folders. Never throws.
+ */
+export function linkedLauncherFolders(env: NodeJS.ProcessEnv): string[] {
+	const home = env.PANCODE_HOME?.trim();
+	const configDir = env.PANCODE_CONFIG_DIR?.trim() || (home ? join(home, "config") : undefined);
+	try {
+		return readUserLinkedFolders(configDir).filter((folder) => !hasControlChars(folder));
+	} catch {
+		// A settings file the launcher cannot read leaves the jump list with recent folders only.
+		return [];
+	}
 }
 
 /**

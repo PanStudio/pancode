@@ -22,7 +22,12 @@ import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 import { resolveStableLauncher } from "./macos-app.js";
 import { terminalCommand } from "./panterm.js";
-import { formatFolderActionLabel, RECENT_LAUNCHER_LIMIT, recentProjectFolders } from "./recent-folders.js";
+import {
+	formatFolderActionLabel,
+	linkedLauncherFolders,
+	RECENT_LAUNCHER_LIMIT,
+	recentProjectFolders,
+} from "./recent-folders.js";
 import { windowsAppScript, windowsIdentitySource } from "./windows-app.js";
 
 /**
@@ -706,7 +711,8 @@ export interface WindowsJumpListSpec {
 
 /**
  * Builds the PanCode Jump List payload registered for `appId` (Start Menu entry and pinned taskbar icon):
- * "New PanCode window", and (when `launchScriptWin` is available) "Open a folder…" plus up to five recent project folders.
+ * "New PanCode window", and (when `launchScriptWin` is available) "Open a folder…" plus up to five recent project folders
+ * and up to five linked folders (`interface.linkedFolders`) not already among them.
  */
 export function windowsJumpListSpec(options: {
 	appId: string;
@@ -715,6 +721,7 @@ export function windowsJumpListSpec(options: {
 	launchScriptWin?: string;
 	fallbackLaunch?: { target: string; args: string };
 	recentFolders?: readonly string[];
+	linkedFolders?: readonly string[];
 	env?: NodeJS.ProcessEnv;
 }): WindowsJumpListSpec {
 	const env = options.env ?? {};
@@ -745,14 +752,17 @@ export function windowsJumpListSpec(options: {
 			description: "Choose a folder to open in PanCode",
 			icon: options.iconWin,
 		});
-		for (const folder of options.recentFolders ?? []) {
-			if (validRecent.length >= RECENT_LAUNCHER_LIMIT) break;
-			if (!folder || validRecent.some((entry) => entry.folder === folder)) continue;
-			try {
-				const args = headlessPowerShellArguments(options.launchScriptWin, env, ["-Directory", folder]);
-				validRecent.push({ folder, args });
-			} catch {
-				/* Skip folders with control characters or paths that exceed the 1023-char Windows shortcut limit. */
+		for (const folders of [options.recentFolders ?? [], options.linkedFolders ?? []]) {
+			const limit = validRecent.length + RECENT_LAUNCHER_LIMIT;
+			for (const folder of folders) {
+				if (validRecent.length >= limit) break;
+				if (!folder || validRecent.some((entry) => entry.folder === folder)) continue;
+				try {
+					const args = headlessPowerShellArguments(options.launchScriptWin, env, ["-Directory", folder]);
+					validRecent.push({ folder, args });
+				} catch {
+					/* Skip folders with control characters or paths that exceed the 1023-char Windows shortcut limit. */
+				}
 			}
 		}
 	}
@@ -1834,6 +1844,7 @@ async function installNativeWindowsLauncher(
 							}
 						: {}),
 					recentFolders: resolvedRecent,
+					...(hasActionScript ? { linkedFolders: linkedLauncherFolders(env) } : {}),
 					env,
 				});
 				const extraFiles: string[] = [identitySource, jumpListFile];
@@ -2202,6 +2213,7 @@ export async function installWindowsLauncher(
 							}
 						: {}),
 					recentFolders: resolvedRecent,
+					...(hasActionScript ? { linkedFolders: linkedLauncherFolders(env) } : {}),
 					env,
 				});
 				const extraFiles: string[] = [jumpListFile];
