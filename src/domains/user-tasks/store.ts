@@ -226,10 +226,6 @@ function copyTask(task: UserTask): UserTask {
 	return { ...task, ...(task.acceptance ? { acceptance: normalizeUserTaskAcceptance(task.acceptance) } : {}) };
 }
 
-function initialFile(): UserTasksFile {
-	return { version: USER_TASKS_FILE_VERSION, nextId: 1, tasks: [] };
-}
-
 export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 	// The operator inbox is project-scoped, so subdirectories and vouched linked
 	// git worktrees share the main checkout's file, matching claims and memory.
@@ -273,7 +269,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 	};
 
 	const load = (): UserTasksFile => {
-		if (!exists(path)) return initialFile();
+		if (!exists(path)) return { version: USER_TASKS_FILE_VERSION, nextId: 1, tasks: [] };
 		try {
 			return parseFile(read(path), path);
 		} catch (error) {
@@ -307,48 +303,36 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		status: UserTaskStatus,
 		patch?: StatusPatch,
 		ownerSessionId?: string,
-	): UserTask => locked(() => mutateUnlocked(id, allowed, status, patch, ownerSessionId), notFound(id));
-
-	const mutateUnlocked = (
-		id: string,
-		allowed: ReadonlyArray<UserTaskStatus>,
-		status: UserTaskStatus,
-		patch?: StatusPatch,
-		ownerSessionId?: string,
-	): UserTask => {
-		const file = load();
-		const index = file.tasks.findIndex((task) => task.id === id);
-		const current = file.tasks[index];
-		if (!current) throw new UserTasksStoreError("not_found", `operator task ${id} was not found`);
-		if (!allowed.includes(current.status)) {
-			throw new UserTasksStoreError(
-				"invalid_state",
-				`operator task ${id} is ${current.status}; it cannot move to ${status}`,
-			);
-		}
-		// Checked on the freshly loaded file, so a re-hand that lands between the
-		// caller's own read and this write still wins over the stale session.
-		if (ownerSessionId !== undefined && addressedElsewhere(current, ownerSessionId)) {
-			throw new UserTasksStoreError(
-				"invalid_state",
-				`operator task ${id} is ${current.status} for session ${current.handedSessionId}, not ${ownerSessionId}`,
-			);
-		}
-		const updated: UserTask = {
-			...current,
-			status,
-			updatedAt: now(),
-			...(patch?.handedSessionId !== undefined ? { handedSessionId: patch.handedSessionId } : {}),
-			...(patch?.boardTaskId !== undefined ? { boardTaskId: patch.boardTaskId } : {}),
-			...(patch?.blockedReason !== undefined ? { blockedReason: patch.blockedReason } : {}),
-		};
-		if (patch?.clearHandedSessionId) delete updated.handedSessionId;
-		if (patch?.clearBoardTaskId) delete updated.boardTaskId;
-		if (status !== "blocked") delete updated.blockedReason;
-		file.tasks[index] = updated;
-		save(file);
-		return copyTask(updated);
-	};
+	): UserTask =>
+		locked(() => {
+			const file = load();
+			const index = file.tasks.findIndex((task) => task.id === id);
+			const current = file.tasks[index];
+			if (!current) throw new UserTasksStoreError("not_found", `operator task ${id} was not found`);
+			if (!allowed.includes(current.status)) {
+				throw new UserTasksStoreError(
+					"invalid_state",
+					`operator task ${id} is ${current.status}; it cannot move to ${status}`,
+				);
+			}
+			// Checked on the freshly loaded file, so a re-hand that lands between the
+			// caller's own read and this write still wins over the stale session.
+			if (ownerSessionId !== undefined) refuseAddressedElsewhere(current, ownerSessionId);
+			const updated: UserTask = {
+				...current,
+				status,
+				updatedAt: now(),
+				...(patch?.handedSessionId !== undefined ? { handedSessionId: patch.handedSessionId } : {}),
+				...(patch?.boardTaskId !== undefined ? { boardTaskId: patch.boardTaskId } : {}),
+				...(patch?.blockedReason !== undefined ? { blockedReason: patch.blockedReason } : {}),
+			};
+			if (patch?.clearHandedSessionId) delete updated.handedSessionId;
+			if (patch?.clearBoardTaskId) delete updated.boardTaskId;
+			if (status !== "blocked") delete updated.blockedReason;
+			file.tasks[index] = updated;
+			save(file);
+			return copyTask(updated);
+		}, notFound(id));
 
 	const find = (file: UserTasksFile, id: string, role = "operator task"): number => {
 		const index = file.tasks.findIndex((task) => task.id === id);
@@ -372,13 +356,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			});
 		}
 		// The same owner guard as a pickup: a stale session never completes work re-handed elsewhere.
-		if (addressedElsewhere(current, sessionId)) {
-			throw new UserTasksStoreError(
-				"invalid_state",
-				`operator task ${id} is ${current.status} for session ${current.handedSessionId}, not ${sessionId}`,
-				{ task: current },
-			);
-		}
+		refuseAddressedElsewhere(current, sessionId, { task: current });
 		if (current.status === "done") {
 			close?.();
 			return { task: copyTask(current), alreadyDone: true };
@@ -415,13 +393,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 				{ task: current },
 			);
 		}
-		if (addressedElsewhere(current, sessionId)) {
-			throw new UserTasksStoreError(
-				"invalid_state",
-				`operator task ${id} is ${current.status} for session ${current.handedSessionId}, not ${sessionId}`,
-				{ task: current },
-			);
-		}
+		refuseAddressedElsewhere(current, sessionId, { task: current });
 		if (blockBoard && !blockBoard()) return copyTask(current);
 		const updated: UserTask = {
 			...current,
@@ -474,13 +446,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		}
 		// Checked on the freshly loaded file before the board moves, so a re-hand
 		// that lands after the caller's reconcile never leaves an orphan board row.
-		if (addressedElsewhere(current, sessionId)) {
-			throw new UserTasksStoreError(
-				"invalid_state",
-				`operator task ${id} is ${current.status} for session ${current.handedSessionId}, not ${sessionId}`,
-				{ task: current },
-			);
-		}
+		refuseAddressedElsewhere(current, sessionId, { task: current });
 		const boardTaskId = pickBoard(copyTask(current));
 		if (boardTaskId === null) return null;
 		const updated: UserTask = {
@@ -654,7 +620,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		hand(id: string, sessionId?: string): UserTask {
 			// A picked task can be handed on: the hand drops the old board link, and the session that picked it is then
 			// refused when it completes or blocks its stale row, so a session that went away no longer strands the task.
-			return mutate(id, ["open", "handed", "picked"], "handed", {
+			return mutate(id, PICKABLE_STATUSES, "handed", {
 				...(sessionId ? { handedSessionId: sessionId } : { clearHandedSessionId: true as const }),
 				clearBoardTaskId: true,
 			});
@@ -725,6 +691,17 @@ function addressedElsewhere(task: UserTask, sessionId: string): boolean {
 		task.handedSessionId !== undefined &&
 		task.handedSessionId !== sessionId
 	);
+}
+
+/** Refuse a change by `sessionId` to a task addressed to another session. */
+function refuseAddressedElsewhere(task: UserTask, sessionId: string, options?: { task: UserTask }): void {
+	if (addressedElsewhere(task, sessionId)) {
+		throw new UserTasksStoreError(
+			"invalid_state",
+			`operator task ${task.id} is ${task.status} for session ${task.handedSessionId}, not ${sessionId}`,
+			options,
+		);
+	}
 }
 
 function applyEdit(current: UserTask, patch: UserTaskEdit): UserTask {
