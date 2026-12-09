@@ -43,7 +43,7 @@ const DISPOSITIONS: ReadonlySet<string> = new Set<Disposition>(["open", "parked"
 const TITLE_SOURCES: ReadonlySet<string> = new Set<Thread["titleSource"]>(["provisional", "semantic", "user"]);
 
 /** A goal id is its founding session's id behind `t_`; the founder never changes. */
-export function isThreadId(id: unknown): id is string {
+function isThreadId(id: unknown): id is string {
 	return typeof id === "string" && id.startsWith("t_") && isSafeId(id.slice(2));
 }
 
@@ -53,7 +53,7 @@ function threadDir(): string {
 	return join(pancodeStatePath(), "threads");
 }
 
-export function threadPath(id: string): string {
+function threadPath(id: string): string {
 	if (!isThreadId(id)) throw new Error(`Invalid goal id: ${String(id)}`);
 	return join(threadDir(), `${id}.json`);
 }
@@ -125,7 +125,7 @@ function loadThread(id: string): Thread | null {
 }
 
 /** An explicit pointer must name a published header; a missing one is reported, never replaced by a new goal. */
-export function requireThread(id: string): Thread {
+function requireThread(id: string): Thread {
 	const thread = loadThread(id);
 	if (!thread) {
 		throw new Error(
