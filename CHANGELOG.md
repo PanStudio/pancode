@@ -422,7 +422,7 @@
 - The local date reaches the model as a per-turn clock note instead of in the system prompt, so the prompt is not recompiled at midnight.
 - The Claude Code and Claude SDK runtimes list `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` beside the `sonnet`, `opus` and `haiku` aliases.
 - Full-window model notes also apply to `claude-opus-5-5`.
-- A packaged profile for `qwen4-35b-a3b` sends the thinking level as `reasoning_effort` `off`, `low`, `high` or `xhigh`, which that model's chat template accepts. `medium` runs as `high` and `max` as `xhigh`.
+- A packaged profile for `qwen4-35b-a3b` sends the thinking level as `reasoning_effort` `low`, `high` or `xhigh`, which that model's chat template accepts. `medium` runs as `high` and `max` as `xhigh`. Thinking off sends `reasoning_effort` `none` with `enable_thinking: false`, and no longer a top-level `off`, which the server refuses.
 
 ### Headless runs and checks
 
