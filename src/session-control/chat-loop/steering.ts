@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ThinkingLevel } from "../../core/defaults.js";
 import type { SideCallAuth } from "../../core/oauth-retry.js";
+import { sideRoute } from "../../core/presets.js";
 import { pricingBasisFields } from "../../core/telemetry/pricing.js";
 import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
@@ -28,6 +29,7 @@ import {
 	triageLabelsFor,
 	triageMaxTokens,
 	triageMayInterrupt,
+	triageSettingsView,
 	triageSnapshotMatches,
 	triageUserText,
 } from "../steering-triage.js";
@@ -89,7 +91,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 	};
 
 	const scheduleTriage = (): void => {
-		const triage = deps.getSettings().chat.steering.triage;
+		const triage = triageSettingsView(deps.getSettings());
 		if (!triage.enabled || queues.entries().length < triageFloor(triage, deps.systemOne)) return;
 		if (triageInFlight) {
 			triagePendingRerun = true;
@@ -157,12 +159,13 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			.effectiveThinkingLevel;
 	};
 
-	/** The configured triage connection, or the session's active runtime when none is named. */
+	/** The active preset's triage slot, or the session's active runtime when the slot is unset. */
 	const resolveTriageModel = async (signal: AbortSignal): Promise<TriageModel | null> => {
-		const triage = deps.getSettings().chat.steering.triage;
+		const slot = sideRoute(deps.getSettings(), "triage");
+		const level = slot.thinkingLevel ?? "off";
 		const runtime = state.runtime;
 		if (!runtime) return null;
-		if (!triage.connection) {
+		if (slot.source === "chat") {
 			const resolution = runtime.runtimeResolution;
 			const sideAuth = await resolveSideCallAuth(
 				deps.providers.auth,
@@ -181,17 +184,12 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 				rates: resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId).rates,
 				apiKey: sideAuth.apiKey,
 				...sideAuth,
-				thinkingLevel: triageThinkingLevel(
-					triage.thinkingLevel,
-					runtime.connectionId,
-					runtime.wireModelId,
-					runtime.agent.state.model,
-				),
+				thinkingLevel: triageThinkingLevel(level, runtime.connectionId, runtime.wireModelId, runtime.agent.state.model),
 			};
 		}
 		const resolved = resolveRuntimeConnection(deps.providers, {
-			connectionId: triage.connection,
-			wireModelId: triage.model,
+			connectionId: slot.connection,
+			wireModelId: slot.model,
 			requestedThinkingLevel: "off",
 			requireTools: false,
 			requireStreaming: false,
@@ -218,13 +216,13 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			rates: resolveEffectivePricing(route.connection, route.runtime, route.wireModelId).rates,
 			apiKey: sideAuth.apiKey,
 			...sideAuth,
-			thinkingLevel: triageThinkingLevel(triage.thinkingLevel, route.connectionId, route.wireModelId, model),
+			thinkingLevel: triageThinkingLevel(level, route.connectionId, route.wireModelId, model),
 		};
 	};
 
 	const runTriage = async (): Promise<void> => {
 		if (triageInFlight || !state.streaming || !state.runtime) return;
-		const triage = deps.getSettings().chat.steering.triage;
+		const triage = triageSettingsView(deps.getSettings());
 		const asked: TriageEntry[] = queues.entries().map((entry) => ({ id: entry.id, text: entry.text, kind: entry.kind }));
 		if (asked.length < triageFloor(triage, deps.systemOne)) {
 			queues.notifyTriageSettled();
@@ -300,8 +298,8 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 							entries: asked,
 						}),
 						maxTokens: triageMaxTokens(resolved.model.api, resolved.thinkingLevel),
-						// A schema-bound classification; reasoning only spends the output budget, so
-						// `chat.steering.triage.thinkingLevel` defaults to off, and a raised level gets its own room.
+						// A schema-bound classification; reasoning only spends the output budget, so a triage slot
+						// without a `:thinking` suffix asks for off, and a raised level gets its own room.
 						thinkingLevel: resolved.thinkingLevel,
 						responseSchema: { name: TRIAGE_SCHEMA_NAME, schema: TRIAGE_RESPONSE_SCHEMA },
 						runtimeId: resolved.runtimeId,

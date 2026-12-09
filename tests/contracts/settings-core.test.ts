@@ -684,7 +684,7 @@ describe("settings export", () => {
 				model: "corp-private-model",
 				thinkingLevel: "high",
 				modelPicker: { cycleSet: ["gw/corp-private-model"], favorites: ["gw/corp-private-model"], recentLimit: 20 },
-				steering: { triage: { enabled: true, connection: "gw", model: "corp-private-model" } },
+				steering: { triage: { enabled: true } },
 			},
 			presets: { use: "fast", fast: { workers: "gw/corp-private-model:low", agents: { coder: "workers" } } },
 			fleet: {

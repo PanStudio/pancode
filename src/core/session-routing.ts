@@ -162,11 +162,6 @@ export function presetLeaves(settings: Readonly<PancodeSettings>): PancodeSettin
 function applyPresetSideRoutes(view: PancodeSettings): void {
 	const judge = presetRoute(view, "judge");
 	if (judge) Object.assign(view.safety.judge, { connection: judge.connection, model: judge.model });
-	const triage = presetRoute(view, "triage");
-	if (triage) {
-		Object.assign(view.chat.steering.triage, { connection: triage.connection, model: triage.model });
-		if (triage.thinkingLevel) view.chat.steering.triage.thinkingLevel = triage.thinkingLevel;
-	}
 	const compaction = presetModelRef(view, "compaction");
 	if (compaction) view.context.compaction.model = compaction;
 }
@@ -511,7 +506,6 @@ export function restoreRoutingFields(target: PancodeSettings, source: Readonly<P
 	target.presets.use = source.presets.use;
 	target.safety.judge.connection = source.safety.judge.connection;
 	target.safety.judge.model = source.safety.judge.model;
-	target.chat.steering.triage = structuredClone(source.chat.steering.triage);
 	if (source.context.compaction.model === undefined) delete target.context.compaction.model;
 	else target.context.compaction.model = source.context.compaction.model;
 	target.chat.connection = source.chat.connection;

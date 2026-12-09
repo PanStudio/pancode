@@ -21,7 +21,6 @@ settings:
     steering:
       triage:
         enabled: false
-        thinkingLevel: 'off'
         minQueued: 2
         timeoutMs: 8000
         autoInterrupt: false

@@ -374,41 +374,11 @@ function validateChat(issues: Issues, value: unknown, settings: PancodeSettings)
 					else {
 						const path = "chat.steering.triage";
 						const target = settings.chat.steering.triage;
-						issues.unknownKeys(path, triage, [
-							"enabled",
-							"connection",
-							"model",
-							"thinkingLevel",
-							"minQueued",
-							"timeoutMs",
-							"autoInterrupt",
-						]);
+						issues.unknownKeys(path, triage, ["enabled", "minQueued", "timeoutMs", "autoInterrupt"]);
 						for (const key of ["enabled", "autoInterrupt"] as const) {
 							if (!(key in triage)) continue;
 							const parsed = expectBoolean(issues, `${path}.${key}`, triage[key]);
 							if (parsed !== undefined) target[key] = parsed;
-						}
-						if ("connection" in triage) {
-							if (triage.connection === null) target.connection = null;
-							else {
-								const parsed = expectString(issues, `${path}.connection`, triage.connection);
-								if (parsed !== undefined)
-									target.connection = settings.connections.some((candidate) => candidate.id === parsed) ? parsed : null;
-							}
-						}
-						if ("model" in triage) {
-							if (triage.model === null) target.model = null;
-							else {
-								const parsed = expectString(issues, `${path}.model`, triage.model);
-								if (parsed !== undefined) target.model = parsed;
-							}
-						}
-						// A model without a connection is the session connection's own model choice, which the
-						// active runtime already made; it is dropped the way the memory block drops it.
-						if (!target.connection) target.model = null;
-						if ("thinkingLevel" in triage) {
-							const parsed = expectEnum(issues, `${path}.thinkingLevel`, triage.thinkingLevel, THINKING_LEVELS);
-							if (parsed !== undefined) target.thinkingLevel = parsed;
 						}
 						for (const [key, min] of [
 							["minQueued", 1],

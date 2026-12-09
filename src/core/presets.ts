@@ -109,6 +109,38 @@ export function presetAgentPin(
 	return activePreset(settings)?.agents?.[agentId];
 }
 
+/** The roles that run beside the chat plane: on their preset slot when the active preset sets it, else on the chat route. */
+export const SIDE_SLOTS = ["memory", "compaction", "judge", "triage"] as const satisfies ReadonlyArray<PresetSlot>;
+export type SideSlot = (typeof SIDE_SLOTS)[number];
+
+/** `slot` when the active preset sets the slot, `chat` when the role follows the chat route. */
+export type SideRoute = {
+	model: string | null;
+	/** The slot's `:thinking` suffix; null asks for off. */
+	thinkingLevel: ThinkingLevel | null;
+} & ({ source: "slot"; connection: string } | { source: "chat"; connection: string | null });
+
+/**
+ * The one route a side role resolves: the active preset's slot, its model defaulting to the connection's, else the
+ * chat route. The slot is the only place these routes are configured.
+ */
+export function sideRoute(
+	settings: Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections">>,
+	slot: SideSlot,
+): SideRoute {
+	const route = presetRoute(settings, slot);
+	if (route === null) {
+		return {
+			connection: settings.chat.connection ?? null,
+			model: settings.chat.model ?? null,
+			thinkingLevel: null,
+			source: "chat",
+		};
+	}
+	const model = route.model ?? settings.connections.find((entry) => entry.id === route.connection)?.defaultModel ?? null;
+	return { connection: route.connection, model, thinkingLevel: route.thinkingLevel, source: "slot" };
+}
+
 /** The slot an agent dispatches on: the active preset's pin, else the built-in table, else `workers`. */
 export function agentSlot(settings: Readonly<Pick<PancodeSettings, "presets">>, agentId: string): PresetSlot {
 	return presetAgentPin(settings, agentId) ?? AGENT_SLOTS[agentId] ?? "workers";

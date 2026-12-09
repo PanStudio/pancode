@@ -174,7 +174,6 @@ const CHOICES: Record<string, readonly string[]> = {
 	"safety.snapshots": ["auto", "off"],
 	"chat.thinkingLevel": THINKING_LEVELS,
 	"fleet.default.thinkingLevel": THINKING_LEVELS,
-	"chat.steering.triage.thinkingLevel": THINKING_LEVELS,
 	"context.memory.thinkingLevel": THINKING_LEVELS,
 	"context.memory.surfaces.observe": ["off", "on"],
 	"context.memory.surfaces.delivery": MEMORY_DELIVERY_MODES,

@@ -624,15 +624,11 @@ export interface RoutingActivationSettings {
 /**
  * Experimental. Triage reads the queued steering messages with a side model
  * once the queue settles and relabels them: an unrelated task moves to the end
- * of the turn, a confident stop may interrupt the run. `connection` null uses the
- * session's active connection.
+ * of the turn, a confident stop may interrupt the run. The model is the active
+ * preset's `triage` slot, or the session's active connection when it is unset.
  */
 export interface SteeringTriageSettings {
 	enabled: boolean;
-	connection: string | null;
-	model: string | null;
-	/** Thinking level of the triage side call; `off` sends no reasoning request. */
-	thinkingLevel: ThinkingLevel;
 	/** Queue length that starts a triage round. */
 	minQueued: number;
 	timeoutMs: number;
@@ -1017,9 +1013,6 @@ export const DEFAULT_SETTINGS = {
 		steering: {
 			triage: {
 				enabled: false,
-				connection: null as string | null,
-				model: null as string | null,
-				thinkingLevel: "off" as ThinkingLevel,
 				minQueued: 2,
 				timeoutMs: 8000,
 				autoInterrupt: true,

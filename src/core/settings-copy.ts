@@ -689,18 +689,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Steering triage",
 		"Experimental. Once messages queued during a run settle, a side model reads them: an unrelated task waits for the end of the turn and a confident stop may interrupt the run. Off, every queued message lands where your key put it.",
 	],
-	"chat.steering.triage.connection": [
-		"Steering triage connection",
-		"Connection the triage round uses. Empty uses the session's active connection.",
-	],
-	"chat.steering.triage.model": [
-		"Steering triage model",
-		"Model the triage round asks on that connection. Empty uses the connection's default model.",
-	],
-	"chat.steering.triage.thinkingLevel": [
-		"Steering triage thinking",
-		"How much the triage model reasons before it labels the queue. Off, the default, asks for no reasoning; a model that cannot use the chosen level gets its nearest supported one, as in chat.",
-	],
 	"chat.steering.triage.minQueued": [
 		"Steering triage queue size",
 		"Queued messages that start a triage round. Fewer are delivered as queued without a round.",

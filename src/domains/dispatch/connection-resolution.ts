@@ -303,7 +303,8 @@ export function sideRoleConnectionIds(
 			if (slash > 0) add(compactionModel.slice(0, slash));
 			else if (workerConnections.connectionOrder.includes(compactionModel)) add(compactionModel);
 		}
-		add(settings.chat?.steering?.triage?.connection);
+		const triage = presetRoute(settings, "triage");
+		if (triage) add(triage.connection);
 		add(settings.safety?.judge?.connection);
 		add(settings.safety?.review?.connection);
 		for (const engine of Object.values(settings.systemOne?.engines ?? {})) {
