@@ -146,9 +146,11 @@ interface PancodeSessionFile {
 	meta: string;
 }
 
+/** One append as the writer made it: the ledger's stat just before and after, and the exact line bytes. */
 export interface SessionAppendObservation {
 	before: BigIntStats;
 	after: BigIntStats;
+	bytes: Buffer;
 }
 
 export interface PancodeSessionWriter {
@@ -288,9 +290,8 @@ function writeAll(fd: number, bytes: Buffer): void {
 	}
 }
 
-/** Roll back a failed append so a retry cannot fuse onto its partial record. */
-function appendAll(fd: number, bytes: Buffer): void {
-	const size = fstatSync(fd).size;
+/** Roll back a failed append to `size` so a retry cannot fuse onto its partial record. */
+function appendAll(fd: number, bytes: Buffer, size = fstatSync(fd).size): void {
 	try {
 		writeAll(fd, bytes);
 	} catch (error) {
@@ -1023,6 +1024,8 @@ function createWriter(
 		return fenced;
 	}
 	let appendFd: number | null = null;
+	// The held descriptor's file, so a reused descriptor costs one path stat, not two.
+	let appendFdIdentity: { dev: bigint; ino: bigint } | null = null;
 	let fsyncTimer: NodeJS.Timeout | null = null;
 	// Descriptor cleanup must not discard accepted bytes or rollback changes
 	// still owed to the next debounce, checkpoint, flush, or close.
@@ -1041,23 +1044,28 @@ function createWriter(
 		);
 	}
 
-	function openAppendFd(): number {
-		if (appendFd !== null) {
-			const held = fstatSync(appendFd, { bigint: true });
+	/** The append descriptor and the ledger's stat before this append's bytes. */
+	function openAppendFd(): { fd: number; before: BigIntStats } {
+		if (appendFd !== null && appendFdIdentity !== null) {
 			const current = statSync(paths.current, { bigint: true });
-			if (held.dev === current.dev && held.ino === current.ino) return appendFd;
+			if (appendFdIdentity.dev === current.dev && appendFdIdentity.ino === current.ino) {
+				return { fd: appendFd, before: current };
+			}
 			closeAppendFd({ flush: true });
 		}
 		const tornTail = !endsWithNewline(paths.current);
-		appendFd = openSync(paths.current, "a", SESSION_FILE_MODE);
+		const fd = openSync(paths.current, "a", SESSION_FILE_MODE);
+		appendFd = fd;
 		// Terminating the fragment keeps the reader's torn-tail behavior:
 		// it skips exactly one invalid line with a warning.
 		if (tornTail) {
 			appendGeneration += 1;
 			pendingFsync = true;
-			appendAll(appendFd, Buffer.from("\n"));
+			appendAll(fd, Buffer.from("\n"));
 		}
-		return appendFd;
+		const before = fstatSync(fd, { bigint: true });
+		appendFdIdentity = { dev: before.dev, ino: before.ino };
+		return { fd, before };
 	}
 
 	let asyncFsyncInFlight = false;
@@ -1201,6 +1209,7 @@ function createWriter(
 		// A failed close can already have released the OS descriptor. Never
 		// retain that ambiguous number for a later append or duplicate close.
 		appendFd = null;
+		appendFdIdentity = null;
 		closeSync(fd);
 	}
 
@@ -1209,15 +1218,15 @@ function createWriter(
 		if (serialized === undefined) {
 			throw new Error("session JSONL entry is not serializable");
 		}
+		const bytes = Buffer.from(`${serialized}\n`, "utf8");
 		let observation: SessionAppendObservation;
 		try {
-			const fd = openAppendFd();
-			const before = fstatSync(fd, { bigint: true });
+			const { fd, before } = openAppendFd();
 			appendGeneration += 1;
 			pendingFsync = true;
 			asyncFsyncRetries = 0;
-			appendAll(fd, Buffer.from(`${serialized}\n`, "utf8"));
-			observation = { before, after: fstatSync(fd, { bigint: true }) };
+			appendAll(fd, bytes, Number(before.size));
+			observation = { before, after: fstatSync(fd, { bigint: true }), bytes };
 		} catch (error) {
 			// Reopening rechecks the tail even if rollback itself failed.
 			try {

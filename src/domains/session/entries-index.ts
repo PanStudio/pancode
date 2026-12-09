@@ -6,7 +6,7 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import type { SessionAppendObservation } from "../../engine/session.js";
 import { isSessionJsonlHeader, readSessionFileEntriesRange } from "../../engine/session.js";
 import { collectSessionEntries } from "./compaction/session-entries.js";
-import type { SessionEntry } from "./entries.js";
+import { isSessionEntry, type SessionEntry } from "./entries.js";
 
 function freezeJson(value: unknown): void {
 	if (typeof value !== "object" || value === null || Object.isFrozen(value)) return;
@@ -60,22 +60,37 @@ export class SessionEntriesIndex {
 	// A running digest of the committed bytes [0, offset), never the bytes
 	// themselves: a long session must not hold a second copy of its ledger.
 	private committed: Hash = createHash("sha256");
-	private observedAppend: BigIntStats | null = null;
 
 	constructor(private readonly path: string) {}
 
-	noteAppend(observation: SessionAppendObservation): void {
-		this.observedAppend = sameSnapshot(this.stat, observation.before) ? observation.after : null;
-	}
-
-	refreshAfterWrite(): void {
-		try {
-			this.ingest();
-		} catch {
-			// Accepted writes keep their existing success contract. The next read
-			// revalidates and reports corrupt or unavailable external ledger state.
-			this.stat = null;
-		}
+	/**
+	 * Advance from the bytes our writer just appended, with no stat or read (TURN-3).
+	 * Only an append that lands exactly at the committed cursor of the snapshot
+	 * this index last saw counts. Anything else (a peer's bytes, a torn tail, a
+	 * replaced file) leaves the index behind its stat, and the next read
+	 * reconciles from disk through the prefix check.
+	 */
+	noteAppend({ before, after, bytes }: SessionAppendObservation): void {
+		if (
+			this.entries.length !== this.completeEntries ||
+			!sameSnapshot(this.stat, before) ||
+			before.size !== BigInt(this.offset) ||
+			after.dev !== before.dev ||
+			after.ino !== before.ino ||
+			after.size !== before.size + BigInt(bytes.length)
+		)
+			return;
+		const entry: unknown = JSON.parse(bytes.toString("utf8"));
+		// The disk read reports an entry the replay schema refuses.
+		if (!isSessionEntry(entry)) return;
+		freezeJson(entry);
+		this.entries.push(entry);
+		this.completeEntries += 1;
+		this.offset += bytes.length;
+		this.lineNumber += 1;
+		this.committed.update(bytes);
+		this.stat = after;
+		this.snapshot = null;
 	}
 
 	read(): ReadonlyArray<SessionEntry> {
@@ -104,13 +119,12 @@ export class SessionEntriesIndex {
 		// Appends preserve the prefix; atomic rewrites change identity. Same-size
 		// edits and truncation must invalidate even when the entry count is unchanged.
 		let append = sameFile && prior !== null && current !== null && current.size > prior.size;
-		// Growth nobody here wrote must keep the committed prefix byte for byte. The
-		// unterminated tail past the cursor is always reparsed, so it needs no check.
-		if (append && !sameSnapshot(current, this.observedAppend)) {
+		// Growth noteAppend did not take must keep the committed prefix byte for byte.
+		// The unterminated tail past the cursor is always reparsed, so it needs no check.
+		if (append) {
 			const onDisk = prefixDigest(this.path, this.offset);
 			append = onDisk?.equals(this.committed.copy().digest()) === true;
 		}
-		this.observedAppend = null;
 		const committed = append ? this.committed.copy() : createHash("sha256");
 		const range = readSessionFileEntriesRange(this.path, append ? this.offset : 0, append ? this.lineNumber : 0, {
 			hash: committed,

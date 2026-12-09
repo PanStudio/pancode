@@ -164,14 +164,12 @@ export function appendTurn(state: SessionManagerState, input: TurnInput, onAppen
 		role: record.kind,
 		payload: record.payload,
 	};
-	const index = currentEntriesIndex(state);
 	state.writer.appendEntry(entry, {
 		onAppend: (observation) => {
-			index.noteAppend(observation);
+			state.entriesIndex?.noteAppend(observation);
 			onAppend?.();
 		},
 	});
-	index.refreshAfterWrite();
 	return record;
 }
 
@@ -188,9 +186,7 @@ export function appendEntry(state: SessionManagerState, input: SessionEntryInput
 	// shape is preserved because `input` is SessionEntryInput (distributed).
 	const entry = { ...input, turnId, timestamp } as SessionEntry;
 	if (!isSessionEntry(entry)) throw new Error(`session.appendEntry: invalid ${String(input.kind)} entry`);
-	const index = currentEntriesIndex(state);
-	state.writer.appendEntry(entry, { onAppend: (observation) => index.noteAppend(observation) });
-	index.refreshAfterWrite();
+	state.writer.appendEntry(entry, { onAppend: (observation) => state.entriesIndex?.noteAppend(observation) });
 	return entry;
 }
 
@@ -198,8 +194,8 @@ export function replaceEntries(state: SessionManagerState, entries: ReadonlyArra
 	for (const entry of entries) {
 		if (!isSessionEntry(entry)) throw new Error("session.replaceEntries: invalid entry");
 	}
+	// The rewrite is a new inode, so the index's next read reparses it.
 	state.writer.replaceEntries(entries);
-	currentEntriesIndex(state).refreshAfterWrite();
 }
 
 function currentEntriesIndex(state: SessionManagerState): SessionEntriesIndex {

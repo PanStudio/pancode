@@ -2625,8 +2625,13 @@ describe("session durability boundary", () => {
 			`${JSON.stringify({ kind: "message", turnId, parentTurnId: parentId, timestamp: "2026-06-11T00:00:00.000Z", role: "user", payload: { text } })}\n`;
 		const before = readCurrentEntries(state);
 		appendFileSync(path, line("external", "appended"));
+		// Our next append lands after the peer's line, so the index must not advance over it in memory.
+		appendTurn(state, { id: "own", parentId: "external", kind: "user", payload: { text: "own" } });
 		const appended = readCurrentEntries(state);
-		strictEqual(appended.length, before.length + 1);
+		deepStrictEqual(
+			appended.slice(before.length).map((entry) => entry.turnId),
+			["external", "own"],
+		);
 		strictEqual(appended[0], before[0]);
 		// Same inode, grown, first entry rewritten: the index must reparse instead of trusting the old prefix.
 		writeFileSync(path, `${readFileSync(path, "utf8").replace("turn 0 ", "TURN 0 ")}${line("grown", "after edit")}`);
