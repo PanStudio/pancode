@@ -133,6 +133,8 @@ const version = bundleFile.slice("pancode-".length, -`-${target}.tar.gz`.length)
 // background install checks that the background directory equals its realpath. The native call also
 // expands a Windows 8.3 name such as RUNNER~1, which the product's own realpath does and the JS one does not.
 const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "pcs-")));
+// Removed on every exit, so a setup step that throws before the smoke's own try does not leak it.
+process.once("exit", () => rmSync(scratch, { recursive: true, force: true, maxRetries: 5 }));
 const home = join(scratch, "home");
 const mirror = join(scratch, "mirror");
 mkdirSync(join(mirror, "channel"), { recursive: true });
@@ -620,6 +622,5 @@ try {
 			spawnSync("systemctl", ["--user", "disable", "--now", "--", activeGuiUnit], { env: guiEnv, stdio: "ignore" });
 	}
 	await server.close();
-	rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
 }
 process.exit(failed ? 1 : 0);
