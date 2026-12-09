@@ -9,6 +9,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
+import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import type { ThreadSettingsLayer } from "../../core/settings-layers.js";
@@ -18,6 +19,7 @@ import { type ThreadConfig, threadConfigIssue } from "../../core/thread-config.j
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { findSessionDir, readSessionMeta, SESSION_FILE_MODE } from "../../engine/session.js";
 import { sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
+import { scratchRootProblem } from "../../lib/scratch-roots/scratch-roots.js";
 import type { SessionMeta } from "./contract.js";
 import { listSessionListing, listSessionWorkspaces } from "./history.js";
 import { ownedSessionState, persistSessionMeta } from "./manager.js";
@@ -178,10 +180,54 @@ export const threadForMember: ThreadForMember = (member) => {
 	);
 };
 
-/** The member's thread config as a settings layer, or null when its thread sets none. */
-export function threadSettingsLayer(member: SessionMeta): ThreadSettingsLayer | null {
+/** Where a thread with no folder runs: its own directory under the state root, never the operator's home. */
+export function threadScratchDir(id: string): string {
+	if (!isThreadId(id)) throw new Error(`Invalid goal id: ${String(id)}`);
+	return join(threadDir(), "scratch", id);
+}
+
+/**
+ * The folder a new session of this thread starts in: home, or for a thread with no folder its scratch directory,
+ * created owner-only on first use. Null for a thread recorded before folders were, whose sessions keep their own cwd.
+ */
+export function threadHome(thread: Thread): string | null {
+	const folders = thread.resources?.folders;
+	if (folders === undefined) return null;
+	if (folders[0] !== undefined) return folders[0];
+	const dir = threadScratchDir(thread.id);
+	makeDirectorySync(dir, 0o700);
+	return dir;
+}
+
+/**
+ * Why an attached folder cannot be a root this run, or null when it can. A missing folder is refused by its own
+ * path, never replaced by an existing ancestor, and a folder holding the home or a system tree never becomes writable.
+ */
+export function threadRootProblem(folder: string, cwd: string): string | null {
+	try {
+		if (realpathSync(folder) !== folder) return "its path now resolves elsewhere; detach and attach it again";
+		if (!statSync(folder).isDirectory()) return "it is not a directory";
+	} catch {
+		// Gone or unreadable since it was attached.
+		return "it is missing";
+	}
+	const problem = scratchRootProblem(folder);
+	if (problem !== null) return `it ${problem}`;
+	// A root above the session's folder would let a delete reach it from outside, as for any scratch root.
+	return isSameOrDescendant(cwd, folder) ? "it contains this session's folder" : null;
+}
+
+/**
+ * The member's thread as a settings layer: its config and the folders other than `cwd` that may be roots now, or
+ * null when it sets neither, so a session without thread config or extra folders layers nothing.
+ */
+export function threadSettingsLayer(member: SessionMeta, cwd: string): ThreadSettingsLayer | null {
 	const thread = threadForMember(member);
-	return thread.config === undefined ? null : { path: threadPath(thread.id), config: thread.config };
+	const roots = (thread.resources?.folders ?? []).filter(
+		(folder) => folder !== cwd && threadRootProblem(folder, cwd) === null,
+	);
+	if (thread.config === undefined && roots.length === 0) return null;
+	return { path: threadPath(thread.id), config: thread.config ?? {}, roots };
 }
 
 /**

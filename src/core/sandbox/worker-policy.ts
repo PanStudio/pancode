@@ -37,6 +37,11 @@ interface WorkerSandboxPolicyInput {
 	egress?: WorkerEgressSpec;
 	/** Parent checkouts supplying shared task dependencies; also visible when under /tmp. */
 	dependencyRoots?: ReadonlyArray<string>;
+	/**
+	 * The dispatching goal thread's other folders, canonical and existing: writable beside `cwd` when the run writes
+	 * where it runs (no write boundaries, no isolated worktree), and readable otherwise. Local workers only.
+	 */
+	threadRoots?: ReadonlyArray<string>;
 	/** How the worker's sandboxed commands scrub their inherited environment (env-scrub.ts). */
 	env?: SandboxEnvPolicy;
 	/** `safety.sandboxUnixSockets`; absent blocks them. */
@@ -112,7 +117,7 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 				]
 			: input.writeBoundaries.length > 0
 				? [...input.writeBoundaries]
-				: [input.cwd];
+				: [...new Set([input.cwd, ...(input.threadRoots ?? [])])];
 	const layout = readTaskWorktreeGitLayout(isolatedWorktree ?? input.cwd);
 	const passEnv = input.env?.passEnv ?? [];
 	const secretEnv = input.env?.secretNames ?? [];
@@ -121,6 +126,7 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 		...(isolatedWorktree !== undefined ? [isolatedWorktree] : []),
 		...(layout !== null ? [layout.commonDir] : []),
 		...(input.dependencyRoots ?? []),
+		...(input.threadRoots ?? []),
 	];
 	const protectedRoots = input.readOnly
 		? []

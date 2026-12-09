@@ -215,11 +215,11 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		);
 	}
 
-	/** The current session's thread config, read fresh so an edit applies on the next settings reload. */
+	/** The current session's thread config and roots, read fresh so an edit applies on the next settings reload. */
 	function currentThreadLayer(): ThreadSettingsLayer | null {
 		if (!state) return null;
 		try {
-			return threadSettingsLayer(state.meta);
+			return threadSettingsLayer(state.meta, presented(state.meta).cwd);
 		} catch {
 			// An unreadable goal record layers nothing; the goal views report the record itself.
 			return null;

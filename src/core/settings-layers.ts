@@ -78,10 +78,15 @@ import { renderYamlPreservingLayout } from "./yaml-preserve.js";
 
 export type SettingsOrigin = "built-in" | "user" | "project" | "project.local" | "thread" | "cli";
 
-/** The current session's goal thread config and the record that holds it. */
+/** The current session's goal thread: the record, its config, and its other folders that passed as roots. */
 export interface ThreadSettingsLayer {
 	path: string;
 	config: ThreadConfig;
+	/**
+	 * The thread's folders other than this process's cwd, canonical and existing. Full workspace roots: they join
+	 * `safety.scratchRoots`, which the main sandbox binds writable and the policy judges deletes in as in the workspace.
+	 */
+	roots: string[];
 }
 
 let threadLayerSource: (() => ThreadSettingsLayer | null) | null = null;
@@ -92,6 +97,11 @@ let threadLayerSource: (() => ThreadSettingsLayer | null) | null = null;
  */
 export function setThreadSettingsSource(source: (() => ThreadSettingsLayer | null) | null): void {
 	threadLayerSource = source;
+}
+
+/** The current thread's other folders, for a local worker's sandbox; none outside a session process. */
+export function threadWorkspaceRoots(): string[] {
+	return threadLayerSource?.()?.roots ?? [];
 }
 
 export interface SettingsLayerIssue {
@@ -1431,7 +1441,12 @@ function validateLayerStack(
 	const { merged, sources } = mergeLayersWithSources([user, prepared.project, prepared.local]);
 	if (thread !== null) {
 		const drop = (path: string, message: string) => issues.push({ origin: "thread", path, message });
-		mergeInto(merged, threadSettingsBlob(thread.config, merged, drop), "thread", [], sources);
+		const blob = threadSettingsBlob(thread.config, merged, drop);
+		if (thread.roots.length > 0) {
+			const below = isRecord(merged.safety) && Array.isArray(merged.safety.scratchRoots) ? merged.safety.scratchRoots : [];
+			blob.safety = { ...(isRecord(blob.safety) ? blob.safety : {}), scratchRoots: [...below, ...thread.roots] };
+		}
+		mergeInto(merged, blob, "thread", [], sources);
 	}
 	const validation = validateSettings(merged);
 	let downgraded: Set<string> = new Set();
