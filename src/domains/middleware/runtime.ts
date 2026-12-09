@@ -83,19 +83,15 @@ export interface MiddlewareHookRegistration {
 	/** Synchronous evaluation. A throw is isolated and contributes no effects. */
 	evaluate(input: MiddlewareHookInput, context?: MiddlewareHookEvaluationContext): ReadonlyArray<MiddlewareEffect>;
 	/**
-	 * Optional serialized I/O phase for awaited turn boundaries. Tool callers
-	 * continue to use only `evaluate`; no async work is detached from a hook.
+	 * Optional serialized phase. The caller waits for its result; no work is detached from a hook.
 	 */
 	evaluateAsync?(
 		input: MiddlewareHookInput,
 		context?: MiddlewareHookEvaluationContext,
 	): Promise<ReadonlyArray<MiddlewareEffect>>;
 	/**
-	 * The async phase also runs at before_tool and after_tool, awaited by the
-	 * tool registry, and at turn_start, awaited by the turn middleware. Only
-	 * extension runtime hooks set it; every other async phase stays at
-	 * turn_end, so a tool call or a turn start awaits nothing unless one of
-	 * these matches.
+	 * Opt into the per-tool or turn_start gate. A per-tool registration is not a batch-end observer.
+	 * At turn_end the host runs every matching async registration, with or without this flag.
 	 */
 	awaited?: true;
 	/** `evaluate` runs a subprocess, so its first run gets no budget warmup grace. Only command hooks set it. */

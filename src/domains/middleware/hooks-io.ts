@@ -190,7 +190,7 @@ interface BuildUserHookRegistrationsOptions {
 	workspaceRoot?: string;
 	capturedSources?: CapturedHookSourceSet;
 	recordReceipt: HookReceiptSink;
-	/** Injected for tests; defaults to the spawnSync runner. */
+	/** A test runner for either phase; production awaits the command except on_compaction. */
 	runCommand?: UserHookCommandRunner;
 	now?: () => number;
 	/** Operator notice when an already published project's trust changes. */
@@ -317,7 +317,7 @@ function prepareHookSpawn(
 }
 
 /**
- * Asynchronous production command runner for awaited command hooks (`before_tool`, `turn_start`).
+ * Asynchronous production command runner for tool and turn hooks.
  * Runs the argv with no shell, a wall-clock timeout, bounded stdout/stderr buffers, and the same
  * sandbox confinement and environment hygiene as {@link spawnSyncCommandRunner} without blocking
  * the event loop.
@@ -441,9 +441,8 @@ function spawnAsyncCommandRunner(
 }
 
 /**
- * Production command runner. Runs the argv with no shell (so there is no string
- * to inject into), a wall-clock timeout, and a bounded output buffer, where
- * {@link hookLaunch} says; `confine` is read on each run.
+ * The observe-only on_compaction boundary has synchronous callers, including the recall bus subscriber.
+ * A command there must finish on this stack, before the caller resumes.
  */
 export function spawnSyncCommandRunner(
 	workspaceRoot: string = process.cwd(),

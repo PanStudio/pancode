@@ -599,36 +599,32 @@ test("S3-02: a registered command hook receives a safe environment and preserves
 		process.env.FOO_TOKEN = "fixture-token";
 		process.env.NODE_OPTIONS = "--no-warnings";
 		process.env.PANCODE_GIT_COMMITS_ENABLED = "0";
-		const loaded = loadUserHooks(
-			[
+		const config = join(home.dir, "config");
+		mkdirSync(config, { recursive: true });
+		writeFileSync(
+			join(config, "hooks.yaml"),
+			JSON.stringify([
 				{
-					source: { origin: "user", sourcePath: "operator-hook" },
-					declarations: [
-						{
-							id: "env-probe",
-							on: "after_tool",
-							kind: "command",
-							argv: [
-								process.execPath,
-								"-e",
-								`process.stdout.write(JSON.stringify(Object.fromEntries(
+					on: "after_tool",
+					kind: "command",
+					argv: [
+						process.execPath,
+						"-e",
+						`process.stdout.write(JSON.stringify(Object.fromEntries(
 					["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "FOO_TOKEN", "NODE_OPTIONS", "PATH", "HOME", "PANCODE_GIT_COMMITS_ENABLED"]
 					.map(key => [key, process.env[key]]))))`,
-							],
-						},
 					],
 				},
-			],
-			{ workspaceRoot: home.dir },
+			]),
 		);
-		const hook = loaded.hooks[0];
-		ok(hook);
 		const receipts: Array<{ confinement?: string }> = [];
-		const registration = userHookToRegistration(hook, {
+		const { registrations } = buildUserHookRegistrations({
+			cwd: home.dir,
 			recordReceipt: (receipt) => receipts.push(receipt),
-			runCommand: spawnSyncCommandRunner(),
 		});
-		const effects = registration.evaluate({ hook: "after_tool", toolName: "read" });
+		const [registration] = registrations;
+		ok(registration?.evaluateAsync);
+		const effects = await registration.evaluateAsync({ hook: "after_tool", toolName: "read" });
 		// The operator's own hook is operator authority: it runs on the host and its receipt says so (P8).
 		deepStrictEqual(
 			receipts.map((receipt) => receipt.confinement),
@@ -674,6 +670,44 @@ test("S3-02: a registered command hook receives a safe environment and preserves
 		}
 	} finally {
 		home.restore();
+	}
+});
+
+test("after_tool and turn_end await mixed user declarations in order, once per occurrence", async () => {
+	for (const on of ["after_tool", "turn_end"] as const) {
+		const kind = on === "after_tool" ? "annotate_tool_result" : "inject_reminder";
+		const declarations = [
+			{ id: "first", on, kind: "command", argv: ["probe"], as: on === "after_tool" ? "annotate" : "reminder" },
+			{ id: "second", on, kind: "effect", effect: { kind, message: "second" } },
+		];
+		const { hooks } = loadUserHooks([{ source: { origin: "user", sourcePath: "hooks.yaml" }, declarations }], {
+			workspaceRoot: process.cwd(),
+		});
+		const receipts: string[] = [];
+		const { contract } = createMiddlewareBundle({
+			registrations: hooks.map((hook) =>
+				userHookToRegistration(hook, {
+					recordReceipt: (receipt) => receipts.push(receipt.hookId),
+					runCommand: () => {
+						throw new Error("unexpected synchronous command");
+					},
+					runCommandAsync: async () => ({ code: 0, stdout: "first", stderr: "", timedOut: false }),
+				}),
+			),
+		});
+		const input = { hook: on, ...(on === "after_tool" ? { toolName: "read" } : {}) };
+		const sync = contract.runHook(input);
+		deepStrictEqual(receipts, []);
+		const later =
+			on === "after_tool"
+				? await contract.runAwaitedHook?.(input, sync.effects)
+				: await contract.runAsyncHook?.(input, sync.effects);
+		deepStrictEqual(later?.effects, [
+			{ kind, message: "first" },
+			{ kind, message: "second" },
+		]);
+		if (on === "after_tool") await contract.runAsyncHook?.({ hook: on, metadata: { stage: "tool_batch_end" } });
+		deepStrictEqual(receipts, ["first", "second"]);
 	}
 });
 
