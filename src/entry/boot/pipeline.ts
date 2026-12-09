@@ -257,9 +257,10 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 	}
 	timer.mark("install check");
 
-	// A headless run's first prompt and ACP's session/new autonomyPosture both read the sandbox probe right after boot;
-	// starting it here overlaps the bwrap probe with domain loading so neither blocks synchronously.
-	if (options.headless || options.acp !== undefined) void prewarmSandboxAvailability();
+	// Every surface reads the sandbox probe right after boot: a headless run's first prompt, ACP's session/new
+	// autonomyPosture, and the interactive footer as Stage 1 hydrates. Starting it here overlaps the bwrap probe with
+	// domain loading so none of them blocks the event loop on it.
+	void prewarmSandboxAvailability();
 	// A hard-killed coordinator leaves compete groups and task worktrees behind.
 	// Their recovery starts once the first frame is up; dispatch holds its ledger
 	// scan and every admission until it settles.
