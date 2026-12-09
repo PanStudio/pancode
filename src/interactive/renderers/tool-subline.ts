@@ -28,6 +28,7 @@ import {
 	contentWidth,
 	detailsOf,
 	didNotRun,
+	green,
 	guidance,
 	isChainCall,
 	liveElapsed,
@@ -37,6 +38,7 @@ import {
 	red,
 	SEP,
 	STATUS_ERROR_GLYPH,
+	STATUS_OK_GLYPH,
 	stripShellWrapperForDisplay,
 	type ToolExecutionFinished,
 	type ToolExecutionStart,
@@ -240,8 +242,7 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
 			: duration
 		: overheadNotes.join(", ");
 	const durationSuffix = durationText ? toolMeta(`${SEP}${durationText}`) : "";
-	// Mark only warnings (`!`) and failures (`✗`); drop `✓` on normal passing tool rows.
-	if (status === "ok") return durationSuffix;
+	if (status === "ok") return ` ${green(STATUS_OK_GLYPH)}${durationSuffix}`;
 	if (status === "unfinished") return ` ${yellow(GLYPH.warn)}${durationSuffix}`;
 	if (status === "cancelled") return ` ${toolMeta(GLYPH.cancelled)}${durationSuffix}`;
 	if (status === "not_run") return ` ${yellow(GLYPH.warn)}${toolMeta(" output limit")}`;
@@ -289,7 +290,10 @@ const CLASS_MARKS: Readonly<Record<ToolClass, string>> = {
 
 /** The class mark in the gutter with the space that separates it from the verb; a failed call's in the error role. */
 export function classMark(toolClass: ToolClass, failed = false): string {
-	return theme.fg(failed ? "error" : "toolGlyph", `${CLASS_MARKS[toolClass]} `);
+	return theme.fg(
+		failed ? "error" : toolClass === "execute" ? "shellAction" : "toolGlyph",
+		`${CLASS_MARKS[toolClass]} `,
+	);
 }
 
 /** The row a call reads as, from its redacted arguments and, once settled, its result. */

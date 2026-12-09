@@ -454,13 +454,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			: null;
 	const appPresentation = createAppPresentation(scope);
 	const { presentation, keybindings, chatPanel, notifications, notify, editor, chatRenderer } = appPresentation;
-	if (contextBoard) {
-		appPresentation.footer.setContextBoardShown?.(() => contextBoard.visible());
-		contextBoard.onShownChange(() => {
-			appPresentation.footer.refresh();
-			tui.requestRender();
-		});
-	}
 	const appProjection = createAppProjection(scope);
 	const { interactiveRestart } = appProjection;
 	const slashRuntime = createAppSlash(scope);

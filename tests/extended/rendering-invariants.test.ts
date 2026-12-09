@@ -311,7 +311,7 @@ describe("PanCode rendering invariants", () => {
 		]);
 		// One fold for the three explorations: the reasoning between them does not split it.
 		strictEqual(rendered.match(/explored/gu)?.length, 1, rendered);
-		match(rendered, /^▸ explored 2 files, 1 search$/mu);
+		match(rendered, /^▸ explored 2 files, 1 search {2,}✓$/mu);
 		// A marker ahead of the fold, one ahead of the command, and one ahead of the answer.
 		deepStrictEqual(markerRows(rendered), ["│ Thinking", "│ Thinking", "│ Thinking · 200 tokens"]);
 		ok(rendered.indexOf("· 200 tokens") < rendered.indexOf("The jitter was real randomness."), rendered);
@@ -3508,7 +3508,7 @@ describe("transcript block grammar", () => {
 			80,
 			policy,
 		).map(stripTerminalSequences);
-		match(bash[0] ?? "", /^\$ ran `pnpm test` {2,}6 lines$/u);
+		match(bash[0] ?? "", /^\$ ran `pnpm test` {2,}6 lines ✓$/u);
 		deepStrictEqual(
 			bash.slice(1),
 			output.map((line) => `  │ ${line}`),
@@ -3609,7 +3609,7 @@ describe("transcript block grammar", () => {
 		};
 		const render = (style: OutputStyle) =>
 			stripTerminalSequences(renderToolPreview(load, 90, transcriptDetail(style)).join("\n"));
-		match(render("compact"), /loaded skill test-hygiene {2,}by model · drifted$/mu);
+		match(render("compact"), /loaded skill test-hygiene {2,}by model · drifted ✓$/mu);
 		const gatewayLoad = {
 			...load,
 			toolName: "gateway",
@@ -3625,7 +3625,7 @@ describe("transcript block grammar", () => {
 		doesNotMatch(render("compact"), /narrows|Keep tests deterministic|1 section/u);
 		// Standard nests the surface the skill declares, then what it is for.
 		for (const style of ["standard", "detailed"] as const) {
-			match(render(style), /by model · drifted\n {2}│ narrows tools to read\n {2}│ Keep tests deterministic\./u);
+			match(render(style), /by model · drifted ✓\n {2}│ narrows tools to read\n {2}│ Keep tests deterministic\./u);
 			doesNotMatch(render(style).split("\n")[0] ?? "", /narrows/u);
 		}
 		const excluding = {
@@ -3966,7 +3966,7 @@ describe("tool classes", () => {
 				`${GLYPH.classMutate} wrote plan "Retry design" to docs/plan.md`,
 			],
 		];
-		for (const [toolName, args, expected] of cases) strictEqual(head(toolName, args), `${expected} · 42ms`, toolName);
+		for (const [toolName, args, expected] of cases) strictEqual(head(toolName, args), `${expected} ✓ · 42ms`, toolName);
 	});
 
 	it("never marks a monitor wait or collect that timed out as a success", () => {
@@ -4083,10 +4083,10 @@ describe("tool classes", () => {
 		strictEqual(fetched.length, 1);
 		match(
 			fetched[0] ?? "",
-			new RegExp(`^${GLYPH.classNetwork} fetched nodejs\\.org/api/globals\\.html {2,}200 · markdown · 12\\.1KB$`, "u"),
+			new RegExp(`^${GLYPH.classNetwork} fetched nodejs\\.org/api/globals\\.html {2,}200 · markdown · 12\\.1KB ✓$`, "u"),
 		);
 		const issue = settled("web_fetch", { url: "https://github.com/PanStudio/pancode/issues/412" }, text("# issue"));
-		match(rows(issue, "standard", 100)[0] ?? "", /fetched github\.com\/PanStudio\/pancode\/issues\/412$/u);
+		match(rows(issue, "standard", 100)[0] ?? "", /fetched github\.com\/PanStudio\/pancode\/issues\/412 {2,}✓$/u);
 		// At 40 columns the label shortens to the path tail instead of splitting mid-token.
 		const narrow = rows(issue, "standard", 40);
 		match(narrow.join("\n"), /github\.com\/…\/(?:issues\/)?412/u);
@@ -4108,7 +4108,10 @@ describe("tool classes", () => {
 			);
 			match(
 				mcp[0] ?? "",
-				new RegExp(`^${GLYPH.classExternal} called github › search_issues${style === "detailed" ? " {2,}42ms" : ""}$`, "u"),
+				new RegExp(
+					`^${GLYPH.classExternal} called github › search_issues {2,}✓${style === "detailed" ? " · 42ms" : ""}$`,
+					"u",
+				),
 			);
 			doesNotMatch(mcp.join("\n"), /op ›|capability ›|args ›/u);
 			const builtin = rows(
@@ -4127,7 +4130,7 @@ describe("tool classes", () => {
 			match(
 				find[0] ?? "",
 				new RegExp(
-					`^${GLYPH.classExternal} searched capabilities for \`github issues\` {2,}3 of 7 found${style === "detailed" ? " · 42ms" : ""}$`,
+					`^${GLYPH.classExternal} searched capabilities for \`github issues\` {2,}3 of 7 found ✓${style === "detailed" ? " · 42ms" : ""}$`,
 					"u",
 				),
 			);
@@ -4136,7 +4139,7 @@ describe("tool classes", () => {
 
 	it("reads an extension tool as server › tool with its scalar arguments inline", () => {
 		const row = rows(settled("extension_hpc__queue_status", { partition: "gpu" }, text("gpu: 3 pending")));
-		deepStrictEqual(row, [`${GLYPH.classExternal} called hpc › queue_status`]);
+		match(row.join("\n"), new RegExp(`^${GLYPH.classExternal} called hpc › queue_status {2,}✓$`, "u"));
 	});
 
 	it("reads an operator question as question → answer and never renders the model's copy", () => {
@@ -4155,7 +4158,7 @@ describe("tool classes", () => {
 			match(
 				one[0] ?? "",
 				new RegExp(
-					`^\\${GLYPH.classInteraction} asked Keep it deprecated\\? → Yes${style === "detailed" ? " {2,}42ms" : ""}$`,
+					`^\\${GLYPH.classInteraction} asked Keep it deprecated\\? → Yes {2,}✓${style === "detailed" ? " · 42ms" : ""}$`,
 					"u",
 				),
 			);
@@ -4172,7 +4175,7 @@ describe("tool classes", () => {
 			);
 			match(
 				round[0] ?? "",
-				new RegExp(`^\\${GLYPH.classInteraction} asked 2 questions${style === "detailed" ? " {2,}42ms" : ""}$`, "u"),
+				new RegExp(`^\\${GLYPH.classInteraction} asked 2 questions {2,}✓${style === "detailed" ? " · 42ms" : ""}$`, "u"),
 			);
 			deepStrictEqual(round.slice(1), ["  │ Jitter? → 50", "  │ Alias? → Yes"]);
 			const complete = rows(
@@ -4185,22 +4188,26 @@ describe("tool classes", () => {
 			);
 			match(
 				complete[0] ?? "",
-				new RegExp(`^\\${GLYPH.classInteraction} completed the interview${style === "detailed" ? " {2,}42ms" : ""}$`, "u"),
+				new RegExp(
+					`^\\${GLYPH.classInteraction} completed the interview {2,}✓${style === "detailed" ? " · 42ms" : ""}$`,
+					"u",
+				),
 			);
 			deepStrictEqual(complete.slice(1), ["  │ Jitter → 50"]);
 		}
 	});
 
 	it("states evidence and run_script calls on their rows instead of as JSON", () => {
-		deepStrictEqual(rows(settled("evidence", { mode: "list" }, text("{}"))), [
-			`${GLYPH.classKnowledge} consulted evidence list`,
-		]);
+		match(
+			rows(settled("evidence", { mode: "list" }, text("{}"))).join("\n"),
+			new RegExp(`^${GLYPH.classKnowledge} consulted evidence list {2,}✓$`, "u"),
+		);
 		const scriptRows = rows(
 			settled("run_script", { script: "scripts/check-flaky.ts", args: ["--runs", "50"] }, text("50/50", { exitCode: 0 })),
 		);
 		match(
 			scriptRows[0] ?? "",
-			new RegExp(`^\\${GLYPH.classExecute} ran \`scripts/check-flaky\\.ts --runs 50\` {2,}exit 0$`, "u"),
+			new RegExp(`^\\${GLYPH.classExecute} ran \`scripts/check-flaky\\.ts --runs 50\` {2,}exit 0 ✓$`, "u"),
 		);
 		deepStrictEqual(scriptRows.slice(1), ["  │ 50/50"]);
 	});
@@ -4277,24 +4284,23 @@ describe("tool classes", () => {
 	it("states the command a bash call ran, not a cd into the workspace it already runs in", () => {
 		const cwd = process.cwd();
 		const rows = (args: Record<string, unknown>, result: unknown = "ok", isError = false) =>
-			renderToolPreview(
-				{ toolCallId: "b", toolName: "bash", args, result, isError },
-				100,
-				transcriptDetail("standard"),
-			).map(stripTerminalSequences);
+			renderToolPreview({ toolCallId: "b", toolName: "bash", args, result, isError }, 100, transcriptDetail("standard"))
+				.map(stripTerminalSequences)
+				// A settled check sits alone on the row's right rail.
+				.map((row) => row.replace(/ {2,}✓$/u, " ✓"));
 		deepStrictEqual(rows({ command: `cd ${cwd} && npm test 2>&1`, timeout_ms: 30_000 }), [
-			"$ ran `npm test 2>&1`",
+			"$ ran `npm test 2>&1` ✓",
 			"  │ ok",
 		]);
-		deepStrictEqual(rows({ command: `cd "${cwd}"; npm run lint` }), ["$ ran `npm run lint`", "  │ ok"]);
+		deepStrictEqual(rows({ command: `cd "${cwd}"; npm run lint` }), ["$ ran `npm run lint` ✓", "  │ ok"]);
 		// A cd into a subdirectory, or an explicit cwd, is where the command ran.
-		deepStrictEqual(rows({ command: `cd ${cwd}/src && ls` }), ["$ ran `ls` in src", "  │ ok"]);
-		deepStrictEqual(rows({ command: "npm test", cwd: `${cwd}/tests` }), ["$ ran `npm test` in tests", "  │ ok"]);
+		deepStrictEqual(rows({ command: `cd ${cwd}/src && ls` }), ["$ ran `ls` in src ✓", "  │ ok"]);
+		deepStrictEqual(rows({ command: "npm test", cwd: `${cwd}/tests` }), ["$ ran `npm test` in tests ✓", "  │ ok"]);
 		// A cd anywhere else is part of what ran.
-		deepStrictEqual(rows({ command: "cd /etc && cat hosts" }), ["$ ran `cd /etc && cat hosts`", "  │ ok"]);
+		deepStrictEqual(rows({ command: "cd /etc && cat hosts" }), ["$ ran `cd /etc && cat hosts` ✓", "  │ ok"]);
 		// A command too long for its row is cut with the ellipsis glyph, never three dots.
 		const long = rows({ command: `node scripts/${"x".repeat(200)}.js --flag` });
-		match(long[0] ?? "", /^\$ ran `node scripts\/x+…`$/u);
+		match(long[0] ?? "", /^\$ ran `node scripts\/x+…` ✓$/u);
 		// A timeout the command hit is the fact; one it stayed under is not stated.
 		const timedOut = rows(
 			{ command: "npm test", timeout_ms: 30_000 },
@@ -4347,7 +4353,7 @@ describe("tool classes", () => {
 			{ command: "npm test" },
 			{ content: [{ type: "text", text: "ok" }], details: { timedOutBy: "idle" } },
 		);
-		deepStrictEqual(notIdle, ["$ ran `npm test`", "  │ ok"]);
+		deepStrictEqual(notIdle, ["$ ran `npm test` ✓", "  │ ok"]);
 	});
 
 	it("keeps every character of a command the full body echoes, a lone & included", () => {
@@ -4406,7 +4412,7 @@ describe("tool classes", () => {
 		});
 		const listed = rows(settled("ls", {}, listing));
 		strictEqual(listed.length, 1);
-		match(listed[0] ?? "", new RegExp(`^${GLYPH.toolHeader} listed workspace {2,}7 entries$`, "u"));
+		match(listed[0] ?? "", new RegExp(`^${GLYPH.toolHeader} listed workspace {2,}7 entries ✓$`, "u"));
 		const read = text("x", {
 			observation: { unit: "lines", shownCount: 40, totalCount: 120, shownBytes: 1_434, totalBytes: 4_403 },
 		});
@@ -4414,7 +4420,7 @@ describe("tool classes", () => {
 		strictEqual(readRows.length, 1);
 		match(
 			readRows[0] ?? "",
-			new RegExp(`^${GLYPH.toolHeader} read src/net/retry\\.ts {2,}lines 1-40 of 120 · 1\\.4KB of 4\\.3KB$`, "u"),
+			new RegExp(`^${GLYPH.toolHeader} read src/net/retry\\.ts {2,}lines 1-40 of 120 · 1\\.4KB of 4\\.3KB ✓$`, "u"),
 		);
 	});
 
@@ -4482,36 +4488,38 @@ describe("tool classes", () => {
 
 	it("states a path inside the workspace relative to it and keeps the tail of one it must cut", () => {
 		const cwd = process.cwd();
+		// A settled check sits alone on the row's right rail.
+		const flat = (rendered: string[]): string[] => rendered.map((row) => row.replace(/ {2,}✓$/u, " ✓"));
 		const listing = text("a.ts", { observation: { unit: "entries", shownCount: 7, totalCount: 7, shownBytes: 55 } });
 		// A model that sends absolute paths reads the same as one that sends
 		// relative ones: no cut prefix, no `path ›` row repeating it.
 		const lsRows = rows(settled("ls", { path: cwd }, listing));
 		strictEqual(lsRows.length, 1);
-		match(lsRows[0] ?? "", new RegExp(`^${GLYPH.toolHeader} listed workspace {2,}7 entries$`, "u"));
-		deepStrictEqual(rows(settled("read", { path: `${cwd}/docs/retry.md` }, text("x"))), [
-			`${GLYPH.toolHeader} read docs/retry.md`,
+		match(lsRows[0] ?? "", new RegExp(`^${GLYPH.toolHeader} listed workspace {2,}7 entries ✓$`, "u"));
+		deepStrictEqual(flat(rows(settled("read", { path: `${cwd}/docs/retry.md` }, text("x")))), [
+			`${GLYPH.toolHeader} read docs/retry.md ✓`,
 		]);
-		deepStrictEqual(rows(settled("grep", { pattern: "needle", path: `${cwd}/src` }, text("x"))), [
-			`${GLYPH.toolHeader} searched for \`needle\` in src`,
+		deepStrictEqual(flat(rows(settled("grep", { pattern: "needle", path: `${cwd}/src` }, text("x")))), [
+			`${GLYPH.toolHeader} searched for \`needle\` in src ✓`,
 		]);
-		deepStrictEqual(rows(settled("edit", { path: `${cwd}/src/a.ts` }, text("ok"))), [
-			`${GLYPH.classMutate} edited src/a.ts`,
+		deepStrictEqual(flat(rows(settled("edit", { path: `${cwd}/src/a.ts` }, text("ok")))), [
+			`${GLYPH.classMutate} edited src/a.ts ✓`,
 		]);
 		// A resource read the path already names carries no second label.
-		deepStrictEqual(rows(settled("read", { path: "docs/retry.md" }, text("x"))), [
-			`${GLYPH.toolHeader} read docs/retry.md`,
+		deepStrictEqual(flat(rows(settled("read", { path: "docs/retry.md" }, text("x")))), [
+			`${GLYPH.toolHeader} read docs/retry.md ✓`,
 		]);
-		match(rows(settled("read", { path: "PANCODE.md" }, text("x")))[0] ?? "", /read PANCODE\.md · handbook$/u);
+		match(rows(settled("read", { path: "PANCODE.md" }, text("x")))[0] ?? "", /read PANCODE\.md · handbook {2,}✓$/u);
 		// A path leaves room for the outcome on the same row and keeps its file name.
 		const whole = rows(settled("read", { path: "hub/packs/skills/ui/SKILL.md" }, text("x")), "standard", 40);
-		match(whole[0] ?? "", /^▸ read (?:…|hub\/packs\/skills)\/ui\/SKILL\.md$/u, whole.join("\n"));
+		match(whole[0] ?? "", /^▸ read (?:…|hub\/packs\/skills)\/ui\/SKILL\.md {2,}✓$/u, whole.join("\n"));
 		doesNotMatch(whole.join("\n"), /path ›/u);
 		// A path outside the workspace that must be cut keeps its file name, on
 		// the row's first line with its outcome, and repeats in full beneath it.
 		const outside = `/opt/${"deep/".repeat(20)}src/net/retry.js`;
 		for (const width of [40, 60, 100]) {
 			const cut = rows(settled("read", { path: outside }, text("x")), "standard", width);
-			match(cut[0] ?? "", /^▸ read …\/[^ ]*\/net\/retry\.js$/u, `${width}: ${cut.join("\n")}`);
+			match(cut[0] ?? "", /^▸ read …\/[^ ]*\/net\/retry\.js {2,}✓$/u, `${width}: ${cut.join("\n")}`);
 			match(cut.join("\n"), /path ›/u);
 		}
 	});
@@ -4529,14 +4537,17 @@ describe("tool classes", () => {
 		act(panel, "f1", "read", { path: "gone.ts" }, text("read: no such file"), true);
 		act(panel, "f2", "read", { path: "c.ts" }, lines(1));
 		const plain = plainRender(panel, 100);
-		match(plain, new RegExp(`^${GLYPH.toolHeader} explored 1 file, 1 search, 1 directory$`, "mu"));
+		match(plain, new RegExp(`^${GLYPH.toolHeader} explored 1 file, 1 search, 1 directory {2,}✓$`, "mu"));
 		match(
 			plain,
-			new RegExp(`${GLYPH.classMutate} edited a\\.ts {2,}\\+1 -1\\n${GLYPH.classMutate} wrote b\\.ts {2,}\\+1 -0`, "u"),
+			new RegExp(
+				`${GLYPH.classMutate} edited a\\.ts {2,}\\+1 -1 ✓\\n${GLYPH.classMutate} wrote b\\.ts {2,}\\+1 -0 ✓`,
+				"u",
+			),
 		);
 		strictEqual(plain.match(new RegExp(`^\\${GLYPH.classExecute} Panos ran`, "gmu"))?.length, 2, plain);
 		match(plain, new RegExp(`${GLYPH.toolHeader} reading gone\\.ts {2,}✗`, "u"));
-		match(plain, new RegExp(`^${GLYPH.toolHeader} read c\\.ts {2,}lines 1-1 of 1$`, "mu"));
+		match(plain, new RegExp(`^${GLYPH.toolHeader} read c\\.ts {2,}lines 1-1 of 1 ✓$`, "mu"));
 	});
 });
 

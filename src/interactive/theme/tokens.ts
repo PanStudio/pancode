@@ -88,45 +88,8 @@ export function withThemeContext<T>(context: ThemeContext, render: () => T): T {
 		renderContext = previous;
 	}
 }
-
-/**
- * Interactive accent discipline overrides:
- * - Teal marks only the live and current thing (selection, running turn, composer).
- * - Tool verbs use body weight (neutral reading, non-bold).
- * - Blue stays for ids and links.
- */
-const INTERACTIVE_ROLE_OVERRIDES: Readonly<
-	Partial<Record<SemanticRole, { readonly color: PaletteColor; readonly bold: boolean }>>
-> = {
-	link: { color: "orangeReading", bold: false },
-	citation: { color: "orangeSupporting", bold: false },
-	skillIdentity: { color: "orangeReading", bold: false },
-	workerIdentity: { color: "orangeReading", bold: true },
-	toolCapability: { color: "orangeReading", bold: false },
-	toolGlyph: { color: "neutralSupporting", bold: false },
-	toolAction: { color: "neutralReading", bold: false },
-	transcriptObserveAction: { color: "neutralReading", bold: false },
-	transcriptKnowledgeAction: { color: "neutralReading", bold: false },
-	transcriptExternalAction: { color: "neutralReading", bold: false },
-	transcriptHelperAction: { color: "neutralReading", bold: false },
-	shellAction: { color: "neutralReading", bold: false },
-	dispatchAction: { color: "neutralReading", bold: false },
-	shadowDispatchAction: { color: "neutralReading", bold: false },
-	skillAction: { color: "neutralReading", bold: false },
-	mcpAction: { color: "neutralReading", bold: false },
-	extensionAction: { color: "neutralReading", bold: false },
-	contextAction: { color: "neutralReading", bold: false },
-	decisionAction: { color: "neutralReading", bold: false },
-	artifactAction: { color: "neutralReading", bold: false },
-};
-
 function tokenStyle(token: PancodeToken, context: ThemeContext, state?: RoleState) {
-	if (!isSemanticRole(token)) return { color: NAMED_TOKEN_COLOR[token], bold: false };
-	if (state === undefined || state === "normal") {
-		const override = INTERACTIVE_ROLE_OVERRIDES[token];
-		if (override !== undefined) return override;
-	}
-	return resolveRole(token, context, state);
+	return isSemanticRole(token) ? resolveRole(token, context, state) : { color: NAMED_TOKEN_COLOR[token], bold: false };
 }
 
 export const SGR_RESET = "\u001b[0m";
