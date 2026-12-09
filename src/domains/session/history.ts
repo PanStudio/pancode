@@ -14,7 +14,6 @@ import {
 	readSessionMetaFile,
 	SESSION_FILE_MODE,
 	sessionHeaderIssue,
-	sessionPaths,
 	UnreadableSessionError,
 } from "../../engine/session.js";
 import { liveSessionOwner } from "../../lib/heartbeat/live-owner.js";
@@ -845,16 +844,4 @@ function readMtimeIso(path: string): string | null {
 	} catch {
 		return null;
 	}
-}
-
-/**
- * Applies fork pointers to a freshly-created session's meta. Mutates the meta
- * object in place so the engine writer's `close()` (which spreads `...meta`
- * when rewriting meta.json with endedAt) preserves the parent pointers, then
- * atomically rewrites meta.json so the marker survives crashes before close.
- */
-export function enrichForkMeta(meta: SessionMeta, parentSessionId: string, parentTurnId: string): void {
-	Object.assign(meta, { parentSessionId, parentTurnId });
-	const paths = sessionPaths(meta);
-	atomicWrite(paths.meta, JSON.stringify(meta, null, 2), SESSION_FILE_MODE);
 }

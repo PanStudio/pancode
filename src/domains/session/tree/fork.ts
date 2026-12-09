@@ -22,7 +22,6 @@ import {
 	type SessionInfoEntry,
 	STEP_CHAIN_CUSTOM_TYPE,
 } from "../entries.js";
-import { enrichForkMeta } from "../history.js";
 import { newTurnId, type SessionManagerState, startSession } from "../manager.js";
 import { entryBelongsToPath } from "./active-path.js";
 
@@ -318,23 +317,23 @@ function startForkChild(
 	branch: { parentCurrentPath: string; entries: SessionEntry[]; tree: SessionTreeNode[] },
 	cwd: string | undefined,
 ): SessionManagerState {
-	const next = startSession({
-		cwd: cwd ?? parentMeta.cwd,
-		model: parentMeta.model,
-		connection: parentMeta.connection,
-		initialEntries: branch.entries,
-		parentSession: branch.parentCurrentPath,
-		parentTurnId,
-	});
+	const parentTurnAt = branch.entries.find((entry) => entry.turnId === parentTurnId)?.timestamp;
+	if (!parentTurnAt) throw new Error("fork boundary timestamp unavailable");
 	// The copied name ledger and the child's live metadata must agree (#443).
 	const inheritedName = branch.entries.reduce<string | undefined>(
 		(name, entry) => (entry.kind === "sessionInfo" && entry.name !== undefined ? entry.name.trim() : name),
 		undefined,
 	);
-	if (inheritedName) next.meta.name = inheritedName;
-	enrichForkMeta(next.meta, parentMeta.id, parentTurnId);
-	const parentTurnAt = branch.entries.find((entry) => entry.turnId === parentTurnId)?.timestamp;
-	if (!parentTurnAt) throw new Error("fork boundary timestamp unavailable");
+	// The parent pointers ride the child's first meta.json write: no crash leaves a child that does not know its parent.
+	const next = startSession({
+		cwd: cwd ?? parentMeta.cwd,
+		model: parentMeta.model,
+		connection: parentMeta.connection,
+		fork: { parentSessionId: parentMeta.id, parentTurnId, ...(inheritedName ? { name: inheritedName } : {}) },
+		initialEntries: branch.entries,
+		parentSession: branch.parentCurrentPath,
+		parentTurnId,
+	});
 	seedForkCallJournal(pancodeStateDir(), next.meta.id, {
 		parentSessionId: parentMeta.id,
 		parentCwdHash: parentMeta.cwdHash,
