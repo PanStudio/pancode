@@ -209,7 +209,7 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 			const thread = first ? header(id, first, fresh) : null;
 			if (!first || !thread) continue;
 			const live = new Set(
-				merged.filter((meta) => meta.id === currentId || sessionLiveOwner(meta) !== null).map((meta) => meta.id),
+				merged.filter((meta) => meta.id !== currentId && sessionLiveOwner(meta) !== null).map((meta) => meta.id),
 			);
 			const row = projectThread(thread, merged, {
 				currentId,

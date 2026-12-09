@@ -88,8 +88,9 @@ function sessionGoalPort(session: SessionContract): TasksThreadPort {
 						.readThreadEvidence(thread, members, AbortSignal.timeout(GOAL_EVIDENCE_TIMEOUT_MS))
 						.catch(() => null)
 				: null;
-			const live = new Set(members.filter((meta) => meta.id === current.id || sessionLiveOwner(meta)).map((m) => m.id));
-			openElsewhere = live.size - 1;
+			// Open elsewhere is live work; the caller's own session is `currentId`, which never vetoes a settle.
+			const live = new Set(members.filter((meta) => meta.id !== current.id && sessionLiveOwner(meta)).map((m) => m.id));
+			openElsewhere = live.size;
 			const row = goals.projectThread(thread, members, {
 				currentId: current.id,
 				live,
