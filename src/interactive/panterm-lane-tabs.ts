@@ -12,38 +12,25 @@
  * control-channel failure degrades silently and never interferes with dispatch.
  */
 
-import { userInfo } from "node:os";
-import { GLYPH } from "../core/glyphs.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { DispatchStartedPayload } from "../core/telemetry/live-events.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import {
 	focusPantermTab,
 	isPantermControlAvailable,
-	isWindowsNamedPipeChannel,
 	listPantermTabs,
 	type OpenPantermTabInput,
 	openPantermTab,
-	PANTERM_CONTROL_ENV,
 	PANTERM_LANE_FLAG,
 	PANTERM_PARENT_TAB_FLAG,
 	PANTERM_TAB_ENV,
 	type PantermTabInfo,
 } from "../lib/panterm/control.js";
+import { pantermTabLaunch, pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import { type AgentTraitLookup, isContextOperationRun } from "../session-control/worker-stream.js";
 
 /** Hard ceiling on concurrent auto-opened PanTerm lane tabs per interactive session. */
 export const MAX_CONCURRENT_LANE_TABS = 4;
-
-const MAX_TAB_TITLE_CHARS = 44;
-const VALID_WSL_TOKEN = /^[A-Za-z0-9_][\w.-]{0,63}$/u;
-
-export interface LaneTabLaunchSpec extends OpenPantermTabInput {
-	readonly cwd: string;
-	readonly title: string;
-	readonly program: string;
-	readonly args: string[];
-}
 
 export interface PantermLaneTabsDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
@@ -77,9 +64,7 @@ function formatLaneTabTitle(agentId: string, task: string | undefined, runId: st
 		.replace(/\s+/g, " ")
 		.trim();
 	const label = rawLabel.length > 0 ? rawLabel : runId.slice(0, 12);
-	const combined = label.length > 0 ? `${agent}: ${label}` : agent;
-	if (combined.length <= MAX_TAB_TITLE_CHARS) return combined;
-	return `${combined.slice(0, MAX_TAB_TITLE_CHARS - 1).trimEnd()}${GLYPH.ellipsis}`;
+	return pantermTabTitle(label.length > 0 ? `${agent}: ${label}` : agent);
 }
 
 /**
@@ -110,78 +95,6 @@ function shouldOpenLaneTab(
 		return false;
 	}
 	return true;
-}
-
-function wslUser(env: NodeJS.ProcessEnv): string | null {
-	const fromEnv = env.USER?.trim();
-	if (fromEnv && VALID_WSL_TOKEN.test(fromEnv)) return fromEnv;
-	try {
-		const name = userInfo().username.trim();
-		if (VALID_WSL_TOKEN.test(name)) return name;
-	} catch {
-		// Fall back to the distribution's default user.
-	}
-	return null;
-}
-
-/**
- * Build the PanTerm `new` tab command so it works identically on native Linux/macOS/Windows and on
- * Windows PanTerm driving a WSL2 PanCode process.
- */
-function buildLaneTabLaunchSpec(input: {
-	runId: string;
-	agentId: string;
-	task?: string;
-	cwd: string;
-	stateDir?: string;
-	env: NodeJS.ProcessEnv;
-	platform: NodeJS.Platform;
-	execPath: string;
-	entryScript?: string;
-}): LaneTabLaunchSpec {
-	const title = formatLaneTabTitle(input.agentId, input.task, input.runId);
-	const parentTabId = input.env[PANTERM_TAB_ENV]?.trim();
-	const command: string[] = [input.execPath];
-	if (input.entryScript && input.entryScript.length > 0 && input.entryScript !== input.execPath) {
-		command.push(input.entryScript);
-	}
-	command.push("fleet", "view", input.runId, "--follow", "--all", PANTERM_LANE_FLAG);
-	if (parentTabId && parentTabId.length > 0) {
-		command.push(PANTERM_PARENT_TAB_FLAG, parentTabId);
-	}
-	if (input.stateDir && input.stateDir.length > 0) {
-		command.push("--state-dir", input.stateDir);
-	}
-
-	const channel = (input.env[PANTERM_CONTROL_ENV] ?? "").trim();
-	if (input.platform === "linux" && isWindowsNamedPipeChannel(channel)) {
-		const distro = input.env.WSL_DISTRO_NAME?.trim();
-		const user = wslUser(input.env);
-		const wslArgs: string[] = [];
-		if (distro && VALID_WSL_TOKEN.test(distro)) {
-			wslArgs.push("-d", distro);
-		}
-		if (user !== null) {
-			wslArgs.push("-u", user);
-		}
-		if (input.cwd.length > 0) {
-			wslArgs.push("--cd", input.cwd);
-		}
-		wslArgs.push("--exec", "env", "TERM_PROGRAM=PanTerm", "COLORTERM=truecolor", "--", ...command);
-		return {
-			cwd: "",
-			title,
-			program: "wsl.exe",
-			args: wslArgs,
-		};
-	}
-
-	return {
-		cwd: input.cwd,
-		title,
-		program: command[0] as string,
-		args: command.slice(1),
-	};
 }
 
 interface TrackedLaneTab {
@@ -267,17 +180,21 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 			return;
 		}
 
-		const spec = buildLaneTabLaunchSpec({
-			runId: payload.runId,
-			agentId: payload.agentId,
-			...(payload.task !== undefined ? { task: payload.task } : {}),
-			cwd: getCwd(),
-			...(deps.stateDir !== undefined ? { stateDir: deps.stateDir } : {}),
-			env,
-			platform,
-			execPath,
-			...(entryScript !== undefined ? { entryScript } : {}),
-		});
+		const parentTabId = env[PANTERM_TAB_ENV]?.trim();
+		const spec = pantermTabLaunch(
+			[
+				"fleet",
+				"view",
+				payload.runId,
+				"--follow",
+				"--all",
+				PANTERM_LANE_FLAG,
+				...(parentTabId ? [PANTERM_PARENT_TAB_FLAG, parentTabId] : []),
+				...(deps.stateDir ? ["--state-dir", deps.stateDir] : []),
+			],
+			{ cwd: getCwd(), title: formatLaneTabTitle(payload.agentId, payload.task, payload.runId) },
+			{ env, platform, execPath, ...(entryScript !== undefined ? { entryScript } : {}) },
+		);
 
 		// Serialize cap reconciliation and slot reservation so bursts cannot exceed MAX_CONCURRENT_LANE_TABS open tabs.
 		openQueue = openQueue
