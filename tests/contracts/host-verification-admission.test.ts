@@ -930,7 +930,16 @@ describe("merge gate: declared checks", () => {
 			});
 		for (const entry of ["None", "N/A", "No project check applies to a plain text file in bench/."])
 			strictEqual(withheld(entry), null, entry);
-		for (const entry of ["No browser here to run npm run e2e", "No check applies, but run `npm run e2e` on the host"])
+		for (const entry of [
+			"No browser here to run npm run e2e",
+			"No check applies, but run `npm run e2e` on the host",
+			"No additional check is needed beyond running `pnpm test` on the host",
+			"No other checks are required; run npm test on the host to confirm",
+			"No unit checks apply here, run `npm run e2e` on the host",
+			"No local check applies since the sandbox lacks a browser; host must run npm run e2e",
+			"No checks are required other than `npm test`",
+			"No check is needed for docs. Run pnpm lint on the host.",
+		])
 			match(withheld(entry) ?? "", /the worker asked for a check the host did not run/u, entry);
 	});
 });

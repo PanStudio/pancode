@@ -115,11 +115,12 @@ export function partialResultDetail(branch: string): string {
 const DECLARED_CHECK_DETAIL_MAX_CHARS = 120;
 /**
  * A declared check that says no check applies at all, which asks the host for nothing: `None`, `N/A`, or a first clause
- * like "No project check applies" or "No check is needed". A request the worker could not run, or a "no check applies"
- * qualified by but/except/unless, still names something the host must run.
+ * like "No project check applies" or "No check is needed". A request the worker could not run still names something the
+ * host must run, and so does a "no check applies" followed by a command in backticks, a qualifier (but, beyond, other
+ * than, must, should) or a clause that starts with run.
  */
 const NO_CHECK_APPLIES =
-	/^\s*(?:none|n\/a)\s*\.?\s*$|^\s*no\b[^.;]*?\bchecks?\b[^.;]*?\b(?:appl(?:y|ies)|(?:is|are)\s+(?:needed|required))\b(?![\s\S]*\b(?:but|however|except|unless|although)\b)/iu;
+	/^\s*(?:none|n\/a)\s*\.?\s*$|^\s*no\b[^.;]*?\bchecks?\b[^.;]*?\b(?:appl(?:y|ies)|(?:is|are)\s+(?:needed|required))\b(?![\s\S]*(?:`|\b(?:but|however|except|unless|although|beyond|besides|other\s+than|apart\s+from|instead|must|should)\b|[,.;]\s*run\b))/iu;
 
 interface MergeGateInput {
 	/** The run's assurance (DESIGN 4.8): the one verdict value the gate reads. */
