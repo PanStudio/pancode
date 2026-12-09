@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Where extensions keep per-session files under the state directory, and the two lifecycle steps the session domain
- * takes on them: a fork inherits the parent's pinned context blocks, and removing a session removes its pinned blocks,
- * its dock frame and taps, and each extension's session key-value state and its open workspace.
+ * takes on them: a fork inherits the parent's pinned context blocks, and removing a session removes its pinned blocks
+ * and each extension's session key-value state and its open workspace.
  */
 
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -15,13 +15,6 @@ import { safeResourceBackupPath, safeResourceWrite } from "./safe-resource-write
 export function pinnedContextFile(stateDir: string, sessionId: string): string {
 	const stem = sha256Hex(sessionId);
 	return path.join(stateDir, "extensions", ".pinned", `${stem}.json`);
-}
-
-/** Hash session ids so they cannot escape the dock directory; null has its own namespace. */
-export function extensionDockPaths(stateDir: string, sessionId: string | null): { frameFile: string; tapFile: string } {
-	const stem = sha256Hex(JSON.stringify(sessionId));
-	const dir = path.join(stateDir, "extensions", ".dock");
-	return { frameFile: path.join(dir, `${stem}.json`), tapFile: path.join(dir, `${stem}.taps`) };
 }
 
 export interface ExtensionDataPaths {
@@ -71,13 +64,7 @@ export function inheritPinnedContext(stateDir: string, parentSessionId: string, 
 
 /** Remove what extensions kept for a deleted session. Best effort; the session is already gone. */
 export function forgetExtensionSessionState(stateDir: string, sessionId: string): void {
-	const dock = extensionDockPaths(stateDir, sessionId);
-	const files = [
-		pinnedContextFile(stateDir, sessionId),
-		dock.frameFile,
-		dock.tapFile,
-		sessionWorkspaceFile(stateDir, sessionId),
-	];
+	const files = [pinnedContextFile(stateDir, sessionId), sessionWorkspaceFile(stateDir, sessionId)];
 	let extensionIds: string[] = [];
 	try {
 		extensionIds = readdirSync(path.join(stateDir, "extensions"), { withFileTypes: true })

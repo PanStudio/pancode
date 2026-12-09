@@ -3,7 +3,7 @@
 /**
  * The per-session files extensions keep under the state directory follow the
  * session's lifecycle: a fork inherits the parent's pinned context blocks, and
- * removing a session removes its pinned blocks, its dock frame and taps, and
+ * removing a session removes its pinned blocks and
  * each extension's session key-value state and its open workspace. The session
  * domain calls these at its fork and delete seams, and a session host's startup
  * removes what sessions deleted without that seam left behind.
@@ -12,7 +12,6 @@
 import { readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import {
-	extensionDockPaths,
 	forgetExtensionSessionState,
 	pinnedContextFile,
 	sessionWorkspacesDir,
@@ -21,8 +20,8 @@ import { recordedSessionIds, sessionRecorded } from "../../engine/session.js";
 
 /** A file named for a session: `<encoded session id>.json`, or the backup a write keeps beside it. */
 const SESSION_FILE = /^(.+)\.json(?:\.bak)?$/u;
-/** A pinned-context or dock file: the sha256 of its session id, as `pinnedContextFile` and `extensionDockPaths` name it. */
-const HASHED_SESSION_FILE = /^[0-9a-f]{64}\.(?:json|taps)$/u;
+/** A pinned-context file: the sha256 of its session id, as `pinnedContextFile` names it. */
+const HASHED_SESSION_FILE = /^[0-9a-f]{64}\.json$/u;
 
 /** The session ids named by each extension's session values and the open-workspace files. */
 function sessionNamedIds(stateDir: string): Set<string> {
@@ -55,25 +54,22 @@ function sessionNamedIds(stateDir: string): Set<string> {
 	return ids;
 }
 
-/** The pinned-context and dock files, which name their session only by a hash of its id. */
+/** The pinned-context files, which name their session only by a hash of its id. */
 function hashedSessionFiles(stateDir: string): string[] {
-	const files: string[] = [];
-	for (const dir of [
-		path.dirname(pinnedContextFile(stateDir, "")),
-		path.dirname(extensionDockPaths(stateDir, null).frameFile),
-	]) {
-		try {
-			for (const name of readdirSync(dir)) if (HASHED_SESSION_FILE.test(name)) files.push(path.join(dir, name));
-		} catch {
-			// Nothing pinned or docked yet.
-		}
+	const dir = path.dirname(pinnedContextFile(stateDir, ""));
+	try {
+		return readdirSync(dir)
+			.filter((name) => HASHED_SESSION_FILE.test(name))
+			.map((name) => path.join(dir, name));
+	} catch {
+		// Nothing pinned yet.
+		return [];
 	}
-	return files;
 }
 
 /**
  * Remove what extensions kept for sessions that no longer exist: each extension's session values, the open workspace,
- * pinned context and dock files. Only an orphan goes: a recorded session keeps its state however old it is, `keep`
+ * pinned context. Only an orphan goes: a recorded session keeps its state however old it is, `keep`
  * (the host's own session) keeps its state even before its directory exists, and nothing goes when the sessions
  * cannot be listed (C-35). Best effort.
  *
@@ -91,13 +87,9 @@ export function pruneOrphanedExtensionSessionState(stateDir: string, keep: strin
 	if (hashed.length === 0) return;
 	const live = recordedSessionIds(stateDir);
 	if (live === null) return;
-	// The dock of the moment before any session exists is never an orphan.
-	const noSession = extensionDockPaths(stateDir, null);
-	const kept = new Set([path.basename(noSession.frameFile), path.basename(noSession.tapFile)]);
-	for (const id of new Set([...recorded, ...live, ...(keep !== null ? [keep] : [])])) {
-		const dock = extensionDockPaths(stateDir, id);
-		for (const file of [pinnedContextFile(stateDir, id), dock.frameFile, dock.tapFile]) kept.add(path.basename(file));
-	}
+	const kept = new Set(
+		[...recorded, ...live, ...(keep !== null ? [keep] : [])].map((id) => path.basename(pinnedContextFile(stateDir, id))),
+	);
 	for (const file of hashed) {
 		if (kept.has(path.basename(file))) continue;
 		try {
