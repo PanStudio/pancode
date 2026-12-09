@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { reasoningRoomTokens } from "../../engine/ai.js";
+import { budgetsResponsesOutput, reasoningRoomTokens } from "../../engine/ai.js";
 import type { ThinkingLevel } from "./types/capability-flags.js";
 
 export type ThinkingBudgetByLevel = Partial<Record<ThinkingLevel, number>>;
@@ -13,6 +13,11 @@ const ANTHROPIC_VISIBLE_OUTPUT_RESERVE = 1024;
 const ANTHROPIC_DEFAULT_THINKING_BUDGETS: Readonly<ThinkingBudgetByLevel> = Object.fromEntries(
 	(["minimal", "low", "medium", "high", "xhigh"] as const).map((level) => [level, reasoningRoomTokens(level)]),
 );
+
+/** A side call's output budget with room for its reasoning, unless the API budgets reasoning outside the output. */
+export function withReasoningRoom(api: string, maxTokens: number, level: ThinkingLevel): number {
+	return budgetsResponsesOutput(api) ? maxTokens : maxTokens + reasoningRoomTokens(level);
+}
 
 export function thinkingBudgetFromMap(
 	budgets: ThinkingBudgetByLevel | undefined,

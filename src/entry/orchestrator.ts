@@ -27,7 +27,7 @@ import {
 	runCompactionFlow,
 } from "../domains/memory/compaction/flow.js";
 import type { CompactInput, CompactResult } from "../domains/memory/compaction/types.js";
-import type { ProvidersContract } from "../domains/providers/index.js";
+import { type ProvidersContract, withReasoningRoom } from "../domains/providers/index.js";
 import {
 	type LlmRequestAdmission,
 	type OneShotPort,
@@ -40,7 +40,6 @@ import { collectSessionEntries } from "../domains/session/compaction/session-ent
 import type { SessionContract, SessionMeta } from "../domains/session/contract.js";
 import type { CompactionTrigger, SessionEntry } from "../domains/session/entries.js";
 import { commitHandoff, type HandoffServiceDeps, prepareHandoff } from "../domains/session/handoff-service.js";
-import { budgetsResponsesOutput, reasoningRoomTokens } from "../engine/apis/output-budget.js";
 import {
 	declareRuntimeNoticeProducer,
 	EXIT_RELEASE_MS,
@@ -196,9 +195,7 @@ function createSystemOneOneShot(providers: ProvidersContract, admitRequest: LlmR
 			messages: [],
 			systemPrompt: request.system,
 			userText: request.user,
-			maxTokens: budgetsResponsesOutput(model.api)
-				? request.maxTokens
-				: request.maxTokens + reasoningRoomTokens(thinkingLevel),
+			maxTokens: withReasoningRoom(model.api, request.maxTokens, thinkingLevel),
 			thinkingLevel,
 			signal: request.signal,
 			runtimeId: refined.runtime.id,

@@ -70,8 +70,7 @@ export function groupControls(controls: SettingControl[]): Array<{ group: string
 
 /** What an empty value means for this control, in the operator's words. */
 export function emptyMeaning(control: SettingControl): string {
-	if (["chat.model", "fleet.default.model"].includes(control.path))
-		return "Use connection default";
+	if (["chat.model", "fleet.default.model"].includes(control.path)) return "Use connection default";
 	if (control.kind === "list") return "None";
 	if (control.kind === "json") return "Not set";
 	return control.optional ? "Automatic" : "Not set";
