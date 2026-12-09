@@ -27,8 +27,8 @@ import type { MemoryPromptRequest } from "../domains/memory/prompt-cache.js";
  *   - turn-recovery.ts     overflow compact-and-retry, transient retry chain
  *   - turn-middleware.ts   turn hooks and the reminder buffer
  *
- * This file owns the ChatLoop public surface, the submit/cancel state
- * machine, and the shared ChatTurnState the modules coordinate through.
+ * This file owns the ChatLoop public surface and composes the chat-loop/
+ * modules, which coordinate through one scope and the turn state.
  */
 
 import type { PancodeSettings } from "../core/config.js";
@@ -110,7 +110,7 @@ import {
 	type TurnPreparationStep,
 } from "./turn-state.js";
 
-export type { PromptBatch, QueuedChatMessage } from "./turn-queues.js";
+export type { QueuedChatMessage } from "./turn-queues.js";
 export type { MovedRoute, RetryStatusPayload, RetryStatusPhase } from "./turn-recovery.js";
 export type { ChatLoopRunSnapshot } from "./turn-state.js";
 
@@ -370,14 +370,6 @@ export interface ChatSubmitOptions {
 	onAdmitted?: () => void;
 }
 
-/**
- * Options for {@link ChatLoop.cancel}. A bare cancel is an operator Esc/Ctrl+C
- * that ends the in-flight turn as an empty aborted message. Passing a `reason`
- * marks the cancel as an explained interrupt (the loop guard, or an operator
- * interrupt-with-message): the chat loop persists a durable, visible assistant
- * turn carrying that reason in place of the empty aborted turn, and tags the
- * `turn.aborted` event with `source`.
- */
 /** What the chat loop needs of the autonomous window. */
 interface ChatAutonomyWindow {
 	halted(): AutonomyHalt | null;
@@ -389,6 +381,14 @@ interface ChatAutonomyWindow {
 	status?(): AutonomyStatus | null;
 }
 
+/**
+ * Options for {@link ChatLoop.cancel}. A bare cancel is an operator Esc/Ctrl+C
+ * that ends the in-flight turn as an empty aborted message. Passing a `reason`
+ * marks the cancel as an explained interrupt (the loop guard, or an operator
+ * interrupt-with-message): the chat loop persists a durable, visible assistant
+ * turn carrying that reason in place of the empty aborted turn, and tags the
+ * `turn.aborted` event with `source`.
+ */
 export interface ChatCancelOptions {
 	/** Operator-facing explanation for a system-initiated stop. */
 	reason?: string;
@@ -955,17 +955,13 @@ export interface StepPipelineEnd {
 export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 	const listeners = new Set<(event: ChatLoopEvent) => void>();
 	const sessionResetListeners = new Set<() => void>();
-	const createAgent = deps.createAgent ?? createEngineAgent;
-	const sideQuestionRound = deps.runSideQuestion ?? runSideQuestion;
 	const middlewareToolChoice = deps.middlewareToolChoice ?? createMiddlewareToolChoiceControl();
 	const state = createTurnState();
 	const noteTurnControlCollection = ({ block, runIds }: Awaited<ReturnType<TurnControlRunner["run"]>>): void => {
 		if (block !== null && runIds.length > 0) state.turnCollectedDetachedBatch = true;
 	};
 	const operatorToolLimits = snapshotTurnConstraints(deps.sessionToolLimits);
-	let sessionToolLimits = operatorToolLimits;
-	let promptToolLimits = sessionToolLimits;
-	state.currentTurnConstraints = sessionToolLimits;
+	state.currentTurnConstraints = operatorToolLimits;
 	const eggs = createConversationEggs({
 		identity: () => deps.session?.current()?.id ?? null,
 		ensureConversation: () => {
@@ -977,12 +973,11 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 				...(settings.chat.model ? { model: settings.chat.model } : {}),
 			});
 		},
-		notice: (text) => emitNotice(text),
+		notice: (text) => loop.emitNotice(text),
 		changed: (active) =>
 			deps.bus?.emit("session.eggs_changed", { sessionId: deps.session?.current()?.id ?? null, active }),
 	});
 	const toolStartTimes = new Map<string, number>();
-	let lastHistoricalImageNoticeKey: string | null = null;
 
 	const unsubscribeEggSession = deps.bus?.subscribe("session.parked", () => eggs.reset());
 	const {
@@ -995,40 +990,18 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		preparingSubmits,
 	} = createTurnPreparation(state);
 
-	const { emit, refuseSkillRequests, emitFooterNotice, emitNotice, armSkillSurface, emitAdmissionNotice } =
-		createChatLoopNotices(deps, state, listeners);
-
-	const {
-		visionModelOptions,
-		nullRuntimeAdmissionReason,
-		retrySettings,
-		hostRunContext,
-		headlessObservation,
-		missingOutputs,
-	} = createChatLoopToolOptions(deps, state);
-
 	const loop: ChatLoopScope = {
 		deps,
-		createAgent,
+		createAgent: deps.createAgent ?? createEngineAgent,
 		middlewareToolChoice,
 		noteTurnControlCollection,
 		toolStartTimes,
 		setTurnPreparation,
 		markPreparationStep,
 		endPreparationCompaction,
-		emit,
-		refuseSkillRequests,
-		emitFooterNotice,
-		emitNotice,
-		armSkillSurface,
-		emitAdmissionNotice,
-		visionModelOptions,
-		nullRuntimeAdmissionReason,
-		retrySettings,
-		headlessObservation,
-		missingOutputs,
-		hostRunContext,
-		sideQuestionRound,
+		...createChatLoopNotices(deps, state, listeners),
+		...createChatLoopToolOptions(deps, state),
+		sideQuestionRound: deps.runSideQuestion ?? runSideQuestion,
 		enterPreparation,
 		leavePreparation,
 		eggs,
@@ -1036,24 +1009,9 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		operatorToolLimits,
 		preparingSubmits,
 		currentToolInvokeOptions: (toolCallId) => toolInvokeOptions(loop, state, toolCallId),
-		get sessionToolLimits() {
-			return sessionToolLimits;
-		},
-		set sessionToolLimits(value) {
-			sessionToolLimits = value;
-		},
-		get promptToolLimits() {
-			return promptToolLimits;
-		},
-		set promptToolLimits(value) {
-			promptToolLimits = value;
-		},
-		get lastHistoricalImageNoticeKey() {
-			return lastHistoricalImageNoticeKey;
-		},
-		set lastHistoricalImageNoticeKey(value) {
-			lastHistoricalImageNoticeKey = value;
-		},
+		sessionToolLimits: operatorToolLimits,
+		promptToolLimits: operatorToolLimits,
+		lastHistoricalImageNoticeKey: null,
 		operatorSpokeAt: 0,
 		// The session whose run the queue was typed behind; a reset within it keeps the operator's entries (#447).
 		queueSessionId: null,
@@ -1103,11 +1061,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		pendingPreTurnRead: null,
 		pendingVisionSidecar: null,
 		pendingCompactionPaint: null,
-		/**
-		 * The last operator turn that settled and has not yet been followed by another
-		 * operator message. The next submit reports how it was followed, once.
-		 */
-
 		// Operator turns the session already holds, for the outcome row's `turnIndex`.
 		// Reparsing the whole ledger every turn made the row cost grow with the session,
 		// so it is counted once per session and advanced as turns are appended;
@@ -1316,7 +1269,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		eggsCommand: eggs.command,
 		discoverOperatorEgg: (text, ask) =>
 			deps.headless ? Promise.resolve(false) : eggs.discover(text, ask ?? deps.eggAsk),
-		refuseSkillRequests,
+		refuseSkillRequests: loop.refuseSkillRequests,
 		// A queued template turn returns as the line the operator typed; its text is the expanded body.
 		clearQueuedFollowUps: () => queues.clearQueuedMirror().map(restorableQueuedText),
 		restorableQueuedTexts: () => queues.restorableQueued().map(restorableQueuedText),
@@ -1333,26 +1286,12 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 			};
 		},
 
-		getSessionId(): string | null {
-			return deps.session?.current()?.id ?? null;
-		},
-
-		lastRunSnapshot(): ChatLoopRunSnapshot | null {
-			return state.lastRunSnapshot ? structuredClone(state.lastRunSnapshot) : null;
-		},
-		lastTurnCompletion(): SealedCompletion | null {
-			return state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null;
-		},
-		stepPipeline(): StepPipelineEnd | null {
-			return loop.lastStepPipeline === null ? null : { ...loop.lastStepPipeline };
-		},
-
-		isStreaming(): boolean {
-			return state.streaming;
-		},
-		runningToolCalls(): number {
-			return toolStartTimes.size;
-		},
+		getSessionId: () => deps.session?.current()?.id ?? null,
+		lastRunSnapshot: () => (state.lastRunSnapshot ? structuredClone(state.lastRunSnapshot) : null),
+		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
+		stepPipeline: () => (loop.lastStepPipeline === null ? null : { ...loop.lastStepPipeline }),
+		isStreaming: () => state.streaming,
+		runningToolCalls: () => toolStartTimes.size,
 
 		modelRequest() {
 			state.refreshModelRequest?.();
