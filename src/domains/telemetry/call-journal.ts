@@ -445,13 +445,13 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 			};
 			/**
 			 * Write everything queued, then hold the batch slot so no batch lands while `work` runs. A failed writer
-			 * stops draining at once: its counters no longer advance (#434).
+			 * stops draining at once: its counters no longer advance (#434). A seal does not sync what it drains: the
+			 * seal line's fsync makes that batch durable with it, before the marker and bundle rename (E2). A seal that
+			 * did not land syncs the batch here, so the slot never releases with written bytes unsynced.
 			 */
-			const holdingBatches = async <T>(work: () => Promise<T>): Promise<T> => {
-				for (;;) {
-					await flush();
-					if (!flushing && (state.failed || !(pending() || state.unsynced))) break;
-				}
+			const holdingBatches = async <T>(work: () => Promise<T>, sealing: boolean): Promise<T> => {
+				while (flushing || (!state.failed && (pending() || (!sealing && state.unsynced))))
+					await (flushing ?? startBatch(sealing));
 				let done!: () => void;
 				flushing = new Promise<void>((resolve) => {
 					done = resolve;
@@ -459,6 +459,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 				try {
 					return await work();
 				} finally {
+					if (state.unsynced && !state.failed) await flushJournalBatch(state, false);
 					flushing = undefined;
 					done();
 					if (pending()) schedule();
@@ -477,7 +478,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 				unregister?.();
 				finishing = (async () => {
 					// Closing a writer never seals by itself: sealing follows the scope's lifecycle (#434).
-					const sealed = await exclusively(() => holdingBatches(async () => (sealing ? sealNow() : false)));
+					const sealed = await exclusively(() => holdingBatches(async () => (sealing ? sealNow() : false), sealing));
 					if (scheduled) clearImmediate(scheduled);
 					release();
 					await owner;
@@ -489,7 +490,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 			const journal: CallJournal = {
 				seal() {
 					if (closed) return Promise.resolve(false);
-					return exclusively(() => holdingBatches(sealNow));
+					return exclusively(() => holdingBatches(sealNow, true));
 				},
 				storeObject(subject, value) {
 					if (closed || state.failed) return Promise.reject(new Error("call journal is closed"));

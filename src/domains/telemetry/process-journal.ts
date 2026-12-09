@@ -24,6 +24,8 @@ export function telemetryProcessId(): string {
 
 /** Records the journal may hold before its writer opens; past it they drop and the writer records a gap. */
 const PENDING_LIMIT = 4096;
+/** Opening transfers a full pending queue plus process.started and its pre-open gap (#434). */
+const QUEUE_CAPACITY = PENDING_LIMIT + 2;
 
 export interface ProcessJournal {
 	/** The process id its journal is filed under. */
@@ -73,8 +75,7 @@ export function createProcessJournal(
 					directory: telemetryProcessDirectory(stateDir, context.processId),
 					context,
 					capture,
-					// Opening transfers a full pending queue plus process.started and its pre-open gap (#434).
-					queueCapacity: PENDING_LIMIT + 2,
+					queueCapacity: QUEUE_CAPACITY,
 					writer: {
 						pancodeVersion: pkg.version ?? "unknown",
 						piVersion: pkg.dependencies?.["@earendil-works/pi-ai"] ?? "unknown",
@@ -138,16 +139,18 @@ export function createProcessJournal(
 				const journal = await writer;
 				if (!journal) return ready !== null;
 				if (dropped > 0) unavailable();
-				// The opening transfer can fill the queue; drain it so the terminal record always has room. The drain only
-				// writes: the fsync after process.exited syncs every byte before it too.
-				await journal.writePending();
+				// The opening transfer can fill the queue; only a full one is drained first, so the terminal record has room.
+				if (journal.health().queueDepth >= QUEUE_CAPACITY) await journal.writePending();
 				const persisted = journal.health().persisted;
 				const queued = journal.enqueue(
 					stamp("process.exited", { exitCode, uptimeMs: Math.max(0, Math.round(process.uptime() * 1000)) }),
 				);
-				await journal.flush();
+				// Written with what was queued but not synced: the seal line's fsync makes it durable, and the seal's marker
+				// and bundle rename only after that fsync (E2). A close that does not seal syncs it.
+				await journal.writePending();
 				const health = journal.health();
-				// The seal must cover a durable process.exited; without one the exit status is lost, so nothing seals.
+				// The seal must cover process.exited; without it the exit status is lost, so nothing seals. The record is
+				// always admitted and well formed, so a batch written without error holds it.
 				const exited = queued && health.writeErrors === 0 && health.persisted > persisted;
 				if (!exited) await journal.close();
 				const sealed = exited && (await journal.sealAndClose());
