@@ -29,8 +29,11 @@ import type {
 } from "../domains/session/thread-contract.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
+import { listPantermTabs, PANTERM_TAB_ENV } from "../lib/panterm/control.js";
+import { openThreadTab, pantermTabTitle, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
 import { completedRunFailure, type DispatchBoardRow, isTerminalStatus } from "./dispatch-row-model.js";
+import { isWithin } from "./folder-rail-ops.js";
 import type { SidebarGoalAction, SidebarGoalActionResult } from "./sidebar-nav.js";
 import { rowNeedsInput, type SidebarGoalScope, type SidebarGoalSectionId } from "./sidebar-nav-model.js";
 
@@ -70,6 +73,12 @@ export interface GoalNav {
 	expanded: Set<string>;
 	shownSections: Set<SidebarGoalSectionId>;
 	run(action: SidebarGoalAction): Promise<SidebarGoalActionResult>;
+	/** The goal of the session open here, if listed. */
+	currentEntry(): GoalEntry | undefined;
+	/** Attach `folder` to the current goal as a full workspace root, after the operator confirms. */
+	attachFolder(folder: string): Promise<SidebarGoalActionResult>;
+	/** Why work is live in `folder` or below it (this process, a live member, a running worker), or null. */
+	liveIn(folder: string): string | null;
 	dispose(): void;
 }
 
@@ -113,6 +122,21 @@ export function goalMemberToOpen(
 
 function activity(meta: SessionMeta): string {
 	return meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? "";
+}
+
+/** One question on the operator's ask card; null when cancelled, timed out or answered by automation. */
+export async function askOne(
+	handler: AskUserHandler,
+	header: string,
+	question: string,
+	options: string[],
+	text = false,
+): Promise<{ option?: string; text?: string } | null> {
+	return chosen(
+		await handler([
+			{ header, question, options: options.map((label) => ({ label })), ...(text ? {} : { fixedChoices: true }) },
+		]),
+	);
 }
 
 function chosen(result: AskUserResult): { option?: string; text?: string } | null {
@@ -285,17 +309,8 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 
 	const entryFor = (threadId: string): GoalEntry | undefined => read(false).find((entry) => entry.row.id === threadId);
 
-	const ask = async (
-		header: string,
-		question: string,
-		options: string[],
-		text = false,
-	): Promise<{ option?: string; text?: string } | null> =>
-		chosen(
-			await deps.ask([
-				{ header, question, options: options.map((label) => ({ label })), ...(text ? {} : { fixedChoices: true }) },
-			]),
-		);
+	const ask = (header: string, question: string, options: string[], text = false) =>
+		askOne(deps.ask, header, question, options, text);
 
 	const confirm = async (header: string, question: string, yes: string): Promise<boolean> =>
 		(await ask(header, question, [yes, "Cancel"]))?.option === yes;
@@ -315,11 +330,30 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 		return { status: "done" };
 	};
 
-	const openGoal = (threadId: string): SidebarGoalActionResult => {
+	/** In PanTerm a goal opens in its own tab (product spec §2): focused when open, else resumed in its home folder. */
+	const openGoalTab = async (entry: GoalEntry): Promise<SidebarGoalActionResult> => {
+		const member = entry.row.members.find((meta) => meta.id === entry.row.sessionId) ?? entry.row.members[0];
+		const home = entry.thread.resources?.folders[0] ?? member?.cwd;
+		if (!member || !home) return blocked("This goal has no session or folder to open.");
+		if (sessionLiveOwner(member) !== null) {
+			// Resuming a session another PanCode holds is refused, so only its own tab can show it.
+			const title = pantermTabTitle(entry.row.title);
+			const self = process.env[PANTERM_TAB_ENV]?.trim();
+			const tabs = await listPantermTabs();
+			if (!tabs?.some((tab) => tab.id !== self && pantermTabTitle(tab.title) === title)) {
+				return blocked(`"${entry.row.title}" is open in another PanCode; switch to that window.`);
+			}
+		}
+		const result = await openThreadTab({ threadId: entry.row.id, title: entry.row.title, home, sessionId: member.id });
+		return result.ok ? { status: "done" } : blocked(`Could not open its tab: ${result.error}`);
+	};
+
+	const openGoal = async (threadId: string): Promise<SidebarGoalActionResult> => {
 		const entry = entryFor(threadId);
 		if (!entry) return blocked("This goal is no longer listed.");
 		const currentId = deps.current()?.id;
 		if (entry.row.members.some((meta) => meta.id === currentId)) return { status: "done" };
+		if (threadTabsAvailable()) return openGoalTab(entry);
 		const reason = deps.leaveBlocker();
 		if (reason) return blocked(reason);
 		const member = goalMemberToOpen(entry.row);
@@ -518,9 +552,43 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 		}
 	};
 
+	const currentEntry = (): GoalEntry | undefined => read(false).find((entry) => entry.row.current);
+
+	const attachFolder = async (folder: string): Promise<SidebarGoalActionResult> => {
+		const entry = currentEntry();
+		if (!entry) return blocked("No goal is open in this session.");
+		const { row } = entry;
+		const ok = await confirm(
+			"Attach folder",
+			`Attach ${folder} to "${row.title}". PanCode gets the same read and write access there as in its home folder.`,
+			"Attach",
+		);
+		if (!ok) return { status: "cancelled" };
+		return edit({ sessionId: row.sessionId, threadId: row.id, revision: row.revision }, { kind: "attach", folder });
+	};
+
+	const liveIn = (folder: string): string | null => {
+		if (isWithin(process.cwd(), folder)) return "This PanCode is running in that folder.";
+		for (const { row, thread } of read(true)) {
+			const folders = [
+				...row.folders,
+				...(thread.resources?.folders ?? []),
+				...row.members.flatMap((meta) => (meta.cwd ? [meta.cwd] : [])),
+			];
+			if (!folders.some((dir) => isWithin(dir, folder))) continue;
+			if (row.current || row.activeRuns > 0 || row.members.some((meta) => sessionLiveOwner(meta) !== null)) {
+				return `Goal "${row.title}" is live there; finish or close it first.`;
+			}
+		}
+		return null;
+	};
+
 	const nav: GoalNav = {
 		read,
 		rowsFor,
+		currentEntry,
+		attachFolder,
+		liveIn,
 		scope: "current",
 		expanded: new Set(),
 		shownSections: new Set(),

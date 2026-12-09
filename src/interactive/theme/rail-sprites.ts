@@ -6,6 +6,7 @@
  * Kitty scales it crisply to either cell density, and tinted with the theme's ink for its role.
  */
 import { crc32, deflateSync } from "node:zlib";
+import { asciiOnly } from "../../core/terminal-preferences.js";
 import type { RailSprite, RailSpriteRenderer } from "../../domains/session/thread-contract.js";
 import { Image } from "../../engine/tui.js";
 import { pancodeTheme } from "./index.js";
@@ -322,4 +323,11 @@ export const railSpriteRenderer: RailSpriteRenderer = (id, placement, ascii) => 
 /** Forget every placement; the next frame draws fresh images. The rail calls this when it is disposed. */
 export function disposeRailSprites(): void {
 	placements.clear();
+}
+
+/** The FOLDERS view's row marks: a closed and an open folder, a linked root, a repository branch, a link target. */
+export function folderMarks(): { closed: string; open: string; link: string; branch: string; to: string } {
+	return asciiOnly()
+		? { closed: ">", open: "v", link: "->", branch: "git:", to: "=" }
+		: { closed: "▸", open: "▾", link: "↗", branch: "⎇", to: "→" };
 }
