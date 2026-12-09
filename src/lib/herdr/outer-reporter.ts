@@ -34,10 +34,10 @@ interface ReleaseRequest {
 	source: string;
 	agent: string;
 	seq?: number;
-	signal?: AbortSignal;
 }
 
 interface SessionRequest extends ReleaseRequest {
+	signal?: AbortSignal;
 	agentSessionId?: string;
 	resumeArgv?: ReadonlyArray<string>;
 }
@@ -81,6 +81,8 @@ function herdrCall(socketPath: string, method: string, params: Record<string, un
 			else resolve();
 		};
 		const onAbort = (): void => finish(new Error(`herdr ${method} was cancelled`));
+		// On quit the release is called at drain but connects only once the loop turns, so this budget also covers the
+		// synchronous shutdown work that runs before then; a stall past it destroys the socket and the release is not sent.
 		const timer = setTimeout(
 			() => finish(new Error(`herdr ${method} timed out after ${OUTER_HERDR_TIMEOUT_MS}ms`)),
 			OUTER_HERDR_TIMEOUT_MS,
@@ -138,7 +140,7 @@ function createOuterHerdrSocket(socketPath: string): OuterHerdrSocket {
 			call("pane.report_agent", { ...base(request), state: request.state, ...session(request) }, request.signal),
 		paneReportAgentSession: (request) =>
 			call("pane.report_agent_session", { ...base(request), ...session(request) }, request.signal),
-		paneReleaseAgent: (request) => call("pane.release_agent", base(request), request.signal),
+		paneReleaseAgent: (request) => call("pane.release_agent", base(request)),
 		async close(): Promise<void> {
 			closed = true;
 		},
