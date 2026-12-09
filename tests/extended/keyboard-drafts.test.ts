@@ -13,7 +13,10 @@ import {
 	type EditorSubmitDeps,
 	type EditorSubmitExpansion,
 } from "../../src/interactive/editor-submit.js";
-import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
+import {
+	createKeybindingManager,
+	createKeybindingManagerForTesting,
+} from "../../src/interactive/keybinding-manager.js";
 import { PancodeEditor } from "../../src/interactive/pancode-editor.js";
 import {
 	createSlashCommandAutocompleteProvider,
@@ -223,15 +226,17 @@ it("a removed command name is an unknown command like any other", () => {
 });
 it("a command that became a key answers with that key", () => {
 	const notices: string[] = [];
+	const keybindings = createKeybindingManagerForTesting();
 	const context = {
 		notice: (_level: string, text: string) => notices.push(text),
 		render: noop,
+		keyboardActions: { route: (id: Parameters<typeof keybindings.actionLabel>[0]) => keybindings.actionLabel(id) },
 	} as unknown as SlashCommandContext;
 	const keys: Record<string, string> = {
 		"/interrupt": "Alt+S",
 		"/editor": "Alt+G",
-		"/background": "Ctrl+G d",
-		"/notifications": "Ctrl+G x",
+		"/background": "Ctrl+G D",
+		"/notifications": "Ctrl+G X",
 	};
 	for (const [line, key] of Object.entries(keys)) {
 		notices.length = 0;
