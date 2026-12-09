@@ -39,6 +39,8 @@ export interface RailFocusHint {
 	enter: string | null;
 	/** True when Esc backs out of an open row menu rather than returning to the composer. */
 	escBack: boolean;
+	/** Additional row-local key hints (e.g. `"m menu"`, `"Space details"`). */
+	extra?: readonly string[];
 }
 
 /**

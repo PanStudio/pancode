@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { terminalHost } from "../core/terminal-host.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 /**
  * The outward signal that a modal overlay owns the keyboard.
@@ -42,11 +43,25 @@ export interface ModalMarkerSink {
 	setTitle(title: string): void;
 }
 
-/** What the title reads when nothing modal owns the keyboard. */
+/** What the title reads when nothing modal owns the keyboard outside PanTerm. */
 const MODAL_MARKER_BASE_TITLE = "pancode";
+/** Fallback visible title when drawing directly in PanTerm without a semantic session title. */
+const PANTERM_DEFAULT_TITLE = "PanCode";
 
-/** Render the title for a modal stack, outermost first. When no modal is open, surfaces the semantic session title if set. */
-function formatModalMarkerTitle(stack: readonly string[], sessionTitle: string | null): string {
+/** True when PanCode draws directly into PanTerm rather than a plain terminal, automation harness, or herdr pane. */
+function isDirectPanterm(): boolean {
+	const host = terminalHost();
+	return host.panterm !== null && host.herdr === null;
+}
+
+/**
+ * Render the title for a modal stack, outermost first. Direct PanTerm windows keep a clean human title (semantic
+ * session title or "PanCode") and never show `[modal:...]`; automation and herdr keep the machine marker grammar.
+ */
+function formatModalMarkerTitle(stack: readonly string[], sessionTitle: string | null, directPanterm: boolean): string {
+	if (directPanterm) {
+		return sessionTitle ?? PANTERM_DEFAULT_TITLE;
+	}
 	const top = stack.at(-1);
 	if (top === undefined) {
 		return sessionTitle ? `${MODAL_MARKER_BASE_TITLE} - ${sessionTitle}` : MODAL_MARKER_BASE_TITLE;
@@ -101,10 +116,12 @@ function createModalMarkerRegistry(): ModalMarkerRegistry {
 
 	function publish(): void {
 		if (sink === null) return;
-		const title = formatModalMarkerTitle(activeIds(), sessionTitle);
+		const directPanterm = isDirectPanterm();
+		const baseTitle = directPanterm ? PANTERM_DEFAULT_TITLE : MODAL_MARKER_BASE_TITLE;
+		const title = formatModalMarkerTitle(activeIds(), sessionTitle, directPanterm);
 		// Before the first marker or session title there is no stale claim to clear,
 		// so the pane keeps whatever title the shell or multiplexer gave it.
-		if (published === null && title === MODAL_MARKER_BASE_TITLE) return;
+		if (published === null && title === baseTitle) return;
 		if (title === published) return;
 		published = title;
 		sink.setTitle(title);

@@ -35,7 +35,7 @@ import { confirmOnceRail } from "./overlays/confirm-once.js";
 import type { PancodeToken } from "./theme/index.js";
 import { GLYPH, onRaisedTheme, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
-import { roomyWorkPage, WORK_CARD_GAP, workPageDeck, workPageTop } from "./work-page.js";
+import { roomyWorkPage, WORK_CARD_GAP, WORK_CARD_MIN_WIDTH, workPageDeck, workPageTop } from "./work-page.js";
 
 /**
  * The `/tasks` overlay: one reopenable board for current agent work, prior
@@ -158,10 +158,9 @@ function taskTitle(text: string, selected: boolean, settled = false): string {
 	return settled ? dim(text) : muted(text);
 }
 
-/** A page wraps the whole entry; the compact list keeps its single-row reading order. */
-function entryRows(prefix: string, value: string, width: number, page: boolean): string[] {
+/** Wrap entries that exceed the viewport width so narrow boards reflow instead of clipping off the right edge. */
+function entryRows(prefix: string, value: string, width: number, _page: boolean): string[] {
 	const row = `${prefix}${value}`;
-	if (!page) return [fitRow(row, width)];
 	if (!row.includes("\n") && visibleWidth(row) <= width) return [row];
 	return visibleWidth(prefix) < width ? wrapTaskProse(prefix, value, width) : wrapTextWithAnsi(row, width);
 }
@@ -178,14 +177,24 @@ interface TaskRowParts {
 }
 
 /**
- * One row for every kind of task: agent, operator and history. The title is cut so the state after it always shows;
- * only the selected row wraps the whole title.
+ * One row for every kind of task: agent, operator and history. Selected rows wrap in full; unselected rows stay
+ * single-line when title and state clause fit comfortably, and reflow onto indented lines when narrow so neither
+ * title nor state clips off the right edge.
  */
 function taskRow({ glyph, id, title, clause, selected, settled }: TaskRowParts, width: number): string[] {
 	const lead = `${selectionMark(selected)} ${glyph} ${dim(id.padEnd(4))} `;
 	const after = dim(` ${GLYPH.sep} ${clause}`);
 	if (selected) return wrapTaskProse(lead, `${taskTitle(title, true)}${after}`, width);
-	const room = Math.max(TASK_TITLE_FLOOR, width - visibleWidth(lead) - visibleWidth(after));
+	const single = `${lead}${taskTitle(title, false, settled)}${after}`;
+	if (visibleWidth(single) <= width) return [single];
+	const room = width - visibleWidth(lead) - visibleWidth(after);
+	const minTitleRoom = width < 72 ? Math.min(24, visibleWidth(title)) : TASK_TITLE_FLOOR;
+	if (room < minTitleRoom) {
+		return [
+			...wrapTaskProse(lead, taskTitle(title, false, settled), width),
+			...wrapTaskProse(UNDER_ROW, dim(clause), width),
+		];
+	}
 	const cut = truncateToWidth(title, room, GLYPH.ellipsis, false);
 	return [fitRow(`${lead}${taskTitle(cut, false, settled)}${after}`, width)];
 }
@@ -267,9 +276,10 @@ function noteRows(note: TaskNote | null, width: number, whole: boolean, label?: 
 
 /** Each dispatched run of a task: its id, its agent and how it ended. */
 function runRows(task: TaskBoardTask, width: number): string[] {
-	return (task.runs ?? []).map((run) =>
-		fitRow(
-			`${UNDER_ROW}${dim("run")} ${muted(run.id)} ${dim(`${run.agent} ${GLYPH.sep} ${run.outcome ?? "running"}`)}`,
+	return (task.runs ?? []).flatMap((run) =>
+		wrapTaskProse(
+			`${UNDER_ROW}${dim("run")} `,
+			`${muted(run.id)} ${dim(`${run.agent} ${GLYPH.sep} ${run.outcome ?? "running"}`)}`,
 			width,
 		),
 	);
@@ -426,7 +436,7 @@ function formatTasksOverlayBodyLines(
 		visibleWidth(inlineHeading) <= width
 			? [fitRow(inlineHeading, width)]
 			: [
-					...(page ? [] : [sectionHeading("Agent board", width)]),
+					...(page ? [] : sectionHeading("Agent board", width)),
 					...(visibleWidth(headerSummary) + SECTION_GUTTER.length <= width
 						? [fitRow(`${SECTION_GUTTER}${headerSummary}`, width)]
 						: wrapTextWithAnsi(
@@ -536,9 +546,12 @@ function selectableRows(state: CompositeTasksOverlayState): TasksOverlaySelectio
  */
 const SECTION_GUTTER = "  ";
 
-function sectionHeading(label: string, width: number, summary?: string): string {
+function sectionHeading(label: string, width: number, summary?: string): string[] {
 	const head = pancodeTheme().style("sectionHeading", label, { bold: true });
-	return fitRow(summary ? `${head}${dim(` ${GLYPH.sep} ${summary}`)}` : head, width);
+	if (!summary) return [fitRow(head, width)];
+	const full = `${head}${dim(` ${GLYPH.sep} ${summary}`)}`;
+	if (visibleWidth(full) <= width) return [full];
+	return [fitRow(head, width), ...wrapTaskProse(SECTION_GUTTER, dim(summary), width)];
 }
 
 function userTasksSummary(tasks: ReadonlyArray<UserTask>): string {
@@ -549,11 +562,14 @@ function userTasksSummary(tasks: ReadonlyArray<UserTask>): string {
 		.join(` ${GLYPH.sep} `);
 }
 
-/** A section with nothing in it: its name, what is missing, then what fills it; a narrow row keeps the remedy. */
-function collapsedSection({ label, missing, remedy }: TaskSectionInfo, width: number): string {
+/** A section with nothing in it: its name, what is missing, then what fills it; narrow widths wrap instead of clipping. */
+function collapsedSection({ label, missing, remedy }: TaskSectionInfo, width: number): string[] {
 	const head = pancodeTheme().style("sectionHeading", label, { bold: true });
 	const full = `${head}${dim(` ${GLYPH.sep} ${missing} ${GLYPH.sep} ${remedy}`)}`;
-	return fitRow(visibleWidth(full) <= width ? full : `${head}${dim(` ${GLYPH.sep} ${remedy}`)}`, width);
+	if (visibleWidth(full) <= width) return [full];
+	const compact = `${head}${dim(` ${GLYPH.sep} ${remedy}`)}`;
+	if (visibleWidth(compact) <= width) return [compact];
+	return [fitRow(head, width), ...wrapTaskProse(SECTION_GUTTER, dim(`${missing} ${GLYPH.sep} ${remedy}`), width)];
 }
 
 /**
@@ -629,7 +645,7 @@ function userTaskRows(task: UserTask, width: number, selected: boolean, scope: R
 }
 
 /** The folded done and dropped operator tasks: how many, and the key that lists them. */
-function settledRow(tasks: ReadonlyArray<UserTask>, open: boolean, selected: boolean, width: number): string {
+function settledRow(tasks: ReadonlyArray<UserTask>, open: boolean, selected: boolean, width: number): string[] {
 	const done = tasks.filter((task) => task.status === "done").length;
 	const dropped = tasks.filter((task) => task.status === "dropped").length;
 	const facts = open
@@ -637,7 +653,10 @@ function settledRow(tasks: ReadonlyArray<UserTask>, open: boolean, selected: boo
 		: [...(done > 0 ? [`${done} done`] : []), ...(dropped > 0 ? [`${dropped} dropped`] : []), "Enter shows them"];
 	const lead = `${selectionMark(selected)} ${dim(GLYPH.submenu)} `;
 	const label = taskTitle(`${done + dropped} settled`, selected, true);
-	return fitRow(`${lead}${label}${dim(` ${GLYPH.sep} ${facts.join(` ${GLYPH.sep} `)}`)}`, width);
+	const tail = dim(` ${GLYPH.sep} ${facts.join(` ${GLYPH.sep} `)}`);
+	const full = `${lead}${label}${tail}`;
+	if (visibleWidth(full) <= width) return [full];
+	return wrapTaskProse(lead, `${label}${tail}`, width);
 }
 
 const TASK_SECTIONS = {
@@ -661,23 +680,41 @@ interface TaskSection extends TasksOverlayLayout {
 }
 
 function emptyTaskDeck(sections: readonly TaskSection[], width: number): string[] {
+	if (sections.length === 0) return [];
 	const theme = pancodeTheme();
 	const ink = onRaisedTheme(theme);
-	const room = width - (sections.length - 1) * WORK_CARD_GAP;
-	return workPageDeck(
-		theme,
-		sections.map(({ info }, index) => {
-			const cells = Math.floor((room * (index + 1)) / sections.length) - Math.floor((room * index) / sections.length);
-			return {
-				title: info.label,
-				width: cells,
-				lines: [
-					ink.style("fieldValue", info.missing, { bold: true }),
-					...wrapTextWithAnsi(ink.fg(info === TASK_SECTIONS.user ? "commandHint" : "annotation", info.remedy), cells - 4),
-				],
-			};
-		}),
+	const columns = Math.max(
+		1,
+		Math.min(sections.length, Math.floor((width + WORK_CARD_GAP) / (WORK_CARD_MIN_WIDTH + WORK_CARD_GAP))),
 	);
+	const out: string[] = [];
+	for (let start = 0; start < sections.length; start += columns) {
+		const chunk = sections.slice(start, start + columns);
+		if (out.length > 0) out.push("");
+		const room = Math.max(chunk.length * 5, width - (chunk.length - 1) * WORK_CARD_GAP);
+		out.push(
+			...workPageDeck(
+				theme,
+				chunk.map(({ info }, index) => {
+					const cells = Math.max(
+						5,
+						Math.floor((room * (index + 1)) / chunk.length) - Math.floor((room * index) / chunk.length),
+					);
+					const inner = Math.max(1, cells - 4);
+					return {
+						title: info.label,
+						width: cells,
+						lines: [
+							...wrapTextWithAnsi(ink.style("fieldValue", info.missing, { bold: true }), inner),
+							...wrapTextWithAnsi(ink.fg(info === TASK_SECTIONS.user ? "commandHint" : "annotation", info.remedy), inner),
+						],
+					};
+				}),
+				width,
+			),
+		);
+	}
+	return out;
 }
 
 /** The section rows and their spans have already been measured at the width this layout grants. */
@@ -735,7 +772,7 @@ function composeTaskSections(
 	if (stubs.length) {
 		if (lines.length) lines.push("");
 		if (boxed) lines.push(sectionRule(theme, width, "Other sections"), ...emptyTaskDeck(stubs, width));
-		else lines.push(...stubs.map((section) => collapsedSection(section.info, width)));
+		else lines.push(...stubs.flatMap((section) => collapsedSection(section.info, width)));
 	}
 	const last = spans.at(-1);
 	if (last) last.end = lines.length;
@@ -756,7 +793,7 @@ function formatTaskSections(
 		const section: TaskSection = {
 			info,
 			...(summary ? { summary } : {}),
-			lines: summary && !page ? [sectionHeading(info.label, width, summary)] : [],
+			lines: summary && !page ? sectionHeading(info.label, width, summary) : [],
 			spans: [],
 		};
 		sections.push(section);
@@ -776,7 +813,7 @@ function formatTaskSections(
 		pushRow(
 			user,
 			row.kind === "settled"
-				? [settledRow(state.userTasks, showSettled, isSelected, width)]
+				? settledRow(state.userTasks, showSettled, isSelected, width)
 				: userTaskRows(row.task, width, isSelected, detail.scope),
 		);
 	}

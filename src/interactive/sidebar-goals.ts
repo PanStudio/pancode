@@ -32,7 +32,7 @@ import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
 import { completedRunFailure, type DispatchBoardRow, isTerminalStatus } from "./dispatch-row-model.js";
 import type { SidebarGoalAction, SidebarGoalActionResult } from "./sidebar-nav.js";
-import { rowNeedsInput, type SidebarGoalScope } from "./sidebar-nav-model.js";
+import { rowNeedsInput, type SidebarGoalScope, type SidebarGoalSectionId } from "./sidebar-nav-model.js";
 
 const UNKNOWN_EVIDENCE: Evidence = { plan: "unknown", git: "unknown", reasons: [] };
 const GIT_TIMEOUT_MS = 5_000;
@@ -68,7 +68,7 @@ export interface GoalNav {
 	rowsFor(sessions: readonly SessionMeta[]): readonly ThreadRow[];
 	scope: SidebarGoalScope;
 	expanded: Set<string>;
-	shownSections: Set<"settled" | "archived">;
+	shownSections: Set<SidebarGoalSectionId>;
 	run(action: SidebarGoalAction): Promise<SidebarGoalActionResult>;
 	dispose(): void;
 }

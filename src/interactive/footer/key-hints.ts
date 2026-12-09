@@ -133,6 +133,7 @@ function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts): str
 				focus.owner,
 				`${GLYPH.up}${GLYPH.down} move`,
 				...(focus.enter === null ? [] : enter(focus.enter)),
+				...(focus.extra ?? []),
 				...esc(focus.escBack ? "back" : "composer"),
 			];
 		}

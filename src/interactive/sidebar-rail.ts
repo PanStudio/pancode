@@ -27,6 +27,7 @@ import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
 import type { SidebarActionResult, SidebarNavController } from "./sidebar-nav.js";
 import type {
 	SidebarGoalItem,
+	SidebarGoalSectionId,
 	SidebarMenuAction,
 	SidebarMenuItem,
 	SidebarNavSnapshot,
@@ -42,10 +43,12 @@ const COLLAPSED_RAIL_WIDTH = 3;
 const EXPANDED_RAIL_MIN_WIDTH = 18;
 /** Maximum expanded rail width so the main transcript keeps primary focus. */
 const EXPANDED_RAIL_MAX_WIDTH = 28;
-/** Minimum columns reserved for the main transcript/composer column. */
-const MIN_MAIN_COLUMN_WIDTH = 20;
+/** Minimum columns reserved for the main column before the rail may expand beside transcripts and boards (W3 floor). */
+const MIN_EXPANDED_MAIN_COLUMN_WIDTH = 72;
+/** Minimum terminal columns required to render the rail expanded without cramping the main column. */
+const MIN_EXPANDED_RAIL_TERMINAL_WIDTH = EXPANDED_RAIL_MIN_WIDTH + MIN_EXPANDED_MAIN_COLUMN_WIDTH;
 /** Minimum total columns required before the rail renders at all. */
-const MIN_SIDEBAR_RAIL_TERMINAL_WIDTH = 30;
+export const MIN_SIDEBAR_RAIL_TERMINAL_WIDTH = 30;
 
 /**
  * Whether this session draws the Projects/Fleet side rail: the fullscreen transcript in PanTerm. Plain terminals,
@@ -144,30 +147,33 @@ function menuTargetKey(target: SidebarRailMenuTarget | null): string {
 	return `${target.kind}:${target.id}`;
 }
 
+function canExpandAtWidth(columns: number | undefined): boolean {
+	return (
+		columns === undefined || !Number.isFinite(columns) || columns <= 0 || columns >= MIN_EXPANDED_RAIL_TERMINAL_WIDTH
+	);
+}
+
 function computeExpandedWidth(columns: number): number {
-	const safeCols = Math.max(MIN_SIDEBAR_RAIL_TERMINAL_WIDTH, Math.floor(columns));
+	const safeCols = Math.max(MIN_EXPANDED_RAIL_TERMINAL_WIDTH, Math.floor(columns));
 	const preferred = Math.max(EXPANDED_RAIL_MIN_WIDTH, Math.min(EXPANDED_RAIL_MAX_WIDTH, Math.floor(safeCols * 0.25)));
-	const maxAllowed = Math.max(COLLAPSED_RAIL_WIDTH, safeCols - MIN_MAIN_COLUMN_WIDTH);
+	const maxAllowed = Math.max(COLLAPSED_RAIL_WIDTH, safeCols - MIN_EXPANDED_MAIN_COLUMN_WIDTH);
 	return Math.min(preferred, maxAllowed);
 }
 
 function resolveRailWidth(availableWidth: number, expanded: boolean, terminalColumns: number | undefined): number {
 	const safeAvailable = Math.max(0, Math.floor(availableWidth));
 	if (safeAvailable < COLLAPSED_RAIL_WIDTH) return 0;
+	const hasTerminalCols = terminalColumns !== undefined && Number.isFinite(terminalColumns) && terminalColumns > 0;
+	if (hasTerminalCols && terminalColumns < MIN_SIDEBAR_RAIL_TERMINAL_WIDTH) return 0;
 	if (!expanded) return COLLAPSED_RAIL_WIDTH;
-	const basisColumns =
-		terminalColumns !== undefined && Number.isFinite(terminalColumns) && terminalColumns > 0
-			? terminalColumns
-			: safeAvailable > EXPANDED_RAIL_MAX_WIDTH
-				? safeAvailable
-				: EXPANDED_RAIL_MAX_WIDTH;
-	const desired =
-		terminalColumns !== undefined && Number.isFinite(terminalColumns) && terminalColumns > 0
-			? computeExpandedWidth(basisColumns)
-			: safeAvailable <= EXPANDED_RAIL_MAX_WIDTH
-				? safeAvailable
-				: computeExpandedWidth(safeAvailable);
-	return Math.min(safeAvailable, Math.max(COLLAPSED_RAIL_WIDTH, desired));
+	if (hasTerminalCols) {
+		if (terminalColumns < MIN_EXPANDED_RAIL_TERMINAL_WIDTH) return COLLAPSED_RAIL_WIDTH;
+		return Math.min(safeAvailable, Math.max(COLLAPSED_RAIL_WIDTH, computeExpandedWidth(terminalColumns)));
+	}
+	if (safeAvailable < EXPANDED_RAIL_MIN_WIDTH) return COLLAPSED_RAIL_WIDTH;
+	if (safeAvailable <= EXPANDED_RAIL_MAX_WIDTH) return safeAvailable;
+	if (safeAvailable < MIN_EXPANDED_RAIL_TERMINAL_WIDTH) return COLLAPSED_RAIL_WIDTH;
+	return Math.min(safeAvailable, Math.max(COLLAPSED_RAIL_WIDTH, computeExpandedWidth(safeAvailable)));
 }
 
 function frameRow(content: string, innerWidth: number, border: string): string {
@@ -296,9 +302,6 @@ function renderExpandedRail(
 		lines.push(`${rule}${border}`);
 	}
 
-	const showMenuAffordance = innerWidth >= 14;
-	const menuTriggerWidth = showMenuAffordance ? 2 : 0;
-
 	const pushSectionHeading = (title: string, suffix?: string): void => {
 		if (lines.length >= bodyLimit) return;
 		const head = theme.style("sectionHeading", title, { bold: true });
@@ -332,63 +335,81 @@ function renderExpandedRail(
 	}
 
 	const goals = snapshot?.goals ?? [];
+	const primaryGoals = goals.filter((goal) => goal.row.current || goal.section === undefined);
 	if (snapshot === null && loading) push(`  ${theme.fg("annotation", `Loading${GLYPH.ellipsis}`)}`);
-	else if (goals.length === 0) push(`  ${theme.fg("annotation", "No goals yet")}`);
-	for (const goal of goals) {
+	else if (primaryGoals.length === 0) push(`  ${theme.fg("annotation", "No goals yet")}`);
+	for (const goal of primaryGoals) {
 		if (!renderGoal(goal)) break;
 	}
+	const sectionMeta = (
+		section: SidebarGoalSectionId,
+		shown: boolean,
+	): { readonly label: string; readonly icon: RailSprite } => {
+		if (section === "sessions") return { label: "Sessions", icon: shown ? "collapse" : "expand" };
+		if (section === "settled") return { label: "Settled", icon: "check" };
+		return { label: "Archived", icon: "archive" };
+	};
 	for (const section of snapshot?.goalSections ?? []) {
 		if (section.count === 0) continue;
-		const label = `${section.section === "settled" ? "Settled" : "Archived"} (${section.count})`;
+		const { label: heading, icon } = sectionMeta(section.section, section.shown);
+		const label = `${heading} (${section.count})`;
 		const text = theme.fg(section.shown ? "selectedOption" : "annotation", label);
-		push(`${sprite(section.section === "settled" ? "check" : "archive", `section:${section.section}`)}${text}`, {
+		const placed = push(`${sprite(icon, `section:${section.section}`)}${text}`, {
 			kind: "action",
 			...whole,
 			action: section.action,
 		});
+		if (!placed) break;
+		if (section.shown) {
+			for (const goal of goals) {
+				if (goal.row.current || goal.section !== section.section) continue;
+				if (!renderGoal(goal)) break;
+			}
+		}
 	}
 
 	function renderGoal(goal: SidebarGoalItem): boolean {
 		const id = goal.row.id;
 		const target: SidebarRailMenuTarget = { kind: "goal", id };
-		const triggerStartX = showMenuAffordance ? Math.max(1, innerWidth - menuTriggerWidth) : innerWidth;
-		const label = clip(goal.label, innerWidth - 2 - menuTriggerWidth - 1);
+		const label = clip(goal.label, Math.max(1, innerWidth - 3));
 		const styledLabel = goal.row.current
 			? theme.style("selectedOption", label, { bg: "selectionBackground" })
 			: theme.fg(goal.row.state === "Settled" || goal.row.state === "Archived" ? "secondaryDescription" : "body", label);
 		const head = `${sprite(goal.sprite, `goal:${id}`)}${styledLabel}`;
 		const placed = push(
-			showMenuAffordance ? withRight(head, theme.fg("annotation", `${GLYPH.ellipsis} `), innerWidth) : head,
-			{ kind: "action", startX: 0, endX: triggerStartX, action: goal.primaryAction },
-			...(showMenuAffordance ? [{ kind: "menu-trigger" as const, startX: triggerStartX, endX: innerWidth, target }] : []),
+			head,
+			{ kind: "action", ...whole, action: goal.primaryAction },
 			{ kind: "row-context", ...whole, target },
 		);
 		if (!placed) return false;
 		if (sameMenuTarget(openMenu, target))
 			renderInlineMenuRows(goal.menu, innerWidth, border, lines.length, goalLimit, lines, hits);
-		// The detail row is the disclosure: its sprite says whether the members are shown.
-		const tone = goal.row.state === "Needs you" ? "warning" : "annotation";
-		push(
-			`  ${sprite(goal.expanded ? "collapse" : "expand", `toggle:${id}`)}${theme.fg(tone, clip(goal.detail, innerWidth - 4))}`,
-			{
-				kind: "action",
-				...whole,
-				action: goal.toggleAction,
-			},
-		);
-		const facts = [
-			goal.folderCount > 1 ? `${goal.folderCount} folders` : "",
-			goal.row.steps && goal.progress !== null ? meter(goal.row.steps) : "",
-			goal.progress ?? "",
-			goal.row.activeRuns > 0 ? `${goal.row.activeRuns} running` : "",
-			goal.expanded && goal.row.completedRuns > 0 ? `${goal.row.completedRuns} done` : "",
-		].filter((fact) => fact.length > 0);
-		if (facts.length > 0) {
-			push(`  ${sprite("steps", `steps:${id}`)}${theme.fg("attention", clip(facts.join(" "), innerWidth - 4))}`, {
-				kind: "action",
-				...whole,
-				action: goal.toggleAction,
-			});
+		// Non-current collapsed goals stay strictly one row; state reads from the row sprite.
+		const showSubRows = goal.row.current || goal.expanded;
+		if (showSubRows) {
+			const tone = goal.row.state === "Needs you" ? "warning" : "annotation";
+			push(
+				`  ${sprite(goal.expanded ? "collapse" : "expand", `toggle:${id}`)}${theme.fg(tone, clip(goal.detail, innerWidth - 4))}`,
+				{
+					kind: "action",
+					...whole,
+					action: goal.toggleAction,
+				},
+			);
+			const facts = [
+				goal.folderCount > 1 ? `${goal.folderCount} folders` : "",
+				goal.row.steps && goal.progress !== null ? meter(goal.row.steps) : "",
+				goal.progress ?? "",
+				goal.row.activeRuns > 0 ? `${goal.row.activeRuns} running` : "",
+				goal.expanded && goal.row.completedRuns > 0 ? `${goal.row.completedRuns} done` : "",
+			].filter((fact) => fact.length > 0);
+			if (facts.length > 0) {
+				push(`  ${sprite("steps", `steps:${id}`)}${theme.fg("attention", clip(facts.join(" "), innerWidth - 4))}`, {
+					kind: "action",
+					...whole,
+					action: goal.toggleAction,
+				});
+			}
 		}
 		if (goal.row.current && !goal.expanded && snapshot?.currentUsage) {
 			push(`    ${theme.fg("annotation", clip(snapshot.currentUsage, innerWidth - 4))}`);
@@ -434,38 +455,22 @@ function renderExpandedRail(
 			const marker = runGlyph(run);
 			const prefix = ` ${theme.fg(marker.tone, marker.glyph)} `;
 			const prefixWidth = 3;
-			const textBudget = Math.max(1, innerWidth - prefixWidth - menuTriggerWidth - 1);
+			const textBudget = Math.max(1, innerWidth - prefixWidth - 1);
 			const clippedLabel = truncateToWidth(run.label, textBudget, GLYPH.ellipsis, false);
 			const labelStyled = run.needsInput
 				? theme.fg("warning", clippedLabel)
 				: run.live
 					? theme.fg("body", clippedLabel)
 					: theme.fg("secondaryDescription", clippedLabel);
-			let rowContent = `${prefix}${labelStyled}`;
-			if (showMenuAffordance) {
-				const used = prefixWidth + visibleWidth(clippedLabel);
-				const pad = Math.max(1, innerWidth - used - menuTriggerWidth);
-				rowContent = `${rowContent}${" ".repeat(pad)}${theme.fg("annotation", `${GLYPH.ellipsis} `)}`;
-			}
-			lines.push(frameRow(rowContent, innerWidth, border));
+			lines.push(frameRow(`${prefix}${labelStyled}`, innerWidth, border));
 			const target: SidebarRailMenuTarget = { kind: "run", id: run.runId };
-			const triggerStartX = showMenuAffordance ? Math.max(1, innerWidth - menuTriggerWidth) : innerWidth;
 			hits.push({
 				kind: "action",
 				y: rowY,
 				startX: 0,
-				endX: triggerStartX,
+				endX: innerWidth,
 				action: run.primaryAction,
 			});
-			if (showMenuAffordance) {
-				hits.push({
-					kind: "menu-trigger",
-					y: rowY,
-					startX: triggerStartX,
-					endX: innerWidth,
-					target,
-				});
-			}
 			hits.push({ kind: "row-context", y: rowY, startX: 0, endX: innerWidth, target });
 			if (sameMenuTarget(openMenu, target) && lines.length < bodyLimit) {
 				renderInlineMenuRows(run.menu, innerWidth, border, lines.length, bodyLimit, lines, hits);
@@ -706,12 +711,22 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				? options.canToggleFromLeader()
 				: options.canInteract();
 		if (!allowed) return false;
+		if (!canExpand()) {
+			options.onActionOutcome?.({
+				kind: "workspace",
+				outcome: {
+					status: "blocked",
+					reason: `Widen the terminal to at least ${MIN_EXPANDED_RAIL_TERMINAL_WIDTH} columns to expand the side rail.`,
+				},
+			});
+			return false;
+		}
 		setExpanded(!expanded);
 		return true;
 	};
 
 	const toggleMenu = (target: SidebarRailMenuTarget): boolean => {
-		if (disposed || !expanded || !options.canInteract()) return false;
+		if (disposed || !expanded || !canExpand() || !options.canInteract()) return false;
 		setMenu(sameMenuTarget(openMenuTarget, target) ? null : target);
 		bump();
 		options.requestRender();
@@ -744,8 +759,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	const stops = (): FocusStop[] => focusStops(hitTargets, openMenuTarget !== null);
 
 	/** Resolve the selection against the frame being drawn: the same key, else the stop now at its index. */
-	const withSelection = (lines: string[]): string[] => {
-		if (!focused || !expanded) return lines;
+	const withSelection = (lines: string[], effectiveExpanded: boolean): string[] => {
+		if (!focused || !effectiveExpanded) return lines;
 		const current = stops();
 		const index = current.findIndex((stop) => stop.key === selectedKey);
 		const stop = index >= 0 ? current[index] : current[Math.min(selectedIndex, current.length - 1)];
@@ -756,6 +771,12 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	};
 
 	const selectedStop = (): FocusStop | undefined => stops().find((stop) => stop.key === selectedKey);
+
+	const contextTargetFor = (stop: FocusStop | undefined): SidebarRailMenuTarget | null => {
+		if (stop === undefined || openMenuTarget !== null) return null;
+		const hit = hitTargets.find((candidate) => candidate.kind === "row-context" && candidate.y === stop.y);
+		return hit?.kind === "row-context" ? hit.target : null;
+	};
 
 	const activate = (stop: FocusStop): void => {
 		const hit = stop.hit;
@@ -784,20 +805,24 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		return !disposed && (cols === undefined || cols >= MIN_SIDEBAR_RAIL_TERMINAL_WIDTH);
 	};
 
+	/** True when the terminal has enough columns to show an expanded rail without clipping the main column. */
+	const canExpand = (): boolean => drawable() && canExpandAtWidth(options.getTerminalColumns?.());
+
 	const canFocus = (): boolean =>
-		drawable() && (options.canToggleFromLeader ?? options.canInteract)() && renderedWidth > 0;
+		canExpand() && (options.canToggleFromLeader ?? options.canInteract)() && renderedWidth > 0;
 
 	const isFocused = (): boolean => {
-		// Losing the pane gives the keyboard back for good: a later grow restores the rail, not its focus.
-		if (focused && !drawable()) {
+		// Losing the pane or narrow-collapsing gives the keyboard back for good: a later grow restores the rail, not its focus.
+		if (focused && !canExpand()) {
 			focused = false;
 			menuReturnKey = null;
 		}
-		return focused && expanded;
+		return focused && expanded && canExpand();
 	};
 
 	const focusHint = (): RailFocusHint => {
-		const hit = selectedStop()?.hit;
+		const stop = selectedStop();
+		const hit = stop?.hit;
 		const enter =
 			hit === undefined
 				? null
@@ -810,7 +835,17 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 								? "choose"
 								: ENTER_WORDS[hit.action.kind]
 							: null;
-		return { owner: "Goals rail", enter, escBack: openMenuTarget !== null };
+		const extra: string[] = [];
+		if (openMenuTarget === null && contextTargetFor(stop) !== null) {
+			extra.push("m menu");
+			if (hit?.kind === "action" && hit.action.kind === "open-goal") extra.push("Space details");
+		}
+		return {
+			owner: "Goals rail",
+			enter,
+			escBack: openMenuTarget !== null,
+			...(extra.length > 0 ? { extra } : {}),
+		};
 	};
 
 	const handleFocusKey = (data: string): boolean => {
@@ -843,6 +878,48 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			options.requestRender();
 			return true;
 		}
+		if (matchesKey(data, "left")) {
+			if (openMenuTarget !== null) {
+				closeMenu();
+				return true;
+			}
+			const stop = selectedStop();
+			if (
+				stop?.hit.kind === "action" &&
+				(stop.hit.action.kind === "open-goal" || stop.hit.action.kind === "toggle-goal")
+			) {
+				const threadId = stop.hit.action.threadId;
+				const goal = currentSnapshot?.goals.find((item) => item.row.id === threadId);
+				if (goal?.expanded) {
+					void triggerAction({ kind: "toggle-goal", threadId });
+					return true;
+				}
+			}
+			return false;
+		}
+		if (openMenuTarget === null && (data === "m" || matchesKey(data, "right"))) {
+			const stop = selectedStop();
+			const target = contextTargetFor(stop);
+			if (target !== null && stop !== undefined) {
+				if (toggleMenu(target)) {
+					menuReturnKey = stop.key;
+					selectedKey = null;
+					selectedIndex = 0;
+				}
+				options.requestRender();
+				return true;
+			}
+			return false;
+		}
+		if (openMenuTarget === null && (data === " " || matchesKey(data, "space"))) {
+			const stop = selectedStop();
+			if (stop?.hit.kind === "action" && stop.hit.action.kind === "open-goal") {
+				void triggerAction({ kind: "toggle-goal", threadId: stop.hit.action.threadId });
+				options.requestRender();
+				return true;
+			}
+			return false;
+		}
 		if (matchesKey(data, "enter")) {
 			// Enter acts on the stop drawn in the last frame, by key, never on whatever row now sits at its index.
 			const stop = selectedStop();
@@ -864,17 +941,24 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				if (focused) queueMicrotask(() => setFocused(false));
 				return [];
 			}
+			const effectiveExpanded = expanded && targetWidth >= EXPANDED_RAIL_MIN_WIDTH;
+			if (!effectiveExpanded) {
+				if (openMenuTarget !== null) setMenu(null);
+				if (focused) queueMicrotask(() => setFocused(false));
+			} else if (currentSnapshot === null && !loading) {
+				scheduleRefresh(true);
+			}
 			const height = Math.max(1, Math.floor(options.getViewportRows?.() ?? 24));
-			const attentionCount = !expanded ? Math.max(0, Math.floor(options.getAttentionCount?.() ?? 0)) : 0;
-			const keyLabel = expanded ? (options.getToggleKeyLabel?.() ?? "") : "";
-			const key = `${targetWidth}|${height}|${expanded ? 1 : 0}|${revision}|${skinEpoch()}|${attentionCount}|${menuTargetKey(openMenuTarget)}|${keyLabel}`;
+			const attentionCount = !effectiveExpanded ? Math.max(0, Math.floor(options.getAttentionCount?.() ?? 0)) : 0;
+			const keyLabel = effectiveExpanded ? (options.getToggleKeyLabel?.() ?? "") : "";
+			const key = `${targetWidth}|${height}|${effectiveExpanded ? 1 : 0}|${revision}|${skinEpoch()}|${attentionCount}|${menuTargetKey(openMenuTarget)}|${keyLabel}`;
 			if (cached !== null && cached.key === key) {
 				hitTargets = cached.hits;
 				renderedWidth = cached.width;
 				renderedHeight = cached.height;
-				return withSelection(cached.lines);
+				return withSelection(cached.lines, effectiveExpanded);
 			}
-			const rendered = expanded
+			const rendered = effectiveExpanded
 				? renderExpandedRail(targetWidth, height, currentSnapshot, loading, openMenuTarget, keyLabel || null)
 				: renderCollapsedRail(targetWidth, height, attentionCount);
 			hitTargets = rendered.hits;
@@ -887,7 +971,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				width: targetWidth,
 				height,
 			};
-			return withSelection(rendered.lines);
+			return withSelection(rendered.lines, effectiveExpanded);
 		},
 		invalidate(): void {
 			cached = null;
@@ -906,7 +990,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		}
 		if (event.type !== "press") return undefined;
 
-		if (!expanded) {
+		if (!expanded || !canExpand() || renderedWidth < EXPANDED_RAIL_MIN_WIDTH) {
 			if (event.button === "left") {
 				toggle();
 				return { handled: true, render: true };

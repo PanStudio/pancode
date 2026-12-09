@@ -9,12 +9,28 @@ export function roomyWorkPage(width: number, rows: number): boolean {
 }
 
 export const WORK_CARD_GAP = 2;
+/** Minimum card width before side-by-side work cards stack vertically instead of clipping titles and text. */
+export const WORK_CARD_MIN_WIDTH = 28;
 /** A work card spends only its top and bottom borders on chrome. */
 export const WORK_CARD_ROWS = 2;
 
-/** A row of footer-style islands. Equal baselines keep adjacent sections together. */
-export function workPageDeck(theme: PancodeTheme, cards: readonly BoxIslandOptions[]): string[] {
+/**
+ * A row of footer-style islands. Equal baselines keep adjacent sections together; when `maxWidth` is given and the
+ * cards would overflow it, they stack vertically so narrow viewports reflow cleanly instead of clipping.
+ */
+export function workPageDeck(theme: PancodeTheme, cards: readonly BoxIslandOptions[], maxWidth?: number): string[] {
 	if (cards.length === 0) return [];
+	if (maxWidth !== undefined && cards.length > 1) {
+		const total = cards.reduce((sum, card) => sum + card.width, 0) + (cards.length - 1) * WORK_CARD_GAP;
+		if (total > maxWidth) {
+			const stacked: string[] = [];
+			for (const card of cards) {
+				if (stacked.length > 0) stacked.push("");
+				stacked.push(...boxIsland(theme, { ...card, width: Math.max(5, Math.min(card.width, maxWidth)) }));
+			}
+			return stacked;
+		}
+	}
 	const height = Math.max(...cards.map((card) => card.lines.length));
 	const islands = cards.map((card) =>
 		boxIsland(theme, { ...card, lines: [...card.lines, ...Array<string>(height - card.lines.length).fill("")] }),

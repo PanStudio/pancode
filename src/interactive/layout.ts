@@ -6,6 +6,7 @@ import { type BottomRegionManager, type BottomRegionSlot, createBottomRegionMana
 import { afterCanvasImage, isGraphicsRow } from "./canvas-image-boundary.js";
 import type { ChatPanelRegions } from "./chat-panel.js";
 import { keptRows } from "./kept-rows.js";
+import { MIN_SIDEBAR_RAIL_TERMINAL_WIDTH } from "./sidebar-rail.js";
 import { GLYPH, padAnsi, pancodeTheme } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import type { TranscriptViewport } from "./transcript-runs.js";
@@ -394,7 +395,7 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 			grow: 0,
 			shrink: 0,
 			minSize: 0,
-			visible: (viewport) => viewport.width >= 30,
+			visible: (viewport) => viewport.width >= MIN_SIDEBAR_RAIL_TERMINAL_WIDTH,
 		});
 		columns.addChild(body, { basis: 0, grow: 1, shrink: 1, minSize: 20 });
 		root.addChild(columns, { basis: 0, grow: 1, shrink: 1, minSize: 1 });

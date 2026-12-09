@@ -10,7 +10,14 @@
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
 import type { SessionMeta } from "../domains/session/contract.js";
-import type { MemberRef, RailSprite, ThreadLinks, ThreadRow, ThreadState } from "../domains/session/thread-contract.js";
+import type {
+	MemberRef,
+	RailSprite,
+	Thread,
+	ThreadLinks,
+	ThreadRow,
+	ThreadState,
+} from "../domains/session/thread-contract.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import {
 	completedRunFailure,
@@ -36,6 +43,9 @@ export type SidebarGoalLink = "plan" | "local" | "forge";
 /** Folder filter of the goal list. View-local: never a settings key, never a cwd change. */
 export type SidebarGoalScope = "current" | "all";
 
+/** Collapsible sections below the primary goal list. */
+export type SidebarGoalSectionId = "sessions" | "settled" | "archived";
+
 /** Shared action union dispatched identically by keyboard paths and PanCode menus. */
 export type SidebarMenuAction =
 	| { kind: "inspect-run"; runId: string }
@@ -48,8 +58,8 @@ export type SidebarMenuAction =
 	/** Expand or collapse a goal's member detail. */
 	| { kind: "toggle-goal"; threadId: string }
 	| { kind: "goal-filter"; scope: SidebarGoalScope }
-	/** Show or hide the Settled or Archived section. */
-	| { kind: "goal-section"; section: "settled" | "archived" }
+	/** Show or hide the Sessions, Settled, or Archived section. */
+	| { kind: "goal-section"; section: SidebarGoalSectionId }
 	| { kind: "goal-edit"; member: MemberRef; edit: SidebarGoalEdit }
 	/** Move this one session to another goal. */
 	| { kind: "goal-move"; member: MemberRef }
@@ -109,14 +119,16 @@ export interface SidebarGoalItem {
 	expanded: boolean;
 	/** Present only while expanded. */
 	members: readonly SidebarGoalMember[];
+	/** Collapsible section this row belongs to when revealed (`sessions`, `settled`, or `archived`); absent for primary goals. */
+	section?: SidebarGoalSectionId;
 	primaryAction: SidebarMenuAction;
 	toggleAction: SidebarMenuAction;
 	menu: readonly SidebarMenuItem[];
 }
 
-/** The collapsed Settled and Archived sections below the open goals. */
+/** The collapsed Sessions, Settled, and Archived sections below the primary goals. */
 export interface SidebarGoalSection {
-	section: "settled" | "archived";
+	section: SidebarGoalSectionId;
 	count: number;
 	shown: boolean;
 	action: SidebarMenuAction;
@@ -156,11 +168,11 @@ export interface SidebarNavSnapshotInput {
 	currentUsage?: string;
 	/** Optional extra run ids awaiting operator input. */
 	needsInputRunIds?: ReadonlySet<string>;
-	/** Projected goals, unfiltered, with each goal's links. */
-	goals?: ReadonlyArray<{ row: ThreadRow; links?: ThreadLinks }>;
+	/** Projected goals, unfiltered, with each goal's header and links. */
+	goals?: ReadonlyArray<{ row: ThreadRow; thread?: Thread; links?: ThreadLinks }>;
 	goalScope?: SidebarGoalScope;
 	expandedGoals?: ReadonlySet<string>;
-	shownSections?: ReadonlySet<"settled" | "archived">;
+	shownSections?: ReadonlySet<SidebarGoalSectionId>;
 	/** Per-member context and cost, empty when unmeasured. */
 	memberUsage?: (sessionId: string) => string;
 	runLimit?: number;
@@ -237,18 +249,46 @@ function memberRefOf(row: ThreadRow, sessionId = row.sessionId): MemberRef {
 	return { sessionId, threadId: row.id, revision: row.revision };
 }
 
-function goalMenu(row: ThreadRow, links: ThreadLinks | undefined): SidebarMenuItem[] {
+/**
+ * True only when the operator explicitly made this session into a goal: named it (goal rename, stated goal, or
+ * explicit session rename), continued it in a new session (multi-session thread), linked it to evidence, or
+ * explicitly settled/archived it. Automatic semantic titles on a plain singleton session do not promote it.
+ */
+function isMadeGoal(entry: { row: ThreadRow; thread?: Thread; links?: ThreadLinks }): boolean {
+	const { row, thread } = entry;
+	const links = entry.links ?? thread?.links;
+	if (thread?.titleSource === "user") return true;
+	if (thread?.goal !== null && thread?.goal !== undefined && thread.goal.trim().length > 0) return true;
+	if (row.members.some((meta) => Boolean(meta.name?.trim()))) return true;
+	if (row.members.length > 1 || row.members.some((meta) => meta.threadId !== undefined)) return true;
+	if (links?.local || links?.forge || links?.plan) return true;
+	if (
+		thread?.disposition === "settled" ||
+		thread?.disposition === "archived" ||
+		row.state === "Settled" ||
+		row.state === "Archived"
+	) {
+		return true;
+	}
+	return false;
+}
+
+function goalMenu(row: ThreadRow, links: ThreadLinks | undefined, expanded: boolean): SidebarMenuItem[] {
 	const member = memberRefOf(row);
+	const toggleDetails = menuItem("goal-toggle-details", expanded ? "Hide details" : "Show details", {
+		kind: "toggle-goal",
+		threadId: row.id,
+	});
 	const edit = (edit: SidebarGoalEdit, label: string, blocked?: string) =>
 		menuItem(`goal-${edit}`, label, { kind: "goal-edit", member, edit }, blocked);
-	if (row.state === "Archived") return [edit("restore", "Restore")];
+	if (row.state === "Archived") return [toggleDetails, edit("restore", "Restore")];
 	const busy =
 		row.state === "Needs you"
 			? "Answer the waiting request first"
 			: row.activeRuns > 0
 				? "Wait for the goal's live work to finish"
 				: undefined;
-	const items = [edit("rename", `Rename${GLYPH.ellipsis}`)];
+	const items = [toggleDetails, edit("rename", `Rename${GLYPH.ellipsis}`)];
 	if (row.state === "Settled") items.push(edit("reopen", "Reopen"));
 	else {
 		items.push(menuItem("goal-continue", "Continue in new session", { kind: "goal-continue", member }));
@@ -291,28 +331,55 @@ function goalMembers(row: ThreadRow, currentId: string | null, usage?: (id: stri
 	});
 }
 
+const GOAL_SECTION_ORDER: Readonly<Record<SidebarGoalSectionId, number>> = {
+	sessions: 1,
+	settled: 2,
+	archived: 3,
+};
+
+function goalSectionOf(entry: {
+	row: ThreadRow;
+	thread?: Thread;
+	links?: ThreadLinks;
+}): SidebarGoalSectionId | undefined {
+	const { row } = entry;
+	if (row.state === "Settled") return "settled";
+	if (row.state === "Archived") return "archived";
+	if (!row.current && row.state !== "Active" && row.state !== "Needs you" && !isMadeGoal(entry)) {
+		return "sessions";
+	}
+	return undefined;
+}
+
 function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "goals" | "goalFilter" | "goalSections"> {
 	const scope = input.goalScope ?? "current";
 	const currentId = input.currentSession?.id ?? null;
 	const visible = (input.goals ?? []).filter(
 		({ row }) => scope === "all" || row.current || row.folders.includes(input.currentCwd),
 	);
-	const shown = input.shownSections ?? new Set();
-	const counts = { settled: 0, archived: 0 };
-	const goals = visible
-		.filter(({ row }) => {
-			if (row.state === "Settled" || row.state === "Archived") {
-				const section = row.state === "Settled" ? "settled" : "archived";
-				counts[section] += 1;
-				return row.current || shown.has(section);
-			}
-			return true;
-		})
+	const shown = input.shownSections ?? new Set<SidebarGoalSectionId>();
+	const counts: Record<SidebarGoalSectionId, number> = { sessions: 0, settled: 0, archived: 0 };
+	const classified: Array<{
+		row: ThreadRow;
+		links: ThreadLinks | undefined;
+		section: SidebarGoalSectionId | undefined;
+	}> = [];
+	for (const entry of visible) {
+		const section = goalSectionOf(entry);
+		if (section !== undefined) {
+			counts[section] += 1;
+			if (!entry.row.current && !shown.has(section)) continue;
+		}
+		classified.push({ row: entry.row, links: entry.links ?? entry.thread?.links, section });
+	}
+	const goals = classified
 		.sort(
 			(a, b) =>
-				Number(b.row.current) - Number(a.row.current) || GOAL_STATE_ORDER[a.row.state] - GOAL_STATE_ORDER[b.row.state],
+				Number(b.row.current) - Number(a.row.current) ||
+				(a.section ? GOAL_SECTION_ORDER[a.section] : 0) - (b.section ? GOAL_SECTION_ORDER[b.section] : 0) ||
+				GOAL_STATE_ORDER[a.row.state] - GOAL_STATE_ORDER[b.row.state],
 		)
-		.map(({ row, links }): SidebarGoalItem => {
+		.map(({ row, links, section }): SidebarGoalItem => {
 			const expanded = input.expandedGoals?.has(row.id) === true;
 			return {
 				row,
@@ -324,9 +391,10 @@ function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "g
 				progress: row.steps && row.steps.total > 0 ? `${row.steps.done}/${row.steps.total} goal steps` : null,
 				expanded,
 				members: expanded ? goalMembers(row, currentId, input.memberUsage) : [],
+				...(section !== undefined && !row.current ? { section } : {}),
 				primaryAction: { kind: "open-goal", threadId: row.id },
 				toggleAction: { kind: "toggle-goal", threadId: row.id },
-				menu: goalMenu(row, links),
+				menu: goalMenu(row, links, expanded),
 			};
 		});
 	return {
@@ -337,7 +405,7 @@ function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "g
 				scope === "all" ? "All folders" : `${sanitizeCallTargetText(path.basename(input.currentCwd) || input.currentCwd)}/`,
 			toggle: { kind: "goal-filter", scope: scope === "all" ? "current" : "all" },
 		},
-		goalSections: (["settled", "archived"] as const).map((section) => ({
+		goalSections: (["sessions", "settled", "archived"] as const).map((section) => ({
 			section,
 			count: counts[section],
 			shown: shown.has(section),
