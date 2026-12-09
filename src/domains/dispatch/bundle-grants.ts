@@ -325,7 +325,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			await options?.beforeLandSnapshot?.(input.cwd).catch(() => undefined);
 			const remote = taskWorktreeRemote(landing.root, landing.runId);
 			const landAgentId = input.agentId ?? authoringRecipeId(rt.core.agents, runRecord, landing);
-			const result = executeTaskLand(landing, landAgentId === undefined ? {} : { agentId: landAgentId });
+			const result = await executeTaskLand(landing, landAgentId === undefined ? {} : { agentId: landAgentId });
 			const stayed = await releaseKeptRemoteTaskWorktree(landing.worktree, remote);
 			return {
 				outcome: "landed",

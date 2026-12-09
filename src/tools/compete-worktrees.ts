@@ -551,7 +551,7 @@ export function commitCandidateWork(
 	authoredPaths: Iterable<string> | null,
 	mergeRoots?: ReadonlyArray<string>,
 	agentId?: string,
-): WorktreeCommit {
+): Promise<WorktreeCommit> {
 	// Context reads refresh these runtime files even in a read-only worker.
 	// The caller's pending .gitignore update is not part of the candidate base;
 	// exclude the exact files, while keeping operator-owned project assets.

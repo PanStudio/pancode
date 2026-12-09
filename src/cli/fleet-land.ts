@@ -134,7 +134,7 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		// No session installed `integrations.git` in this process, and the landing commit's author follows it.
 		configureGitCommitAttribution(readSettings().integrations.git);
 		const remote = taskWorktreeRemote(plan.root, plan.runId);
-		const result = executeTaskLand(plan, {
+		const result = await executeTaskLand(plan, {
 			...(message !== undefined ? { message } : {}),
 			keep: flags.has("--keep"),
 		});

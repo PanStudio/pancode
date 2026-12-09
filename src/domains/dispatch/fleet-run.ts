@@ -216,7 +216,7 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 				: keptRun.recordWritten && !completedClean && input.stopped?.() === true
 					? input.fleetRootId
 					: null;
-		const kept = keepFleetTaskWorktree(
+		const kept = await keepFleetTaskWorktree(
 			worktree,
 			{
 				fleetRootId: input.fleetRootId,
