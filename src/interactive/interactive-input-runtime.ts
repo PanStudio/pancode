@@ -98,9 +98,9 @@ export interface InteractiveInputRuntimeDeps {
 		toggleBoard?(): void;
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
-		/** Jump directly to a top-bar panel (Chat | Agents | Tasks | Board | Views). */
+		/** Jump directly to an internal panel (Chat | Agents | Tasks | Board | Views). */
 		selectPanel?(panel: PanelId): boolean;
-		/** True while top-bar panel switches are allowed from the current screen. */
+		/** True while panel switches are allowed from the current screen. */
 		canSwitchPanel?(): boolean;
 		/** Whether a structured approval command has been recorded for composer copy. */
 		hasApprovalCommand?(): boolean;
@@ -404,9 +404,8 @@ function buildOverlayKeyDeps(
 const SGR_POINTER = new RegExp(`^${String.fromCharCode(27)}\\[<(\\d+);(\\d+);(\\d+)([Mm])$`);
 
 /**
- * Allow unmodified clicks on pinned fullscreen chrome (`headerStrip` on row 1,
- * plus the mounted `sideRail` column below it) through internal panel overlays
- * while keeping drag-selection over the panel body intact.
+ * Allow unmodified clicks on the mounted fullscreen `sideRail` column through
+ * internal panel overlays while keeping drag-selection over the panel body intact.
  */
 function createChromePointerGate(
 	tui: ApplicationInputTui | undefined,
@@ -426,25 +425,9 @@ function createChromePointerGate(
 				return;
 			}
 			const col = Number(match[2]);
-			const row = Number(match[3]);
 			const buttonKind = button & 3;
-			const headerVisible = tui.terminal.rows >= 20 && tui.terminal.columns >= 44;
-			const headerRows = headerVisible ? 1 : 0;
-			if (headerVisible && row === 1 && buttonKind === 0 && canSwitchPanel()) {
-				active = true;
-				return;
-			}
-			if (
-				getSideRailWidth !== undefined &&
-				(buttonKind === 0 || buttonKind === 2) &&
-				row > headerRows &&
-				canSwitchPanel()
-			) {
-				const railWidth = getSideRailWidth();
-				active = railWidth > 0 && col >= 1 && col <= railWidth;
-				return;
-			}
-			active = false;
+			const railWidth = (buttonKind === 0 || buttonKind === 2) && canSwitchPanel() ? (getSideRailWidth?.() ?? 0) : 0;
+			active = col >= 1 && col <= railWidth;
 		},
 		allowOverlay(data: string): boolean {
 			if (!(tui instanceof TuiAltScreen)) return false;

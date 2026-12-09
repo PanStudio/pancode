@@ -20,7 +20,6 @@ import { createAppSlash } from "./application/slash.js";
 import { createAppStartup } from "./application/startup.js";
 import type { ApplicationController } from "./application-controller.js";
 import { presentContextCommands } from "./context-command-presentation.js";
-import { dockHeaderRows } from "./dock.js";
 import { createExitSummaryCollector } from "./exit-summary-collector.js";
 import type { InteractiveDeps } from "./interactive-deps.js";
 import { createProcessInteractiveShell, getActiveRenderTrace } from "./interactive-shell.js";
@@ -359,7 +358,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 						return `${cwd}|${runsSig}`;
 					},
 					getTerminalColumns: () => terminal.columns,
-					getViewportRows: () => Math.max(1, (terminal.rows ?? process.stdout.rows ?? 24) - dockHeaderRows(tui)),
+					getViewportRows: () => Math.max(1, terminal.rows ?? process.stdout.rows ?? 24),
 					requestRender: () => tui.requestRender(),
 					onActionOutcome: (result) => {
 						const outcome = result.outcome;

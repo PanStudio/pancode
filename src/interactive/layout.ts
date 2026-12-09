@@ -18,8 +18,6 @@ interface TranscriptComponent extends Component {
 export interface LayoutParts {
 	banner: Component;
 	chat: TranscriptComponent;
-	/** Optional header strip slot: pinned at top in fullscreen, top of the live region in inline mode. */
-	headerStrip?: Component;
 	/** Optional managed-window left side rail (fullscreen only; never mounted in regular mode). */
 	sideRail?: Component;
 	/** An extension workspace's board band; empty unless a workspace places one there. */
@@ -37,12 +35,6 @@ export interface LayoutOptions {
 	onTranscript?: (view: ScrollView) => void;
 	/** Terminal height. With it the bottom-region manager keeps to the transcript's budget and folds on a short screen. */
 	getTerminalRows?: () => number;
-	/** O(1) facts revision from `HarnessFactsSource` for width x tier x revision memoization. */
-	getFactsRevision?: () => number;
-	/** Cheap key for non-facts state affecting above-editor regions. */
-	getBottomRegionKey?: () => string;
-	/** Called whenever the header strip's rendered row count changes. */
-	onHeaderRows?: (rows: number) => void;
 	/**
 	 * Repaint the whole screen after this frame. The regular root asks for it when a docked surface shrinks under a
 	 * transcript taller than the terminal: the main screen cannot scroll back down, so the rows it gave up would stay
@@ -64,15 +56,9 @@ interface DockAwareEditor extends Component {
  */
 function aboveEditorSlots(parts: LayoutParts): BottomRegionSlot[] {
 	return [
-		...(parts.workspace
-			? [{ id: "workspace", component: parts.workspace, priority: 1, foldable: false, selfMemoized: true }]
-			: []),
-		...(parts.pending
-			? [{ id: "pending", component: parts.pending, priority: 0, foldable: false, selfMemoized: true }]
-			: []),
-		...(parts.activity
-			? [{ id: "activity", component: parts.activity, priority: 0, foldable: false, selfMemoized: true }]
-			: []),
+		...(parts.workspace ? [{ id: "workspace", component: parts.workspace, priority: 1, foldable: false }] : []),
+		...(parts.pending ? [{ id: "pending", component: parts.pending, priority: 0, foldable: false }] : []),
+		...(parts.activity ? [{ id: "activity", component: parts.activity, priority: 0, foldable: false }] : []),
 	];
 }
 
@@ -86,14 +72,10 @@ function footerStackOf(footer: LayoutParts["footer"]): ReadonlyArray<Component> 
 
 function bottomRegionManagerOf(parts: LayoutParts, options: LayoutOptions): BottomRegionManager {
 	return createBottomRegionManager({
-		...(parts.headerStrip ? { headerStrip: parts.headerStrip } : {}),
 		aboveEditor: aboveEditorSlots(parts),
 		editor: parts.editor,
 		footerStack: footerStackOf(parts.footer),
 		...(options.getTerminalRows ? { getTerminalRows: options.getTerminalRows } : {}),
-		...(options.getFactsRevision ? { getFactsRevision: options.getFactsRevision } : {}),
-		...(options.getBottomRegionKey ? { getBottomRegionKey: options.getBottomRegionKey } : {}),
-		...(options.onHeaderRows ? { onHeaderRows: options.onHeaderRows } : {}),
 	});
 }
 
@@ -354,8 +336,6 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	dock.addChild(parts.editor, { shrink: 1, minSize: 3 });
 	for (const part of footerStack) dock.addChild(part, { shrink: 1, minSize: 1 });
 	const root = new VStack();
-	const headerSlot = manager.createFullscreenHeaderSlot();
-	if (headerSlot) root.addChild(headerSlot, { basis: "auto", grow: 0, shrink: 0, minSize: 0 });
 	if (parts.sideRail) {
 		const body = new VStack();
 		body.addChild(transcript, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
@@ -504,15 +484,12 @@ class RegularRoot implements Component {
 			this.canvas = { anchor, imageRows: anchor - origin, top: anchor, rows: [] };
 		}
 		if (!this.dockReleased) {
-			const header = this.bottomRegion.renderHeader(width);
 			// The footer publishes its height to the editor. A growing live band must not push a page into scrollback
 			// for one frame before its body learns the new budget.
 			const pageFooter = height === undefined ? undefined : this.bottomRegion.renderFooterStack(width);
 			const editorRows = editor.render(width, height === undefined ? 0 : this.canvas?.imageRows);
 			const footer = pageFooter ?? this.bottomRegion.renderFooterStack(width);
-			write(header);
-			for (const lines of this.bottomRegion.budgetAboveEditor(width, editorRows.length, footer.length, header.length))
-				write(lines);
+			for (const lines of this.bottomRegion.budgetAboveEditor(width, editorRows.length, footer.length)) write(lines);
 			write(editorRows);
 			write(footer);
 		}

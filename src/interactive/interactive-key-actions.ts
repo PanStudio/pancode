@@ -44,7 +44,7 @@ export interface KeyBindingDeps {
 	interruptWithMessage: () => void;
 	restoreQueuedFollowUps: () => void;
 	openQueueNavigator: () => void;
-	/** Switch directly to one of the five internal top-bar panels. */
+	/** Switch directly to one of the five internal panels. */
 	selectPanel?: (panel: PanelId) => boolean;
 }
 

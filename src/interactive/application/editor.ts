@@ -160,8 +160,6 @@ export function createAppEditor(scope: ApplicationScope) {
 		onDispatchBoardTick: () => scope.appPresentation.agentsPeers.refresh(),
 		pollDispatchFeed: () => scope.appPresentation.dispatchBoard.pollLiveFeed(),
 		isDispatchTakeoverActive: () => scope.appPresentation.dispatchBoard.takeoverActive(),
-		hasLivePeers: () => scope.appPresentation.agentsPeers.hasLivePeers(),
-		refreshPeers: () => scope.appPresentation.agentsPeers.refresh(),
 	});
 	/**
 	 * The one transcript reset. The chat panel and the worker fold are two views

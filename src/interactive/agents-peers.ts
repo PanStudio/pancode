@@ -43,9 +43,6 @@ function mapPeerState(state: PeerAgentState): DispatchPeerView["state"] {
 interface AgentsPeerRowsSource {
 	rows(): DispatchBoardRow[];
 	refresh(): void;
-	hasLivePeers(): boolean;
-	badgeCounts(): { running: number; needsInput: number };
-	version(): number;
 }
 
 export function createAgentsPeerRowsSource(options: {
@@ -54,8 +51,6 @@ export function createAgentsPeerRowsSource(options: {
 }): AgentsPeerRowsSource {
 	const cache = new Map<string, CachedPeerState>();
 	const inFlight = new Set<string>();
-	let changeVersion = 0;
-	let lastPeerIdKey = "";
 
 	const livePeers = (): ReadonlyArray<MuxPaneRecord> => {
 		const mux = options.mux;
@@ -63,20 +58,11 @@ export function createAgentsPeerRowsSource(options: {
 		return mux.list().filter(isPeerPane);
 	};
 
-	const syncPeerKey = (peers: ReadonlyArray<MuxPaneRecord>): void => {
-		const key = peers.map((record) => record.ref.paneId).join(",");
-		if (key !== lastPeerIdKey) {
-			lastPeerIdKey = key;
-			changeVersion += 1;
-		}
-	};
-
 	const refresh = (): void => {
 		const mux = options.mux;
 		if (!mux?.available()) return;
 		const now = Date.now();
 		const peers = livePeers();
-		syncPeerKey(peers);
 		const liveIds = new Set(peers.map((record) => record.ref.paneId));
 		let pruned = false;
 		for (const id of cache.keys()) {
@@ -85,10 +71,7 @@ export function createAgentsPeerRowsSource(options: {
 				pruned = true;
 			}
 		}
-		if (pruned) {
-			changeVersion += 1;
-			options.requestRender();
-		}
+		if (pruned) options.requestRender();
 		for (const record of peers) {
 			const paneId = record.ref.paneId;
 			const previous = cache.get(paneId);
@@ -104,10 +87,7 @@ export function createAgentsPeerRowsSource(options: {
 					};
 					const changed = previous?.state !== next.state || previous?.agent !== next.agent;
 					cache.set(paneId, next);
-					if (changed) {
-						changeVersion += 1;
-						options.requestRender();
-					}
+					if (changed) options.requestRender();
 				})
 				.catch(() => {
 					// Pane closed or host busy while polling; leave last known state until next tick.
@@ -120,7 +100,6 @@ export function createAgentsPeerRowsSource(options: {
 
 	const rows = (): DispatchBoardRow[] => {
 		const peers = livePeers();
-		syncPeerKey(peers);
 		if (peers.length === 0) return [];
 		const now = Date.now();
 		const labelCounts = new Map<string, number>();
@@ -158,24 +137,5 @@ export function createAgentsPeerRowsSource(options: {
 		});
 	};
 
-	const hasLivePeers = (): boolean => livePeers().length > 0;
-
-	const badgeCounts = (): { running: number; needsInput: number } => {
-		const peers = livePeers();
-		syncPeerKey(peers);
-		let running = 0;
-		let needsInput = 0;
-		for (const record of peers) {
-			if (cache.get(record.ref.paneId)?.state === "blocked") needsInput += 1;
-			else running += 1;
-		}
-		return { running, needsInput };
-	};
-
-	const version = (): number => {
-		syncPeerKey(livePeers());
-		return changeVersion;
-	};
-
-	return { rows, refresh, hasLivePeers, badgeCounts, version };
+	return { rows, refresh };
 }

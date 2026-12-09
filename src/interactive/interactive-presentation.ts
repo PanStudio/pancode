@@ -44,7 +44,6 @@ import { createKeybindingManager } from "./keybinding-manager.js";
 import { buildLayout, preserveTranscriptScroll } from "./layout.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
-import type { PanelId } from "./panel-router.js";
 import { createPresentationAutocomplete } from "./presentation/autocomplete.js";
 import { createPresentationEditor } from "./presentation/editor.js";
 import { createPresentationFacts } from "./presentation/facts.js";
@@ -160,18 +159,8 @@ export interface InteractivePresentationDeps {
 	getApprovalSteerTarget?: () => { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
 	/** The overlay holding the keyboard, so a dock can stop naming composer keys while it does. */
 	getOverlayState?: () => string;
-	/** Active internal panel highlighted in the top panel bar (`headerStrip`). */
-	getActivePanel?: () => PanelId;
-	/** Switch directly to a top-bar panel (e.g. from a mouse click on `headerStrip`). */
-	onSelectPanel?: (panel: PanelId) => void;
-	/** True while clicking a top-bar tab is allowed (never over blocking modals). */
-	canSelectPanel?: () => boolean;
 	/** Interactive coding-peer pane rows projected into the Agents hub; empty when panes are off. */
 	getPeerRows?: () => ReadonlyArray<import("./dispatch-row-model.js").DispatchBoardRow>;
-	/** Lightweight running/needs-input peer counts for top-bar badges without building full rows. */
-	getPeerBadgeCounts?: () => { running: number; needsInput: number };
-	/** Monotonic version incremented when live peer membership or agent state changes. */
-	getPeerVersion?: () => number;
 	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */
 	getPermissionInspection?: () => import("./permission-hint.js").PermissionInspectionHint;
 	/** Whether that prompt's terms are open, so the rail's Esc says it hides them rather than denying. */

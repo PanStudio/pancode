@@ -37,10 +37,6 @@ export interface InteractiveTickersDeps {
 	pollDispatchFeed?: () => boolean;
 	/** True while the Agents panel is showing a live-feed takeover so feed polling runs at 250ms cadence. */
 	isDispatchTakeoverActive?: () => boolean;
-	/** True while at least one coding-peer pane is open so background badge polling stays active only when needed. */
-	hasLivePeers?: () => boolean;
-	/** Refresh coding-peer pane states for top-bar Needs-input badges while peers exist. */
-	refreshPeers?: () => void;
 	scheduleInterval?: (callback: () => void, intervalMs: number) => InteractiveTickerHandle;
 	clearScheduledInterval?: (handle: InteractiveTickerHandle) => void;
 }
@@ -156,9 +152,7 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 			deps.dispatchBoardStore.reconcile();
 			const taskNeedsRender = renderTaskIsland();
 			const fleetActive = (deps.dispatchBoardStore.liveRows?.() ?? deps.dispatchBoardStore.activeRows()).length > 0;
-			const peersLive = deps.hasLivePeers?.() === true;
-			if (peersLive) deps.refreshPeers?.();
-			if (!deps.contextActivityStore.active() && !contextIslandVisible && !fleetActive && !taskNeedsRender && !peersLive) {
+			if (!deps.contextActivityStore.active() && !contextIslandVisible && !fleetActive && !taskNeedsRender) {
 				// Idle: reconciling copies every run and dispatch's whole snapshot, so the ticker sleeps.
 				// Every run event and context activity change repaints an island, and that wakes it. The
 				// reconcile this tick made still catches a retry dispatch scheduled as its run failed.

@@ -146,14 +146,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
-		getActivePanel: () => panelRouter.activePanel(),
-		onSelectPanel: (panel) => {
-			panelRouter.select(panel);
-		},
-		canSelectPanel: () => !scope.leaderArmed && panelRouter.canSwitch(),
 		getPeerRows: () => agentsPeers.rows(),
-		getPeerBadgeCounts: () => agentsPeers.badgeCounts(),
-		getPeerVersion: () => agentsPeers.version(),
 		getPermissionInspection: () => {
 			if (scope.overlayLifecycle === undefined || scope.overlayLifecycle === null) return "none";
 			if (!scope.overlayLifecycle.canInspectMutation()) return "none";

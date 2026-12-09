@@ -64,7 +64,6 @@ export interface TierPolicy {
 	boardColumns: readonly BoardColumn[];
 	/** Facts of the selected Fleet Runs run; `all` shows every fact the run has. */
 	boardFacts: readonly BoardFact[] | "all";
-	statusRows: number;
 	hintRow: boolean;
 	tips: boolean;
 	/** Lowest notice level the footer notice row shows; alerts ignore it. */
@@ -119,7 +118,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		dockRuns: 0,
 		boardColumns: BASE_COLUMNS,
 		boardFacts: ["doing", "task"],
-		statusRows: 1,
 		hintRow: false,
 		tips: false,
 		noticeFloor: "warning",
@@ -161,7 +159,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		dockRuns: 3,
 		boardColumns: TOKEN_COLUMNS,
 		boardFacts: ["doing", "task", "slots", "started"],
-		statusRows: 1,
 		hintRow: true,
 		tips: true,
 		noticeFloor: "info",
@@ -203,7 +200,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		dockRuns: 5,
 		boardColumns: [...TOKEN_COLUMNS, "cost", "host", "account"],
 		boardFacts: "all",
-		statusRows: 2,
 		hintRow: true,
 		tips: true,
 		noticeFloor: "info",

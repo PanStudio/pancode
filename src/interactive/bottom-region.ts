@@ -3,24 +3,20 @@
 /**
  * Neutral bottom-region layout manager.
  *
- * Manages ordered TUI chrome regions (optional header strip slot, above-editor rails,
- * editor, and footer stack) under a per-tier, per-width row budget that always preserves
- * the transcript floor. Replaces `rails-budget.ts` and memoizes region allocation by
- * `(width, terminalRows, tier, skinEpoch, factsRevision, editorRows, footerRows)` so
- * per-keystroke and idle renders do no extra work.
+ * Manages ordered TUI chrome regions (above-editor rails, editor, and footer stack) under a
+ * row budget that always preserves the transcript floor. Every above-editor region memoizes
+ * its own render, so allocation is memoized by `(width, terminalRows, skinEpoch, editorRows,
+ * footerRows)` and the identity of each region's rows: per-keystroke and idle renders do no
+ * extra work.
  */
 
-import type { OutputStyle } from "../core/defaults.js";
-import { presentationTier, tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import type { Component } from "../engine/tui.js";
 import { truncateToWidth } from "../engine/tui.js";
-import { GLYPH, pancodeTheme, widthClass } from "./theme/index.js";
+import { GLYPH, pancodeTheme } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 /** Under this many terminal rows, foldable regions yield all rows so the transcript keeps its floor. */
 const REGIONS_FOLD_ROWS = 30;
-/** Under this many terminal rows (height class H1), optional header strips drop to zero rows. */
-const HEADER_MIN_TERMINAL_ROWS = 20;
 
 function regionsFolded(terminalRows: number): boolean {
 	return terminalRows < REGIONS_FOLD_ROWS;
@@ -49,53 +45,16 @@ interface RegionRows {
 
 export interface BottomRegionSlot {
 	readonly id: string;
+	/** Memoizes its own render: the same rows come back as the same array, which guards the budget cache. */
 	readonly component: Component;
 	readonly priority: number;
 	readonly foldable: boolean;
-	/**
-	 * True for regions whose own component cache tracks state outside `factsRevision`
-	 * (such as the follow-up queue or an extension workspace band). Their `render(width)`
-	 * is already O(1)-memoized and its returned array identity guards the budget cache.
-	 */
-	readonly selfMemoized?: boolean;
 }
 
-interface RegionRowBudgetInput {
-	readonly terminalRows: number;
-	readonly width: number;
-	readonly tier?: OutputStyle;
-	readonly editorRows: number;
-	readonly footerRows: number;
-	readonly headerRows?: number;
-}
-
-interface RegionRowBudget {
-	readonly transcriptFloor: number;
-	readonly folded: boolean;
-	readonly headerCap: number;
-	readonly footerCap: number;
-	readonly aboveEditorRoom: number;
-}
-
-/** Per-tier, per-width row budget for the header strip, above-editor rails, and footer stack. */
-function computeRegionBudget(input: RegionRowBudgetInput): RegionRowBudget {
-	const rows = Math.max(0, Math.floor(input.terminalRows));
-	const policy = tierPolicy(input.tier ?? presentationTier());
-	const folded = regionsFolded(rows);
-	const floor = transcriptFloor(rows);
-	const kind = widthClass(Math.max(1, Math.floor(input.width)));
-	const headerMax = rows < HEADER_MIN_TERMINAL_ROWS || kind === "W1" ? 0 : policy.statusRows;
-	const headerCap = Math.min(headerMax, Math.max(0, rows - floor - input.editorRows - 1));
-	const headerRows = Math.min(headerCap, Math.max(0, Math.floor(input.headerRows ?? 0)));
-	const footerCap = Math.max(1, rows - floor - input.editorRows - headerRows);
-	const aboveEditorRoom = Math.max(0, rows - floor - input.editorRows - input.footerRows - headerRows);
-	return {
-		transcriptFloor: floor,
-		folded,
-		headerCap,
-		footerCap,
-		aboveEditorRoom,
-	};
+/** Rows left above the editor once the transcript floor, the editor and the footer are served. */
+function aboveEditorRoom(terminalRows: number, editorRows: number, footerRows: number): number {
+	const rows = Math.max(0, Math.floor(terminalRows));
+	return Math.max(0, rows - transcriptFloor(rows) - editorRows - footerRows);
 }
 
 /**
@@ -146,103 +105,33 @@ function renderRegion(component: Component, width: number): RenderedRegion {
 }
 
 export interface BottomRegionSpec {
-	/** Optional header strip slot (pinned at top in fullscreen, top of live region in inline mode). */
-	readonly headerStrip?: Component;
 	readonly aboveEditor: ReadonlyArray<BottomRegionSlot>;
 	readonly editor: Component;
 	readonly footerStack: ReadonlyArray<Component>;
 	readonly getTerminalRows?: () => number;
-	/** O(1) monotonic revision from `HarnessFactsSource`; enables width x tier x revision memoization. */
-	readonly getFactsRevision?: () => number;
-	/** Cheap key for non-facts state affecting bottom regions (e.g. expanded drawer, dock state, or active spinner). */
-	readonly getBottomRegionKey?: () => string;
-	/** Called whenever the rendered header strip's row count changes (0 or 1), so canvas docks reserve its row. */
-	readonly onHeaderRows?: (rows: number) => void;
 }
 
 export interface BottomRegionManager {
-	/** Render the optional header strip within its per-tier, per-width cap. */
-	renderHeader(width: number): readonly string[];
 	/** Render all components in the ordered footer stack. */
 	renderFooterStack(width: number): readonly string[];
 	/** Render and budget all above-editor regions for the given frame geometry. */
-	budgetAboveEditor(
-		width: number,
-		editorRows: number,
-		footerRows: number,
-		headerRows?: number,
-	): ReadonlyArray<readonly string[]>;
+	budgetAboveEditor(width: number, editorRows: number, footerRows: number): ReadonlyArray<readonly string[]>;
 	/** Slot component for fullscreen `VStack`, preserving child input/mouse handlers and single-pass allocation. */
 	createFullscreenSlot(index: number): Component;
-	/** Slot component for a pinned fullscreen header strip. */
-	createFullscreenHeaderSlot(): Component | null;
 	invalidate(): void;
 }
 
 interface AboveEditorCache {
-	readonly baseKey: string;
-	readonly fullKey: string | null;
-	readonly allEmpty: boolean;
-	readonly selfRefs: ReadonlyArray<readonly string[]>;
+	readonly key: string | null;
+	readonly rendered: ReadonlyArray<readonly string[]>;
 	readonly granted: ReadonlyArray<readonly string[]>;
 }
 
-interface HeaderCache {
-	readonly key: string;
-	readonly lines: readonly string[];
-}
-
 export function createBottomRegionManager(spec: BottomRegionSpec): BottomRegionManager {
-	const allSelfMemoized = spec.aboveEditor.every((slot) => slot.selfMemoized === true);
 	const emptyGranted: ReadonlyArray<readonly string[]> = spec.aboveEditor.map(() => []);
 	let aboveCache: AboveEditorCache | null = null;
-	let headerCache: HeaderCache | null = null;
-	let lastHeaderRows = -1;
 	let fullscreenGranted: Array<readonly string[] | null> = [];
 	let fullscreenWidth = -1;
-
-	const reportHeaderRows = (rows: number): void => {
-		if (rows === lastHeaderRows) return;
-		lastHeaderRows = rows;
-		spec.onHeaderRows?.(rows);
-	};
-
-	const revisionKey = (width: number, terminalRows: number | undefined): string | null => {
-		if (spec.getFactsRevision === undefined) return null;
-		const dynamic = spec.getBottomRegionKey?.() ?? "";
-		return `${width}|${terminalRows ?? -1}|${tierRevision()}|${skinEpoch()}|${spec.getFactsRevision()}|${dynamic}`;
-	};
-
-	const renderHeader = (width: number): readonly string[] => {
-		const strip = spec.headerStrip;
-		if (!strip) {
-			reportHeaderRows(0);
-			return [];
-		}
-		const rows = spec.getTerminalRows?.();
-		const key = revisionKey(width, rows);
-		if (key !== null && headerCache !== null && headerCache.key === key) {
-			reportHeaderRows(headerCache.lines.length);
-			return headerCache.lines;
-		}
-		const rendered = strip.render(width);
-		const lines =
-			rows === undefined
-				? rendered
-				: rendered.slice(
-						0,
-						computeRegionBudget({
-							terminalRows: rows,
-							width,
-							editorRows: 3,
-							footerRows: 1,
-							headerRows: rendered.length,
-						}).headerCap,
-					);
-		if (key !== null) headerCache = { key, lines };
-		reportHeaderRows(lines.length);
-		return lines;
-	};
 
 	const renderFooterStack = (width: number): readonly string[] => {
 		if (spec.footerStack.length === 1) return spec.footerStack[0]?.render(width) ?? [];
@@ -253,138 +142,50 @@ export function createBottomRegionManager(spec: BottomRegionSpec): BottomRegionM
 
 	const budgetWithGeometry = (
 		width: number,
-		fixedRows: () => { editorRows: number; footerRows: number; headerRows: number },
-		geometryKeySuffix?: string,
+		fixedRows: () => { editorRows: number; footerRows: number },
+		geometryKey?: string,
 	): ReadonlyArray<readonly string[]> => {
 		if (spec.aboveEditor.length === 0) return emptyGranted;
-		if (allSelfMemoized) {
-			let allEmpty = true;
-			const rendered: RenderedRegion[] = [];
-			for (const slot of spec.aboveEditor) {
-				const region = renderRegion(slot.component, width);
-				rendered.push(region);
-				if (region.lines.length > 0) allEmpty = false;
-			}
-			if (allEmpty) return emptyGranted;
-			const terminalRows = spec.getTerminalRows?.();
-			const baseKey = `${width}|${terminalRows ?? -1}|${tierRevision()}|${skinEpoch()}`;
-			const fullKey = geometryKeySuffix !== undefined ? `${baseKey}|${geometryKeySuffix}` : null;
-			if (
-				aboveCache !== null &&
-				fullKey !== null &&
-				aboveCache.fullKey === fullKey &&
-				rendered.every((region, index) => aboveCache?.selfRefs[index] === region.lines)
-			) {
-				return aboveCache.granted;
-			}
-			const granted: ReadonlyArray<readonly string[]> =
-				terminalRows === undefined
-					? rendered.map((region) => region.lines)
-					: fitRegionRows(
-							spec.aboveEditor.map((slot, index) => ({
-								priority: slot.priority,
-								foldable: slot.foldable,
-								...(rendered[index] ?? { lines: [] }),
-							})),
-							computeRegionBudget({
-								terminalRows,
-								width,
-								...fixedRows(),
-							}).aboveEditorRoom,
-							regionsFolded(terminalRows),
-							width,
-						);
-			if (fullKey !== null) {
-				aboveCache = {
-					baseKey,
-					fullKey,
-					allEmpty: false,
-					selfRefs: rendered.map((region) => region.lines),
-					granted,
-				};
-			}
-			return granted;
-		}
+		const rendered = spec.aboveEditor.map((slot) => renderRegion(slot.component, width));
+		if (rendered.every((region) => region.lines.length === 0)) return emptyGranted;
 		const terminalRows = spec.getTerminalRows?.();
-		const baseKey = revisionKey(width, terminalRows);
-		const fullKey = baseKey !== null && geometryKeySuffix !== undefined ? `${baseKey}|${geometryKeySuffix}` : null;
-		let selfRendered: Map<number, RenderedRegion> | undefined;
-		const cacheHit =
-			baseKey !== null &&
+		const key = geometryKey === undefined ? null : `${width}|${terminalRows ?? -1}|${skinEpoch()}|${geometryKey}`;
+		if (
 			aboveCache !== null &&
-			((fullKey !== null && aboveCache.fullKey === fullKey) ||
-				(fullKey === null && aboveCache.baseKey === baseKey && aboveCache.allEmpty));
-		if (cacheHit && aboveCache !== null) {
-			let unchanged = true;
-			let selfIndex = 0;
-			for (let index = 0; index < spec.aboveEditor.length; index += 1) {
-				const slot = spec.aboveEditor[index];
-				if (!slot?.selfMemoized) continue;
-				const next = renderRegion(slot.component, width);
-				if (aboveCache.selfRefs[selfIndex] !== next.lines) {
-					unchanged = false;
-					if (!selfRendered) selfRendered = new Map();
-					selfRendered.set(index, next);
-				}
-				selfIndex += 1;
-			}
-			if (unchanged) return aboveCache.granted;
+			key !== null &&
+			aboveCache.key === key &&
+			rendered.every((region, index) => aboveCache?.rendered[index] === region.lines)
+		) {
+			return aboveCache.granted;
 		}
-		const rendered = spec.aboveEditor.map(
-			(slot, index) => selfRendered?.get(index) ?? renderRegion(slot.component, width),
-		);
-		const allEmpty = rendered.every((region) => region.lines.length === 0);
 		let granted: ReadonlyArray<readonly string[]>;
-		if (terminalRows === undefined || allEmpty) {
+		if (terminalRows === undefined) {
 			granted = rendered.map((region) => region.lines);
 		} else {
-			const { editorRows, footerRows, headerRows } = fixedRows();
-			const budget = computeRegionBudget({
-				terminalRows,
-				width,
-				editorRows,
-				footerRows,
-				headerRows,
-			});
+			const { editorRows, footerRows } = fixedRows();
 			granted = fitRegionRows(
 				spec.aboveEditor.map((slot, index) => ({
 					priority: slot.priority,
 					foldable: slot.foldable,
 					...(rendered[index] ?? { lines: [] }),
 				})),
-				budget.aboveEditorRoom,
-				budget.folded,
+				aboveEditorRoom(terminalRows, editorRows, footerRows),
+				regionsFolded(terminalRows),
 				width,
 			);
 		}
-		if (baseKey !== null) {
-			const selfRefs: Array<readonly string[]> = [];
-			for (let index = 0; index < spec.aboveEditor.length; index += 1) {
-				if (spec.aboveEditor[index]?.selfMemoized) selfRefs.push(rendered[index]?.lines ?? []);
-			}
-			aboveCache = { baseKey, fullKey, allEmpty, selfRefs, granted };
-		}
+		if (key !== null) aboveCache = { key, rendered: rendered.map((region) => region.lines), granted };
 		return granted;
 	};
 
-	const budgetAboveEditor = (
-		width: number,
-		editorRows: number,
-		footerRows: number,
-		headerRows = 0,
-	): ReadonlyArray<readonly string[]> =>
-		budgetWithGeometry(
-			width,
-			() => ({ editorRows, footerRows, headerRows }),
-			`${editorRows}|${footerRows}|${headerRows}`,
-		);
+	const budgetAboveEditor = (width: number, editorRows: number, footerRows: number): ReadonlyArray<readonly string[]> =>
+		budgetWithGeometry(width, () => ({ editorRows, footerRows }), `${editorRows}|${footerRows}`);
 
 	const takeFullscreen = (index: number, width: number): string[] => {
 		if (fullscreenGranted[index] == null || fullscreenWidth !== width) {
 			const granted = budgetWithGeometry(width, () => ({
 				editorRows: spec.editor.render(width).length,
 				footerRows: renderFooterStack(width).length,
-				headerRows: renderHeader(width).length,
 			}));
 			fullscreenGranted = [...granted];
 			fullscreenWidth = width;
@@ -396,17 +197,14 @@ export function createBottomRegionManager(spec: BottomRegionSpec): BottomRegionM
 
 	const invalidate = (): void => {
 		aboveCache = null;
-		headerCache = null;
 		fullscreenGranted = [];
 		fullscreenWidth = -1;
-		spec.headerStrip?.invalidate();
 		for (const slot of spec.aboveEditor) slot.component.invalidate();
 		spec.editor.invalidate();
 		for (const part of spec.footerStack) part.invalidate();
 	};
 
 	return {
-		renderHeader,
 		renderFooterStack,
 		budgetAboveEditor,
 		createFullscreenSlot(index: number): Component {
@@ -421,20 +219,6 @@ export function createBottomRegionManager(spec: BottomRegionSpec): BottomRegionM
 			};
 			if (inner?.handleInput) slot.handleInput = (data) => inner.handleInput?.(data);
 			if (inner?.handleMouse) slot.handleMouse = (event) => inner.handleMouse?.(event);
-			return slot;
-		},
-		createFullscreenHeaderSlot(): Component | null {
-			const strip = spec.headerStrip;
-			if (!strip) return null;
-			const slot: Component = {
-				render: (width) => renderHeader(width),
-				invalidate: () => {
-					headerCache = null;
-					strip.invalidate();
-				},
-			};
-			if (strip.handleInput) slot.handleInput = (data) => strip.handleInput?.(data);
-			if (strip.handleMouse) slot.handleMouse = (event) => strip.handleMouse?.(event);
 			return slot;
 		},
 		invalidate,

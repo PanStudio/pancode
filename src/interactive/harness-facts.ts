@@ -62,7 +62,6 @@ const IDLE_AGENT_STATUS: AgentStatus = {
 
 const EMPTY_TOOL_COUNTS: ToolTallySnapshot = { tools: {}, errors: 0 };
 const EMPTY_LOOPS: ReadonlyArray<JobRecord> = [];
-const EMPTY_ROWS: ReadonlyArray<DispatchBoardRow> = [];
 const EMPTY_BACKGROUND: ReadonlyArray<BackgroundCall> = [];
 
 type HarnessContextActivity = ContextActivitySnapshot | Exclude<AgentWorkFacts["contextActivity"], undefined>;
@@ -339,8 +338,6 @@ export interface HarnessFactsSource {
 	contextOccupancy(): ContextOccupancyFacts;
 	loops(): ReadonlyArray<JobRecord>;
 	taskBoard(): TaskBoardSnapshot | null;
-	operatorInboxWaiting(): number;
-	liveDispatchRows(): ReadonlyArray<DispatchBoardRow>;
 	/** Lightweight O(1) stamp of the current connection's availability/health for idle chrome memoization. */
 	connectionHealthKey(): string;
 	route(): HarnessRouteFacts;
@@ -702,8 +699,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	};
 	const loops = (): ReadonlyArray<JobRecord> => producers.getLoops?.() ?? EMPTY_LOOPS;
 	const taskBoard = (): TaskBoardSnapshot | null => producers.getTaskBoard?.() ?? null;
-	const liveDispatchRows = (): ReadonlyArray<DispatchBoardRow> =>
-		producers.getLiveDispatchRows?.() ?? producers.getDispatchRows?.() ?? EMPTY_ROWS;
 	const connectionHealthKey = (): string => {
 		const connection = currentConnectionStatus(producers.getSettings?.());
 		if (!connection) return "";
@@ -918,8 +913,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		contextOccupancy,
 		loops,
 		taskBoard,
-		operatorInboxWaiting: () => producers.getOperatorInboxWaiting?.() ?? 0,
-		liveDispatchRows,
 		connectionHealthKey,
 		route,
 		thinking,

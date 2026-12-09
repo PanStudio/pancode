@@ -38,7 +38,7 @@ export const SURFACE_ACTION_ORDER = [
 	"pancode.output.cycle",
 ] as const satisfies ReadonlyArray<PancodeKeybinding>;
 
-/** Direct top-bar panel switches: work from Chat and from any mounted internal panel, never over blocking modals. */
+/** Direct panel switches: work from Chat and from any mounted internal panel, never over blocking modals. */
 export const PANEL_ACTION_ORDER = [
 	"pancode.panel.chat",
 	"pancode.panel.agents",
@@ -119,7 +119,7 @@ export interface ApplicationControllerDeps {
 	closeSearch?: () => void;
 	/** Run a pointer report through the fullscreen text selection only, past a modal overlay. */
 	selectPastOverlay?: (data: string) => void;
-	/** Allow a pointer report through to the TUI layout while an internal panel is open (headerStrip clicks). */
+	/** Allow a pointer report through to the TUI layout while an internal panel is open (side rail clicks). */
 	allowOverlayPointer?: (data: string) => boolean;
 	/** True while direct panel switching (`Alt+1..5`) is permitted from the active overlay. */
 	canSwitchPanel?: () => boolean;

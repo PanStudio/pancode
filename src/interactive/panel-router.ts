@@ -4,28 +4,14 @@
 /**
  * Programmatic in-TUI panel router (Chat | Agents | Tasks | Board | Views).
  *
- * Mounts PanCode's internal inspection and work surfaces behind one persistent
- * top navigation contract while keeping transactional modals (permissions,
- * ask_user, auth, settings, pickers) strictly uninterruptible.
+ * Switches between PanCode's internal inspection and work surfaces while keeping
+ * transactional modals (permissions, ask_user, auth, settings, pickers) strictly
+ * uninterruptible.
  */
 
 import type { OverlayState } from "./overlay-key-routing.js";
 
 export type PanelId = "chat" | "agents" | "tasks" | "board" | "views";
-
-interface PanelTabSpec {
-	readonly id: PanelId;
-	readonly label: string;
-	readonly index: 1 | 2 | 3 | 4 | 5;
-}
-
-export const PANEL_TABS: ReadonlyArray<PanelTabSpec> = [
-	{ id: "chat", label: "Chat", index: 1 },
-	{ id: "agents", label: "Agents", index: 2 },
-	{ id: "tasks", label: "Tasks", index: 3 },
-	{ id: "board", label: "Board", index: 4 },
-	{ id: "views", label: "Views", index: 5 },
-];
 
 const PANEL_OVERLAY_STATES: ReadonlySet<OverlayState> = new Set<OverlayState>([
 	"dispatch-board",
@@ -58,7 +44,7 @@ export interface PanelRouterDeps {
 }
 
 export interface PanelRouter {
-	/** Active top-bar panel derived from live overlay state and board/views selection. */
+	/** Active panel derived from live overlay state and board/views selection. */
 	activePanel(): PanelId;
 	/** True while the screen is on Chat or an internal panel, never over a blocking modal. */
 	canSwitch(): boolean;
