@@ -1069,6 +1069,10 @@ describe("stream presentation timing", () => {
 		const sustainedFrames = emittedAt.filter((at) => at > windowStart && at <= windowEnd);
 		strictEqual(sustainedFrames.length, 120);
 		strictEqual(clock.overrunCount, 0);
+		// `/doctor` reads the busiest second as the achieved rate; a new target starts it over.
+		strictEqual(clock.peakRate, 120);
+		clock.setRate(60);
+		strictEqual(clock.peakRate, 0);
 	});
 
 	it("shows the whole first delta of a paced stream at once", () => {
