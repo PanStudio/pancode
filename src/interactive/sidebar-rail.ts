@@ -466,21 +466,16 @@ function renderExpandedRail(
 	const goals = snapshot?.goals ?? [];
 	const primaryGoals = goals.filter((goal) => goal.row.current || goal.section === undefined);
 	if (snapshot === null && loading) push(`  ${theme.fg("annotation", `Loading${GLYPH.ellipsis}`)}`);
-	else if (primaryGoals.length === 0) push(`  ${theme.fg("annotation", "No goals yet")}`);
 	for (const goal of primaryGoals) {
 		if (!renderGoal(goal)) break;
 	}
-	const sectionMeta = (
-		section: SidebarGoalSectionId,
-		shown: boolean,
-	): { readonly label: string; readonly icon: RailSprite } => {
-		if (section === "sessions") return { label: "Sessions", icon: shown ? "collapse" : "expand" };
-		if (section === "settled") return { label: "Settled", icon: "check" };
-		return { label: "Archived", icon: "archive" };
+	const SECTION_META: Readonly<Record<SidebarGoalSectionId, { readonly label: string; readonly icon: RailSprite }>> = {
+		settled: { label: "Settled", icon: "check" },
+		archived: { label: "Archived", icon: "archive" },
 	};
 	for (const section of snapshot?.goalSections ?? []) {
 		if (section.count === 0) continue;
-		const { label: heading, icon } = sectionMeta(section.section, section.shown);
+		const { label: heading, icon } = SECTION_META[section.section];
 		const label = `${heading} (${section.count})`;
 		const text = theme.fg(section.shown ? "selectedOption" : "annotation", label);
 		const placed = push(`${sprite(icon, `section:${section.section}`)}${text}`, {
