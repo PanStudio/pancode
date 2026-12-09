@@ -355,7 +355,7 @@ $ ran `npm test` · exit 1 ✗ · 4.1s       head: hanging wrap, status tail nev
 - **`/usage`**: 6 tabs (Activity, Accounts, Session, Models, Workers, Health) with consumption vs budget percentages. Activity opens first. In Detailed, and in Standard once the workspace has a session, it leads with a Monday-first workspace session heatmap of up to 182 days (fewer weeks on small terminals); Activity also shows working-tree changes loaded asynchronously, session consumption and the first reported plan window. Session also counts verified outcomes and the tokens and cost per outcome, the figures the exit summary's `Session verified` row prints ([usage-words.ts](../../src/interactive/usage-words.ts)). Every tab scrolls within the dock.
 - **`/tasks`**: Session task board showing goals and subgoals, status, blockers, evidence and linked worker runs; the project operator inbox remains a separate store ([task-board.ts](../../src/domains/session/task-board.ts)).
 - **`/doctor`**: In-session diagnostic reports with severity-ordered findings.
-- **Key card**: On an empty composer, `?` opens a docked key card, `←` opens Fleet Runs, and `↓` opens Tasks. The card is not modal, and the next key dismisses it and is consumed. With a draft, these keys keep their editing meaning.
+- **Key card**: On an empty composer, `?` opens a docked key card, `↓` opens Agents, `→` opens Tasks, and `←` expands or collapses the side rail where one is mounted. The card is not modal, and the next key dismisses it and is consumed. With a draft, these keys keep their editing meaning.
 
 ---
 
