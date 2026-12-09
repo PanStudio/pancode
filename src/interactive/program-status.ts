@@ -5,8 +5,8 @@
  * permission.
  *
  * pi-tui sends the support query and writes a status only after the terminal answers it, so a terminal without OSC
- * 7501 gets nothing. PanCode narrows that further. Under a multiplexer (herdr, which includes PanCode's own pane host,
- * tmux, screen, Zellij) the multiplexer owns the tab, and over SSH the tab belongs to the client machine, so there the
+ * 7501 gets nothing. PanCode narrows that further. Under a multiplexer (herdr, tmux, screen, Zellij)
+ * the multiplexer owns the tab, and over SSH the tab belongs to the client machine, so there the
  * query is not even sent. `PANCODE_PROGRAM_STATUS=0` turns the status off and `=1` skips the query where it is
  * allowed; pi-tui's own `PI_PROGRAM_STATUS` is not honoured. Headless runs, ACP and workers start no TUI, so they
  * never report.
@@ -19,7 +19,7 @@ import type { Terminal } from "../engine/tui.js";
 
 type ProgramStatusMode = "off" | "query" | "on";
 
-/** The pane host's self-report throttle (`MUX_BRIDGE_THROTTLE_MS`), so both surfaces settle alike. */
+/** How long idle must hold before the tab says so, so the gap between turns does not flicker it. */
 const IDLE_SETTLE_MS = 250;
 
 function programStatusMode(env: NodeJS.ProcessEnv = process.env): ProgramStatusMode {
