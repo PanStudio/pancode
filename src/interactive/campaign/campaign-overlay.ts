@@ -28,7 +28,6 @@ import {
 import type {
 	CampaignAutonomy,
 	CampaignEntryResult,
-	CampaignLiveStream,
 	CampaignOpenRequest,
 	CampaignRosterEntry,
 	CampaignSummary,
@@ -52,6 +51,8 @@ import {
 	campaignCompareLayout,
 	campaignModelOptions,
 	campaignSplitLayout,
+	navStep,
+	paneSwitcherLine,
 	renderCampaignCompareView,
 	renderCampaignDetailPane,
 	renderCampaignHeader,
@@ -189,22 +190,13 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 			if (idx >= 0) this.campaigns[idx] = live.summary;
 			else this.campaigns.unshift(live.summary);
 		}
-		if (preserveDir && this.activeDir !== null) {
-			const found =
-				(live && live.summary.record.out === this.activeDir ? live.summary : null) ?? readCampaignDir(this.activeDir);
-			if (found) {
-				this.activeSummary = found;
-				this.clampSelections();
-				return;
-			}
-		}
+		const found =
+			preserveDir && this.activeDir !== null
+				? ((live && live.summary.record.out === this.activeDir ? live.summary : null) ?? readCampaignDir(this.activeDir))
+				: null;
 		const first = this.campaigns[0];
-		if (first) {
-			this.activeDir = first.record.out;
-			this.activeSummary = first;
-		} else {
-			this.activeSummary = null;
-		}
+		if (!found && first) this.activeDir = first.record.out;
+		this.activeSummary = found ?? first ?? null;
 		this.clampSelections();
 	}
 
@@ -354,10 +346,6 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 			});
 	}
 
-	private currentEntry(): CampaignEntryResult | null {
-		return this.activeSummary?.record.entries[this.selectedEntry] ?? null;
-	}
-
 	private comparePair(): { baseline: CampaignEntryResult; candidate: CampaignEntryResult } | null {
 		const entries = this.activeSummary?.record.entries ?? [];
 		if (entries.length < 2) return null;
@@ -368,14 +356,6 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 		const candidate = entries[candIdx];
 		if (!baseline || !candidate) return null;
 		return { baseline, candidate };
-	}
-
-	private detailMetaFor(entry: CampaignEntryResult | null): { stream: CampaignLiveStream; stderr: string } {
-		if (!entry) return { stream: { text: "", tools: [], turns: 0, lastEvent: null, bytes: 0 }, stderr: "" };
-		return {
-			stream: readCampaignEntryStream(entry.dir),
-			stderr: readCampaignEntryStderr(entry.dir),
-		};
 	}
 
 	getTitle(): string {
@@ -455,16 +435,10 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 			this.deps.requestRender();
 			return;
 		}
-		if (matchesKey(data, "up") || key === "k") {
+		const step = navStep(data, key);
+		if (step !== 0) {
 			if (this.campaigns.length > 0) {
-				this.listSelected = (this.listSelected - 1 + this.campaigns.length) % this.campaigns.length;
-				this.deps.requestRender();
-			}
-			return;
-		}
-		if (matchesKey(data, "down") || key === "j") {
-			if (this.campaigns.length > 0) {
-				this.listSelected = (this.listSelected + 1) % this.campaigns.length;
+				this.listSelected = (this.listSelected + step + this.campaigns.length) % this.campaigns.length;
 				this.deps.requestRender();
 			}
 			return;
@@ -523,16 +497,10 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 			return;
 		}
 		if (this.newFocus === "roster") {
-			if (matchesKey(data, "up") || key === "k") {
+			const step = navStep(data, key);
+			if (step !== 0) {
 				if (this.modelOptions.length > 0) {
-					this.modelCursor = (this.modelCursor - 1 + this.modelOptions.length) % this.modelOptions.length;
-					this.deps.requestRender();
-				}
-				return;
-			}
-			if (matchesKey(data, "down") || key === "j") {
-				if (this.modelOptions.length > 0) {
-					this.modelCursor = (this.modelCursor + 1) % this.modelOptions.length;
+					this.modelCursor = (this.modelCursor + step + this.modelOptions.length) % this.modelOptions.length;
 					this.deps.requestRender();
 				}
 				return;
@@ -548,17 +516,10 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 			}
 			return;
 		}
-		if (matchesKey(data, "up")) {
+		const fieldStep = matchesKey(data, "up") ? -1 : matchesKey(data, "down") ? 1 : 0;
+		if (fieldStep !== 0) {
 			const order: Array<typeof this.optionField> = ["fixture", "repeat", "autonomy", "arm"];
-			const idx = order.indexOf(this.optionField);
-			this.optionField = order[(idx - 1 + order.length) % order.length] ?? "fixture";
-			this.deps.requestRender();
-			return;
-		}
-		if (matchesKey(data, "down")) {
-			const order: Array<typeof this.optionField> = ["fixture", "repeat", "autonomy", "arm"];
-			const idx = order.indexOf(this.optionField);
-			this.optionField = order[(idx + 1) % order.length] ?? "fixture";
+			this.optionField = order[(order.indexOf(this.optionField) + fieldStep + order.length) % order.length] ?? "fixture";
 			this.deps.requestRender();
 			return;
 		}
@@ -644,12 +605,11 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 		}
 
 		const count = this.activeSummary?.record.entries.length ?? 0;
+		const step = navStep(data, key);
 
 		if (this.compareMode) {
-			if (matchesKey(data, "up") || key === "k") {
-				this.compareScroll = Math.max(0, this.compareScroll - 1);
-			} else if (matchesKey(data, "down") || key === "j") {
-				this.compareScroll += 1;
+			if (step !== 0) {
+				this.compareScroll = Math.max(0, this.compareScroll + step);
 			} else if (matchesKey(data, "pageUp")) {
 				this.compareScroll = Math.max(0, this.compareScroll - Math.max(4, this.rows - 6));
 			} else if (matchesKey(data, "pageDown")) {
@@ -674,22 +634,12 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 			this.deps.requestRender();
 			return;
 		}
-		if (matchesKey(data, "up") || key === "k") {
+		if (step !== 0) {
 			if (this.focusPane === "matrix" && count > 0) {
-				this.selectedEntry = (this.selectedEntry - 1 + count) % count;
+				this.selectedEntry = (this.selectedEntry + step + count) % count;
 				this.detailScroll = 0;
 			} else {
-				this.detailScroll = Math.max(0, this.detailScroll - 1);
-			}
-			this.deps.requestRender();
-			return;
-		}
-		if (matchesKey(data, "down") || key === "j") {
-			if (this.focusPane === "matrix" && count > 0) {
-				this.selectedEntry = (this.selectedEntry + 1) % count;
-				this.detailScroll = 0;
-			} else {
-				this.detailScroll += 1;
+				this.detailScroll = Math.max(0, this.detailScroll + step);
 			}
 			this.deps.requestRender();
 			return;
@@ -704,33 +654,12 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 			this.deps.requestRender();
 			return;
 		}
-		if (key === "1") {
-			this.detailTab = "overview";
-			this.detailScroll = 0;
-			this.deps.requestRender();
-			return;
-		}
-		if (key === "2") {
-			this.detailTab = "context";
-			this.detailScroll = 0;
-			this.deps.requestRender();
-			return;
-		}
-		if (key === "3") {
-			this.detailTab = "output";
-			this.detailScroll = 0;
-			this.deps.requestRender();
-			return;
-		}
-		if (key === "4") {
-			this.detailTab = "stderr";
-			this.detailScroll = 0;
-			this.deps.requestRender();
-			return;
-		}
-		if (key === "v") {
-			const order: CampaignDetailTab[] = ["overview", "context", "output", "stderr"];
-			this.detailTab = order[(order.indexOf(this.detailTab) + 1) % order.length] ?? "overview";
+		// 1-4 pick a detail tab; v cycles to the next one.
+		const tabs: CampaignDetailTab[] = ["overview", "context", "output", "stderr"];
+		const pickedTab =
+			key === "v" ? tabs[(tabs.indexOf(this.detailTab) + 1) % tabs.length] : tabs[["1", "2", "3", "4"].indexOf(key)];
+		if (pickedTab !== undefined) {
+			this.detailTab = pickedTab;
 			this.detailScroll = 0;
 			this.deps.requestRender();
 			return;
@@ -903,8 +832,6 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 				lines.push(theme.fg("annotation", "Need at least 2 entries to compare side by side."));
 				return fitRows(lines, width, this.rows);
 			}
-			const baseStream = readCampaignEntryStream(pair.baseline.dir);
-			const candStream = readCampaignEntryStream(pair.candidate.dir);
 			const layout = campaignCompareLayout(width);
 			const modeLabel = layout.mode === "columns" ? "side-by-side" : "stacked";
 			lines.push(
@@ -922,8 +849,8 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 				summary,
 				baseline: pair.baseline,
 				candidate: pair.candidate,
-				baselineStream: baseStream,
-				candidateStream: candStream,
+				baselineStream: readCampaignEntryStream(pair.baseline.dir),
+				candidateStream: readCampaignEntryStream(pair.candidate.dir),
 				scrollOffset: this.compareScroll,
 				width,
 				height: Math.max(1, bodyHeight - 1),
@@ -934,77 +861,50 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 		}
 
 		const layout = campaignSplitLayout(width, this.zoomed);
-		const entry = this.currentEntry();
-		const detailData = this.detailMetaFor(entry);
+		const entry = summary.record.entries[this.selectedEntry] ?? null;
+		const stream = entry
+			? readCampaignEntryStream(entry.dir)
+			: { text: "", tools: [], turns: 0, lastEvent: null, bytes: 0 };
+		const stderrText = entry ? readCampaignEntryStderr(entry.dir) : "";
 
-		if (layout.mode === "split") {
-			const left = renderCampaignMatrixPane({
+		const matrixPane = (focused: boolean, paneWidth: number, height: number): string[] =>
+			renderCampaignMatrixPane({
 				summary,
 				selectedIndex: this.selectedEntry,
 				pinnedIndex: this.pinnedEntry,
-				focused: this.focusPane === "matrix",
-				width: layout.leftWidth,
-				height: bodyHeight,
+				focused,
+				width: paneWidth,
+				height,
 				tick: this.tick,
 			});
-			const right = renderCampaignDetailPane({
+		const detailPane = (focused: boolean, paneWidth: number, height: number): string[] => {
+			const detail = renderCampaignDetailPane({
 				summary,
 				entry,
-				stream: detailData.stream,
-				stderrText: detailData.stderr,
+				stream,
+				stderrText,
 				tab: this.detailTab,
 				scrollOffset: this.detailScroll,
-				focused: this.focusPane === "detail",
-				width: layout.rightWidth,
-				height: bodyHeight,
+				focused,
+				width: paneWidth,
+				height,
 			});
-			this.detailScroll = Math.min(this.detailScroll, right.maxScroll);
-			lines.push(...zipPaneColumns(pancodeTheme(), [left, right.lines], [layout.leftWidth, layout.rightWidth]));
+			this.detailScroll = Math.min(this.detailScroll, detail.maxScroll);
+			return detail.lines;
+		};
+
+		if (layout.mode === "split") {
+			const left = matrixPane(this.focusPane === "matrix", layout.leftWidth, bodyHeight);
+			const right = detailPane(this.focusPane === "detail", layout.rightWidth, bodyHeight);
+			lines.push(...zipPaneColumns(pancodeTheme(), [left, right], [layout.leftWidth, layout.rightWidth]));
 		} else {
 			const showSwitcher = bodyHeight >= 4;
 			const paneHeight = showSwitcher ? bodyHeight - 1 : bodyHeight;
 			if (showSwitcher) {
-				const tab = (active: boolean, label: string): string =>
-					active
-						? theme.style("selectedOption", `[${label}]`, { bold: true, bg: "selectionBackground" })
-						: theme.fg("annotation", label);
-				const modeTag = this.zoomed ? "zoomed, z unzooms" : "narrow, Tab switches";
-				lines.push(
-					truncateToWidth(
-						`${tab(this.focusPane === "matrix", "Matrix")}  ${tab(this.focusPane === "detail", "Detail")}  ${theme.fg("annotation", `(${modeTag})`)}`,
-						width,
-						GLYPH.ellipsis,
-						true,
-					),
-				);
+				lines.push(paneSwitcherLine("Matrix", this.focusPane === "matrix", this.zoomed, width));
 			}
-			if (this.focusPane === "matrix") {
-				lines.push(
-					...renderCampaignMatrixPane({
-						summary,
-						selectedIndex: this.selectedEntry,
-						pinnedIndex: this.pinnedEntry,
-						focused: true,
-						width: layout.width,
-						height: paneHeight,
-						tick: this.tick,
-					}),
-				);
-			} else {
-				const detail = renderCampaignDetailPane({
-					summary,
-					entry,
-					stream: detailData.stream,
-					stderrText: detailData.stderr,
-					tab: this.detailTab,
-					scrollOffset: this.detailScroll,
-					focused: true,
-					width: layout.width,
-					height: paneHeight,
-				});
-				this.detailScroll = Math.min(this.detailScroll, detail.maxScroll);
-				lines.push(...detail.lines);
-			}
+			const pane = this.focusPane === "matrix" ? matrixPane : detailPane;
+			lines.push(...pane(true, layout.width, paneHeight));
 		}
 
 		return fitRows(lines, width, this.rows);

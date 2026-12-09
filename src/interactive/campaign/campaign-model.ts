@@ -12,7 +12,7 @@
 import { formatCount, formatElapsed, relative, stampLocal } from "../../core/format-time.js";
 import type { ConnectionStatus } from "../../domains/providers/index.js";
 import { modelIdsForStatus } from "../../domains/providers/index.js";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import type {
 	CampaignAggregate,
 	CampaignEntryResult,
@@ -20,7 +20,7 @@ import type {
 	CampaignLiveStream,
 	CampaignSummary,
 } from "../../lib/campaign/types.js";
-import { selectionLabel, selectionMark } from "../overlay-frame.js";
+import { centeredWindow, selectionLabel, selectionMark } from "../overlay-frame.js";
 import { dotSep, GLYPH, padAnsi, pancodeTheme, rule, spinnerFrame, zipPaneColumns } from "../theme/index.js";
 
 const SPLIT_MIN_WIDTH = 96;
@@ -94,46 +94,30 @@ function campaignEntryName(summary: CampaignSummary, entry: CampaignEntryResult)
 	return summary.record.repeat > 1 ? `${entry.label} r${entry.repetition + 1}` : entry.label;
 }
 
+/** Tone, glyph and badge per entry status; a status this build does not know reads as failed. */
+const STATUS_LOOK = {
+	completed: { tone: "success", glyph: GLYPH.ok, badge: "done" },
+	running: { tone: "accent", glyph: GLYPH.running, badge: "running" },
+	queued: { tone: "annotation", glyph: GLYPH.queued, badge: "queued" },
+	unscripted: { tone: "warning", glyph: "?", badge: "unscript" },
+	"timed-out": { tone: "warning", glyph: GLYPH.degraded, badge: "timeout" },
+	canceled: { tone: "annotation", glyph: GLYPH.cancelled, badge: "canceled" },
+	error: { tone: "error", glyph: GLYPH.error, badge: "error" },
+	failed: { tone: "error", glyph: GLYPH.error, badge: "failed" },
+} as const satisfies Record<CampaignEntryStatus, { tone: string; glyph: string; badge: string }>;
+
+function statusLook(status: CampaignEntryStatus) {
+	return STATUS_LOOK[status] ?? STATUS_LOOK.failed;
+}
+
 function statusMark(status: CampaignEntryStatus, tick: number): string {
-	const theme = pancodeTheme();
-	switch (status) {
-		case "completed":
-			return theme.fg("success", GLYPH.ok);
-		case "running":
-			return theme.fg("accent", spinnerFrame(tick, true));
-		case "queued":
-			return theme.fg("annotation", GLYPH.queued);
-		case "unscripted":
-			return theme.fg("warning", "?");
-		case "timed-out":
-			return theme.fg("warning", GLYPH.degraded);
-		case "canceled":
-			return theme.fg("annotation", GLYPH.cancelled);
-		default:
-			return theme.fg("error", GLYPH.error);
-	}
+	const look = statusLook(status);
+	return pancodeTheme().fg(look.tone, status === "running" ? spinnerFrame(tick, true) : look.glyph);
 }
 
 function statusBadge(status: CampaignEntryStatus): string {
-	const theme = pancodeTheme();
-	switch (status) {
-		case "completed":
-			return theme.fg("success", "done");
-		case "running":
-			return theme.fg("accent", "running");
-		case "queued":
-			return theme.fg("annotation", "queued");
-		case "unscripted":
-			return theme.fg("warning", "unscript");
-		case "timed-out":
-			return theme.fg("warning", "timeout");
-		case "canceled":
-			return theme.fg("annotation", "canceled");
-		case "error":
-			return theme.fg("error", "error");
-		default:
-			return theme.fg("error", "failed");
-	}
+	const look = statusLook(status);
+	return pancodeTheme().fg(look.tone, look.badge);
 }
 
 function aggregateBadge(aggregate: CampaignAggregate): string {
@@ -192,9 +176,45 @@ function tallyPairs(counts: Record<string, number>): string {
 		.join(", ");
 }
 
-function fitLine(text: string, width: number): string {
+export function fitLine(text: string, width: number): string {
 	const clipped = visibleWidth(text) > width ? truncateToWidth(text, width, GLYPH.ellipsis, true) : text;
 	return padAnsi(clipped, width);
+}
+
+/** The list move a key asks for: -1 for up or `k`, 1 for down or `j`, 0 for any other key. */
+export function navStep(data: string, key: string): -1 | 0 | 1 {
+	if (matchesKey(data, "up") || key === "k") return -1;
+	return matchesKey(data, "down") || key === "j" ? 1 : 0;
+}
+
+/** A tab or pane name: bracketed on the selection background when active, annotation ink otherwise. */
+export function tabLabel(active: boolean, label: string): string {
+	const theme = pancodeTheme();
+	return active
+		? theme.style("selectedOption", `[${label}]`, { bold: true, bg: "selectionBackground" })
+		: theme.fg("annotation", label);
+}
+
+/** The narrow-layout row naming which of the list and Detail panes is showing, and why only one is. */
+export function paneSwitcherLine(listLabel: string, listActive: boolean, zoomed: boolean, width: number): string {
+	const modeTag = zoomed ? "zoomed, z unzooms" : "narrow, Tab switches";
+	return truncateToWidth(
+		`${tabLabel(listActive, listLabel)}  ${tabLabel(!listActive, "Detail")}  ${pancodeTheme().fg("annotation", `(${modeTag})`)}`,
+		width,
+		GLYPH.ellipsis,
+		true,
+	);
+}
+
+/** A `label value` writer into `out`: the label padded to `labelWidth`, the value wrapped under it. */
+export function kvWriter(out: string[], width: number, labelWidth: number): (label: string, value: string) => void {
+	const theme = pancodeTheme();
+	const indent = labelWidth + 1;
+	return (label, value) => {
+		const wrapped = wrapTextWithAnsi(value, Math.max(12, width - indent));
+		out.push(`${theme.fg("annotation", label.padEnd(labelWidth))} ${wrapped[0] ?? ""}`);
+		for (const cont of wrapped.slice(1)) out.push(`${" ".repeat(indent)}${cont}`);
+	};
 }
 
 export function renderCampaignHeader(
@@ -279,8 +299,7 @@ export function renderCampaignMatrixPane(input: {
 	if (entries.length === 0) {
 		lines.push(fitLine(theme.fg("annotation", "  No campaign entries found."), width));
 	} else {
-		const start = Math.max(0, Math.min(selectedIndex - Math.floor(listRows / 2), entries.length - listRows));
-		const end = Math.min(entries.length, start + listRows);
+		const [start, end] = centeredWindow(entries.length, selectedIndex, listRows);
 		for (let idx = start; idx < end; idx++) {
 			const entry = entries[idx];
 			if (!entry) continue;
@@ -315,12 +334,7 @@ export function renderCampaignMatrixPane(input: {
 function buildOverviewBody(entry: CampaignEntryResult, width: number): string[] {
 	const theme = pancodeTheme();
 	const out: string[] = [];
-	const kv = (label: string, value: string): void => {
-		const prefix = `${theme.fg("annotation", label.padEnd(13))} `;
-		const wrapped = wrapTextWithAnsi(value, Math.max(12, width - 14));
-		out.push(`${prefix}${wrapped[0] ?? ""}`);
-		for (const cont of wrapped.slice(1)) out.push(`${" ".repeat(14)}${cont}`);
-	};
+	const kv = kvWriter(out, width, 13);
 
 	kv("Route", `${entry.connection}/${entry.model}${entry.thinking ? ` @${entry.thinking}` : ""}`);
 	kv(
@@ -410,12 +424,7 @@ function buildOverviewBody(entry: CampaignEntryResult, width: number): string[] 
 function buildContextBody(entry: CampaignEntryResult, width: number): string[] {
 	const theme = pancodeTheme();
 	const out: string[] = [];
-	const kv = (label: string, value: string): void => {
-		const prefix = `${theme.fg("annotation", label.padEnd(15))} `;
-		const wrapped = wrapTextWithAnsi(value, Math.max(12, width - 16));
-		out.push(`${prefix}${wrapped[0] ?? ""}`);
-		for (const cont of wrapped.slice(1)) out.push(`${" ".repeat(16)}${cont}`);
-	};
+	const kv = kvWriter(out, width, 15);
 
 	out.push(theme.style("accent", "Tokens", { bold: true }));
 	const t = entry.metrics.tokens;
@@ -539,13 +548,7 @@ export function renderCampaignDetailPane(input: {
 		{ id: "output", label: "3:Output" },
 		{ id: "stderr", label: "4:Stderr" },
 	];
-	const tabBar = tabs
-		.map((t) =>
-			t.id === tab
-				? theme.style("selectedOption", `[${t.label}]`, { bold: true, bg: "selectionBackground" })
-				: theme.fg("annotation", t.label),
-		)
-		.join(" ");
+	const tabBar = tabs.map((t) => tabLabel(t.id === tab, t.label)).join(" ");
 	const name = entry ? campaignEntryName(summary, entry) : "No entry";
 	lines.push(fitLine(`${ownerMark} ${theme.style("accent", name, { bold: true })}`, safeW));
 	lines.push(fitLine(tabBar, safeW));
