@@ -57,7 +57,15 @@ import {
 import { loopFireBoundaryToken, loopRailCacheKey, renderLoopRailChip } from "./renderers/loop-rail.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
-import { editorTheme, GLYPH, hasTruecolorMotionPalette, padAnsi, pancodeTheme, rule } from "./theme/index.js";
+import {
+	editorTheme,
+	fitPathLabel,
+	GLYPH,
+	hasTruecolorMotionPalette,
+	padAnsi,
+	pancodeTheme,
+	rule,
+} from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import { createComposerSurfacePainter } from "./theme/yolo-surface.js";
 
@@ -1086,7 +1094,12 @@ export class PancodeEditor extends Editor {
 			visible.length === engineItems.length &&
 			visible.every((item) => item.kind !== undefined && typeof item.value === "string");
 		const rowRoom = Math.max(1, width - 4);
-		const column = list?.getPrimaryColumnWidth?.() ?? 32;
+		// Pi caps the name column at 32 cells, which cut `@` paths before their file name on a wide row; a file list's
+		// column grows to its longest visible path, up to half the row, and a path still too long loses its folders first.
+		const widestPath = visible.some((item) => item.file !== undefined)
+			? Math.max(...visible.map((item) => visibleWidth(item.label ?? "") + 2))
+			: 0;
+		const column = Math.max(list?.getPrimaryColumnWidth?.() ?? 32, Math.min(Math.floor(rowRoom / 2), widestPath));
 		const minDescription = 10;
 		// The group words share one right-hand slot, shown on every row or none: descriptions keep this many cells first.
 		const groupFloor = 40;
@@ -1119,7 +1132,7 @@ export class PancodeEditor extends Editor {
 			let showGroup = false;
 			const groupCells = group ? visibleWidth(group) + 2 : 0;
 			if (description && cells - cell >= minDescription) {
-				label = fit(name, Math.max(1, cell - 2));
+				label = (item.file !== undefined ? fitPathLabel : fit)(name, Math.max(1, cell - 2));
 				gap = " ".repeat(Math.max(1, cell - visibleWidth(label)));
 				let descriptionRoom = cells - visibleWidth(label) - gap.length;
 				showGroup = group !== "" && descriptionRoom - groupCells >= minDescription;
