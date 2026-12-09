@@ -15,6 +15,4 @@ export function createTelemetryDomainModule(options: TelemetryBundleOptions = {}
 	};
 }
 
-export const TelemetryDomainModule: DomainModule<"telemetry"> = createTelemetryDomainModule();
-
 export { createTelemetryDomain } from "./extension.js";

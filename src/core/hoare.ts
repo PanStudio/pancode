@@ -6,7 +6,6 @@ import { Value } from "typebox/value";
 
 export const HOARE_ASSURANCES = ["argued", "modeled", "mechanized"] as const;
 export type HoareAssurance = (typeof HOARE_ASSURANCES)[number];
-export const HOARE_STATUSES = ["mechanized", "modeled", "argued", "assumed", "refuted", "unknown"] as const;
 const text = Type.String({ minLength: 1, maxLength: 4096, pattern: "\\S" });
 const id = Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" });
 const closed = { additionalProperties: false };
