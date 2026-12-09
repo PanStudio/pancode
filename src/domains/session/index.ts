@@ -107,6 +107,7 @@ export type {
 	ThreadRun,
 	ThreadState,
 } from "./thread-contract.js";
+export { projectThread } from "./thread-projection.js";
 export {
 	attachToMemberGoal,
 	editMemberGoal,
