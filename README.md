@@ -158,7 +158,7 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   pandas, matplotlib and interactive Plotly charts, AppTest-verified Streamlit
   dashboards, Tableau, scikit-learn and time series, DuckDB and Excel MCP
   servers, four analytics agents, a `pypi` egress preset, and a skill that
-  starts and checks a pinned uv Python project on request. `Alt+K` opens the
+  starts and checks a pinned uv Python project on request. `Alt+4` opens the
   board, where PanCode shows the session's data, charts and model runs, and in
   VS Code's terminal PanCode draws charts inline when the terminal's image
   setting is on and opens files in the editor. [Data analytics](docs/guide/analytics.md)

@@ -16,7 +16,7 @@ frames a second ([terminal-host.ts](../../src/core/terminal-host.ts)). Several s
 windows, one PanCode in each. To join a running session from a second terminal, use
 `/attach` or `pancode session attach` (see [Interactive slash commands](commands-and-modes.md#interactive-slash-commands)).
 
-The Agents hub (`Alt+W`, `Alt+2`, `/fleet`) and the Board panel (`Alt+K`, `Alt+4`, `/board`) run inside PanCode in any terminal. See [The Board panel](#the-board-panel) and [Fleet Dispatch](fleet-dispatch.md).
+The Agents hub (`Alt+2`, `/fleet`) and the Board panel (`Alt+4`, `/board`) run inside PanCode in any terminal. See [The Board panel](#the-board-panel) and [Fleet Dispatch](fleet-dispatch.md).
 
 Started from a pane of your own herdr (`HERDR_ENV=1` with `HERDR_SOCKET_PATH`
 and `HERDR_PANE_ID` set), PanCode runs in that pane and reports itself to your
@@ -52,7 +52,7 @@ The Board panel runs directly inside PanCode in any terminal and shows titled do
 | `/board <view>` | Open the Board panel directly on that view: its id (`data`, `chart`, `experiment`) or title in any case. An unknown name lists the available ids. |
 | `/board hide` | Close the Board panel back to Chat (warns if Board is not open). |
 | `/board close` | Close the Board panel back to Chat (warns if Board is not open). |
-| `Alt+K` / `Alt+4` | Toggle or jump to the in-process Board panel (`pancode.board.toggle` / `pancode.panel.board`; `Ctrl+G` then `k` or `4` on terminals without Alt). |
+| `Alt+4` | Open the in-process Board panel, or return to Chat when it is already open (`pancode.panel.board`; `Ctrl+G` then `4` on terminals without Alt). |
 
 Keys inside the Board panel:
 
@@ -66,7 +66,7 @@ Keys inside the Board panel:
 | `Left`, `Backspace` | Back up one level |
 | `r` | Run the view again |
 | `Esc` | Back out of an opened row, then close the Board panel and return to Chat |
-| `Alt+K`, `Ctrl+G k` | Close the Board panel and return to Chat |
+| `Alt+4`, `Ctrl+G 4` | Close the Board panel and return to Chat |
 
 Board views load in-process when first shown and on `r`. After a turn in which the main agent ran a tool that can change files or when new board facts are stored, reloads coalesce and refresh the active view while marking other views stale until visited. A new or resumed session refreshes the list of views. An image section draws inline up to 18 rows using Kitty graphics where the terminal draws them, half-block cells otherwise, and text captions for SVG or 16-color terminals. At narrow widths the active tab stays visible with previous/next markers, and at 1-2 body rows the panel shows a single-line resize fallback rather than clipped headers.
 
@@ -76,7 +76,7 @@ Board views load in-process when first shown and on `r`. After a turn in which t
 
 | Key | Default | What it controls |
 | --- | --- | --- |
-| `interface.keybindings."pancode.board.toggle"` | `alt+k` | Rebind the board key. The leader entry `Ctrl+G` then `k` is fixed. |
+| `interface.keybindings."pancode.panel.board"` | `alt+4` | Rebind the board key. The leader entry `Ctrl+G` then `4` is fixed. |
 | `fleet.history.journal` | `true` | Whether dispatched runs write their display feed to `<stateDir>/runs/<runId>/feed.jsonl`, which the Agents panel's live stream and `fleet view` follow, and its structural projection to the run's telemetry journal. |
 
 The keys are also in the [Configuration Reference](configuration-reference.md).

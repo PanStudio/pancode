@@ -29,7 +29,7 @@ The pack's skills and agents query tables with the `data` tool first, then use p
 
 ## Follow outputs on the board
 
-Press `Alt+K` or run `/board` in any terminal to open the Board panel (or `/views board`, and the Board drill-in in [the desktop app](/docs/guide/gui.html)). Data lists touched datasets with their shape and grain, Chart shows figures, and Experiment compares model runs against baselines.
+Press `Alt+4` or run `/board` in any terminal to open the Board panel (or `/views board`, and the Board drill-in in [the desktop app](/docs/guide/gui.html)). Data lists touched datasets with their shape and grain, Chart shows figures, and Experiment compares model runs against baselines.
 
 In VS Code, Cursor, Windsurf and VSCodium integrated terminals, enabling `terminal.integrated.enableImages` with the WebGL renderer draws figures inline, and pressing `o` in `/views` opens an artifact in the running editor window.
 

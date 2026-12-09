@@ -108,7 +108,7 @@ A failed transfer or check keeps the host branch for recovery. `pancode fleet la
 
 ## Follow the result
 
-Alt+W opens Workers, which shows queued, running and finished work with the host each run used. From another terminal, `pancode fleet status` and `pancode fleet view <runId>` read the same durable records.
+Alt+2 opens Agents, which shows queued, running and finished work with the host each run used. From another terminal, `pancode fleet status` and `pancode fleet view <runId>` read the same durable records.
 
 ## On a cluster
 

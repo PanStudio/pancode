@@ -779,9 +779,9 @@ Three rules cover every key:
 2. **Alt+letter runs a PanCode action.** `Alt+M` model, `Alt+L` the hub, and so on.
 3. **`Ctrl+G` then the same letter runs the same action anywhere**, including terminals that never deliver Alt (stock macOS Terminal.app, some SSH and multiplexer setups). Actions too rare for a direct key live only in this menu, under their own letter.
 
-`Shift+Tab` (thinking effort) is the one direct action key without `Alt`; its menu letter is `t`. `Alt+1` through `Alt+5` switch directly between the Chat, Agents, Tasks, Board, and Views panels (also `Ctrl+G` then `1`–`5`). On an empty composer `?` shows a card of these keys, and `/help` lists every effective binding with its scope, source and conflicts.
+`Shift+Tab` (thinking effort) is the one direct action key without `Alt`; its menu letter is `t`. `Alt+1` through `Alt+5` switch directly between the Chat, Agents, Tasks, Board, and Views panels (also `Ctrl+G` then `1`–`5`), and the `?` card shows them as one row. On an empty composer `?` shows a card of these keys, and `/help` lists every effective binding with its scope, source and conflicts.
 
-`Ctrl+G` opens a visible action menu with no timeout: press a letter or digit, or use Up/Down and Enter. The menu lists only the actions that work in the current layout, so its seven viewport actions appear only in the fullscreen layout. It grows with the dock to show every entry and pages with PgUp, PgDn, Home and End. Unknown letters leave the menu open and keep the draft; `Ctrl+G`, `Esc` or `Ctrl+C` closes it without cancelling the turn, and a menu key switches panels or closes the Agents, Board, Tasks, and queue navigator overlays. Hints across PanCode spell each action one way: its direct key, or `Ctrl+G` and the letter when it has none. In a terminal that composes Option-letter as text, hints spell the `Ctrl+G` route instead while the action menu stays bound, so a hint names a key that can arrive. With `pancode.leader` disabled there is no menu route, and hints fall back to the Alt key.
+`Ctrl+G` opens a visible action menu with no timeout: press a letter or digit, or use Up/Down and Enter. The menu lists only the actions that work in the current layout, so its seven viewport actions appear only in the fullscreen layout. It grows with the dock to show every entry and pages with PgUp, PgDn, Home and End. Unknown letters leave the menu open and keep the draft; `Ctrl+G`, `Esc` or `Ctrl+C` closes it without cancelling the turn, and a menu key switches panels or closes the open panel or queue navigator. Hints across PanCode spell each action one way: its direct key, or `Ctrl+G` and the letter when it has none. In a terminal that composes Option-letter as text, hints spell the `Ctrl+G` route instead while the action menu stays bound, so a hint names a key that can arrive. With `pancode.leader` disabled there is no menu route, and hints fall back to the Alt key.
 
 <!-- keyboard-model:start -->
 | Alt key | Menu letter | Action | Command |
@@ -792,8 +792,11 @@ Three rules cover every key:
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
 | `Alt+H` | `h` | Expand or collapse the Projects/Fleet side rail, mounted in fullscreen mode inside PanTerm | |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
-| `Alt+W` | `w` | Toggle the in-process Agents hub | `/fleet` |
-| `Alt+K` | `k` | Toggle the in-process Board panel | `/board` |
+| `Alt+1` | `1` | Switch to the Chat panel | |
+| `Alt+2` | `2` | Switch to the Agents panel | `/fleet` |
+| `Alt+3` | `3` | Switch to the Tasks panel | `/tasks` |
+| `Alt+4` | `4` | Switch to the Board panel | `/board` |
+| `Alt+5` | `5` | Switch to the Views panel | `/views` |
 | `Alt+S` | `s` | Send now: interrupt the run with the draft, or flush the queue when the draft is empty; ordinary send while idle | |
 | `Alt+Q` | `q` | Open the queue navigator over the queued messages | |
 | `Alt+G` | `g` | Edit the expanded draft in `$VISUAL`/`$EDITOR` | |
@@ -801,14 +804,9 @@ Three rules cover every key:
 | — | `d` | Move the newest attached dispatch to the background | |
 | — | `x` | Dismiss one notification | |
 | — | `y` | Toggle default and yolo autonomy for this session (the first switch to yolo shows its acceptance card) | |
-| `Alt+1` | `1` | Switch to the Chat panel | |
-| `Alt+2` | `2` | Switch to the Agents panel | `/fleet` |
-| `Alt+3` | `3` | Switch to the Tasks panel | `/tasks` |
-| `Alt+4` | `4` | Switch to the Board panel | `/board` |
-| `Alt+5` | `5` | Switch to the Views panel | `/views` |
 <!-- keyboard-model:end -->
 
-`Alt+W` toggles the in-process Agents hub (`Ctrl+G` then `w`) and `Alt+K` toggles the in-process Board panel (`Ctrl+G` then `k`) in any terminal.
+The panel keys work in any terminal, and the open panel's own key returns to Chat: `Alt+2` opens the Agents panel and a second `Alt+2` closes it.
 
 The menu also carries the transcript entries: `z` undoes the focused editable field, `r` toggles transcript search, `p`/`n` page the transcript up and down, and Home/End jump to its bounds; previous/next prompt are reachable with arrows and Enter. The menu names its seven viewport actions in PanCode's own words: Search transcript, Page up, Page down, Top, Bottom, Previous prompt and Next prompt. Letters `b` and `j` are reserved for an active extension workspace.
 
@@ -1053,7 +1051,7 @@ and forwards the text to an HTTP or SDK worker's steering channel. File-looking
 tokens such as `@package.json` are rejected so ordinary repository references
 do not accidentally become steering requests.
 
-The Agents panel (`/fleet`, `↓` on an empty composer, or `Alt+W`) makes this control path discoverable: use
+The Agents panel (`/fleet`, `↓` on an empty composer, or `Alt+2`) makes this control path discoverable: use
 Up/Down or `j`/`k` to select a run, `m` to close the panel and prefill its
 exact `@<runId> ` steering prefix, and `x`, pressed twice, to cancel a live worker or queued
 retry. `Enter` or `Right` goes one layer in, to the selected run's detail and then its live `feed.jsonl` stream full-panel (with automatic retry and fleet-step follow), `Left` or `Backspace` one layer out, `r` marks every failure the panel lists read, so the Fleet band stops counting them, and `Esc` leaves the stream or folds an open detail before closing the panel. At narrow widths, the footer prioritizes available steer/cancel actions over navigation and detail hints; Enter still expands the selected card. Completed runs offer no steer/cancel actions. A steer first reports `queued`; only the worker's
@@ -1223,7 +1221,7 @@ With an empty composer, press `?` for the docked key card, `↓` for Agents, `�
 
 `/usage` opens the docked Activity tab with workspace session history and current consumption. Its six tabs are Activity (`1`), Accounts (`2`), Session (`3`), Models (`4`), Workers (`5`) and Health (`6`); `/usage <tab>` opens on one. Use Tab to switch tabs and PgUp/PgDn, Home or End to read a long tab.
 
-Live Fleet runs reserve a section just above the composer. This summary never covers transcript text and disappears when no run is live. Open the in-process Agents hub with `/fleet`, `Alt+W`, or `↓` on an empty composer in any terminal.
+Live Fleet runs reserve a section just above the composer. This summary never covers transcript text and disappears when no run is live. Open the in-process Agents hub with `/fleet`, `Alt+2`, or `↓` on an empty composer in any terminal.
 
 Open `/settings models` (or `/config`, or `/login`) to add or edit connections inside the TUI. Choose **Add a connection**, or select a connection and choose **Edit URL, runtime and default model**. The shared configure connection wizard runs in a TUI overlay. Use arrows to select, type to edit or filter a model list, Enter to continue, Esc to go back, and Ctrl+C to cancel setup. Connection settings remain a draft until **Save connection**, which writes global settings; credentials are stored when browser sign-in succeeds. Editing a connection preserves explicit chat, fleet and memory model defaults.
 

@@ -56,7 +56,7 @@ The file reference goes into your message only when you complete it. Looking at 
 
 ## Follow results on the Board
 
-Press **Alt+K** or run `/board`. The Board panel has three views:
+Press **Alt+4** or run `/board`. The Board panel has three views:
 
 - Data lists the datasets the session read, wrote or queried, with their shape and grain.
 - Chart shows the figures the session's turns produced.

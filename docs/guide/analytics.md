@@ -126,7 +126,7 @@ are.
 
 ## The board
 
-In any terminal, `Alt+K`, `Alt+4`, or `/board` opens the
+In any terminal, `Alt+4` or `/board` opens the
 in-process [Board panel](panes-and-files.md#the-board-panel) directly inside PanCode.
 It shows views: documents of checks, tables, key facts and pictures of the
 figures a turn produced.
@@ -180,7 +180,7 @@ as failed. See
 
 PanCode runs in the integrated terminal of VS Code and its family (Cursor,
 Windsurf, VSCodium, including Remote and WSL terminals), JetBrains IDEs and
-Zed. `/board` (`Alt+K`) and `/views board` open the board's views in-process.
+Zed. `/board` (`Alt+4`) and `/views board` open the board's views in-process.
 
 In VS Code:
 

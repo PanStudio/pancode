@@ -60,7 +60,7 @@ Alt+letter runs a PanCode action, and **Ctrl+G** then the same letter runs it in
 | Alt+M | Open the model picker |
 | Alt+L | Open PanHub |
 | Alt+O | Cycle the output detail level |
-| Alt+W | Toggle the in-process Agents hub (workers, collectives, and live coding peers) |
+| Alt+1 to Alt+5 | Switch to the Chat, Agents, Tasks, Board, or Views panel; the open panel's own key returns to Chat |
 | Alt+U | Open or close the one-page dashboard |
 
 Ctrl+C closes an active overlay or cancels a running turn. When idle with no queued messages, two presses within 3 seconds exit; the first press keeps your draft.

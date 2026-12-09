@@ -1,6 +1,6 @@
 # Board views and board facts
 
-The board shows analysis views inside the in-process Board panel (`Alt+K` / `Alt+4` / `/board`),
+The board shows analysis views inside the in-process Board panel (`Alt+4` / `/board`),
 in `/views board`, and in the desktop app's Board drill-in. This page is the reference for the two JSON
 contracts behind it: the view document every view arrives as,
 `pancode.board.view/v1`, and the fact file analysis code writes for PanCode's
