@@ -31,7 +31,7 @@ pancode run --systemone jev "<task>"
 | Route | What answers | What it needs |
 | --- | --- | --- |
 | `jev` | The hosted `typesafe-jev` runtime, default model `jev-1.14.0` | `TYPESAFE_API_KEY`. No `connections` entry is needed. |
-| `memory` | The model in `context.memory`, read as labels | `context.memory.connection` and `context.memory.model`. It never falls back to the chat route. |
+| `memory` | The model in the active preset's `memory` slot, read as labels | A connection and model in that slot. It never falls back to the chat route. |
 | `main` | The chat route, read as labels | A configured chat route. |
 | a declared engine | An entry under `systemOne.engines` | See [Declared engines](#declared-engines). |
 | a connection | A `connections[].id`. A connection on a decision runtime reads as `kind: systemone` with the `generic` profile, and any other connection reads as `kind: llm`. | The connection's own credentials. |
@@ -107,7 +107,7 @@ The screen skips any route without declared real probabilities, a route on the j
 
 ## Steering triage
 
-`chat.steering.triage.enabled` stays `false` by default. When it is on, a route is bound and `chat.steering.triage.connection` is unset, each message queued during a run gets two typed picks: how it relates to the work and how soon it should land. One queued message is enough to start a round, so a lone stop is read. `chat.steering.triage.timeoutMs` bounds the ask. An ask that returns nothing falls back to the side-model round under that round's own `minQueued`, and naming a triage connection keeps the side model. See [Commands and Modes](commands-and-modes.md) for how a queue is read.
+`chat.steering.triage.enabled` stays `false` by default. When it is on, a route is bound and the active preset sets no `triage` slot, each message queued during a run gets two typed picks: how it relates to the work and how soon it should land. One queued message is enough to start a round, so a lone stop is read. `chat.steering.triage.timeoutMs` bounds the ask. An ask that returns nothing falls back to the side-model round under that round's own `minQueued`, and a `triage` slot keeps the side model. See [Commands and Modes](commands-and-modes.md) for how a queue is read.
 
 A new task moves to the follow-up slot unless it reads as now. A stop can interrupt only with real mass of at least 0.8 on an unpinned entry under 30 seconds old and with `chat.steering.triage.autoInterrupt` on, so a label route marks and moves entries and never interrupts.
 

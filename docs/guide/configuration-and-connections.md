@@ -67,7 +67,7 @@ When setup still needs something, PanCode says it the same way everywhere (start
 
 `pancode configure --quick` retains the URL-first shortcut. It identifies compatible local runtimes where possible, requires live model discovery, and is intended for users who already know the endpoint.
 
-For saved defaults use `pancode configure --settings`. Each area shows its complete setting catalog in one grouped menu; uncommon controls are not hidden behind a second page. Chat, fleet, and proactive-memory routes select a connection and then offer its discovered/catalog models instead of asking for a handwritten model id. **Use connection default** keeps inheritance, so later changes to that connection’s default also apply to the route. Proactive memory's connection picker offers **Chat route (no memory model set)**, which runs the memory tier on the active chat route. Turn proactive memory off to stop its background model calls. Jump to an area with `pancode configure --section models|chat|workers|context|safety|workspace|advanced`; no other name opens one. Runtime IDs available in the installed build come from `pancode configure --list`.
+For saved defaults use `pancode configure --settings`. Each area shows its complete setting catalog in one grouped menu; uncommon controls are not hidden behind a second page. Chat, fleet, and proactive-memory routes select a connection and then offer its discovered/catalog models instead of asking for a handwritten model id. **Use connection default** keeps inheritance, so later changes to that connection’s default also apply to the route. Proactive memory's picker writes the active preset's `memory` slot, and with no preset active it is refused. Its **Chat route · no memory model set** choice unsets the slot, which runs the memory tier on the active chat route. Turn proactive memory off to stop its background model calls. Jump to an area with `pancode configure --section models|chat|workers|context|safety|workspace|advanced`; no other name opens one. Runtime IDs available in the installed build come from `pancode configure --list`.
 
 ## Setup files
 
@@ -145,7 +145,7 @@ A version-1 `settings.yaml` is not read or converted; move it aside and the next
 
 ## Live routing vs saved defaults
 
-Saved `chat.connection`, `chat.model`, `chat.thinkingLevel`, `chat.modelPicker.cycleSet`, `fleet.default.connection`, `.model` and `.thinkingLevel`, and `context.memory.connection` and `.model` seed routing at session start, overlaid by the `chat`, `workers` and `memory` slots of the active [preset](#presets) (`presets.use`, or `--preset` for one launch). The active interactive session owns its current route. `/model`, `/thinking`, and `/settings` can change that route; choose apply-this-session, save for this project, or save globally where offered. Project saves write `.pancode/settings.local.yaml` and require existing project settings to be trusted; PanCode approves the exact bytes it writes. A write from another process updates saved defaults but does not redirect a running session. PanCode saves a setting by editing the YAML document in place, so a save changes only the keys that changed. Comments, blank lines, quoting (a quoted `'on'` stays quoted), flow style and list indentation elsewhere in the file are kept.
+Saved `chat.connection`, `chat.model`, `chat.thinkingLevel`, `chat.modelPicker.cycleSet`, and `fleet.default.connection`, `.model` and `.thinkingLevel` seed routing at session start, overlaid by the `chat` and `workers` slots of the active [preset](#presets) (`presets.use`, or `--preset` for one launch). Memory, compaction, the safety judge and steering triage take their routes only from the active preset's slots, and otherwise run on the chat route. The active interactive session owns its current route. `/model`, `/thinking`, and `/settings` can change that route; choose apply-this-session, save for this project, or save globally where offered. Project saves write `.pancode/settings.local.yaml` and require existing project settings to be trusted; PanCode approves the exact bytes it writes. A write from another process updates saved defaults but does not redirect a running session. PanCode saves a setting by editing the YAML document in place, so a save changes only the keys that changed. Comments, blank lines, quoting (a quoted `'on'` stays quoted), flow style and list indentation elsewhere in the file are kept.
 
 Other settings apply at the boundary shown in the inventory. The routing classifier is in [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts) and [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts).
 
@@ -168,19 +168,21 @@ presets:
 | Slot | Routes | When the active preset leaves it unset |
 | --- | --- | --- |
 | `chat` | Panos, the main session | `chat.connection`, `chat.model`, `chat.thinkingLevel` |
-| `memory` | Background memory calls | `context.memory`, then the chat route |
-| `compaction` | Compaction summaries | `context.compaction.model`, then the chat route |
-| `judge` | The safety judge | `safety.judge`, then the chat route |
-| `triage` | Steering triage | `chat.steering.triage`, then the chat route |
+| `memory` | Background memory calls | the chat route |
+| `compaction` | Compaction summaries | the chat route |
+| `judge` | The safety judge | the chat route |
+| `triage` | Steering triage | the chat route |
 | `workers` | Every agent not listed below, authored recipes included | `fleet.default` |
 | `critical` | `oracle`, `debugger` | `fleet.default` |
 | `harness` | `scout`, `provenance`, `researcher`, `world-knowledge`, `context-bootstrap`, `wiki-repair` | `fleet.default` |
 | `architect` | `architect` | `fleet.default` |
 | `vision` | The vision sidecar for a text-only chat route | none: the `vision` tool reports that the active preset sets no vision slot |
 
-PanCode ships no named preset. Setting up a subscription connection in first-run setup or `pancode configure` proposes one named for that connection, with its role map in the slots, and makes it active once you accept. With `presets.use: null`, routing reads the settings in the last column. `pancode --preset <name>` and `pancode run --preset <name>` use another preset for one launch, and `/preset <name>` switches the running session; neither changes `settings.yaml`, and a name the settings do not define is refused with the defined names. Settings → Models → Presets saves `presets.use`. While a preset is active, saving a route from `/model` or `/settings` writes the preset's `chat`, `memory` or `workers` slot instead of the leaf setting. A preset's slots and agent pins are edited in `settings.yaml`, or one `presets.<name>.<slot>` at a time through `configure_pancode` after the operator approves the diff.
+PanCode ships no named preset. Setting up a subscription connection in first-run setup or `pancode configure` proposes one named for that connection, with its role map in the slots, and makes it active once you accept. With `presets.use: null`, routing reads the settings in the last column. `pancode --preset <name>` and `pancode run --preset <name>` use another preset for one launch, and `/preset <name>` switches the running session; neither changes `settings.yaml`, and a name the settings do not define is refused with the defined names. Settings → Models → Presets saves `presets.use`. While a preset is active, saving a route from `/model` or `/settings` writes the preset's `chat` or `workers` slot instead of the leaf setting. The `memory`, `compaction`, `judge` and `triage` slots are the only place those four routes are set. A slot's `:thinking` suffix sets the role's thinking level, and a slot without one asks for thinking off. Setting up a dedicated memory route with no preset active is refused with the reason.
 
-A slot that names a connection that is not configured, an unknown slot, or an `agents` pin to something that is not a slot is a settings error: startup stops with the file, line and key until you fix it, as for any invalid value, and `pancode agents validate` reports it too; `pancode connections remove <id>` drops every slot that names the connection. `use` and the names `__proto__`, `constructor` and `prototype` cannot name a preset, and a `presets.use` that names no preset is a settings issue. A dispatch that names a slot the active preset leaves unset is refused; see [Worker routing](fleet-dispatch.md#worker-routing-presets-slots-and-per-call-pins).
+A `memory`, `compaction`, `judge` or `triage` slot whose model the connection's last probe saw as not loaded is refused, and that call runs on the chat route instead. `/preset` with no name lists the defined presets and then one row per slot: the resolved route, where it came from (`slot`, `chat`, `fleet default` or `off`), its residency when the probe knew it, and the chat route a cold side slot runs on. `pancode doctor` prints the same table as its `preset <name>` row, a warning when a side slot falls back to chat. A preset's slots and agent pins are edited in `settings.yaml`, or one `presets.<name>.<slot>` at a time through `configure_pancode` after the operator approves the diff.
+
+A slot that names a connection that is not configured, an unknown slot, or an `agents` pin to something that is not a slot is a settings error: startup stops with the file, line and key until you fix it, as for any invalid value, and `pancode agents validate` reports it too; `pancode connections remove <id>` drops every slot that names the connection. `use` and the names `__proto__`, `constructor` and `prototype` cannot name a preset, and a `presets.use` that names no preset is a settings issue. A trusted project's preset may point its `judge` slot only at a connection your user settings declare; any other project `judge` slot is ignored with a diagnostic, and the rest of `safety.judge` is read from user settings only. A dispatch that names a slot the active preset leaves unset is refused; see [Worker routing](fleet-dispatch.md#worker-routing-presets-slots-and-per-call-pins).
 
 ## Settings Center
 
@@ -188,7 +190,7 @@ Open `/settings` in the TUI, `pancode configure --settings`, or Settings in the 
 
 Use **Models → Connections → Add a connection** to reopen Guided setup inside the TUI. It runs the same setup flow as configure, including model inventories, passive checks, and review before Save. **Models → Chat model** selects the connection and model that answer you. **Workers → Default worker** selects the connection, model, and thinking level for delegated work; the active preset is under **Models → Presets**. **Safety and limits** opens with **Autonomy**, then **Safety judge**, worker approvals, **Sandbox**, review and spending/tool limits.
 
-Each section keeps related controls together. Configure combines a route's connection and model into one guided action; the TUI offers separate connection and model pickers in the same group. Select **Use connection default** in a TUI or desktop app model picker to clear that route's model override. A blank override in the text fallback has the same meaning; a typed model id is unverified. **Context and memory → Proactive memory → Memory connection → Chat route (no memory model set)** clears the dedicated memory route, so the memory tier follows the active chat route. Turn proactive memory off to disable it.
+Each section keeps related controls together. Configure combines a route's connection and model into one guided action; the TUI offers separate connection and model pickers in the same group. Select **Use connection default** in a TUI or desktop app model picker to clear that route's model override. A blank override in the text fallback has the same meaning; a typed model id is unverified. Turn proactive memory off to disable it.
 
 In the TUI, use arrows to move, Enter to open, and `/` to filter by name or canonical key. Enter or → opens a section's controls and ← or Backspace returns to the sections; Tab moves to the next section. Narrow terminals show one level at a time. Esc goes back. Previewing a value does not save it. Edits offer this session, this project, global, or cancel when the control supports that scope. A **this session** choice belongs to the conversation that was open when it was made, and it is not saved to any file. Switching conversations swaps in that conversation's own choices. A choice made before the first message goes to the conversation that message creates, and resuming an existing conversation drops it. A fork starts from a copy of its parent's choices, and a resumed conversation gets the ones it kept. A startup flag such as `--autonomy` applies to every conversation. Project saves require trusted project settings. Restart-required controls explain that timing before saving; connection and profile removal shows affected routes before confirmation.
 
@@ -242,9 +244,6 @@ This inventory lists compiled defaults and selected optional settings in the ver
 | `chat.retry.streamStallMs` | `180000` | next turn |
 | `chat.retry.firstTokenStallMs` | `600000` | next turn; local and self-hosted endpoints only, because a hosted (cloud or subscription) route aborts a call with no first token after `chat.retry.streamStallMs`, or sooner once it has shown 5 first tokens in the running process: max(30 s, 10 times their p95), never past `chat.retry.streamStallMs` |
 | `chat.steering.triage.enabled` | `false` | next turn |
-| `chat.steering.triage.connection` | `null` | next turn |
-| `chat.steering.triage.model` | `null` | next turn |
-| `chat.steering.triage.thinkingLevel` | `off` | next turn |
 | `chat.steering.triage.minQueued` | `2` | next turn |
 | `chat.steering.triage.timeoutMs` | `8000` | next turn |
 | `chat.steering.triage.autoInterrupt` | `true` | next turn |
@@ -309,15 +308,11 @@ explains worker route selection.
 | `context.compaction.threshold` | `0.8` | next turn |
 | `context.compaction.maxTokens` | `400000` | immediately |
 | `context.compaction.provider` | `off` | immediately |
-| `context.compaction.model` | unset | next turn |
 | `context.compaction.systemPrompt` | unset | next turn |
 | `context.memory.enabled` | `true` | next turn |
 | `context.memory.sideShare` | `0.15` | next turn; applies to pay-per-token (`metered`) routes only (not subscription-funded or local/free routes): after a session's first three automatic memory calls, a further one is skipped with `side_share` while settled memory output tokens, plus the output budget of each memory call in flight or settled without usage, exceed this share of settled main output tokens, and on a route that reports premium units also while memory premium units exceed this share of main ones; a zero main denominator admits only the three free calls. An operator-requested call (the classifier after a remember, `memory consolidate`) is never skipped. `0` turns the governor off. 0.15 is a design assumption, not a measured optimum, and the governor can refuse a call that would have helped |
 | `context.memory.surfaces.correct` | `rules` | next turn; `rules` keeps the repeated-failure annotation and turn-end reminder with no model call, `model` adds the memory model step on two consecutive tool errors or a loop-guard block. |
 | `context.memory.surfaces.bank` | `rules` | next turn; `rules` writes procedural entries from failures and knowledge from operator statements with no model call, `model` adds the memory model's bank maintenance every `context.memory.cadenceToolCalls` tools. |
-| `context.memory.connection` | `null` | next session |
-| `context.memory.model` | `null` | next session |
-| `context.memory.thinkingLevel` | `off` | next turn |
 | `context.memory.cadenceToolCalls` | `10` | next turn |
 | `context.memory.trajectorySteps` | `8` | next turn |
 | `context.memory.maxOutputTokens` | `2000` | next turn |
@@ -340,9 +335,9 @@ explains worker route selection.
 
 Working-set eviction is the only stage before a summary, and `context.workingSet.enabled: false` turns it off. On a known window under 52,428 tokens, automatic eviction acts at the automatic compaction trigger, before any paid summary, and aims at the same share of the history above the system prompt and tool schemas as `context.workingSet.target` is of `context.compaction.threshold` (75% at the defaults). On those windows a compaction summary asks for at most 8,192 visible output tokens, or `chat.maxOutputTokens` when that is larger ([`pressure.ts`](../../src/domains/context/fold/pressure.ts)).
 
-The compaction and memory controls serve different roles. An unset `context.compaction.model` uses active chat; an explicit model must uniquely resolve to an available eligible summary route or fail visibly. `context.compaction.systemPrompt` is a nonempty UTF-8 prompt file, at most 65,536 bytes, read at compaction time and resolved relative to the session workspace.
+Compaction summaries run on the active preset's `compaction` slot, or on the chat route when the slot is unset or its model is not loaded. `context.compaction.systemPrompt` is a nonempty UTF-8 prompt file, at most 65,536 bytes, read at compaction time and resolved relative to the session workspace.
 
-Configure `context.memory.connection` and `context.memory.model` to give memory a dedicated route. With both unset, the memory tier runs on the active chat route and its calls are billed to the chat model; an explicit memory route still wins. Set `context.memory.enabled: false` to turn proactive memory off. Memory prefers its dedicated route and can use active chat when that route is unavailable and request capacity permits. Known dedicated saturation skips the step rather than initiating failover; neither routing choice edits saved settings.
+Set the active preset's `memory` slot to give memory a dedicated route. With the slot unset, the memory tier runs on the active chat route and its calls are billed to the chat model. Set `context.memory.enabled: false` to turn proactive memory off. Memory prefers its dedicated route and can use active chat when that route is unavailable and request capacity permits. Known dedicated saturation skips the step rather than initiating failover; neither routing choice edits saved settings.
 
 ### System One
 
@@ -372,7 +367,6 @@ The safety-limit leaves have no one-process `PANCODE_*` overrides. Resolution fo
 | `safety.limits.autonomousTokens` | `5000000` | next turn; a project layer can only tighten it |
 | `safety.limits.bashIdleTimeoutMs` | `0` | immediately; the next foreground bash call reads it; `0` is off; a project layer can only tighten it |
 | `safety.review.enabled` | `false` | immediately; a project layer can only turn review on or lower the cadence |
-| `safety.review.connection` | unset | immediately; `null` or unset reviews on the chat connection |
 | `safety.review.cadenceToolCalls` | unset | immediately; a project layer can only turn review on or lower the cadence |
 | `safety.sandbox` | `auto` | next turn; `auto` runs native worker bash, run_script and verify, and the main session's bash, run_script and command-running verify checks at autonomy `default`, under bubblewrap on Linux when available, or under a `sandbox-exec` seatbelt profile on macOS, whose profile is unverified; `required` refuses worker commands without a sandbox; unconfined yolo never sandboxes; `off` never sandboxes; a project layer can only tighten it |
 | `safety.egress.main.mode` | `proxied` | next turn; the main session reads it at each contained call, and a running command keeps what it launched with; `proxied` sends the main session's sandboxed commands through PanCode's egress proxy, which asks once per host and port outside the grants in an attended session and refuses it headless; `off` gives them no network; `open` leaves them on your network, unmonitored; macOS runs `open`; a project layer can only lower it |
@@ -407,8 +401,6 @@ The safety-limit leaves have no one-process `PANCODE_*` overrides. Resolution fo
 | `safety.yoloConfinement` | `contained` | immediately; user layer only; `contained` keeps default's sandbox, snapshots and safety judge at yolo and refuses what would wait for you, `unconfined` is the skip-permissions yolo and takes effect only with `safety.yoloUnconfinedAccepted` |
 | `safety.yoloUnconfinedAccepted` | `false` | immediately; user layer only; set by the separate card that turns unconfined yolo on, or by hand; `false` keeps yolo contained |
 | `safety.judge.enabled` | `true` | immediately; user layer only; at autonomy `default` a model reviews each main-session call that would park for approval against the operator's own messages, then runs it or refuses it with a reason; it also answers worker asks under `fleet.permissions.mode: judge` |
-| `safety.judge.connection` | `null` | immediately; user layer, or a trusted project naming a connection the user layer declares; `null` asks the session's chat route |
-| `safety.judge.model` | `null` | immediately; user layer, or a trusted project whose judge connection the user layer declares; `null` asks the chat model, or the judge connection's default model when `safety.judge.connection` is set |
 | `safety.judge.environment` | `[]` | immediately; user layer only; facts about the operator's environment the judge reads |
 | `safety.judge.allow` | `[]` | immediately; user layer only; allow rules appended to the judge's defaults |
 | `safety.judge.deny` | `[]` | immediately; user layer only; block rules appended to the judge's defaults |
@@ -806,7 +798,7 @@ for it (`src/engine/apis/openai-completions.ts`).
 
 ## Thinking levels for out-of-turn model calls
 
-PanCode supplies a thinking choice for model calls outside the main conversation instead of inferring one from whether the model supports reasoning. Memory retention requests `context.memory.thinkingLevel` and steering triage requests `chat.steering.triage.thinkingLevel`, both default `off` and independent of `chat.thinkingLevel` (whose default is `low`). Compaction also requests thinking off through the simple stream path. These choices bound auxiliary work without changing the session's saved thinking level. A model may still produce reasoning despite an off request; memory keeps text blocks from the response and accounts for reported usage. See [ai.ts](../../src/engine/ai.ts), the [memory caller](../../src/entry/orchestrator.ts) and [compaction](../../src/domains/memory/compaction/compact.ts).
+PanCode supplies a thinking choice for model calls outside the main conversation instead of inferring one from whether the model supports reasoning. Memory retention, compaction, steering triage and the safety judge request the `:thinking` suffix of their preset slot. Memory, compaction and triage request thinking off when the slot has no suffix or is unset, independent of `chat.thinkingLevel` (whose default is `low`). These choices bound auxiliary work without changing the session's saved thinking level. A model may still produce reasoning despite an off request; memory keeps text blocks from the response and accounts for reported usage. See [ai.ts](../../src/engine/ai.ts), the [memory caller](../../src/entry/orchestrator.ts) and [compaction](../../src/domains/memory/compaction/compact.ts).
 
 ## Built-in runtimes
 

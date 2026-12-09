@@ -19,9 +19,9 @@ command followed by its fix is filed by rule, and the only memory model call is
 the classifier that reads a statement you asked PanCode to remember. The
 model steps (`correct: model`, `bank: model`, `lessons: side`, `history: on`,
 `observe: on`) are opt-in. A model step runs on the active preset's `memory` slot
-when it sets one ([Presets](configuration-and-connections.md#presets)), else on the independent
-`context.memory.connection` and `context.memory.model` route when both are set, and
-on the active chat route (`chat.connection` and `chat.model`) when neither is. With
+when it sets one ([Presets](configuration-and-connections.md#presets)), and on the
+active chat route (`chat.connection` and `chat.model`) when the slot is unset or its
+model is not loaded. With
 no route, memory stays in the rules tier. Disabling
 `context.memory.enabled` removes observation, bank writes, model resolution,
 reminders, the `# Memory` section, the `memory_note` tool's writes, handoff
@@ -552,9 +552,6 @@ All keys live under `context.memory` in `settings.yaml` (`src/core/defaults.ts`,
 | --- | --- | --- | --- |
 | `context.memory.enabled` | `true` | | Enables observation, task bank writes, and reminder injection. `false` is the kill switch for the whole plane. |
 | `context.memory.sideShare` | `0.15` | `0` | Caps automatic memory model calls at a share of the session's main output. See [Background budget](#background-budget). `0` removes the cap. |
-| `context.memory.thinkingLevel` | `off` | | Thinking level of the memory side call. `off` sends no reasoning request. |
-| `context.memory.connection` | `null` | | Connection for a dedicated background model route. A value that names no configured connection resets to `null`. With `connection` and `model` both unset, the model tier runs on the active chat route. |
-| `context.memory.model` | `null` | | Wire model on that connection. Cleared when `connection` is unset; defaults to the connection's `defaultModel` when `connection` is set and `model` is not. |
 | `context.memory.cadenceToolCalls` | `10` | `2` | Minimum completed-tool interval between background interventions. |
 | `context.memory.trajectorySteps` | `8` | `1` | Completed tool-trajectory window analyzed during background evaluation. |
 | `context.memory.maxOutputTokens` | `2000` | `1` | Bounds the rendered memory-bank context, the ordinary policy-model completion, and the reminder (4 characters per token). An always-on-thinking model receives twice this value and at least `4000` tokens, within the model's own output cap, so it can still reach the strict envelope. |
@@ -704,8 +701,8 @@ restoration belong to the rules tier and need no model.
 ## Cost and defaults
 
 The rules tier is enabled by `context.memory.enabled` and makes no model calls.
-The LLM tier resolves its route from `context.memory.connection` and
-`context.memory.model`. With both unset it follows the live chat route: each
+The LLM tier runs on the active preset's `memory` slot. With the slot unset it
+follows the live chat route: each
 step uses whatever `chat.connection` and `chat.model` are at that moment, so memory
 tokens are billed to the chat model unless memory has its own route. The rules tier
 answers alone when no chat route is configured, and under the default
@@ -723,9 +720,9 @@ gateway URL alone does not imply one request slot or one physical server.
 
 ### Dedicated routing, chat fallback and endpoint capacity
 
-PanCode uses the explicitly configured memory connection and model when both are
-set. With neither set, it uses the active chat route. When an explicit route is
-known unavailable, it uses the active chat route for that step. A step is skipped
+PanCode uses the active preset's `memory` slot when it is set. With no slot, it
+uses the active chat route. When the slot's route is known unavailable, or its
+model is not loaded, it uses the active chat route for that step. A step is skipped
 entirely when the endpoint has no request capacity left.
 
 <details>
@@ -847,8 +844,8 @@ the next cadence tick or turn end decides again.
 ## Choosing a background model
 
 Memory reads a trajectory and writes a bounded envelope. A small model can reduce
-latency and resource use. PanCode requests `context.memory.thinkingLevel` for
-the memory route, and the default `off` sends no reasoning request.
+latency and resource use. PanCode requests the `memory` slot's `:thinking` level
+for the memory route, and a slot without one asks for thinking off.
 
 The off request depends on runtime and model metadata: llama.cpp reads
 `chat_template_kwargs.enable_thinking`, and LM Studio reads `reasoning_effort`,
@@ -861,8 +858,9 @@ discards reasoning blocks and keeps the envelope; the output budget allows room
 for a reasoning preamble.
 
 No dedicated memory model is selected by default, so memory uses the chat model.
-Set `context.memory.connection` and `context.memory.model` to move it to a smaller
-model. The role uses the same connection machinery as chat and workers, so its model
+Set the active preset's `memory` slot to move it to a smaller model. A slot whose
+model the connection's last probe saw as not loaded is refused, and the step runs
+on the chat route instead; `/preset` shows which route each role resolves to. The role uses the same connection machinery as chat and workers, so its model
 can be local, remote, or shared with chat when request capacity permits. Local co-residency requires the models, KV caches, and
 parallel slots to fit available memory.
 
@@ -891,10 +889,10 @@ context:
     timeoutMs: 60000
 ```
 
-With `context.memory.connection` and `context.memory.model` unset, a memory model step runs on
-the active chat route. `/memory` shows `Memory route:` with `chat route (no memory
-model set)` and the connection and model in use, and the route line in the system
-prompt reads `memory =chat (no memory model set)`. Set `context.memory.enabled:
+With no `memory` slot in the active preset, a memory model step runs on the active
+chat route. `/memory` shows `Route source: chat` with the connection and model in
+use, and the route line in the system prompt reads `memory =chat (no memory model
+set)`. Set `context.memory.enabled:
 false` for no memory model calls at all.
 
 `/memory` opens on eligible lessons and also shows the current tier, last
@@ -906,12 +904,12 @@ reaches the transcript. It carries counts and outcomes only, never bank or
 trajectory text.
 
 `/settings` exposes controls for every key above, with shorter operator-facing
-row labels. The saved background-memory connection is the Memory connection row in
-Settings → Context and memory, independent of the chat connection and the fleet default.
-The memory connection and model belong to the session's live routing: a change made in
-the running session applies at once and is saved for new sessions, while an external
-edit to `settings.yaml` changes the default for new sessions only. Each step
-resolves its route from those effective settings when it starts.
+row labels. The memory route is the active preset's `memory` slot, independent of
+the chat connection and the fleet default. Set it in `settings.yaml`, with
+`pancode configure --section context`, or by asking Panos, which changes
+`presets.<name>.memory` after you approve the diff. `/preset <name>` switches the
+running session to another preset's slots at once. Each step resolves its route
+from the effective settings when it starts.
 
 An example gateway topology keeps the three backend routes distinct:
 
@@ -969,9 +967,9 @@ bounds the visible reminder and ordinary completion budget but does not change
 the background model's strict output grammar.
 
 For an immediate kill switch, set `context.memory.enabled` to `false` in
-`/settings`. Removing the background connection instead returns the role to the active
-chat route and keeps the model tier running; choosing **Chat route (no memory model
-set)** in the Memory connection picker does the same.
+`/settings`. Removing the preset's `memory` slot instead returns the role to the active
+chat route and keeps the model tier running; choosing **Chat route · no memory
+model set** in `pancode configure` does the same.
 
 ## Where what the tier writes ends up
 

@@ -293,8 +293,8 @@ than your user settings:
   sandbox, open Unix sockets in it, change the unattended timeout, change the
   judge's rules or switch it off, or set yolo's confinement or accept yolo for
   you.
-  It may point the judge, with `safety.judge.connection`, at another
-  connection your user settings declare.
+  Its preset may point the `judge` slot at another connection your user
+  settings declare.
 
 An ignored key is reported as a settings issue. A project `safety.yaml` can
 add its own rules: commands that run without asking, and paths that stay
