@@ -57,8 +57,18 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		description: "Show the context window, or manage session and project context",
 		group: "Model and context",
-		kinds: ["context-view", "compact", "context-recover", "context-recall", "init", "context-clear", "context-refresh"],
+		kinds: [
+			"context-view",
+			"context-board",
+			"compact",
+			"context-recover",
+			"context-recall",
+			"init",
+			"context-clear",
+			"context-refresh",
+		],
 		subcommandDescriptions: {
+			board: "Show or hide the context board beside the fullscreen transcript",
 			compact: "Shrink the session context to free room",
 			recover: "Resume a paused handoff by reducing or delivering it",
 			recall: "Bring back a result evicted from context",
@@ -68,6 +78,7 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		args: {
 			subcommands: {
+				board: {},
 				compact: { positionals: [...COMPACT_POSITIONALS] },
 				recover: {
 					positionals: [
@@ -92,6 +103,8 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		fromArgs(parsed) {
 			if (parsed.error) return { kind: "usage-error", command: "context", reason: parsed.error };
 			switch (parsed.subcommand) {
+				case "board":
+					return { kind: "context-board" };
 				case "compact":
 					return { kind: "compact", instructions: parsed.rest };
 				case "recover": {
@@ -138,6 +151,14 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				case "context-view":
 					ctx.openContextView?.();
 					return;
+				case "context-board": {
+					// Only the terminal interface draws the board; headless and ACP hosts leave the toggle unwired.
+					const refusal = ctx.toggleContextBoard
+						? ctx.toggleContextBoard()
+						: "The context board shows in the terminal interface.";
+					if (refusal) ctx.notice("info", refusal);
+					return;
+				}
 				case "compact":
 					ctx.runCompact(command.instructions);
 					return;

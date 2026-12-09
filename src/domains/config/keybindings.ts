@@ -128,14 +128,14 @@ export const PANCODE_APP_KEYBINDINGS = {
 		repeat: false,
 		leader: "h",
 	},
+	// Unbound until the keyboard spec assigns it; `/context board` opens it meanwhile.
 	"pancode.context.board": {
-		defaultKeys: "alt+w",
+		defaultKeys: [],
 		label: "Context board",
 		description: "Show or hide the context board beside the fullscreen transcript",
 		scope: "composer",
 		kind: "toggle",
 		repeat: false,
-		leader: "w",
 	},
 	"pancode.status.toggle": {
 		defaultKeys: "alt+u",

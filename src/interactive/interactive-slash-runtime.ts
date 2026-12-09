@@ -206,6 +206,7 @@ export interface InteractiveSlashRuntimeDeps {
 	 */
 	runCouncilDispatch?: SlashCommandContext["runCouncilDispatch"];
 	openContextView: () => void;
+	toggleContextBoard: () => string | null;
 	openTasks: () => void;
 	openDecisions: () => void;
 	openMemory: () => void;

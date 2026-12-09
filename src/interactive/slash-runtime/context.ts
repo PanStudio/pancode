@@ -127,6 +127,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		...(deps.getSettings ? { getWorkerRosters: () => deps.getSettings?.().fleet.rosters ?? {} } : {}),
 		...(deps.runCouncilDispatch ? { runCouncilDispatch: deps.runCouncilDispatch } : {}),
 		openContextView: deps.openContextView,
+		toggleContextBoard: deps.toggleContextBoard,
 		openTasks: deps.openTasks,
 		openDecisions: deps.openDecisions,
 		...(userTasks

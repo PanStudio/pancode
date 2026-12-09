@@ -371,6 +371,14 @@ function newMainBreaks(view: TelemetryView, cache: CacheReportV1, seen: Set<stri
 	return fresh.filter((entry) => main.has(entry.attemptId));
 }
 
+/** Show or hide the board; what stops it showing when it cannot, for the operator. */
+export function toggleContextBoard(board: ContextBoard | null): string | null {
+	if (board?.toggle()) return null;
+	return board
+		? "The context board needs a wider terminal."
+		: "The context board shows beside the fullscreen transcript: set interface.mode to fullscreen.";
+}
+
 export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	let shown = false;
 	let state = emptyState();
