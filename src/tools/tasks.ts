@@ -46,14 +46,14 @@ const STATUS_MARK: Record<TaskBoardTask["status"], string> = {
 
 /** The goal thread the current session belongs to; the host wires it so this tool never imports the store. */
 export interface TasksThreadPort {
-	/** The current session's bound goal, its members this session may see, its projected row and the caller's MemberRef; null without a session. Throws on a malformed record. */
-	read(): {
+	/** The current session's bound goal, its visible members, its row projected with linked evidence and the caller's MemberRef; null without a session. Rejects on a malformed record. */
+	read(): Promise<{
 		thread: Thread;
 		members: readonly SessionMeta[];
 		row: ThreadRow;
 		evidence: Evidence | null;
 		member: MemberRef;
-	} | null;
+	} | null>;
 	/** Why settling now is refused (live work, operator input outstanding, another member busy), or null. */
 	busy(row: ThreadRow): string | null;
 	/** Persist Settled for `expected`; revalidates under the store lock and throws when stale. */
@@ -504,7 +504,7 @@ const THREAD_KEYS: ReadonlySet<string> = new Set(["action", "scope", "note"]);
 const NO_GOAL = "tasks: no goal is bound to this session";
 const SETTLE_OPTIONS = { settle: "Settle this goal", keep: "Keep it open" } as const;
 
-type ThreadRead = NonNullable<ReturnType<TasksThreadPort["read"]>>;
+type ThreadRead = NonNullable<Awaited<ReturnType<TasksThreadPort["read"]>>>;
 
 function threadDetails(action: "list" | "done", thread: Thread, state: string): Record<string, unknown> {
 	return { scope: "thread", action, threadId: thread.id, revision: thread.revision, state };
@@ -580,7 +580,7 @@ async function runThreadScope(
 	}
 	let first: ThreadRead | null;
 	try {
-		first = port.read();
+		first = await port.read();
 	} catch (error) {
 		return { kind: "error", message: `tasks: could not read the goal: ${errorMessage(error)}` };
 	}
@@ -631,7 +631,7 @@ async function runThreadScope(
 		return { kind: "error", message: `tasks: goal ${title} was not settled: ${answer.refused}; nothing changed` };
 	}
 	try {
-		const fresh = port.read();
+		const fresh = await port.read();
 		const same =
 			fresh !== null &&
 			fresh.thread.id === first.thread.id &&
