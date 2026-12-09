@@ -66,6 +66,7 @@ import {
 	fitHintEntryList,
 	type GrowableBody,
 	type HintEntry,
+	keyLegendRows,
 	type RowBudgetedBody,
 	windowRows,
 } from "./overlay-frame.js";
@@ -81,7 +82,6 @@ import {
 	sectionRule,
 	widthClass,
 } from "./theme/index.js";
-import { keyName } from "./theme/labels.js";
 import { skinEpoch } from "./theme/tokens.js";
 import { balanceWorkPage, roomyWorkPage, WORK_CARD_GAP, WORK_CARD_ROWS, workPageDeck } from "./work-page.js";
 import { compactQuantity, completedRunMark } from "./worker-activity.js";
@@ -956,27 +956,10 @@ function droppedKeyRows(entries: ReadonlyArray<HintEntry>, width: number, esc: H
 	const all: HintEntry[] = [...entries, esc];
 	// The frame fits its rail into the body's width less one cell.
 	const { kept } = fitHintEntryList(all, width - 1);
-	const dropped = all.filter((entry) => !kept.includes(entry) && entry.key !== GLYPH.upDown);
-	if (dropped.length === 0) return [];
-	const theme = pancodeTheme();
-	// Keys wrap between entries, never inside one, so a narrow board names every key it takes. Each row sits flush
-	// right, over the rail's own keys, so the two read as one key rail in two rows rather than as loose body text.
-	const room = Math.max(1, width - 1);
-	const rows: string[] = [];
-	let current = "";
-	for (const entry of dropped) {
-		const unit = `[${keyName(entry.key)}] ${entry.short ?? entry.verb}`;
-		const joined = current.length === 0 ? unit : `${current}${SEP}${unit}`;
-		if (current.length > 0 && visibleWidth(joined) > room) {
-			rows.push(current);
-			current = unit;
-		} else current = joined;
-	}
-	if (current.length > 0) rows.push(current);
-	return rows.map((row) => {
-		const shown = truncateToWidth(row, room, GLYPH.ellipsis, false);
-		return `${" ".repeat(Math.max(0, room - visibleWidth(shown)))}${theme.fg("keyboardHint", shown)}`;
-	});
+	return keyLegendRows(
+		all.filter((entry) => !kept.includes(entry) && entry.key !== GLYPH.upDown),
+		width,
+	);
 }
 
 type InlineSteerState =

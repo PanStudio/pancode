@@ -696,6 +696,35 @@ export function buildHint(entries: ReadonlyArray<HintEntry>, esc: OverlayEscVerb
 }
 
 /**
+ * The keys a page's rail dropped, as body rows above it: the one legend every page and rail menu draws, so a key the
+ * rail has no room for is still on screen when the body has a row. Keys wrap between entries, never inside one, and
+ * each row sits flush right, over the rail's own keys, so the two read as one key rail rather than as loose body text.
+ */
+export function keyLegendRows(
+	dropped: ReadonlyArray<HintEntry>,
+	width: number,
+	maxRows = Number.POSITIVE_INFINITY,
+): string[] {
+	const room = Math.max(1, width - 1);
+	const rows: string[] = [];
+	let current = "";
+	for (const entry of dropped) {
+		const unit = `[${keyName(entry.key)}] ${entry.short ?? entry.verb}`;
+		const joined = current.length === 0 ? unit : `${current}${HINT_SEP}${unit}`;
+		if (current.length > 0 && visibleWidth(joined) > room) {
+			rows.push(current);
+			current = unit;
+		} else current = joined;
+	}
+	if (current.length > 0) rows.push(current);
+	const theme = pancodeTheme();
+	return rows.slice(0, maxRows).map((row) => {
+		const shown = truncateToWidth(row, room, GLYPH.ellipsis, false);
+		return `${" ".repeat(Math.max(0, room - visibleWidth(shown)))}${theme.fg("keyboardHint", shown)}`;
+	});
+}
+
+/**
  * Build a hint that narrows itself, for `showPancodeOverlayFrame`'s `footerHint`.
  *
  * The returned function takes the box's inner width, which is what the frame

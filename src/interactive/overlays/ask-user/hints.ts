@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DecisionPresentation } from "../../../domains/safety/decision-presentation.js";
-import {
-	getKeybindings,
-	stripTerminalSequences,
-	type TUI,
-	visibleWidth,
-	wrapTextWithAnsi,
-} from "../../../engine/tui.js";
+import { getKeybindings, stripTerminalSequences, type TUI, visibleWidth } from "../../../engine/tui.js";
 import type { AskUserAnswer, AskUserQuestion } from "../../../tools/ask-user.js";
 import { type EscapeLayers, escapeHintEntry } from "../../escape-layers.js";
 import { formatKeyLabel } from "../../keybinding-manager.js";
-import { fitHintEntries, fitHintEntryList, type HintEntry } from "../../overlay-frame.js";
-import { GLYPH, pancodeTheme } from "../../theme/index.js";
+import { fitHintEntries, fitHintEntryList, type HintEntry, keyLegendRows } from "../../overlay-frame.js";
+import { GLYPH } from "../../theme/index.js";
 import { type QuestionState, SEP } from "../ask-user-model.js";
 
 /** The key that moves between a round's questions, spelled once for the rail, the legend and the position row. */
@@ -87,9 +81,7 @@ export function renderKeyLegend(ctx: AskUserHintState, width: number, maxRows: n
 	const dropped = entries
 		.filter((entry) => !kept.includes(entry) && entry.key !== OPTION_MOVE_KEY)
 		.sort((left, right) => Number(givesWayFirst(right)) - Number(givesWayFirst(left)));
-	if (dropped.length === 0) return [];
-	const text = fitHintEntries(dropped, Math.max(1, width * maxRows - (maxRows - 1) * 8));
-	return wrapTextWithAnsi(pancodeTheme().fg("keyboardHint", text), width).slice(0, maxRows);
+	return keyLegendRows(dropped, width, maxRows);
 }
 
 export function scrollIndicator(above: number, total: number, viewRows: number): string {
