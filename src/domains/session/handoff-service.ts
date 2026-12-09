@@ -34,6 +34,7 @@ import {
 	validateHandoffGoal,
 } from "./handoff.js";
 import { FLOW_RESTRICTION_ENTRY_TYPE } from "./history.js";
+import { attachToMemberGoal } from "./thread-store.js";
 
 /** How one out-of-turn extraction round ended; the chat loop's side-question outcome, structurally. */
 export type HandoffExtractionRound =
@@ -53,8 +54,8 @@ export interface HandoffServiceDeps {
 	extract(goal: string, options?: { repair?: HandoffRepairRequest }): Promise<HandoffExtractionRound>;
 	readEntries(sessionId: string): ReadonlyArray<SessionEntry>;
 	isTurnInFlight(): boolean;
-	/** The host's one session-creation path, the same hook `/new` uses. */
-	createSession?: () => void;
+	/** The host's one session-creation path, the same hook `/new` uses; a successor joins its source's goal. */
+	createSession?: (input?: { threadId?: string }) => void;
 	/** The settled decision board, which wins over extracted decisions. */
 	getDecisionBoard?: () => ReadonlyArray<DecisionLedgerEntry>;
 	/**
@@ -336,7 +337,9 @@ export function commitHandoff(
 		// The document was drawn from restricted context, and each session's ledger is the only authority for what it
 		// carries. Read before minting, and written ahead of the seed, so no document exists unlabeled.
 		restrictions = deps.readEntries(fromSessionId).filter(isFlowRestrictionEntry);
-		deps.createSession();
+		// A successor continues its source's goal explicitly; continuity is never inferred from title, time or folder.
+		const source = session.current();
+		deps.createSession(source ? { threadId: attachToMemberGoal(source) } : undefined);
 		const minted = session.current()?.id ?? null;
 		if (minted === null || minted === fromSessionId) throw new Error("the new session was not created");
 		toSessionId = minted;
