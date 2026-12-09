@@ -107,6 +107,8 @@ export interface InteractivePresentationDeps {
 	sideRail?: Component;
 	/** The context board, sharing the fullscreen transcript's rows on the right while shown. */
 	transcriptSide?: TranscriptSide;
+	/** The current thread's two-row header (`thread-header.ts`). */
+	threadHeader?: Component;
 	getLifecycleHint?: () => string | null;
 	bus: TelemetryHub;
 	providers: ProvidersContract;

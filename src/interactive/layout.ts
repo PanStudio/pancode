@@ -21,6 +21,11 @@ export interface LayoutParts {
 	chat: TranscriptComponent;
 	/** Optional managed-window left side rail (fullscreen only; never mounted in regular mode). */
 	sideRail?: Component;
+	/**
+	 * The thread header (`thread-header.ts`): above the transcript and the board beside it on the fullscreen screen,
+	 * and heading the dock on the regular screen, whose transcript is the terminal's own scrollback.
+	 */
+	threadHeader?: Component;
 	/** A panel the fullscreen transcript shares its rows with on the right while it is shown. */
 	transcriptSide?: TranscriptSide;
 	/** An extension workspace's board band; empty unless a workspace places one there. */
@@ -102,8 +107,11 @@ interface DockAwareEditor extends Component {
 /**
  * The activity line stays next to the upper input rail, below any workspace and pending bands.
  */
-function aboveEditorSlots(parts: LayoutParts): BottomRegionSlot[] {
+function aboveEditorSlots(parts: LayoutParts, fullscreen = false): BottomRegionSlot[] {
 	return [
+		...(parts.threadHeader && !fullscreen
+			? [{ id: "thread-header", component: parts.threadHeader, priority: 1, foldable: false }]
+			: []),
 		...(parts.workspace ? [{ id: "workspace", component: parts.workspace, priority: 1, foldable: false }] : []),
 		...(parts.pending ? [{ id: "pending", component: parts.pending, priority: 0, foldable: false }] : []),
 		...(parts.activity ? [{ id: "activity", component: parts.activity, priority: 0, foldable: false }] : []),
@@ -118,9 +126,9 @@ function footerStackOf(footer: LayoutParts["footer"]): ReadonlyArray<Component> 
 	return isFooterArray(footer) ? footer : [footer];
 }
 
-function bottomRegionManagerOf(parts: LayoutParts, options: LayoutOptions): BottomRegionManager {
+function bottomRegionManagerOf(parts: LayoutParts, options: LayoutOptions, fullscreen = false): BottomRegionManager {
 	return createBottomRegionManager({
-		aboveEditor: aboveEditorSlots(parts),
+		aboveEditor: aboveEditorSlots(parts, fullscreen),
 		editor: parts.editor,
 		footerStack: footerStackOf(parts.footer),
 		...(options.getTerminalRows ? { getTerminalRows: options.getTerminalRows } : {}),
@@ -373,9 +381,9 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	});
 	options.onTranscript?.(transcript);
 	const dock = new VStack();
-	const slots = aboveEditorSlots(parts);
+	const slots = aboveEditorSlots(parts, true);
 	const footerStack = footerStackOf(parts.footer);
-	const manager = bottomRegionManagerOf(parts, options);
+	const manager = bottomRegionManagerOf(parts, options, true);
 	if (options.getTerminalRows) {
 		for (const index of slots.keys()) dock.addChild(manager.createFullscreenSlot(index), { shrink: 1, minSize: 0 });
 	} else {
@@ -385,8 +393,10 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	for (const part of footerStack) dock.addChild(part, { shrink: 1, minSize: 1 });
 	const root = new VStack();
 	const row = transcriptRow(transcript, parts.transcriptSide);
+	const header = { basis: "auto", grow: 0, shrink: 0, minSize: 0 } as const;
 	if (parts.sideRail) {
 		const body = new VStack();
+		if (parts.threadHeader) body.addChild(parts.threadHeader, header);
 		body.addChild(row, FILL);
 		body.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
 		const columns = new HStack();
@@ -400,6 +410,7 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 		columns.addChild(body, { basis: 0, grow: 1, shrink: 1, minSize: 20 });
 		root.addChild(columns, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
 	} else {
+		if (parts.threadHeader) root.addChild(parts.threadHeader, header);
 		root.addChild(row, FILL);
 		root.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
 	}

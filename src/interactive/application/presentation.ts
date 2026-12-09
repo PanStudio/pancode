@@ -26,10 +26,22 @@ import { hydrateResumedSessionPresentation } from "../resumed-session-presentati
 import { createStaleBuildNotice } from "../stale-build.js";
 import { followTerminalColors } from "../terminal-color-follow.js";
 import { followTerminalRefresh } from "../terminal-refresh-follow.js";
+import { createThreadHeader } from "../thread-header.js";
 import { createYoloActivation } from "../yolo-activation.js";
 import type { ApplicationScope } from "./scope.js";
 
 const LIVE_PROMPTS_TTL_MS = 2_000;
+/** What can change the current thread's header: its sessions, titles, runs and requests. */
+const THREAD_HEADER_EVENTS = [
+	"session.reattached",
+	"session.created",
+	"session.renamed",
+	"session.title_changed",
+	"run.started",
+	"run.settled",
+	"approval.requested",
+	"approval.resolved",
+] as const;
 
 export function createAppPresentation(scope: ApplicationScope) {
 	const {
@@ -96,6 +108,31 @@ export function createAppPresentation(scope: ApplicationScope) {
 		openViews: () => scope.overlayLifecycle?.openViewOverlayState(),
 		onPanelChanged: () => tui.requestRender(),
 	});
+	const threadHeader = deps.session
+		? createThreadHeader({
+				read: (rescan) => scope.goalNav?.read(rescan).find((entry) => entry.row.current) ?? null,
+				current: () => deps.session?.current() ?? null,
+				settings: () => {
+					const settings = deps.getSettings?.();
+					return settings ? { model: settings.chat.model, autonomy: settings.safety.autonomy } : null;
+				},
+				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+				resume: async (sessionId) => {
+					const result = await scope.sidebarNav.runAction({ kind: "resume-thread", sessionId });
+					return result.kind === "workspace" && result.outcome.status === "blocked" ? result.outcome.reason : null;
+				},
+				canInteract: () => !scope.leaderArmed && scope.overlayLifecycle?.getState() === "closed",
+				notify: (text) => notify("info", text, "thread-header"),
+				requestRender: () => tui.requestRender(),
+				subscribe: (listener) => {
+					const stops = THREAD_HEADER_EVENTS.map((event) => deps.bus.subscribe(event, listener));
+					return () => {
+						for (const stop of stops) stop();
+					};
+				},
+			})
+		: null;
+	if (threadHeader) getTerminationCoordinator().onDrain(() => threadHeader.dispose());
 	const presentation = createInteractivePresentation({
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getLastCommand: () => scope.lastSlashCommand,
@@ -127,6 +164,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		...(workspaceSurfaces ? { workspaceSurfaces } : {}),
 		...(scope.sidebarRail ? { sideRail: scope.sidebarRail.component } : {}),
 		...(scope.contextBoard ? { transcriptSide: scope.contextBoard } : {}),
+		...(threadHeader ? { threadHeader: threadHeader.component } : {}),
 		// Extension statuses reach the footer once, through the workspace surfaces' status facts, which
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
 		getShutdownArmed: () => scope.shutdownArmed,

@@ -9,6 +9,7 @@
 
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { GLYPH } from "../core/glyphs.js";
 import { PRESET_SLOTS, type PresetSlot } from "../core/presets.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
@@ -189,7 +190,8 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			const level = await ask("Autonomy", "Autonomy for this thread", [...levels, "Inherit"]);
 			if (!level?.option) return;
 			const { autonomy: _autonomy, ...rest } = config;
-			next = level.option === "Inherit" ? rest : { ...rest, autonomy: level.option as NonNullable<ThreadConfig["autonomy"]> };
+			next =
+				level.option === "Inherit" ? rest : { ...rest, autonomy: level.option as NonNullable<ThreadConfig["autonomy"]> };
 		} else if (index === 2) {
 			const pin = await ask(
 				"Pin agent",
@@ -272,10 +274,10 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const configured = config !== undefined && Object.keys(config).length > 0;
 		const agents = Object.keys(config?.agents ?? {}).length;
 		const chipText = [
-			`⚙ ${modelWord(config?.routes?.chat) ?? modelWord(effective?.model) ?? "no model"}`,
+			`${GLYPH.threadConfig} ${modelWord(config?.routes?.chat) ?? modelWord(effective?.model) ?? "no model"}`,
 			config?.autonomy ?? effective?.autonomy ?? "default",
 			...(agents > 0 ? [`${agents} agent${agents === 1 ? "" : "s"}`] : []),
-		].join(" · ");
+		].join(` ${GLYPH.sep} `);
 		const chip = theme.fg(configured ? "accent" : "metadata", chipText);
 		const chipWidth = visibleWidth(chipText);
 		const glyph = railSprite(GOAL_STATE_SPRITE[row.state], "thread-header:state", asciiOnly());
@@ -289,17 +291,20 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const folders = thread.thread.resources?.folders ?? [];
 		const members = [...row.members].sort((a, b) => activity(b).localeCompare(activity(a)));
 		const currentId = deps.current()?.id;
-		const sessionSegments: Array<{ text: string; action?: HeaderAction }> = [{ text: theme.fg("metadata", "◷ ") }];
+		const sessionSegments: Array<{ text: string; action?: HeaderAction }> = [
+			{ text: theme.fg("metadata", `${GLYPH.threadSessions} `) },
+		];
 		for (const [index, meta] of members.slice(0, SESSION_CHIPS).entries()) {
 			const word = `${short(meta.id)}${live.has(meta.id) ? " live" : ""}`;
-			if (index > 0) sessionSegments.push({ text: theme.fg("separator", " · ") });
+			if (index > 0) sessionSegments.push({ text: theme.fg("separator", ` ${GLYPH.sep} `) });
 			sessionSegments.push({
 				text: theme.fg(meta.id === currentId ? "selectedOption" : "metadata", word),
 				action: { kind: "session", sessionId: meta.id },
 			});
 		}
 		const runs = row.activeRuns + row.completedRuns;
-		if (runs > 0) sessionSegments.push({ text: theme.fg("metadata", ` · ${runs} run${runs === 1 ? "" : "s"}`) });
+		if (runs > 0)
+			sessionSegments.push({ text: theme.fg("metadata", ` ${GLYPH.sep} ${runs} run${runs === 1 ? "" : "s"}`) });
 		const sessionsText = sessionSegments.map((segment) => segment.text).join("");
 		const sessionsWidth = visibleWidth(sessionsText);
 		const folderRoom = Math.max(0, width - sessionsWidth - 2);
@@ -308,7 +313,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		for (const [index, folder] of folders.entries()) {
 			const label = fitPathLabel(collapseHomePath(folder), chipRoom);
 			folderSegments.push({
-				text: `${theme.fg("workspacePath", `▣ ${label}`)}${index === 0 ? theme.fg("annotation", " (home)") : ""}  `,
+				text: `${theme.fg("workspacePath", `${GLYPH.threadFolder} ${label}`)}${index === 0 ? theme.fg("annotation", " (home)") : ""}  `,
 				action: { kind: "folder", path: folder },
 			});
 		}

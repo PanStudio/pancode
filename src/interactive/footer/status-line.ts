@@ -37,7 +37,6 @@ import { displacedLoopAlertText } from "../renderers/loop-rail.js";
 import type { AgentStatus } from "../status/index.js";
 import {
 	activityMark,
-	brandMark,
 	GLYPH,
 	hasTruecolorMotionPalette,
 	onRaisedTheme,
@@ -839,9 +838,7 @@ function renderKeyWhisperRow(
 
 	// Idle Row 2
 	const leftBudget = innerWidth >= deckWidth + 14 ? innerWidth - deckWidth - 2 : innerWidth;
-	// Waiting operator tasks keep room on the right beside a long title; with none waiting the budget is unchanged.
 	const waitingInbox = operatorInboxBrief(theme, state, Number.POSITIVE_INFINITY);
-	const inboxReserve = waitingInbox === null ? 0 : visibleWidth(waitingInbox) + 3;
 	let inboxInLeft = false;
 	let speedShownInLeft = false;
 	let left = "";
@@ -859,10 +856,6 @@ function renderKeyWhisperRow(
 				: ["? keys", "/usage"];
 		left = openItems.map((item) => theme.fg("keyboardHint", item)).join(sep);
 		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
-	} else if (state.semanticTitle?.title && width >= 80) {
-		// The title's transient state (`drafting`, `reviewing`) stays in the Deck header; idle Row 2 keeps the title.
-		const titleText = `${brandMark(theme)} ${theme.fg("fieldValue", clean(state.semanticTitle.title))}`;
-		left = truncateToWidth(titleText, Math.max(16, leftBudget - inboxReserve), GLYPH.ellipsis, false);
 	} else if (knowsBasicKeys(state.learned)) {
 		const parts: string[] = [];
 		const last = state.agent.lastTurn;
@@ -944,7 +937,7 @@ function renderKeyWhisperRow(
 			rightPrefix = truncateToWidth(provParts.join(sep), rightPrefixRoom, GLYPH.ellipsis, false);
 		}
 	}
-	if (!rightPrefix && !draftContext && !state.semanticTitle?.title && state.whisper && rightPrefixRoom >= 14) {
+	if (!rightPrefix && !draftContext && state.whisper && rightPrefixRoom >= 14) {
 		rightPrefix = truncateToWidth(theme.fg("annotation", clean(state.whisper)), rightPrefixRoom, GLYPH.ellipsis, false);
 	}
 	// Operator tasks waiting here lead the right side on every idle row, unless the left already names them.

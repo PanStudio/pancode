@@ -90,6 +90,7 @@ export function createPresentationLayout(
 			footer: scope.footer.view,
 			...(deps.sideRail ? { sideRail: deps.sideRail } : {}),
 			...(deps.transcriptSide ? { transcriptSide: deps.transcriptSide } : {}),
+			...(deps.threadHeader ? { threadHeader: deps.threadHeader } : {}),
 		},
 		{
 			mode: settings.interface?.mode ?? "regular",

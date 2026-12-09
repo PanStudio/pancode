@@ -464,14 +464,11 @@ export function renderDeckDrawer(
 		activeWorkers.length === 0 &&
 		(state.status.phase === "writing" || state.status.phase === "thinking" || state.status.phase === "waiting_model");
 
-	// Row 0: Header (`◥▼◤ PanCode · <semantic title / session / version> [· YOLO confinement]` | live status pills)
-	const liveTitle = state.semanticTitle?.title?.trim() || state.session.name?.trim() || "";
-	const liveState =
-		policy.evidence && state.semanticTitle?.state?.trim()
-			? `${sep}${theme.fg("wordmarkCode", clean(state.semanticTitle.state.trim()))}`
-			: "";
-	const sessionLabel = liveTitle
-		? `${theme.style("fieldValue", clean(liveTitle), { bold: true })}${liveState}`
+	// Row 0: Header (`◥▼◤ PanCode · <title state / version> [· YOLO confinement]` | live status pills). The goal
+	// itself lives only in the thread header above the transcript (product spec §4).
+	const liveState = policy.evidence ? state.semanticTitle?.state?.trim() : undefined;
+	const sessionLabel = liveState
+		? theme.fg("wordmarkCode", clean(liveState))
 		: theme.fg("metadata", `v${PACKAGE_VERSION}`);
 	const showYoloRow = state.session.autonomy === "yolo" && state.session.autonomyWindow !== undefined;
 	// Show autonomy once in the HUD: the YOLO window row owns autonomy + confinement when present;

@@ -8,6 +8,7 @@
  */
 
 import { userInfo } from "node:os";
+import { GLYPH } from "../../core/glyphs.js";
 import {
 	focusPantermTab,
 	isPantermControlAvailable,
@@ -43,7 +44,9 @@ export function pantermTabTitle(text: string): string {
 		.replace(/\p{Cc}+/gu, " ")
 		.replace(/\s+/gu, " ")
 		.trim();
-	return line.length <= MAX_TAB_TITLE_CHARS ? line : `${line.slice(0, MAX_TAB_TITLE_CHARS - 1).trimEnd()}…`;
+	return line.length <= MAX_TAB_TITLE_CHARS
+		? line
+		: `${line.slice(0, MAX_TAB_TITLE_CHARS - 1).trimEnd()}${GLYPH.ellipsis}`;
 }
 
 function wslUser(env: NodeJS.ProcessEnv): string | null {

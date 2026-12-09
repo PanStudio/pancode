@@ -156,6 +156,10 @@ const UNICODE_GLYPHS = {
 	// that still holds the origin column.
 	workerInternal: "·",
 	ellipsis: "…",
+	// The thread header's chips: its Panos config, each folder it works in, and its sessions.
+	threadConfig: "⚙",
+	threadFolder: "▣",
+	threadSessions: "◷",
 	// A model picked recently, in the model picker's mark column.
 	recent: "↺",
 	// Quota and resource meters: consumed and remaining cells. Heavier than the
@@ -274,6 +278,9 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	workerAgent: "*",
 	workerInternal: ".",
 	ellipsis: "...",
+	threadConfig: "*",
+	threadFolder: "#",
+	threadSessions: ">",
 	recent: "r",
 	meterFull: "#",
 	meterHalf: "-",
