@@ -67,7 +67,13 @@ import { VSCODE_IMAGES_OFF_HINT } from "../../src/interactive/renderers/tool-ima
 import { renderToolSubline } from "../../src/interactive/renderers/tool-subline.js";
 import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-entry.js";
 import { createStreamPacer, type StreamPacerSlice } from "../../src/interactive/stream-pacer.js";
-import { createPancodeTheme, formatContextPercent, GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
+import {
+	assistantMarkerGlyph,
+	createPancodeTheme,
+	formatContextPercent,
+	GLYPH,
+	pancodeTheme,
+} from "../../src/interactive/theme/index.js";
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import {
 	workerEntriesFromRunEntries,
@@ -204,7 +210,7 @@ describe("PanCode rendering invariants", () => {
 		doesNotMatch(rendered, /Suggested skill:/u);
 		strictEqual(rendered.split("/skill tdd").length, 2, rendered);
 		ok(
-			lines.some((line) => line === `${GLYPH.agent} I checked the tests first.`),
+			lines.some((line) => line === `${assistantMarkerGlyph()} I checked the tests first.`),
 			rendered,
 		);
 		ok(rendered.indexOf("I checked the tests first.") < rendered.indexOf("Now the failing test."), rendered);
@@ -231,7 +237,7 @@ describe("PanCode rendering invariants", () => {
 		style = "compact";
 		const folded = plainRender(panel);
 		doesNotMatch(folded, /private reasoning body/u);
-		match(folded, /Thinking · \/view/u);
+		match(folded, /^│ Thinking$/mu);
 		match(folded, /tool-command/u);
 	});
 
@@ -293,7 +299,8 @@ describe("PanCode rendering invariants", () => {
 		panel.applyEvent({ type: "agent_end", messages } as never);
 		return plainRender(panel, 100);
 	};
-	const markerRows = (rendered: string) => rendered.split("\n").filter((row) => row.startsWith("│ Thinking · /views"));
+	const markerRows = (rendered: string) =>
+		rendered.split("\n").filter((row) => /^│ Thinking(?: · \d+ tokens)?$/u.test(row));
 
 	it("folds a thinking model's explorations across its reasoning in Compact, one marker per run", () => {
 		const rendered = thinkingTurn("compact", [
@@ -304,13 +311,9 @@ describe("PanCode rendering invariants", () => {
 		]);
 		// One fold for the three explorations: the reasoning between them does not split it.
 		strictEqual(rendered.match(/explored/gu)?.length, 1, rendered);
-		match(rendered, /^▸ explored 2 files, 1 search {2,}✓$/mu);
+		match(rendered, /^▸ explored 2 files, 1 search$/mu);
 		// A marker ahead of the fold, one ahead of the command, and one ahead of the answer.
-		deepStrictEqual(markerRows(rendered), [
-			"│ Thinking · /views",
-			"│ Thinking · /views",
-			"│ Thinking · /views · 200 tokens",
-		]);
+		deepStrictEqual(markerRows(rendered), ["│ Thinking", "│ Thinking", "│ Thinking · 200 tokens"]);
 		ok(rendered.indexOf("· 200 tokens") < rendered.indexOf("The jitter was real randomness."), rendered);
 	});
 
@@ -321,32 +324,33 @@ describe("PanCode rendering invariants", () => {
 		]);
 		strictEqual(rendered.match(/explored/gu)?.length, 1, rendered);
 		const rows = rendered.split("\n");
-		const marker = rows.findIndex((row) => row.startsWith("│ Thinking · /views"));
+		const marker = rows.indexOf("│ Thinking");
 		ok(marker >= 0 && marker < rows.findIndex((row) => row.startsWith("▸ explored")), rendered);
 		// The answer's own reasoning keeps its marker, which carries the turn's count.
-		deepStrictEqual(markerRows(rendered), ["│ Thinking · /views", "│ Thinking · /views · 80 tokens"]);
+		deepStrictEqual(markerRows(rendered), ["│ Thinking", "│ Thinking · 80 tokens"]);
 	});
 
-	it("shows Standard's reasoning tail before PanCode's words and one excerpt row before an action", () => {
+	it("shows Standard's unified reasoning rail before actions and PanCode's words", () => {
 		const rendered = thinkingTurn("standard", [
 			["read the module", "read"],
 			["the test is next", null],
 			["run it", "bash"],
 		]);
-		// Reasoning ahead of an action keeps one row of its words, never the bare marker (bt-11 b).
+		// Reasoning ahead of an action keeps its words, never the bare marker (bt-11 b).
 		deepStrictEqual(markerRows(rendered), []);
 		match(rendered, /│ Thinking · read the module\n\n▸ read src\/retry\.js/u);
-		// Stretches of reasoning that nothing visible separates are one run and one row.
-		match(rendered, /\n│ Thinking · the test is next run it\n\n\$ Panos ran `npm test`/u);
-		const long = thinkingTurn("standard", [[`Plan first.\n\nI will read ${"the module ".repeat(20)}`, "read"]]);
-		match(long, /\n│ Thinking · I will read the module the module .*…\n\n▸ read/u);
-		match(rendered, /│ Thinking · summarize the cause\n\n■ The jitter was real randomness\./u);
+		// Stretches of reasoning that nothing visible separates merge under one thinking rail.
+		match(rendered, /\n│ Thinking · the test is next\n│ run it\n\n\$ Panos ran `npm test`/u);
+		match(
+			rendered,
+			new RegExp(`│ Thinking · summarize the cause\\n\\n${assistantMarkerGlyph()} The jitter was real randomness\\.`, "u"),
+		);
 		// A cut stretch after an action keeps its label on the hint row that replaced its first row (bt-11 i).
 		const cut = thinkingTurn("standard", [
 			["read the module", "read"],
 			[Array.from({ length: 12 }, (_, line) => `step ${line} of the plan`).join("\n"), null],
 		]);
-		match(cut, /\n│ Thinking · … \d+ rows · \/views\n│ step/u);
+		match(cut, /\n│ Thinking · … \d+ rows\n│ step/u);
 		const detailed = thinkingTurn("detailed", [["read the module", "read"]]);
 		match(detailed, /│ Thinking · read the module\n\n▸ read src\/retry\.js/u);
 	});
@@ -3157,8 +3161,8 @@ describe("transcript block grammar", () => {
 			// A lone search renders flat rather than wrapping, so Compact and Standard stack it right ahead of git status.
 			strictEqual(git, grep + (style === "detailed" ? 5 : 1), rows.join("\n"));
 			strictEqual(rows[found - 1], "", "resumed prose is separated from the actions");
-			ok(rows[reading]?.startsWith(`${GLYPH.agent} `));
-			ok(rows[found]?.startsWith(`${GLYPH.agent} `), "every prose block carries the agent glyph");
+			ok(rows[reading]?.startsWith(`${assistantMarkerGlyph()} `));
+			ok(rows[found]?.startsWith(`${assistantMarkerGlyph()} `), "every prose block carries the agent glyph");
 			doesNotMatch(rows.join("\n"), /path ›|pattern ›/u);
 		});
 	}
@@ -3485,7 +3489,7 @@ describe("transcript block grammar", () => {
 		const notice = rows.findIndex((row) => row.includes("a notice between the call and its card"));
 		ok(call >= 0 && card > call && card < notice, rows.join("\n"));
 		// The card states the run, so the call drops its task and its receipt body.
-		strictEqual(rows[call], `${GLYPH.workerAgent} delegated to reviewer · 5ms`, rows.join("\n"));
+		match(rows[call] ?? "", new RegExp(`^${GLYPH.workerAgent} delegated to reviewer {2,}5ms$`, "u"), rows.join("\n"));
 		doesNotMatch(rows.join("\n"), /review the diff/u);
 		// A call from an earlier turn keeps its row; a card for it lands at the tail.
 		panel.appendUser("Something else");
@@ -3504,7 +3508,11 @@ describe("transcript block grammar", () => {
 			80,
 			policy,
 		).map(stripTerminalSequences);
-		deepStrictEqual(bash, ["$ ran `pnpm test` · 6 lines ✓", ...output.map((line) => `  │ ${line}`)]);
+		match(bash[0] ?? "", /^\$ ran `pnpm test` {2,}6 lines$/u);
+		deepStrictEqual(
+			bash.slice(1),
+			output.map((line) => `  │ ${line}`),
+		);
 		const edit = {
 			toolCallId: "e",
 			toolName: "edit",
@@ -3514,7 +3522,7 @@ describe("transcript block grammar", () => {
 		};
 		for (const style of ["compact", "standard", "detailed"] as const) {
 			const plain = stripTerminalSequences(renderToolPreview(edit, 80, transcriptDetail(style)).join("\n"));
-			match(plain, /edited src\/a\.ts · \+2 -1/u);
+			match(plain, /edited src\/a\.ts {2,}\+2 -1/u);
 			doesNotMatch(plain, /OLD_PAYLOAD|NEW_PAYLOAD/u);
 		}
 		const formingEdit = {
@@ -3601,7 +3609,7 @@ describe("transcript block grammar", () => {
 		};
 		const render = (style: OutputStyle) =>
 			stripTerminalSequences(renderToolPreview(load, 90, transcriptDetail(style)).join("\n"));
-		match(render("compact"), /loaded skill test-hygiene · by model · drifted ✓/u);
+		match(render("compact"), /loaded skill test-hygiene {2,}by model · drifted$/mu);
 		const gatewayLoad = {
 			...load,
 			toolName: "gateway",
@@ -3611,13 +3619,13 @@ describe("transcript block grammar", () => {
 		const viaGateway = stripTerminalSequences(
 			renderToolPreview(gatewayLoad, 110, transcriptDetail("standard")).join("\n"),
 		);
-		match(viaGateway, /loaded skill test-hygiene · by model · drifted/u);
+		match(viaGateway, /loaded skill test-hygiene {2,}by model · drifted/u);
 		match(viaGateway, /narrows tools to read/u);
 		doesNotMatch(viaGateway, /via gateway/u);
 		doesNotMatch(render("compact"), /narrows|Keep tests deterministic|1 section/u);
 		// Standard nests the surface the skill declares, then what it is for.
 		for (const style of ["standard", "detailed"] as const) {
-			match(render(style), /✓\n {2}│ narrows tools to read\n {2}│ Keep tests deterministic\./u);
+			match(render(style), /by model · drifted\n {2}│ narrows tools to read\n {2}│ Keep tests deterministic\./u);
 			doesNotMatch(render(style).split("\n")[0] ?? "", /narrows/u);
 		}
 		const excluding = {
@@ -3918,44 +3926,44 @@ describe("tool classes", () => {
 		const head = (toolName: string, args: Record<string, unknown>) =>
 			stripTerminalSequences(renderToolSubline(settled(toolName, args, text("ok")), 200)[0] ?? "");
 		const cases: Array<[string, Record<string, unknown>, string]> = [
-			["steer", { run_id: "r1", action: "cancel" }, `${GLYPH.workerAgent} canceled run r1 ✓`],
-			["monitor", { mode: "wait", run_id: "r1" }, `${GLYPH.workerAgent} waited on run r1 ✓`],
-			["monitor", { mode: "collect", batch_id: "b7" }, `${GLYPH.workerAgent} collected batch b7 ✓`],
-			["dispatch", { list: true }, `${GLYPH.workerAgent} listed fleet agents ✓`],
+			["steer", { run_id: "r1", action: "cancel" }, `${GLYPH.workerAgent} canceled run r1`],
+			["monitor", { mode: "wait", run_id: "r1" }, `${GLYPH.workerAgent} waited on run r1`],
+			["monitor", { mode: "collect", batch_id: "b7" }, `${GLYPH.workerAgent} collected batch b7`],
+			["dispatch", { list: true }, `${GLYPH.workerAgent} listed fleet agents`],
 			[
 				"dispatch",
 				{ mode: "council", roster: "design", task: "Own the clock?" },
-				`${GLYPH.workerAgent} delegated a council of design: Own the clock? ✓`,
+				`${GLYPH.workerAgent} delegated a council of design: Own the clock?`,
 			],
 			[
 				"dispatch",
 				{ tasks: ["a", "b", "c"], mode: "pipeline", detach: true },
-				`${GLYPH.workerAgent} delegated 3 tasks as a pipeline ✓`,
+				`${GLYPH.workerAgent} delegated 3 tasks as a pipeline`,
 			],
-			["data", { op: "select", path: "runs.csv", limit: 5 }, `${GLYPH.toolHeader} selected from runs.csv ✓`],
+			["data", { op: "select", path: "runs.csv", limit: 5 }, `${GLYPH.toolHeader} selected from runs.csv`],
 			[
 				"web_fetch",
 				{ url: "https://api.example.com/v1/items", method: "POST" },
-				`${GLYPH.classNetwork} sent api.example.com/v1/items ✓`,
+				`${GLYPH.classNetwork} sent api.example.com/v1/items`,
 			],
-			["verify", {}, `${GLYPH.classExecute} listed checks ✓`],
-			["git", { op: "diff", path: "src/a.ts", cached: true }, `${GLYPH.classExecute} ran git diff src/a.ts ✓`],
+			["verify", {}, `${GLYPH.classExecute} listed checks`],
+			["git", { op: "diff", path: "src/a.ts", cached: true }, `${GLYPH.classExecute} ran git diff src/a.ts`],
 			[
 				"run_script",
 				{ interpreter: "python3", script: "probe.py", args: ["--n", "5"] },
-				`${GLYPH.classExecute} ran \`python3 probe.py --n 5\` ✓`,
+				`${GLYPH.classExecute} ran \`python3 probe.py --n 5\``,
 			],
 			[
 				"ledger",
 				{ action: "post", kind: "finding", path: "src/a.ts", line: 12 },
-				`${GLYPH.classKnowledge} consulted ledger post finding src/a.ts:12 ✓`,
+				`${GLYPH.classKnowledge} consulted ledger post finding src/a.ts:12`,
 			],
-			["context", { scope: "skills", query: "profiling" }, `${GLYPH.classKnowledge} consulted skills \`profiling\` ✓`],
-			["grep", { pattern: "x", ignore_case: true }, `${GLYPH.toolHeader} searched for \`x\` ✓`],
+			["context", { scope: "skills", query: "profiling" }, `${GLYPH.classKnowledge} consulted skills \`profiling\``],
+			["grep", { pattern: "x", ignore_case: true }, `${GLYPH.toolHeader} searched for \`x\``],
 			[
 				"artifact",
 				{ kind: "plan", title: "Retry design", path: "docs/plan.md", content: "…" },
-				`${GLYPH.classMutate} wrote plan "Retry design" to docs/plan.md ✓`,
+				`${GLYPH.classMutate} wrote plan "Retry design" to docs/plan.md`,
 			],
 		];
 		for (const [toolName, args, expected] of cases) strictEqual(head(toolName, args), `${expected} · 42ms`, toolName);
@@ -4003,7 +4011,7 @@ describe("tool classes", () => {
 				{ isError: true, durationMs: 4_100 },
 			),
 		);
-		strictEqual(failed[0], `${GLYPH.classExecute} ran \`pnpm run lint\` · exit 1 · 4.1s ✗`);
+		match(failed[0] ?? "", new RegExp(`^\\${GLYPH.classExecute} ran \`pnpm run lint\` {2,}exit 1 · 4\\.1s ✗$`, "u"));
 		strictEqual(failed.join("\n").match(/exit 1|exited with code|command failed/gu)?.length, 1, failed.join("\n"));
 		match(failed.join("\n"), /│ src\/a\.ts:1:1 lint\/style\/useTemplate/u);
 		// The main agent's error path delivers only text; a status that carries the diagnosis keeps it.
@@ -4012,7 +4020,7 @@ describe("tool classes", () => {
 				isError: true,
 			}),
 		);
-		match(missing[0] ?? "", /· exit 127 ✗$/u);
+		match(missing[0] ?? "", / {2,}exit 127 ✗$/u);
 		deepStrictEqual(missing.slice(1), ["  │ pnpm: not found"]);
 		// A silent command's status says only the exit again, and its size is the status text's, not output's.
 		const silent = rows(
@@ -4027,7 +4035,11 @@ describe("tool classes", () => {
 				{ isError: true, durationMs: 73 },
 			),
 		);
-		deepStrictEqual(silent, [`${GLYPH.classExecute} ran \`node -e 'process.exit(3)'\` · exit 3 ✗`]);
+		strictEqual(silent.length, 1);
+		match(
+			silent[0] ?? "",
+			new RegExp(`^\\${GLYPH.classExecute} ran \`node -e 'process\\.exit\\(3\\)'\` {2,}exit 3 ✗$`, "u"),
+		);
 	});
 
 	it("states an exit code only when the result carries one", () => {
@@ -4046,8 +4058,8 @@ describe("tool classes", () => {
 				{ isError: true },
 			),
 		);
-		deepStrictEqual(failed, [
-			`${GLYPH.classMutate} edit failed src/a.ts ✗ failed`,
+		match(failed[0] ?? "", new RegExp(`^${GLYPH.classMutate} edit failed src/a\\.ts {2,}✗ failed$`, "u"));
+		deepStrictEqual(failed.slice(1), [
 			"  │ oldText › OLD",
 			"  │ newText › NEW",
 			"  │ edit: oldText not found in src/a.ts.",
@@ -4057,7 +4069,7 @@ describe("tool classes", () => {
 				isError: true,
 			}),
 		);
-		match(failedTask[0] ?? "", /completing task t1 ✗ failed$/u);
+		match(failedTask[0] ?? "", /completing task t1 {2,}✗ failed$/u);
 	});
 
 	it("names a web row's host and path tail, never the whole URL, and states its format once", () => {
@@ -4068,9 +4080,13 @@ describe("tool classes", () => {
 				text("## AbortSignal", { status: 200, format: "markdown", bytesRead: 12_431 }),
 			),
 		);
-		deepStrictEqual(fetched, [`${GLYPH.classNetwork} fetched nodejs.org/api/globals.html · 200 · markdown · 12.1KB ✓`]);
+		strictEqual(fetched.length, 1);
+		match(
+			fetched[0] ?? "",
+			new RegExp(`^${GLYPH.classNetwork} fetched nodejs\\.org/api/globals\\.html {2,}200 · markdown · 12\\.1KB$`, "u"),
+		);
 		const issue = settled("web_fetch", { url: "https://github.com/PanStudio/pancode/issues/412" }, text("# issue"));
-		match(rows(issue, "standard", 100)[0] ?? "", /fetched github\.com\/PanStudio\/pancode\/issues\/412 /u);
+		match(rows(issue, "standard", 100)[0] ?? "", /fetched github\.com\/PanStudio\/pancode\/issues\/412$/u);
 		// At 40 columns the label shortens to the path tail instead of splitting mid-token.
 		const narrow = rows(issue, "standard", 40);
 		match(narrow.join("\n"), /github\.com\/…\/(?:issues\/)?412/u);
@@ -4090,9 +4106,9 @@ describe("tool classes", () => {
 				),
 				style,
 			);
-			strictEqual(
-				mcp[0],
-				`${GLYPH.classExternal} called github › search_issues ✓${style === "detailed" ? " · 42ms" : ""}`,
+			match(
+				mcp[0] ?? "",
+				new RegExp(`^${GLYPH.classExternal} called github › search_issues${style === "detailed" ? " {2,}42ms" : ""}$`, "u"),
 			);
 			doesNotMatch(mcp.join("\n"), /op ›|capability ›|args ›/u);
 			const builtin = rows(
@@ -4103,21 +4119,24 @@ describe("tool classes", () => {
 				),
 				style,
 			);
-			match(builtin[0] ?? "", new RegExp(`^${GLYPH.classNetwork} fetched github\\.com/.* · 200 ✓`, "u"));
+			match(builtin[0] ?? "", new RegExp(`^${GLYPH.classNetwork} fetched github\\.com/.* {2,}200`, "u"));
 			const find = rows(
 				settled("gateway", { op: "find", query: "github issues" }, text("…", { op: "find", count: 3, total: 7 })),
 				style,
 			);
-			strictEqual(
-				find[0],
-				`${GLYPH.classExternal} searched capabilities for \`github issues\` · 3 of 7 found ✓${style === "detailed" ? " · 42ms" : ""}`,
+			match(
+				find[0] ?? "",
+				new RegExp(
+					`^${GLYPH.classExternal} searched capabilities for \`github issues\` {2,}3 of 7 found${style === "detailed" ? " · 42ms" : ""}$`,
+					"u",
+				),
 			);
 		}
 	});
 
 	it("reads an extension tool as server › tool with its scalar arguments inline", () => {
 		const row = rows(settled("extension_hpc__queue_status", { partition: "gpu" }, text("gpu: 3 pending")));
-		deepStrictEqual(row, [`${GLYPH.classExternal} called hpc › queue_status ✓`]);
+		deepStrictEqual(row, [`${GLYPH.classExternal} called hpc › queue_status`]);
 	});
 
 	it("reads an operator question as question → answer and never renders the model's copy", () => {
@@ -4132,9 +4151,14 @@ describe("tool classes", () => {
 				),
 				style,
 			);
-			deepStrictEqual(one, [
-				`${GLYPH.classInteraction} asked Keep it deprecated? → Yes ✓${style === "detailed" ? " · 42ms" : ""}`,
-			]);
+			strictEqual(one.length, 1);
+			match(
+				one[0] ?? "",
+				new RegExp(
+					`^\\${GLYPH.classInteraction} asked Keep it deprecated\\? → Yes${style === "detailed" ? " {2,}42ms" : ""}$`,
+					"u",
+				),
+			);
 			const round = rows(
 				settled(
 					"ask_user",
@@ -4146,11 +4170,11 @@ describe("tool classes", () => {
 				),
 				style,
 			);
-			deepStrictEqual(round, [
-				`${GLYPH.classInteraction} asked 2 questions ✓${style === "detailed" ? " · 42ms" : ""}`,
-				"  │ Jitter? → 50",
-				"  │ Alias? → Yes",
-			]);
+			match(
+				round[0] ?? "",
+				new RegExp(`^\\${GLYPH.classInteraction} asked 2 questions${style === "detailed" ? " {2,}42ms" : ""}$`, "u"),
+			);
+			deepStrictEqual(round.slice(1), ["  │ Jitter? → 50", "  │ Alias? → Yes"]);
 			const complete = rows(
 				settled(
 					"ask_user",
@@ -4159,23 +4183,26 @@ describe("tool classes", () => {
 				),
 				style,
 			);
-			deepStrictEqual(complete, [
-				`${GLYPH.classInteraction} completed the interview ✓${style === "detailed" ? " · 42ms" : ""}`,
-				"  │ Jitter → 50",
-			]);
+			match(
+				complete[0] ?? "",
+				new RegExp(`^\\${GLYPH.classInteraction} completed the interview${style === "detailed" ? " {2,}42ms" : ""}$`, "u"),
+			);
+			deepStrictEqual(complete.slice(1), ["  │ Jitter → 50"]);
 		}
 	});
 
 	it("states evidence and run_script calls on their rows instead of as JSON", () => {
 		deepStrictEqual(rows(settled("evidence", { mode: "list" }, text("{}"))), [
-			`${GLYPH.classKnowledge} consulted evidence list ✓`,
+			`${GLYPH.classKnowledge} consulted evidence list`,
 		]);
-		deepStrictEqual(
-			rows(
-				settled("run_script", { script: "scripts/check-flaky.ts", args: ["--runs", "50"] }, text("50/50", { exitCode: 0 })),
-			),
-			[`${GLYPH.classExecute} ran \`scripts/check-flaky.ts --runs 50\` · exit 0 ✓`, "  │ 50/50"],
+		const scriptRows = rows(
+			settled("run_script", { script: "scripts/check-flaky.ts", args: ["--runs", "50"] }, text("50/50", { exitCode: 0 })),
 		);
+		match(
+			scriptRows[0] ?? "",
+			new RegExp(`^\\${GLYPH.classExecute} ran \`scripts/check-flaky\\.ts --runs 50\` {2,}exit 0$`, "u"),
+		);
+		deepStrictEqual(scriptRows.slice(1), ["  │ 50/50"]);
 	});
 
 	it("summarizes dispatch intent and omits an empty intent", () => {
@@ -4256,25 +4283,25 @@ describe("tool classes", () => {
 				transcriptDetail("standard"),
 			).map(stripTerminalSequences);
 		deepStrictEqual(rows({ command: `cd ${cwd} && npm test 2>&1`, timeout_ms: 30_000 }), [
-			"$ ran `npm test 2>&1` ✓",
+			"$ ran `npm test 2>&1`",
 			"  │ ok",
 		]);
-		deepStrictEqual(rows({ command: `cd "${cwd}"; npm run lint` }), ["$ ran `npm run lint` ✓", "  │ ok"]);
+		deepStrictEqual(rows({ command: `cd "${cwd}"; npm run lint` }), ["$ ran `npm run lint`", "  │ ok"]);
 		// A cd into a subdirectory, or an explicit cwd, is where the command ran.
-		deepStrictEqual(rows({ command: `cd ${cwd}/src && ls` }), ["$ ran `ls` in src ✓", "  │ ok"]);
-		deepStrictEqual(rows({ command: "npm test", cwd: `${cwd}/tests` }), ["$ ran `npm test` in tests ✓", "  │ ok"]);
+		deepStrictEqual(rows({ command: `cd ${cwd}/src && ls` }), ["$ ran `ls` in src", "  │ ok"]);
+		deepStrictEqual(rows({ command: "npm test", cwd: `${cwd}/tests` }), ["$ ran `npm test` in tests", "  │ ok"]);
 		// A cd anywhere else is part of what ran.
-		deepStrictEqual(rows({ command: "cd /etc && cat hosts" }), ["$ ran `cd /etc && cat hosts` ✓", "  │ ok"]);
+		deepStrictEqual(rows({ command: "cd /etc && cat hosts" }), ["$ ran `cd /etc && cat hosts`", "  │ ok"]);
 		// A command too long for its row is cut with the ellipsis glyph, never three dots.
 		const long = rows({ command: `node scripts/${"x".repeat(200)}.js --flag` });
-		match(long[0] ?? "", /^\$ ran `node scripts\/x+…` ✓$/u);
+		match(long[0] ?? "", /^\$ ran `node scripts\/x+…`$/u);
 		// A timeout the command hit is the fact; one it stayed under is not stated.
 		const timedOut = rows(
 			{ command: "npm test", timeout_ms: 30_000 },
 			{ content: [{ type: "text", text: "bash: command timed out after 30000ms" }], details: { timedOut: true } },
 			true,
 		);
-		match(timedOut[0] ?? "", /^\$ ran `npm test` · timed out after 30s ✗/u);
+		match(timedOut[0] ?? "", /^\$ ran `npm test` {2,}timed out after 30s ✗/u);
 		// An idle stop states the idle figure, never the timeout budget it stopped short of (FX-40). The status is the
 		// text bash writes for an idle stop; the row states it, so the body does not repeat it.
 		const idleStatus =
@@ -4285,7 +4312,7 @@ describe("tool classes", () => {
 		});
 		const idleDetails = { timedOut: true, timedOutBy: "idle", idleMs: 20_000 };
 		const idled = rows({ command: "npm test", timeout_ms: 650_000 }, idleResult(idleDetails), true);
-		match(idled[0] ?? "", /^\$ ran `npm test` · stopped idle after 20s ✗/u);
+		match(idled[0] ?? "", /^\$ ran `npm test` {2,}stopped idle after 20s ✗/u);
 		doesNotMatch(idled[0] ?? "", /timed out/u);
 		match(idled.join("\n"), /> jest/u);
 		doesNotMatch(idled.slice(1).join("\n"), /stopped as idle|timeout ran out|bash tool still works/u);
@@ -4312,7 +4339,7 @@ describe("tool classes", () => {
 			undefined,
 		]) {
 			const bare = rows({ command: "npm test", timeout_ms: 650_000 }, idleResult(details), true);
-			match(bare[0] ?? "", /^\$ ran `npm test` · stopped idle ✗/u, JSON.stringify(details));
+			match(bare[0] ?? "", /^\$ ran `npm test` {2,}stopped idle ✗/u, JSON.stringify(details));
 			doesNotMatch(bare.join("\n"), /timed out|stopped as idle/u, JSON.stringify(details));
 		}
 		// timedOutBy idle on a result that did not time out is no idle stop.
@@ -4320,7 +4347,7 @@ describe("tool classes", () => {
 			{ command: "npm test" },
 			{ content: [{ type: "text", text: "ok" }], details: { timedOutBy: "idle" } },
 		);
-		deepStrictEqual(notIdle, ["$ ran `npm test` ✓", "  │ ok"]);
+		deepStrictEqual(notIdle, ["$ ran `npm test`", "  │ ok"]);
 	});
 
 	it("keeps every character of a command the full body echoes, a lone & included", () => {
@@ -4377,13 +4404,18 @@ describe("tool classes", () => {
 		const listing = text("a.ts\nb.ts\nsrc/\ntests/\nREADME.md\npackage.json\n.git/", {
 			observation: { unit: "entries", shownCount: 7, totalCount: 7, shownBytes: 55, totalBytes: 55 },
 		});
-		deepStrictEqual(rows(settled("ls", {}, listing)), [`${GLYPH.toolHeader} listed workspace · 7 entries ✓`]);
+		const listed = rows(settled("ls", {}, listing));
+		strictEqual(listed.length, 1);
+		match(listed[0] ?? "", new RegExp(`^${GLYPH.toolHeader} listed workspace {2,}7 entries$`, "u"));
 		const read = text("x", {
 			observation: { unit: "lines", shownCount: 40, totalCount: 120, shownBytes: 1_434, totalBytes: 4_403 },
 		});
-		deepStrictEqual(rows(settled("read", { path: "src/net/retry.ts" }, read)), [
-			`${GLYPH.toolHeader} read src/net/retry.ts · lines 1-40 of 120 · 1.4KB of 4.3KB ✓`,
-		]);
+		const readRows = rows(settled("read", { path: "src/net/retry.ts" }, read));
+		strictEqual(readRows.length, 1);
+		match(
+			readRows[0] ?? "",
+			new RegExp(`^${GLYPH.toolHeader} read src/net/retry\\.ts {2,}lines 1-40 of 120 · 1\\.4KB of 4\\.3KB$`, "u"),
+		);
 	});
 
 	it("wraps a narrow row of facts between the facts, never inside one, on rows, cards and receipts", () => {
@@ -4442,7 +4474,7 @@ describe("tool classes", () => {
 				style,
 			).join("\n");
 			strictEqual(plain.split("bash blocked: system_modify").length - 1, 0, plain);
-			match(plain, /^\$ bash `rm -rf \.\/build` · changes the system(?: · 42ms)? ✗ blocked/u);
+			match(plain, /^\$ bash `rm -rf \.\/build` · changes the system {2,}(?:42ms )?✗ blocked/u);
 			strictEqual(plain.split("blocked").length - 1, 1, plain);
 			match(plain, /rule: rm-recursive-or-force/u, "the rest of the rejection stays");
 		}
@@ -4453,31 +4485,33 @@ describe("tool classes", () => {
 		const listing = text("a.ts", { observation: { unit: "entries", shownCount: 7, totalCount: 7, shownBytes: 55 } });
 		// A model that sends absolute paths reads the same as one that sends
 		// relative ones: no cut prefix, no `path ›` row repeating it.
-		deepStrictEqual(rows(settled("ls", { path: cwd }, listing)), [`${GLYPH.toolHeader} listed workspace · 7 entries ✓`]);
+		const lsRows = rows(settled("ls", { path: cwd }, listing));
+		strictEqual(lsRows.length, 1);
+		match(lsRows[0] ?? "", new RegExp(`^${GLYPH.toolHeader} listed workspace {2,}7 entries$`, "u"));
 		deepStrictEqual(rows(settled("read", { path: `${cwd}/docs/retry.md` }, text("x"))), [
-			`${GLYPH.toolHeader} read docs/retry.md ✓`,
+			`${GLYPH.toolHeader} read docs/retry.md`,
 		]);
 		deepStrictEqual(rows(settled("grep", { pattern: "needle", path: `${cwd}/src` }, text("x"))), [
-			`${GLYPH.toolHeader} searched for \`needle\` in src ✓`,
+			`${GLYPH.toolHeader} searched for \`needle\` in src`,
 		]);
 		deepStrictEqual(rows(settled("edit", { path: `${cwd}/src/a.ts` }, text("ok"))), [
-			`${GLYPH.classMutate} edited src/a.ts ✓`,
+			`${GLYPH.classMutate} edited src/a.ts`,
 		]);
 		// A resource read the path already names carries no second label.
 		deepStrictEqual(rows(settled("read", { path: "docs/retry.md" }, text("x"))), [
-			`${GLYPH.toolHeader} read docs/retry.md ✓`,
+			`${GLYPH.toolHeader} read docs/retry.md`,
 		]);
-		match(rows(settled("read", { path: "PANCODE.md" }, text("x")))[0] ?? "", /read PANCODE\.md · handbook ✓/u);
+		match(rows(settled("read", { path: "PANCODE.md" }, text("x")))[0] ?? "", /read PANCODE\.md · handbook$/u);
 		// A path leaves room for the outcome on the same row and keeps its file name.
 		const whole = rows(settled("read", { path: "hub/packs/skills/ui/SKILL.md" }, text("x")), "standard", 40);
-		match(whole[0] ?? "", /^▸ read (?:…|hub\/packs\/skills)\/ui\/SKILL\.md ✓$/u, whole.join("\n"));
+		match(whole[0] ?? "", /^▸ read (?:…|hub\/packs\/skills)\/ui\/SKILL\.md$/u, whole.join("\n"));
 		doesNotMatch(whole.join("\n"), /path ›/u);
 		// A path outside the workspace that must be cut keeps its file name, on
 		// the row's first line with its outcome, and repeats in full beneath it.
 		const outside = `/opt/${"deep/".repeat(20)}src/net/retry.js`;
 		for (const width of [40, 60, 100]) {
 			const cut = rows(settled("read", { path: outside }, text("x")), "standard", width);
-			match(cut[0] ?? "", /^▸ read …\/[^ ]*\/net\/retry\.js ✓/u, `${width}: ${cut.join("\n")}`);
+			match(cut[0] ?? "", /^▸ read …\/[^ ]*\/net\/retry\.js$/u, `${width}: ${cut.join("\n")}`);
 			match(cut.join("\n"), /path ›/u);
 		}
 	});
@@ -4495,14 +4529,14 @@ describe("tool classes", () => {
 		act(panel, "f1", "read", { path: "gone.ts" }, text("read: no such file"), true);
 		act(panel, "f2", "read", { path: "c.ts" }, lines(1));
 		const plain = plainRender(panel, 100);
-		match(plain, new RegExp(`^${GLYPH.toolHeader} explored 1 file, 1 search, 1 directory {2,}✓$`, "mu"));
+		match(plain, new RegExp(`^${GLYPH.toolHeader} explored 1 file, 1 search, 1 directory$`, "mu"));
 		match(
 			plain,
-			new RegExp(`${GLYPH.classMutate} edited a\\.ts · \\+1 -1 ✓.*\\n${GLYPH.classMutate} wrote b\\.ts · \\+1 -0 ✓`, "u"),
+			new RegExp(`${GLYPH.classMutate} edited a\\.ts {2,}\\+1 -1\\n${GLYPH.classMutate} wrote b\\.ts {2,}\\+1 -0`, "u"),
 		);
 		strictEqual(plain.match(new RegExp(`^\\${GLYPH.classExecute} Panos ran`, "gmu"))?.length, 2, plain);
-		match(plain, new RegExp(`${GLYPH.toolHeader} reading gone\\.ts ✗`, "u"));
-		match(plain, new RegExp(`^${GLYPH.toolHeader} read c\\.ts · lines 1-1 of 1 ✓$`, "mu"));
+		match(plain, new RegExp(`${GLYPH.toolHeader} reading gone\\.ts {2,}✗`, "u"));
+		match(plain, new RegExp(`^${GLYPH.toolHeader} read c\\.ts {2,}lines 1-1 of 1$`, "mu"));
 	});
 });
 
@@ -4640,7 +4674,7 @@ describe("agent invocations", () => {
 			doesNotMatch(running, /List every call site|task ›/u);
 			dispatchEnd(panel, "d1", 1);
 			const settledRows = plainRender(panel, 100).split("\n");
-			strictEqual(settledRows[0], `${GLYPH.workerAgent} delegated to scout · 38s`, style);
+			match(settledRows[0] ?? "", new RegExp(`^${GLYPH.workerAgent} delegated to scout {2,}38s$`, "u"), style);
 			doesNotMatch(settledRows.join("\n"), /1 ok|quality .*\n.*quality|tasks -> done/u);
 		}
 	});
@@ -4656,7 +4690,11 @@ describe("agent invocations", () => {
 			);
 			dispatchEnd(panel, "d1", 1);
 			const plain = plainRender(panel, 130);
-			strictEqual(plain.split("\n")[0], `${GLYPH.workerAgent} delegated to scout · 38s`, `${style}\n${plain}`);
+			match(
+				plain.split("\n")[0] ?? "",
+				new RegExp(`^${GLYPH.workerAgent} delegated to scout {2,}38s$`, "u"),
+				`${style}\n${plain}`,
+			);
 			strictEqual(plain.split("Map every caller").length, 2, `${style}: the task must appear once\n${plain}`);
 			doesNotMatch(plain, /task ›/u);
 		}
@@ -4685,7 +4723,7 @@ describe("agent invocations", () => {
 		}
 		dispatchEnd(panel, "fan", 3, 1);
 		const rows = plainRender(panel, 100).split("\n");
-		strictEqual(rows[0], `${GLYPH.workerAgent} delegated 3 tasks · 1 failed · 2 ok · 38s`);
+		match(rows[0] ?? "", new RegExp(`^${GLYPH.workerAgent} delegated 3 tasks {2,}1 failed · 2 ok · 38s$`, "u"));
 		const cardRow = new RegExp(`^ {2}\\S ${GLYPH.workerAgent} scout`, "u");
 		ok(cardRow.test(rows[1] ?? ""), `the cards nest under the call that spawned them\n${rows.join("\n")}`);
 		const cards = rows.filter((row) => cardRow.test(row));
@@ -4736,7 +4774,11 @@ describe("agent invocations", () => {
 				durationMs: 15_000,
 			} as never);
 			const first = plainRender(panel, 120).split("\n")[0];
-			strictEqual(first, `${GLYPH.workerAgent} delegated 3 tasks · 1 failed · 2 ok · 15s ✗ failed`, style);
+			match(
+				first ?? "",
+				new RegExp(`^${GLYPH.workerAgent} delegated 3 tasks {2,}1 failed · 2 ok · 15s ✗ failed$`, "u"),
+				style,
+			);
 		}
 	});
 
@@ -4766,7 +4808,10 @@ describe("agent invocations", () => {
 			isError: false,
 			durationMs: 10_000,
 		} as never);
-		strictEqual(plainRender(panel, 120).split("\n")[0], `${GLYPH.workerAgent} delegated 2 tasks · 2 ok · 10s`);
+		match(
+			plainRender(panel, 120).split("\n")[0] ?? "",
+			new RegExp(`^${GLYPH.workerAgent} delegated 2 tasks {2,}2 ok · 10s$`, "u"),
+		);
 	});
 
 	it("groups a council round under one header with each member's roster label", () => {

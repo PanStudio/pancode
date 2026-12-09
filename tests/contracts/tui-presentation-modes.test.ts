@@ -220,7 +220,7 @@ test("FX-19 ASCII mode: tool cards and the Fleet Runs board draw only ASCII chro
 	// The args row, the earlier-lines hint and the receipt are each drawn, so the check covers them.
 	ok(lines.some((line) => /limit > 20/u.test(line)));
 	ok(lines.some((line) => /\.\.\. \d+ earlier lines \| \/view/u.test(line)));
-	ok(lines.some((line) => /\| 1\.2s$/u.test(line.trimEnd())));
+	ok(lines.some((line) => /\b1\.2s$/u.test(line.trimEnd())));
 	const unicode = lines.filter((line) => /[^\x20-\x7e]/u.test(line));
 	deepStrictEqual(unicode, []);
 });

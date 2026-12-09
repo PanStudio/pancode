@@ -738,7 +738,7 @@ describe("autonomy window", () => {
 		};
 		const text = footerAt(status, 160);
 		doesNotMatch(text, /YOLO|contained/u);
-		match(footerAt(status, 200, "deck"), /YOLO · contained/u);
+		match(footerAt(status, 200, "deck"), /YOLO\s+.*os sandbox/u);
 		for (const line of text.split("\n")) ok(visibleWidth(line) <= 160);
 		const narrow = footerAt(status, 100);
 		doesNotMatch(narrow, /YOLO/u);
@@ -754,7 +754,7 @@ describe("autonomy window", () => {
 
 		for (const width of [60, 74, 80, 86, 96, 104, 160]) {
 			const deck = footerAt({ ...status, osSandbox: false }, width, "deck").split("\n");
-			match(deck.join("\n"), /YOLO · no sandbox/u, `${width} columns`);
+			match(deck.join("\n"), /YOLO\s+.*no sandbox/u, `${width} columns`);
 			strictEqual(
 				deck[2],
 				footerAt(status, width, "deck").split("\n")[2],
