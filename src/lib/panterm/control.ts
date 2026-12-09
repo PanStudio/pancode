@@ -17,7 +17,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
@@ -42,7 +42,8 @@ export const MAX_CONTROL_FRAME_BYTES = 1 << 20;
 export const DEFAULT_PANTERM_CONTROL_TIMEOUT_MS = 5_000;
 
 const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
-const CHANNEL_GONE = "PanTerm window for this tab is gone";
+// The channel belongs to the PanTerm process, so a missing one means that PanTerm has exited.
+const CHANNEL_GONE = "PanTerm is no longer running";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 export interface PantermTabInfo {
@@ -365,7 +366,8 @@ function existingNonEmptyFile(filePath: string): string | null {
 	return stat?.isFile() && stat.size > 0 ? filePath : null;
 }
 
-function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestResolution {
+/** The panterm.exe the state dir's Windows launcher manifest names, read without probing Windows. */
+export function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestResolution {
 	const manifestPath = join(resolveWslStateDir(env), "gui", "background", "windows.json");
 	let raw: string;
 	try {
@@ -418,8 +420,7 @@ function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestResolutio
 	return { present: true, binary: null };
 }
 
-/** The `panterm.exe` that relays requests to a Windows named pipe, under WSL reached through the drive mount. */
-export async function resolveNamedPipeClientBinary(
+async function resolveNamedPipeClientBinary(
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
 	explicitBinary: string | undefined,
@@ -460,10 +461,19 @@ export async function resolveNamedPipeClientBinary(
 	return scanned;
 }
 
-// A drvfs mount with `metadata` keeps the 0644 a plain copy gives panterm.exe, and WSL then refuses to run it.
-function spawnError(error: unknown, platform: NodeJS.Platform): string {
+// EACCES from WSL is a panterm.exe left 0644 on a drvfs `metadata` mount, which doctor --fix and the installer
+// repair, or a drive mounted noexec, which only its mount options can change.
+function spawnError(error: unknown, binary: string, platform: NodeJS.Platform): string {
 	if (platform !== "win32" && (error as NodeJS.ErrnoException | null)?.code === "EACCES") {
-		return "panterm.exe is not executable from WSL; run pancode doctor --fix";
+		let mode = 0;
+		try {
+			mode = statSync(binary).mode;
+		} catch {
+			// Unreadable: treat as missing exec bits, the repairable case.
+		}
+		return (mode & 0o111) === 0
+			? "panterm.exe is not executable from WSL; run pancode doctor --fix"
+			: `WSL refuses to run programs from the drive holding ${binary}; check its mount options for noexec`;
 	}
 	return error instanceof Error ? error.message || "failed to launch panterm.exe --control" : String(error);
 }
@@ -507,7 +517,7 @@ async function sendOverPantermCli(
 				env: cleanEnv,
 			});
 		} catch (error) {
-			finish({ ok: false, error: spawnError(error, options.platform) });
+			finish({ ok: false, error: spawnError(error, binary, options.platform) });
 			return;
 		}
 		const timer = setTimeout(() => {
@@ -542,7 +552,7 @@ async function sendOverPantermCli(
 			stderrChunks.push(take);
 		});
 		child.on("error", (error: Error) => {
-			finish({ ok: false, error: spawnError(error, options.platform) });
+			finish({ ok: false, error: spawnError(error, binary, options.platform) });
 		});
 		child.on("close", (code) => {
 			if (timedOut || oversized) return;

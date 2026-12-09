@@ -82,7 +82,8 @@ export function pantermTabLaunch(
 		if (distro && VALID_WSL_TOKEN.test(distro)) wslArgs.push("-d", distro);
 		if (user !== null) wslArgs.push("-u", user);
 		if (tab.cwd.length > 0) wslArgs.push("--cd", tab.cwd);
-		wslArgs.push("--exec", "env", "TERM_PROGRAM=PanTerm", "COLORTERM=truecolor", "--", ...command);
+		// GNU env stops reading options at the first NAME=value, so a `--` after them would run as the command.
+		wslArgs.push("--exec", "env", "TERM_PROGRAM=PanTerm", "COLORTERM=truecolor", ...command);
 		return { cwd: "", title, program: "wsl.exe", args: wslArgs };
 	}
 	return { cwd: tab.cwd, title, program: command[0] as string, args: command.slice(1) };

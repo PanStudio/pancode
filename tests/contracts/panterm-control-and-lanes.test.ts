@@ -425,7 +425,6 @@ describe("PanTerm thread tabs", () => {
 				"env",
 				"TERM_PROGRAM=PanTerm",
 				"COLORTERM=truecolor",
-				"--",
 				"/usr/bin/node",
 				"/repo/dist/cli/index.js",
 				"--resume",
