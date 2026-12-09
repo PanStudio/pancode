@@ -41,9 +41,13 @@ export function renderArgsSpec(spec: SlashArgsShape): string {
 
 /** Every letter of the query appears in the name, in order: `ctx` finds `context`. */
 export function lettersInOrder(query: string, name: string): boolean {
-	let at = 0;
-	for (const letter of name) if (letter === query[at]) at++;
-	return at === query.length;
+	let from = 0;
+	for (const letter of query) {
+		from = name.indexOf(letter, from);
+		if (from < 0) return false;
+		from += letter.length;
+	}
+	return true;
 }
 
 /** Shortest query that matches by letters in order, and by a word of the description. */
