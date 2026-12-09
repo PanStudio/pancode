@@ -776,10 +776,32 @@ index 0040e19..31f0c10 100644
              this.previousHeight = height;
              return;
 diff --git a/dist/tui.js b/dist/tui.js
-index e36f266..4573f68 100644
+index e36f266..37c69f7 100644
 --- a/dist/tui.js
 +++ b/dist/tui.js
-@@ -273,6 +273,8 @@ export class TuiBase extends Container {
+@@ -180,7 +180,10 @@ export class Container {
+ const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
+ /** Composite overlay content into a terminal line at a fixed column. */
+ export function compositeTuiLine(baseLine, overlayLine, startCol, overlayWidth, totalWidth) {
+-    if (isImageLine(baseLine))
++    // An image anchored beside the overlay keeps its sequence in the base's before/after text, so only an image
++    // the overlay would cut into passes the base line through untouched.
++    const image = isImageLine(baseLine) ? getImageLineExtent(baseLine) : undefined;
++    if (image && image.startCol < startCol + overlayWidth && image.endCol > startCol)
+         return baseLine;
+     const afterStart = startCol + overlayWidth;
+     const base = extractSegments(baseLine, startCol, afterStart, totalWidth - afterStart, true);
+@@ -205,8 +208,7 @@ export function compositeTuiLine(baseLine, overlayLine, startCol, overlayWidth,
+  * Drop image placements that intersect an overlay rectangle (`row` is viewport-relative).
+  * Terminals draw images above text, so an overlay cannot paint over them. The renderers delete a
+  * placement once its line changes and draw it again when the overlay no longer covers it.
+- * Images beside the overlay stay; on the row holding such an image's sequence the overlay is not
+- * drawn, because `compositeTuiLine` passes image lines through.
++ * Images beside the overlay stay, and `compositeTuiLine` draws the overlay beside them.
+  */
+ function hideImagesUnderOverlay(lines, overlay, viewportStart) {
+     if (overlay.height === 0)
+@@ -273,6 +275,8 @@ export class TuiBase extends Container {
          return this.overlayStack.length > 0;
      }
      overlayFocusRestore = { status: "inactive" };
@@ -788,7 +810,7 @@ index e36f266..4573f68 100644
      constructor(terminal, showHardwareCursor, logDirectory) {
          super();
          this.terminal = terminal;
-@@ -1122,15 +1124,35 @@ export class TuiBase extends Container {
+@@ -1122,15 +1126,35 @@ export class TuiBase extends Container {
          }
          const viewportStart = Math.max(0, workingHeight - termHeight);
          // Composite each overlay, back to front. Hiding images per overlay also hides images drawn by overlays below it.
