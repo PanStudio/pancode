@@ -13,6 +13,8 @@ import type { WorkspaceSnapshot } from "./workspace/index.js";
  * about PancodeSessionMeta ignore them.
  */
 export type PancodeSessionMetaExtension = {
+	/** The goal this session belongs to (`thread-contract.ts`); absent means its own singleton `t_<id>`. */
+	threadId?: string;
 	parentSessionId?: string | null;
 	parentTurnId?: string | null;
 	lastCheckpointAt?: string | null;
@@ -106,6 +108,8 @@ export interface DeleteSessionOptions {
 }
 
 export interface SessionCreateInput {
+	/** An existing goal header the new session joins with its first meta write; absent starts its own singleton. */
+	threadId?: string;
 	cwd?: string;
 	model?: string;
 	connection?: string;
