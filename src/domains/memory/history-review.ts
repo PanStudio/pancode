@@ -19,14 +19,16 @@
  */
 
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { replySegment } from "../../core/answer-segments.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
+import { readSessionMetaFile } from "../../engine/session.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import type { SessionEntry } from "../session/index.js";
+import { sessionLiveOwner } from "../session/index.js";
 import type { SessionLedgerStat } from "../session/related-ledgers.js";
 import { sessionLedgersForRoots } from "../session/related-ledgers.js";
 import { atWorkspaceRoot, commandSegments, successfulShellReceipt } from "./command-evidence.js";
@@ -369,7 +371,7 @@ export function createHistoryReviewSource(input: {
 				const sameLedger = prior !== undefined && prior.identity === ledger.identity;
 				if (sameLedger && prior?.restricted) continue;
 				let offset = sameLedger && prior !== undefined && prior.offset <= ledger.size ? prior.offset : 0;
-				if (offset >= ledger.size) continue;
+				if (offset >= ledger.size || heldOpenElsewhere(ledger)) continue;
 				let window = READ_WINDOW_INITIAL_BYTES;
 				while (offset < ledger.size && budget > 0) {
 					const remaining = budget;
@@ -464,6 +466,16 @@ export function createHistoryReviewSource(input: {
 			persist();
 		},
 	};
+}
+
+/**
+ * Another live process holds this session open. Its owner's turn-end passes review it as it grows, and this guardian
+ * mines it once it closes; reading it now spent one call per excerpt chasing a transcript still being written. A ledger
+ * whose meta.json is not readable yet is judged by the live registry alone.
+ */
+function heldOpenElsewhere(ledger: SessionLedgerStat): boolean {
+	const read = readSessionMetaFile(join(dirname(ledger.path), "meta.json"), ledger.sessionId);
+	return sessionLiveOwner(read.ok ? read.meta : { id: ledger.sessionId, endedAt: null }) !== null;
 }
 
 /**

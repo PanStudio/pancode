@@ -92,6 +92,12 @@ const HISTORY_READ_BYTES_PER_WAKE = 8 * 1024 * 1024;
  * excerpt stays unreviewed and is offered again after that wake.
  */
 const HISTORY_UNANSWERED_LIMIT = 2;
+/**
+ * The `memory.history` calls one idle period runs back to back. Past it each further call waits on the discovery
+ * backoff, and the next turn end allows another burst that resumes from the durable cursors. One idle period once
+ * spent 47 calls in 174 s on another session's live transcript; eight holds a quiet `hi` to about a sixth of that.
+ */
+const HISTORY_BURST_CALLS = 8;
 
 export interface MemoryGuardianClient {
 	getModelClient(): TaskMemoryModelClient | null;
@@ -186,6 +192,7 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 	let capacityRetryMs = CAPACITY_RETRY_MIN_MS;
 	let discoveryMs = DISCOVERY_MIN_MS;
 	let historyUnanswered = 0;
+	let historyCalls = 0;
 	/** The model tier failed; stay parked until a turn or settings change says to look again. */
 	let parkedUnavailable = false;
 	/** The background budget refused a step; the next turn end or settings change decides again. */
@@ -224,6 +231,7 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 		timer = null;
 		source = null;
 		historyUnanswered = 0;
+		historyCalls = 0;
 		parkedUnavailable = false;
 		parkedBudget = false;
 		capacityRetryMs = CAPACITY_RETRY_MIN_MS;
@@ -336,15 +344,24 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 			// sessions. Rebuild the source on the next look so a newly linked
 			// worktree and another process's cursor progress are both seen.
 			source = null;
-			const delay = discoveryMs;
-			discoveryMs = Math.min(DISCOVERY_MAX_MS, discoveryMs * 2);
-			return delay;
+			return discoveryBackoff();
 		}
-		discoveryMs = DISCOVERY_MIN_MS;
+		if (historyCalls < HISTORY_BURST_CALLS) discoveryMs = DISCOVERY_MIN_MS;
 		setState("reviewing");
 		const outcome = await reviewHistory(slice, depth, stepGeneration);
 		if (stepGeneration !== generation) return null;
-		return afterOutcome(outcome);
+		const next = afterOutcome(outcome);
+		if (next !== 0) return next;
+		historyCalls += 1;
+		if (historyCalls < HISTORY_BURST_CALLS) return 0;
+		setState("idle");
+		return discoveryBackoff();
+	}
+
+	function discoveryBackoff(): number {
+		const delay = discoveryMs;
+		discoveryMs = Math.min(DISCOVERY_MAX_MS, discoveryMs * 2);
+		return delay;
 	}
 
 	function afterOutcome(outcome: MemoryStepLaunchOutcome): number | null {
@@ -574,6 +591,7 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 				idleSinceMs = performance.now();
 				discoveryMs = DISCOVERY_MIN_MS;
 			}
+			if (reason === "turn-end") historyCalls = 0;
 			if (reason === "turn-end" || reason === "settings") {
 				parkedUnavailable = false;
 				parkedBudget = false;
