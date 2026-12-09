@@ -101,6 +101,10 @@ On macOS hosts where Option composes characters by default (Terminal.app, iTerm2
 
 **Send now** (`Alt+S`) and **Stop turn** (`Alt+X`) are excluded so Option aliases never submit a draft or discard a turn; they keep only their real `Alt` key and the actions menu leader (`Ctrl+G S` and `Ctrl+G X`, or `Ctrl+\ S` and `Ctrl+\ X`). `Option+U` is a dead key on the US macOS layout and emits no usable character on its own. Open Details through the actions menu (`Ctrl+G U`, or `Ctrl+\ U` in VS Code and zellij), or enable Option as Meta in your terminal.
 
+### Option as Alt in PanTerm and the graphical app (macOS)
+
+`interface.optionAsAlt` in your user settings decides which Option key runs PanCode shortcuts. `auto` (the default) makes both Option keys Alt on layouts like US, and only left Option where right Option types characters the layout needs, such as `@` on German or `#` on UK. `both` makes either Option key Alt; `left` keeps right Option for typing. A project's settings cannot change it. PanTerm applies a change when its window config is next written (`pancode gui background install`, or a new PanCode window); the graphical app applies it at its next settings read. Other terminals keep their own Option setting from the table above.
+
 ## Known limits
 
 - **macOS with a Greek layout and Option:** Pressing Option with a Greek layout active composes different characters than the US Option table. Use the actions menu (which accepts Greek letters directly) or configure Option as Meta in your terminal.
