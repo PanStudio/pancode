@@ -84,7 +84,8 @@ export class SettingsValidationError extends Error {
 		super(
 			`${headline}\n${lines.join("\n")}\n\n` +
 				`${settingsRemedy(kind, path)}\n` +
-				"Run `pancode doctor --fix` to remove unknown keys and repair YAML 1.1 on/off booleans, directories, and credential permissions without discarding your configuration.",
+				// Unknown keys go only on confirmation, and without a terminal plain --fix cannot ask, so it changed nothing.
+				"Run `pancode doctor --fix --yes` to remove unknown keys and repair YAML 1.1 on/off booleans, directories, and credential permissions without discarding your configuration.",
 		);
 		this.name = "SettingsValidationError";
 		this.issues = issues;
