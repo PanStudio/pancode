@@ -713,7 +713,7 @@ describe("settings export", () => {
 			},
 			context: {
 				compaction: { auto: true, threshold: 0.75, systemPrompt: "/home/alice/prompt.md" },
-				memory: { enabled: true, connection: "gw", model: "corp-private-model" },
+				memory: { enabled: true },
 				semantic: {
 					enabled: false,
 					connection: "gw",

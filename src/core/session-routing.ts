@@ -36,24 +36,8 @@ export interface SessionRoutingState {
 	/** The session's active preset: `--preset`, `/preset`, or the saved `presets.use`. */
 	preset: string | null;
 	orchestrator: SessionRoutingConnection;
-	background: Pick<SessionRoutingConnection, "connection" | "model">;
 	workersDefault: SessionRoutingConnection;
 	scope: string[];
-}
-
-export interface EffectiveMemoryRoute {
-	connection: string | null;
-	model: string | null;
-	source: "dedicated" | "chat";
-}
-
-/** Keep an unset memory route live-bound to chat rather than pinning its boot-time model. */
-export function resolveMemoryRoute(settings: Readonly<PancodeSettings>): EffectiveMemoryRoute {
-	const connection = settings.context.memory.connection?.trim() || null;
-	const model = settings.context.memory.model?.trim() || null;
-	return connection === null && model === null
-		? { connection: settings.chat.connection, model: settings.chat.model, source: "chat" }
-		: { connection, model, source: "dedicated" };
 }
 
 /**
@@ -64,7 +48,6 @@ export function resolveMemoryRoute(settings: Readonly<PancodeSettings>): Effecti
 export interface RoutingPatch {
 	preset?: string | null;
 	orchestrator?: Partial<SessionRoutingConnection>;
-	background?: Partial<Pick<SessionRoutingConnection, "connection" | "model">>;
 	workersDefault?: Partial<SessionRoutingConnection>;
 	scope?: string[];
 }
@@ -94,16 +77,14 @@ function slotOrLeaf(
 	return { connection: route.connection, model, thinkingLevel: route.thinkingLevel ?? leaf.thinkingLevel ?? "off" };
 }
 
-/** The routing a preset gives a session: its chat, memory and workers slots, the saved leaves for any it leaves unset. */
+/** The routing a preset gives a session: its chat and workers slots, the saved leaves for any it leaves unset. */
 function presetRoutingPatch(
 	saved: Readonly<PancodeSettings>,
 	preset: string | null,
 ): Omit<SessionRoutingState, "scope"> {
-	const memory = slotOrLeaf(saved, preset, "memory", { ...saved.context.memory, thinkingLevel: "off" });
 	return {
 		preset,
 		orchestrator: slotOrLeaf(saved, preset, "chat", saved.chat),
-		background: { connection: memory.connection, model: memory.model },
 		workersDefault: slotOrLeaf(saved, preset, "workers", saved.fleet.default),
 	};
 }
@@ -113,7 +94,6 @@ export function seedSessionRouting(saved: Readonly<PancodeSettings>): SessionRou
 	return {
 		preset: saved.presets.use,
 		orchestrator: connectionFrom(saved.chat),
-		background: { connection: saved.context.memory.connection, model: saved.context.memory.model },
 		workersDefault: connectionFrom(saved.fleet.default),
 		scope: [...saved.chat.modelPicker.cycleSet],
 	};
@@ -130,8 +110,6 @@ export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: S
 	view.chat.connection = routing.orchestrator.connection;
 	view.chat.model = routing.orchestrator.model;
 	view.chat.thinkingLevel = routing.orchestrator.thinkingLevel;
-	view.context.memory.connection = routing.background.connection;
-	view.context.memory.model = routing.background.model;
 	view.fleet.default.connection = routing.workersDefault.connection;
 	view.fleet.default.model = routing.workersDefault.model;
 	view.fleet.default.thinkingLevel = routing.workersDefault.thinkingLevel;
@@ -148,7 +126,6 @@ export function presetLeaves(settings: Readonly<PancodeSettings>): PancodeSettin
 	const next = structuredClone(settings) as PancodeSettings;
 	const routed = presetRoutingPatch(next, next.presets.use);
 	Object.assign(next.chat, routed.orchestrator);
-	Object.assign(next.context.memory, routed.background);
 	Object.assign(next.fleet.default, routed.workersDefault);
 	return next;
 }
@@ -156,7 +133,6 @@ export function presetLeaves(settings: Readonly<PancodeSettings>): PancodeSettin
 export function applyRoutingPatch(routing: SessionRoutingState, patch: RoutingPatch): void {
 	if (patch.preset !== undefined) routing.preset = patch.preset;
 	if (patch.orchestrator) Object.assign(routing.orchestrator, patch.orchestrator);
-	if (patch.background) Object.assign(routing.background, patch.background);
 	if (patch.workersDefault) Object.assign(routing.workersDefault, patch.workersDefault);
 	if (patch.scope) routing.scope = [...patch.scope];
 }
@@ -301,8 +277,6 @@ const ROUTING_PATHS = new Set<string>([
 	"chat.connection",
 	"chat.model",
 	"chat.thinkingLevel",
-	"context.memory.connection",
-	"context.memory.model",
 	"fleet.default.connection",
 	"fleet.default.model",
 	"fleet.default.thinkingLevel",
@@ -392,7 +366,6 @@ export function mergeRoutingPatchIntoSettings(
 		return;
 	}
 	if (patch.orchestrator) writeRoute(settings, preset, "chat", patch.orchestrator, settings.chat);
-	if (patch.background) writeRoute(settings, preset, "memory", patch.background, settings.context.memory);
 	if (patch.workersDefault) writeRoute(settings, preset, "workers", patch.workersDefault, settings.fleet.default);
 	if (patch.scope) settings.chat.modelPicker.cycleSet = [...patch.scope];
 }
@@ -423,10 +396,6 @@ export function routingPatchForId(
 			return { orchestrator: { connection: settings.chat.connection, model: settings.chat.model } };
 		case "chat.thinkingLevel":
 			return { orchestrator: { thinkingLevel: settings.chat.thinkingLevel } };
-		case "context.memory.connection":
-			return { background: { connection: settings.context.memory.connection, model: settings.context.memory.model } };
-		case "context.memory.model":
-			return { background: { connection: settings.context.memory.connection, model: settings.context.memory.model } };
 		case "fleet.default.connection":
 			return { workersDefault: { connection: settings.fleet.default.connection, model: settings.fleet.default.model } };
 		case "fleet.default.model":
@@ -471,11 +440,6 @@ export function diffRouting(
 	const patch: RoutingPatch = {};
 	const orchestrator = diffConnection(prev.chat, next.chat);
 	if (orchestrator) patch.orchestrator = orchestrator;
-	const background = diffConnection(
-		{ ...prev.context.memory, thinkingLevel: "off" },
-		{ ...next.context.memory, thinkingLevel: "off" },
-	);
-	if (background) patch.background = background;
 	const workersDefault = diffConnection(prev.fleet.default, next.fleet.default);
 	if (workersDefault) patch.workersDefault = workersDefault;
 	if (!scopeEquals(prev.chat.modelPicker.cycleSet, next.chat.modelPicker.cycleSet))
@@ -494,8 +458,6 @@ export function restoreRoutingFields(target: PancodeSettings, source: Readonly<P
 	target.chat.connection = source.chat.connection;
 	target.chat.model = source.chat.model;
 	target.chat.thinkingLevel = source.chat.thinkingLevel;
-	target.context.memory.connection = source.context.memory.connection;
-	target.context.memory.model = source.context.memory.model;
 	target.fleet.default.connection = source.fleet.default.connection;
 	target.fleet.default.model = source.fleet.default.model;
 	target.fleet.default.thinkingLevel = source.fleet.default.thinkingLevel;
@@ -511,8 +473,6 @@ const ROUTING_FIELD_LABELS: ReadonlyArray<{
 	{ field: "chat.connection", label: "chat connection", read: (s) => s.chat.connection ?? null },
 	{ field: "chat.model", label: "chat model", read: (s) => s.chat.model ?? null },
 	{ field: "chat.thinkingLevel", label: "chat thinking", read: (s) => s.chat.thinkingLevel ?? "off" },
-	{ field: "context.memory.connection", label: "memory connection", read: (s) => s.context.memory.connection ?? null },
-	{ field: "context.memory.model", label: "memory model", read: (s) => s.context.memory.model ?? null },
 	{ field: "fleet.default.connection", label: "fleet connection", read: (s) => s.fleet.default.connection ?? null },
 	{ field: "fleet.default.model", label: "fleet model", read: (s) => s.fleet.default.model ?? null },
 	{

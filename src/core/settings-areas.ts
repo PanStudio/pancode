@@ -208,9 +208,6 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 		case "context.workingSet.protectLastTurns":
 			return place("context", "Context cleanup");
 		case "context.memory.enabled":
-		case "context.memory.connection":
-		case "context.memory.model":
-		case "context.memory.thinkingLevel":
 		case "context.memory.cadenceToolCalls":
 		case "context.memory.surfaces.observe":
 		case "context.memory.surfaces.delivery":

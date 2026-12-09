@@ -529,8 +529,6 @@ test("role map onboarding applies same-family fallback in one batch via configur
 		draft.fleet.default.connection = null;
 		draft.fleet.default.model = null;
 		draft.presets = { use: null };
-		draft.context.memory.connection = null;
-		draft.context.memory.model = null;
 	});
 	const installed = (id: "copilot-sdk" | "claude-sdk") => ({
 		id,
@@ -1166,7 +1164,7 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(p1) }));
 	strictEqual(readSettings().chat.thinkingLevel, "high");
 
-	// Batch updates gw, adds extra, sets judge + memory routes (coupling context.memory.model), compaction, and a no-op.
+	// Batch updates gw, adds extra, sets the judge, memory and compaction slots, the threshold, and a no-op.
 	const p2 = await h.invoke({
 		action: "preview",
 		changes: [
@@ -1176,7 +1174,7 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 				value: JSON.stringify({ runtime: "openai-compat", url: "http://192.0.2.2:4000/v1", defaultModel: "m2" }),
 			},
 			{ path: "presets.side.judge", value: "extra/m2" },
-			{ path: "context.memory.connection", value: "extra" },
+			{ path: "presets.side.memory", value: "extra/m2" },
 			{ path: "context.compaction.threshold", value: "0.65" },
 			{ path: "presets.side.compaction", value: "extra/m2" },
 			{ path: "chat.prewarm", value: "false" },
@@ -1184,9 +1182,7 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	});
 	await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(p2) }));
 	strictEqual(readSettings().connections.length, 2);
-	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2", compaction: "extra/m2" });
-	strictEqual(readSettings().context.memory.connection, "extra");
-	strictEqual(readSettings().context.memory.model, "m2");
+	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2", memory: "extra/m2", compaction: "extra/m2" });
 
 	const logPath = join(pancodeStateDir(), "settings-changes.jsonl");
 	const logText = readFileSync(logPath, "utf8");
@@ -1202,9 +1198,9 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	h.cancelOnce();
 	ok((await h.invoke({ action: "rollback" })).kind !== "ok");
 	strictEqual(readSettings().connections.length, 2);
-	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2", compaction: "extra/m2" });
+	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2", memory: "extra/m2", compaction: "extra/m2" });
 
-	// Approved rollback restores Change 2 atomically, including coupled context.memory.model, without clobbering chat.prewarm.
+	// Approved rollback restores Change 2 atomically without clobbering chat.prewarm.
 	const rolledBack2 = await h.approve(h.invoke({ action: "rollback" }));
 	strictEqual(rolledBack2.verdict.kind, "ok", JSON.stringify(rolledBack2.verdict));
 	match(rolledBack2.detail, /rolls back/u);
@@ -1214,8 +1210,6 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(afterRb2.connections[0]?.auth?.apiKeyEnvVar, "OLD_KEY");
 	strictEqual(afterRb2.connections[0]?.pricing, "free");
 	strictEqual(afterRb2.presets.side, undefined);
-	strictEqual(afterRb2.context.memory.connection, null);
-	strictEqual(afterRb2.context.memory.model, null);
 	strictEqual(afterRb2.context.compaction.threshold, 0.8);
 	strictEqual(afterRb2.chat.thinkingLevel, "high");
 	strictEqual(afterRb2.chat.prewarm, true);
@@ -1331,7 +1325,7 @@ function makeIo(
 	};
 }
 
-for (const role of ["chat", "fleet", "memory"] as const) {
+for (const role of ["chat", "fleet"] as const) {
 	test(`${role} selects the chosen connection's live models and preserves default inheritance`, async (t) => {
 		const requests: string[] = [];
 		const url = await startModelsServer(t, { "/chosen/v1/models": ["chosen-default", "chosen-other"] }, requests);
@@ -1352,13 +1346,13 @@ for (const role of ["chat", "fleet", "memory"] as const) {
 				assert.ok(choice);
 				return choice;
 			}
-			assert.equal(label, `${role === "memory" ? "Proactive memory" : role === "chat" ? "Chat" : "Fleet"} model`);
+			assert.equal(label, `${role === "chat" ? "Chat" : "Fleet"} model`);
 			assert.deepEqual(choices, ["Use connection default · chosen-default", "chosen-default", "chosen-other"]);
 			return inherit ? "Use connection default · chosen-default" : "chosen-other";
 		});
 		const route = () => {
 			const saved = parse(readFileSync(file, "utf8"));
-			return role === "chat" ? saved.chat : role === "fleet" ? saved.fleet.default : saved.context.memory;
+			return role === "chat" ? saved.chat : saved.fleet.default;
 		};
 		await assignConnection(io, role);
 		assert.equal(route().connection, "chosen");
@@ -1372,8 +1366,7 @@ for (const role of ["chat", "fleet", "memory"] as const) {
 			connection.defaultModel = "chosen-other";
 		});
 		const settings = readSettings();
-		const effective =
-			role === "chat" ? settings.chat : role === "fleet" ? settings.fleet.default : settings.context.memory;
+		const effective = role === "chat" ? settings.chat : settings.fleet.default;
 		assert.equal(effective.model, "chosen-other", "inherited route follows later connection-default changes");
 		assert.ok(requests.includes("GET /chosen/v1/models"));
 		assert.ok(
@@ -1396,8 +1389,7 @@ test("memory offers the chat route even when no eligible connections exist", asy
 		}),
 		"memory",
 	);
-	assert.equal(readSettings().context.memory.connection, null);
-	assert.equal(readSettings().context.memory.model, null);
+	assert.equal(readSettings().presets.use, null);
 });
 
 test("an unavailable inventory without a configured default cannot invent a route model", async (t) => {

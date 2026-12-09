@@ -4,7 +4,7 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { ACTIVE_ROUTING_POSTURES, ACTIVE_ROUTING_ROLES, WORKER_PERMISSION_MODES } from "../../core/defaults.js";
 import { presetNames } from "../../core/presets.js";
-import { getAtPath, resolveMemoryRoute } from "../../core/session-routing.js";
+import { getAtPath } from "../../core/session-routing.js";
 /** buildSettingItems: every row the settings center lists, with the preset and System 1 rows. */
 import {
 	formatControlValue,
@@ -35,7 +35,6 @@ import {
 	selectConnectionSubmenu,
 	selectListSubmenu,
 	selectModelSubmenu,
-	selectOptionalBackgroundConnectionSubmenu,
 	textInputSubmenu,
 } from "./settings-editors.js";
 import {
@@ -79,14 +78,6 @@ export function buildSettingItems(
 	const workerModelSubmenu = options?.providers
 		? selectModelSubmenu(options.providers, () => live().fleet.default.connection ?? undefined)
 		: editTextSubmenu("Type model name");
-	const backgroundConnectionSubmenu = options?.providers
-		? selectOptionalBackgroundConnectionSubmenu(options.providers)
-		: editTextSubmenu("Memory connection id", "Leave memory connection and model blank to use the chat route.");
-	const backgroundModelSubmenu = options?.providers
-		? selectModelSubmenu(options.providers, () => live().context.memory.connection ?? undefined)
-		: editTextSubmenu("Type memory model name");
-	const memoryRoute = resolveMemoryRoute(settings);
-	const memoryRouteNote = memoryRoute.source === "chat" ? "Chat route (no memory model set): " : "";
 	// Both are optional in the settings type, so the row falls back to the
 	// shipped value rather than rendering a blank for a key that is in force.
 	const escalation = settings.fleet.permissions.escalation ?? SHIPPED_ESCALATION;
@@ -143,20 +134,6 @@ export function buildSettingItems(
 			editValue: settings.chat.model ?? "",
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
-		settingItem("context.memory.connection", `${memoryRouteNote}${memoryRoute.connection ?? "(unset)"}`, {
-			submenu: backgroundConnectionSubmenu,
-			editValue: settings.context.memory.connection ?? "",
-			affordance: options?.providers ? "opens picker" : "free text",
-		}),
-		settingItem(
-			"context.memory.model",
-			memoryRoute.model ?? (memoryRoute.source === "chat" ? "(unset)" : "(connection default)"),
-			{
-				submenu: backgroundModelSubmenu,
-				editValue: settings.context.memory.model ?? "",
-				affordance: options?.providers ? "opens picker" : "free text",
-			},
-		),
 		settingItem("context.memory.enabled", String(settings.context.memory.enabled), {
 			values: ["true", "false"],
 		}),

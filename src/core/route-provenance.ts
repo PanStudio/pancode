@@ -10,7 +10,7 @@
 
 import type { PancodeSettings } from "./config.js";
 import { sideRoute } from "./presets.js";
-import { getAtPath, resolveMemoryRoute } from "./session-routing.js";
+import { getAtPath } from "./session-routing.js";
 import type { SettingsOrigin } from "./settings-layers.js";
 
 /** `chat` means the route is unset and follows the chat route. */
@@ -20,15 +20,17 @@ export type RouteName = "chat" | "memory" | "compaction" | "fleet";
 
 const ROUTE_NAMES: ReadonlyArray<RouteName> = ["chat", "memory", "compaction", "fleet"];
 
-const ROUTE_PATHS: Readonly<Record<Exclude<RouteName, "compaction">, ReadonlyArray<string>>> = {
+type SideRouteName = "memory" | "compaction";
+const isSide = (route: RouteName): route is SideRouteName => route === "memory" || route === "compaction";
+
+const ROUTE_PATHS: Readonly<Record<Exclude<RouteName, SideRouteName>, ReadonlyArray<string>>> = {
 	chat: ["chat.connection", "chat.model", "chat.thinkingLevel"],
-	memory: ["context.memory.connection", "context.memory.model"],
 	fleet: ["fleet.default.connection", "fleet.default.model", "fleet.default.thinkingLevel"],
 };
 
 /** The settings paths that set a route; a side role's is its slot in the active preset. */
 function routePaths(route: RouteName, settings: Readonly<PancodeSettings>): ReadonlyArray<string> {
-	if (route !== "compaction") return ROUTE_PATHS[route];
+	if (!isSide(route)) return ROUTE_PATHS[route];
 	return settings.presets.use === null ? [] : [`presets.${settings.presets.use}.${route}`];
 }
 
@@ -51,11 +53,7 @@ export interface RouteProvenance {
 
 /** A route's own fields, under the names the settings projection shows. */
 export function routeFields(route: RouteName, settings: Readonly<PancodeSettings>): Record<string, unknown> {
-	if (route === "memory") {
-		const { connection, model } = resolveMemoryRoute(settings);
-		return { connection: connection, model };
-	}
-	if (route === "compaction") {
+	if (isSide(route)) {
 		const { connection, model, thinkingLevel } = sideRoute(settings, route);
 		return { connection, model, thinkingLevel };
 	}
@@ -70,8 +68,7 @@ function savedSourceFor(
 	saved: Readonly<PancodeSettings>,
 	originOf: (path: string) => SettingsOrigin,
 ): RouteSource {
-	if (route === "memory" && resolveMemoryRoute(saved).source === "chat") return "chat";
-	if (route === "compaction" && sideRoute(saved, route).source === "chat") return "chat";
+	if (isSide(route) && sideRoute(saved, route).source === "chat") return "chat";
 	let top: SettingsOrigin = "built-in";
 	for (const path of routePaths(route, saved)) {
 		const origin = originOf(path);
@@ -91,18 +88,12 @@ export function resolveRouteProvenance(
 	const savedRoutes: Partial<Record<RouteName, Record<string, unknown>>> = {};
 	for (const route of ROUTE_NAMES) {
 		const savedSource = savedSourceFor(route, saved, originOf);
-		const overridden =
-			route === "compaction"
-				? JSON.stringify(routeFields(route, effective)) !== JSON.stringify(routeFields(route, saved))
-				: ROUTE_PATHS[route].some((path) => (getAtPath(effective, path) ?? null) !== (getAtPath(saved, path) ?? null));
+		const overridden = isSide(route)
+			? JSON.stringify(routeFields(route, effective)) !== JSON.stringify(routeFields(route, saved))
+			: ROUTE_PATHS[route].some((path) => (getAtPath(effective, path) ?? null) !== (getAtPath(saved, path) ?? null));
 		savedSources[route] = savedSource;
 		active[route] =
-			(route === "memory" && resolveMemoryRoute(effective).source === "chat") ||
-			(route === "compaction" && sideRoute(effective, route).source === "chat")
-				? "chat"
-				: overridden
-					? "session"
-					: savedSource;
+			isSide(route) && sideRoute(effective, route).source === "chat" ? "chat" : overridden ? "session" : savedSource;
 		if (overridden) savedRoutes[route] = routeFields(route, saved);
 	}
 	return { active, saved: savedSources, savedRoutes };

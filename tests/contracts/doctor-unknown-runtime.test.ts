@@ -29,12 +29,12 @@ test("doctor proposes the provider catalog model and changes it only after confi
 	mkdirSync(join(home.dir, "config"), { recursive: true });
 	const file = join(home.dir, "config", "settings.yaml");
 	const original =
-		"version: 2\nconnections:\n  - { id: anthropic, runtime: anthropic }\ncontext:\n  memory:\n    connection: anthropic\n    model: claude-haiku-4.5 # keep the note\n";
+		"version: 2\nconnections:\n  - { id: anthropic, runtime: anthropic }\npresets:\n  use: home\n  home:\n    memory: anthropic/claude-haiku-4.5 # keep the note\n";
 	writeFileSync(file, original);
 	const before = await runDoctorModelChecks({ fix: true, confirm: async () => false });
 	match(
 		before.find((row) => row.name === "model anthropic")?.detail ?? "",
-		/Proposed memory.model: 'claude-haiku-4.5' -> 'claude-haiku-4-5'/,
+		/Proposed presets.home.memory: 'claude-haiku-4.5' -> 'claude-haiku-4-5'/,
 	);
 	strictEqual(readFileSync(file, "utf8"), original);
 	let asked = 0;
@@ -46,7 +46,7 @@ test("doctor proposes the provider catalog model and changes it only after confi
 		},
 	});
 	strictEqual(asked, 1);
-	strictEqual(readSettings().context.memory.model, "claude-haiku-4-5");
+	deepStrictEqual(readSettings().presets.home, { memory: "anthropic/claude-haiku-4-5" });
 	match(readFileSync(file, "utf8"), /# keep the note/);
 	strictEqual(after.find((row) => row.name === "model anthropic")?.level, undefined);
 });

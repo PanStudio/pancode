@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { EffectiveMemoryRoute } from "../../core/session-routing.js";
+import type { SideRoute } from "../../core/presets.js";
 import type { MemoryGuardianState } from "../../core/telemetry/session-vocabulary.js";
 import type { BackgroundSkipReason } from "./background-budget.js";
 import { BACKGROUND_SKIP_REASONS } from "./background-budget.js";
@@ -52,7 +52,7 @@ export interface TaskMemoryOperatorStatus {
 	retention?: RetentionStatus;
 	enabled: boolean;
 	tier: TaskMemoryTier;
-	route?: EffectiveMemoryRoute;
+	route?: SideRoute;
 	size: number;
 	lastDecision: TaskMemoryPolicyDecision | null;
 	bank: TaskMemorySnapshot;

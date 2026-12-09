@@ -717,10 +717,6 @@ interface MemorySettings {
 	 */
 	sideShare: number;
 	surfaces: MemorySurfaceSettings;
-	connection: string | null;
-	model: string | null;
-	/** Thinking level of the memory side call; `off` sends no reasoning request. */
-	thinkingLevel: ThinkingLevel;
 	cadenceToolCalls: number;
 	trajectorySteps: number;
 	maxOutputTokens: number;
@@ -1070,9 +1066,6 @@ export const DEFAULT_SETTINGS = {
 				bank: "rules",
 				history: "off",
 			},
-			connection: null as string | null,
-			model: null as string | null,
-			thinkingLevel: "off" as ThinkingLevel,
 			cadenceToolCalls: 10,
 			trajectorySteps: 8,
 			maxOutputTokens: 2000,

@@ -19,8 +19,6 @@ export const SETTINGS_LABELS_BY_ID = {
 	"chat.thinkingLevel": "Thinking level",
 	"chat.connection": "Chat connection",
 	"chat.model": "Chat model",
-	"context.memory.connection": "Memory connection",
-	"context.memory.model": "Memory model",
 	"context.memory.enabled": "Proactive memory",
 	"context.memory.cadenceToolCalls": "Tools between memory updates",
 	"context.memory.trajectorySteps": "Recent steps to remember",
@@ -112,10 +110,6 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"chat.thinkingLevel": "How much reasoning the chat model uses before answering.",
 	"chat.connection": "Connection that answers in chat.",
 	"chat.model": "Choose which model answers your messages, or let your connection choose.",
-	"context.memory.connection":
-		"Connection for task memory. With no memory connection or model set, memory uses the chat route.",
-	"context.memory.model":
-		"Dedicated task-memory model. With no memory connection or model set, memory uses the chat route.",
 	"context.memory.enabled": "Allow PanCode to update task memory as work progresses.",
 	"context.memory.cadenceToolCalls": "Maximum number of tool uses between memory updates.",
 	"context.memory.trajectorySteps": "How many recent steps PanCode considers when updating memory.",
@@ -522,10 +516,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	"context.memory.surfaces.history": [
 		"History mining",
 		"Let the memory model read the repository's earlier sessions while this one is idle and file the lessons it finds. Off by default; pancode memory consolidate tidies the store without a model call either way.",
-	],
-	"context.memory.thinkingLevel": [
-		"Memory thinking",
-		"How much the memory model reasons before it writes a memory step. Off, the default, asks for no reasoning; reasoning spends the memory output budget, and a model that cannot use the chosen level gets its nearest supported one, as in chat.",
 	],
 	"interface.exitSummary": [
 		"Session summary on exit",

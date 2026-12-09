@@ -14,6 +14,7 @@ import { createConnection } from "node:net";
 import chalk from "chalk";
 import type { PancodeSettings } from "../core/config.js";
 import { resolveFundingBinding } from "../core/funding-config.js";
+import { presetRoute, setActivePresetSlot } from "../core/presets.js";
 import { acpFleetDefaultRefusal } from "../core/runtime-vocabulary.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { getCatalogModelForRuntime } from "../domains/providers/catalog.js";
@@ -402,15 +403,15 @@ export function setBackgroundPointer(
 			`cannot use connection '${descriptor.id}' as background connection because runtime '${descriptor.runtime}' is not an HTTP/native runtime`,
 		);
 	}
-	settings.context.memory.connection = descriptor.id;
-	settings.context.memory.model = model ?? descriptor.defaultModel ?? null;
+	setActivePresetSlot(settings, "memory", descriptor.id, model ?? descriptor.defaultModel ?? null);
 }
 
 export function assertOrchestratorReplacementEligible(
 	settings: PancodeSettings,
 	descriptor: ConnectionDescriptor,
 ): void {
-	if (settings.chat.connection !== descriptor.id && settings.context.memory.connection !== descriptor.id) return;
+	if (settings.chat.connection !== descriptor.id && presetRoute(settings, "memory")?.connection !== descriptor.id)
+		return;
 	const role = settings.chat.connection === descriptor.id ? "orchestrator" : "background";
 	const runtime = getRuntimeRegistry().get(descriptor.runtime);
 	if (!runtime) {

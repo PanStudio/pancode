@@ -155,7 +155,7 @@ export async function borrowHeadlessRoute(
 		// The memory refusal is the whole answer; booting on would add the generic no-connection line after it.
 		if (found.reservedForMemory !== undefined && model === undefined) {
 			writeRunDiagnostic(
-				`pancode run: the only usable saved connection, ${found.reservedForMemory}, is reserved for memory (context.memory.connection); add a chat connection or pass --connection <id>\n`,
+				`pancode run: the only usable saved connection, ${found.reservedForMemory}, is reserved for memory (the active preset's memory slot); add a chat connection or pass --connection <id>\n`,
 			);
 			return 2;
 		}

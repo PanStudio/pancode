@@ -6,7 +6,7 @@
  */
 
 import type { PresetSettings, PresetSlot } from "../../core/presets.js";
-import { agentSlot, isPresetSlot, PRESET_SLOTS, presetRoute, WORKER_SLOTS } from "../../core/presets.js";
+import { agentSlot, isPresetSlot, PRESET_SLOTS, presetRoute, SIDE_SLOTS, WORKER_SLOTS } from "../../core/presets.js";
 import { acpFleetDefaultRefusal } from "../../core/runtime-vocabulary.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { ConfigContract } from "../config/contract.js";
@@ -279,8 +279,8 @@ export function resolveSlotBinding(
 
 /**
  * Identify side-role/utility connections that general dispatch failover and best-available fallback must not pick:
- * connections wired to `context.memory`, `context.semantic`, `context.compaction`, `chat.steering.triage`,
- * `safety.judge`, `safety.review`, or `systemOne.engines`, as well as connections routed by another worker slot of the
+ * connections wired to `context.semantic`, the active preset's memory, compaction, judge and triage slots,
+ * `safety.review`, or `systemOne.engines`, as well as connections routed by another worker slot of the
  * active preset. `fleet.default.connection` and the request's own slot connection are never excluded.
  */
 export function sideRoleConnectionIds(
@@ -295,9 +295,8 @@ export function sideRoleConnectionIds(
 	};
 
 	if (settings) {
-		add(settings.context?.memory?.connection);
 		add(settings.context?.semantic?.connection);
-		for (const slot of ["compaction", "triage", "judge"] as const) add(presetRoute(settings, slot)?.connection);
+		for (const slot of SIDE_SLOTS) add(presetRoute(settings, slot)?.connection);
 		add(settings.safety?.review?.connection);
 		for (const engine of Object.values(settings.systemOne?.engines ?? {})) {
 			add(engine?.connection);

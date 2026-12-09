@@ -15,7 +15,7 @@ import { parse as parseYaml } from "yaml";
 import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
 import type { PresetBody } from "./presets.js";
-import { PRESET_SLOTS, parseSlotRoute, presetNames } from "./presets.js";
+import { PRESET_SLOTS, parseSlotRoute, presetNames, presetRoute, setActivePresetSlot } from "./presets.js";
 import { keepConnectionOrigins, markUserConnections } from "./project-connection-urls.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
@@ -475,15 +475,25 @@ export function useConnectionInSettings(
 	const changedRoles: ConnectionSelectionRole[] = [];
 	const sharedModel = options.model ?? connection.defaultModel ?? null;
 	for (const role of roles) {
-		const current = role === "chat" ? settings.chat : role === "fleet" ? settings.fleet.default : settings.context.memory;
+		if (role === "memory") {
+			// Memory's route is the active preset's memory slot; it has no leaf of its own.
+			const before = presetRoute(settings, "memory");
+			try {
+				setActivePresetSlot(settings, "memory", connection.id, options.backgroundModel ?? null);
+			} catch (error) {
+				throw new ConnectionUseRefusal(error instanceof Error ? error.message : String(error));
+			}
+			const after = presetRoute(settings, "memory");
+			if (before?.connection !== after?.connection || before?.model !== after?.model) changedRoles.push(role);
+			continue;
+		}
+		const current = role === "chat" ? settings.chat : settings.fleet.default;
 		const nextConnection = role === "fleet" ? workerConnection.id : connection.id;
 		const nextModel =
 			role === "chat"
 				? (options.orchestratorModel ?? sharedModel)
-				: role === "fleet"
-					? (options.workerModel ??
-						(workerConnection === connection ? sharedModel : (workerConnection.defaultModel ?? null)))
-					: (options.backgroundModel ?? null);
+				: (options.workerModel ??
+					(workerConnection === connection ? sharedModel : (workerConnection.defaultModel ?? null)));
 		if (current.connection !== nextConnection || current.model !== nextModel) changedRoles.push(role);
 		current.connection = nextConnection;
 		current.model = nextModel;
@@ -498,10 +508,6 @@ export function removeConnectionFromSettings(settings: PancodeSettings, id: stri
 	if (settings.chat.connection === id) {
 		settings.chat.connection = null;
 		settings.chat.model = null;
-	}
-	if (settings.context.memory.connection === id) {
-		settings.context.memory.connection = null;
-		settings.context.memory.model = null;
 	}
 	if (settings.fleet.default.connection === id) {
 		settings.fleet.default.connection = null;

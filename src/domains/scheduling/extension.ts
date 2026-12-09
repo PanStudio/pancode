@@ -130,8 +130,7 @@ export function createSchedulingBundle(
 		const role = callTelemetry?.agent.role;
 		if (role === "main") return routeFundingForConnection(current, current.chat.connection);
 		if (role === "compaction") return routeFundingForConnection(current, sideRoute(current, "compaction").connection);
-		if (role === "memory")
-			return routeFundingForConnection(current, current.context.memory.connection ?? current.chat.connection);
+		if (role === "memory") return routeFundingForConnection(current, sideRoute(current, "memory").connection);
 		return undefined;
 	}
 

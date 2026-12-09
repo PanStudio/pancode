@@ -1127,8 +1127,7 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	const connection = { id: "copilot-memory", runtime: "copilot-sdk", defaultModel: "three-levels" };
 	settings.connections = [connection];
-	settings.context.memory.connection = connection.id;
-	settings.context.memory.model = "three-levels";
+	settings.presets = { use: "side", side: { memory: `${connection.id}/three-levels` } };
 	const bundle = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	// A side call leaves an empty spare that opens on its own time (PV-2), so the newest session may be that spare.
 	const asked = () => [...fake().sessions].reverse().find((session) => session.prompts.length > 0);

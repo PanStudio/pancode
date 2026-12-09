@@ -9,7 +9,7 @@ import {
 } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
 import type { PresetBody } from "../core/presets.js";
-import { PRESET_SLOTS, parseSlotRoute, presetNames } from "../core/presets.js";
+import { PRESET_SLOTS, parseSlotRoute, presetNames, presetRoute } from "../core/presets.js";
 import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";
 import {
 	applyConnectionCredentialPlan,
@@ -119,7 +119,8 @@ function printSummary(settings: PancodeSettings, descriptor: ConnectionDescripto
 	}
 	warnUndiscoveredContextWindow(descriptor, probe);
 	if (settings.chat.connection === descriptor.id) process.stdout.write("  orchestrator connection\n");
-	if (settings.context.memory.connection === descriptor.id) process.stdout.write("  background memory connection\n");
+	if (presetRoute(settings, "memory")?.connection === descriptor.id)
+		process.stdout.write("  background memory connection\n");
 	if (settings.fleet.default.connection === descriptor.id) process.stdout.write("  fleet default\n");
 	process.stdout.write(`\nsettings written to ${settingsPath()}\n`);
 }
@@ -858,7 +859,9 @@ export async function runConnectionSetupInteractive(
 				rl,
 				"Background memory model",
 				wireModels,
-				settings.context.memory.connection === connectionId ? (settings.context.memory.model ?? model) : model,
+				presetRoute(settings, "memory")?.connection === connectionId
+					? (presetRoute(settings, "memory")?.model ?? model)
+					: model,
 			)))
 		: undefined;
 	if (backgroundModel === null) return 0;
@@ -932,7 +935,6 @@ export function runConnectionRename(oldId: string, newId: string): number {
 		if (!connection) return;
 		connection.id = newId;
 		if (settings.chat.connection === oldId) settings.chat.connection = newId;
-		if (settings.context.memory.connection === oldId) settings.context.memory.connection = newId;
 		if (settings.fleet.default.connection === oldId) settings.fleet.default.connection = newId;
 		for (const name of presetNames(settings)) {
 			const preset = settings.presets[name] as PresetBody;

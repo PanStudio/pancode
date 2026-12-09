@@ -181,19 +181,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "chat.model":
 			settings.chat.model = value === "(unset)" || value === "" ? null : value;
 			return;
-		case "context.memory.connection": {
-			const connection = value.startsWith("(unset") || value === "" ? null : value;
-			if (connection !== settings.context.memory.connection) {
-				settings.context.memory.model = connection
-					? (settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null)
-					: null;
-			}
-			settings.context.memory.connection = connection;
-			return;
-		}
-		case "context.memory.model":
-			settings.context.memory.model = value === "(unset)" || value === "" ? null : value;
-			return;
 		case "fleet.default.connection": {
 			const connection = value === "(unset)" || value === "" ? null : value;
 			if (connection !== settings.fleet.default.connection) {

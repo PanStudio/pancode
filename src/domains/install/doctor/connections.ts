@@ -86,9 +86,6 @@ function configuredModelRoles(settings: PancodeSettings, connection: ConnectionD
 	if (settings.chat.connection === connection.id && settings.chat.model) {
 		roles.push({ role: "chat.model", model: settings.chat.model });
 	}
-	if (settings.context.memory.connection === connection.id && settings.context.memory.model) {
-		roles.push({ role: "memory.model", model: settings.context.memory.model, path: "context.memory.model" });
-	}
 	if (settings.fleet.default.connection === connection.id && settings.fleet.default.model) {
 		roles.push({ role: "fleet.default.model", model: settings.fleet.default.model });
 	}
@@ -280,7 +277,6 @@ function nearestModelId(model: string, catalog: readonly string[]): string | nul
 export function connectionIsActive(settings: PancodeSettings, id: string): boolean {
 	return (
 		settings.chat.connection === id ||
-		settings.context.memory.connection === id ||
 		settings.fleet.default.connection === id ||
 		PRESET_SLOTS.some((slot) => presetRoute(settings, slot)?.connection === id) ||
 		Object.values(settings.fleet.rosters).some((roster) => roster.members.some((member) => member.connection === id))

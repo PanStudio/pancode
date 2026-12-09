@@ -58,12 +58,7 @@ function routingPointer(path: string): string | null {
 		return "hosts are added with pancode fleet hosts setup and removed with pancode fleet hosts remove, and the standing host is chosen in /settings workers";
 	if (path === "fleet" || path.startsWith("fleet."))
 		return "fleet routing is set with pancode connections use --fleet-connection, a preset, or pancode configure";
-	if (
-		path === "chat.connection" ||
-		path === "chat.model" ||
-		path === "context.memory.connection" ||
-		path === "context.memory.model"
-	)
+	if (path === "chat.connection" || path === "chat.model")
 		return "routing is set with pancode connections use or pancode configure";
 	return null;
 }

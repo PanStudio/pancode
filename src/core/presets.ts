@@ -141,6 +141,27 @@ export function sideRoute(
 	return { connection: route.connection, model, thinkingLevel: route.thinkingLevel, source: "slot" };
 }
 
+/**
+ * Point the active preset's slot at `connection/model`, keeping the slot's `:thinking` suffix. A side role's route
+ * lives only in a preset, so with none active there is nowhere to write it and the caller is told so.
+ */
+export function setActivePresetSlot(
+	settings: Pick<PancodeSettings, "presets">,
+	slot: PresetSlot,
+	connection: string,
+	model: string | null,
+): void {
+	const name = settings.presets.use;
+	const body = name === null ? undefined : settings.presets[name];
+	if (name === null || !isRecord(body)) {
+		throw new Error(
+			`the ${slot} route is a preset slot and no preset is active; set presets.use, or add ${slot}: ${connection}${model ? `/${model}` : ""} to a preset`,
+		);
+	}
+	const thinking = presetRoute(settings, slot)?.thinkingLevel;
+	(body as PresetBody)[slot] = `${connection}${model ? `/${model}` : ""}${thinking ? `:${thinking}` : ""}`;
+}
+
 /** The slot an agent dispatches on: the active preset's pin, else the built-in table, else `workers`. */
 export function agentSlot(settings: Readonly<Pick<PancodeSettings, "presets">>, agentId: string): PresetSlot {
 	return presetAgentPin(settings, agentId) ?? AGENT_SLOTS[agentId] ?? "workers";

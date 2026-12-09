@@ -3,6 +3,7 @@
 
 /** Connection, fleet host and endpoint rows, with the route breaker words and health segments. */
 import type { PancodeSettings } from "../../core/config.js";
+import { presetRoute } from "../../core/presets.js";
 import { capacityLeaseUsage } from "../../domains/dispatch/capacity-lease.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import {
@@ -60,7 +61,7 @@ export function connectionRows(
 		const roles = [
 			settings.chat.connection === connection.id ? "chat" : null,
 			settings.fleet.default.connection === connection.id ? "fleet" : null,
-			settings.context.memory.connection === connection.id ? "memory" : null,
+			presetRoute(settings, "memory")?.connection === connection.id ? "memory" : null,
 		].filter((role) => role !== null);
 		const health = status?.health.status ?? "unknown";
 		const operation = options?.getConnectionOperation?.(connection.id) ?? null;

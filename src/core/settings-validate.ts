@@ -778,9 +778,6 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 					"enabled",
 					"sideShare",
 					"surfaces",
-					"connection",
-					"model",
-					"thinkingLevel",
 					"cadenceToolCalls",
 					"trajectorySteps",
 					"maxOutputTokens",
@@ -847,32 +844,6 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 							if (parsed !== undefined) settings.context.memory.surfaces.history = parsed;
 						}
 					}
-				}
-				if ("connection" in memory) {
-					if (memory.connection === null) settings.context.memory.connection = null;
-					else {
-						const parsed = expectString(issues, "context.memory.connection", memory.connection);
-						if (parsed !== undefined)
-							settings.context.memory.connection = settings.connections.some((connection) => connection.id === parsed)
-								? parsed
-								: null;
-					}
-				}
-				if ("model" in memory) {
-					if (memory.model === null) settings.context.memory.model = null;
-					else {
-						const parsed = expectString(issues, "context.memory.model", memory.model);
-						if (parsed !== undefined) settings.context.memory.model = parsed;
-					}
-				}
-				if (!settings.context.memory.connection) settings.context.memory.model = null;
-				else if (settings.context.memory.model === null)
-					settings.context.memory.model =
-						settings.connections.find((connection) => connection.id === settings.context.memory.connection)?.defaultModel ??
-						null;
-				if ("thinkingLevel" in memory) {
-					const parsed = expectEnum(issues, "context.memory.thinkingLevel", memory.thinkingLevel, THINKING_LEVELS);
-					if (parsed !== undefined) settings.context.memory.thinkingLevel = parsed;
 				}
 				for (const [key, min] of [
 					["cadenceToolCalls", 2],
