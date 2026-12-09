@@ -4,7 +4,6 @@
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TestContext } from "node:test";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { parseExtensionRuntimeV2 } from "@pancode/sdk/pack";
@@ -52,8 +51,7 @@ import type { SafetyDecision } from "../../src/domains/safety/contract.js";
 import { AUTONOMOUS_CAP_REASON, BUDGET_ROLL_REASON, callChangesTree } from "../../src/domains/safety/index.js";
 import { hashToolCall } from "../../src/domains/safety/loop-detector.js";
 import type { SafetyJudgeNote } from "../../src/domains/safety/safety-judge.js";
-import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
-import type { SessionEntry } from "../../src/domains/session/entries.js";
+import type { SessionContract } from "../../src/domains/session/contract.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import type { TelemetryContract } from "../../src/domains/telemetry/contract.js";
@@ -113,6 +111,11 @@ import type { GuardCall, GuardResult } from "../harness/loop-guard.js";
 import { loopSafety, runGuardScenario } from "../harness/loop-guard.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
 import { isolatePancodeEnv, isolatePancodeEnvForTest } from "../harness/scratch-env.js";
+import {
+	createLoopTestSettings,
+	createMemorySessionStub,
+	createSessionLoopFixture,
+} from "../harness/session-loop-fixture.js";
 
 describe("autonomy window", () => {
 	const NO_CAPS: AutonomousCaps = { toolCalls: 0, minutes: 0, tokens: 0 };
@@ -132,9 +135,9 @@ describe("autonomy window", () => {
 			session: () => session,
 			now: () => clock,
 			...options,
-			emit: (name, payload, session) => {
-				options.emit?.(name, payload, session);
-				events.push({ name, payload: payload as Record<string, unknown>, session });
+			emit: (name, payload, s) => {
+				options.emit?.(name, payload, s);
+				events.push({ name, payload: payload as Record<string, unknown>, session: s });
 			},
 		});
 		return {
@@ -153,16 +156,18 @@ describe("autonomy window", () => {
 		};
 	}
 
-	test("the autonomous window counts across continuations, latches once and reopens when the operator speaks", () => {
+	test("window lifecycle: continuations, latch, reopen, per-turn counts, and session reset", () => {
 		const fx = windowFixture({ toolCalls: 3 });
 		fx.window.turnStarted();
 		fx.window.toolCall();
 		fx.window.toolCall();
+		strictEqual(fx.window.turnToolCalls(), 2);
 		fx.window.turnSettled();
-		// A continuation is a new turn in the same window.
 		fx.window.turnStarted();
+		strictEqual(fx.window.turnToolCalls(), 0);
 		strictEqual(fx.window.halted(), null);
 		fx.window.toolCall();
+		strictEqual(fx.window.turnToolCalls(), 1);
 		strictEqual(fx.halts.length, 1);
 		deepStrictEqual(
 			{ kind: fx.halts[0]?.kind, limit: fx.halts[0]?.limit, calls: fx.halts[0]?.usage.toolCalls },
@@ -175,7 +180,7 @@ describe("autonomy window", () => {
 		strictEqual(fx.window.halted(), null);
 		strictEqual(fx.window.usage().toolCalls, 0);
 		strictEqual(fx.window.reopen(), null);
-		// The visit's report keeps what earlier windows ran, through a reopen and a session change such as /resume.
+		// Visit report keeps earlier windows across reopen and session change.
 		fx.window.turnStarted();
 		fx.window.toolCall();
 		fx.advance(1500);
@@ -189,9 +194,18 @@ describe("autonomy window", () => {
 			{ calls: 5, ms: 2000 },
 		);
 		deepStrictEqual(fx.window.report(true)?.usage, { toolCalls: 0, activeMs: 500, tokens: 0 });
+		// A new session clears an active halt and starts a fresh window.
+		const fresh = windowFixture({ toolCalls: 2 });
+		fresh.window.toolCall();
+		fresh.window.toolCall();
+		strictEqual(fresh.window.halted()?.kind, "calls");
+		fresh.setSession("s2");
+		strictEqual(fresh.window.halted(), null);
+		fresh.window.toolCall();
+		strictEqual(fresh.window.usage().toolCalls, 1);
 	});
 
-	test("token and minute caps trip on the next call event, never between turns", () => {
+	test("token, minute, countTowardsCap:false, and below-yolo / judge caps", () => {
 		const tokens = windowFixture({ tokens: 1000 });
 		tokens.window.tokens({ total: { value: 600 } });
 		tokens.window.tokens({ total: { value: Number.NaN } });
@@ -208,33 +222,26 @@ describe("autonomy window", () => {
 		minutes.window.toolCall();
 		strictEqual(minutes.halts[0]?.kind, "minutes");
 		ok((minutes.halts[0]?.usage.activeMs ?? 0) >= 61_000);
-	});
 
-	test("a finish settling after the autonomousMinutes boundary triggers the pause without counting toward toolCalls", () => {
-		const fx = windowFixture({ toolCalls: 1, minutes: 1 });
-		fx.window.turnStarted();
-		fx.advance(10_000);
-		// Under the minute boundary, finish (countTowardsCap: false) must neither count toward nor trip toolCalls.
-		fx.window.toolCall({ countTowardsCap: false });
-		strictEqual(fx.window.usage().toolCalls, 0);
-		strictEqual(fx.halts.length, 0);
-		strictEqual(fx.window.halted(), null);
-
-		// Once autonomousMinutes is crossed, finish settling still runs cap checks and latches the minute pause.
-		fx.advance(51_000);
-		fx.window.toolCall({ countTowardsCap: false });
-		strictEqual(fx.window.usage().toolCalls, 0);
-		strictEqual(fx.halts.length, 1);
-		strictEqual(fx.halts[0]?.kind, "minutes");
-		strictEqual(fx.window.halted()?.kind, "minutes");
-		ok((fx.halts[0]?.usage.activeMs ?? 0) >= 61_000);
-		fx.window.turnSettled();
-		const capEvent = fx.events.find((entry) => entry.name === "autonomy.cap_reached");
+		const finish = windowFixture({ toolCalls: 1, minutes: 1 });
+		finish.window.turnStarted();
+		finish.advance(10_000);
+		finish.window.toolCall({ countTowardsCap: false });
+		strictEqual(finish.window.usage().toolCalls, 0);
+		strictEqual(finish.halts.length, 0);
+		strictEqual(finish.window.halted(), null);
+		finish.advance(51_000);
+		finish.window.toolCall({ countTowardsCap: false });
+		strictEqual(finish.window.usage().toolCalls, 0);
+		strictEqual(finish.halts.length, 1);
+		strictEqual(finish.halts[0]?.kind, "minutes");
+		strictEqual(finish.window.halted()?.kind, "minutes");
+		ok((finish.halts[0]?.usage.activeMs ?? 0) >= 61_000);
+		finish.window.turnSettled();
+		const capEvent = finish.events.find((e) => e.name === "autonomy.cap_reached");
 		strictEqual(capEvent?.payload.kind, "minutes");
 		strictEqual(capEvent?.payload.toolCalls, 0);
-	});
 
-	test("below yolo nothing counts; at yolo with every cap off a judge escalation still halts", () => {
 		strictEqual(autonomousCaps("default", DEFAULT_SETTINGS.safety.limits), null);
 		deepStrictEqual(autonomousCaps("yolo", DEFAULT_SETTINGS.safety.limits), {
 			toolCalls: DEFAULT_SETTINGS.safety.limits.autonomousToolCalls,
@@ -246,49 +253,57 @@ describe("autonomy window", () => {
 		off.window.haltFor("judge", "3 blocks in a row");
 		strictEqual(off.halts.length, 0);
 		strictEqual(off.window.usage().toolCalls, 0);
-
 		const zero = windowFixture();
 		for (let i = 0; i < 50; i += 1) zero.window.toolCall();
 		strictEqual(zero.halts.length, 0);
 		zero.window.haltFor("judge", "3 blocks in a row");
 		strictEqual(zero.window.halted()?.kind, "judge");
-		// Leaving yolo hides the latch; nothing below yolo is paused.
 		zero.setCaps(null);
 		strictEqual(zero.window.halted(), null);
 	});
 
-	test("a new session starts a fresh window", () => {
-		const fx = windowFixture({ toolCalls: 2 });
-		fx.window.toolCall();
-		fx.window.toolCall();
-		strictEqual(fx.window.halted()?.kind, "calls");
-		fx.setSession("s2");
-		strictEqual(fx.window.halted(), null);
-		fx.window.toolCall();
-		strictEqual(fx.window.usage().toolCalls, 1);
-	});
-
-	test("settled call tokens weigh carried prefix at one tenth and the notices name the way back", () => {
-		const countOne = (usage: unknown): number => {
+	test("token weighting, cache-miss growth, and halt notices", () => {
+		const tokenCases: ReadonlyArray<[unknown, number]> = [
+			[
+				{
+					total: { value: 91_300 },
+					input: { value: 800 },
+					cacheRead: { value: 90_000 },
+					cacheWrite: { value: 300 },
+					output: { value: 200 },
+				},
+				10_300,
+			],
+			[{ total: { value: 90 } }, 90],
+			[{ input: { value: 10 }, cacheRead: { value: 5 }, output: { value: 3 }, cacheWrite: {} }, 14],
+			[null, 0],
+		];
+		for (const [usage, expected] of tokenCases) {
 			const fx = windowFixture();
 			fx.window.tokens(usage);
-			return fx.window.usage().tokens;
-		};
-		// A breakdown wins over the total, which counts cache reads in full; carried prefix weighs 0.1 (cw-2).
-		strictEqual(
-			countOne({
-				total: { value: 91_300 },
-				input: { value: 800 },
-				cacheRead: { value: 90_000 },
-				cacheWrite: { value: 300 },
-				output: { value: 200 },
-			}),
-			10_300,
-		);
-		// A total alone cannot be weighted, so it counts in full.
-		strictEqual(countOne({ total: { value: 90 } }), 90);
-		strictEqual(countOne({ input: { value: 10 }, cacheRead: { value: 5 }, output: { value: 3 }, cacheWrite: {} }), 14);
-		strictEqual(countOne(null), 0);
+			strictEqual(fx.window.usage().tokens, expected);
+		}
+		// Cache miss mid-window counts only prompt growth + weighted prefix + output, resets on reopen (291).
+		const fx = windowFixture({ tokens: 5_000_000 });
+		const settle = (input: number, output: number, cacheRead = 0, cacheWrite = 0) =>
+			fx.window.tokens({
+				input: { value: input },
+				output: { value: output },
+				cacheRead: { value: cacheRead },
+				cacheWrite: { value: cacheWrite },
+			});
+		settle(1_000, 200, 100_000, 500);
+		settle(103_500, 300);
+		settle(1_500, 250, 103_500);
+		strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100);
+		settle(20_000, 400);
+		strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100 + 2_400);
+		settle(5_000, 100, 20_000);
+		strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100 + 2_400 + 7_100);
+		fx.window.reopen();
+		settle(5_000, 100);
+		strictEqual(fx.window.usage().tokens, 5_100);
+
 		const halt: AutonomyHalt = {
 			kind: "calls",
 			limit: 600,
@@ -306,7 +321,7 @@ describe("autonomy window", () => {
 		);
 	});
 
-	test("yolo journals entering, open decisions without their command, the halt, the resume and the end", () => {
+	test("yolo audit journal lifecycle, leaving yolo, and ended audit permanence", () => {
 		const { window, events } = windowFixture(
 			{ toolCalls: 2 },
 			{
@@ -333,7 +348,7 @@ describe("autonomy window", () => {
 		deepStrictEqual(project(events[1]?.payload), { tool: "bash", kind: "operator-only", rule: "git-push", seq: 1 });
 		strictEqual(events[2]?.payload.openDecisions, 1);
 		deepStrictEqual(events[4]?.payload, { reason: "shutdown", toolCalls: 0, tokens: 0, activeMs: 0, openDecisions: 1 });
-		// Leaving yolo ends the stretch once; below yolo nothing is recorded.
+
 		const { window: later, setCaps, events: laterEvents } = windowFixture({ toolCalls: 2 });
 		later.turnStarted();
 		later.openDecision({ tool: "bash", command: "git push", kind: "operator-only" });
@@ -350,17 +365,29 @@ describe("autonomy window", () => {
 			],
 		);
 		strictEqual(later.report()?.openDecisions.length, 1);
+
+		const ended = windowFixture();
+		ended.window.turnStarted();
+		ended.window.toolCall();
+		ended.window.end();
+		ended.window.toolCall();
+		ended.window.tokens({ total: { value: 10 } });
+		ended.window.turnStarted();
+		ended.window.openDecision({ tool: "bash", command: "ls", kind: "operator-only" });
+		ended.window.end();
+		deepStrictEqual(
+			ended.events.map((e) => e.name),
+			["autonomy.entered", "autonomy.ended"],
+		);
+		strictEqual(ended.events[1]?.payload.toolCalls, 1);
 	});
 
-	function executionAsk() {
-		return {
+	test("open decisions: bounding, clipping, secret/header/quoted-credential scrubbing, and notices", () => {
+		const ask = {
 			kind: "ask",
 			classification: { actionClass: "execute", reasons: [] },
 			rejection: { short: "", detail: "" },
 		} as unknown as SafetyDecision;
-	}
-
-	test("open decisions are bounded, scrubbed and clipped, and a judge-streak end lists them", () => {
 		const fx = windowFixture();
 		for (let i = 0; i < OPEN_DECISION_LIMIT + 3; i += 1) {
 			fx.window.openDecision({ tool: "bash", command: `echo ${i}`, kind: "no-verdict" });
@@ -373,19 +400,38 @@ describe("autonomy window", () => {
 		fx.window.reopen();
 		strictEqual(fx.window.openDecisions(true).length, 0, "the operator spoke since");
 
-		const secret = ["sk-ant-api03", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH"].join("-");
-		const long = describeOpenDecision(
-			{ tool: "bash", args: { command: `OPENAI_API_KEY=${secret} curl https://example.com/${"a".repeat(400)}` } },
-			executionAsk(),
-			"judge-block",
-			"exfil",
-		);
-		ok(!long.command.includes(secret), long.command);
+		const anthropic = ["sk-ant-api03", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH"].join("-");
+		const github = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
+		const opaque = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA";
+		const describeCmd = (command: string, rule?: string) =>
+			describeOpenDecision({ tool: "bash", args: { command } }, ask, "judge-block", rule);
+
+		const long = describeCmd(`OPENAI_API_KEY=${anthropic} curl https://example.com/${"a".repeat(400)}`, "exfil");
+		ok(!long.command.includes(anthropic), long.command);
 		ok(long.command.length <= 201);
 		deepStrictEqual(
 			{ tool: long.tool, kind: long.kind, rule: long.rule },
 			{ tool: "bash", kind: "judge-block", rule: "exfil" },
 		);
+
+		const headers = describeCmd(
+			`curl -H 'Authorization: Bearer ${opaque}' -H "X-Token: ${github}" https://api.example.com && echo ${anthropic}`,
+		);
+		for (const secret of [github, anthropic, opaque]) ok(!headers.command.includes(secret), headers.command);
+		match(headers.command, /^curl -H 'Authorization: Bearer /u);
+
+		for (const q of [`"`, `'`]) {
+			const cases = [
+				`PASSWORD=${q}firstpart secondpart${q} ./scripts/sync-assets`,
+				`deploy --password ${q}firstpart secondpart${q} --token=${q}firstpart secondpart${q} now`,
+				`curl -H ${q}X-Api-Key: firstpart secondpart${q} -H ${q}Authorization: Basic firstpart secondpart${q} x`,
+			];
+			for (const text of cases) {
+				const shown = describeCmd(text).command;
+				ok(!shown.includes("firstpart") && !shown.includes("secondpart"), shown);
+			}
+			match(describeCmd(cases[0] ?? "").command, /\.\/scripts\/sync-assets$/u);
+		}
 
 		const usage = { toolCalls: 4, activeMs: 0, tokens: 0 };
 		const open = Array.from({ length: 12 }, (_, i) => ({
@@ -394,8 +440,10 @@ describe("autonomy window", () => {
 			command: `rm -rf /tmp/x${i}`,
 			kind: "judge-block" as const,
 		}));
-		const judge = autonomyHaltNotice({ kind: "judge", detail: "3 blocks in a row", usage }, "headless", open);
-		match(judge, /Left for you \(12 open decisions\): 3\) bash `rm -rf \/tmp\/x2` \(judge-block\);.*12\) .*; 2 more\.$/u);
+		match(
+			autonomyHaltNotice({ kind: "judge", detail: "3 blocks in a row", usage }, "headless", open),
+			/Left for you \(12 open decisions\): 3\) bash `rm -rf \/tmp\/x2` \(judge-block\);.*12\) .*; 2 more\.$/u,
+		);
 		match(
 			autonomyHaltNotice({ kind: "calls", limit: 4, detail: "4-call cap", usage }, "interactive", open),
 			/12 open decisions left for you\.$/u,
@@ -403,90 +451,7 @@ describe("autonomy window", () => {
 		match(autonomyHaltNotice({ kind: "calls", limit: 4, detail: "4-call cap", usage }, "headless"), /fresh window$/u);
 	});
 
-	test("an open decision's command hides Authorization headers and bare provider tokens", () => {
-		const github = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
-		const anthropic = ["sk-ant-api03", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH"].join("-");
-		const opaque = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA";
-		const entry = describeOpenDecision(
-			{
-				tool: "bash",
-				args: {
-					command: `curl -H 'Authorization: Bearer ${opaque}' -H "X-Token: ${github}" https://api.example.com && echo ${anthropic}`,
-				},
-			},
-			executionAsk(),
-			"judge-block",
-		);
-		for (const secret of [github, anthropic, opaque]) ok(!entry.command.includes(secret), entry.command);
-		match(entry.command, /^curl -H 'Authorization: Bearer /u);
-	});
-
-	test("an open decision's command hides whole quoted credentials that hold spaces", () => {
-		const ask = executionAsk();
-		const command = (text: string): string =>
-			describeOpenDecision({ tool: "bash", args: { command: text } }, ask, "judge-block").command;
-		for (const quote of [`"`, `'`]) {
-			const cases = [
-				`PASSWORD=${quote}firstpart secondpart${quote} ./scripts/sync-assets`,
-				`deploy --password ${quote}firstpart secondpart${quote} --token=${quote}firstpart secondpart${quote} now`,
-				`curl -H ${quote}X-Api-Key: firstpart secondpart${quote} -H ${quote}Authorization: Basic firstpart secondpart${quote} x`,
-			];
-			for (const text of cases) {
-				const shown = command(text);
-				ok(!shown.includes("firstpart") && !shown.includes("secondpart"), shown);
-			}
-			match(command(cases[0] ?? ""), /\.\/scripts\/sync-assets$/u);
-		}
-	});
-
-	test("a cache miss mid-window counts only prompt growth plus weighted prefix and output, and resets on reopen (291)", () => {
-		const fx = windowFixture({ tokens: 5_000_000 });
-		function settle(input: number, output: number, cacheRead = 0, cacheWrite = 0) {
-			fx.window.tokens({
-				input: { value: input },
-				output: { value: output },
-				cacheRead: { value: cacheRead },
-				cacheWrite: { value: cacheWrite },
-			});
-		}
-		// Call 1 (first in window): input 1,000 + cacheWrite 500 + cacheRead 100,000*0.1 + output 200 = 11,700 (prompt 101,500).
-		settle(1_000, 200, 100_000, 500);
-		// Call 2 (provider cache miss: whole 103,500 prefix sent as input): growth 2,000 + 101,500*0.1 + output 300 = 12,450.
-		settle(103_500, 300);
-		// Call 3 (cache hit, prompt grows by 1,500 to 105,000): growth 1,500 + 103,500*0.1 + output 250 = 12,100.
-		settle(1_500, 250, 103_500);
-		strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100);
-		// Compaction shrinks prompt (cold 20,000 input): growth 0 + 20,000*0.1 + output 400 = 2,400.
-		settle(20_000, 400);
-		strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100 + 2_400);
-		// Growth after compaction measures from the shrunken 20,000 baseline, not the pre-compaction peak:
-		// prompt 25,000 -> growth 5,000 + 20,000*0.1 + output 100 = 7,100.
-		settle(5_000, 100, 20_000);
-		strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100 + 2_400 + 7_100);
-		// Operator speaks -> previousPrompt resets, so the next call falls back to first-call split.
-		fx.window.reopen();
-		settle(5_000, 100);
-		strictEqual(fx.window.usage().tokens, 5_100);
-	});
-
-	test("an ended yolo audit stays ended: late settlements never reopen it", () => {
-		const { window, events } = windowFixture();
-		window.turnStarted();
-		window.toolCall();
-		window.end();
-		window.toolCall();
-		window.tokens({ total: { value: 10 } });
-		window.turnStarted();
-		window.openDecision({ tool: "bash", command: "ls", kind: "operator-only" });
-		window.end();
-		deepStrictEqual(
-			events.map((event) => event.name),
-			["autonomy.entered", "autonomy.ended"],
-		);
-		strictEqual(events[1]?.payload.toolCalls, 1);
-	});
-
-	test("a pending judge halt is dropped when its turn settles, the operator speaks or the session changes", () => {
+	test("deferred judge halts drop on turn settle / reopen / session change, and crossing call counts once", () => {
 		const fx = windowFixture();
 		const block = { tool: "bash", command: "git push", kind: "judge-block" as const };
 		fx.window.turnStarted();
@@ -497,87 +462,81 @@ describe("autonomy window", () => {
 		fx.window.turnStarted();
 		fx.window.openDecision(block);
 		fx.window.toolCall();
-		strictEqual(fx.halts.length, 0, "a settled turn's escalation never cancels the operator's next prompt");
-
-		fx.window.haltFor("judge", "3 blocks in a row", true);
-		fx.window.reopen();
-		fx.window.openDecision(block);
 		strictEqual(fx.halts.length, 0);
 
-		fx.window.haltFor("judge", "3 blocks in a row", true);
-		fx.setSession("s2");
-		fx.window.openDecision(block);
-		strictEqual(fx.halts.length, 0);
-
+		for (const reset of [() => fx.window.reopen(), () => fx.setSession("s2")]) {
+			fx.window.haltFor("judge", "3 blocks in a row", true);
+			reset();
+			fx.window.openDecision(block);
+			strictEqual(fx.halts.length, 0);
+		}
 		fx.window.haltFor("judge", "3 blocks in a row", true);
 		fx.window.toolCall();
-		strictEqual(fx.halts.length, 1, "a block the registry never recorded still halts at the call's settlement");
+		strictEqual(fx.halts.length, 1);
 		fx.window.reopen();
 		fx.window.haltFor("judge", "4 blocks this session");
-		strictEqual(fx.halts.length, 2, "a worker's escalation halts at once");
-	});
+		strictEqual(fx.halts.length, 2);
 
-	test("the headless halt notice and the journaled halt count the call that crossed the line, as the report does", () => {
-		const fx = windowFixture();
-		fx.window.turnStarted();
-		fx.window.toolCall();
-		fx.window.toolCall();
-		fx.window.haltFor("judge", "3 blocks in a row", true);
-		fx.window.openDecision({ tool: "bash", command: "git push", kind: "judge-block" });
-		fx.window.toolCall();
-		const [halt] = fx.halts;
+		const crossing = windowFixture();
+		crossing.window.turnStarted();
+		crossing.window.toolCall();
+		crossing.window.toolCall();
+		crossing.window.haltFor("judge", "3 blocks in a row", true);
+		crossing.window.openDecision(block);
+		crossing.window.toolCall();
+		const [halt] = crossing.halts;
 		ok(halt !== undefined);
-		// The journal records the halt once the stop lands, counting what the run's report and notice count (bt-26 N2f).
-		strictEqual(fx.events.filter((event) => event.name === "autonomy.cap_reached").length, 0);
-		fx.window.turnSettled();
-		const report = fx.window.report(true);
+		strictEqual(crossing.events.filter((e) => e.name === "autonomy.cap_reached").length, 0);
+		crossing.window.turnSettled();
+		const report = crossing.window.report(true);
 		strictEqual(report?.usage.toolCalls, 3);
 		deepStrictEqual(
-			fx.events.filter((event) => event.name === "autonomy.cap_reached").map((event) => event.payload.toolCalls),
+			crossing.events.filter((e) => e.name === "autonomy.cap_reached").map((e) => e.payload.toolCalls),
 			[3],
 		);
 		match(headlessHaltNotice(halt, report), /after 3 tool calls,/u);
 		match(headlessHaltNotice(halt, null), /after 2 tool calls,/u);
 	});
 
-	test("the exit summary closes a yolo session with its window, its halt and the decisions it left", () => {
+	test("exit summary: yolo window/halt/decisions and durable run.settled cancellation", () => {
+		const makeCollector = (bus = createTelemetryHub(), autonomy?: () => ReturnType<AutonomyWindow["report"]>) =>
+			createExitSummaryCollector({
+				bus,
+				telemetry: { subscribe: () => () => {} } as unknown as TelemetryContract,
+				dispatch: {},
+				session: { current: () => ({ id: "session-1", hasModelTurn: true }) } as unknown as Pick<
+					SessionContract,
+					"current"
+				>,
+				getTurns: () => 1,
+				getToolCounts: () => new Map(),
+				getModel: () => null,
+				...(autonomy ? { autonomy } : {}),
+			});
 		const fx = windowFixture({ toolCalls: 3 });
 		fx.window.openDecision({ tool: "bash", command: "git push origin main", kind: "operator-only", rule: "git-push" });
 		for (let i = 0; i < 3; i += 1) fx.window.toolCall();
-		const collector = createExitSummaryCollector({
-			bus: createTelemetryHub(),
-			telemetry: { subscribe: () => () => {} } as unknown as TelemetryContract,
-			dispatch: {},
-			session: { current: () => ({ id: "session-1", hasModelTurn: true }) } as unknown as Pick<SessionContract, "current">,
-			getTurns: () => 1,
-			getToolCounts: () => new Map(),
-			getModel: () => null,
-			autonomy: () => fx.window.report(),
-		});
-		const compact = renderExitSummary(collector.snapshot(), "on", 200, false, "compact").join("\n");
-		match(compact, /^ {2}autonomy +yolo for \S+ · 3 calls ran unasked · paused at the 3-call cap · 1 open decision$/mu);
-		const standard = renderExitSummary(collector.snapshot(), "on", 200, false, "standard").join("\n");
-		match(standard, /^ {2}autonomy +yolo .*1 open decision · contained · \S+ cap tokens$/mu);
-		const detailed = renderExitSummary(collector.snapshot(), "on", 200, false, "detailed").join("\n");
+		const c1 = makeCollector(undefined, () => fx.window.report());
 		match(
-			detailed,
+			renderExitSummary(c1.snapshot(), "on", 200, false, "compact").join("\n"),
+			/^ {2}autonomy +yolo for \S+ · 3 calls ran unasked · paused at the 3-call cap · 1 open decision$/mu,
+		);
+		match(
+			renderExitSummary(c1.snapshot(), "on", 200, false, "standard").join("\n"),
+			/^ {2}autonomy +yolo .*1 open decision · contained · \S+ cap tokens$/mu,
+		);
+		match(
+			renderExitSummary(c1.snapshot(), "on", 200, false, "detailed").join("\n"),
 			/^ {2}autonomy +.*1 open decision · .* · 1\) bash `git push origin main` \(operator-only, rule git-push\)/mu,
 		);
-		collector.dispose();
-	});
+		c1.dispose();
 
-	test("the exit summary folds a durable run.settled cancellation before post-seal events while keeping an unsettled worker running", () => {
 		const bus = createTelemetryHub();
-		const collector = createExitSummaryCollector({
-			bus,
-			telemetry: { subscribe: () => () => {} } as unknown as TelemetryContract,
-			dispatch: {},
-			session: { current: () => ({ id: "session-1", hasModelTurn: true }) } as unknown as Pick<SessionContract, "current">,
-			getTurns: () => 1,
-			getToolCounts: () => new Map(),
-			getModel: () => null,
-		});
-		const start = (runId: string, agentId: string) =>
+		const c2 = makeCollector(bus);
+		for (const [runId, agentId] of [
+			["run-canceled", "coder"],
+			["run-running", "scout"],
+		] as const) {
 			bus.emit("run.started", {
 				runId,
 				agentId,
@@ -592,40 +551,37 @@ describe("autonomy window", () => {
 				attempt: 0,
 				requestOrigin: "user",
 			});
-		start("run-canceled", "coder");
-		start("run-running", "scout");
-		// Durable cancellation settled in the run journal before post-seal run.failed/run.completed fires.
+		}
 		bus.publish("run.settled", { outcome: "canceled" } as never, {
 			agent: { role: "worker", id: "coder" },
 			sessionId: "session-1",
 			runId: "run-canceled",
 		});
-
-		const snap = collector.snapshot();
+		const snap = c2.snapshot();
 		ok(snap !== null);
 		deepStrictEqual(
-			snap.workers.map((worker) => ({ runId: worker.runId, outcome: worker.outcome })),
+			snap.workers.map((w) => ({ runId: w.runId, outcome: w.outcome })),
 			[
 				{ runId: "run-canceled", outcome: "canceled" },
 				{ runId: "run-running", outcome: "running" },
 			],
 		);
-		const standard = renderExitSummary(snap, "on", 200, false, "standard").join("\n");
-		match(standard, /\b1 cancelled\b/u);
-		match(standard, /\b1 stopped by quitting\b/u);
-		const detailed = renderExitSummary(snap, "on", 200, false, "detailed").join("\n");
-		match(detailed, /coder run-canceled cancelled/u);
-		match(detailed, /scout run-running stopped by quitting/u);
-		collector.dispose();
+		const std = renderExitSummary(snap, "on", 200, false, "standard").join("\n");
+		match(std, /\b1 cancelled\b/u);
+		match(std, /\b1 stopped by quitting\b/u);
+		const det = renderExitSummary(snap, "on", 200, false, "detailed").join("\n");
+		match(det, /coder run-canceled cancelled/u);
+		match(det, /scout run-running stopped by quitting/u);
+		c2.dispose();
 	});
 
-	async function trustedSettingsFixture(t: TestContext, prefix: string) {
-		const home = await isolatePancodeEnvForTest(t, prefix);
+	test("project settings may tighten autonomous/safety/fleet limits and enable review, never loosen", async (t) => {
+		const home = await isolatePancodeEnvForTest(t, "pancode-autonomy-caps-");
 		const workspace = join(home.dir, "workspace");
 		const projectDir = join(workspace, ".pancode");
 		mkdirSync(projectDir, { recursive: true });
 		mkdirSync(join(home.dir, "config"), { recursive: true });
-		return (userYaml: string, projectYaml: string) => {
+		const layer = (userYaml: string, projectYaml: string) => {
 			writeFileSync(join(home.dir, "config", "settings.yaml"), userYaml);
 			writeFileSync(join(projectDir, "settings.yaml"), projectYaml);
 			const snapshot = captureProjectSurface(workspace, "settings");
@@ -633,74 +589,45 @@ describe("autonomy window", () => {
 			recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
 			return readLayeredSettings(workspace);
 		};
-	}
 
-	test("a project may tighten an autonomous cap but never loosen or disable it", async (t) => {
-		const layer = await trustedSettingsFixture(t, "pancode-autonomy-caps-");
-		const layered = layer(
+		const caps = layer(
 			"version: 2\nsafety:\n  limits:\n    autonomousToolCalls: 100\n    autonomousTokens: 0\n",
 			"safety:\n  limits:\n    autonomousToolCalls: 50\n    autonomousMinutes: 0\n    autonomousTokens: 9000000\n",
 		);
-		const limits = layered.settings.safety.limits;
-		strictEqual(limits.autonomousToolCalls, 50, "tightening is kept");
-		strictEqual(limits.autonomousMinutes, DEFAULT_SETTINGS.safety.limits.autonomousMinutes, "0 would disable it");
-		// The operator turned the token cap off; a project may still set one.
-		strictEqual(limits.autonomousTokens, 9_000_000);
-		const flagged = layered.issues.filter((issue) => issue.origin === "project").map((issue) => issue.path);
-		deepStrictEqual(flagged, ["safety.limits.autonomousMinutes"]);
-	});
-
-	test("a project may tighten any safety or fleet limit and switch review on, never loosen or switch them off", async (t) => {
-		const layer = await trustedSettingsFixture(t, "pancode-project-limits-");
-		const layered = layer(
-			[
-				"version: 2",
-				"safety:",
-				"  limits:",
-				"    sessionCostUsd: 2",
-				"    chatToolCallsPerTurn: 40",
-				"  review:",
-				"    enabled: true",
-				"    cadenceToolCalls: 20",
-				"fleet:",
-				"  limits:",
-				"    toolCallsPerRun: 50",
-				"",
-			].join("\n"),
-			[
-				"safety:",
-				"  limits:",
-				"    sessionCostUsd: 0",
-				"    chatToolCallsPerTurn: 100000",
-				"    readBytesPerCall: 1024",
-				"  review:",
-				"    enabled: false",
-				"    cadenceToolCalls: 500",
-				"fleet:",
-				"  limits:",
-				"    toolCallsPerRun: 100000",
-				"    internalRunTimeoutMs: 1000",
-				"",
-			].join("\n"),
+		strictEqual(caps.settings.safety.limits.autonomousToolCalls, 50);
+		strictEqual(caps.settings.safety.limits.autonomousMinutes, DEFAULT_SETTINGS.safety.limits.autonomousMinutes);
+		strictEqual(caps.settings.safety.limits.autonomousTokens, 9_000_000);
+		deepStrictEqual(
+			caps.issues.filter((i) => i.origin === "project").map((i) => i.path),
+			["safety.limits.autonomousMinutes"],
 		);
-		const { safety, fleet } = layered.settings;
-		strictEqual(safety.limits.sessionCostUsd, 2, "0 would switch the cost ceiling off");
+
+		const limits = layer(
+			"version: 2\nsafety:\n  limits:\n    sessionCostUsd: 2\n    chatToolCallsPerTurn: 40\n  review:\n    enabled: true\n    cadenceToolCalls: 20\nfleet:\n  limits:\n    toolCallsPerRun: 50\n",
+			"safety:\n  limits:\n    sessionCostUsd: 0\n    chatToolCallsPerTurn: 100000\n    readBytesPerCall: 1024\n  review:\n    enabled: false\n    cadenceToolCalls: 500\nfleet:\n  limits:\n    toolCallsPerRun: 100000\n    internalRunTimeoutMs: 1000\n",
+		);
+		const { safety, fleet } = limits.settings;
+		strictEqual(safety.limits.sessionCostUsd, 2);
 		strictEqual(safety.limits.chatToolCallsPerTurn, 40);
-		strictEqual(safety.limits.readBytesPerCall, 1024, "tightening is kept");
+		strictEqual(safety.limits.readBytesPerCall, 1024);
 		strictEqual(safety.review.enabled, true);
 		strictEqual(safety.review.cadenceToolCalls, 20);
 		strictEqual(fleet.limits.toolCallsPerRun, 50);
-		strictEqual(fleet.limits.internalRunTimeoutMs, 1000, "tightening is kept");
-		const flagged = layered.issues.filter((issue) => issue.origin === "project").map((issue) => issue.path);
-		deepStrictEqual(flagged.sort(), [
-			"fleet.limits.toolCallsPerRun",
-			"safety.limits.chatToolCallsPerTurn",
-			"safety.limits.sessionCostUsd",
-			"safety.review.cadenceToolCalls",
-			"safety.review.enabled",
-		]);
+		strictEqual(fleet.limits.internalRunTimeoutMs, 1000);
+		deepStrictEqual(
+			limits.issues
+				.filter((i) => i.origin === "project")
+				.map((i) => i.path)
+				.sort(),
+			[
+				"fleet.limits.toolCallsPerRun",
+				"safety.limits.chatToolCallsPerTurn",
+				"safety.limits.sessionCostUsd",
+				"safety.review.cadenceToolCalls",
+				"safety.review.enabled",
+			],
+		);
 
-		// With the operator's ceiling and review off, a project may still switch both on.
 		const tightened = layer(
 			"version: 2\nsafety:\n  limits:\n    sessionCostUsd: 0\n",
 			"safety:\n  limits:\n    sessionCostUsd: 3\n  review:\n    enabled: true\n",
@@ -709,45 +636,43 @@ describe("autonomy window", () => {
 		strictEqual(tightened.review.enabled, true);
 	});
 
-	function footerAt(
-		status: AutonomyStatus,
-		width: number,
-		tier: "compact" | "standard" | "deck" = "standard",
-		busy = false,
-	): string {
-		const state = footerState();
-		if (busy) {
-			state.status = { ...state.status, phase: "thinking", since: state.now - 1_000, phaseSince: state.now - 1_000 };
-		}
-		state.outputStyle = tier === "deck" ? "standard" : tier;
-		state.session.connectionId = "copilot";
-		state.session.modelId = "claude-sonnet-4.6";
-		state.session.autonomy = "yolo";
-		state.session.yoloConfinement = "contained";
-		state.session.autonomyWindow = status;
-		const rows = tier === "deck" ? renderDeckDrawer(state, width, 40) : renderCompactDashboard(state, width);
-		return rows.map(stripTerminalSequences).join("\n");
-	}
-
-	test("the deck names YOLO confinement; the footer only escalates ending and paused windows", () => {
+	test("deck names YOLO confinement; footer only escalates ending, paused, and active-turn windows", () => {
+		const footerAt = (
+			status: AutonomyStatus,
+			width: number,
+			tier: "compact" | "standard" | "deck" = "standard",
+			busy = false,
+		) => {
+			const state = footerState();
+			if (busy)
+				state.status = { ...state.status, phase: "thinking", since: state.now - 1_000, phaseSince: state.now - 1_000 };
+			state.outputStyle = tier === "deck" ? "standard" : tier;
+			Object.assign(state.session, {
+				connectionId: "copilot",
+				modelId: "claude-sonnet-4.6",
+				autonomy: "yolo",
+				yoloConfinement: "contained",
+				autonomyWindow: status,
+			});
+			const rows = tier === "deck" ? renderDeckDrawer(state, width, 40) : renderCompactDashboard(state, width);
+			return rows.map(stripTerminalSequences).join("\n");
+		};
 		const status: AutonomyStatus = {
 			usage: { toolCalls: 412, activeMs: 38 * 60_000, tokens: 1_900_000 },
 			caps: { toolCalls: 600, minutes: 120, tokens: 5_000_000 },
 			halted: null,
 			osSandbox: true,
 		};
-		const text = footerAt(status, 160);
-		doesNotMatch(text, /YOLO|contained/u);
+		for (const [w, forbidden] of [
+			[160, /YOLO|contained/u],
+			[100, /YOLO/u],
+			[50, /412\/600|YOLO/u],
+		] as const) {
+			const rendered = footerAt(status, w);
+			doesNotMatch(rendered, forbidden);
+			for (const line of rendered.split("\n")) ok(visibleWidth(line) <= w);
+		}
 		match(footerAt(status, 200, "deck"), /YOLO\s+.*os sandbox/u);
-		for (const line of text.split("\n")) ok(visibleWidth(line) <= 160);
-		const narrow = footerAt(status, 100);
-		doesNotMatch(narrow, /YOLO/u);
-		for (const line of narrow.split("\n")) ok(visibleWidth(line) <= 100);
-		const narrowest = footerAt(status, 50);
-		doesNotMatch(narrowest, /412\/600/u);
-		doesNotMatch(narrowest, /YOLO/u);
-		for (const line of narrowest.split("\n")) ok(visibleWidth(line) <= 50);
-		// A window about to end is an alert: the dedicated alert row carries it above Row 1 at compact.
 		const ending = footerAt({ ...status, usage: { ...status.usage, activeMs: 116 * 60_000 } }, 80, "compact").split("\n");
 		strictEqual(ending.length, 2);
 		match(ending[0] ?? "", /^\s*! 412\/600 calls · 116\/120 min/u);
@@ -755,187 +680,117 @@ describe("autonomy window", () => {
 		for (const width of [60, 74, 80, 86, 96, 104, 160]) {
 			const deck = footerAt({ ...status, osSandbox: false }, width, "deck").split("\n");
 			match(deck.join("\n"), /YOLO\s+.*no sandbox/u, `${width} columns`);
-			strictEqual(
-				deck[2],
-				footerAt(status, width, "deck").split("\n")[2],
-				"disclosure never competes with telemetry rows",
-			);
+			strictEqual(deck[2], footerAt(status, width, "deck").split("\n")[2]);
 			const statusRow = footerAt(status, width, "standard");
 			if (width === 74 || width === 80) match(statusRow, /claude-sonnet-4\.6/u);
 			if (width === 96) match(statusRow, /4\.6/u);
 			ok(deck.every((row) => visibleWidth(row) === width));
 		}
-		const paused = footerAt(
-			{ ...status, halted: { kind: "calls", limit: 600, detail: "600-call cap", usage: status.usage } },
-			160,
+		match(
+			footerAt({ ...status, halted: { kind: "calls", limit: 600, detail: "600-call cap", usage: status.usage } }, 160),
+			/YOLO paused · Enter continues/u,
 		);
-		match(paused, /YOLO paused · Enter continues/u);
-
-		// At 70/73 an active turn's budget is nearly spent, so the window escalates to the alert row, narrow form when narrow.
 		const turn = { ...status, turn: { toolCalls: 70, budget: 73 } };
 		match(footerAt(turn, 160, "standard", true), /turn 70\/73 · 412\/600 calls · 38\/120 min/u);
 		match(footerAt(turn, 50, "standard", true), /turn 70\/73/u);
 		ok(!footerAt(turn, 50, "standard", true).includes("412/600"));
-		const off = footerAt({ ...turn, caps: { toolCalls: 0, minutes: 0, tokens: 0 } }, 160, "standard", true);
-		ok(!off.includes("turn 70/73"));
-		// A settled turn's count is history at idle, while a genuine window cap still warns.
+		ok(!footerAt({ ...turn, caps: NO_CAPS }, 160, "standard", true).includes("turn 70/73"));
 		ok(!footerAt(turn, 160).includes("turn 70/73"));
 		ok(!footerAt(turn, 50).includes("turn 70/73"));
 		match(footerAt({ ...status, usage: { ...status.usage, toolCalls: 520 } }, 160), /520\/600 calls/u);
 	});
-
-	test("the autonomous window counts the running turn's tool calls from its start", () => {
-		const fx = windowFixture({ toolCalls: 100 });
-		fx.window.turnStarted();
-		fx.window.toolCall();
-		fx.window.toolCall();
-		strictEqual(fx.window.turnToolCalls(), 2);
-		fx.window.turnSettled();
-		fx.window.turnStarted();
-		strictEqual(fx.window.turnToolCalls(), 0);
-		fx.window.toolCall();
-		strictEqual(fx.window.turnToolCalls(), 1);
-		strictEqual(fx.window.usage().toolCalls, 3);
-	});
-
-	function gatedLoop(halt: { current: AutonomyHalt | null }) {
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.chat.prewarm = false;
-		const context = dispatchStubContext({ settings });
-		const connection = settings.connections[0];
-		if (!connection) throw new Error("fixture target missing");
-		settings.chat.connection = connection.id;
-		settings.chat.model = connection.defaultModel ?? "gpt-4o";
-		const entries: SessionEntry[] = [];
-		const session = {
-			current: () => ({ id: "autonomy-session", cwd: process.cwd(), cwdHash: "autonomy-repo" }),
-			pendingCreate: () => null,
-			tree: () => ({ leafId: entries.at(-1)?.turnId ?? null }),
-			leafId: () => entries.at(-1)?.turnId ?? null,
-			append(turn: TurnInput) {
-				const id = `turn-${entries.length + 1}`;
-				entries.push({
-					kind: "message",
-					turnId: id,
-					parentTurnId: turn.parentId,
-					timestamp: new Date().toISOString(),
-					role: turn.kind,
-					payload: turn.payload,
-				} as SessionEntry);
-				return { id };
-			},
-			appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
-				const row = { ...entry, turnId: `entry-${entries.length + 1}`, timestamp: new Date().toISOString() };
-				entries.push(row as SessionEntry);
-				return row;
-			},
-		} as unknown as SessionContract;
-		const prompts: string[] = [];
-		const spoke: number[] = [];
-		const loop = createChatLoop({
-			getSettings: () => settings,
-			providers: context.getContract("providers") as ProvidersContract,
-			knownConnections: () => new Set([connection.id]),
-			session,
-			readSessionEntries: () => entries,
-			autonomy: {
-				halted: () => halt.current,
-				operatorSpoke: () => {
-					spoke.push(prompts.length);
-					halt.current = null;
-				},
-				turnStarted: () => {},
-				turnSettled: () => {},
-			},
-			createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
-				let listener: (event: AgentEvent) => unknown = () => {};
-				const state = { ...options?.initialState, messages: [] as AgentMessage[] };
-				return {
-					requestCorrelationId: () => undefined,
-					agent: {
-						state,
-						subscribe: (next: typeof listener) => {
-							listener = next;
-							return () => {};
-						},
-						abort() {},
-						async prompt(input: unknown) {
-							prompts.push(typeof input === "string" ? input : JSON.stringify(input));
-							await listener({ type: "agent_start" });
-							await listener({ type: "turn_start" });
-							const message = {
-								role: "assistant",
-								content: [{ type: "text", text: "ok" }],
-								stopReason: "stop",
-								timestamp: Date.now(),
-								usage: {
-									input: 1,
-									output: 1,
-									cacheRead: 0,
-									cacheWrite: 0,
-									totalTokens: 2,
-									cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-								},
-							} as AgentMessage;
-							state.messages.push(message);
-							await listener({ type: "message_end", message });
-							await listener({ type: "agent_end", messages: [message] });
-						},
-					},
-				};
-			}) as unknown as NonNullable<CreateChatLoopDeps["createAgent"]>,
-		});
-		return { loop, prompts, spoke };
-	}
 
 	test("a paused window refuses PanCode's own continuations until the operator speaks or resumes", async (t) => {
 		await isolatePancodeEnvForTest(t, "pancode-autonomy-gate-");
 		const halt: { current: AutonomyHalt | null } = {
 			current: { kind: "calls", limit: 5, detail: "5-call cap", usage: { toolCalls: 5, activeMs: 0, tokens: 0 } },
 		};
-		const { loop, prompts, spoke } = gatedLoop(halt);
+		const prompts: string[] = [];
+		const spoke: number[] = [];
+		const fx = createSessionLoopFixture({
+			session: { id: "autonomy-session", cwdHash: "autonomy-repo" },
+			deps: {
+				autonomy: {
+					halted: () => halt.current,
+					operatorSpoke: () => {
+						spoke.push(prompts.length);
+						halt.current = null;
+					},
+					turnStarted: () => {},
+					turnSettled: () => {},
+				},
+				createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
+					let listener: (event: AgentEvent) => unknown = () => {};
+					const state = { ...options?.initialState, messages: [] as AgentMessage[] };
+					return {
+						requestCorrelationId: () => undefined,
+						agent: {
+							state,
+							subscribe: (next: typeof listener) => {
+								listener = next;
+								return () => {};
+							},
+							abort() {},
+							async prompt(input: unknown) {
+								prompts.push(typeof input === "string" ? input : JSON.stringify(input));
+								await listener({ type: "agent_start" });
+								await listener({ type: "turn_start" });
+								const message = {
+									role: "assistant",
+									content: [{ type: "text", text: "ok" }],
+									stopReason: "stop",
+									timestamp: Date.now(),
+									usage: {
+										input: 1,
+										output: 1,
+										cacheRead: 0,
+										cacheWrite: 0,
+										totalTokens: 2,
+										cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+									},
+								} as AgentMessage;
+								state.messages.push(message);
+								await listener({ type: "message_end", message });
+								await listener({ type: "agent_end", messages: [message] });
+							},
+						},
+					};
+				}) as unknown as NonNullable<CreateChatLoopDeps["createAgent"]>,
+			},
+		});
 		try {
-			await loop.submit("continue the work", { yoloContinuation: true, origin: "yolo continuation" });
-			await loop.submit("continue the work", { requestContinuation: true });
-			await loop.whenSettled();
+			await fx.loop.submit("continue the work", { yoloContinuation: true, origin: "yolo continuation" });
+			await fx.loop.submit("continue the work", { requestContinuation: true });
+			await fx.loop.whenSettled();
 			strictEqual(prompts.length, 0, "no continuation runs while paused");
 			ok(halt.current !== null);
 
-			strictEqual(loop.resumeAutonomy(), true);
-			// The resume submits on its own; wait for its prompt to land.
-			for (let i = 0; i < 200 && prompts.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
-			await loop.whenSettled();
+			strictEqual(fx.loop.resumeAutonomy(), true);
+			for (let i = 0; i < 200 && prompts.length === 0; i += 1) await new Promise((r) => setTimeout(r, 5));
+			await fx.loop.whenSettled();
 			strictEqual(prompts.length, 1);
 			deepStrictEqual(spoke, [0]);
 			strictEqual(halt.current, null);
-			strictEqual(loop.resumeAutonomy(), false, "nothing to resume once open");
+			strictEqual(fx.loop.resumeAutonomy(), false);
 
-			// An operator message reopens a paused window by itself.
 			halt.current = { kind: "judge", detail: "3 blocks in a row", usage: { toolCalls: 0, activeMs: 0, tokens: 0 } };
-			await loop.submit("please carry on");
-			await loop.whenSettled();
+			await fx.loop.submit("please carry on");
+			await fx.loop.whenSettled();
 			strictEqual(prompts.length, 2);
 			strictEqual(halt.current, null);
 		} finally {
-			loop.dispose?.();
+			await fx.dispose();
 		}
 	});
 
 	test("the judge host reports its escalation, which a paused yolo window latches as a judge halt", async () => {
-		const session = {
-			current: () => ({ id: "session-1" }),
-			readEntries: () => [],
-			tree: () => ({ leafId: null }),
-			leafId: () => null,
-			appendEntry: (input: unknown) => input,
-		} as unknown as SessionContract;
+		const { session } = createMemorySessionStub({ id: "session-1" });
 		const escalations: SafetyJudgeNote[] = [];
 		const fx = windowFixture();
 		const rules = ["remote-code", "publish", "unclear", "destroy-data"];
 		const seat = createSafetyJudgeHost({
 			settings: () =>
 				({ ...DEFAULT_SETTINGS, chat: { ...DEFAULT_SETTINGS.chat, connection: "local", model: "m" } }) as PancodeSettings,
-			// The pause counts blocks under distinct rules only (FX-36).
 			complete: async () => ({
 				text: JSON.stringify({ verdict: "block", rule: rules.shift(), reason: "Not asked for." }),
 			}),
@@ -968,13 +823,10 @@ describe("autonomy window", () => {
 });
 
 describe("autonomy cap tool boundary", () => {
-	// F-C16: the yolo cap halt aborted an extension's record write in flight. A
-	// stop deferred to the tool boundary lets the started call finish and ends
-	// the turn before its next model request.
-
 	const connection = { id: "cap-boundary-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
 	const model = litellm.synthesizeModel(connection, "cap-boundary-model", null) as Model<"openai-completions">;
 	const CAP_REASON = "[PanCode] yolo paused: the 5M-token cap was reached.";
+	const idleShutdown = { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false };
 
 	let env: IsolatedPancodeEnv;
 	let previousCwd: string;
@@ -990,10 +842,6 @@ describe("autonomy cap tool boundary", () => {
 		env.restore();
 	});
 
-	/**
-	 * The first `toolRounds` requests each ask for one tool call; any later request answers with `reply`, or with the
-	 * next of a list of replies. Each request's tool count and tool_choice are kept.
-	 */
 	function transport(toolRounds = 1, reply: string | ReadonlyArray<string> = "PONG") {
 		let calls = 0;
 		const requests: Array<{ tools: number; toolChoice: unknown; messages: unknown[] }> = [];
@@ -1036,45 +884,93 @@ describe("autonomy cap tool boundary", () => {
 		return { fetch, calls: () => calls, requests };
 	}
 
-	/** A real engine and session journal over the fixture wire, with `run` standing in for the read tool. */
-	function fixture(
-		toolRounds: number,
-		run: (loop: ChatLoop, signal: AbortSignal | undefined, options: ToolInvokeOptions | undefined) => Promise<void>,
-		reply?: string | ReadonlyArray<string>,
-		/** Keep the turn runtime's own stream (tool rounds and tool_choice) and swap only its fetch. */
-		throughToolRounds = false,
-		/** Compose the loop as `pancode run` does. */
-		headless = false,
-		/** Optional autonomy hook wired into the chat loop. */
-		autonomy?: CreateChatLoopDeps["autonomy"],
-	) {
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.chat.prewarm = false;
-		settings.chat.connection = connection.id;
-		settings.chat.model = model.id;
-		settings.chat.thinkingLevel = "off";
-		settings.connections = [{ ...connection, defaultModel: model.id }];
+	function autonomyAdapter(window: AutonomyWindow): NonNullable<CreateChatLoopDeps["autonomy"]> {
+		return {
+			halted: () => window.halted(),
+			operatorSpoke: () => void window.reopen(),
+			turnStarted: () => window.turnStarted(),
+			turnSettled: () => window.turnSettled(),
+		};
+	}
+
+	function wiredAutonomy(caps: AutonomousCaps, getLoop: () => ChatLoop | null) {
+		return createAutonomyWindow({
+			caps: () => caps,
+			onHalt: (halt) => {
+				const prefix = autonomyHaltReason(halt);
+				getLoop()?.cancel({
+					reason: `[PanCode] ${autonomyHaltNotice(halt, "headless")}`,
+					source: "autonomy",
+					auditReason: `${prefix}: ${halt.detail}`,
+					...(prefix === "judge-streak" ? {} : { atToolBoundary: true, abortReason: prefix }),
+				});
+			},
+		});
+	}
+
+	interface FixtureOptions {
+		toolRounds?: number;
+		run?: (loop: ChatLoop, signal: AbortSignal | undefined, options: ToolInvokeOptions | undefined) => Promise<void>;
+		reply?: string | ReadonlyArray<string>;
+		throughToolRounds?: boolean;
+		headless?: boolean;
+		autonomy?: CreateChatLoopDeps["autonomy"];
+		oauth?: boolean;
+		configureSettings?: (settings: PancodeSettings) => void;
+		deps?: Partial<CreateChatLoopDeps>;
+		streamFn?: Parameters<typeof createEngineAgent>[0]["streamFn"];
+	}
+
+	function fixture(opts: FixtureOptions = {}) {
+		const settings = createLoopTestSettings((s) => {
+			s.chat.connection = connection.id;
+			s.chat.model = model.id;
+			s.chat.thinkingLevel = "off";
+			s.connections = [{ ...connection, defaultModel: model.id }];
+			opts.configureSettings?.(s);
+		});
 		const runtime: RuntimeDescriptor = {
 			...litellm,
-			auth: "none",
+			auth: opts.oauth ? "oauth" : "none",
 			defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true, contextWindow: 131072, maxTokens: 4096 },
 			synthesizeModel: () => ({ ...model, input: ["text"], contextWindow: 131072, maxTokens: 4096 }),
 		};
 		const context = dispatchStubContext({ settings, runtime });
+		const baseProviders = context.getContract("providers") as ProvidersContract;
+		let authRefreshes = 0;
+		const providers: ProvidersContract = opts.oauth
+			? {
+					...baseProviders,
+					auth: {
+						...baseProviders.auth,
+						resolveForConnection: async (_conn, _rt, o?: { rejectedApiKey?: string }) => {
+							if (o?.rejectedApiKey !== undefined) authRefreshes += 1;
+							return {
+								providerId: runtime.id,
+								available: true,
+								credentialType: "oauth",
+								source: "stored-oauth",
+								apiKey: o?.rejectedApiKey !== undefined ? "fresh" : "stale",
+								detail: null,
+							};
+						},
+					},
+				}
+			: baseProviders;
 		const session = createSessionBundle(context).contract;
 		const safety = context.getContract("safety");
 		ok(safety);
 		const registry = createRegistry({ safety, autonomy: () => "yolo" });
-		const wire = transport(toolRounds, reply);
+		const wire = transport(opts.toolRounds ?? 1, opts.reply);
 		const journals = createSessionJournals(pancodeStateDir(), () => {
 			throw new Error("fixture journal unavailable");
 		});
 		const loop: ChatLoop = createChatLoop({
-			...(headless ? { headless: true } : {}),
-			...(autonomy !== undefined ? { autonomy } : {}),
+			...(opts.headless ? { headless: true } : {}),
+			...(opts.autonomy !== undefined ? { autonomy: opts.autonomy } : {}),
 			telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
 			getSettings: () => settings,
-			providers: context.getContract("providers") as ProvidersContract,
+			providers,
 			knownConnections: () => new Set([connection.id]),
 			session,
 			readSessionEntries: () => session.readEntries(),
@@ -1082,40 +978,40 @@ describe("autonomy cap tool boundary", () => {
 			bus: context.bus,
 			createAgent: (options) =>
 				createEngineAgent(
-					throughToolRounds && options?.transcriptStreamFn !== undefined
-						? {
-								...options,
-								transcriptStreamFn: (
-									(stream) => (requestModel, requestContext, requestOptions) =>
-										stream(requestModel, requestContext, {
-											...requestOptions,
+					opts.streamFn
+						? { ...options, streamFn: opts.streamFn }
+						: opts.throughToolRounds && options?.transcriptStreamFn !== undefined
+							? {
+									...options,
+									transcriptStreamFn: (
+										(stream) => (rm, rc, ro) =>
+											stream(rm, rc, { ...ro, apiKey: "fixture", fetch: (...a) => wire.fetch(...a) })
+									)(options.transcriptStreamFn),
+								}
+							: {
+									...options,
+									streamFn: (rm, rc, ro) =>
+										openAICompletionsApiProvider.streamSimple(rm as Model<"openai-completions">, rc, {
+											...ro,
 											apiKey: "fixture",
-											fetch: (...args) => wire.fetch(...args),
-										})
-								)(options.transcriptStreamFn),
-							}
-						: {
-								...options,
-								streamFn: (requestModel, requestContext, requestOptions) =>
-									openAICompletionsApiProvider.streamSimple(requestModel as Model<"openai-completions">, requestContext, {
-										...requestOptions,
-										apiKey: "fixture",
-										fetch: (...args) => wire.fetch(...args),
-									}),
-							},
+											fetch: (...a) => wire.fetch(...a),
+										}),
+								},
 				),
+			...opts.deps,
 		});
 		registry.register({
 			name: ToolNames.Read,
-			description: "Stands in for an extension record write or a bash command a stop lands during",
+			description: "Fixture read tool",
 			parameters: Type.Object({}),
 			baseActionClass: "read",
 			async run(_args, options) {
-				await run(loop, options?.signal, options);
+				await opts.run?.(loop, options?.signal, options);
 				return { kind: "ok", output: "recorded" };
 			},
 		});
-		/** The session's journal once flushed, and the turns it settled. */
+		const events: ChatLoopEvent[] = [];
+		loop.onEvent((e) => events.push(e));
 		const journal = async () => {
 			await journals.flush();
 			const sessionId = session.current()?.id;
@@ -1132,234 +1028,140 @@ describe("autonomy cap tool boundary", () => {
 			await loop.whenSettled();
 			await session.close();
 		};
-		return { loop, wire, journal, close, settings, bus: context.bus };
+		return { loop, wire, journal, close, settings, bus: context.bus, events, authRefreshes: () => authRefreshes };
 	}
+
+	const transcriptInterrupt = (events: ChatLoopEvent[]) =>
+		events.find(
+			(e) =>
+				e.type === "notice" &&
+				(e as { key?: string; surface?: string }).key === "turn.interrupted" &&
+				(e as { surface?: string }).surface === "transcript",
+		) as { text?: string; redirect?: true } | undefined;
+
+	const emitBudgetRoll = (bus: ReturnType<typeof fixture>["bus"]) =>
+		bus.emit("safety.tool_budget_exceeded", {
+			tool: "read",
+			callsThisTurn: 9,
+			softBudget: 8,
+			hardCeiling: 23,
+			interrupted: false,
+			at: Date.now(),
+			rolled: true,
+		});
 
 	it("a cap halt during a tool call lets the call finish and sends no further model request", {
 		timeout: 10_000,
 	}, async () => {
 		const tool = { started: false, completed: false, sawAbort: false };
-		const f = fixture(1, async (loop, signal) => {
-			tool.started = true;
-			// The window latches inside the call that crossed the line, as the orchestrator's onHalt does.
-			loop.cancel({ reason: CAP_REASON, source: "autonomy", auditReason: "autonomous-cap", atToolBoundary: true });
-			await new Promise((resolve) => setTimeout(resolve, 20));
-			tool.sawAbort = signal?.aborted === true;
-			tool.completed = true;
-		});
-		const events: ChatLoopEvent[] = [];
-		f.loop.onEvent((event) => {
-			events.push(event);
+		const f = fixture({
+			run: async (loop, signal) => {
+				tool.started = true;
+				loop.cancel({ reason: CAP_REASON, source: "autonomy", auditReason: "autonomous-cap", atToolBoundary: true });
+				await new Promise((r) => setTimeout(r, 20));
+				tool.sawAbort = signal?.aborted === true;
+				tool.completed = true;
+			},
 		});
 		try {
 			await f.loop.submit("Record the section.");
 			await f.loop.whenSettled();
-			ok(tool.started);
-			ok(tool.completed);
+			ok(tool.started && tool.completed);
 			strictEqual(tool.sawAbort, false);
-			const ended = events.find(
-				(event) => event.type === "tool_execution_end" && (event as { toolCallId?: string }).toolCallId === "record-1",
+			const ended = f.events.find(
+				(e) => e.type === "tool_execution_end" && (e as { toolCallId?: string }).toolCallId === "record-1",
 			) as { isError?: boolean } | undefined;
 			strictEqual(ended?.isError, false);
 			strictEqual(f.wire.calls(), 1);
-			ok(
-				events.some((event) => event.type === "notice" && (event as { text?: string }).text === CAP_REASON),
-				"the turn closes with the cap's notice",
-			);
-			// The cap is the harness's own stop, named on the turn's settlement (bt-26 N2d). It landed at the tool
-			// boundary after the call ended, so no stage of that call reads as cut (bt-26 N2f), and why-stopped says
-			// so from that call's toolUse though the turn itself settles aborted (bt-26 N2g).
+			ok(f.events.some((e) => e.type === "notice" && (e as { text?: string }).text === CAP_REASON));
 			const { sessionId, turns } = await f.journal();
 			deepStrictEqual(
-				turns.map((turn) => [turn.stopReason, turn.terminal.cause, turn.terminal.stage]),
+				turns.map((t) => [t.stopReason, t.terminal.cause, t.terminal.stage]),
 				[["aborted", "autonomy_stop", null]],
 			);
 			const source = loadSessionTelemetrySource(pancodeStateDir(), sessionId);
 			ok(source);
-			const findings = whyStopped(source).findings;
-			ok(findings.includes("The last turn stopped (aborted) on autonomy_stop at the tool boundary."), findings.join("\n"));
+			ok(whyStopped(source).findings.includes("The last turn stopped (aborted) on autonomy_stop at the tool boundary."));
 		} finally {
 			await f.close();
 		}
 	});
 
-	it("a headless yolo run whose turn budget rolls at the tool boundary exits 0 on the continuation's answer (XR-6)", {
+	it("a headless yolo turn-budget roll publishes tool_budget, continues in a fresh turn, and exits 0 (XR-6, 314)", {
 		timeout: 10_000,
 	}, async () => {
-		// The roll's deferred turn-budget stop closes the turn as interrupted; that closing record must not end the run.
-		const f = fixture(1, async () => {
-			f.bus.emit("safety.tool_budget_exceeded", {
-				tool: "read",
-				callsThisTurn: 9,
-				softBudget: 8,
-				hardCeiling: 23,
-				interrupted: false,
-				at: Date.now(),
-				rolled: true,
-			});
-		});
+		const f = fixture({ run: async () => void emitBudgetRoll(f.bus) });
 		f.settings.safety.autonomy = "yolo";
-		const events: ChatLoopEvent[] = [];
-		f.loop.onEvent((event) => {
-			events.push(event);
-		});
+		const sources: string[] = [];
+		const unsub = f.bus.subscribe("turn.aborted", (p) => sources.push(p.source));
 		try {
-			const code = await runHeadlessMainAgent(f.loop, {
-				prompt: "Read the files.",
-				mode: "text",
-				shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
-			});
-			strictEqual(code, 0);
+			strictEqual(
+				await runHeadlessMainAgent(f.loop, { prompt: "Read the files.", mode: "text", shutdown: idleShutdown }),
+				0,
+			);
 			strictEqual(f.wire.calls(), 2);
-			const closing = events.find(
-				(event) =>
-					event.type === "notice" &&
-					(event as { key?: string; surface?: string }).key === "turn.interrupted" &&
-					(event as { surface?: string }).surface === "transcript",
-			) as { text?: string; redirect?: true } | undefined;
+			deepStrictEqual(sources, ["tool_budget"]);
+			const closing = transcriptInterrupt(f.events);
 			ok(closing?.text?.includes("Turn budget rolled"), JSON.stringify(closing));
 			strictEqual(closing?.redirect, true);
-			const rolledEnd = events.find((event) => event.type === "agent_end") as { pancodeAbortReason?: string } | undefined;
+			const rolledEnd = f.events.find((e) => e.type === "agent_end") as { pancodeAbortReason?: string } | undefined;
 			strictEqual(rolledEnd?.pancodeAbortReason, BUDGET_ROLL_REASON);
-			// The roll's stop is the guard's, landed between calls: no stage of the rolled turn's last call was cut (C-10).
 			const { turns } = await f.journal();
 			deepStrictEqual(
-				turns.map((turn) => [turn.stopReason, turn.terminal.cause, turn.terminal.stage]),
+				turns.map((t) => [t.stopReason, t.terminal.cause, t.terminal.stage]),
 				[
 					["aborted", "loop_guard", null],
 					["stop", null, "streaming"],
 				],
 			);
 		} finally {
+			unsub();
 			await f.close();
 		}
 	});
-
-	it("a turn-budget roll publishes its stop as tool_budget, not a loop-guard stop, and still continues in a fresh turn (item 314)", {
-		timeout: 10_000,
-	}, async () => {
-		const f = fixture(1, async () => {
-			f.bus.emit("safety.tool_budget_exceeded", {
-				tool: "read",
-				callsThisTurn: 9,
-				softBudget: 8,
-				hardCeiling: 23,
-				interrupted: false,
-				at: Date.now(),
-				rolled: true,
-			});
-		});
-		f.settings.safety.autonomy = "yolo";
-		const sources: string[] = [];
-		const unsubscribe = f.bus.subscribe("turn.aborted", (payload) => {
-			sources.push(payload.source);
-		});
-		try {
-			const code = await runHeadlessMainAgent(f.loop, {
-				prompt: "Read the files.",
-				mode: "text",
-				shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
-			});
-			strictEqual(code, 0);
-			// ACP marks a prompt guard-stopped only on a loop_guard abort, so the roll must publish its own source.
-			deepStrictEqual(sources, ["tool_budget"]);
-			strictEqual(f.wire.calls(), 2);
-		} finally {
-			unsubscribe();
-			await f.close();
-		}
-	});
-
-	function autonomyAdapter(window: AutonomyWindow): NonNullable<CreateChatLoopDeps["autonomy"]> {
-		return {
-			halted: () => window.halted(),
-			operatorSpoke: () => {
-				window.reopen();
-			},
-			turnStarted: () => window.turnStarted(),
-			turnSettled: () => window.turnSettled(),
-		};
-	}
 
 	for (const order of ["roll-then-cap", "cap-then-roll"] as const) {
 		it(`budgetRoll vs autonomousToolCalls (${order}): the cap stop wins and emits no redirect notice`, {
 			timeout: 15_000,
 		}, async () => {
 			let loopRef: ChatLoop | null = null;
-			const autonomy = createAutonomyWindow({
-				caps: () => ({ toolCalls: 1, minutes: 0, tokens: 0 }),
-				onHalt: (halt) => {
-					const prefix = autonomyHaltReason(halt);
-					loopRef?.cancel({
-						reason: `[PanCode] ${autonomyHaltNotice(halt, "headless")}`,
-						source: "autonomy",
-						auditReason: `${prefix}: ${halt.detail}`,
-						...(prefix === "judge-streak" ? {} : { atToolBoundary: true, abortReason: prefix }),
-					});
-				},
-			});
-			const f = fixture(
-				1,
-				async () => {
-					const emitRoll = () =>
-						f.bus.emit("safety.tool_budget_exceeded", {
-							tool: "read",
-							callsThisTurn: 9,
-							softBudget: 8,
-							hardCeiling: 23,
-							interrupted: false,
-							at: Date.now(),
-							rolled: true,
-						});
-					const emitCap = () => autonomy.toolCall();
+			const autonomy = wiredAutonomy({ toolCalls: 1, minutes: 0, tokens: 0 }, () => loopRef);
+			const f = fixture({
+				autonomy: autonomyAdapter(autonomy),
+				run: async () => {
 					if (order === "roll-then-cap") {
-						emitRoll();
-						emitCap();
+						emitBudgetRoll(f.bus);
+						autonomy.toolCall();
 					} else {
-						emitCap();
-						emitRoll();
+						autonomy.toolCall();
+						emitBudgetRoll(f.bus);
 					}
 				},
-				undefined,
-				false,
-				false,
-				autonomyAdapter(autonomy),
-			);
+			});
 			loopRef = f.loop;
 			f.settings.safety.autonomy = "yolo";
-			const events: ChatLoopEvent[] = [];
-			f.loop.onEvent((event) => {
-				events.push(event);
-			});
 			try {
 				await f.loop.submit("Read the files.");
 				await f.loop.whenSettled();
 				strictEqual(f.wire.calls(), 1, `${order}: cap must prevent budget-roll continuation`);
-				const end = events.find((event) => event.type === "agent_end") as { pancodeAbortReason?: string } | undefined;
+				const end = f.events.find((e) => e.type === "agent_end") as { pancodeAbortReason?: string } | undefined;
 				strictEqual(end?.pancodeAbortReason, AUTONOMOUS_CAP_REASON, order);
-				const closing = events.find(
-					(event) =>
-						event.type === "notice" &&
-						(event as { key?: string; surface?: string }).key === "turn.interrupted" &&
-						(event as { surface?: string }).surface === "transcript",
-				) as { text?: string; redirect?: true } | undefined;
+				const closing = transcriptInterrupt(f.events);
 				ok(closing?.text?.includes("1-call cap"), `${order}: ${JSON.stringify(closing)}`);
-				strictEqual(closing?.redirect, undefined, `${order}: cap stop must not emit redirect notice`);
+				strictEqual(closing?.redirect, undefined, order);
 				strictEqual(
-					events.some((event) => event.type === "notice" && (event as { redirect?: boolean }).redirect === true),
+					f.events.some((e) => e.type === "notice" && (e as { redirect?: boolean }).redirect === true),
 					false,
-					`${order}: no redirect notice may be emitted`,
+					order,
 				);
 				strictEqual(
-					events.some(
-						(event) => event.type === "notice" && (event as { text?: string }).text?.includes("Turn budget rolled"),
-					),
+					f.events.some((e) => e.type === "notice" && (e as { text?: string }).text?.includes("Turn budget rolled")),
 					false,
-					`${order}: cap stop must suppress budget-roll notice`,
+					order,
 				);
 				const { turns } = await f.journal();
 				deepStrictEqual(
-					turns.map((turn) => [turn.stopReason, turn.terminal.cause, turn.terminal.stage]),
+					turns.map((t) => [t.stopReason, t.terminal.cause, t.terminal.stage]),
 					[["aborted", "autonomy_stop", null]],
 					order,
 				);
@@ -1388,281 +1190,185 @@ describe("autonomy cap tool boundary", () => {
 		it(`provider error crossing autonomousTokens (${scenario.name}): blocks automatic retry while terminal 400 keeps its own failure`, {
 			timeout: 15_000,
 		}, async () => {
-			const settings = structuredClone(DEFAULT_SETTINGS);
-			settings.chat.prewarm = false;
-			settings.chat.connection = connection.id;
-			settings.chat.model = model.id;
-			settings.chat.thinkingLevel = "off";
-			settings.chat.retry = { ...settings.chat.retry, enabled: true, maxRetries: 1, baseDelayMs: 1, maxDelayMs: 5 };
-			settings.safety.autonomy = "yolo";
-			settings.safety.limits.autonomousTokens = 500;
-			settings.connections = [{ ...connection, defaultModel: model.id }];
-			const runtime: RuntimeDescriptor = {
-				...litellm,
-				auth: scenario.oauth ? "oauth" : "none",
-				defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true, contextWindow: 131072, maxTokens: 4096 },
-				synthesizeModel: () => ({ ...model, input: ["text"], contextWindow: 131072, maxTokens: 4096 }),
-			};
-			const context = dispatchStubContext({ settings, runtime });
-			const baseProviders = context.getContract("providers") as ProvidersContract;
-			let authRefreshes = 0;
-			const providers: ProvidersContract = scenario.oauth
-				? {
-						...baseProviders,
-						auth: {
-							...baseProviders.auth,
-							resolveForConnection: async (_conn, _rt, options?: { rejectedApiKey?: string }) => {
-								if (options?.rejectedApiKey !== undefined) {
-									authRefreshes += 1;
-									return {
-										providerId: runtime.id,
-										available: true,
-										credentialType: "oauth",
-										source: "stored-oauth",
-										apiKey: "fresh",
-										detail: null,
-									};
-								}
-								return {
-									providerId: runtime.id,
-									available: true,
-									credentialType: "oauth",
-									source: "stored-oauth",
-									apiKey: "stale",
-									detail: null,
-								};
-							},
-						},
-					}
-				: baseProviders;
-			const session = createSessionBundle(context).contract;
-			const safety = context.getContract("safety");
-			ok(safety);
-			const registry = createRegistry({ safety, autonomy: () => "yolo" });
-			const journals = createSessionJournals(pancodeStateDir(), () => {
-				throw new Error("fixture journal unavailable");
-			});
-
 			let loopRef: ChatLoop | null = null;
-			const autonomy = createAutonomyWindow({
-				caps: () => ({ toolCalls: 0, minutes: 0, tokens: 500 }),
-				onHalt: (halt) => {
-					const prefix = autonomyHaltReason(halt);
-					loopRef?.cancel({
-						reason: `[PanCode] ${autonomyHaltNotice(halt, "headless")}`,
-						source: "autonomy",
-						auditReason: `${prefix}: ${halt.detail}`,
-						...(prefix === "judge-streak" ? {} : { atToolBoundary: true, abortReason: prefix }),
-					});
-				},
+			const autonomy = wiredAutonomy({ toolCalls: 0, minutes: 0, tokens: 500 }, () => loopRef);
+			const unsub = telemetryHub().subscribe("call.settled", (p, ctx) => {
+				if (ctx?.agent.role === "main") autonomy.tokens(p.usage);
 			});
-			const unsubscribeCallSettled = telemetryHub().subscribe("call.settled", (payload, ctx) => {
-				if (ctx?.agent.role === "main") autonomy.tokens(payload.usage);
-			});
-
 			let modelCalls = 0;
 			let compactions = 0;
-			const loop: ChatLoop = createChatLoop({
+			const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+			const f = fixture({
+				oauth: scenario.oauth,
 				autonomy: autonomyAdapter(autonomy),
-				telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
-				getSettings: () => settings,
-				providers,
-				knownConnections: () => new Set([connection.id]),
-				session,
-				readSessionEntries: () => session.readEntries(),
-				toolRegistry: registry,
-				bus: context.bus,
-				autoCompact: async () => {
-					compactions += 1;
-					return null;
+				configureSettings: (s) => {
+					s.chat.retry = { ...s.chat.retry, enabled: true, maxRetries: 1, baseDelayMs: 1, maxDelayMs: 5 };
+					s.safety.autonomy = "yolo";
+					s.safety.limits.autonomousTokens = 500;
 				},
-				createAgent: (options) =>
-					createEngineAgent({
-						...options,
-						streamFn: (requestModel) => {
-							modelCalls += 1;
-							const stream = createAssistantMessageEventStream();
-							queueMicrotask(() => {
-								if (modelCalls === 1) {
-									stream.push({
+				deps: {
+					autoCompact: async () => {
+						compactions += 1;
+						return null;
+					},
+				},
+				streamFn: (rm) => {
+					modelCalls += 1;
+					const stream = createAssistantMessageEventStream();
+					queueMicrotask(() => {
+						const base = {
+							role: "assistant" as const,
+							api: rm.api,
+							provider: rm.provider,
+							model: rm.id,
+							timestamp: Date.now(),
+						};
+						stream.push(
+							modelCalls === 1
+								? {
 										type: "error",
 										reason: "error",
 										error: {
-											role: "assistant",
+											...base,
 											content: [],
-											api: requestModel.api,
-											provider: requestModel.provider,
-											model: requestModel.id,
-											usage: {
-												input: 600,
-												output: 0,
-												cacheRead: 0,
-												cacheWrite: 0,
-												totalTokens: 600,
-												cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-											},
+											usage: { input: 600, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 600, cost: zeroCost },
 											stopReason: "error",
 											errorMessage: scenario.errorMessage,
-											timestamp: Date.now(),
 										},
-									});
-								} else {
-									stream.push({
+									}
+								: {
 										type: "done",
 										reason: "stop",
 										message: {
-											role: "assistant",
+											...base,
 											content: [{ type: "text", text: "unexpected retry answer" }],
-											api: requestModel.api,
-											provider: requestModel.provider,
-											model: requestModel.id,
-											usage: {
-												input: 10,
-												output: 5,
-												cacheRead: 0,
-												cacheWrite: 0,
-												totalTokens: 15,
-												cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-											},
+											usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: zeroCost },
 											stopReason: "stop",
-											timestamp: Date.now(),
 										},
-									});
-								}
-								stream.end();
-							});
-							return stream;
-						},
-					}),
+									},
+						);
+						stream.end();
+					});
+					return stream;
+				},
 			});
-			loopRef = loop;
-			const events: ChatLoopEvent[] = [];
-			loop.onEvent((event) => {
-				events.push(event);
-			});
-
+			loopRef = f.loop;
 			try {
-				await loop.submit(`Trigger ${scenario.name}`);
-				await loop.whenSettled();
+				await f.loop.submit(`Trigger ${scenario.name}`);
+				await f.loop.whenSettled();
 				strictEqual(autonomy.halted()?.kind, "tokens", scenario.name);
-				strictEqual(modelCalls, 1, `${scenario.name}: must send no automatic retry after autonomousTokens cap`);
-				strictEqual(authRefreshes, 0, `${scenario.name}: must not refresh OAuth after cap`);
-				strictEqual(compactions, 0, `${scenario.name}: must not compact-on-overflow after cap`);
-				const retryPhases = events
-					.filter((event) => event.type === "retry_status")
-					.map((event) => (event as { status: { phase: string } }).status.phase);
-				deepStrictEqual(retryPhases, [], `${scenario.name}: must emit no retry_status phases`);
-
-				const interruptedNotice = events.find(
-					(event) =>
-						event.type === "notice" &&
-						(event as { key?: string; surface?: string }).key === "turn.interrupted" &&
-						(event as { surface?: string }).surface === "transcript",
-				) as { text?: string } | undefined;
-				await journals.flush();
-				const sessionId = session.current()?.id;
-				ok(sessionId);
-				const read = await readCallJournal(telemetrySessionDirectory(pancodeStateDir(), sessionId));
-				const turns = read.records.flatMap(({ record }) =>
-					record.k === "turn.settled" ? [record.data as Extract<typeof record, { k: "turn.settled" }>["data"]] : [],
+				strictEqual(modelCalls, 1, scenario.name);
+				strictEqual(f.authRefreshes(), 0, scenario.name);
+				strictEqual(compactions, 0, scenario.name);
+				deepStrictEqual(
+					f.events.filter((e) => e.type === "retry_status"),
+					[],
+					scenario.name,
 				);
-
+				const notice = transcriptInterrupt(f.events);
+				const { turns } = await f.journal();
 				if (scenario.name === "terminal-400") {
-					strictEqual(interruptedNotice, undefined, "terminal-400 must not be replaced by a cap interrupt notice");
-					const terminalEnd = [...events]
+					strictEqual(notice, undefined);
+					const terminalEnd = [...f.events]
 						.reverse()
-						.find((event) => event.type === "message_end" && (event.message as { role?: string }).role === "assistant") as
+						.find((e) => e.type === "message_end" && (e.message as { role?: string }).role === "assistant") as
 						| { message?: { stopReason?: string; errorMessage?: string } }
 						| undefined;
 					strictEqual(terminalEnd?.message?.stopReason, "error");
 					ok(terminalEnd?.message?.errorMessage?.includes("400 Bad Request: invalid parameter"));
 					deepStrictEqual(
-						turns.map((turn) => [turn.stopReason, turn.terminal.cause]),
+						turns.map((t) => [t.stopReason, t.terminal.cause]),
 						[["error", null]],
-						"terminal-400 keeps its own error turn settlement",
 					);
 				} else {
-					ok(
-						interruptedNotice?.text?.includes("500-token cap"),
-						`${scenario.name}: expected cap pause notice, got ${JSON.stringify(interruptedNotice)}`,
-					);
+					ok(notice?.text?.includes("500-token cap"), `${scenario.name}: ${JSON.stringify(notice)}`);
 				}
 			} finally {
-				unsubscribeCallSettled();
-				loop.dispose();
-				await loop.whenSettled();
-				await session.close();
+				unsub();
+				await f.close();
 			}
 		});
 	}
 
-	it("a scheduled job's clock ending a turn mid-tool names job_clock as the stop, not an internal abort (SC-2)", {
-		timeout: 10_000,
-	}, async () => {
-		const f = fixture(1, async (loop, signal) => {
-			loop.cancel({ reason: "Scheduled job occurrence ended.", source: "job_clock", auditReason: "job occurrence ended" });
-			await new Promise((resolve) => setTimeout(resolve, 20));
-			ok(signal?.aborted === true);
+	for (const cancelCase of [
+		{
+			name: "job_clock mid-tool cancel names job_clock, not internal abort (SC-2)",
+			cancel: {
+				reason: "Scheduled job occurrence ended.",
+				source: "job_clock" as const,
+				auditReason: "job occurrence ended",
+			},
+			check: (
+				turns: Awaited<ReturnType<ReturnType<typeof fixture>["journal"]>>["turns"],
+				calls: Awaited<ReturnType<ReturnType<typeof fixture>["journal"]>>["calls"],
+			) => {
+				deepStrictEqual(
+					turns.map((t) => t.terminal.cause),
+					["job_clock"],
+				);
+				ok(
+					calls.every((c) => c.stop?.failure !== "internal"),
+					JSON.stringify(calls.map((c) => c.stop)),
+				);
+			},
+		},
+		{
+			name: "loop_guard immediate stop mid-tool settles on loop_guard between calls (C-10)",
+			cancel: {
+				reason: "Loop guard stopped a repeated call.",
+				source: "loop_guard" as const,
+				auditReason: "loop blocked",
+			},
+			check: (
+				turns: Awaited<ReturnType<ReturnType<typeof fixture>["journal"]>>["turns"],
+				calls: Awaited<ReturnType<ReturnType<typeof fixture>["journal"]>>["calls"],
+			) => {
+				deepStrictEqual(
+					turns.map((t) => [t.stopReason, t.terminal.cause, t.terminal.stage]),
+					[["aborted", "loop_guard", null]],
+				);
+				ok(
+					calls.every((c) => c.stop?.reason !== "aborted" || c.stop.failure === "loop_guard"),
+					JSON.stringify(calls.map((c) => c.stop)),
+				);
+			},
+		},
+	]) {
+		it(cancelCase.name, { timeout: 10_000 }, async () => {
+			const f = fixture({
+				run: async (loop, signal) => {
+					loop.cancel(cancelCase.cancel);
+					await new Promise((r) => setTimeout(r, 20));
+					ok(signal?.aborted === true);
+				},
+			});
+			try {
+				await f.loop.submit("Record the section.");
+				await f.loop.whenSettled();
+				const { turns, calls } = await f.journal();
+				cancelCase.check(turns, calls);
+			} finally {
+				await f.close();
+			}
 		});
-		try {
-			await f.loop.submit("Record the section.");
-			await f.loop.whenSettled();
-			const { turns, calls } = await f.journal();
-			deepStrictEqual(
-				turns.map((turn) => turn.terminal.cause),
-				["job_clock"],
-			);
-			ok(
-				calls.every((call) => call.stop?.failure !== "internal"),
-				JSON.stringify(calls.map((call) => call.stop)),
-			);
-		} finally {
-			await f.close();
-		}
-	});
-
-	it("an immediate loop-guard stop mid-tool settles the turn on loop_guard between calls, with no route failure (C-10)", {
-		timeout: 10_000,
-	}, async () => {
-		// Unlike the budget roll, a loop_blocked or tool_budget interrupt cancels mid-tool, so the next call is admitted and refused.
-		const f = fixture(1, async (loop, signal) => {
-			loop.cancel({ reason: "Loop guard stopped a repeated call.", source: "loop_guard", auditReason: "loop blocked" });
-			await new Promise((resolve) => setTimeout(resolve, 20));
-			ok(signal?.aborted === true);
-		});
-		try {
-			await f.loop.submit("Record the section.");
-			await f.loop.whenSettled();
-			const { turns, calls } = await f.journal();
-			deepStrictEqual(
-				turns.map((turn) => [turn.stopReason, turn.terminal.cause, turn.terminal.stage]),
-				[["aborted", "loop_guard", null]],
-			);
-			ok(
-				calls.every((call) => call.stop?.reason !== "aborted" || call.stop.failure === "loop_guard"),
-				JSON.stringify(calls.map((call) => call.stop)),
-			);
-		} finally {
-			await f.close();
-		}
-	});
+	}
 
 	it("a headless --timeout during a tool after a steer settles the turn on shutdown with every call it opened", {
 		timeout: 10_000,
 	}, async () => {
-		// The steer files its own user entry and moves the active turn id; the follow-up call the shutdown leaves unsent
-		// was leased under it, and the run's turn still settles with that call and its cause (bt-26 N2h).
 		let shuttingDown = false;
 		let rounds = 0;
-		const f = fixture(2, async (loop) => {
-			rounds += 1;
-			if (rounds === 1) ok(loop.steer("Also check the docs."));
-			else {
-				// A `run --timeout` deadline reaches the loop as the composition root's drain disposing it.
-				shuttingDown = true;
-				loop.dispose();
-			}
-			await new Promise((resolve) => setTimeout(resolve, 20));
+		const f = fixture({
+			toolRounds: 2,
+			run: async (loop) => {
+				rounds += 1;
+				if (rounds === 1) ok(loop.steer("Also check the docs."));
+				else {
+					shuttingDown = true;
+					loop.dispose();
+				}
+				await new Promise((r) => setTimeout(r, 20));
+			},
 		});
 		try {
 			const code = await runHeadlessMainAgent(f.loop, {
@@ -1679,8 +1385,8 @@ describe("autonomy cap tool boundary", () => {
 				["never_sent", { reason: "aborted", failure: "shutdown" }],
 			);
 			deepStrictEqual(
-				turns.map((turn) => [turn.stopReason, turn.terminal.cause, turn.terminal.callIds]),
-				[["aborted", "shutdown", calls.map((call) => call.callId)]],
+				turns.map((t) => [t.stopReason, t.terminal.cause, t.terminal.callIds]),
+				[["aborted", "shutdown", calls.map((c) => c.callId)]],
 			);
 		} finally {
 			await f.close();
@@ -1691,29 +1397,27 @@ describe("autonomy cap tool boundary", () => {
 		timeout: 10_000,
 	}, async () => {
 		const tool = { sawAbort: false };
-		const f = fixture(
-			1,
-			async (loop, signal) => {
+		const f = fixture({
+			run: async (loop, signal) => {
 				ok(loop.steer("Stop waiting; read the log instead."));
-				await new Promise((resolve) => setTimeout(resolve, 60));
+				await new Promise((r) => setTimeout(r, 60));
 				tool.sawAbort = signal?.aborted === true;
 			},
-			"PONG",
-		);
+			reply: "PONG",
+		});
 		try {
 			await f.loop.submit("Record the section.");
 			await f.loop.whenSettled();
-			strictEqual(tool.sawAbort, false, "a queued steer must not abort the running tool");
-			strictEqual(f.wire.calls(), 2, "the run continues to the next model step");
-			const texts = (f.wire.requests[1]?.messages ?? []).map((message) => {
-				const { role, content } = message as { role: string; content: unknown };
+			strictEqual(tool.sawAbort, false);
+			strictEqual(f.wire.calls(), 2);
+			const texts = (f.wire.requests[1]?.messages ?? []).map((m) => {
+				const { role, content } = m as { role: string; content: unknown };
 				return { role, text: typeof content === "string" ? content : JSON.stringify(content) };
 			});
-			const toolIndex = texts.findIndex((message) => message.role === "tool");
+			const toolIndex = texts.findIndex((m) => m.role === "tool");
 			ok(toolIndex >= 0 && texts[toolIndex]?.text.includes("recorded"), JSON.stringify(texts));
 			ok(
 				texts.slice(toolIndex + 1).some((m) => m.role === "user" && m.text.includes("Stop waiting; read the log instead.")),
-				JSON.stringify(texts),
 			);
 		} finally {
 			await f.close();
@@ -1723,28 +1427,25 @@ describe("autonomy cap tool boundary", () => {
 	it("run --output-schema's repair turn goes out text-only with its tool list kept; an answer turn with tools does not", {
 		timeout: 10_000,
 	}, async () => {
-		// SPEC L5: the second request carries no callable tool (tool_choice none) and the same tools for the cache prefix (D8).
-		const f = fixture(0, async () => {}, ["not json", '{"fixed":true}', "plain answer"], true);
+		const f = fixture({ toolRounds: 0, reply: ["not json", '{"fixed":true}', "plain answer"], throughToolRounds: true });
 		try {
 			const code = await runHeadlessMainAgent(f.loop, {
 				prompt: "Is it fixed?",
 				mode: "text",
 				outputSchema: { type: "object", properties: { fixed: { type: "boolean" } }, required: ["fixed"] },
-				shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
+				shutdown: idleShutdown,
 			});
 			strictEqual(code, 0);
 			strictEqual(f.wire.calls(), 2);
 			const [first, repair] = f.wire.requests;
-			ok(first && repair);
-			ok(first.toolChoice !== "none", JSON.stringify(first));
-			strictEqual(repair.toolChoice, "none", JSON.stringify(f.wire.requests));
+			ok(first && repair && first.toolChoice !== "none");
+			strictEqual(repair.toolChoice, "none");
 			strictEqual(repair.tools, first.tools);
 			ok(repair.tools > 0);
-			// An ordinary answer-mode turn that keeps its tools is not locked.
 			await f.loop.submit("Answer plainly.", { constraints: { mode: "answer" } });
 			await f.loop.whenSettled();
 			strictEqual(f.wire.calls(), 3);
-			ok(f.wire.requests[2]?.toolChoice !== "none", JSON.stringify(f.wire.requests[2]));
+			ok(f.wire.requests[2]?.toolChoice !== "none");
 		} finally {
 			await f.close();
 		}
@@ -1753,10 +1454,11 @@ describe("autonomy cap tool boundary", () => {
 	it("a headless run the observation pool stopped keeps the sealed fact through run --output-schema's repair turn (CLI-P42)", {
 		timeout: 10_000,
 	}, async () => {
-		// The run's one tool call spends the pool and is then refused by it, so what it would have read went unseen.
-		const f = fixture(
-			1,
-			async (_loop, _signal, options) => {
+		const f = fixture({
+			toolRounds: 1,
+			reply: ["not json", '{"fixed":true}'],
+			headless: true,
+			run: async (_loop, _signal, options) => {
 				const read = reserveObservation(4 * 1024 * 1024, options);
 				finalizeObservation({
 					tool: "read",
@@ -1771,19 +1473,15 @@ describe("autonomy cap tool boundary", () => {
 				ok(refused.exhausted);
 				observationBudgetExhausted({ tool: "read", unit: "lines", reservation: refused, subject: "notes.txt", hint: "" });
 			},
-			["not json", '{"fixed":true}'],
-			false,
-			true,
-		);
+		});
 		try {
 			const code = await runHeadlessMainAgent(f.loop, {
 				prompt: "Is it fixed?",
 				mode: "text",
 				outputSchema: { type: "object", properties: { fixed: { type: "boolean" } }, required: ["fixed"] },
-				shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
+				shutdown: idleShutdown,
 			});
 			strictEqual(code, 0);
-			// The tool round, the answer that failed the schema, and the repair turn.
 			strictEqual(f.wire.calls(), 3);
 			const facts = f.loop.lastTurnCompletion?.()?.facts ?? [];
 			deepStrictEqual(facts, ["observation_budget"]);
@@ -1796,19 +1494,17 @@ describe("autonomy cap tool boundary", () => {
 	it("a turn that keeps writing its tool call as text settles failed with the reason, and why-stopped names it", {
 		timeout: 10_000,
 	}, async () => {
-		// bt-session-res J1: past the re-prompt cap the run fails on tool-call markup; why-stopped read "ended normally".
-		const f = fixture(
-			0,
-			async () => {},
-			'Reading part 5 next. <tool_call id="x" name="read">{"path": "notes.txt"}</tool_call>',
-		);
+		const f = fixture({
+			toolRounds: 0,
+			reply: 'Reading part 5 next. <tool_call id="x" name="read">{"path": "notes.txt"}</tool_call>',
+		});
 		try {
 			await f.loop.submit("Read the notes.");
 			await f.loop.whenSettled();
 			strictEqual(f.wire.calls(), 4);
 			const { sessionId, turns } = await f.journal();
 			deepStrictEqual(
-				turns.map((turn) => [turn.stopReason, turn.terminal.cause, turn.terminal.noAnswer]),
+				turns.map((t) => [t.stopReason, t.terminal.cause, t.terminal.noAnswer]),
 				[["stop", null, "tool_call_announced"]],
 			);
 			const source = loadSessionTelemetrySource(pancodeStateDir(), sessionId);
