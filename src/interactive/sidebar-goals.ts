@@ -5,7 +5,9 @@
  * picker, and runs every goal mutation behind the operator's confirmation on the ask-user card. Evidence reads
  * are asynchronous, on demand, cached by goal identity and revision, and never run in render.
  */
+import { realpathSync } from "node:fs";
 import { gitExecFileAsync } from "../core/internal-git-run.js";
+import { shellJoin } from "../core/shell-quote.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import {
 	attachToMemberGoal,
@@ -73,6 +75,45 @@ export interface GoalNav {
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const blocked = (reason: string): SidebarGoalActionResult => ({ status: "blocked", reason });
+
+function realFolder(path: string | undefined): string | null {
+	try {
+		return path ? realpathSync(path) : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * One process owns one workspace, so a session recorded in another folder that still exists opens there, never
+ * here: the notice says where and how. A gone folder returns null; the resume path's folder choice owns it.
+ */
+export function openElsewhereNotice(meta: SessionMeta | null | undefined): string | null {
+	const folder = realFolder(meta?.cwd);
+	if (!meta?.cwd || folder === null || folder === realFolder(process.cwd())) return null;
+	return `session ${meta.id} lives in ${meta.cwd}; open it there: ${shellJoin(["cd", meta.cwd])} && pancode --resume ${meta.id}`;
+}
+
+/**
+ * The member a goal opens: the projection's preferred one (current, else most recent) when it is in this folder,
+ * else the most recently active member here, else the preferred one, whose notice then says where it lives.
+ */
+export function goalMemberToOpen(
+	row: ThreadRow,
+	members: readonly SessionMeta[] = row.members,
+): SessionMeta | undefined {
+	const here = realFolder(process.cwd());
+	const preferred = members.find((meta) => meta.id === row.sessionId);
+	if (preferred && (row.current || realFolder(preferred.cwd) === here)) return preferred;
+	const local = members
+		.filter((meta) => realFolder(meta.cwd) === here)
+		.sort((a, b) => (activity(b) > activity(a) ? 1 : activity(b) < activity(a) ? -1 : 0));
+	return local[0] ?? preferred ?? members[0];
+}
+
+function activity(meta: SessionMeta): string {
+	return meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? "";
+}
 
 function chosen(result: AskUserResult): { option?: string; text?: string } | null {
 	if (result.cancelled || result.timedOut !== undefined) return null;
@@ -281,8 +322,10 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 		if (entry.row.members.some((meta) => meta.id === currentId)) return { status: "done" };
 		const reason = deps.leaveBlocker();
 		if (reason) return blocked(reason);
-		// The projection's preferred member: current, else the most recently active resumable one.
-		deps.resumeSession(entry.row.sessionId);
+		const member = goalMemberToOpen(entry.row);
+		const elsewhere = openElsewhereNotice(member);
+		if (!member || elsewhere) return blocked(elsewhere ?? "This goal has no session to open.");
+		deps.resumeSession(member.id);
 		return { status: "done" };
 	};
 

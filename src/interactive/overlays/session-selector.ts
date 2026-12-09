@@ -29,6 +29,7 @@ import {
 	FocusBox,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
+import { goalMemberToOpen } from "../sidebar-goals.js";
 import { emptyState, type Fact, factRows, GLYPH, pancodeTheme, positionRow, selectionRow } from "../theme/index.js";
 import { filterPickerEntries, type PickerSessionEntry } from "./session-selector-search.js";
 
@@ -366,8 +367,8 @@ function buildGoalItems(
 		);
 		if (matched.size === 0) return [];
 		const kept = goal.members.filter((meta) => matched.has(meta.id));
-		// The rail's preferred member when this listing kept it, else the most recently active kept member.
-		const resumes = (kept.find((meta) => meta.id === goal.row.sessionId) ?? (kept[0] as SessionMeta)).id;
+		// The member the rail's open-goal would pick among the members this query kept.
+		const resumes = (goalMemberToOpen(goal.row, kept) ?? (kept[0] as SessionMeta)).id;
 		const head = { ...goalItem(goal, now, currentCwd), goal: goal.row.id, resumes };
 		if (goal.members.length === 1 || (titleHit && expanded !== goal.row.id)) return [head];
 		return [head, ...kept.map((meta) => memberItem(meta, goal.row.id, now, currentCwd))];

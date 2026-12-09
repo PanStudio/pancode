@@ -26,6 +26,7 @@ import {
 import { resolveSessionTarget } from "../domains/session/names.js";
 import type { ThreadRow } from "../domains/session/thread-contract.js";
 import type { TelemetryContract } from "../domains/telemetry/index.js";
+import { readSessionMeta } from "../engine/session.js";
 import type { ApplicationInputTui } from "../engine/tui.js";
 import { liveSessionOwner } from "../lib/heartbeat/live-owner.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
@@ -48,6 +49,7 @@ import { type OpenSessionOverlayDeps, openSessionOverlay } from "./overlays/sess
 import { openTreeOverlay } from "./overlays/tree-selector.js";
 import { lastTurnSummaryFromLedger, toolCountsFromLedger } from "./session-last-turn.js";
 import { settleChatBeforeSessionSwitch } from "./session-switch-settlement.js";
+import { openElsewhereNotice } from "./sidebar-goals.js";
 import type { TurnSummary } from "./status/index.js";
 
 export interface OverlaySessionLifecycleDeps {
@@ -150,6 +152,16 @@ function restorePriorSessionOrReopen(
 		return;
 	}
 	deps.reopen();
+}
+
+/** The session `id` names exactly, wherever it was recorded, or null. */
+function sessionMetaById(id: string): SessionMeta | null {
+	try {
+		const meta = readSessionMeta(id) as SessionMeta;
+		return meta.id === id ? meta : null;
+	} catch {
+		return null;
+	}
 }
 
 function readSessionListing(session: SessionContract): SessionListing {
@@ -266,6 +278,12 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			sessionId === preResumeSessionId
 				? undefined
 				: (listing.sessions.find((meta) => meta.id === sessionId) ?? sessionWithMissingCwd(sessionId) ?? undefined);
+		const elsewhere = openElsewhereNotice(target);
+		if (elsewhere) {
+			emitCommandNotice(deps.getSlashNotice(), "warn", "resume", elsewhere);
+			deps.requestRender();
+			return;
+		}
 		const owner = target ? liveSessionOwner(target) : null;
 		if (owner && owner.pid !== process.pid) {
 			emitCommandNotice(
@@ -356,6 +374,13 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 				void resumeSession(session, id, preResumeSessionId, listed).then(() =>
 					probeResumedCwd(session, preResumeSessionId),
 				);
+				return;
+			}
+			// An exact id recorded in another folder, as the rail's goal members are, says where it opens.
+			const elsewhere = openElsewhereNotice(sessionMetaById(target));
+			if (elsewhere) {
+				emitCommandNotice(deps.getSlashNotice(), "warn", "resume", elsewhere);
+				deps.requestRender();
 				return;
 			}
 			const unreadable = listed.unreadable.find((entry) => entry.id === target);
