@@ -90,6 +90,8 @@ function prerenderEntryOtherStyles(
 	return true;
 }
 
+const PRERENDER_STEP_MS = 3;
+
 function armReceiptSettle(scope: ChatPanelScope, deadline: number): void {
 	const clock = scope.options.motionClock;
 	if (clock === undefined) return;
@@ -100,6 +102,161 @@ function armReceiptSettle(scope: ChatPanelScope, deadline: number): void {
 			scope.dirty = true;
 		},
 	});
+}
+
+/**
+ * The frame's idle work: a viewport-first re-layout that lays stale runs out again a few milliseconds at a time, and the
+ * render-ahead of the other output styles, each stepping under one deadline between frames.
+ */
+function createIdleLayout(scope: ChatPanelScope) {
+	const { options, transcript, entryRenderCache, runs, now } = scope;
+	const { entryCacheCapacity, syncSkin, rememberRender } = scope.cache;
+	const { workerRenderOptions, queuedRows } = scope.workers;
+	const { refreshReceipts } = scope.receipts;
+	const unboundedToolBodies = options.unboundedToolBodies === true;
+	const bareFences = options.bareCodeFences === true;
+	const copyMarks = options.copyMarks === true && !bareFences;
+	let prerenderScheduled = false;
+
+	/**
+	 * One idle step of a viewport-first re-layout: lay the runs still showing an earlier key out again at the job's,
+	 * a few milliseconds at a time, and ask for the frame that swaps them in once every one has its replacement.
+	 */
+	const relayoutStep = (): boolean => {
+		syncSkin();
+		refreshReceipts();
+		const job = scope.relayout;
+		if (job === null) return false;
+		const deadline = performance.now() + PRERENDER_STEP_MS;
+		const stale = (run: EntryRun): boolean => run.key !== job.key && run.key !== job.heightKey;
+		const capacity = entryCacheCapacity();
+		for (const run of runs.list) {
+			if (!stale(run) || job.replacements.has(run)) continue;
+			if (job.building?.run !== run) job.building = { run, next: run.from, parts: [], starts: [], rows: 0, key: job.key };
+			const building = job.building;
+			for (; building.next < run.to; building.next += 1) {
+				if (performance.now() >= deadline) return true;
+				const index = building.next;
+				const entry = transcript[index] as TranscriptEntry;
+				const previous = index > 0 ? transcript[index - 1] : undefined;
+				const key = entry.role === "replayBlock" ? job.heightKey : job.key;
+				let rows = entryRenderCache.get(entry)?.get(key);
+				if (rows === undefined) {
+					if (!renderCallsAhead(entry, job.width, unboundedToolBodies, copyMarks, job.detail, job.terminalRows, deadline))
+						return true;
+					rows = renderEntryLines(
+						entry,
+						job.width,
+						now(),
+						unboundedToolBodies,
+						bareFences,
+						copyMarks,
+						job.detail,
+						job.terminalRows,
+						previous,
+						workerRenderOptions(entry),
+						null,
+						undefined,
+						queuedRows,
+					);
+					if (index >= transcript.length - capacity) rememberRender(entry, key, rows);
+				}
+				const gap = index > 0 && rows.length > 0 && !stacksUnder(entry, previous, job.detail);
+				building.starts.push(building.rows);
+				if (gap) building.parts.push(GAP_ROW);
+				building.parts.push(rows);
+				building.rows += (gap ? 1 : 0) + rows.length;
+				if (entry.role === "replayBlock") building.key = job.heightKey;
+			}
+			job.replacements.set(run, {
+				from: run.from,
+				to: run.to,
+				rows: joinRows(building.parts, building.rows),
+				starts: building.starts,
+				key: building.key,
+			});
+			job.building = null;
+		}
+		job.ready = true;
+		job.scheduled = false;
+		scope.dirty = true;
+		options.requestRender?.();
+		return false;
+	};
+	const scheduleRelayout = (): void => {
+		if (scope.relayout === null || scope.relayout.scheduled || options.scheduleIdle === undefined) return;
+		scope.relayout.scheduled = true;
+		options.scheduleIdle(relayoutStep);
+	};
+
+	const prerenderStep = (): boolean => {
+		syncSkin();
+		// A card rendered ahead must read the view its cached siblings were checked against.
+		refreshReceipts();
+		const job = scope.prerender;
+		if (job === null || scope.receipts.hasPendingBacklog()) {
+			prerenderScheduled = false;
+			return false;
+		}
+		const deadline = performance.now() + PRERENDER_STEP_MS;
+		let index = Math.max(job.next, transcript.length - entryCacheCapacity());
+		let blocked = false;
+		for (; index < transcript.length; index += 1) {
+			if (performance.now() >= deadline) break;
+			const entry = transcript[index];
+			if (entry === undefined) continue;
+			// Resume here once the entry settles; stepping past it would leave
+			// every streamed answer out of the styles rendered ahead.
+			if (!entryIsStable(entry)) {
+				blocked = true;
+				break;
+			}
+			const aheadMs = now();
+			const day = dateLocal(aheadMs);
+			const done = prerenderEntryOtherStyles(
+				scope,
+				entry,
+				transcript[index - 1],
+				job.width,
+				job.terminalRows,
+				job.style,
+				aheadMs,
+				day,
+				unboundedToolBodies,
+				bareFences,
+				copyMarks,
+				deadline,
+			);
+			// A turn with more calls than one step renders stays the next step's entry.
+			if (!done) break;
+		}
+		job.next = index;
+		const more = !blocked && index < transcript.length;
+		if (!more) prerenderScheduled = false;
+		return more;
+	};
+	const schedulePrerender = (width: number, terminalRows: number, style: OutputStyle): void => {
+		if (options.scheduleIdle === undefined || unboundedToolBodies || scope.receipts.hasPendingBacklog()) return;
+		if (
+			scope.prerender === null ||
+			scope.prerender.width !== width ||
+			scope.prerender.terminalRows !== terminalRows ||
+			scope.prerender.style !== style
+		) {
+			scope.prerender = { width, terminalRows, style, next: 0 };
+		} else if (scope.prerender.next >= transcript.length) {
+			return;
+		}
+		if (prerenderScheduled) return;
+		prerenderScheduled = true;
+		options.scheduleIdle(prerenderStep);
+	};
+	const resumePrerender = (): void => {
+		if (scope.prerender !== null)
+			schedulePrerender(scope.prerender.width, scope.prerender.terminalRows, scope.prerender.style);
+	};
+
+	return { scheduleRelayout, schedulePrerender, resumePrerender };
 }
 
 export function createChatFrame(scope: ChatPanelScope) {
@@ -127,12 +284,11 @@ export function createChatFrame(scope: ChatPanelScope) {
 	/** Where the last frame's pieces sit, so a re-layout can find the entries around the viewport. */
 	let frameLayout: readonly PlacedPiece[] = [];
 	const scrollback = createRegularScrollback(scope, () => frameLayout);
+	const { scheduleRelayout, schedulePrerender, resumePrerender } = createIdleLayout(scope);
 	const deferRelayout = options.deferRelayout === true && options.scheduleIdle !== undefined;
 	const unboundedToolBodies = options.unboundedToolBodies === true;
 	const bareFences = options.bareCodeFences === true;
 	const copyMarks = options.copyMarks === true && !bareFences;
-	let prerenderScheduled = false;
-	const PRERENDER_STEP_MS = 3;
 
 	/**
 	 * One frame: every row the transcript shows, as row pieces. Each run of settled entries is one piece, handed on
@@ -453,144 +609,6 @@ export function createChatFrame(scope: ChatPanelScope) {
 		});
 		schedulePrerender(width, terminalRows, detail.style);
 		return cachedRegions;
-	};
-
-	/**
-	 * One idle step of a viewport-first re-layout: lay the runs still showing an earlier key out again at the job's,
-	 * a few milliseconds at a time, and ask for the frame that swaps them in once every one has its replacement.
-	 */
-	const relayoutStep = (): boolean => {
-		syncSkin();
-		refreshReceipts();
-		const job = scope.relayout;
-		if (job === null) return false;
-		const deadline = performance.now() + PRERENDER_STEP_MS;
-		const stale = (run: EntryRun): boolean => run.key !== job.key && run.key !== job.heightKey;
-		const capacity = entryCacheCapacity();
-		for (const run of runs.list) {
-			if (!stale(run) || job.replacements.has(run)) continue;
-			if (job.building?.run !== run) job.building = { run, next: run.from, parts: [], starts: [], rows: 0, key: job.key };
-			const building = job.building;
-			for (; building.next < run.to; building.next += 1) {
-				if (performance.now() >= deadline) return true;
-				const index = building.next;
-				const entry = transcript[index] as TranscriptEntry;
-				const previous = index > 0 ? transcript[index - 1] : undefined;
-				const key = entry.role === "replayBlock" ? job.heightKey : job.key;
-				let rows = entryRenderCache.get(entry)?.get(key);
-				if (rows === undefined) {
-					if (!renderCallsAhead(entry, job.width, unboundedToolBodies, copyMarks, job.detail, job.terminalRows, deadline))
-						return true;
-					rows = renderEntryLines(
-						entry,
-						job.width,
-						now(),
-						unboundedToolBodies,
-						bareFences,
-						copyMarks,
-						job.detail,
-						job.terminalRows,
-						previous,
-						workerRenderOptions(entry),
-						null,
-						undefined,
-						queuedRows,
-					);
-					if (index >= transcript.length - capacity) rememberRender(entry, key, rows);
-				}
-				const gap = index > 0 && rows.length > 0 && !stacksUnder(entry, previous, job.detail);
-				building.starts.push(building.rows);
-				if (gap) building.parts.push(GAP_ROW);
-				building.parts.push(rows);
-				building.rows += (gap ? 1 : 0) + rows.length;
-				if (entry.role === "replayBlock") building.key = job.heightKey;
-			}
-			job.replacements.set(run, {
-				from: run.from,
-				to: run.to,
-				rows: joinRows(building.parts, building.rows),
-				starts: building.starts,
-				key: building.key,
-			});
-			job.building = null;
-		}
-		job.ready = true;
-		job.scheduled = false;
-		scope.dirty = true;
-		options.requestRender?.();
-		return false;
-	};
-	const scheduleRelayout = (): void => {
-		if (scope.relayout === null || scope.relayout.scheduled || options.scheduleIdle === undefined) return;
-		scope.relayout.scheduled = true;
-		options.scheduleIdle(relayoutStep);
-	};
-
-	const prerenderStep = (): boolean => {
-		syncSkin();
-		// A card rendered ahead must read the view its cached siblings were checked against.
-		refreshReceipts();
-		const job = scope.prerender;
-		if (job === null || scope.receipts.hasPendingBacklog()) {
-			prerenderScheduled = false;
-			return false;
-		}
-		const deadline = performance.now() + PRERENDER_STEP_MS;
-		let index = Math.max(job.next, transcript.length - entryCacheCapacity());
-		let blocked = false;
-		for (; index < transcript.length; index += 1) {
-			if (performance.now() >= deadline) break;
-			const entry = transcript[index];
-			if (entry === undefined) continue;
-			// Resume here once the entry settles; stepping past it would leave
-			// every streamed answer out of the styles rendered ahead.
-			if (!entryIsStable(entry)) {
-				blocked = true;
-				break;
-			}
-			const aheadMs = now();
-			const day = dateLocal(aheadMs);
-			const done = prerenderEntryOtherStyles(
-				scope,
-				entry,
-				transcript[index - 1],
-				job.width,
-				job.terminalRows,
-				job.style,
-				aheadMs,
-				day,
-				unboundedToolBodies,
-				bareFences,
-				copyMarks,
-				deadline,
-			);
-			// A turn with more calls than one step renders stays the next step's entry.
-			if (!done) break;
-		}
-		job.next = index;
-		const more = !blocked && index < transcript.length;
-		if (!more) prerenderScheduled = false;
-		return more;
-	};
-	const schedulePrerender = (width: number, terminalRows: number, style: OutputStyle): void => {
-		if (options.scheduleIdle === undefined || unboundedToolBodies || scope.receipts.hasPendingBacklog()) return;
-		if (
-			scope.prerender === null ||
-			scope.prerender.width !== width ||
-			scope.prerender.terminalRows !== terminalRows ||
-			scope.prerender.style !== style
-		) {
-			scope.prerender = { width, terminalRows, style, next: 0 };
-		} else if (scope.prerender.next >= transcript.length) {
-			return;
-		}
-		if (prerenderScheduled) return;
-		prerenderScheduled = true;
-		options.scheduleIdle(prerenderStep);
-	};
-	const resumePrerender = (): void => {
-		if (scope.prerender !== null)
-			schedulePrerender(scope.prerender.width, scope.prerender.terminalRows, scope.prerender.style);
 	};
 
 	/**
