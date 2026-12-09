@@ -22,6 +22,7 @@ import type { PendingModelScope } from "./overlays/model-scope.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
 import type { SettingsCenterRowId } from "./overlays/settings-center-model.js";
 import { createPermissionSettleWindow } from "./permission-settle.js";
+import { AUTONOMY_RAISE_LABEL, autonomyRaiseQuestion } from "./yolo-activation.js";
 
 // Runtime lifecycle construction lives beside the pure modal key router so the
 // application composition root does not own the mutable overlay state.
@@ -237,6 +238,8 @@ export interface OverlayLifecycleController {
 	isReviewingPermission(): boolean;
 	/** The review's own confirmation: allows only the reviewed card, once its review was drawn. */
 	confirmReviewedPermission(): void;
+	/** Raising session autonomy: commits only from its review's explicit raise row (keys spec row Y). */
+	reviewAutonomyRaise(raise: import("./keyboard-owner.js").AutonomyRaise): void;
 	/** The live card offers its sandbox escape's session option (M-7), and choosing it. */
 	canConfirmPermissionForSession(): boolean;
 	confirmPermissionForSession(): void;
@@ -637,12 +640,13 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		);
 	};
 
+	const askTransient = overlayAskUser.transientHandler;
 	return {
 		getState: () => overlayTransitions.state,
 		closeOverlay,
 		finishAuthOverlay: overlayAuth.finish,
 		openAskUserOverlayState: overlayAskUser.handler,
-		openTransientAskUserOverlayState: overlayAskUser.transientHandler,
+		openTransientAskUserOverlayState: askTransient,
 		closeAskUserSession: overlayAskUser.close,
 		isAskUserWaiting: overlayAskUser.isWaiting,
 		resetAskUserCancellation: overlayAskUser.resetCancellation,
@@ -722,6 +726,21 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			overlayPermission?.confirm();
 			footer.refresh();
 			tui.requestRender();
+		},
+		reviewAutonomyRaise: (raise) => {
+			// A first YOLO goes through its one-time acceptance card, which is itself this review.
+			const settings = deps.app.getSettings?.();
+			if (raise.to === "yolo" && settings?.safety.yoloAccepted !== true) {
+				raise.commit();
+				return;
+			}
+			void askTransient([autonomyRaiseQuestion(raise.from, settings)]).then((result) => {
+				if (result.unavailable === true)
+					notify("info", "Raising autonomy needs a free screen; choose it again once this one closes", "keyboard:autonomy");
+				else if (result.cancelled !== true && result.answers[0]?.options?.includes(AUTONOMY_RAISE_LABEL) === true)
+					raise.commit();
+				else notify("info", "Autonomy unchanged", "keyboard:autonomy");
+			});
 		},
 		canConfirmPermissionForSession: () => overlayPermission?.canConfirmForSession() ?? false,
 		// The menu row names the exact scope it grants, never a generic "allow" (keys spec row P).
