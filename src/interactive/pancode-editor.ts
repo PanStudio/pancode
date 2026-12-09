@@ -1539,7 +1539,9 @@ export class PancodeEditor extends Editor {
 		const viewed = this.viewedFile();
 		if (viewed === null) return false;
 		if (keybindings.matches(data, "tui.editor.cursorLeft")) {
+			// Closing drops the read, so Right shows the file as it is now, not as it was when first opened.
 			this.fileViewOpen = false;
+			this.fileView = null;
 			return true;
 		}
 		const page = keybindings.matches(data, "tui.select.pageDown")
