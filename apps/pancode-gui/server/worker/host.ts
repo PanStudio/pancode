@@ -98,9 +98,7 @@ export class WorkerHost {
 		const id = randomUUID();
 		const defaultBudget =
 			this.kind === "reads" ? (this.settings.fixture ? (this.settings.readDeadlineMs ?? 10_000) : 10_000) : 900_000;
-		const fixtureDeadline =
-			this.settings.fixture && method === "config.graph" ? this.settings.configGraphDeadlineMs : undefined;
-		const budgetMs = fixtureDeadline ?? options.deadlineMs ?? defaultBudget;
+		const budgetMs = options.deadlineMs ?? defaultBudget;
 		return new Promise<Methods[M]["result"]>((resolve, reject) => {
 			const entry: Pending = {
 				call: { id, method, params, deadlineMs: Date.now() + budgetMs } as Call,

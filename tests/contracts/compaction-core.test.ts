@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { zstdDecompressSync } from "node:zlib";
 import { type Context, createAssistantMessageEventStream, type Message, type Tool } from "@earendil-works/pi-ai";
 import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
@@ -91,18 +91,18 @@ import {
 	createSessionLoopFixture,
 } from "../harness/session-loop-fixture.js";
 
-/** Gives the enclosing suite a shared PanCode home and an empty project directory under it as its cwd. */
-function useSharedScratchProject(prefix: string): void {
+/** Gives each test of the enclosing suite a fresh PanCode home and an empty project directory under it as its cwd. */
+function useScratchProject(prefix: string): void {
 	let env: IsolatedPancodeEnv;
 	let previousCwd: string;
-	before(async () => {
+	beforeEach(async () => {
 		env = await isolatePancodeEnv(prefix);
 		previousCwd = process.cwd();
 		const project = path.join(env.dir, "project");
 		mkdirSync(project);
 		process.chdir(project);
 	});
-	after(() => {
+	afterEach(() => {
 		process.chdir(previousCwd);
 		env.restore();
 	});
@@ -195,8 +195,8 @@ function engineModel(api: string, overrides: Partial<EngineModel> = {}): EngineM
 }
 
 describe("overflow fit pins the admitted request", () => {
-	before(() => registerPancodeApiProviders());
-	useSharedScratchProject("overflow-fit-pin-");
+	beforeEach(() => registerPancodeApiProviders());
+	useScratchProject("overflow-fit-pin-");
 
 	/** drv-cf3a: a 32768-token window, four station logs of about 8.6 KB, then a 40 KB manual. */
 	const WINDOW = 32_768;
@@ -504,8 +504,16 @@ describe("overflow fit pins the admitted request", () => {
 	}
 
 	const A1_ASK = `Read ${READS.join(", ")} in order, one read per round, each in full, then say done.\n\n${"Read guidance for the station fixture. ".repeat(700)}`;
-	const B1_ASK =
-		'Call the dispatch tool once with a fork-mode worker: recall r1 verbatim, read bignotes/pump-1..3.md, read notes/station-5.md (offset 1, limit 30) twice, grep "ALDER" in notes/station-5.md twice, and report the verbatim recall, pump 1 seal serial, and grep result without writing files.';
+	// drv-cf3a's b1 was a dispatch brief of about this size.
+	const B1_ASK = [
+		"Call the dispatch tool exactly once with a fork-mode worker and this task.",
+		'Step 1: call the context tool with scope "recall" and ref "r1" and copy its full result text verbatim into your report.',
+		"Step 2: using only the read tool, one read call per round, each in full with no offset or limit, read bignotes/pump-1.md, then bignotes/pump-2.md, then bignotes/pump-3.md.",
+		"Step 3: read notes/station-5.md with offset 1 and limit 30, then in the next round read notes/station-5.md again with exactly the same offset 1 and limit 30.",
+		'Step 4: call the grep tool with pattern "ALDER" and path "notes/station-5.md", then in the next round call the grep tool again with the identical pattern and path.',
+		"Step 5: report (a) the verbatim result of step 1, (b) the seal serial for pump 1, (c) the grep result. Do not write any files and do not call the artifact tool.",
+		"Do not read files yourself. When the worker returns, reply with its full report verbatim.",
+	].join("\n");
 
 	function assertAdmitted(
 		wire: ReturnType<typeof transport>,
@@ -1050,8 +1058,10 @@ describe("overflow fit pins the admitted request", () => {
 	}
 
 	for (const [count, recalls, window] of [
+		[8, 0, 28_000],
 		[12, 0, 28_000],
 		[8, 4, 64_000],
+		[12, 9, 64_000],
 	] as const) {
 		const small = window < 52_428;
 		const protectLastSteps = recalls > 0 ? 1 : 8;
@@ -1211,38 +1221,42 @@ export class CopilotClient {
 		...Object.fromEntries(LOG_BATCH.map((p, index) => [p, body(`Incident ${index + 1} log`, 51_558 - index * 97)])),
 	};
 
-	it(`o7 overflow shrink at ${WINDOW}: a batch no summary makes room for is cut first, leveled, with no summary`, {
-		timeout: 60_000,
-	}, async () => {
-		const wire = transport([], { rounds: [["notes/station-1.md"], ["notes/station-2.md"], LOG_BATCH] });
-		await withHarness(harness(wire, LOG_FILES, { window: WINDOW, protectLastSteps: 1 }), async (live) => {
-			await live.submit(
-				`Read notes/station-1.md, then notes/station-2.md, then the four incident logs at once, then say done.\n\n${"Read guidance for the incident fixture. ".repeat(300)}`,
-			);
-			const lastBody = wire.requests.at(-1)?.body ?? "";
-			const sizes = LOG_BATCH.map((p) => {
-				const told = new RegExp(`out of this read ${p.replace(/\./g, "\\.")} result, keeping (\\d+) of its `, "u").exec(
-					lastBody,
+	for (const window of [WINDOW, 65_536] as const) {
+		it(`o7 overflow shrink at ${window}: a batch no summary makes room for is cut first, leveled, with no summary`, {
+			timeout: 60_000,
+		}, async () => {
+			const wire = transport([], { rounds: [["notes/station-1.md"], ["notes/station-2.md"], LOG_BATCH] });
+			await withHarness(harness(wire, LOG_FILES, { window, protectLastSteps: 1 }), async (live) => {
+				await live.submit(
+					`Read notes/station-1.md, then notes/station-2.md, then the four incident logs at once, then say done.\n\n${"Read guidance for the incident fixture. ".repeat(300)}`,
 				);
-				return told ? Number(told[1]) : (LOG_FILES[p] as string).length;
+				const lastBody = wire.requests.at(-1)?.body ?? "";
+				const sizes = LOG_BATCH.map((p) => {
+					const told = new RegExp(`out of this read ${p.replace(/\./g, "\\.")} result, keeping (\\d+) of its `, "u").exec(
+						lastBody,
+					);
+					return told ? Number(told[1]) : (LOG_FILES[p] as string).length;
+				});
+				const lineNamed = LOG_BATCH.filter((p) =>
+					new RegExp(`\\[PanCode cut lines \\d+-\\d+ out of this read ${p.replace(/\./g, "\\.")} result`, "u").test(
+						lastBody,
+					),
+				);
+				strictEqual(live.summaries(), 0, "no summary is paid for");
+				deepStrictEqual(
+					live.folds.flatMap((fold) =>
+						fold.stages.flatMap(({ stage, outcome, reason }) => (stage === "batch_cut" ? [{ stage, outcome, reason }] : [])),
+					),
+					[{ stage: "batch_cut", outcome: "committed", reason: "fit" }],
+				);
+				deepStrictEqual(lineNamed, LOG_BATCH, "every log read is cut on line ends and told which lines");
+				ok(Math.max(...sizes) - Math.min(...sizes) < 400, `the cut is leveled: ${sizes.join(", ")}`);
+				strictEqual(wire.requests.length, 4, "the request after the batch reaches the model");
+				assertOutputRoom(wire.requests);
+				strictEqual((await live.settledTurns()).at(-1)?.stopReason, "stop");
 			});
-			const lineNamed = LOG_BATCH.filter((p) =>
-				new RegExp(`\\[PanCode cut lines \\d+-\\d+ out of this read ${p.replace(/\./g, "\\.")} result`, "u").test(lastBody),
-			);
-			strictEqual(live.summaries(), 0, "no summary is paid for");
-			deepStrictEqual(
-				live.folds.flatMap((fold) =>
-					fold.stages.flatMap(({ stage, outcome, reason }) => (stage === "batch_cut" ? [{ stage, outcome, reason }] : [])),
-				),
-				[{ stage: "batch_cut", outcome: "committed", reason: "fit" }],
-			);
-			deepStrictEqual(lineNamed, LOG_BATCH, "every log read is cut on line ends and told which lines");
-			ok(Math.max(...sizes) - Math.min(...sizes) < 400, `the cut is leveled: ${sizes.join(", ")}`);
-			strictEqual(wire.requests.length, 4, "the request after the batch reaches the model");
-			assertOutputRoom(wire.requests);
-			strictEqual((await live.settledTurns()).at(-1)?.stopReason, "stop");
 		});
-	});
+	}
 
 	it("o7 overflow shrink: batch_cut updates context.fold tokensAfter when an earlier stage already committed in the same fold", {
 		timeout: 30_000,
@@ -2475,18 +2489,18 @@ describe("compaction exact facts", () => {
 	let cwd: string;
 	let faux: ReturnType<typeof registerEngineFauxProvider>;
 	let reply: string;
-	before(() => {
+	beforeEach(() => {
 		cwd = mkdtempSync(join(tmpdir(), "pancode-exact-facts-"));
 		mkdirSync(join(cwd, "src"));
-	});
-	after(() => rmSync(cwd, { recursive: true, force: true }));
-	beforeEach(() => {
 		writeFileSync(join(cwd, "src/a.ts"), `${helpers(40)}\n`);
 		reply = syntheticCompactionSummary("Count helpers in src/a.ts");
 		faux = registerEngineFauxProvider({ api: "exact-facts-fixture", models: [{ id: "summary" }], tokensPerSecond: 0 });
 		faux.setResponses(Array.from({ length: 4 }, () => (_c, _o, _s, resolved) => fauxAssistantReply(resolved, reply)));
 	});
-	afterEach(() => faux.unregister());
+	afterEach(() => {
+		faux.unregister();
+		rmSync(cwd, { recursive: true, force: true });
+	});
 
 	const history = (): SessionEntry[] =>
 		chain([

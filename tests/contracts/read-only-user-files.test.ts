@@ -19,14 +19,10 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { createStdioTransport } from "../../src/acp/transport.js";
 import { SETTINGS_SCAFFOLD_YAML } from "../../src/core/defaults.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
-import { mainSandboxPolicy } from "../../src/core/sandbox/main-session.js";
-import { ToolNames } from "../../src/core/tool-names.js";
-import { createWorkerSafety } from "../../src/engine/worker-tools.js";
-import { bashTool } from "../../src/tools/bash.js";
-import { createRegistry } from "../../src/tools/registry.js";
 import { type CliResult, runCli } from "../harness/headless-run.js";
 import {
 	closeServer,
@@ -103,11 +99,17 @@ function recordResult(probe: string, result: string): void {
 	resultsByProbe.set(probe, bucket);
 }
 
-function probeHome(name: string): string {
+function probeHome(name: string, changeSettings?: (settings: Record<string, Record<string, unknown>>) => void): string {
 	const dir = join(root, `home-${name}`);
 	mkdirSync(join(dir, "config"), { recursive: true });
-	writeFileSync(join(dir, "config", "settings.yaml"), SETTINGS_SCAFFOLD_YAML);
+	const file = join(dir, "config", "settings.yaml");
+	writeFileSync(file, SETTINGS_SCAFFOLD_YAML);
 	seedOpenAICompatToolOrchestrator(join(dir, "config"), fixture.url);
+	if (changeSettings) {
+		const settings = parseYaml(readFileSync(file, "utf8")) as Record<string, Record<string, unknown>>;
+		changeSettings(settings);
+		writeFileSync(file, stringifyYaml(settings));
+	}
 	return dir;
 }
 
@@ -172,19 +174,6 @@ function sessionIds(home: string): string[] {
 	return ids.sort();
 }
 
-function readOnlyRegistry(autonomy: "default" | "yolo", readOnlySandbox: boolean) {
-	const registry = createRegistry({
-		safety: createWorkerSafety({ cwd: work }),
-		autonomy: () => autonomy,
-		readOnly: true,
-		scratchRoots: () => [],
-		containment: () => ({ sandbox: readOnlySandbox, snapshots: false, readOnlySandbox }),
-		currentSessionId: () => `ro-${autonomy}`,
-	});
-	registry.register(bashTool);
-	return registry;
-}
-
 before(async () => {
 	isolatedEnv = await isolatePancodeEnv("pancode-read-only-user-files-env-");
 	fixture = await startOpenAICompatFixture("done", {
@@ -205,6 +194,14 @@ before(async () => {
 						? ["dispatch-worker", workerWrite()]
 						: ["agent-worker", workerWrite()];
 				}
+				if (userText.includes("Bash default probe."))
+					return ["bash-default", { name: "bash", arguments: { command: shellCommand() } }];
+				if (userText.includes("Bash yolo probe."))
+					return ["bash-yolo", { name: "bash", arguments: { command: shellCommand() } }];
+				if (userText.includes("Bash sandbox-off probe."))
+					return ["bash-sandbox-off", { name: "bash", arguments: { command: shellCommand() } }];
+				if (userText.includes("Bash unsandboxed probe."))
+					return ["bash-unsandboxed", { name: "bash", arguments: { command: shellCommand(), unsandboxed: true } }];
 				if (userText.includes("ACP write probe.")) {
 					return [
 						"acp-write",
@@ -252,7 +249,7 @@ after(async () => {
 	isolatedEnv = null;
 });
 
-describe("--read-only leaves every user file unchanged", { timeout: 600_000 }, () => {
+describe("--read-only leaves every user file unchanged", { timeout: 600_000, concurrency: 4 }, () => {
 	let baseline: ReturnType<typeof userFiles>;
 	before(() => {
 		baseline = userFiles();
@@ -260,48 +257,28 @@ describe("--read-only leaves every user file unchanged", { timeout: 600_000 }, (
 
 	for (const autonomy of ["default", "yolo"] as const) {
 		it(`a contained shell command runs at ${autonomy} and changes no user file`, { skip: !bwrap }, async () => {
-			const stateDir = join(isolatedEnv?.dir ?? root, "state");
-			ok(mainSandboxPolicy({ workspace: work, scratchRoots: [] }).readOnlyPaths.includes(stateDir));
-			const prevCwd = process.cwd();
-			process.chdir(work);
-			try {
-				const verdict = await readOnlyRegistry(autonomy, true).invoke({
-					tool: ToolNames.Bash,
-					args: { command: shellCommand() },
-				});
-				ok(verdict.kind === "ok" && verdict.result.kind === "error", JSON.stringify(verdict));
-				const output = verdict.result.message;
-				match(output, /tmp-ok \/tmp\b/u, output);
-				match(output, /this run is read-only, so this command could write only to its scratch directory/u, output);
-				equal(existsSync(join(stateDir, "planted")), false, "PanCode's state root stays read-only to the command");
-				deepEqual(userFiles(), baseline);
-			} finally {
-				process.chdir(prevCwd);
-			}
+			const home = probeHome(`bash-${autonomy}`);
+			await pancode(["--no-context-files", "run", "--read-only", "--autonomy", autonomy, `Bash ${autonomy} probe.`], home);
+			const output = (resultsByProbe.get(`bash-${autonomy}`) ?? []).join("\n");
+			match(output, /tmp-ok \/tmp\b/u, output);
+			match(output, /this run is read-only, so this command could write only to its scratch directory/u, output);
+			equal(existsSync(join(home, "state", "planted")), false, "PanCode's state root stays read-only to the command");
+			deepEqual(userFiles(), baseline);
 		});
 	}
 
 	it("an unsandboxed or uncontained shell command is refused", async () => {
-		const prevCwd = process.cwd();
-		process.chdir(work);
-		try {
-			const uncontained = await readOnlyRegistry("default", false).invoke({
-				tool: ToolNames.Bash,
-				args: { command: shellCommand() },
-			});
-			equal(uncontained.kind, "blocked");
-			if (uncontained.kind === "blocked") match(uncontained.reason, /bash denied: this (?:run|task) is read-only/u);
-
-			const unsandboxed = await readOnlyRegistry("default", true).invoke({
-				tool: ToolNames.Bash,
-				args: { command: shellCommand(), unsandboxed: true },
-			});
-			equal(unsandboxed.kind, "blocked");
-			if (unsandboxed.kind === "blocked") match(unsandboxed.reason, /bash denied: this (?:run|task) is read-only/u);
-			deepEqual(userFiles(), baseline);
-		} finally {
-			process.chdir(prevCwd);
-		}
+		const sandboxOffHome = probeHome("bash-sandbox-off", (settings) => {
+			settings.safety = { ...settings.safety, sandbox: "off" };
+		});
+		const unsandboxedHome = probeHome("bash-unsandboxed");
+		await Promise.all([
+			pancode(["--no-context-files", "run", "--read-only", "Bash sandbox-off probe."], sandboxOffHome),
+			pancode(["--no-context-files", "run", "--read-only", "Bash unsandboxed probe."], unsandboxedHome),
+		]);
+		match((resultsByProbe.get("bash-sandbox-off") ?? []).join("\n"), /bash denied: this (?:run|task) is read-only/u);
+		match((resultsByProbe.get("bash-unsandboxed") ?? []).join("\n"), /bash denied: this (?:run|task) is read-only/u);
+		deepEqual(userFiles(), baseline);
 	});
 
 	it("live CLI, ACP, and worker read-only probes keep sessions and leave user files unchanged", async () => {
