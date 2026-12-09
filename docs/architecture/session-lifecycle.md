@@ -16,15 +16,14 @@ Sessions are persisted durably on disk under the platform state root (`pancodeSt
 <stateDir>/sessions/<cwdHash>/<sessionId>/
   meta.json               # PancodeSessionMeta JSON document
   current.jsonl           # Append-only structured session event ledger
-  tree.json               # SessionTreeNode[] conversation tree graph
 ```
 
 - `<cwdHash>`: First 16 hexadecimal characters of SHA-256 of the absolute resolved working-directory path (`createHash("sha256").update(resolve(cwd)).digest("hex").slice(0, 16)`).
 - `<sessionId>`: UUIDv7 generated at session initialization.
 - Per-turn token accounting and prompt compiles are not session files. Each turn's context snapshot is a `context.snapshotted` record and each prompt compile a `prompt.compiled` record in the session's telemetry journal, `<stateDir>/telemetry/sessions/<sessionId>/journal.jsonl` ([Telemetry](telemetry.md#journals), [Context Engine](context-engine.md#token-accounting--ledger-snapshots)). A prompt compile records prompt hashes, section token estimates, fragment content hashes and the thinking level ([prompt-manifest.ts](../../src/domains/session/prompt-manifest.ts)), never prompt text.
 - Each main model attempt journals a receipt of what it sent on its `call.settled` record in the same journal: the ledger cursor (high-water mark and leaf), the owning session and any fork parent, route facts, the tool choice and the request tail, with element digests rather than provider bytes ([attempt-receipt.ts](../../src/session-control/attempt-receipt.ts)). `pancode context working-set --verify <id|path>` renders the session at each receipt's cursor and owner, compares it with the receipt, reports each attempt as verified, not-verifiable (with the reason), external or mismatch, reconciles fold decisions against the fold records on the ledger, and exits 1 when any attempt mismatches (`src/cli/context-working-set.ts`).
-- Session directories are created mode `0700` and `meta.json`, `current.jsonl` and `tree.json` mode `0600`, whatever the umask. Boot also closes PanCode's existing state subdirectories that are open to group or other users.
-- Deleting a session removes the directory without opening or parsing `current.jsonl`. `deleteSession` with `keepFiles` keeps `current.jsonl` and `tree.json` and renames `meta.json` to `meta.deleted.json`, which drops the session from listings. The open session cannot be deleted. A delete takes the same lock on `meta.json` that a resume takes, reads `meta.json` leniently, and refuses a session whose owner process is still alive or whose unended record names no owner; CLI `pancode session remove` and ACP `session/delete` also refuse a session with child forks (`session_has_children`) and report open-session refusals as `session_live` or `session_open`.
+- Session directories are created mode `0700` and `meta.json` and `current.jsonl` mode `0600`, whatever the umask. Boot also closes PanCode's existing state subdirectories that are open to group or other users.
+- Deleting a session removes the directory without opening or parsing `current.jsonl`. `deleteSession` with `keepFiles` keeps `current.jsonl` and renames `meta.json` to `meta.deleted.json`, which drops the session from listings. The open session cannot be deleted. A delete takes the same lock on `meta.json` that a resume takes, reads `meta.json` leniently, and refuses a session whose owner process is still alive or whose unended record names no owner; CLI `pancode session remove` and ACP `session/delete` also refuse a session with child forks (`session_has_children`) and report open-session refusals as `session_live` or `session_open`.
 
 `openSession` and `resumeSession`, the engine session store's reader and writer in [session.ts](../../src/engine/session.ts), locate a session by id under any `<cwdHash>` bucket, after rejecting ids that could traverse out of the sessions root.
 
@@ -72,11 +71,11 @@ session publishes in one atomic metadata write.
 
 ### Checkpoints
 
-`performCheckpoint` ([checkpoint.ts](../../src/domains/session/checkpoint.ts)) is a three-stage write: the ledger appends are `fsync`ed and `tree.json` is persisted through the writer, then `meta.json` is rewritten with `lastCheckpointAt` and `lastCheckpointReason`. Reasons in use are `shutdown` (session extension stop), `context-summary` (after a compaction summary lands), `context-handoff` (continuity transaction barriers), `restart` (before an interactive restart), and `close`, `fork` and `handoff`, which the ACP server writes before `session/close`, a fork or a handoff commit closes the live session's ledger. Nothing is written once `pancode uninstall` has removed the state root, so a late checkpoint cannot rebuild a deleted tree. The `shutdown` checkpoint shares the session's closing write: stop persists `tree.json`, and the one `meta.json` rewrite that stamps `endedAt` carries `lastCheckpointAt` and `lastCheckpointReason` with it. A new session's first `meta.json` write already holds its workspace snapshot.
+`performCheckpoint` ([checkpoint.ts](../../src/domains/session/checkpoint.ts)) is a two-stage write: the ledger appends are `fsync`ed, then `meta.json` is rewritten with `lastCheckpointAt` and `lastCheckpointReason`. Reasons in use are `shutdown` (session extension stop), `context-summary` (after a compaction summary lands), `context-handoff` (continuity transaction barriers), `restart` (before an interactive restart), and `close`, `fork` and `handoff`, which the ACP server writes before `session/close`, a fork or a handoff commit closes the live session's ledger. Nothing is written once `pancode uninstall` has removed the state root, so a late checkpoint cannot rebuild a deleted tree. The `shutdown` checkpoint shares the session's closing write: the one `meta.json` rewrite that stamps `endedAt` carries `lastCheckpointAt` and `lastCheckpointReason` with it. A new session's first `meta.json` write already holds its workspace snapshot.
 
 ### Recovery on open
 
-The ledger is authoritative and `tree.json` is a derived index. When `tree.json` is missing, unreadable, or differs from the `message` entries in `current.jsonl`, opening the session rebuilds the tree from the ledger. A torn trailing ledger line is skipped with one warning. A host killed before it wrote `endedAt` leaves an unended record; `endAbandonedSession` dates the end by the transcript's last write once the caller has proof that the host process is dead. It names the dead owner and runs under the lock a resume takes, so it never ends a session another process has reopened since.
+The ledger is the only record of the conversation tree: opening a session derives the tree from the `message` entries in `current.jsonl` ([session.ts](../../src/engine/session.ts)). A torn trailing ledger line is skipped with one warning. A host killed before it wrote `endedAt` leaves an unended record; `endAbandonedSession` dates the end by the transcript's last write once the caller has proof that the host process is dead. It names the dead owner and runs under the lock a resume takes, so it never ends a session another process has reopened since.
 
 ---
 
@@ -139,13 +138,13 @@ export interface MessageEntry {
 
 ---
 
-## 4. Conversation Tree Graph (`tree.json`) & Lineage
+## 4. Conversation Tree Graph & Lineage
 
 PanCode tracks all conversation turns as a directed tree graph, enabling non-destructive branching, navigation, and message forking.
 
 ### Tree Structure
 
-`tree.json` stores the complete node linkage:
+Each node of the tree is derived from a `message` entry of the ledger:
 
 ```typescript
 export interface SessionTreeNode {

@@ -7,9 +7,12 @@ This page covers where a PanCode session draws, how to look at files from the co
 ## The terminal PanCode runs in
 
 Bare `pancode` boots straight into the terminal it was started in. It starts no
-other program and installs nothing beyond PanCode itself. In PanTerm it draws at
+other program and installs nothing beyond PanCode itself. PanTerm is the
+terminal window the installer places beside PanCode and the app launcher's
+PanCode entry opens. In PanTerm, unless your settings set `interface.mode` or
+`interface.frameRate`, PanCode runs fullscreen with the side rail and draws at
 the refresh rate of the monitor its window is on, so a 120 Hz display gets 120
-frames a second. Several sessions are several terminal or PanTerm tabs or
+frames a second ([terminal-host.ts](../../src/core/terminal-host.ts)). Several sessions are several terminal or PanTerm tabs or
 windows, one PanCode in each. To join a running session from a second terminal, use
 `/attach` or `pancode session attach` (see [Interactive slash commands](commands-and-modes.md#interactive-slash-commands)).
 
