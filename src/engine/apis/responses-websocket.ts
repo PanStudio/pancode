@@ -120,6 +120,22 @@ function retire(key: string, lane: Lane, reason: string): void {
 	}
 }
 
+/** Close an idle lane after `IDLE_CLOSE_MS` unless a request or an HTTP cache keepalive uses its session first. */
+function armIdle(key: string, lane: Lane): void {
+	if (lane.idle) clearTimeout(lane.idle);
+	lane.idle = setTimeout(() => retire(key, lane, "idle_timeout"), IDLE_CLOSE_MS);
+	lane.idle.unref?.();
+}
+
+/**
+ * A cache keepalive over HTTP refreshed the prefix the session's idle sockets continue from, so they stay open as
+ * long as that cache entry: the next request then still goes as a delta on the same socket.
+ */
+export function keepResponsesWebSocketSession(flavor: ResponsesWebSocketFlavor, session: string): void {
+	const prefix = `${healthKey(flavor, session)}\n`;
+	for (const [key, lane] of lanes) if (key.startsWith(prefix) && !lane.busy) armIdle(key, lane);
+}
+
 /** #427 AC4: forget a session's sockets and cooldown, as an auth reset does once a credential is refreshed. */
 export function resetResponsesWebSocketSession(flavor: ResponsesWebSocketFlavor, session: string): void {
 	const prefix = `${healthKey(flavor, session)}\n`;
@@ -585,8 +601,7 @@ export function responsesWebSocketFetch(options: ResponsesWebSocketFetchOptions)
 					if (laneKey) retire(laneKey, owned, "done");
 					return;
 				}
-				owned.idle = setTimeout(() => laneKey && retire(laneKey, owned, "idle_timeout"), IDLE_CLOSE_MS);
-				owned.idle.unref?.();
+				if (laneKey) armIdle(laneKey, owned);
 			};
 			let result: Exchange;
 			try {

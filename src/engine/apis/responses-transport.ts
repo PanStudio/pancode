@@ -7,6 +7,7 @@ import { type CodexTransportCounters, type CodexTransportObservation, zeroUsage 
 import { cacheConversationOf, withoutCacheConversation } from "./cache-family.js";
 import { withProxyConnectionNote } from "./proxy-connection-error.js";
 import {
+	keepResponsesWebSocketSession,
 	newTransportCall,
 	type ResponsesWebSocketFlavor,
 	resetResponsesWebSocketSession,
@@ -117,6 +118,14 @@ export function observeResponsesTransport<T extends StreamOptions>(
 					: {}),
 				...(recovery ? { recovery } : {}),
 			};
+			// Only a cache keepalive asks for HTTP; one that got its reply refreshed the cache the session's socket reads.
+			if (
+				requestedTransport === "sse" &&
+				session !== undefined &&
+				message.stopReason !== "error" &&
+				message.stopReason !== "aborted"
+			)
+				keepResponsesWebSocketSession(flavor, session);
 			const auth = isProviderAuthRejection(message.errorMessage, responseStatus);
 			if (auth && session !== undefined && call.fallbackActive) {
 				// #427 AC4: a refreshed credential must not inherit a cooldown its predecessor's rejection earned.

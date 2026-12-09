@@ -1050,6 +1050,8 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 		t.after(() => server.close());
 		const model = codexAt(server.url);
 		const first: Context = { systemPrompt: "Fixture.", tools, messages: [user("inspect", 1)] };
+		const timers = t.mock.method(globalThis, "setTimeout");
+		const idleCloses = () => timers.mock.calls.filter((timer) => timer.arguments[1] === 5 * 60_000).length;
 		const a = await call(model, first, "ws-turn");
 		strictEqual(a.message.stopReason, "toolUse", a.message.errorMessage);
 		strictEqual(a.transport?.mode, "websocket");
@@ -1063,6 +1065,7 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 			AbortSignal.timeout(5000),
 		);
 		strictEqual(kept.stopReason, "stop", kept.errorMessage);
+		strictEqual(idleCloses(), 2, "the keepalive keeps the socket open as long as the cache it refreshed");
 		const second: Context = {
 			...first,
 			messages: [
