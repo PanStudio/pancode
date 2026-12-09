@@ -531,7 +531,6 @@ test("role map onboarding applies same-family fallback in one batch via configur
 		draft.presets = { use: null };
 		draft.context.memory.connection = null;
 		draft.context.memory.model = null;
-		delete draft.context.compaction.model;
 	});
 	const installed = (id: "copilot-sdk" | "claude-sdk") => ({
 		id,
@@ -1095,7 +1094,7 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 	const env = await isolatePancodeEnvForTest(t, "pancode-configure-batch-");
 	const h = createApprovalHarness(env.dir);
 
-	// Batch creates a connection, routes a preset's judge slot to it, and tunes context.compaction.* together.
+	// Batch creates a connection, routes a preset's judge and compaction slots to it, and tunes context.compaction.*.
 	const batchPreview = await h.invoke({
 		action: "preview",
 		changes: [
@@ -1108,7 +1107,7 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 			{ path: "context.compaction.threshold", value: "0.7" },
 			{ path: "context.compaction.maxTokens", value: "250000" },
 			{ path: "context.compaction.provider", value: "native" },
-			{ path: "context.compaction.model", value: "judge-gw/mini" },
+			{ path: "presets.side.compaction", value: "judge-gw/mini" },
 		],
 	});
 	strictEqual(h.asks(), 0, "batch preview requires no approval card");
@@ -1130,12 +1129,11 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 	strictEqual(settled.kind, "ok", JSON.stringify(settled));
 	const after = readSettings();
 	strictEqual(after.connections.find((c) => c.id === "judge-gw")?.defaultModel, "judge-small");
-	deepStrictEqual(after.presets.side, { judge: "judge-gw/judge-small" });
+	deepStrictEqual(after.presets.side, { judge: "judge-gw/judge-small", compaction: "judge-gw/mini" });
 	strictEqual(after.context.compaction.auto, false);
 	strictEqual(after.context.compaction.threshold, 0.7);
 	strictEqual(after.context.compaction.maxTokens, 250_000);
 	strictEqual(after.context.compaction.provider, "native");
-	strictEqual(after.context.compaction.model, "judge-gw/mini");
 
 	// Any operator-only path in a batch rejects the entire batch atomically.
 	const tool = createConfigurePancodeTool(attended);
@@ -1180,16 +1178,15 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 			{ path: "presets.side.judge", value: "extra/m2" },
 			{ path: "context.memory.connection", value: "extra" },
 			{ path: "context.compaction.threshold", value: "0.65" },
-			{ path: "context.compaction.model", value: "extra/m2" },
+			{ path: "presets.side.compaction", value: "extra/m2" },
 			{ path: "chat.prewarm", value: "false" },
 		],
 	});
 	await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(p2) }));
 	strictEqual(readSettings().connections.length, 2);
-	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2" });
+	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2", compaction: "extra/m2" });
 	strictEqual(readSettings().context.memory.connection, "extra");
 	strictEqual(readSettings().context.memory.model, "m2");
-	strictEqual(readSettings().context.compaction.model, "extra/m2");
 
 	const logPath = join(pancodeStateDir(), "settings-changes.jsonl");
 	const logText = readFileSync(logPath, "utf8");
@@ -1205,7 +1202,7 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	h.cancelOnce();
 	ok((await h.invoke({ action: "rollback" })).kind !== "ok");
 	strictEqual(readSettings().connections.length, 2);
-	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2" });
+	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2", compaction: "extra/m2" });
 
 	// Approved rollback restores Change 2 atomically, including coupled context.memory.model, without clobbering chat.prewarm.
 	const rolledBack2 = await h.approve(h.invoke({ action: "rollback" }));
@@ -1220,7 +1217,6 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(afterRb2.context.memory.connection, null);
 	strictEqual(afterRb2.context.memory.model, null);
 	strictEqual(afterRb2.context.compaction.threshold, 0.8);
-	strictEqual(afterRb2.context.compaction.model, undefined);
 	strictEqual(afterRb2.chat.thinkingLevel, "high");
 	strictEqual(afterRb2.chat.prewarm, true);
 	updateSettings((settings) => {

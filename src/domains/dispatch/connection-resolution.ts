@@ -297,16 +297,7 @@ export function sideRoleConnectionIds(
 	if (settings) {
 		add(settings.context?.memory?.connection);
 		add(settings.context?.semantic?.connection);
-		const compactionModel = settings.context?.compaction?.model?.trim();
-		if (compactionModel) {
-			const slash = compactionModel.indexOf("/");
-			if (slash > 0) add(compactionModel.slice(0, slash));
-			else if (workerConnections.connectionOrder.includes(compactionModel)) add(compactionModel);
-		}
-		const triage = presetRoute(settings, "triage");
-		if (triage) add(triage.connection);
-		const judge = presetRoute(settings, "judge");
-		if (judge) add(judge.connection);
+		for (const slot of ["compaction", "triage", "judge"] as const) add(presetRoute(settings, slot)?.connection);
 		add(settings.safety?.review?.connection);
 		for (const engine of Object.values(settings.systemOne?.engines ?? {})) {
 			add(engine?.connection);

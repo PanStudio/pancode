@@ -3608,7 +3608,7 @@ describe("runCompactionFlow chat-route fallback on override window overflow", ()
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.chat.connection = "chat";
 		settings.chat.model = chat;
-		settings.context.compaction.model = `override/${override}`;
+		settings.presets = { use: "side", side: { compaction: `override/${override}` } };
 		const reply =
 			(errorMessage?: string): FauxResponseFactory =>
 			(_ctx, _opts, _state, m) => {

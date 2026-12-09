@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
+import { sideRoute } from "../../core/presets.js";
 import { foldTriggerReserve } from "../../domains/context/fold/pressure.js";
 import { compactionBudget } from "../../domains/providers/catalog.js";
 import {
 	type ContextWindowDetails,
 	type ContextWindowSource,
 	type ResolvedRuntimeConnection,
-	resolveModelReference,
 	resolveRuntimeConnection,
 	synthesizeConnectionModel,
 } from "../../domains/providers/index.js";
@@ -22,7 +22,7 @@ import { resolveFitOutputReserve, resolveSummaryOutputCap, resolveTurnOutputRese
 import type { CompactionRouteView } from "../turn-context.js";
 import type { TurnContextScope } from "./scope.js";
 
-export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "state" | "summaryRouteMemo">) {
+export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "state">) {
 	const resolveConnectionWithoutRuntime = (): ResolvedRuntimeConnection | null => {
 		const settings = shared.deps.getSettings();
 		const connectionId = settings.chat?.connection?.trim();
@@ -73,26 +73,16 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		return connectionId !== connection || modelId !== model;
 	};
 
-	/**
-	 * Whether the compaction summary is written on the chat route, as it is unless `context.compaction.model` names
-	 * another one. A reference that resolves to nothing reads as the chat route, the larger reserve.
-	 */
+	/** Whether the compaction summary is written on the chat route, as it is unless the preset's compaction slot names another. */
 	const summaryOnChatRoute = (
 		agentRuntime: CompactionRouteView,
-		compactionModel: string | null | undefined,
+		settings: Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections">>,
 	): boolean => {
-		if (!compactionModel) return true;
-		const key = JSON.stringify([compactionModel, agentRuntime.connectionId, agentRuntime.wireModelId]);
-		if (shared.summaryRouteMemo?.key === key) return shared.summaryRouteMemo.onChatRoute;
-		let onChatRoute = true;
-		try {
-			const { ref } = resolveModelReference(compactionModel, shared.deps.providers, { use: "chat" });
-			if (ref) onChatRoute = ref.connection === agentRuntime.connectionId && ref.model === agentRuntime.wireModelId;
-		} catch {
-			// An invalid reference fails the summary itself; the trigger keeps the chat route's reserve.
-		}
-		shared.summaryRouteMemo = { key, onChatRoute };
-		return onChatRoute;
+		const route = sideRoute(settings, "compaction");
+		return (
+			route.source === "chat" ||
+			(route.connection === agentRuntime.connectionId && route.model === agentRuntime.wireModelId)
+		);
 	};
 
 	/**
@@ -116,7 +106,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		// holds the larger. Every other reserve keys on the model, as ContextFold pins.
 		const summaryReserve = (): number => {
 			if (reserve !== undefined) return reserve;
-			const onChatRoute = summaryOnChatRoute(agentRuntime, cfg?.model);
+			const onChatRoute = summaryOnChatRoute(agentRuntime, settings);
 			const capped = onChatRoute && resolveSummaryOutputCap(agentRuntime) !== undefined;
 			reserve = summaryOutputReserve(model, {
 				summaryOnChatRoute: onChatRoute,

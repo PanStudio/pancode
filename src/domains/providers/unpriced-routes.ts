@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
-import { presetRoute, WORKER_SLOTS } from "../../core/presets.js";
+import { presetRoute, sideRoute, WORKER_SLOTS } from "../../core/presets.js";
 import { resolveEffectivePricing } from "./catalog.js";
 import type { ProvidersContract } from "./contract.js";
-import { resolveModelReference } from "./resolver.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
 export function resolveConnection(
@@ -44,16 +43,8 @@ export function unpricedRunRoutes(
 		);
 	}
 	if (reach === "all") routes.push(...settings.connections.map((connection) => ({ connection: connection.id })));
-	const compaction = settings.context.compaction.model;
-	if (compaction) {
-		try {
-			const selected = resolveModelReference(compaction, providers, { use: "chat" });
-			if (selected.ref && !selected.warning)
-				routes.push({ connection: selected.ref.connection, model: selected.ref.model });
-		} catch {
-			// An invalid compaction pattern fails compaction itself with its own message.
-		}
-	}
+	const compaction = sideRoute(settings, "compaction");
+	if (compaction.source === "slot") routes.push(compaction);
 	const unpriced = new Set<string>();
 	for (const route of routes) {
 		const connection = resolveConnection(providers, route.connection);

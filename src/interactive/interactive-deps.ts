@@ -228,7 +228,7 @@ export interface InteractiveDeps {
 	onForkSession?: (parentTurnId: string, input?: { cwd?: string }) => void;
 	/**
 	 * Run `/context compact` for the current session. Resolves the compaction model
-	 * (settings.context.compaction.model with fallback to the chat connection),
+	 * (the preset's compaction slot, or the chat route when it is unset),
 	 * reads session entries, streams a summary via the session compaction
 	 * engine, and persists a compactionSummary entry.
 	 */

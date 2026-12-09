@@ -110,12 +110,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "context.compaction.auto":
 			if (value === "true" || value === "false") settings.context.compaction.auto = value === "true";
 			return;
-		case "context.compaction.model": {
-			const trimmed = value.trim();
-			if (trimmed) settings.context.compaction.model = trimmed;
-			else delete settings.context.compaction.model;
-			return;
-		}
 		case "context.compaction.systemPrompt": {
 			const trimmed = value.trim();
 			if (trimmed) settings.context.compaction.systemPrompt = trimmed;

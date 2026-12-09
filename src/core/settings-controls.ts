@@ -221,7 +221,6 @@ const NULLABLE_NUMBERS = new Set<string>([
 const OPTIONAL_STRINGS = new Set([
 	"presets.use",
 	"safety.review.connection",
-	"context.compaction.model",
 	"context.compaction.systemPrompt",
 	"store.projectId",
 ]);

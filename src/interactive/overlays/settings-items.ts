@@ -295,19 +295,6 @@ export function buildSettingItems(
 		settingItem("integrations.git.commitAuthor", settings.integrations.git.commitAuthor, {
 			values: ["auto", "human"],
 		}),
-		settingItem("context.compaction.model", compaction.model ?? "(orchestrator connection)", {
-			submenu: editTextSubmenu(
-				"Model for summaries",
-				"Used to summarize older messages.",
-				"Use the chat model",
-				[
-					settings.chat.model,
-					settings.connections.find((connection) => connection.id === settings.chat.connection)?.defaultModel,
-				].filter((model): model is string => !!model),
-			),
-			editValue: compaction.model ?? "",
-			affordance: "opens picker",
-		}),
 		settingItem("context.compaction.systemPrompt", compaction.systemPrompt ?? "(built-in)", {
 			submenu: editTextSubmenu("Summary instructions", undefined, "Use built-in instructions"),
 			editValue: compaction.systemPrompt ?? "",

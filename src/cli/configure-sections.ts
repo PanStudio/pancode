@@ -439,7 +439,6 @@ const CONTENT_PARTS = {
 			return [
 				["Auto-compaction", onOff(settings.context.compaction.auto)],
 				["Compaction threshold", String(settings.context.compaction.threshold)],
-				["Compaction model", settings.context.compaction.model ?? "(chat model)"],
 				["Working-set eviction", onOff(settings.context.workingSet.enabled)],
 				["Tool result cap (bytes)", String(settings.context.toolResultMaxBytes)],
 				[

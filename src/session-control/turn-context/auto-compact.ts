@@ -5,6 +5,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { ContextOperationFact } from "../../core/context-operation.js";
 import { CONTEXT_OPERATION_CUSTOM_TYPE, createContextOperation } from "../../core/context-operation.js";
 import { formatCount } from "../../core/format-time.js";
+import { sideRoute } from "../../core/presets.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import type { CallMessageObserver } from "../../core/telemetry/producer.js";
@@ -188,11 +189,12 @@ export function createTurnContextAutoCompact(
 		);
 		const settings = deps.getSettings();
 		const cfg = settings.context.compaction;
+		const compactionSlot = sideRoute(settings, "compaction");
 		const routeKey = JSON.stringify([
 			agentRuntime.connectionId,
 			agentRuntime.runtimeId,
 			agentRuntime.wireModelId,
-			cfg?.model ?? null,
+			compactionSlot.source === "slot" ? [compactionSlot.connection, compactionSlot.model] : null,
 		]);
 		if (routeKey !== compaction.autoCompactRouteKey) {
 			compaction.autoCompactRouteKey = routeKey;
@@ -680,11 +682,13 @@ export function createAutoCompactSummary(
 		// A summary written on this route shares its small window with the history it reads (bt-18). An override route
 		// carries the chat cap only for its fallback to the chat route.
 		const chatSummaryCap = resolveSummaryOutputCap(agentRuntime);
-		const summaryCap = summaryOnChatRoute(agentRuntime, settings.context.compaction.model) ? chatSummaryCap : undefined;
+		const summaryCap = summaryOnChatRoute(agentRuntime, settings) ? chatSummaryCap : undefined;
 		if (summaryCap !== undefined) budget.summaryOutputCap = summaryCap;
 		else if (chatSummaryCap !== undefined) budget.chatRouteSummaryOutputCap = chatSummaryCap;
 		// The route the rail names; a fallback to the chat route replaces it before its attempt.
-		let activeSummaryRoute: string | undefined = settings.context.compaction.model ?? undefined;
+		const compactionSlot = sideRoute(settings, "compaction");
+		let activeSummaryRoute: string | undefined =
+			compactionSlot.source === "slot" ? `${compactionSlot.connection}/${compactionSlot.model ?? ""}` : undefined;
 		let fullContextTargetTokens: number | undefined;
 		if (useRequestBudget) {
 			const estimate = liveContextEstimate(agentRuntime, pendingUserText);

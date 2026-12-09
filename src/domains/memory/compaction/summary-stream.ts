@@ -236,6 +236,9 @@ async function runSummaryRequest(
 	options.cacheRetention = "none";
 	// Host-owned compaction summary carries no new operator prompt; opt out of Copilot PRU billing on the portable path.
 	options.pancodeCopilotBillable = false;
+	// A compaction slot's `:thinking` suffix; without one the summary requests thinking off.
+	if (input.summaryReasoning !== undefined && input.summaryReasoning !== "off")
+		options.reasoning = input.summaryReasoning;
 
 	const context = {
 		systemPrompt,
@@ -314,7 +317,7 @@ async function runSummaryRequest(
 		const bound = new AbortController();
 		const streamSignal = input.signal ? AbortSignal.any([input.signal, bound.signal]) : bound.signal;
 		options.signal = streamSignal;
-		// Summarization requests thinking off, as its resolver does. Bare stream
+		// Summarization requests thinking off unless its slot names a level, as its resolver does. Bare stream
 		// infers an active level from model.reasoning and would undo that choice.
 		// The live prefix instead keeps the turn's own thinking: a change there
 		// drops Anthropic's cached messages.

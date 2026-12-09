@@ -156,12 +156,6 @@ export function agentRoute(
 	return { slot: resolved, route: presetRoute(settings, resolved) };
 }
 
-/** `connection/model` text of a slot's route, for consumers that read a model reference. */
-export function presetModelRef(settings: Readonly<Pick<PancodeSettings, "presets">>, slot: PresetSlot): string | null {
-	const route = presetRoute(settings, slot);
-	return route === null ? null : route.model === null ? route.connection : `${route.connection}/${route.model}`;
-}
-
 export function isPresetSlot(value: string): value is PresetSlot {
 	return (PRESET_SLOTS as ReadonlyArray<string>).includes(value);
 }

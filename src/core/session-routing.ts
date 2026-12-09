@@ -20,7 +20,7 @@
 
 import type { PancodeSettings } from "./config.js";
 import type { PresetBody, PresetSlot } from "./presets.js";
-import { parseSlotRoute, presetModelRef, presetRoute } from "./presets.js";
+import { parseSlotRoute, presetRoute } from "./presets.js";
 import { keepConnectionOrigins } from "./project-connection-urls.js";
 import { isRecord } from "./type-guards.js";
 
@@ -137,7 +137,6 @@ export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: S
 	view.fleet.default.thinkingLevel = routing.workersDefault.thinkingLevel;
 	view.chat.modelPicker.cycleSet = [...routing.scope];
 	view.presets.use = routing.preset;
-	applyPresetSideRoutes(view);
 	return view;
 }
 
@@ -151,17 +150,7 @@ export function presetLeaves(settings: Readonly<PancodeSettings>): PancodeSettin
 	Object.assign(next.chat, routed.orchestrator);
 	Object.assign(next.context.memory, routed.background);
 	Object.assign(next.fleet.default, routed.workersDefault);
-	applyPresetSideRoutes(next);
 	return next;
-}
-
-/**
- * The active preset's judge, triage and compaction slots onto the leaves their features read, in place. These have no
- * session state of their own: the preset is their only source when it sets them, the saved leaf otherwise.
- */
-function applyPresetSideRoutes(view: PancodeSettings): void {
-	const compaction = presetModelRef(view, "compaction");
-	if (compaction) view.context.compaction.model = compaction;
 }
 
 export function applyRoutingPatch(routing: SessionRoutingState, patch: RoutingPatch): void {
@@ -298,7 +287,7 @@ export function planResumedRouting(
  * leaf at a time and every editable id equals its config path, so the keys are
  * always object paths (never array indices). A value of `undefined` represents
  * "delete this optional leaf in the effective view" (e.g. clearing
- * compaction.model).
+ * compaction.systemPrompt).
  */
 export type SessionOverrides = Map<string, unknown>;
 
@@ -502,8 +491,6 @@ export function diffRouting(
  */
 export function restoreRoutingFields(target: PancodeSettings, source: Readonly<PancodeSettings>): void {
 	target.presets.use = source.presets.use;
-	if (source.context.compaction.model === undefined) delete target.context.compaction.model;
-	else target.context.compaction.model = source.context.compaction.model;
 	target.chat.connection = source.chat.connection;
 	target.chat.model = source.chat.model;
 	target.chat.thinkingLevel = source.chat.thinkingLevel;

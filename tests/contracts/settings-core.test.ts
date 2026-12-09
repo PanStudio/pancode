@@ -487,11 +487,11 @@ describe("settings controls", () => {
 		saveControl("chat.connection", "second");
 		saveControl("safety.limits.sessionCostUsd", "7");
 		saveControl("chat.modelPicker.favorites", "second/second-model");
-		saveControl("context.compaction.model", "summary-model");
-		saveControl("context.compaction.model", "");
+		saveControl("context.compaction.systemPrompt", "/tmp/summary.md");
+		saveControl("context.compaction.systemPrompt", "");
 		const saved = parseYaml(readFileSync(join(env.dir, "config", "settings.yaml"), "utf8"));
 		assert.equal(saved.chat.model, null);
-		assert.equal(saved.context?.compaction?.model, undefined);
+		assert.equal(saved.context?.compaction?.systemPrompt, undefined);
 		const effective = readSettings();
 		assert.equal(effective.chat.model, "second-model");
 		assert.equal(effective.safety.limits.sessionCostUsd, 7);
@@ -712,7 +712,7 @@ describe("settings export", () => {
 				concurrency: 4,
 			},
 			context: {
-				compaction: { auto: true, threshold: 0.75, model: "gw/mini", systemPrompt: "/home/alice/prompt.md" },
+				compaction: { auto: true, threshold: 0.75, systemPrompt: "/home/alice/prompt.md" },
 				memory: { enabled: true, connection: "gw", model: "corp-private-model" },
 				semantic: {
 					enabled: false,

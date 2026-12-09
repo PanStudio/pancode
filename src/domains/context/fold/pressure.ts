@@ -184,7 +184,7 @@ export interface FoldPlannerView {
  */
 export function foldProjection(
 	planner: FoldPlannerView,
-	compaction: { readonly provider?: string | undefined; readonly model?: string | null | undefined },
+	compaction: { readonly provider?: string | undefined; readonly slotted?: boolean },
 ): FoldProjection | null {
 	const budget = planner.inspectLiveBudget();
 	if (budget.status !== "available") return null;
@@ -197,7 +197,7 @@ export function foldProjection(
 	// A trigger of 0 (threshold 0 turns automatic compaction off, and a clamp can reach it) is no fold either.
 	if (!ledger.compactionAuto || !(window > 0) || trigger === null || !(trigger > 0))
 		return { path: "none", pressure, trigger: trigger ?? 1 };
-	if (compaction.provider === "native" && !compaction.model && view.runtimeId === "openai-codex")
+	if (compaction.provider === "native" && !compaction.slotted && view.runtimeId === "openai-codex")
 		return { path: "native", pressure, trigger };
 	return { path: budget.livePrefixSummary?.() === true ? "live" : "portable", pressure, trigger };
 }

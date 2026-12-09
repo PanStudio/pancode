@@ -746,7 +746,6 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 					"maxTokens",
 					"auto",
 					"threshold",
-					"model",
 					"systemPrompt",
 				]);
 				if ("auto" in compaction) {
@@ -765,10 +764,9 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 					const parsed = expectInteger(issues, "context.compaction.maxTokens", compaction.maxTokens, { min: 1 });
 					if (parsed !== undefined) settings.context.compaction.maxTokens = parsed;
 				}
-				for (const key of ["model", "systemPrompt"] as const) {
-					if (!(key in compaction)) continue;
-					const parsed = expectString(issues, `context.compaction.${key}`, compaction[key]);
-					if (parsed !== undefined) settings.context.compaction[key] = parsed;
+				if ("systemPrompt" in compaction) {
+					const parsed = expectString(issues, "context.compaction.systemPrompt", compaction.systemPrompt);
+					if (parsed !== undefined) settings.context.compaction.systemPrompt = parsed;
 				}
 			}
 		}

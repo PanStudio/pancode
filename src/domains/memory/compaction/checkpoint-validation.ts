@@ -15,7 +15,7 @@ export function tagCompactionFailure<T>(error: T, cause: CompactionFailureCause,
 
 /**
  * Errors the provider reported as a context overflow. They keep their `provider` cause, so a session without
- * `context.compaction.model` behaves as before; the flow reads the mark to fall back from an override to the chat route.
+ * a compaction slot behaves as before; the flow reads the mark to fall back from an override to the chat route.
  */
 const providerOverflowFailures = new WeakSet<object>();
 

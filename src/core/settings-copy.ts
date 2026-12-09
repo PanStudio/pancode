@@ -81,7 +81,6 @@ export const SETTINGS_LABELS_BY_ID = {
 	"safety.review.connection": "Review connection",
 	"safety.review.cadenceToolCalls": "Tools between reviews",
 	"integrations.providerPackages": "Provider packages",
-	"context.compaction.model": "Compaction model",
 	"context.compaction.systemPrompt": "Compaction prompt",
 	"integrations.externalAgents.defaults.connectTimeoutMs": "Time for agent to connect",
 	"integrations.externalAgents.defaults.turnTimeoutMs": "Maximum agent turn time",
@@ -189,7 +188,6 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 		"Also review during a long turn after this many tool uses; leave blank for an end-of-turn review only.",
 	"integrations.providerPackages":
 		"Additional provider runtime packages loaded when PanCode starts. Install and enable only packages you trust.",
-	"context.compaction.model": "Model used to summarize older conversation. Leave blank to use the chat model.",
 	"context.compaction.systemPrompt":
 		"Optional file with custom summarizing instructions. Leave blank for PanCode's built-in instructions.",
 	"integrations.externalAgents.defaults.connectTimeoutMs": "How long to wait for a delegated agent to connect.",

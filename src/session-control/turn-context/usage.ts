@@ -107,7 +107,7 @@ export function createTurnContextUsage(
 							},
 							// The checks the fold's `livePrefix` port runs before rebuilding the transcript (MD9).
 							livePrefixSummary: () =>
-								shared.summaryOnChatRoute(live, shared.deps.getSettings().context.compaction?.model) &&
+								shared.summaryOnChatRoute(live, shared.deps.getSettings()) &&
 								inPrefixRequestRefusal(
 									live.agent.state.model,
 									shared.state.lastMainRequest?.runtime === live ? shared.state.lastMainRequest.record : undefined,

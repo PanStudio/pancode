@@ -5,7 +5,7 @@ import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
 import { delegationAgentFor } from "../../../core/delegation-agents.js";
 import { formatCount } from "../../../core/format-time.js";
-import { PRESET_SLOTS, presetRoute } from "../../../core/presets.js";
+import { PRESET_SLOTS, presetRoute, sideRoute } from "../../../core/presets.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import { acpFleetDefaultRefusal } from "../../../core/runtime-vocabulary.js";
 import { getAtPath } from "../../../core/session-routing.js";
@@ -287,20 +287,19 @@ export function connectionIsActive(settings: PancodeSettings, id: string): boole
 	);
 }
 
-/** Warn when `context.compaction.model` has a window below the configured compaction threshold of the chat model. */
+/** Warn when the compaction slot's model has a window below the configured compaction threshold of the chat model. */
 function compactionWindowFinding(
 	settings: Readonly<PancodeSettings>,
 	snapshots: ReadonlyMap<string, ConnectionModelSnapshot | null>,
 	observations: ReadonlyMap<string, DoctorProbeObservation | null>,
 ): DoctorFinding | null {
-	const override = settings.context.compaction.model?.trim();
-	const chatConn = override ? settings.connections.find((e) => e.id === settings.chat.connection) : undefined;
+	const slot = sideRoute(settings, "compaction");
+	const chatConn = settings.connections.find((e) => e.id === settings.chat.connection);
 	const chatModel = settings.chat.model ?? chatConn?.defaultModel;
-	if (!override || !chatConn || !chatModel) return null;
-	const slash = override.indexOf("/");
-	const matchedConn = slash > 0 ? settings.connections.find((e) => e.id === override.slice(0, slash)) : undefined;
-	const compModel = matchedConn ? override.slice(slash + 1) : override;
-	if (!compModel) return null;
+	const matchedConn = settings.connections.find((e) => e.id === slot.connection);
+	const compModel = slot.model;
+	if (slot.source !== "slot" || !chatConn || !chatModel || !matchedConn || !compModel) return null;
+	const override = `${slot.connection}/${compModel}`;
 	const pos = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
 	// Per-model sources win over connection-wide windows so a shared connection never hides a smaller compaction model.
 	const windowFor = (c: ConnectionDescriptor, id: string): number | null =>
@@ -316,7 +315,7 @@ function compactionWindowFinding(
 		ok: true,
 		level: "warn",
 		name: "compaction model window",
-		detail: `context.compaction.model '${override}' has a ${formatCount(compWindow)}-token context window, below the ${Math.round(threshold * 100)}% compaction threshold of chat model '${chatConn.id}/${chatModel}' (${formatCount(chatWindow)}). Oversized compaction spans will skip summaries and fall back to eviction; use a larger compaction model or leave context.compaction.model blank`,
+		detail: `compaction slot '${override}' has a ${formatCount(compWindow)}-token context window, below the ${Math.round(threshold * 100)}% compaction threshold of chat model '${chatConn.id}/${chatModel}' (${formatCount(chatWindow)}). Oversized compaction spans will skip summaries and fall back to eviction; use a larger compaction model or leave the preset's compaction slot unset`,
 	};
 }
 

@@ -184,7 +184,6 @@ interface DurableCompactionSettings {
 	threshold: number;
 	/** C1 / #422: economic input ceiling, independent of the serving window. */
 	maxTokens?: number;
-	model?: string;
 	systemPrompt?: string;
 }
 
