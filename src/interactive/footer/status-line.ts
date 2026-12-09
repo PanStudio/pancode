@@ -1178,6 +1178,8 @@ export function renderStatusLineParts(
 					deckOpen ? 1 : 0,
 					keyContext,
 					state.keyHintFacts?.queued ?? 0,
+					// The focused rail's selection and the live arrow targets change the hint row without a facts revision.
+					JSON.stringify([state.keyHintFacts?.focus ?? null, state.keyHintFacts?.edges ?? null]),
 					state.welcomeVisible ? 1 : 0,
 					state.compactKeysDoor ? 1 : 0,
 					state.fleetBandVisible ? 1 : 0,
