@@ -25,11 +25,11 @@ import type {
 	ThreadRun,
 } from "../domains/session/thread-contract.js";
 import { projectThread } from "../domains/session/thread-projection.js";
-import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
 import { completedRunFailure, type DispatchBoardRow, isTerminalStatus } from "./dispatch-row-model.js";
-import type { SidebarGoalActionResult, SidebarGoalAction } from "./sidebar-nav.js";
+import type { SidebarGoalAction, SidebarGoalActionResult } from "./sidebar-nav.js";
 import { rowNeedsInput, type SidebarGoalScope } from "./sidebar-nav-model.js";
 
 const UNKNOWN_EVIDENCE: Evidence = { plan: "unknown", git: "unknown", reasons: [] };
@@ -134,7 +134,8 @@ export function parseForgeRef(text: string, kind: "pr" | "issue"): NonNullable<T
 			: [];
 	if (url && (url[4] === "pull") !== (kind === "pr")) return null;
 	const n = Number(number);
-	if (!host || !owner || !repo || !FORGE_HOSTS.has(host.toLowerCase()) || !Number.isSafeInteger(n) || n <= 0) return null;
+	if (!host || !owner || !repo || !FORGE_HOSTS.has(host.toLowerCase()) || !Number.isSafeInteger(n) || n <= 0)
+		return null;
 	return { host: host.toLowerCase(), owner, repo, kind, number: n };
 }
 
@@ -182,23 +183,32 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 		return groups;
 	};
 
-	const project = (groups: Map<string, SessionMeta[]>): GoalEntry[] => {
+	/** Headers by goal id, read with the member scan so a live repaint never touches the filesystem. */
+	const headers = new Map<string, Thread | null>();
+	const header = (id: string, member: SessionMeta, fresh: boolean): Thread | null => {
+		if (!fresh && headers.has(id)) return headers.get(id) ?? null;
+		let thread: Thread | null;
+		try {
+			thread = threadForMember(member);
+		} catch {
+			// A malformed header stays out of navigation; the store reports it with its path on use.
+			thread = null;
+		}
+		headers.set(id, thread);
+		return thread;
+	};
+
+	const project = (groups: Map<string, SessionMeta[]>, fresh: boolean): GoalEntry[] => {
 		const current = deps.current();
 		const currentId = current?.id ?? null;
 		const waiting = deps.waitingSessionId();
 		const runs = threadRuns(deps.rows());
 		const entries: GoalEntry[] = [];
-		for (const goalMembers of groups.values()) {
+		for (const [id, goalMembers] of groups) {
 			const merged = goalMembers.map((meta) => (meta.id === currentId && current ? { ...meta, ...current } : meta));
 			const [first] = merged;
-			if (!first) continue;
-			let thread: Thread;
-			try {
-				thread = threadForMember(first);
-			} catch {
-				// A malformed header stays out of navigation; the store reports it with its path on use.
-				continue;
-			}
+			const thread = first ? header(id, first, fresh) : null;
+			if (!first || !thread) continue;
 			const live = new Set(
 				merged.filter((meta) => meta.id === currentId || sessionLiveOwner(meta) !== null).map((meta) => meta.id),
 			);
@@ -216,11 +226,13 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 
 	const read = (rescan: boolean): readonly GoalEntry[] => {
 		const current = deps.current();
-		if (members === null || rescan) {
+		const fresh = members === null || rescan || (current !== null && !members.some((meta) => meta.id === current.id));
+		if (fresh) {
 			const listed = listGoalMembers();
 			members = current && !listed.some((meta) => meta.id === current.id) ? [current, ...listed] : listed;
+			headers.clear();
 		}
-		return project(group(members));
+		return project(group(members ?? []), fresh);
 	};
 
 	const rowsFor = (sessions: readonly SessionMeta[]): readonly ThreadRow[] => {
@@ -228,7 +240,7 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 		const wanted = new Set(sessions.map(effectiveThreadId));
 		const groups = group([...sessions, ...all.filter((meta) => !sessions.some((s) => s.id === meta.id))]);
 		for (const id of [...groups.keys()]) if (!wanted.has(id)) groups.delete(id);
-		return project(groups).map((entry) => entry.row);
+		return project(groups, true).map((entry) => entry.row);
 	};
 
 	const entryFor = (threadId: string): GoalEntry | undefined => read(false).find((entry) => entry.row.id === threadId);
@@ -248,10 +260,15 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 	const confirm = async (header: string, question: string, yes: string): Promise<boolean> =>
 		(await ask(header, question, [yes, "Cancel"]))?.option === yes;
 
-	const edit = async (member: MemberRef, change: Parameters<typeof editMemberGoal>[1]): Promise<SidebarGoalActionResult> => {
+	const edit = async (
+		member: MemberRef,
+		change: Parameters<typeof editMemberGoal>[1],
+	): Promise<SidebarGoalActionResult> => {
 		try {
 			editMemberGoal(member, change);
 		} catch (error) {
+			// A stale observation is refused by the store; re-read so the next offer is current.
+			deps.refresh();
 			return blocked(errorText(error));
 		}
 		deps.refresh();
@@ -287,7 +304,8 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 		if (!name) return { status: "cancelled" };
 		const targetRef = name.startsWith("refs/heads/") ? name : `refs/heads/${name}`;
 		const verified = await git(worktree, ["check-ref-format", targetRef]);
-		const targetOid = verified !== null ? await git(worktree, ["rev-parse", "--verify", "-q", `${targetRef}^{commit}`]) : null;
+		const targetOid =
+			verified !== null ? await git(worktree, ["rev-parse", "--verify", "-q", `${targetRef}^{commit}`]) : null;
 		if (!targetOid || targetRef === branch) return blocked(`${targetRef} is not a distinct local branch.`);
 		const startOid = await git(worktree, ["merge-base", branch, targetRef]);
 		if (!startOid) return blocked(`${branch} and ${targetRef} share no history.`);
@@ -365,6 +383,8 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 				last,
 			);
 		} catch (error) {
+			// A stale observation is refused by the store; re-read so the next offer is current.
+			deps.refresh();
 			return blocked(errorText(error));
 		}
 		deps.refresh();
@@ -427,9 +447,7 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 				switch (action.edit) {
 					case "rename": {
 						const answer = await ask("Rename goal", `New title for "${title}"`, [], true);
-						return answer?.text
-							? edit(action.member, { kind: "rename", title: answer.text })
-							: { status: "cancelled" };
+						return answer?.text ? edit(action.member, { kind: "rename", title: answer.text }) : { status: "cancelled" };
 					}
 					case "settle":
 					case "archive": {

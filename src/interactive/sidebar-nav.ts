@@ -18,9 +18,9 @@ import {
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
-import type { GoalNav } from "./sidebar-goals.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
+import type { GoalNav } from "./sidebar-goals.js";
 import { buildSidebarNavSnapshot, type SidebarMenuAction, type SidebarNavSnapshot } from "./sidebar-nav-model.js";
 
 /**
