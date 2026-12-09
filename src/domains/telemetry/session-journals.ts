@@ -359,9 +359,10 @@ export function createSessionJournals(
 				released = true;
 				owned.users -= 1;
 				if (owned.users !== 0) return;
-				// The settlement is durable before the caller continues; the writer itself stays open for the next call.
+				// The settlement is written and published before the caller continues; its fsync follows within one batch, as
+				// a close, seal or rotation still syncs (TEL-3). The writer itself stays open for the next call.
 				try {
-					await (await owned.journal)?.flush();
+					await (await owned.journal)?.writePending();
 				} catch {
 					report();
 				}
