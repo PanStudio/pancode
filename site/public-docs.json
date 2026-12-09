@@ -81,10 +81,10 @@
 	{
 		"path": "guide/panes-and-files.md",
 		"source": "docs/guide/panes-and-files.md",
-		"title": "Files and terminal panes",
+		"title": "Terminal, files and the Board panel",
 		"group": "Everyday use",
-		"excerpt": "Attach files and open companion terminal panes.",
-		"description": "Attach files and open companion terminal panes: a dedicated files tab, logs, a shell, extensions, or another coding agent.",
+		"excerpt": "Move between panels, look at files from the composer, and follow results on the Board.",
+		"description": "Run PanCode in your terminal, move between panels with one set of keys, look at a file from the @ list, and follow datasets and figures on the Board panel.",
 		"summary": "panes.md"
 	},
 	{

@@ -34,7 +34,7 @@ Ask PanCode to discover available checks, then run the relevant one with `verify
 
 The agent can end a turn by declaring how it went with the `finish` tool: `done`, `partly_done` or `not_done`, with its limitations. PanCode records that claim beside its own assessment. A `done` that left unvalidated changes, a failing check or an open task is assessed as partly done, and the terminal shows one line that begins `declared done, assessed partly done`.
 
-On the desktop, the Session column's **Artifacts** card lists tool output and session records, and **Changes** lists the files a turn changed. In the terminal, use `/view` to browse artifacts and run records.
+On the desktop, the Session column's **Artifacts** card lists tool output and session records, and **Changes** lists the files a turn changed. In the terminal, use `/views` to browse artifacts and run records.
 
 For checks that must accompany specific changes, add a [project quality policy](/docs/guide/quality-policy.html). For a worked example, follow [the temperature-calibration tutorial](/tutorials/temperature-calibration.html).
 
@@ -48,6 +48,6 @@ Tool results are bounded. Each reading tool has a size cap per call, and all of 
 
 ## Limit what the agent may use
 
-Run `pancode --allow-tools read,grep,find,ls` to limit the main agent to those tools, and `--delegate-tools` to limit its workers. Both take a comma-separated list or `none`. A prompt, skill or worker recipe can narrow these limits but never widen them. `/view` shows what the tools produced, a cut result in full included.
+Run `pancode --allow-tools read,grep,find,ls` to limit the main agent to those tools, and `--delegate-tools` to limit its workers. Both take a comma-separated list or `none`. A prompt, skill or worker recipe can narrow these limits but never widen them. `/views` shows what the tools produced, a cut result in full included.
 
 The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](../architecture/prompt-envelope-and-tools.md).

@@ -17,7 +17,7 @@ In the terminal, `/run <agent-id> <task>` starts a worker. The same command with
 
 ## Follow the work
 
-Alt+W opens the in-process **Agents** hub to inspect active runs in any terminal, with or without panes. Select a running worker and use the displayed steer or cancel action, or press `l`/Right to follow its live stream full-panel. You can also send an addressed message:
+Alt+W, or Down on an empty composer, opens the **Agents** hub to inspect active runs in any terminal. Select a running worker and use the displayed steer or cancel action, or press Enter or Right to open its detail and again to follow its live stream full-panel. You can also send an addressed message:
 
 ```text
 @<agentId-or-runId-prefix> Focus on empty input and report the existing tests.

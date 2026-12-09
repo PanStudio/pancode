@@ -18,7 +18,7 @@ The mark is a stone of four facets, and the channel between them is the for-all 
 - Fill follows size: below 32 px the mark is flat (the small cut to 24 px, the full cut in flat colour from 25 to 31 px, as in the 28 px header lockup), and from 32 px it is graded. An inline drawing that carries gradients prefixes their ids with its file name and is named once per page; `site/art/mark.svg` carries none.
 - The stone is its own container and has no tile. On graphite and on cream it stands directly on the ground. App icons set it at 80% on a black ground. Clear space is a quarter of the mark's width on every side.
 - Single-colour contexts (`assets/acp-registry/icon.svg`) draw the four facets of the small cut in the current colour.
-- In the terminal the mark is three cells, `▐∀▌`: the sign in the on-accent ink on a brand green tile, and `[V]` in ASCII mode. Where one cell is all there is, it is `∀` (U+2200) in the brand green.
+- In the terminal the mark is three cells, `◥▼◤`: three facets of the stone in emerald, amber and azure, and `[V]` in ASCII mode.
 - There is one mark. Do not draw distinct logos, mascots or badges for PanCode applications or interfaces.
 
 ### Wordmark

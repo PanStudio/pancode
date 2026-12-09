@@ -4,20 +4,19 @@ Use supported agent connections and editor integrations.
 
 ## Bring an installed coding agent
 
-Install and sign in to the coding agent's own CLI first. Then check whether PanCode can dispatch work to it or open its interactive interface:
+Install and sign in to the coding agent's own CLI first. Then check whether PanCode can dispatch work to it:
 
 ```sh
 pancode interop inspect --json
 pancode configure --interop
 ```
 
-In the terminal, `/hub interop` shows available connections. Supported managed modes vary by peer: Claude Code, Codex, OpenCode, GitHub Copilot, and the Antigravity CLI have ACP recipes; other peers may use a headless CLI or a pane.
+In the terminal, `/hub interop` shows available connections. Supported managed modes vary by peer: Claude Code, Codex, OpenCode, GitHub Copilot, and the Antigravity CLI have ACP recipes; other peers may use a headless CLI.
 
 - `/run <agent-id> <task>` uses a configured ACP connection; `/run acp:<id> <task>` names one explicitly.
 - `/run --connection <connection> <agent> <task>` uses a configured headless connection.
-- `/panes peer [--cwd <path>] <agent> [brief]` opens an interactive pane beside the conversation.
 
-Managed ACP and headless runs record results in sealed run records. A pane is an interactive handoff and does not produce a run record. For a headless task, `--worktree` preserves a Git task branch for review; it does not confine the peer's filesystem or network access.
+Managed ACP and headless runs record results in sealed run records. For a headless task, `--worktree` preserves a Git task branch for review; it does not confine the peer's filesystem or network access.
 
 A peer that runs its own tool loop is refused write-capable work unless you trust it with `trustedUnmediated: true` in your user settings: on the connection for a headless peer, or on its external-agent entry for an ACP peer.
 

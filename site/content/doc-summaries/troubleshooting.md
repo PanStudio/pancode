@@ -32,8 +32,6 @@ Use [Configuration essentials](/docs/guide/configuration-reference.html) to find
 
 Open **Ctrl+G** and choose the corresponding menu action. A terminal or multiplexer may intercept Alt shortcuts. **Ctrl+J** is the portable newline; `/help` shows your effective bindings.
 
-If a files or companion pane is unavailable, run `pancode doctor` and read its `panes` and `external tool` rows. `pancode panes install` adds a missing pane host, and `pancode programs install yazi` adds the file browser. See [files and terminal panes](/docs/guide/panes-and-files.html).
-
 ## Work stopped or a check failed
 
 Read the recorded command and output in the desktop's **Artifacts** card or terminal `/views`. A failed test can point to a useful next task; ask PanCode to explain the failure before changing the test's acceptance criteria.
