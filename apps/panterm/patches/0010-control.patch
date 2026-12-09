@@ -1,0 +1,674 @@
+From 0f10db27848eb74b57b4967ec14e0ff4726f00f3 Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Tue, 8 Dec 2026 19:30:00 -0600
+Subject: [PATCH] panterm: local control channel to list, open, type into and
+ focus tabs
+
+What PanCode gets:
+- The PanTerm instance that owns --config-dir listens on
+  <config-dir>/control.sock (a unix socket bound under a 0177 umask, so it is
+  0600 from creation) or on \\.\pipe\PanTerm.Control.<hash> (a local named
+  pipe, remote clients rejected, whose DACL allows only the current user;
+  <hash> is 0009's per-directory tray hash). A start that finds a live owner,
+  or a pipe name already taken, runs without a channel. The socket is removed
+  on exit.
+- Every tab's child gets PANTERM_TAB (its tab id, the pane's route id) and,
+  while this instance owns the channel, PANTERM_CONTROL (the socket path or
+  pipe name). Both are cleared at start, so a PanTerm started from inside
+  another never passes on its parent's channel. On Windows WSLENV gains both
+  names, so they reach PanCode inside WSL.
+- One request per connection, one reply. Each direction is a little-endian
+  u32 byte length, then UTF-8 fields each ending in NUL, as in 0009's tray
+  handover. Replies start with "ok" or "error" and a message.
+  list                               -> ok, then id, selected (1/0), title per tab
+  new, cwd, title, program, args...  -> ok, id (empty cwd/title/program: defaults)
+  send, id, text                     -> ok (text is written to the tab as typed)
+  focus, id                          -> ok (selects the tab and raises its window)
+- A new tab opens in the focused window, runs the given command (else the
+  configured [shell]) in cwd (taking the spawn path, as the fork path ignores
+  the working directory), and carries title as its tab name.
+- The event loop answers every request (RioEvent::PantermControl), so the
+  channel threads never touch tab state. 0009's window reveal moves into
+  panterm_control.rs so focus and the tray share it.
+---
+ frontends/rioterm/Cargo.toml             |   2 +
+ frontends/rioterm/src/application.rs     |  23 +-
+ frontends/rioterm/src/context/mod.rs     |   5 +-
+ frontends/rioterm/src/main.rs            |   2 +
+ frontends/rioterm/src/panterm_control.rs | 475 +++++++++++++++++++++++
+ frontends/rioterm/src/panterm_tray.rs    |   4 +-
+ rio-vt/src/event/mod.rs                  |   6 +
+ 7 files changed, 496 insertions(+), 21 deletions(-)
+ create mode 100644 frontends/rioterm/src/panterm_control.rs
+
+diff --git a/frontends/rioterm/Cargo.toml b/frontends/rioterm/Cargo.toml
+index 3514420..97f65a2 100644
+--- a/frontends/rioterm/Cargo.toml
++++ b/frontends/rioterm/Cargo.toml
+@@ -79,6 +79,8 @@ windows-sys = { version = "0.60.2", features = [
+     "Win32_System_Threading",
+     "Win32_System_WindowsProgramming",
+     "Win32_System_IO",
++    "Win32_System_Pipes",
++    "Win32_Storage_FileSystem",
+     "Win32_Graphics_Gdi",
+     "Win32_UI_Shell",
+     "Win32_UI_WindowsAndMessaging",
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index eb455a6..7ab0581 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -822,24 +822,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     }
+                     return;
+                 }
+-                let reveal = |route: &mut crate::router::Route<'_>| {
+-                    let window = &route.window.winit_window;
+-                    window.set_visible(true);
+-                    #[cfg(target_os = "windows")]
+-                    if route.window.deferred_fullscreen {
+-                        route.window.deferred_fullscreen = false;
+-                        window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+-                    } else if route.window.deferred_maximize {
+-                        route.window.deferred_maximize = false;
+-                        window.set_maximized(true);
+-                    }
+-                    if window.is_minimized().unwrap_or(false) {
+-                        window.set_minimized(false);
+-                    }
+-                    window.focus_window();
+-                    route.window.needs_render_after_occlusion = true;
+-                    route.request_redraw();
+-                };
++                let reveal = crate::panterm_control::reveal;
+                 let Router {
+                     routes, clipboard, ..
+                 } = &mut self.router;
+@@ -863,6 +846,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     }
+                 }
+             }
++            RioEventType::Rio(RioEvent::PantermControl(request, reply)) => {
++                let _ = reply.send(crate::panterm_control::handle(&mut self.router, &request));
++            }
+             RioEventType::Rio(RioEvent::GlyphProtocolInstalled {
+                 route_id,
+                 registry,
+@@ -2610,6 +2596,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+         // replace it with a safe no-op placeholder.
+         self.router.clipboard = Clipboard::new_nop();
+ 
++        crate::panterm_control::remove();
+         std::process::exit(0);
+     }
+ }
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index 6dcfefd..2ebf38c 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -295,7 +295,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         terminal.blinking_cursor = cursor_state.1;
+         let terminal: Arc<FairMutex<Crosswords<T>>> = Arc::new(FairMutex::new(terminal));
+ 
+-        let integration = if config.shell_integration {
++        let mut integration = if config.shell_integration {
+             crate::shell_integration::prepare(
+                 config.shell.program.as_deref(),
+                 &config.shell.args,
+@@ -303,6 +303,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         } else {
+             crate::shell_integration::SpawnIntegration::default()
+         };
++        integration
++            .env
++            .push((crate::panterm_control::TAB_ENV.into(), route_id.to_string()));
+         let (shell_program, shell_args) = match &integration.command {
+             Some((program, args)) => (program.as_deref(), args.as_slice()),
+             None => (
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index ea08f92..1a3d21f 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -17,6 +17,7 @@ mod messenger;
+ mod mouse;
+ #[cfg(windows)]
+ mod panic;
++mod panterm_control;
+ mod panterm_exit;
+ mod panterm_geometry;
+ mod panterm_policy;
+@@ -243,6 +244,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+         rio_window::event_loop::EventLoop::<EventPayload>::with_user_event().build()?;
+     #[cfg(windows)]
+     panterm_tray::install(window_event_loop.create_proxy(), &tray_dir, hidden);
++    panterm_control::start(window_event_loop.create_proxy());
+ 
+     let app_id = args.window_options.terminal_options.app_id;
+ 
+diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
+new file mode 100644
+index 0000000..8e6d550
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_control.rs
+@@ -0,0 +1,475 @@
++//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
++//! `<config-dir>/control.sock` (a 0600 unix socket) or `\\.\pipe\PanTerm.Control.<hash>` (a local
++//! named pipe whose DACL grants only the current user), and drives its own tabs. Each tab's child
++//! gets `PANTERM_TAB` (its tab id) and, while this instance owns the channel, `PANTERM_CONTROL`
++//! (the socket path or pipe name).
++//!
++//! One request per connection. Both directions are one frame: a little-endian `u32` byte length,
++//! then UTF-8 fields each terminated by NUL, as in the 0009 tray handover. A reply starts with
++//! `ok` or `error` (then a message). Requests:
++//!
++//! - `list`: `ok` then `id`, `selected` (`1`/`0`), `title` for every tab, in tab order per window.
++//! - `new`, `cwd`, `title`, `program`, `args`...: open a tab in the focused window running the
++//!   command (the configured `[shell]` when none), in `cwd`, named `title`; empty means default.
++//!   Replies `ok`, `id`.
++//! - `send`, `id`, `text`: write `text` to the tab's input as typed (`\r` is Enter). Replies `ok`.
++//! - `focus`, `id`: select the tab and raise its window. Replies `ok`.
++
++use crate::router::{Route, Router};
++use rio_backend::event::{EventPayload, RioEvent, RioEventType, WindowId};
++use rio_window::event_loop::EventLoopProxy;
++use std::io::{self, Read, Write};
++use std::sync::OnceLock;
++use std::time::Duration;
++
++const CONTROL_ENV: &str = "PANTERM_CONTROL";
++pub const TAB_ENV: &str = "PANTERM_TAB";
++const MAX_FRAME: usize = 1 << 20;
++const TIMEOUT: Duration = Duration::from_secs(5);
++
++/// The socket path or pipe name this instance owns.
++static CHANNEL: OnceLock<String> = OnceLock::new();
++
++fn encode(fields: &[String]) -> Vec<u8> {
++    let mut out = Vec::new();
++    for field in fields {
++        out.extend(field.bytes().filter(|&b| b != 0));
++        out.push(0);
++    }
++    out
++}
++
++fn decode(bytes: &[u8]) -> Option<Vec<String>> {
++    let body = bytes.strip_suffix(&[0])?;
++    Some(std::str::from_utf8(body).ok()?.split('\0').map(str::to_owned).collect())
++}
++
++fn read_frame(conn: &mut impl Read) -> io::Result<Vec<u8>> {
++    let mut len = [0; 4];
++    conn.read_exact(&mut len)?;
++    let len = u32::from_le_bytes(len) as usize;
++    if len > MAX_FRAME {
++        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
++    }
++    let mut payload = vec![0; len];
++    conn.read_exact(&mut payload)?;
++    Ok(payload)
++}
++
++fn write_frame(conn: &mut impl Write, payload: &[u8]) -> io::Result<()> {
++    conn.write_all(&(payload.len() as u32).to_le_bytes())?;
++    conn.write_all(payload)?;
++    conn.flush()
++}
++
++fn error(message: impl Into<String>) -> Vec<String> {
++    vec!["error".into(), message.into()]
++}
++
++/// Answer one connection's request through `dispatch`.
++fn serve(conn: &mut (impl Read + Write), dispatch: &impl Fn(Vec<String>) -> Vec<String>) {
++    let reply = match read_frame(conn) {
++        Ok(bytes) => decode(&bytes).map_or_else(|| error("malformed request"), dispatch),
++        Err(err) => error(err.to_string()),
++    };
++    let _ = write_frame(conn, &encode(&reply));
++}
++
++/// Run a request on the event loop, which owns the tabs, and wait for its reply.
++fn ask_event_loop(proxy: &EventLoopProxy<EventPayload>, request: Vec<String>) -> Vec<String> {
++    let (reply, answer) = std::sync::mpsc::channel();
++    let event = RioEventType::Rio(RioEvent::PantermControl(request, reply));
++    if proxy.send_event(EventPayload::new(event, WindowId::from(0))).is_err() {
++        return error("PanTerm is exiting");
++    }
++    answer.recv_timeout(TIMEOUT).unwrap_or_else(|_| error("PanTerm did not answer"))
++}
++
++/// Open the channel unless another live instance owns it. Runs before any tab spawns, so every
++/// child sees `PANTERM_CONTROL` only when it names this instance, never one inherited from a
++/// parent PanTerm.
++pub fn start(proxy: EventLoopProxy<EventPayload>) {
++    std::env::remove_var(CONTROL_ENV);
++    std::env::remove_var(TAB_ENV);
++    let dispatch = move |request| ask_event_loop(&proxy, request);
++    match imp::listen(&rio_backend::config::config_dir_path(), dispatch) {
++        Ok(channel) => {
++            std::env::set_var(CONTROL_ENV, &channel);
++            // WSL carries only the variables WSLENV names into a distribution.
++            #[cfg(windows)]
++            std::env::set_var(
++                "WSLENV",
++                match std::env::var("WSLENV") {
++                    Ok(list) if !list.is_empty() => format!("{list}:{CONTROL_ENV}:{TAB_ENV}"),
++                    _ => format!("{CONTROL_ENV}:{TAB_ENV}"),
++                },
++            );
++            let _ = CHANNEL.set(channel);
++        }
++        Err(err) => tracing::warn!("control channel unavailable: {err}"),
++    }
++}
++
++/// Remove the socket on exit (`Application::exiting`, which ends the process); a named pipe goes
++/// with the process.
++pub fn remove() {
++    #[cfg(unix)]
++    if let Some(path) = CHANNEL.get() {
++        let _ = std::fs::remove_file(path);
++    }
++}
++
++#[cfg(unix)]
++mod imp {
++    use super::{serve, TIMEOUT};
++    use std::os::unix::net::{UnixListener, UnixStream};
++    use std::path::Path;
++
++    pub fn listen(
++        config_dir: &Path,
++        dispatch: impl Fn(Vec<String>) -> Vec<String> + Clone + Send + 'static,
++    ) -> std::io::Result<String> {
++        let path = config_dir.join("control.sock");
++        if UnixStream::connect(&path).is_ok() {
++            return Err(std::io::Error::new(
++                std::io::ErrorKind::AddrInUse,
++                format!("{} belongs to a running PanTerm", path.display()),
++            ));
++        }
++        let _ = std::fs::remove_file(&path);
++        // Bind under a 0177 umask so the socket is 0600 from the moment it exists.
++        let mask = unsafe { libc::umask(0o177) };
++        let bound = UnixListener::bind(&path);
++        unsafe { libc::umask(mask) };
++        let listener = bound?;
++        std::thread::Builder::new()
++            .name("panterm-control".into())
++            .spawn(move || {
++                for mut conn in listener.incoming().flatten() {
++                    let dispatch = dispatch.clone();
++                    std::thread::spawn(move || {
++                        let _ = conn.set_read_timeout(Some(TIMEOUT));
++                        let _ = conn.set_write_timeout(Some(TIMEOUT));
++                        serve(&mut conn, &dispatch);
++                    });
++                }
++            })?;
++        Ok(path.to_string_lossy().into_owned())
++    }
++}
++
++#[cfg(windows)]
++mod imp {
++    use super::serve;
++    use crate::panic::win32_string;
++    use std::fs::File;
++    use std::os::windows::io::{FromRawHandle, IntoRawHandle};
++    use std::path::Path;
++    use windows_sys::Win32::Foundation::{
++        CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, GENERIC_ALL, HANDLE,
++        INVALID_HANDLE_VALUE,
++    };
++    use windows_sys::Win32::Security::{
++        AddAccessAllowedAce, GetLengthSid, GetTokenInformation, InitializeAcl,
++        InitializeSecurityDescriptor, SetSecurityDescriptorDacl, TokenUser,
++        ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
++        TOKEN_QUERY, TOKEN_USER,
++    };
++    use windows_sys::Win32::Storage::FileSystem::{
++        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
++    };
++    use windows_sys::Win32::System::Pipes::{
++        ConnectNamedPipe, CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
++        PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
++    };
++    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
++
++    /// A security descriptor whose DACL allows only the current user, and the buffers it points into.
++    struct UserOnly {
++        _token_user: Vec<u64>,
++        _acl: Vec<u64>,
++        descriptor: Box<SECURITY_DESCRIPTOR>,
++    }
++
++    // The descriptor only points into the heap buffers it owns.
++    unsafe impl Send for UserOnly {}
++
++    impl UserOnly {
++        fn new() -> Option<Self> {
++            unsafe {
++                let mut token: HANDLE = std::ptr::null_mut();
++                if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
++                    return None;
++                }
++                let mut len = 0;
++                GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
++                let mut token_user = vec![0u64; (len as usize).div_ceil(8)];
++                let ok = GetTokenInformation(
++                    token,
++                    TokenUser,
++                    token_user.as_mut_ptr().cast(),
++                    len,
++                    &mut len,
++                );
++                CloseHandle(token);
++                if ok == 0 {
++                    return None;
++                }
++                let sid = (*token_user.as_ptr().cast::<TOKEN_USER>()).User.Sid;
++                let acl_len = size_of::<ACL>() + size_of::<ACCESS_ALLOWED_ACE>()
++                    - size_of::<u32>()
++                    + GetLengthSid(sid) as usize;
++                let mut acl = vec![0u64; acl_len.div_ceil(8)];
++                let acl_ptr = acl.as_mut_ptr().cast::<ACL>();
++                let mut descriptor = Box::new(std::mem::zeroed::<SECURITY_DESCRIPTOR>());
++                let descriptor_ptr = (&mut *descriptor as *mut SECURITY_DESCRIPTOR).cast();
++                let built = InitializeAcl(acl_ptr, acl_len as u32, ACL_REVISION) != 0
++                    && AddAccessAllowedAce(acl_ptr, ACL_REVISION, GENERIC_ALL, sid) != 0
++                    && InitializeSecurityDescriptor(descriptor_ptr, 1) != 0
++                    && SetSecurityDescriptorDacl(descriptor_ptr, 1, acl_ptr, 0) != 0;
++                built.then_some(Self {
++                    _token_user: token_user,
++                    _acl: acl,
++                    descriptor,
++                })
++            }
++        }
++
++        fn create(&mut self, name: &[u16], first: bool) -> Option<File> {
++            let attributes = SECURITY_ATTRIBUTES {
++                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
++                lpSecurityDescriptor: (&mut *self.descriptor as *mut SECURITY_DESCRIPTOR)
++                    .cast(),
++                bInheritHandle: 0,
++            };
++            let first = if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
++            let pipe = unsafe {
++                CreateNamedPipeW(
++                    name.as_ptr(),
++                    PIPE_ACCESS_DUPLEX | first,
++                    PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
++                    PIPE_UNLIMITED_INSTANCES,
++                    64 * 1024,
++                    64 * 1024,
++                    0,
++                    &attributes,
++                )
++            };
++            (pipe != INVALID_HANDLE_VALUE).then(|| unsafe { File::from_raw_handle(pipe) })
++        }
++    }
++
++    pub fn listen(
++        config_dir: &Path,
++        dispatch: impl Fn(Vec<String>) -> Vec<String> + Clone + Send + 'static,
++    ) -> std::io::Result<String> {
++        let channel = format!(
++            r"\\.\pipe\PanTerm.Control.{:016x}",
++            crate::panterm_tray::config_hash(config_dir)
++        );
++        let name = win32_string(&channel);
++        let mut security = UserOnly::new().ok_or_else(std::io::Error::last_os_error)?;
++        // The first instance fails while another process owns the name.
++        let mut pipe = security
++            .create(&name, true)
++            .ok_or_else(std::io::Error::last_os_error)?;
++        std::thread::Builder::new()
++            .name("panterm-control".into())
++            .spawn(move || loop {
++                let handle = pipe.into_raw_handle();
++                let connected = unsafe {
++                    ConnectNamedPipe(handle, std::ptr::null_mut()) != 0
++                        || GetLastError() == ERROR_PIPE_CONNECTED
++                };
++                let mut conn = unsafe { File::from_raw_handle(handle) };
++                if connected {
++                    let dispatch = dispatch.clone();
++                    std::thread::spawn(move || {
++                        serve(&mut conn, &dispatch);
++                        // Wait until the client has read the reply before closing the instance.
++                        let _ = conn.sync_all();
++                    });
++                }
++                match security.create(&name, false) {
++                    Some(next) => pipe = next,
++                    None => break,
++                }
++            })?;
++        Ok(channel)
++    }
++}
++
++/// Show, unminimize and focus a window, applying a maximize or fullscreen deferred by `--hidden`.
++pub fn reveal(route: &mut Route<'_>) {
++    let window = &route.window.winit_window;
++    window.set_visible(true);
++    #[cfg(target_os = "windows")]
++    if route.window.deferred_fullscreen {
++        route.window.deferred_fullscreen = false;
++        window.set_fullscreen(Some(rio_window::window::Fullscreen::Borderless(None)));
++    } else if route.window.deferred_maximize {
++        route.window.deferred_maximize = false;
++        window.set_maximized(true);
++    }
++    if window.is_minimized().unwrap_or(false) {
++        window.set_minimized(false);
++    }
++    window.focus_window();
++    route.window.needs_render_after_occlusion = true;
++    route.request_redraw();
++}
++
++/// Answer a control request on the event loop.
++pub fn handle(router: &mut Router<'_>, request: &[String]) -> Vec<String> {
++    match run(router, request) {
++        Ok(mut values) => {
++            values.insert(0, "ok".into());
++            values
++        }
++        Err(message) => error(message),
++    }
++}
++
++fn find_tab<'r, 'a>(
++    router: &'r mut Router<'a>,
++    tab: &str,
++) -> Result<(&'r mut Route<'a>, usize), String> {
++    let id: usize = tab.parse().map_err(|_| format!("bad tab id {tab:?}"))?;
++    router
++        .routes
++        .values_mut()
++        .find_map(|route| {
++            let index = route.window.screen.ctx_mut().tab_index_for_route(id)?;
++            Some((route, index))
++        })
++        .ok_or_else(|| format!("no tab {id}"))
++}
++
++fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, String> {
++    let (verb, args) = request.split_first().ok_or("empty request")?;
++    match (verb.as_str(), args) {
++        ("list", []) => {
++            let mut out = Vec::new();
++            for route in router.routes.values_mut() {
++                let tabs = route.window.screen.ctx_mut();
++                let selected = tabs.current_index();
++                for index in 0..tabs.len() {
++                    out.push(tabs.contexts_mut()[index].current().route_id.to_string());
++                    out.push(if index == selected { "1" } else { "0" }.into());
++                    out.push(tabs.displayed_title_for_tab(index));
++                }
++            }
++            Ok(out)
++        }
++        ("new", [cwd, title, command @ ..]) => {
++            let Router {
++                routes, clipboard, ..
++            } = router;
++            let route = routes
++                .values_mut()
++                .max_by_key(|route| {
++                    let window = &route.window;
++                    (
++                        window.is_focused,
++                        window.winit_window.is_visible().unwrap_or(true),
++                    )
++                })
++                .ok_or("no window")?;
++            let screen = &mut route.window.screen;
++            let before = screen.context_manager.len();
++            let config = &mut screen.context_manager.config;
++            let saved = config.clone();
++            if let Some((program, args)) = command.split_first() {
++                config.shell.program = Some(program.clone());
++                config.shell.args = args.to_vec();
++            }
++            if !cwd.is_empty() {
++                config.working_dir = Some(cwd.clone());
++                config.cwd = false;
++                // The fork path ignores the working directory.
++                #[cfg(not(target_os = "windows"))]
++                {
++                    config.use_fork = false;
++                }
++            }
++            screen.create_tab(clipboard);
++            let tabs = &mut screen.context_manager;
++            tabs.config = saved;
++            if tabs.len() == before {
++                return Err("the tab did not start".into());
++            }
++            if !title.is_empty() {
++                tabs.set_custom_title(tabs.current_index(), Some(title.clone()));
++            }
++            let id = tabs.current().route_id;
++            route.request_redraw();
++            Ok(vec![id.to_string()])
++        }
++        ("send", [tab, text]) => {
++            let (route, index) = find_tab(router, tab)?;
++            route.window.screen.ctx_mut().contexts_mut()[index]
++                .current()
++                .messenger
++                .send_write(text.clone().into_bytes());
++            Ok(Vec::new())
++        }
++        ("focus", [tab]) => {
++            let (route, index) = find_tab(router, tab)?;
++            let screen = &mut route.window.screen;
++            let old = screen.context_manager.current_index();
++            screen.context_manager.select_tab(index);
++            screen
++                .context_manager
++                .switch_context_visibility(&mut screen.sugarloaf, old, index);
++            screen.mark_dirty();
++            reveal(route);
++            Ok(Vec::new())
++        }
++        _ => Err(format!("unknown request {verb:?} with {} fields", args.len())),
++    }
++}
++
++#[cfg(all(test, unix))]
++mod tests {
++    use super::{decode, encode, read_frame, write_frame};
++    use std::io::Write;
++    use std::os::unix::fs::PermissionsExt;
++    use std::os::unix::net::UnixStream;
++
++    #[test]
++    fn fields_round_trip_and_reject_unterminated_payloads() {
++        let fields: Vec<String> = ["new", "", "a\tb", "pancode", "--cwd", "x y"]
++            .map(String::from)
++            .into();
++        assert_eq!(decode(&encode(&fields)), Some(fields));
++        assert_eq!(decode(b"list"), None);
++        assert_eq!(decode(b""), None);
++        assert_eq!(decode(b"\xff\0"), None);
++        assert_eq!(encode(&["a\0b".into()]), b"ab\0");
++    }
++
++    #[test]
++    fn socket_is_private_single_owner_and_answers_one_frame() {
++        let dir = std::env::temp_dir().join(format!("panterm-control-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let echo = |mut request: Vec<String>| {
++            request.insert(0, "ok".into());
++            request
++        };
++        let path = super::imp::listen(&dir, echo).unwrap();
++        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
++        assert_eq!(mode & 0o777, 0o600);
++        assert!(super::imp::listen(&dir, echo).is_err());
++
++        let mut conn = UnixStream::connect(&path).unwrap();
++        write_frame(&mut conn, &encode(&["send".into(), "7".into(), "hi\r".into()])).unwrap();
++        let reply = decode(&read_frame(&mut conn).unwrap()).unwrap();
++        assert_eq!(reply, ["ok", "send", "7", "hi\r"]);
++
++        let mut conn = UnixStream::connect(&path).unwrap();
++        conn.write_all(&u32::MAX.to_le_bytes()).unwrap();
++        let reply = decode(&read_frame(&mut conn).unwrap()).unwrap();
++        assert_eq!(reply, ["error", "frame too large"]);
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++}
+diff --git a/frontends/rioterm/src/panterm_tray.rs b/frontends/rioterm/src/panterm_tray.rs
+index 3daecf9..1ddc2b7 100644
+--- a/frontends/rioterm/src/panterm_tray.rs
++++ b/frontends/rioterm/src/panterm_tray.rs
+@@ -90,7 +90,7 @@ pub fn active() -> bool {
+ }
+ 
+ #[cfg(windows)]
+-pub use imp::{hand_over, install, remove, take_forward_launches};
++pub use imp::{config_hash, hand_over, install, remove, take_forward_launches};
+ 
+ #[cfg(windows)]
+ mod imp {
+@@ -154,7 +154,7 @@ mod imp {
+         PENDING.take()
+     }
+ 
+-    fn config_hash(config_dir: &Path) -> u64 {
++    pub fn config_hash(config_dir: &Path) -> u64 {
+         let dir = dunce::canonicalize(config_dir).unwrap_or_else(|_| config_dir.to_path_buf());
+         let mut hasher = DefaultHasher::new();
+         dir.to_string_lossy().to_lowercase().hash(&mut hasher);
+diff --git a/rio-vt/src/event/mod.rs b/rio-vt/src/event/mod.rs
+index 0e4e9f6..cf6a5ef 100644
+--- a/rio-vt/src/event/mod.rs
++++ b/rio-vt/src/event/mod.rs
+@@ -294,6 +294,9 @@ pub enum RioEvent {
+     /// PanTerm tray command (open, new tab, quit).
+     PantermTray(u8),
+ 
++    /// PanTerm control channel request and the sender for its reply fields.
++    PantermControl(Vec<String>, std::sync::mpsc::Sender<Vec<String>>),
++
+     /// Leave current terminal.
+     CloseTerminal(usize),
+ 
+@@ -394,6 +397,9 @@ impl Debug for RioEvent {
+             RioEvent::Exit => write!(f, "Exit"),
+             RioEvent::Quit => write!(f, "Quit"),
+             RioEvent::PantermTray(command) => write!(f, "PantermTray({command})"),
++            RioEvent::PantermControl(request, _) => {
++                write!(f, "PantermControl({:?})", request.first())
++            }
+             RioEvent::CloseTerminal(route) => write!(f, "CloseTerminal {route}"),
+             RioEvent::ChildExited(route, status) => {
+                 write!(f, "ChildExited(route={route}, status={status:?})")
