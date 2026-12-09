@@ -48,8 +48,6 @@ interface ReportDialogView {
 	plan: ReportPlan;
 	masks: ReportDialogMask[];
 	fields: { title: string; happened: string; expected: string; reproduce: string };
-	/** False for an agent's draft: it is sent only from the operator's terminal review. */
-	sendable: boolean;
 }
 
 interface ReportDialogEdits {
@@ -120,7 +118,6 @@ export function createReportDialogHost(deps: ReportDialogDeps): ReportDialogHost
 				expected: draft.sections.expected,
 				reproduce: draft.sections.reproduce,
 			},
-			sendable: draft.origin !== "agent",
 		};
 	};
 
@@ -182,13 +179,8 @@ export function createReportDialogHost(deps: ReportDialogDeps): ReportDialogHost
 			const draft = load(draftId);
 			if (choices.consent !== true)
 				return { status: "blocked", draftId, state: "draft", reasons: ["Nothing was sent: Send was not pressed."] };
-			if (draft.origin === "agent")
-				return {
-					status: "blocked",
-					draftId,
-					state: "draft",
-					reasons: [`An agent's draft is reviewed in a terminal: run \`pancode report send ${draftId}\` yourself.`],
-				};
+			// An agent's draft sends here too (#4): the operator reviewed its masked text in the dialog and pressed Send,
+			// and no tool reaches this call. The text flow still refuses one.
 			const who = await identity();
 			const plan = planReport(draft, { identity: who, transport: { kind: "file" }, stateDir: deps.stateDir });
 			if (plan.gates.length > 0) return { status: "blocked", draftId, state: "draft", reasons: plan.gates };

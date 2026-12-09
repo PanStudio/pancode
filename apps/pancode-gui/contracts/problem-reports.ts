@@ -126,7 +126,6 @@ export const ProblemReportView = Type.Object(
 			{ title: Type.String(), happened: Type.String(), expected: Type.String(), reproduce: Type.String() },
 			closed,
 		),
-		sendable: Type.Boolean(),
 	},
 	closed,
 );

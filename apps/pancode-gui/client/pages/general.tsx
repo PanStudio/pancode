@@ -189,6 +189,11 @@ export function GeneralPage({ client }: { client: Client }) {
 													{view.title}
 													<small> · {row.kind}</small>
 												</span>
+												{row.state === "draft" ? (
+													<button type="button" onClick={() => requestReport({ workspaceId, draftId: row.id })}>
+														Review
+													</button>
+												) : null}
 												{view.href ? (
 													<a className="general__link" href={view.href} target="_blank" rel="noreferrer">
 														Open report

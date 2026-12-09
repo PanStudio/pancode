@@ -52,20 +52,27 @@ export function ReportDialog({
 	useEffect(() => {
 		let live = true;
 		if (attempt > 0) dispatch({ type: "busy", busy: "plan" });
-		client
-			.call(
-				routes.problemReportPlan,
-				{
-					params: { id: workspaceId },
-					query: {},
-					body: {
-						kind: "bug",
-						...(request.sessionId !== undefined ? { sessionId: request.sessionId } : {}),
-						...(request.summary !== undefined ? { summary: request.summary } : {}),
+		// An update with no edits plans a saved draft as it stands.
+		(request.draftId !== undefined
+			? client.call(
+					routes.problemReportUpdate,
+					{ params: { id: workspaceId, draft: request.draftId }, query: {}, body: {} },
+					crypto.randomUUID(),
+				)
+			: client.call(
+					routes.problemReportPlan,
+					{
+						params: { id: workspaceId },
+						query: {},
+						body: {
+							kind: "bug",
+							...(request.sessionId !== undefined ? { sessionId: request.sessionId } : {}),
+							...(request.summary !== undefined ? { summary: request.summary } : {}),
+						},
 					},
-				},
-				crypto.randomUUID(),
-			)
+					crypto.randomUUID(),
+				)
+		)
 			.then((view) => {
 				if (!live) return;
 				dispatch({ type: "planned", view });
@@ -75,7 +82,7 @@ export function ReportDialog({
 		return () => {
 			live = false;
 		};
-	}, [client, workspaceId, request.sessionId, request.summary, failed, attempt, queries]);
+	}, [client, workspaceId, request.sessionId, request.summary, request.draftId, failed, attempt, queries]);
 
 	const view = state.view;
 	const update = (edits: ProblemReportEdits) => {

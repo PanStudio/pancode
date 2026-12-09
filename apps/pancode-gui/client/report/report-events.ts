@@ -12,6 +12,8 @@ export interface ReportRequest {
 	sessionId?: string;
 	/** A short title the host starts the draft with, such as the failed run it came from. */
 	summary?: string;
+	/** A saved, unsent draft to review and send instead of a new one, such as an agent's (#4). */
+	draftId?: string;
 }
 
 export function requestReport(request: ReportRequest = {}): void {

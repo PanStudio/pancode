@@ -177,15 +177,13 @@ export function reportControls(state: ReportDialogState): ReportControls {
 			? state.busy === "send"
 				? "Sending"
 				: "Updating the preview"
-			: !view.sendable
-				? "An agent's draft is sent from a terminal review"
-				: hasUnplannedEdits(state)
-					? "Update the preview to see the exact text before sending"
-					: view.plan.gates.length > 0
-						? "Fix what is listed under Cannot send yet"
-						: state.choices.attach === "debug" && state.bundle === null
-							? "Build the bundle on the Attach step, or choose not to attach one"
-							: null;
+			: hasUnplannedEdits(state)
+				? "Update the preview to see the exact text before sending"
+				: view.plan.gates.length > 0
+					? "Fix what is listed under Cannot send yet"
+					: state.choices.attach === "debug" && state.bundle === null
+						? "Build the bundle on the Attach step, or choose not to attach one"
+						: null;
 	return {
 		destination: `${view.headline}; ${sent ? "sent" : "nothing sent yet"}`,
 		sendEnabled: blocked === null,

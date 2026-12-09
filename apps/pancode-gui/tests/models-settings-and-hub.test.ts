@@ -612,7 +612,6 @@ describe("report-dialog-model", () => {
 		},
 		masks: [],
 		fields: { title: "A title long enough", happened: "x", expected: "", reproduce: "" },
-		sendable: true,
 	});
 
 	test("report dialog: Send is off under a failing gate or unplanned edits, and Enter never sends", () => {
