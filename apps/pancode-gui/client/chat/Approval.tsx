@@ -443,9 +443,8 @@ function StandingReview({
 		requestAnimationFrame(() => card?.querySelector<HTMLButtonElement>("button.primary")?.focus());
 	};
 	return (
-		<div
+		<fieldset
 			className="approval-review"
-			role="group"
 			aria-label="Review this approval"
 			aria-describedby={consequenceId}
 			onKeyDown={(event) => {
@@ -477,7 +476,7 @@ function StandingReview({
 					Confirm: {action.label}
 				</button>
 			</div>
-		</div>
+		</fieldset>
 	);
 }
 
