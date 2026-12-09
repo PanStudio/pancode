@@ -103,9 +103,10 @@ const UNICODE_GLYPHS = {
 	spark: "▁▂▃▄▅▆▇█",
 	// Horizontal 1/8th-block frontier ramp (left-filled, 1/8 to 8/8) for sub-cell context meters.
 	subBar: "▏▎▍▌▋▊▉█",
-	// The context board's well: one two-column cell per glyph pair, walls, floor and the trigger marker.
+	// The context board's well: one two-column cell per glyph pair, walls, floor and the trigger marker. A cell is
+	// solid when its tokens were served from cache and hatched when the call prefilled them again.
 	wellCell: "██",
-	wellDense: "▓▓",
+	wellHatched: "▒▒",
 	wellFlash: "░░",
 	wellEmpty: " ·",
 	wellTrigger: "╌╌",
@@ -242,7 +243,7 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	spark: ".:-=+*#@",
 	subBar: "....####",
 	wellCell: "[]",
-	wellDense: "##",
+	wellHatched: "//",
 	wellFlash: "::",
 	wellEmpty: " .",
 	wellTrigger: "--",
