@@ -14,7 +14,13 @@ import {
 	type BoardViewDocument,
 } from "../../core/views/board-view.js";
 import { factsDirectory, readBoardFacts } from "./fact-files.js";
-import { boardFactsFile, emptyBoardFacts, readBoardFactsStore, writeBoardFactsStore } from "./store.js";
+import {
+	boardFactsFile,
+	emptyBoardFacts,
+	noteBoardOpenedWithoutSession,
+	openBoardFactsStore,
+	readBoardFactsStore,
+} from "./store.js";
 import type { BoardDataset, BoardFact, BoardFactsRead, BoardFactsStore, BoardFigure, ExperimentFact } from "./types.js";
 
 interface BoardFactsContext {
@@ -416,18 +422,10 @@ function experimentView(input: BoardFactsInput, arg?: string): BoardViewDocument
  * Opening the board on any surface creates the session's store, which is what turns its collector on (collector.ts);
  * the store is a file, so a board opened in another process, the desktop app's, counts too.
  */
-function openSessionStore(file: string): void {
-	if (existsSync(file)) return;
-	try {
-		writeBoardFactsStore(file, emptyBoardFacts());
-	} catch {
-		// The board still shows what the files hold; the session just keeps not recording.
-	}
-}
-
 async function loadInput(context: BoardFactsContext): Promise<BoardFactsInput> {
 	const file = context.sessionId === null ? null : boardFactsFile(context.sessionId);
-	if (file !== null) openSessionStore(file);
+	if (file !== null) openBoardFactsStore(file);
+	else noteBoardOpenedWithoutSession();
 	const root = pancodeWorkspaceRoot(context.cwd);
 	return {
 		cwd: context.cwd,

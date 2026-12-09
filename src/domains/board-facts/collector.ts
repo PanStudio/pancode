@@ -24,7 +24,9 @@ import {
 	boardFactsFile,
 	mergeDatasets,
 	mergeFigures,
+	openBoardFactsStore,
 	readBoardFactsStore,
+	takeBoardOpenedWithoutSession,
 	writeBoardFactsStore,
 } from "./store.js";
 import type { BoardDataset, BoardFigure, BoardQuery, DatasetTouch } from "./types.js";
@@ -200,6 +202,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 	const recording = (turn: TurnFacts): boolean => {
 		if (turn.recording) return true;
 		const file = turn.sessionId === undefined ? null : storeFile(turn.sessionId);
+		if (file !== null && !existsSync(file) && takeBoardOpenedWithoutSession()) openBoardFactsStore(file);
 		turn.recording = file !== null && existsSync(file);
 		return turn.recording;
 	};

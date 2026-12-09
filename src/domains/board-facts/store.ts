@@ -46,6 +46,32 @@ export function writeBoardFactsStore(file: string, store: BoardFactsStore): void
 	safeResourceWrite(file, `${JSON.stringify(store)}\n`);
 }
 
+/** Start recording into `file`: a session records once its store exists. */
+export function openBoardFactsStore(file: string): void {
+	if (existsSync(file)) return;
+	try {
+		writeBoardFactsStore(file, emptyBoardFacts());
+	} catch {
+		// The board still shows what the files hold; the session just keeps not recording.
+	}
+}
+
+/**
+ * A board opened before this process had a session has no store to create, and the TUI creates the session with the
+ * first message, so the turn the operator opened the board for went unrecorded. The collector creates it for that turn.
+ */
+let boardOpenedWithoutSession = false;
+
+export function noteBoardOpenedWithoutSession(): void {
+	boardOpenedWithoutSession = true;
+}
+
+export function takeBoardOpenedWithoutSession(): boolean {
+	const opened = boardOpenedWithoutSession;
+	boardOpenedWithoutSession = false;
+	return opened;
+}
+
 /** A fork starts with its parent's board. */
 export function inheritBoardFacts(parentSessionId: string, childSessionId: string): void {
 	const source = boardFactsFile(parentSessionId);
