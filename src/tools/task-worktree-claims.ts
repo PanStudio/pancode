@@ -14,7 +14,7 @@ import type {
 import { restoreRecordedOverlay } from "./task-worktree-overlay.js";
 import { claimAccounted, OWNER_FILE_SUFFIX, replaceMarker, SAFE_RUN_ID } from "./task-worktree-ownership.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
-import { git, gitFailureReason, isCanonicalWorktreePathInside } from "./worktree-git.js";
+import { git, gitAsync, gitFailureReason, isCanonicalWorktreePathInside } from "./worktree-git.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
 export interface TaskClaim {
@@ -142,13 +142,17 @@ function preservedView(
 }
 
 /** Whether `refs/heads/<branch>` exists, is provably absent (`rev-parse --verify --quiet` exit 1), or could not be checked. */
+/** `--verify --quiet` exits 1 with no output for a missing ref; any other failure leaves the question open. */
+function missingOrUnknown(error: unknown): "missing" | "unknown" {
+	return (error as { status?: unknown }).status === 1 ? "missing" : "unknown";
+}
+
 function branchState(canonical: string, branch: string): "exists" | "missing" | "unknown" {
 	try {
 		git(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
 		return "exists";
 	} catch (error) {
-		// `--verify --quiet` exits 1 with no output for a missing ref; any other failure leaves the question open.
-		return (error as { status?: unknown }).status === 1 ? "missing" : "unknown";
+		return missingOrUnknown(error);
 	}
 }
 
@@ -230,15 +234,27 @@ export function recoverTaskWorktrees(
 	return result;
 }
 
+/** Whether a claim's branch is in HEAD and its working tree, when present, holds no change; false when unreadable. */
+function mergedAndClean(canonical: string, claim: Pick<TaskClaim, "branch" | "path">, branchExists: boolean): boolean {
+	try {
+		if (branchExists) git(canonical, ["merge-base", "--is-ancestor", `refs/heads/${claim.branch}`, "HEAD"]);
+		return !existsSync(claim.path) || git(claim.path, ["status", "--porcelain", "--untracked-files=all"]).length === 0;
+	} catch {
+		// Not merged, or the tree could not be read: keep it.
+		return false;
+	}
+}
+
 /**
  * Prune settled task worktrees whose branches are already merged into HEAD (or deleted) and whose
  * working trees hold no uncommitted changes (#80, #93). Active and abandoned crash worktrees are
- * never touched. Returns any pruning failures so callers can report them.
+ * never touched. Returns any pruning failures so callers can report them. Its reads run off the event loop, since
+ * boot runs it just after first paint; the removals stay one at a time.
  */
-export function pruneMergedTaskWorktrees(
+export async function pruneMergedTaskWorktrees(
 	root: string,
 	options: { allowedParents?: ReadonlyArray<string>; excludeRunId?: string } = {},
-): ReadonlyArray<{ runId: string; message: string }> {
+): Promise<ReadonlyArray<{ runId: string; message: string }>> {
 	const failed: Array<{ runId: string; message: string }> = [];
 	let canonical: string;
 	try {
@@ -247,31 +263,30 @@ export function pruneMergedTaskWorktrees(
 		return failed;
 	}
 	try {
-		git(canonical, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+		await gitAsync(canonical, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
 	} catch {
 		return failed;
 	}
 	const parents = options.allowedParents ?? [diskWorktreeParent(canonical)];
 	for (const claim of readTaskClaims(canonical, parents)) {
 		if (claim.state !== "settled" || claim.runId === options.excludeRunId) continue;
-		const branch = branchState(canonical, claim.branch);
+		// Screened off the event loop: most settled claims hold unmerged work and stop here.
+		const branch = await gitAsync(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${claim.branch}`]).then(
+			() => "exists" as const,
+			missingOrUnknown,
+		);
 		if (branch === "unknown") continue;
-		if (branch === "exists") {
-			try {
-				git(canonical, ["merge-base", "--is-ancestor", `refs/heads/${claim.branch}`, "HEAD"]);
-			} catch {
-				// Branch still holds commits not on HEAD: keep it.
-				continue;
-			}
-		}
-		if (existsSync(claim.path)) {
-			try {
-				const dirty = git(claim.path, ["status", "--porcelain", "--untracked-files=all"]);
-				if (dirty.length > 0) continue;
-			} catch {
-				continue;
-			}
-		}
+		const isAncestor = ["merge-base", "--is-ancestor", `refs/heads/${claim.branch}`, "HEAD"];
+		if (
+			branch === "exists" &&
+			!(await gitAsync(canonical, isAncestor).then(
+				() => true,
+				() => false,
+			))
+		)
+			continue;
+		// The removal forces, so what permits it is read again beside it, with nothing able to run in between.
+		if (!mergedAndClean(canonical, claim, branch === "exists")) continue;
 		try {
 			removeTaskClaim(canonical, claim, branch === "exists");
 		} catch (error) {

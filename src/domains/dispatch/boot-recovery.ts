@@ -121,7 +121,7 @@ async function recoverWorktrees(
 		for (const failure of recovery.failed) {
 			report(`[dispatch] task worktree recovery preserved ${failure.runId}: ${failure.message}\n`);
 		}
-		for (const failure of pruneMergedTaskWorktrees(checkout, { allowedParents: parents })) {
+		for (const failure of await pruneMergedTaskWorktrees(checkout, { allowedParents: parents })) {
 			report(`[dispatch] task worktree pruning preserved ${failure.runId}: ${failure.message}\n`);
 		}
 		pruneCompeteCheckpointRefs(checkout);

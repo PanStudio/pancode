@@ -394,7 +394,7 @@ export async function executeTaskLand(
 		landed = landing;
 	}
 	// Current plan.worktree is handled below with its leftOut/ignored drift checks; prune other already-merged runs.
-	for (const failure of pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId })) {
+	for (const failure of await pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId })) {
 		writeDiagnostic(`[dispatch] task worktree pruning preserved ${failure.runId}: ${failure.message}\n`);
 	}
 	pruneCompeteCheckpointRefs(plan.root);
