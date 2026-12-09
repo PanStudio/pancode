@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatCount } from "../core/format-time.js";
+import { type CacheMark, cacheMarksFact } from "../core/telemetry/cache-marks.js";
 import type { CacheReportV1 } from "../core/telemetry/dto.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ContextPrunedPayload } from "../core/telemetry/live-events.js";
@@ -9,7 +10,7 @@ import { estimateAgentMessageTokens } from "../domains/session/context-accountin
 import type { ContextLedger, ContextLedgerCategory } from "../domains/session/context-ledger.js";
 import type { TelemetryReadModel, TelemetryView } from "../domains/telemetry/contract.js";
 import { truncateToWidth } from "../engine/tui.js";
-import type { AgentMessage, Usage } from "../engine/types.js";
+import type { AgentMessage } from "../engine/types.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { coldReasonList } from "../session-control/cold-reasons.js";
 import { contextCategorySwatch, contextCategoryToken, contextPercentRole } from "./context-meter.js";
@@ -25,6 +26,8 @@ import { skinEpoch } from "./theme/tokens.js";
  * channels draw each cell: its colour is the /context category its tokens count in, split the way /context splits
  * them, and its glyph is solid when the provider served it from cache and hatched when the call prefilled it again.
  * A `context.pruned` event clears the cells it removed: a summary leaves one block where many were, an eviction none.
+ * The gutter pins the cache breakpoints the last call's request carried (`call.settled` cacheMarks), at the block each
+ * one closes.
  *
  * Hidden, it subscribes to nothing and costs nothing. Shown, it rebuilds from the live messages' usage and repaints
  * only at a call's end, a pruning, or a resize; the animation is a few frames on the shared motion clock.
@@ -57,6 +60,8 @@ interface BoardState {
 	/** A main call of this turn broke the cache: the prefix it read ends here, and the break says why. */
 	breakAt: number | null;
 	lastBreak: CacheReportV1["breaks"][number] | null;
+	/** The cache breakpoints the last call's request carried; a resumed session's messages carry none until a call. */
+	marks: CacheMark[];
 }
 
 type Animation =
@@ -76,8 +81,8 @@ const LEGEND: ReadonlyArray<readonly [ContextLedgerCategory, string, ContextLedg
 ];
 /** The legend's left column: a one-cell swatch, a space and the longest left label. */
 const LEGEND_COLUMN = 2 + Math.max("cached".length, ...LEGEND.map(([, label]) => label.length));
-/** Title, floor, the legend and its temperature row, used, the session heading and its three rows, two hint rows. */
-const NON_WELL_ROWS = 10 + LEGEND.length;
+/** Title, floor, the legend and its temperature and gutter rows, used, the session heading and its three rows, two hints. */
+const NON_WELL_ROWS = 11 + LEGEND.length;
 
 function emptyState(): BoardState {
 	return {
@@ -86,6 +91,7 @@ function emptyState(): BoardState {
 		cached: 0,
 		breakAt: null,
 		lastBreak: null,
+		marks: [],
 	};
 }
 
@@ -148,10 +154,12 @@ function shrink(
  */
 function observeCall(
 	state: BoardState,
-	usage: Usage,
+	message: Extract<AgentMessage, { role: "assistant" }>,
 	ledger: ContextLedger,
 	sent: ReadonlyArray<AgentMessage>,
 ): Block[] {
+	const usage = message.usage;
+	state.marks = cacheMarksFact(message).cacheMarks ?? [];
 	const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
 	if (prompt <= 0) return [];
 	if (state.blocks.length === 0) {
@@ -229,7 +237,7 @@ function seedState(messages: ReadonlyArray<AgentMessage>, ledger: ContextLedger)
 	let sent: AgentMessage[] = [];
 	for (const message of messages) {
 		if (message.role === "assistant") {
-			observeCall(state, message.usage, ledger, sent);
+			observeCall(state, message, ledger, sent);
 			sent = [];
 		} else {
 			sent.push(message);
@@ -274,6 +282,30 @@ function paintRuns(cells: ReadonlyArray<readonly [PancodeToken, string]>): strin
 }
 
 /**
+ * Where each breakpoint sits in the stack: the install prefix inside the system prompt, whose token offset no data
+ * states, at the end of the system block; the system mark past the whole pin, since the compiled prompt holds the
+ * agents, skills, memory and project parts; the tool mark at the end of the tool schemas; the rolling turn mark on the
+ * request's last message, below the reply it produced.
+ */
+function markOffsets(blocks: readonly Block[], marks: readonly CacheMark[]): number[] {
+	const endOf = (match: (block: Block) => boolean): number | null => {
+		const index = blocks.map(match).lastIndexOf(true);
+		return index < 0 ? null : sumTokens(blocks.slice(0, index + 1));
+	};
+	const last = blocks.at(-1);
+	const offsets: Record<CacheMark, number | null> = {
+		install: endOf((block) => block.kind === "pin" && block.category === "system"),
+		system: endOf((block) => block.kind === "pin"),
+		tools: endOf((block) => block.kind === "pin" && block.category === "tools"),
+		turn: blocks.length > 0 ? sumTokens(blocks) - (last?.kind === "reply" ? last.tokens : 0) : null,
+	};
+	return marks.flatMap((mark) => {
+		const offset = offsets[mark];
+		return offset !== null && offset > 0 ? [offset] : [];
+	});
+}
+
+/**
  * Paint the well rows top to bottom. A cell takes the block whose tokens cover its middle: its colour is that block's
  * /context category, and it is solid below the cached prefix and hatched above it, so a break hatches every row past
  * it whatever it holds.
@@ -294,6 +326,11 @@ function paintWell(frame: Frame): string[] {
 	const triggerRow = trigger !== null ? Math.min(rows - 1, Math.floor(trigger / perCell / width)) : -1;
 	const breakRow = state.breakAt !== null && !animation ? Math.floor(state.breakAt / perCell / width) : -1;
 	const flashOn = animation?.type === "clear" && animation.frame % 2 === 0;
+	const pinRows = new Set(
+		markOffsets(blocks, state.marks).map((end) =>
+			Math.min(rows - 1, Math.floor(Math.max(0, end / perCell - 0.5) / width)),
+		),
+	);
 	// The falling piece is prefilled this call: a wide slab for new input, a one-cell column for a reply, landing on
 	// the stack's surface.
 	let piece: { left: number; top: number; width: number; count: number; token: PancodeToken } | null = null;
@@ -346,7 +383,13 @@ function paintWell(frame: Frame): string[] {
 			}
 		}
 		const marker =
-			row === breakRow ? theme.fg("error", GLYPH.error) : row === triggerRow ? theme.fg("warning", GLYPH.wellMarker) : " ";
+			row === breakRow
+				? theme.fg("error", GLYPH.error)
+				: pinRows.has(row)
+					? theme.fg("info", GLYPH.wellPin)
+					: row === triggerRow
+						? theme.fg("warning", GLYPH.wellMarker)
+						: " ";
 		lines.push(
 			`${theme.fg("border", GLYPH.wellWallLeft)}${paintRuns(painted)}${theme.fg("border", GLYPH.wellWallRight)}${marker}`,
 		);
@@ -510,7 +553,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	const onEvent = (event: ChatLoopEvent): void => {
 		if (event.type === "message_end" && event.message.role === "assistant") {
 			ledger = options.chat.contextLedger();
-			const dropped = observeCall(state, event.message.usage, ledger, sent);
+			const dropped = observeCall(state, event.message, ledger, sent);
 			sent = [];
 			animate(dropped.map((block) => ({ type: "drop", block, frame: 0 })));
 			changed();
@@ -611,6 +654,7 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 				entry(theme.fg("annotation", GLYPH.wellCell.slice(0, 1)), "cached"),
 				entry(theme.fg("annotation", GLYPH.wellHatched.slice(0, 1)), "prefill"),
 			),
+			legendRow(entry(theme.fg("info", GLYPH.wellPin), "pin"), entry(theme.fg("warning", GLYPH.wellMarker), "compact")),
 			row(`${theme.fg("counter", used)} ${theme.fg("annotation", "used")}`),
 			row(theme.style("sectionHeading", "Session", { bold: true })),
 			...scoreRows(score).map(([label, figure]) => row(`${theme.fg("annotation", label)} ${theme.fg("counter", figure)}`)),
