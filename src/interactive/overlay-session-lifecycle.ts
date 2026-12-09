@@ -152,6 +152,20 @@ function readSessionListing(session: SessionContract): SessionListing {
 	return session.listing ? session.listing() : { sessions: [...session.history()], unreadable: [] };
 }
 
+/**
+ * `/resume <target>` without the project's full listing: meta.json names every session, as `pancode run --resume`
+ * resolves it, and only the target's ledger is read. Anything but one readable hit returns null so the caller takes
+ * the full listing, and misses, ambiguity and unreadable sessions read exactly as they did.
+ */
+function readTargetListing(session: SessionContract, target: string): { id: string; listing: SessionListing } | null {
+	const cwd = session.current()?.cwd ?? process.cwd();
+	const match = resolveSessionTarget(listSessionMetasForCwd(cwd), target);
+	if (!("id" in match)) return null;
+	const listing = sessionListingFor(cwd, match.id);
+	const hit = listing.sessions[0];
+	return hit && (hit.id.startsWith(target) || hit.name === target) ? { id: hit.id, listing } : null;
+}
+
 /** Hand the handoff document to `$EDITOR`, or say why it could not go. */
 function editHandoffDocument(deps: OverlaySessionLifecycleDeps, current: string): string | null {
 	const resolve = deps.resolveEditor ?? resolveExternalEditor;
@@ -295,24 +309,10 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		}
 		const session = deps.session;
 		const preResumeSessionId = session.current()?.id ?? null;
+		const targeted = target !== undefined ? readTargetListing(session, target) : null;
+		const listed = targeted?.listing ?? readSessionListing(session);
 		if (target !== undefined) {
-			// meta.json names every session, as `pancode run --resume` resolves it; only the target's ledger is read.
-			// Anything but one readable hit takes the full listing below, so misses, ambiguity and unreadable
-			// sessions read exactly as they did.
-			const cwd = session.current()?.cwd ?? process.cwd();
-			const match = resolveSessionTarget(listSessionMetasForCwd(cwd), target);
-			const one = "id" in match ? sessionListingFor(cwd, match.id) : null;
-			const hit = one?.sessions[0];
-			if (one && hit && (hit.id.startsWith(target) || hit.name === target)) {
-				void resumeSession(session, hit.id, preResumeSessionId, one).then(() =>
-					probeResumedCwd(session, preResumeSessionId),
-				);
-				return;
-			}
-		}
-		const listed = readSessionListing(session);
-		if (target !== undefined) {
-			const match = resolveSessionTarget(listed.sessions, target);
+			const match = targeted ?? resolveSessionTarget(listed.sessions, target);
 			// No selector lists a session whose directory is gone; its exact id still resumes it (C199).
 			const id = "id" in match ? match.id : sessionWithMissingCwd(target)?.id;
 			if (id !== undefined) {
