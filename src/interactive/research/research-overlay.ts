@@ -28,7 +28,7 @@ import type {
 import type { ResearchRunner } from "../../session-control/research-runner.js";
 import { loadProjectVerifierCatalog } from "../../tools/verify/catalog.js";
 import { navStep, paneSwitcherLine } from "../campaign/campaign-model.js";
-import { localKey } from "../keyboard-owner.js";
+import { localKey, type OwnerMenuRow } from "../keyboard-owner.js";
 import {
 	buildResponsiveHint,
 	centeredWindow,
@@ -143,6 +143,11 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 
 	get keyboardScope(): "edit" | "browse" {
 		return this.activeTextInput() !== null ? "edit" : "browse";
+	}
+
+	/** The form's launch as a menu row, for a terminal whose flow control eats Ctrl+S (keys spec row L). */
+	menuRows(): ReadonlyArray<OwnerMenuRow> {
+		return this.screen === "new" ? [{ key: "", label: "Launch this form", run: () => this.submitStart() }] : [];
 	}
 
 	undoInput(): boolean {

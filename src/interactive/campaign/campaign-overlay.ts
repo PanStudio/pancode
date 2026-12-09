@@ -33,7 +33,7 @@ import type {
 	CampaignSummary,
 } from "../../lib/campaign/types.js";
 import type { CampaignRunner } from "../../session-control/campaign-runner.js";
-import { localKey } from "../keyboard-owner.js";
+import { localKey, type OwnerMenuRow } from "../keyboard-owner.js";
 import {
 	buildResponsiveHint,
 	centeredWindow,
@@ -141,6 +141,11 @@ class CampaignOverlayView implements Component, RowBudgetedBody {
 
 	get keyboardScope(): "edit" | "browse" {
 		return this.activeTextInput() !== null ? "edit" : "browse";
+	}
+
+	/** The form's launch as a menu row, for a terminal whose flow control eats Ctrl+S (keys spec row L). */
+	menuRows(): ReadonlyArray<OwnerMenuRow> {
+		return this.screen === "new" ? [{ key: "", label: "Launch this form", run: () => this.submitNewCampaign() }] : [];
 	}
 
 	undoInput(): boolean {
