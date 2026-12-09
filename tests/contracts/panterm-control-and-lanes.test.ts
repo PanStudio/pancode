@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -168,6 +168,84 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 				strictEqual(closed.ok, false);
 			},
 		);
+	});
+
+	it("resolves panterm.exe on WSL from windows.json (including custom mount root) without invoking cmd.exe", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pt-wsl-manifest-"));
+		try {
+			const stateDir = join(dir, "state");
+			const manifestDir = join(stateDir, "gui", "background");
+			const mountRoot = join(dir, "drives");
+			const binDir = join(dir, "bin");
+			const targetExe = join(mountRoot, "d", "Tools", "PanTerm", "panterm.exe");
+			const contractExe = join(mountRoot, "c", "Users", "alice", "AppData", "Local", "PanCode", "PanTerm", "panterm.exe");
+			const appLocalDirectory = join(
+				mountRoot,
+				"c",
+				"Users",
+				"alice",
+				"AppData",
+				"Local",
+				"pancode",
+				"gui",
+				"0123456789abcdef",
+			);
+			const cmdMarker = join(dir, "cmd-invoked");
+			mkdirSync(manifestDir, { recursive: true });
+			mkdirSync(join(mountRoot, "d", "Tools", "PanTerm"), { recursive: true });
+			mkdirSync(join(mountRoot, "c", "Users", "alice", "AppData", "Local", "PanCode", "PanTerm"), { recursive: true });
+			mkdirSync(binDir, { recursive: true });
+
+			writeFileSync(targetExe, "#!/bin/sh\nprintf 'ok\\000from-target\\000'\n");
+			chmodSync(targetExe, 0o755);
+			writeFileSync(contractExe, "#!/bin/sh\nprintf 'ok\\000from-folders\\000'\n");
+			chmodSync(contractExe, 0o755);
+			const fakeCmd = join(binDir, "cmd.exe");
+			writeFileSync(fakeCmd, `#!/bin/sh\necho hit > "${cmdMarker}"\nexit 1\n`);
+			chmodSync(fakeCmd, 0o755);
+
+			const baseManifest = {
+				owner: "pancode-gui-windows",
+				mode: "wsl",
+				appDirectory: "C:\\Users\\alice\\AppData\\Local\\pancode\\gui\\0123456789abcdef",
+				appLocalDirectory,
+				folders: ["", "", "C:\\Users\\alice\\AppData\\Local"],
+			};
+			const env: NodeJS.ProcessEnv = {
+				TERM_PROGRAM: "PanTerm",
+				[PANTERM_CONTROL_ENV]: "\\\\.\\pipe\\pancode-wsl-test",
+				PANCODE_STATE_DIR: stateDir,
+				PATH: binDir,
+			};
+
+			// 1) Direct panterm.exe target under custom mount root resolves first.
+			writeFileSync(
+				join(manifestDir, "windows.json"),
+				JSON.stringify({ ...baseManifest, target: "D:\\Tools\\PanTerm\\panterm.exe" }),
+			);
+			deepStrictEqual(await sendPantermControl(["list"], { env, platform: "linux" }), {
+				ok: true,
+				value: ["from-target"],
+			});
+
+			// 2) Non-panterm launcher target falls back to folders[2] (LOCALAPPDATA) under custom mount root.
+			writeFileSync(
+				join(manifestDir, "windows.json"),
+				JSON.stringify({ ...baseManifest, target: "C:\\Windows\\System32\\conhost.exe" }),
+			);
+			deepStrictEqual(await sendPantermControl(["list"], { env, platform: "linux" }), {
+				ok: true,
+				value: ["from-folders"],
+			});
+
+			// 3) Present manifest with no installed panterm.exe returns failure without probing cmd.exe.
+			rmSync(contractExe);
+			const missing = await sendPantermControl(["list"], { env, platform: "linux" });
+			strictEqual(missing.ok, false);
+			strictEqual(existsSync(cmdMarker), false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 

@@ -4,7 +4,7 @@ import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, it, mock } from "node:test";
+import { after, afterEach, before, beforeEach, it, mock } from "node:test";
 import { modelBootstrapGenerate } from "../../src/cli/bootstrap-generate.js";
 import { type InitCommandIo, runInitCommand } from "../../src/cli/init.js";
 import { runBootstrap } from "../../src/domains/context/bootstrap.js";
@@ -14,6 +14,7 @@ import type {
 	HandbookLedgerEntry,
 	RunBootstrapInput,
 } from "../../src/domains/context/bootstrap-types.js";
+import { setCodewikiInProcessForTesting } from "../../src/domains/context/codewiki/coordinator.js";
 import { fitGeneratedHandbook } from "../../src/domains/context/handbook-budget.js";
 import { readHandbookFreshness } from "../../src/domains/context/handbook-ledger.js";
 import {
@@ -32,6 +33,9 @@ import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-e
 // a directory glob, or a symbol past the cut was deleted as if invented.
 let isolated: IsolatedPancodeEnv;
 let cwd: string;
+
+before(() => setCodewikiInProcessForTesting(true));
+after(() => setCodewikiInProcessForTesting(false));
 
 beforeEach(async () => {
 	isolated = await isolatePancodeEnv("pancode-bootstrap-grounding-");

@@ -430,8 +430,8 @@ describe("contained secrets", () => {
 		const plan = planMainSandboxSpawn(shellSandbox, { argv: ["/bin/true"] }, cwd);
 		ok(plan.kind === "sandboxed" && plan.file === "/bin/sh", "a launch with masks goes through the launcher");
 		const command = (marker: string) =>
-			`trap 'echo got-term > ${marker}; exit 0' TERM; echo ready; while :; do sleep 0.1; done`;
-		const timedOut = await runBashCommand(command(join(cwd, "timeout.txt")), { cwd, shellSandbox, timeoutMs: 3000 });
+			`trap 'echo got-term > ${marker}; exit 0' TERM; echo ready; while :; do sleep 0.05; done`;
+		const timedOut = await runBashCommand(command(join(cwd, "timeout.txt")), { cwd, shellSandbox, timeoutMs: 450 });
 		strictEqual(timedOut.timedOut, true);
 		ok(existsSync(join(cwd, "timeout.txt")), "the timeout's SIGTERM reached the command");
 		const controller = new AbortController();

@@ -16,7 +16,7 @@ import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import type { AgentsContract } from "../../src/domains/agents/contract.js";
 import type { AgentRecipe } from "../../src/domains/agents/recipe.js";
 import { loadRecipesFromDir } from "../../src/domains/agents/registry.js";
-import { normalizeAgentSpec } from "../../src/domains/agents/spec.js";
+import { type AgentSpec, normalizeAgentSpec } from "../../src/domains/agents/spec.js";
 import type { ConfigContract } from "../../src/domains/config/contract.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/module.js";
@@ -35,6 +35,31 @@ export interface DispatchStubOptions {
 	agentTools?: ReadonlyArray<ToolName>;
 	/** With agentTools, deliberately removes the coder's exact budget so opaque-runtime policy tests reach telemetry. */
 	useRuntimeDefaultAgentBudget?: boolean;
+}
+
+interface CachedBuiltins {
+	readonly recipes: ReadonlyArray<AgentRecipe>;
+	readonly specs: ReadonlyArray<AgentSpec>;
+	readonly recipesById: ReadonlyMap<string, AgentRecipe>;
+	readonly specsById: ReadonlyMap<string, AgentSpec>;
+}
+
+const builtinRecipesCache = new Map<string, CachedBuiltins>();
+
+function loadCachedBuiltins(dir: string, cwd: string): CachedBuiltins {
+	const key = `${dir}\0${cwd}`;
+	const cached = builtinRecipesCache.get(key);
+	if (cached !== undefined) return cached;
+	const recipes = loadRecipesFromDir(loadSkills, { dir, source: "builtin", cwd });
+	const specs = recipes.map(normalizeAgentSpec);
+	const entry: CachedBuiltins = {
+		recipes,
+		specs,
+		recipesById: new Map(recipes.map((recipe) => [recipe.id, recipe])),
+		specsById: new Map(specs.map((spec) => [spec.id, spec])),
+	};
+	builtinRecipesCache.set(key, entry);
+	return entry;
 }
 
 export function dispatchStubContext(options: DispatchStubOptions = {}): DomainContext {
@@ -115,45 +140,48 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 		isSubset,
 		decisions: {},
 	};
-	const builtinRecipes = loadRecipesFromDir(loadSkills, {
-		dir: join(resolvePackageRoot(), "src", "domains", "agents", "builtins"),
-		source: "builtin",
-		cwd: process.cwd(),
-	});
+	const builtinsDir = join(resolvePackageRoot(), "src", "domains", "agents", "builtins");
+	const builtins = loadCachedBuiltins(builtinsDir, process.cwd());
 	const agentToolsOverride = options.agentTools;
-	const recipes: ReadonlyArray<AgentRecipe> =
-		agentToolsOverride === undefined
-			? builtinRecipes
-			: builtinRecipes.map((recipe) => {
-					if (recipe.id !== "coder") return recipe;
-					// Some dispatch policy tests need a deliberately constrained coder.
-					// Every field outside this option's documented seams still comes from
-					// the shipped recipe.
-					const agentTools = [...agentToolsOverride];
-					const capabilityClass = agentTools.some((tool) => tool === ToolNames.Write || tool === ToolNames.Edit)
-						? "workspace-edit"
-						: "read-only";
-					return {
-						...recipe,
-						tools: agentTools,
-						toolRequirements: { required: agentTools, optional: [] },
-						capabilityClass,
-						// A constrained surface without context cannot load the coder's bound
-						// skills. Keep this test-only override internally policy-consistent.
-						...(agentTools.includes(ToolNames.Context) ? {} : { skills: [], boundSkillPaths: [] }),
-						...(options.useRuntimeDefaultAgentBudget ? { budget: null as unknown as AgentRecipe["budget"] } : {}),
-					};
-				});
-	const agents: AgentsContract = {
-		revision: () => 1,
-		list: () => recipes,
-		get: (id) => recipes.find((recipe) => recipe.id === id) ?? null,
-		listSpecs: () => recipes.map(normalizeAgentSpec),
-		getSpec: (id) => {
-			const recipe = recipes.find((entry) => entry.id === id);
-			return recipe ? normalizeAgentSpec(recipe) : null;
-		},
-	};
+	let agents: AgentsContract;
+	if (agentToolsOverride === undefined) {
+		agents = {
+			revision: () => 1,
+			list: () => builtins.recipes,
+			get: (id) => builtins.recipesById.get(id) ?? null,
+			listSpecs: () => builtins.specs,
+			getSpec: (id) => builtins.specsById.get(id) ?? null,
+		};
+	} else {
+		const recipes: ReadonlyArray<AgentRecipe> = builtins.recipes.map((recipe) => {
+			if (recipe.id !== "coder") return recipe;
+			// Some dispatch policy tests need a deliberately constrained coder.
+			// Every field outside this option's documented seams still comes from
+			// the shipped recipe.
+			const agentTools = [...agentToolsOverride];
+			const capabilityClass = agentTools.some((tool) => tool === ToolNames.Write || tool === ToolNames.Edit)
+				? "workspace-edit"
+				: "read-only";
+			return {
+				...recipe,
+				tools: agentTools,
+				toolRequirements: { required: agentTools, optional: [] },
+				capabilityClass,
+				// A constrained surface without context cannot load the coder's bound
+				// skills. Keep this test-only override internally policy-consistent.
+				...(agentTools.includes(ToolNames.Context) ? {} : { skills: [], boundSkillPaths: [] }),
+				...(options.useRuntimeDefaultAgentBudget ? { budget: null as unknown as AgentRecipe["budget"] } : {}),
+			};
+		});
+		const specs = recipes.map(normalizeAgentSpec);
+		agents = {
+			revision: () => 1,
+			list: () => recipes,
+			get: (id) => recipes.find((recipe) => recipe.id === id) ?? null,
+			listSpecs: () => specs,
+			getSpec: (id) => specs.find((spec) => spec.id === id) ?? null,
+		};
+	}
 	const middleware = createMiddlewareBundle().contract;
 	const scheduling: SchedulingContract = {
 		ceilingUsd: () => 5,

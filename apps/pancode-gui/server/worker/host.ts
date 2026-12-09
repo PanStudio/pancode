@@ -98,7 +98,9 @@ export class WorkerHost {
 		const id = randomUUID();
 		const defaultBudget =
 			this.kind === "reads" ? (this.settings.fixture ? (this.settings.readDeadlineMs ?? 10_000) : 10_000) : 900_000;
-		const budgetMs = options.deadlineMs ?? defaultBudget;
+		const fixtureDeadline =
+			this.settings.fixture && method === "config.graph" ? this.settings.configGraphDeadlineMs : undefined;
+		const budgetMs = fixtureDeadline ?? options.deadlineMs ?? defaultBudget;
 		return new Promise<Methods[M]["result"]>((resolve, reject) => {
 			const entry: Pending = {
 				call: { id, method, params, deadlineMs: Date.now() + budgetMs } as Call,
@@ -114,13 +116,16 @@ export class WorkerHost {
 				...(options.progress ? { progress: options.progress } : {}),
 			};
 			if (options.background) {
+				const yieldMs = this.settings.fixture
+					? (this.settings.backgroundYieldMs ?? BACKGROUND_YIELD_MS)
+					: BACKGROUND_YIELD_MS;
 				entry.yieldTimer = setTimeout(() => {
 					delete entry.yieldTimer;
 					const pending = this.pending.get(id);
 					if (!pending || pending.lane) return;
 					pending.background = false;
 					this.dispatch();
-				}, BACKGROUND_YIELD_MS);
+				}, yieldMs);
 				entry.yieldTimer.unref();
 			}
 			this.pending.set(id, entry);

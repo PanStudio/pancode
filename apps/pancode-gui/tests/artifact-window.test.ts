@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 import {
 	ARTIFACT_MAX_PAGES,
@@ -76,62 +76,70 @@ test("a projection that over-serves or repeats an id is a server bug, never a wi
 	assert.equal(artifacts.admit("run", "run-later"), "run-later");
 });
 
-test("evidence detail admits only what the listing showed, and a refusal is not a not-found", async (t) => {
-	const h = await harness();
-	t.after(h.close);
-	await seedEvidence(h.home.path, h.home.env);
-	// The source worker imports the evidence adapter through tsx on its first call, which
-	// under a parallel tier with a cold transform cache outlasts the 10 s read deadline.
-	// Pay that import here on its own budget so every asserted read keeps the shipped deadline.
-	await h.reads.call("evidence.read", { kind: "list", limit: 1 }, { deadlineMs: 60_000 });
-	const cold = await h.request("/api/evidence/evidence-039");
-	assert.equal(cold.status, 403, "A bookmarked detail opened cold names an id this host never served");
-	assert.equal((await json(cold, Problem)).code, "unauthorized");
-	const page = await json(await h.request("/api/evidence?limit=10"), EvidencePage);
-	assert.equal(page.items[0]?.run.runId, "evidence-039");
-	assert.equal((await h.request("/api/evidence/evidence-039")).status, 200);
-	// Well-shaped but never served: refused rather than looked up and 404ed.
-	const invented = await h.request("/api/evidence/evidence-999");
-	assert.equal(invented.status, 403);
-	assert.match((await json(invented, Problem)).detail, /not in the record this session is showing/);
-	// A refresh replaces the window instead of widening it, so page one's tail ages out.
-	assert.equal((await h.request("/api/evidence?limit=3")).status, 200);
-	assert.equal((await h.request("/api/evidence/evidence-030")).status, 403);
-	assert.equal((await h.request("/api/evidence/evidence-039")).status, 200);
-});
+describe("HTTP artifact window enforcement", () => {
+	let h: Awaited<ReturnType<typeof harness>>;
+	let seeded: Awaited<ReturnType<typeof seedEvidence>>;
 
-test("a run id reaches no child process until a fleet listing has served it", async (t) => {
-	const h = await harness();
-	t.after(h.close);
-	const seeded = await seedEvidence(h.home.path, h.home.env);
-	const workspace = await h.workspaces.open(h.home.path);
-	for (const path of [`/api/workspaces/${workspace.id}/runs/${seeded.runId}/verify`]) {
-		const refused = await h.post(path);
-		assert.equal(refused.status, 403);
-		assert.equal((await json(refused, Problem)).code, "unauthorized");
-	}
-	assert.equal(h.cli.activeCount, 0, "A refused reference must not start a CLI child");
-	assert.equal(h.operations.activeCount, 0, "A refused reference must not create an operation row");
-	assert.equal((await h.request(`/api/fleet/runs/${seeded.runId}/record`)).status, 403);
-	await seedFleet(h.home.path, h.home.env);
-	const dispatches = await json(await h.request("/api/fleet/dispatches"), DispatchRuns);
-	assert.ok(dispatches.items.length > 0);
-	const served = dispatches.items[0]?.id ?? "";
-	assert.equal((await h.request(`/api/fleet/runs/${served}/record`)).status, 200);
-	// The fleet page shows roots and dispatches at once, so their windows are
-	// separate: reading one listing must not unlink the other's records.
-	const roots = await json(await h.request("/api/fleet/runs?limit=5"), FleetRoots);
-	assert.ok(roots.items.length > 0);
-	assert.equal((await h.request(`/api/fleet/runs/${served}/record`)).status, 200);
-	assert.equal((await h.request(`/api/fleet/runs/${roots.items[0]?.id}/record`)).status, 200);
-	// A refresh of one listing still narrows that listing's own window.
-	const narrowed = await json(await h.request("/api/fleet/dispatches?limit=1"), DispatchRuns);
-	assert.equal(narrowed.items.length, 1);
-	if (narrowed.items[0]?.id !== served) assert.equal((await h.request(`/api/fleet/runs/${served}/record`)).status, 403);
+	before(async () => {
+		h = await harness({}, { lanes: "reads", autoClose: false });
+		seeded = await seedEvidence(h.home.path, h.home.env, 15);
+		// The source worker imports the evidence adapter through tsx on its first call, which
+		// under a parallel tier with a cold transform cache outlasts the 10 s read deadline.
+		// Pay that import here on its own budget so every asserted read keeps the shipped deadline.
+		await h.reads.call("evidence.read", { kind: "list", limit: 1 }, { deadlineMs: 60_000 });
+	});
+
+	after(async () => {
+		await h.close();
+	});
+
+	test("evidence detail admits only what the listing showed, and a refusal is not a not-found", async () => {
+		const cold = await h.request("/api/evidence/evidence-014");
+		assert.equal(cold.status, 403, "A bookmarked detail opened cold names an id this host never served");
+		assert.equal((await json(cold, Problem)).code, "unauthorized");
+		const page = await json(await h.request("/api/evidence?limit=10"), EvidencePage);
+		assert.equal(page.items[0]?.run.runId, "evidence-014");
+		assert.equal((await h.request("/api/evidence/evidence-014")).status, 200);
+		// Well-shaped but never served: refused rather than looked up and 404ed.
+		const invented = await h.request("/api/evidence/evidence-999");
+		assert.equal(invented.status, 403);
+		assert.match((await json(invented, Problem)).detail, /not in the record this session is showing/);
+		// A refresh replaces the window instead of widening it, so page one's tail ages out.
+		assert.equal((await h.request("/api/evidence?limit=3")).status, 200);
+		assert.equal((await h.request("/api/evidence/evidence-005")).status, 403);
+		assert.equal((await h.request("/api/evidence/evidence-014")).status, 200);
+	});
+
+	test("a run id reaches no child process until a fleet listing has served it", async () => {
+		const workspace = await h.workspaces.open(h.home.path);
+		for (const path of [`/api/workspaces/${workspace.id}/runs/${seeded.runId}/verify`]) {
+			const refused = await h.post(path);
+			assert.equal(refused.status, 403);
+			assert.equal((await json(refused, Problem)).code, "unauthorized");
+		}
+		assert.equal(h.cli.activeCount, 0, "A refused reference must not start a CLI child");
+		assert.equal(h.operations.activeCount, 0, "A refused reference must not create an operation row");
+		assert.equal((await h.request(`/api/fleet/runs/${seeded.runId}/record`)).status, 403);
+		await seedFleet(h.home.path, h.home.env, 6);
+		const dispatches = await json(await h.request("/api/fleet/dispatches"), DispatchRuns);
+		assert.ok(dispatches.items.length > 0);
+		const served = dispatches.items[0]?.id ?? "";
+		assert.equal((await h.request(`/api/fleet/runs/${served}/record`)).status, 200);
+		// The fleet page shows roots and dispatches at once, so their windows are
+		// separate: reading one listing must not unlink the other's records.
+		const roots = await json(await h.request("/api/fleet/runs?limit=5"), FleetRoots);
+		assert.ok(roots.items.length > 0);
+		assert.equal((await h.request(`/api/fleet/runs/${served}/record`)).status, 200);
+		assert.equal((await h.request(`/api/fleet/runs/${roots.items[0]?.id}/record`)).status, 200);
+		// A refresh of one listing still narrows that listing's own window.
+		const narrowed = await json(await h.request("/api/fleet/dispatches?limit=1"), DispatchRuns);
+		assert.equal(narrowed.items.length, 1);
+		if (narrowed.items[0]?.id !== served) assert.equal((await h.request(`/api/fleet/runs/${served}/record`)).status, 403);
+	});
 });
 
 test("every response carries the full security header set", async (t) => {
-	const h = await harness();
+	const h = await harness({}, { lanes: false });
 	t.after(h.close);
 	for (const path of ["/api/meta", "/api/evidence/not-served"]) {
 		const response = await h.request(path);

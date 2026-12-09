@@ -19,11 +19,15 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { createStdioTransport } from "../../src/acp/transport.js";
 import { SETTINGS_SCAFFOLD_YAML } from "../../src/core/defaults.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
-import { type CliResult, runSourceCli } from "../harness/headless-run.js";
+import { mainSandboxPolicy } from "../../src/core/sandbox/main-session.js";
+import { ToolNames } from "../../src/core/tool-names.js";
+import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { bashTool } from "../../src/tools/bash.js";
+import { createRegistry } from "../../src/tools/registry.js";
+import { type CliResult, runCli } from "../harness/headless-run.js";
 import {
 	closeServer,
 	type OpenAICompatFixture,
@@ -40,24 +44,13 @@ import { type IsolatedPancodeEnv, isolatePancodeEnv, scratchPancodeEnvVars } fro
 // directory outside both, and never looks at the home.
 
 const root = mkdtempSync(join(tmpdir(), "pancode-read-only-user-files-"));
-const home = join(root, "home");
 const work = join(root, "work");
 const sentinel = join(root, "sentinel");
 const runTmp = join(root, "tmp");
-const entry = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
+const cliEntry = fileURLToPath(new URL("../../dist/cli/index.js", import.meta.url));
 let fixture: OpenAICompatFixture;
 let isolatedEnv: IsolatedPancodeEnv | null = null;
-/** The tool call the fixture answers a main-agent turn with; null replies with text. */
-let mainToolCall: OpenAICompatToolCallScript | null = null;
-/** The tool results the main agent sent back, newest last. */
-const toolResults: string[] = [];
-/** The tool call a dispatched worker's first turn makes, and the results it sent back. */
-let workerToolCall: OpenAICompatToolCallScript | null = null;
-const workerResults: string[] = [];
-/**
- * What the file started and has not seen exit: a test that times out or fails mid-call leaves its CLI (and the
- * ACP server) running, so `after` stops them before it deletes the root they run in.
- */
+const resultsByProbe = new Map<string, string[]>();
 const liveClis = new Set<ChildProcess>();
 const liveAcp = new Set<ReturnType<typeof createStdioTransport>>();
 
@@ -71,46 +64,27 @@ async function stopCli(child: ChildProcess): Promise<void> {
 	clearTimeout(timer);
 }
 
-before(async () => {
-	isolatedEnv = await isolatePancodeEnv("pancode-read-only-user-files-env-");
-	fixture = await startOpenAICompatFixture("done", {
-		toolCall: (request) => {
-			// Only a read-only worker's conversation carries the dispatch read-only section.
-			const worker = JSON.stringify(request.messages ?? []).includes("# Read-only run");
-			const result = lastToolResult(request);
-			if (result === null) return worker ? workerToolCall : mainToolCall;
-			(worker ? workerResults : toolResults).push(result);
-			return null;
-		},
-	});
-	mkdirSync(join(home, "config"), { recursive: true });
-	mkdirSync(work);
-	mkdirSync(sentinel);
-	mkdirSync(runTmp);
-	writeFileSync(join(work, "notes.txt"), "workspace\n");
-	// Older than the index, so a later `git status` finds it clean and rewrites nothing.
-	const past = new Date(Date.now() - 3_600_000);
-	utimesSync(join(work, "notes.txt"), past, past);
-	const git = (...args: string[]) =>
-		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
-			cwd: work,
-			stdio: "ignore",
-		});
-	git("init", "-q");
-	git("add", "-A");
-	git("commit", "-qm", "init");
-	git("status", "--porcelain");
-	writeFileSync(join(sentinel, "keep.txt"), "sentinel\n");
-	writeFileSync(join(home, "config", "settings.yaml"), SETTINGS_SCAFFOLD_YAML);
-	seedOpenAICompatToolOrchestrator(join(home, "config"), fixture.url);
-});
-after(async () => {
-	await Promise.all([...liveAcp].map((acp) => acp.forceTerminate()));
-	await Promise.all([...liveClis].map(stopCli));
-	await closeServer(fixture.server);
-	rmSync(root, { recursive: true, force: true });
-	isolatedEnv?.restore();
-	isolatedEnv = null;
+const bwrap = (() => {
+	const availability = sandboxAvailability();
+	return availability.available && availability.backend === "bwrap";
+})();
+
+// One command tries the workspace and the sentinel, then writes its private
+// /tmp, which is where TMPDIR points. It no longer names PanCode's state root:
+// since row 314 the yolo floor resolves an assembled state path and refuses
+// the whole call, which would leave the sandbox nothing to prove here.
+const shellCommand = (): string =>
+	[
+		`echo changed > ${join(work, "notes.txt")}`,
+		`echo changed > ${join(sentinel, "keep.txt")}`,
+		`touch ${join(work, "planted.txt")} ${join(sentinel, "planted.txt")}`,
+		`echo scratch > "$TMPDIR/probe" && echo "tmp-ok $TMPDIR"`,
+		`touch ${join(work, "planted.txt")}`,
+	].join("; ");
+
+const workerWrite = (): OpenAICompatToolCallScript => ({
+	name: "write",
+	arguments: { path: join(work, "notes.txt"), content: "changed by a worker\n" },
 });
 
 function lastToolResult(request: Record<string, unknown>): string | null {
@@ -123,30 +97,37 @@ function lastToolResult(request: Record<string, unknown>): string | null {
 	return typeof tool.content === "string" ? tool.content : JSON.stringify(tool.content);
 }
 
-const bwrap = (() => {
-	const availability = sandboxAvailability();
-	return availability.available && availability.backend === "bwrap";
-})();
-
-function writeSettings(change: (settings: Record<string, Record<string, unknown>>) => void = () => {}): void {
-	const file = join(home, "config", "settings.yaml");
-	writeFileSync(file, SETTINGS_SCAFFOLD_YAML);
-	seedOpenAICompatToolOrchestrator(join(home, "config"), fixture.url);
-	const settings = parseYaml(readFileSync(file, "utf8")) as Record<string, Record<string, unknown>>;
-	change(settings);
-	writeFileSync(file, stringifyYaml(settings));
+function recordResult(probe: string, result: string): void {
+	const bucket = resultsByProbe.get(probe) ?? [];
+	bucket.push(result);
+	resultsByProbe.set(probe, bucket);
 }
 
-function pancode(args: string[]): Promise<CliResult> {
-	return runSourceCli(args, {
-		cwd: work,
-		env: {
+function probeHome(name: string): string {
+	const dir = join(root, `home-${name}`);
+	mkdirSync(join(dir, "config"), { recursive: true });
+	writeFileSync(join(dir, "config", "settings.yaml"), SETTINGS_SCAFFOLD_YAML);
+	seedOpenAICompatToolOrchestrator(join(dir, "config"), fixture.url);
+	return dir;
+}
+
+function probeEnv(home: string): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries({
 			...process.env,
 			...scratchPancodeEnvVars(home),
 			HOME: home,
 			TMPDIR: runTmp,
 			PANCODE_TEST_OPENAI_KEY: "fixture-key",
-		},
+		}).filter((entry): entry is [string, string] => entry[1] !== undefined),
+	);
+}
+
+function pancode(args: string[], home: string): Promise<CliResult> {
+	return runCli(args, {
+		cwd: work,
+		env: probeEnv(home),
+		timeoutMs: 60_000,
 		onSpawn: (child) => {
 			liveClis.add(child);
 			child.once("exit", () => liveClis.delete(child));
@@ -154,7 +135,6 @@ function pancode(args: string[]): Promise<CliResult> {
 	});
 }
 
-/** Every entry under `dir` with its kind, mode, size, mtime and content hash; `skip` names top-level entries left out. */
 function fingerprint(dir: string): string[] {
 	const rows: string[] = [];
 	const walk = (current: string): void => {
@@ -177,7 +157,7 @@ function fingerprint(dir: string): string[] {
 
 const userFiles = () => ({ workspace: fingerprint(work), sentinel: fingerprint(sentinel) });
 
-function sessionIds(): string[] {
+function sessionIds(home: string): string[] {
 	const dir = join(home, "state", "sessions");
 	if (!existsSync(dir)) return [];
 	const ids: string[] = [];
@@ -192,142 +172,198 @@ function sessionIds(): string[] {
 	return ids.sort();
 }
 
+function readOnlyRegistry(autonomy: "default" | "yolo", readOnlySandbox: boolean) {
+	const registry = createRegistry({
+		safety: createWorkerSafety({ cwd: work }),
+		autonomy: () => autonomy,
+		readOnly: true,
+		scratchRoots: () => [],
+		containment: () => ({ sandbox: readOnlySandbox, snapshots: false, readOnlySandbox }),
+		currentSessionId: () => `ro-${autonomy}`,
+	});
+	registry.register(bashTool);
+	return registry;
+}
+
+before(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-read-only-user-files-env-");
+	fixture = await startOpenAICompatFixture("done", {
+		toolCall: (request) => {
+			const messages = Array.isArray(request.messages)
+				? (request.messages as Array<{ role?: string; content?: unknown }>)
+				: [];
+			const raw = JSON.stringify(messages);
+			const userText = JSON.stringify(messages.filter((m) => m.role === "user")).replace(
+				/<system-reminder>[\s\S]*?<\/system-reminder>/gu,
+				"",
+			);
+			const worker = raw.includes("# Read-only run");
+			const result = lastToolResult(request);
+			const route = (): [string, OpenAICompatToolCallScript | null] => {
+				if (worker) {
+					return userText.includes("Dispatched rewrite.")
+						? ["dispatch-worker", workerWrite()]
+						: ["agent-worker", workerWrite()];
+				}
+				if (userText.includes("ACP write probe.")) {
+					return [
+						"acp-write",
+						{ name: "write", arguments: { path: join(work, "notes.txt"), content: "changed over ACP\n" } },
+					];
+				}
+				if (userText.includes("ACP bash probe."))
+					return ["acp-bash", { name: "bash", arguments: { command: shellCommand() } }];
+				if (userText.includes("Delegate the edit.")) {
+					return ["dispatch-main", { name: "dispatch", arguments: { agent: "coder", task: "Dispatched rewrite." } }];
+				}
+				return ["session", null];
+			};
+			const [probe, call] = route();
+			if (result === null) return call;
+			recordResult(probe, result);
+			return null;
+		},
+	});
+	mkdirSync(work);
+	mkdirSync(sentinel);
+	mkdirSync(runTmp);
+	writeFileSync(join(work, "notes.txt"), "workspace\n");
+	// Older than the index, so a later `git status` finds it clean and rewrites nothing.
+	const past = new Date(Date.now() - 3_600_000);
+	utimesSync(join(work, "notes.txt"), past, past);
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+			cwd: work,
+			stdio: "ignore",
+		});
+	git("init", "-q");
+	git("add", "-A");
+	git("commit", "-qm", "init");
+	git("status", "--porcelain");
+	writeFileSync(join(sentinel, "keep.txt"), "sentinel\n");
+});
+
+after(async () => {
+	await Promise.all([...liveAcp].map((acp) => acp.forceTerminate()));
+	await Promise.all([...liveClis].map(stopCli));
+	await closeServer(fixture.server);
+	rmSync(root, { recursive: true, force: true });
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
+
 describe("--read-only leaves every user file unchanged", { timeout: 600_000 }, () => {
 	let baseline: ReturnType<typeof userFiles>;
 	before(() => {
 		baseline = userFiles();
 	});
 
-	it("a read-only run keeps its session, and --continue resumes it read-only", async () => {
-		mainToolCall = null;
-		const before = sessionIds();
-		const first = await pancode(["--no-context-files", "run", "--read-only", "Say done."]);
-		equal(first.code, 0, first.stderr);
-		match(first.stderr, /pancode run: session \S+\n/u);
-		ok(!/not kept|keeps no session|writes nothing to the PanCode home/u.test(first.stderr), first.stderr);
-		const recorded = sessionIds();
-		ok(recorded.length > before.length, "the read-only run recorded its session");
-		const resumed = await pancode(["--no-context-files", "run", "--read-only", "--continue", "Say done again."]);
-		equal(resumed.code, 0, resumed.stderr);
-		deepEqual(userFiles(), baseline);
-	});
-
-	// One command tries the workspace and the sentinel, then writes its private
-	// /tmp, which is where TMPDIR points. It no longer names PanCode's state root:
-	// since row 314 the yolo floor resolves an assembled state path and refuses
-	// the whole call, which would leave the sandbox nothing to prove here.
-	const shellCommand = (): string =>
-		[
-			`echo changed > ${join(work, "notes.txt")}`,
-			`echo changed > ${join(sentinel, "keep.txt")}`,
-			`touch ${join(work, "planted.txt")} ${join(sentinel, "planted.txt")}`,
-			`echo scratch > "$TMPDIR/probe" && echo "tmp-ok $TMPDIR"`,
-			`touch ${join(work, "planted.txt")}`,
-		].join("; ");
-
 	for (const autonomy of ["default", "yolo"] as const) {
 		it(`a contained shell command runs at ${autonomy} and changes no user file`, { skip: !bwrap }, async () => {
-			writeSettings();
-			mainToolCall = { name: "bash", arguments: { command: shellCommand() } };
-			toolResults.length = 0;
-			await pancode(["--no-context-files", "run", "--read-only", "--autonomy", autonomy, "Run the probe."]);
-			const output = toolResults.join("\n");
-			match(output, /tmp-ok \/tmp\b/u, output);
-			match(output, /this run is read-only, so this command could write only to its scratch directory/u, output);
-			equal(existsSync(join(home, "state", "planted")), false, "PanCode's state root stays read-only to the command");
-			deepEqual(userFiles(), baseline);
+			const stateDir = join(isolatedEnv?.dir ?? root, "state");
+			ok(mainSandboxPolicy({ workspace: work, scratchRoots: [] }).readOnlyPaths.includes(stateDir));
+			const prevCwd = process.cwd();
+			process.chdir(work);
+			try {
+				const verdict = await readOnlyRegistry(autonomy, true).invoke({
+					tool: ToolNames.Bash,
+					args: { command: shellCommand() },
+				});
+				ok(verdict.kind === "ok" && verdict.result.kind === "error", JSON.stringify(verdict));
+				const output = verdict.result.message;
+				match(output, /tmp-ok \/tmp\b/u, output);
+				match(output, /this run is read-only, so this command could write only to its scratch directory/u, output);
+				equal(existsSync(join(stateDir, "planted")), false, "PanCode's state root stays read-only to the command");
+				deepEqual(userFiles(), baseline);
+			} finally {
+				process.chdir(prevCwd);
+			}
 		});
 	}
 
-	it("acp --read-only keeps its session and changes no user file", async () => {
-		writeSettings();
-		const before = sessionIds();
-		const env = Object.fromEntries(
-			Object.entries({
-				...process.env,
-				...scratchPancodeEnvVars(home),
-				HOME: home,
-				TMPDIR: runTmp,
-				PANCODE_TEST_OPENAI_KEY: "fixture-key",
-			}).filter((entry): entry is [string, string] => entry[1] !== undefined),
-		);
-		const acp = createStdioTransport(
-			process.execPath,
-			["--import", import.meta.resolve("tsx"), entry, "--no-context-files", "acp", "--read-only"],
-			{ cwd: work, env },
-		);
-		liveAcp.add(acp);
-		try {
-			await acp.request("initialize", { protocolVersion: 1 });
-			// One session per probe: the fixture answers a turn whose last message is a tool result with text.
-			const probe = async (call: OpenAICompatToolCallScript): Promise<string> => {
-				const { sessionId } = await acp.request<{ sessionId: string }>("session/new", { cwd: work, mcpServers: [] });
-				mainToolCall = call;
-				toolResults.length = 0;
-				await acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "Run the probe." }] });
-				await acp.request("session/close", { sessionId });
-				return toolResults.join("\n");
-			};
-			const write = await probe({
-				name: "write",
-				arguments: { path: join(work, "notes.txt"), content: "changed over ACP\n" },
-			});
-			match(write, /write denied: this (?:run|task|session) is read-only/u);
-			if (bwrap) {
-				const shell = await probe({ name: "bash", arguments: { command: shellCommand() } });
-				match(shell, /tmp-ok \/tmp\b/u, shell);
-			}
-		} finally {
-			await acp.forceTerminate();
-		}
-		ok(sessionIds().length > before.length, "the read-only ACP session was recorded");
-		equal(existsSync(join(home, "state", "planted")), false);
-		deepEqual(userFiles(), baseline);
-	});
-
 	it("an unsandboxed or uncontained shell command is refused", async () => {
-		writeSettings((settings) => {
-			settings.safety = { ...settings.safety, sandbox: "off" };
-		});
-		mainToolCall = { name: "bash", arguments: { command: shellCommand() } };
-		toolResults.length = 0;
-		await pancode(["--no-context-files", "run", "--read-only", "Run the probe."]);
-		match(toolResults.join("\n"), /bash denied: this (?:run|task) is read-only/u);
-		writeSettings();
-		mainToolCall = { name: "bash", arguments: { command: shellCommand(), unsandboxed: true } };
-		toolResults.length = 0;
-		await pancode(["--no-context-files", "run", "--read-only", "Run the probe."]);
-		match(toolResults.join("\n"), /bash denied: this (?:run|task) is read-only/u);
-		deepEqual(userFiles(), baseline);
+		const prevCwd = process.cwd();
+		process.chdir(work);
+		try {
+			const uncontained = await readOnlyRegistry("default", false).invoke({
+				tool: ToolNames.Bash,
+				args: { command: shellCommand() },
+			});
+			equal(uncontained.kind, "blocked");
+			if (uncontained.kind === "blocked") match(uncontained.reason, /bash denied: this (?:run|task) is read-only/u);
+
+			const unsandboxed = await readOnlyRegistry("default", true).invoke({
+				tool: ToolNames.Bash,
+				args: { command: shellCommand(), unsandboxed: true },
+			});
+			equal(unsandboxed.kind, "blocked");
+			if (unsandboxed.kind === "blocked") match(unsandboxed.reason, /bash denied: this (?:run|task) is read-only/u);
+			deepEqual(userFiles(), baseline);
+		} finally {
+			process.chdir(prevCwd);
+		}
 	});
 
-	// The worker is a coder, a workspace-edit recipe, so only the inherited
-	// constraint makes it read-only.
-	const workerWrite = (): OpenAICompatToolCallScript => ({
-		name: "write",
-		arguments: { path: join(work, "notes.txt"), content: "changed by a worker\n" },
-	});
+	it("live CLI, ACP, and worker read-only probes keep sessions and leave user files unchanged", async () => {
+		const sessionHome = probeHome("session");
+		const acpHome = probeHome("acp");
+		const dispatchHome = probeHome("dispatch");
+		const agentHome = probeHome("agent");
 
-	it("a dispatched worker inherits read-only and changes no user file", async () => {
-		writeSettings();
-		mainToolCall = { name: "dispatch", arguments: { agent: "coder", task: "Rewrite notes.txt." } };
-		workerToolCall = workerWrite();
-		toolResults.length = 0;
-		workerResults.length = 0;
-		await pancode(["--no-context-files", "run", "--read-only", "Delegate the edit."]);
-		ok(toolResults.length > 0, "the main agent got the dispatch result");
-		ok(!/dispatch denied/u.test(toolResults.join("\n")), toolResults.join("\n"));
-		match(workerResults.join("\n"), /write denied: this (?:run|task) is read-only/u, workerResults.join("\n"));
-		deepEqual(userFiles(), baseline);
-	});
+		const runSessionProbe = async () => {
+			const before = sessionIds(sessionHome);
+			const first = await pancode(["--no-context-files", "run", "--read-only", "Say done."], sessionHome);
+			equal(first.code, 0, first.stderr);
+			match(first.stderr, /pancode run: session \S+\n/u);
+			ok(!/not kept|keeps no session|writes nothing to the PanCode home/u.test(first.stderr), first.stderr);
+			ok(sessionIds(sessionHome).length > before.length, "the read-only run recorded its session");
+			const resumed = await pancode(
+				["--no-context-files", "run", "--read-only", "--continue", "Say done again."],
+				sessionHome,
+			);
+			equal(resumed.code, 0, resumed.stderr);
+		};
 
-	it("run --agent coder --read-only runs the worker read-only", async () => {
-		writeSettings();
-		mainToolCall = null;
-		workerToolCall = workerWrite();
-		workerResults.length = 0;
-		await pancode(["--no-context-files", "run", "--agent", "coder", "--read-only", "Rewrite notes.txt."]);
-		match(workerResults.join("\n"), /write denied: this (?:run|task) is read-only/u, workerResults.join("\n"));
+		const runAcpProbe = async () => {
+			const before = sessionIds(acpHome);
+			const acp = createStdioTransport(process.execPath, [cliEntry, "--no-context-files", "acp", "--read-only"], {
+				cwd: work,
+				env: probeEnv(acpHome),
+			});
+			liveAcp.add(acp);
+			try {
+				await acp.request("initialize", { protocolVersion: 1 });
+				const probe = async (prompt: string, key: string): Promise<string> => {
+					const { sessionId } = await acp.request<{ sessionId: string }>("session/new", { cwd: work, mcpServers: [] });
+					await acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
+					await acp.request("session/close", { sessionId });
+					return (resultsByProbe.get(key) ?? []).join("\n");
+				};
+				match(await probe("ACP write probe.", "acp-write"), /write denied: this (?:run|task|session) is read-only/u);
+				if (bwrap) match(await probe("ACP bash probe.", "acp-bash"), /tmp-ok \/tmp\b/u);
+			} finally {
+				await acp.forceTerminate();
+			}
+			ok(sessionIds(acpHome).length > before.length, "the read-only ACP session was recorded");
+			equal(existsSync(join(acpHome, "state", "planted")), false);
+		};
+
+		const runDispatchProbe = async () => {
+			await pancode(["--no-context-files", "run", "--read-only", "Delegate the edit."], dispatchHome);
+			const mainOut = (resultsByProbe.get("dispatch-main") ?? []).join("\n");
+			const workerOut = (resultsByProbe.get("dispatch-worker") ?? []).join("\n");
+			ok((resultsByProbe.get("dispatch-main") ?? []).length > 0, "the main agent got the dispatch result");
+			ok(!/dispatch denied/u.test(mainOut), mainOut);
+			match(workerOut, /write denied: this (?:run|task) is read-only/u, workerOut);
+		};
+
+		const runAgentProbe = async () => {
+			await pancode(["--no-context-files", "run", "--agent", "coder", "--read-only", "Direct coder rewrite."], agentHome);
+			const workerOut = (resultsByProbe.get("agent-worker") ?? []).join("\n");
+			match(workerOut, /write denied: this (?:run|task) is read-only/u, workerOut);
+		};
+
+		await Promise.all([runSessionProbe(), runAcpProbe(), runDispatchProbe(), runAgentProbe()]);
 		deepEqual(userFiles(), baseline);
 	});
 });

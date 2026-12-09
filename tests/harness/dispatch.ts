@@ -21,6 +21,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext, DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
+import { resolvePackageRoot } from "../../src/core/package-root.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { selectWorkerContext } from "../../src/domains/context/worker/select.js";
 import { captureWorkerContext } from "../../src/domains/context/worker/snapshot.js";
 import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
@@ -61,16 +63,55 @@ export function makeDispatchBundle(
 	return createDispatchBundle(dispatchTestContext(ctx), { collectReproducibility: fastReproducibility, ...options });
 }
 
+const cachedWorkerPromptsByDir = new Map<string, PromptsContract>();
+
+function cachedWorkerPrompts(fragmentsDir: string): PromptsContract {
+	const cached = cachedWorkerPromptsByDir.get(fragmentsDir);
+	if (cached !== undefined) return cached;
+	const bundle = createPromptsBundle(
+		{
+			bus: createTelemetryHub(),
+			getContract: () => undefined,
+		},
+		{ fleetInventory: renderFleetInventory },
+	);
+	// start() loads the immutable shipped fragment table before returning; it has no await.
+	void bundle.extension.start();
+	cachedWorkerPromptsByDir.set(fragmentsDir, bundle.contract);
+	return bundle.contract;
+}
+
 /** `ctx` with the production prompts contract, compiling worker customization against the isolated project root. */
 export function dispatchTestContext(ctx: DomainContext): DomainContext {
-	const bundle = createPromptsBundle(ctx, { fleetInventory: renderFleetInventory });
-	// start() loads the fragment table before it returns; it has no await.
-	void bundle.extension.start();
-	const production = bundle.contract;
+	const fragmentsDir = join(resolvePackageRoot(), "src", "domains", "prompts", "fragments");
+	const workerPrompts = cachedWorkerPrompts(fragmentsDir);
+	let sessionPrompts: PromptsContract | null = null;
+	const fullPrompts = (): PromptsContract => {
+		if (sessionPrompts === null) {
+			const bundle = createPromptsBundle(ctx, { fleetInventory: renderFleetInventory });
+			void bundle.extension.start();
+			sessionPrompts = bundle.contract;
+		}
+		return sessionPrompts;
+	};
 	const prompts: PromptsContract = {
-		...production,
-		// Preserve test isolation while using production compilation and provenance.
-		compileWorkerPrompt: (input) => production.compileWorkerPrompt({ ...input, cwd: customizationCwd(input.cwd) }),
+		inputEpoch: () => fullPrompts().inputEpoch(),
+		compileSessionPrompt: (input) => fullPrompts().compileSessionPrompt(input),
+		...(workerPrompts.renderSessionPostureUpdate !== undefined
+			? { renderSessionPostureUpdate: workerPrompts.renderSessionPostureUpdate }
+			: {}),
+		renderFleetObservations: (cwd, sessionId, toolNames) =>
+			fullPrompts().renderFleetObservations?.(cwd, sessionId, toolNames) ?? "",
+		capturedProjectRules: (sessionId, cwd) => fullPrompts().capturedProjectRules?.(sessionId, cwd) ?? null,
+		// Preserve test isolation while reusing the process-cached fragment table and production compilation.
+		compileWorkerPrompt: (input) => {
+			const profile = ctx.getContract("config")?.get().prompts?.profile;
+			return workerPrompts.compileWorkerPrompt({
+				...input,
+				cwd: customizationCwd(input.cwd),
+				...(profile === "v2" && input.promptProfile === undefined ? { promptProfile: "v2" as const } : {}),
+			});
+		},
 	};
 	return {
 		bus: ctx.bus,

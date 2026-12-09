@@ -19,10 +19,14 @@
 import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { createConnection } from "node:net";
+import { homedir } from "node:os";
+import { join, win32 } from "node:path";
+import { readBoundedFileSync } from "../../core/bounded-file.js";
 import { terminalHost } from "../../core/terminal-host.js";
+import { resolvePancodeDirs, xdgBaseDir } from "../../core/xdg.js";
 import { statOrNull } from "../programs/paths.js";
 import { findExecutableOnPath } from "../programs/resolve.js";
-import { findPanterm, resolveWindowsPantermLocation } from "./config.js";
+import { deriveWslMountRoot, findPanterm, resolveWindowsPantermLocation } from "./config.js";
 
 /** Environment variable naming the PanTerm Unix socket path or Windows named pipe. */
 export const PANTERM_CONTROL_ENV = "PANTERM_CONTROL";
@@ -337,6 +341,81 @@ function scanWslMountedPanterm(env: NodeJS.ProcessEnv): string | null {
 	return candidates.length === 1 ? (candidates[0] ?? null) : null;
 }
 
+const MAX_WINDOWS_MANIFEST_BYTES = 1_048_576;
+
+interface WslManifestResolution {
+	readonly present: boolean;
+	readonly binary: string | null;
+}
+
+function resolveWslStateDir(env: NodeJS.ProcessEnv): string {
+	const stateDir = env.PANCODE_STATE_DIR?.trim();
+	if (stateDir) return stateDir;
+	const pancodeHome = env.PANCODE_HOME?.trim();
+	if (pancodeHome) return join(pancodeHome, "state");
+	if (env === process.env) return resolvePancodeDirs().state;
+	const home = env.HOME?.trim() || homedir();
+	return join(xdgBaseDir(env.XDG_STATE_HOME, join(home, ".local", "state")), "pancode");
+}
+
+function existingNonEmptyFile(filePath: string): string | null {
+	const stat = statOrNull(filePath);
+	return stat?.isFile() && stat.size > 0 ? filePath : null;
+}
+
+function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestResolution {
+	const manifestPath = join(resolveWslStateDir(env), "gui", "background", "windows.json");
+	let raw: string;
+	try {
+		raw = readBoundedFileSync(
+			manifestPath,
+			MAX_WINDOWS_MANIFEST_BYTES,
+			() => true,
+			() => new Error("Windows launcher manifest is not a small regular file."),
+		).toString("utf8");
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException | null)?.code;
+		return { present: code !== "ENOENT", binary: null };
+	}
+	let parsed: {
+		owner?: unknown;
+		mode?: unknown;
+		target?: unknown;
+		appDirectory?: unknown;
+		appLocalDirectory?: unknown;
+		folders?: unknown;
+	};
+	try {
+		const value: unknown = JSON.parse(raw);
+		if (value === null || typeof value !== "object" || Array.isArray(value)) {
+			return { present: true, binary: null };
+		}
+		parsed = value as typeof parsed;
+	} catch {
+		return { present: true, binary: null };
+	}
+	if (parsed.owner !== "pancode-gui-windows" || parsed.mode !== "wsl") {
+		return { present: true, binary: null };
+	}
+	const mountRoot = deriveWslMountRoot(parsed.appDirectory, parsed.appLocalDirectory);
+	if (typeof parsed.target === "string" && win32.basename(parsed.target).toLowerCase() === "panterm.exe") {
+		const targetPath = windowsPathToWslMount(parsed.target, mountRoot);
+		const found = targetPath === null ? null : existingNonEmptyFile(targetPath);
+		if (found !== null) return { present: true, binary: found };
+	}
+	const localAppData =
+		Array.isArray(parsed.folders) && typeof parsed.folders[2] === "string" ? parsed.folders[2] : undefined;
+	if (localAppData !== undefined && localAppData.trim().length > 0) {
+		const fromManifest = resolveWindowsPantermLocation(env, localAppData, mountRoot);
+		if (fromManifest !== null) {
+			const wslPath = windowsPathToWslMount(fromManifest.path, mountRoot);
+			const found = wslPath === null ? null : existingNonEmptyFile(wslPath);
+			if (found !== null) return { present: true, binary: found };
+		}
+	}
+	return { present: true, binary: null };
+}
+
 async function resolveNamedPipeClientBinary(
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
@@ -344,16 +423,19 @@ async function resolveNamedPipeClientBinary(
 ): Promise<string | null> {
 	if (explicitBinary && explicitBinary.trim().length > 0) return explicitBinary.trim();
 	if (platform === "win32") return findPanterm({ platform: "win32", env });
+	const manifest = resolveWslManifestPanterm(env);
+	if (manifest.binary !== null) return manifest.binary;
 	const winLocation = resolveWindowsPantermLocation(env);
 	if (winLocation !== null) {
 		const wslPath = windowsPathToWslMount(winLocation.path);
-		if (wslPath !== null) {
-			const stat = statOrNull(wslPath);
-			if (stat?.isFile() && stat.size > 0) return wslPath;
-		}
+		const found = wslPath === null ? null : existingNonEmptyFile(wslPath);
+		if (found !== null) return found;
 	}
 	const onPath = findExecutableOnPath("panterm.exe", { platform: "linux", env });
 	if (onPath !== null) return onPath;
+	// Keep cmd.exe %LOCALAPPDATA% probe + /mnt/c/Users/* scan only as a fallback when windows.json is absent
+	// (--no-gui and manual installs omit windows.json).
+	if (manifest.present) return null;
 	if (cachedWslWindowsPanterm !== undefined) {
 		if (cachedWslWindowsPanterm !== null && statOrNull(cachedWslWindowsPanterm)?.isFile()) {
 			return cachedWslWindowsPanterm;

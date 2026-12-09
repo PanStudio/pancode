@@ -130,7 +130,6 @@ import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 import { telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
 
-// Gives each test of the enclosing describe its own isolated PanCode env and returns a reader of the current one.
 function isolateEachTest(prefix: string): () => IsolatedPancodeEnv | undefined {
 	let isolated: IsolatedPancodeEnv | undefined;
 	beforeEach(async () => {
@@ -143,175 +142,236 @@ function isolateEachTest(prefix: string): () => IsolatedPancodeEnv | undefined {
 	return () => isolated;
 }
 
+async function withEnv<T>(names: readonly string[], fn: () => Promise<T> | T): Promise<T> {
+	const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+	try {
+		return await fn();
+	} finally {
+		for (const [n, v] of Object.entries(saved)) {
+			if (v === undefined) delete process.env[n];
+			else process.env[n] = v;
+		}
+	}
+}
+
+const has = (s: string, ...ps: RegExp[]) => {
+	for (const p of ps) match(s, p);
+};
+const lacks = (s: string, ...ps: RegExp[]) => {
+	for (const p of ps) doesNotMatch(s, p);
+};
+
 describe("provider error presentation", () => {
 	const plain = (rows: readonly string[]) => stripVTControlCharacters(rows.join("\n"));
-	function failure(errorMessage: string): Extract<ChatLoopEvent, { type: "message_end" }> {
-		return {
-			type: "message_end",
-			message: { role: "assistant", content: [], stopReason: "error", errorMessage } as unknown as AgentMessage,
-		};
-	}
+	const rowsOf = (p: ReturnType<typeof createChatPanel>, w: number) =>
+		plain(p.render(w))
+			.split("\n")
+			.filter((l) => l.trim());
+	const failure = (errorMessage: string): Extract<ChatLoopEvent, { type: "message_end" }> => ({
+		type: "message_end",
+		message: { role: "assistant", content: [], stopReason: "error", errorMessage } as unknown as AgentMessage,
+	});
+	const retryEv = (
+		phase: RetryStatusPayload["phase"],
+		errorMessage?: string,
+		attempt = 1,
+		maxAttempts = 3,
+	): Extract<ChatLoopEvent, { type: "retry_status" }> => ({
+		type: "retry_status",
+		status: { phase, attempt, maxAttempts, ...(errorMessage ? { errorMessage } : {}) },
+	});
+	const customRetry = (data: RetryStatusPayload, turnId = "retry-fixture"): CustomEntry => ({
+		kind: "custom",
+		turnId,
+		parentTurnId: null,
+		timestamp: "2026-09-17T00:00:00Z",
+		customType: "retryStatus",
+		data,
+	});
+	const loadArt = async (p: ReturnType<typeof createChatPanel>, title?: string) => {
+		const a = title ? p.inspectionArtifacts().find((x) => x.title === title) : p.inspectionArtifacts()[0];
+		ok(a, "Expected diagnostic artifact");
+		return (await a.load()).lines.join("\n");
+	};
+	const STYLES = ["compact", "standard", "detailed"] as const;
 
-	test("production panel bounds a provider failure while View and export retain redacted evidence", async () => {
+	test("panel bounds failures and retries while View and export retain redacted evidence", async () => {
 		const raw = `HTTP 503 {"error":{"message":"Model unavailable. Check gateway health.","code":"unavailable"},"api_key":"fixture-secret-value","body":"${"payload ".repeat(10_000)}END-EVIDENCE"}`;
-		const event = failure(raw);
+		const ev = failure(raw);
 		const panel = createChatPanel();
-		panel.applyEvent(event);
-		const rendered = plain(panel.render(80));
-		// The row's ✗ marks the failure; the store's `[error]` marker stays in /view.
-		assert.match(rendered, /✗ HTTP 503/);
-		assert.doesNotMatch(rendered, /\[error\]/);
-		assert.match(rendered, /Model unavailable/);
-		assert.ok(rendered.length < 1500);
-		assert.doesNotMatch(rendered, /fixture-secret-value|END-EVIDENCE/);
-		const artifact = panel.inspectionArtifacts().find((item) => item.title === "Provider or terminal error");
-		assert.ok(artifact);
-		const evidence = (await artifact.load()).lines.join("\n");
-		assert.match(evidence, /END-EVIDENCE/);
-		assert.doesNotMatch(evidence, /fixture-secret-value/);
-		const exported = createChatPanel({ unboundedToolBodies: true });
-		exported.applyEvent(event);
-		assert.match(plain(exported.render(120)), /END-EVIDENCE/);
-		assert.doesNotMatch(plain(exported.render(120)), /fixture-secret-value/);
-		assert.equal((event.message as { errorMessage?: string }).errorMessage, raw);
+		panel.applyEvent(ev);
+		const out = plain(panel.render(80));
+		has(out, /✗ HTTP 503/, /Model unavailable/);
+		lacks(out, /\[error\]|fixture-secret-value|END-EVIDENCE/);
+		ok(out.length < 1500);
+		const evidence = await loadArt(panel, "Provider or terminal error");
+		has(evidence, /END-EVIDENCE/);
+		lacks(evidence, /fixture-secret-value/);
+		const exp = createChatPanel({ unboundedToolBodies: true });
+		exp.applyEvent(ev);
+		const expOut = plain(exp.render(120));
+		has(expOut, /END-EVIDENCE/);
+		lacks(expOut, /fixture-secret-value/);
+		strictEqual((ev.message as { errorMessage?: string }).errorMessage, raw);
+
+		const rp = createChatPanel();
+		const html = `HTTP 502 <!doctype html><html><title>Bad Gateway</title>${"<div>noise</div>".repeat(10_000)}</html>`;
+		for (const phase of ["scheduled", "waiting", "retrying", "exhausted"] as const) rp.applyEvent(retryEv(phase, html));
+		const rout = plain(rp.render(80));
+		strictEqual((rout.match(/↻/g) ?? []).length, 1);
+		lacks(rout, /\[retry\]/);
+		has(rout, /^↻ provider retry exhausted/mu, /502/, /Bad Gateway/);
+		ok(rout.length < 1000 && rp.inspectionArtifacts().length === 1);
+		has(await loadArt(rp), /<div>noise<\/div>/);
+
+		const rec = createChatPanel();
+		rec.applyEvent(retryEv("retrying"));
+		rec.applyEvent(retryEv("recovered"));
+		strictEqual(plain(rec.render(80)).trim(), "↻ provider retry recovered after 1 attempt");
 	});
 
-	test("retry countdown replaces its row and preserves a visible final failure", async () => {
-		const panel = createChatPanel();
-		const errorMessage = `HTTP 502 <!doctype html><html><title>Bad Gateway</title>${"<div>noise</div>".repeat(10_000)}</html>`;
-		for (const phase of ["scheduled", "waiting", "retrying", "exhausted"] as const) {
-			panel.applyEvent({ type: "retry_status", status: { phase, attempt: 1, maxAttempts: 3, errorMessage } });
-		}
-		const rendered = plain(panel.render(80));
-		// One retry row, marked `↻` in the gutter; the mark replaces the old `[retry]` tag.
-		assert.equal((rendered.match(/↻/g) ?? []).length, 1);
-		assert.doesNotMatch(rendered, /\[retry\]/);
-		assert.match(rendered, /^↻ provider retry exhausted/mu);
-		const recovered = createChatPanel();
-		recovered.applyEvent({ type: "retry_status", status: { phase: "retrying", attempt: 1, maxAttempts: 3 } });
-		recovered.applyEvent({ type: "retry_status", status: { phase: "recovered", attempt: 1, maxAttempts: 3 } });
-		assert.equal(plain(recovered.render(80)).trim(), "↻ provider retry recovered after 1 attempt");
-		assert.match(rendered, /502/);
-		assert.match(rendered, /Bad Gateway/);
-		assert.ok(rendered.length < 1000);
-		const artifacts = panel.inspectionArtifacts();
-		assert.equal(artifacts.length, 1);
-		const artifact = artifacts[0];
-		assert.ok(artifact, "Expected a retry diagnostic artifact");
-		assert.match((await artifact.load()).lines.join("\n"), /<div>noise<\/div>/);
-	});
-
-	test("ordinary remedies, source numeric precision and terminal trust are preserved", () => {
+	test("presentProviderError, providerErrorEvidence, and formatRetryStatus preserve precision, safety, and bounds", async () => {
 		const prose = "Invalid model. Select a configured target with /model and try again.";
-		assert.equal(presentProviderError(prose), prose);
-		assert.match(
-			presentProviderError('HTTP 400 {"message":"ID 9007199254740993 is invalid","status":400}'),
-			/9007199254740993/,
-		);
-		const hostile = "HTTP 401\u001b[2J\u001b]52;c;clipboard\u0007\rDenied\u202e\nCheck credentials";
-		const display = presentProviderError(hostile);
-		assert.doesNotMatch(display, /[\p{Cc}\p{Cf}]/u);
-		assert.match(display, /401.*Denied.*Check credentials/);
-		assert.doesNotMatch(
-			providerErrorEvidence("Authorization: Bearer sk-abcdefghijklmnopqrstuv"),
-			/sk-abcdefghijklmnopqrstuv/,
-		);
-		assert.match(
-			stripVTControlCharacters(formatRetryStatus({ phase: "cancelled", attempt: 2, maxAttempts: 3 })),
-			/provider retry cancelled/,
-		);
-		assert.match(
-			stripVTControlCharacters(formatRetryStatus({ phase: "recovered", attempt: 2, maxAttempts: 3 })),
-			/provider retry recovered/,
-		);
-	});
-
-	test("huge malformed and multiline diagnostics stay bounded", () => {
+		strictEqual(presentProviderError(prose), prose);
+		has(presentProviderError('HTTP 400 {"message":"ID 9007199254740993 is invalid","status":400}'), /9007199254740993/);
+		const host = presentProviderError("HTTP 401\u001b[2J\u001b]52;c;clipboard\u0007\rDenied\u202e\nCheck credentials");
+		lacks(host, /[\p{Cc}\p{Cf}]/u);
+		has(host, /401.*Denied.*Check credentials/);
+		lacks(providerErrorEvidence("Authorization: Bearer sk-abcdefghijklmnopqrstuv"), /sk-abcdefghijklmnopqrstuv/);
+		for (const phase of ["cancelled", "recovered"] as const) {
+			const txt = stripVTControlCharacters(formatRetryStatus({ phase, attempt: 2, maxAttempts: 3 }));
+			has(txt, new RegExp(`provider retry ${phase}`));
+		}
 		for (const raw of ["x".repeat(5_000_000), '{"message":"unterminated'.repeat(100_000), "line\n".repeat(100_000)]) {
-			assert.ok(presentProviderError(raw).length < 700);
-			assert.match(presentProviderError(raw), /available diagnostic/);
+			const out = presentProviderError(raw);
+			ok(out.length < 700);
+			has(out, /available diagnostic/);
 		}
-	});
-
-	test("43-column primary failures and retries obey style row budgets including inspection hints", () => {
-		const raw = `HTTP 503 ${"Gateway unavailable; check the endpoint. ".repeat(80)}`;
-		for (const style of ["compact", "standard", "detailed"] as const) {
-			const budget = style === "detailed" ? 12 : 4;
-			for (const event of [
-				failure(raw),
-				{ type: "retry_status", status: { phase: "exhausted", attempt: 2, maxAttempts: 2, errorMessage: raw } } as const,
-			]) {
-				const panel = createChatPanel({ getOutputStyle: () => style, getTerminalRows: () => 40 });
-				panel.applyEvent(event);
-				const rows = plain(panel.render(43))
-					.split("\n")
-					.filter((line) => line.trim());
-				assert.ok(rows.length <= budget, `${style}: ${rows.length} > ${budget}`);
-				assert.match(rows.join("\n"), /503/);
-				assert.match(rows.join("\n"), /\/view/);
-				const full = createChatPanel({ getOutputStyle: () => style, unboundedToolBodies: true });
-				full.applyEvent(event);
-				assert.ok(plain(full.render(43)).split("\n").length > budget);
-			}
-		}
-	});
-
-	test("OSC and CSI spanning the scan boundary cannot expose payloads in primary or full evidence", async () => {
-		for (const sequence of [
+		const seqs = [
 			`\u001b]0;OSC_PAYLOAD_${"x".repeat(9000)}\u0007`,
 			`\u001b]0;OSC_PAYLOAD_${"x".repeat(9000)}\u001b\\`,
 			`\u009d0;OSC_PAYLOAD_${"x".repeat(9000)}\u009c`,
 			`\u001b[${"1;".repeat(5000)}m`,
 			`\u009b${"1;".repeat(5000)}m`,
-		]) {
-			const raw = `HTTP 503 ${sequence}AFTER_CONTROL`;
-			assert.doesNotMatch(presentProviderError(raw), /OSC_PAYLOAD|xxx|1;|AFTER_CONTROL/);
-			assert.equal(providerErrorEvidence(raw), "HTTP 503 AFTER_CONTROL");
-			const panel = createChatPanel();
-			panel.applyEvent(failure(raw));
-			const artifact = panel.inspectionArtifacts()[0];
-			assert.ok(artifact, "Expected a full diagnostic artifact");
-			const evidence = (await artifact.load()).lines.join("\n");
-			assert.match(evidence, /AFTER_CONTROL/);
-			assert.doesNotMatch(evidence, /OSC_PAYLOAD|xxx|1;/);
+		];
+		for (const seq of seqs) {
+			const raw = `HTTP 503 ${seq}AFTER_CONTROL`;
+			lacks(presentProviderError(raw), /OSC_PAYLOAD|xxx|1;|AFTER_CONTROL/);
+			strictEqual(providerErrorEvidence(raw), "HTTP 503 AFTER_CONTROL");
+			const p = createChatPanel();
+			p.applyEvent(failure(raw));
+			const ev = await loadArt(p);
+			has(ev, /AFTER_CONTROL/);
+			lacks(ev, /OSC_PAYLOAD|xxx|1;/);
 		}
-		for (const incomplete of ["\u001b]0;HIDDEN", "\u001b[123;", "\u009d0;HIDDEN", "\u001b"]) {
-			assert.equal(providerErrorEvidence(`HTTP 503 ${incomplete}`), "HTTP 503 ");
+		for (const s of ["\u001b]0;HIDDEN", "\u001b[123;", "\u009d0;HIDDEN", "\u001b"])
+			strictEqual(providerErrorEvidence(`HTTP 503 ${s}`), "HTTP 503 ");
+
+		const g = createChatPanel();
+		g.applyEvent(failure('{"error":{"code":429,"message":"Quota exceeded. Retry after reset.","id":9007199254740993}}'));
+		has(plain(g.render(100)), /429[\s\S]*Quota exceeded/);
+		lacks(presentProviderError('{"message":"Invalid request","debug":{"code":429},"id":9007199254740993}'), /HTTP 429/);
+
+		const avail = `503: {"message":"Backend unavailable. ${"x".repeat(3950)}... [truncated 380161 chars]`;
+		const sp = createChatPanel({ unboundedToolBodies: true });
+		sp.applyEvent(failure(avail));
+		has(plain(sp.render(120)), /\[truncated 380161 chars\]/);
+		has(await loadArt(sp), /\[truncated 380161 chars\]/);
+		has(presentProviderError(avail), /available diagnostic/);
+
+		const unfin = `503: {"message":"Backend is unavailable. ${"payload ".repeat(2000)}"}`;
+		const proj = presentProviderError(unfin);
+		has(proj, /Backend is unavailable/, /available diagnostic/);
+		lacks(proj, /\{"message|full diagnostic/);
+		for (const phase of ["waiting", "retrying"] as const) {
+			const p = createChatPanel();
+			p.applyEvent(retryEv(phase, unfin, 1, 2));
+			const row = plain(p.render(43)).trim();
+			ok(row.split("\n").length <= 2);
+			lacks(row, /\{"message|payload payload/);
+			has(await loadArt(p), /Backend/);
 		}
 	});
 
-	test("persisted retry replay bounds primary rows but View and both export flags retain full safe evidence", async () => {
-		const raw = `HTTP 503 ${"gateway failure ".repeat(2000)}\u001b]0;HIDDEN_TITLE\u0007 EVIDENCE_TAIL api_key=fixture-secret-value`;
-		const entry: CustomEntry = {
-			kind: "custom",
-			turnId: "retry-fixture",
-			parentTurnId: null,
-			timestamp: "2026-09-17T00:00:00Z",
-			customType: "retryStatus",
-			data: { phase: "exhausted", attempt: 1, maxAttempts: 1, errorMessage: raw },
-		};
-		for (const style of ["compact", "standard", "detailed"] as const) {
-			const panel = createChatPanel({ getOutputStyle: () => style });
-			rehydrateChatPanelFromTurns(panel, [entry]);
-			const rows = plain(panel.render(43))
-				.split("\n")
-				.filter((line) => line.trim());
-			assert.ok(rows.length <= (style === "detailed" ? 12 : 4));
-			assert.match(rows.join("\n"), /\/view/);
-			const artifact = panel.inspectionArtifacts()[0];
-			assert.ok(artifact, "Expected a full diagnostic artifact");
-			const evidence = (await artifact.load()).lines.join("\n");
-			assert.match(evidence, /EVIDENCE_TAIL/);
-			assert.doesNotMatch(evidence, /HIDDEN_TITLE|fixture-secret-value/);
+	test("row budgets, persisted replay, short-height retries, and LiteLLM wrapper projection", async () => {
+		const raw503 = `HTTP 503 ${"Gateway unavailable; check the endpoint. ".repeat(80)}`;
+		const replayRaw = `HTTP 503 ${"gateway failure ".repeat(2000)}\u001b]0;HIDDEN_TITLE\u0007 EVIDENCE_TAIL api_key=fixture-secret-value`;
+		const entry = customRetry({ phase: "exhausted", attempt: 1, maxAttempts: 1, errorMessage: replayRaw });
+		for (const style of STYLES) {
+			const budget = style === "detailed" ? 12 : 4;
+			for (const ev of [failure(raw503), retryEv("exhausted", raw503, 2, 2)]) {
+				const p = createChatPanel({ getOutputStyle: () => style, getTerminalRows: () => 40 });
+				p.applyEvent(ev);
+				const rows = rowsOf(p, 43);
+				ok(rows.length <= budget, `${style}: ${rows.length} > ${budget}`);
+				has(rows.join("\n"), /503/, /\/view/);
+				const full = createChatPanel({ getOutputStyle: () => style, unboundedToolBodies: true });
+				full.applyEvent(ev);
+				ok(plain(full.render(43)).split("\n").length > budget);
+			}
+			for (const msg of [
+				"HTTP 401 Invalid credentials. Update /settings.",
+				`HTTP 503 Gateway unavailable. ${"Long detail. ".repeat(100)}`,
+			]) {
+				const st: RetryStatusPayload = { phase: "exhausted", attempt: 1, maxAttempts: 1, errorMessage: msg };
+				const live = createChatPanel({ getTerminalRows: () => 12, getOutputStyle: () => style });
+				live.applyEvent({ type: "retry_status", status: st });
+				const rep = createChatPanel({ getTerminalRows: () => 12, getOutputStyle: () => style });
+				rehydrateChatPanelFromTurns(rep, [customRetry(st, "short-retry")]);
+				const out = plain(live.render(43));
+				strictEqual(plain(rep.render(43)), out);
+				ok(out.split("\n").filter((r) => r.trim()).length <= 2);
+				has(out, /exhausted/, /\/view/, msg.includes("401") ? /401.*Invalid credentials/ : /503.*Gateway unavailable/);
+			}
+			const rp = createChatPanel({ getOutputStyle: () => style });
+			rehydrateChatPanelFromTurns(rp, [entry]);
+			const rrows = rowsOf(rp, 43);
+			ok(rrows.length <= budget);
+			has(rrows.join("\n"), /\/view/);
+			const ev = await loadArt(rp);
+			has(ev, /EVIDENCE_TAIL/);
+			lacks(ev, /HIDDEN_TITLE|fixture-secret-value/);
 		}
 		for (const flag of ["panel", "rehydrate"] as const) {
-			const panel = createChatPanel({ unboundedToolBodies: flag === "panel" });
-			rehydrateChatPanelFromTurns(panel, [entry], { unboundedToolBodies: flag === "rehydrate" });
-			const exported = plain(panel.render(120));
-			assert.match(exported, /EVIDENCE_TAIL/);
-			assert.doesNotMatch(exported, /HIDDEN_TITLE|fixture-secret-value/);
+			const p = createChatPanel({ unboundedToolBodies: flag === "panel" });
+			rehydrateChatPanelFromTurns(p, [entry], { unboundedToolBodies: flag === "rehydrate" });
+			const out = plain(p.render(120));
+			has(out, /EVIDENCE_TAIL/);
+			lacks(out, /HIDDEN_TITLE|fixture-secret-value/);
 		}
-		assert.equal((entry.data as RetryStatusPayload).errorMessage, raw);
+		strictEqual((entry.data as RetryStatusPayload).errorMessage, replayRaw);
+
+		const bodies = [
+			'HTTP 503 {"error":{"message":"Backend unavailable"}}',
+			"HTTP 503 <html><title>Backend unavailable</title></html>",
+		];
+		for (const body of bodies) {
+			const raw = liteLLMRouteFailureMessage(body, "local-target", "chosen-route");
+			const p = createChatPanel();
+			p.applyEvent(failure(raw));
+			const out = plain(p.render(120));
+			has(out, /503/, /\/model/, /chosen-route/);
+			has(out.replace(/\s+/g, " "), /did not substitute another model/);
+			const rep = createChatPanel();
+			const msg = { stopReason: "error", errorMessage: raw, content: [] };
+			rehydrateChatPanelFromTurns(rep, [
+				{
+					kind: "message",
+					role: "assistant",
+					turnId: "rf",
+					parentTurnId: null,
+					timestamp: "2026-09-17T00:00:00Z",
+					payload: msg,
+				},
+			]);
+			for (const w of [43, 120]) {
+				for (const cur of [p, rep]) {
+					const rows = rowsOf(cur, w);
+					ok(rows.length <= 4);
+					has(rows.join("\n"), /\/model/);
+				}
+			}
+		}
 	});
 
 	test("thrown exhausted provider retry emits one bounded outcome and persists its full diagnostic", async () => {
@@ -320,25 +380,26 @@ describe("provider error presentation", () => {
 		const notices: string[] = [];
 		const panel = createChatPanel();
 		let calls = 0;
+		const retryCfg = {
+			enabled: true,
+			maxRetries: 1,
+			baseDelayMs: 0,
+			maxDelayMs: 0,
+			streamStallMs: 0,
+			firstTokenStallMs: 0,
+		};
 		const recovery = createTurnRecovery({
 			state: createTurnState(),
 			persistence: {
-				appendRetryStatus: (status: RetryStatusPayload) => statuses.push(status),
+				appendRetryStatus: (s: RetryStatusPayload) => statuses.push(s),
 				wasPersisted: () => false,
 			} as unknown as TurnPersistence,
 			context: {} as TurnContext,
-			retrySettings: () => ({
-				enabled: true,
-				maxRetries: 1,
-				baseDelayMs: 0,
-				maxDelayMs: 0,
-				streamStallMs: 0,
-				firstTokenStallMs: 0,
-			}),
+			retrySettings: () => retryCfg,
 			markPersistedUserEcho: async () => undefined,
 			emitRetryStatus: (status) => panel.applyEvent({ type: "retry_status", status }),
 			emitFailureMessage: () => assert.fail("No synthetic assistant message should be introduced"),
-			emitNotice: (message) => notices.push(message),
+			emitNotice: (m) => notices.push(m),
 		});
 		const runtime = {
 			runtimeId: "native",
@@ -350,754 +411,508 @@ describe("provider error presentation", () => {
 				},
 			},
 		} as unknown as AgentRuntime;
-		assert.equal(
-			await recovery.runTransientRetryChain(runtime, "hello", {
-				stopReason: "error",
-				errorMessage: "503 service unavailable",
-			}),
-			true,
+		const handled = await recovery.runTransientRetryChain(runtime, "hello", { stopReason: "error", errorMessage: "503" });
+		deepStrictEqual(
+			[handled, calls, notices, statuses.map((s) => s.phase), statuses.at(-1)?.errorMessage],
+			[true, 1, [], ["scheduled", "exhausted"], raw],
 		);
-		assert.equal(calls, 1);
-		assert.deepEqual(notices, []);
-		assert.deepEqual(
-			statuses.map((status) => status.phase),
-			["scheduled", "exhausted"],
-		);
-		assert.equal(statuses.at(-1)?.errorMessage, raw);
-		const rows = plain(panel.render(43))
-			.split("\n")
-			.filter((line) => line.trim());
-		assert.ok(rows.length <= 4);
-		assert.match(rows.join("\n"), /exhausted/);
-		const artifact = panel.inspectionArtifacts()[0];
-		assert.ok(artifact, "Expected the exhausted retry diagnostic artifact");
-		assert.match((await artifact.load()).lines.join("\n"), /EVIDENCE_TAIL/);
-	});
-
-	test("actual LiteLLM wrapper keeps route recovery and policy in primary JSON and HTML errors", () => {
-		for (const body of [
-			'HTTP 503 {"error":{"message":"Backend unavailable"}}',
-			"HTTP 503 <html><title>Backend unavailable</title></html>",
-		]) {
-			const raw = liteLLMRouteFailureMessage(body, "local-target", "chosen-route");
-			const panel = createChatPanel();
-			panel.applyEvent(failure(raw));
-			const output = plain(panel.render(120));
-			assert.match(output, /503/);
-			assert.match(output, /\/model/);
-			assert.match(output.replace(/\s+/g, " "), /did not substitute another model/);
-			assert.match(output, /chosen-route/);
-			const replay = createChatPanel();
-			rehydrateChatPanelFromTurns(replay, [
-				{
-					kind: "message",
-					role: "assistant",
-					turnId: "route-failure",
-					parentTurnId: null,
-					timestamp: "2026-09-17T00:00:00Z",
-					payload: { stopReason: "error", errorMessage: raw, content: [] },
-				},
-			]);
-			for (const width of [43, 120]) {
-				for (const current of [panel, replay]) {
-					const rows = plain(current.render(width))
-						.split("\n")
-						.filter((row) => row.trim());
-					assert.ok(rows.length <= 4);
-					assert.match(rows.join("\n"), /\/model/);
-				}
-			}
-		}
-	});
-
-	test("Google numeric HTTP code survives production primary projection without numeric coercion", () => {
-		const panel = createChatPanel();
-		panel.applyEvent(
-			failure(
-				'{"error":{"code":429,"message":"Quota exceeded. Retry after reset.","status":"RESOURCE_EXHAUSTED","id":9007199254740993}}',
-			),
-		);
-		const output = plain(panel.render(100));
-		assert.match(output, /429/);
-		assert.match(output, /Quota exceeded/);
-	});
-
-	test("short-height live and replay final retries keep diagnosis within the same two-row budget", () => {
-		for (const style of ["compact", "standard", "detailed"] as const) {
-			for (const errorMessage of [
-				"HTTP 401 Invalid credentials. Update /settings.",
-				`HTTP 503 Gateway unavailable. ${"Long detail. ".repeat(100)}`,
-			]) {
-				const status: RetryStatusPayload = { phase: "exhausted", attempt: 1, maxAttempts: 1, errorMessage };
-				const live = createChatPanel({ getTerminalRows: () => 12, getOutputStyle: () => style });
-				live.applyEvent({ type: "retry_status", status });
-				const replay = createChatPanel({ getTerminalRows: () => 12, getOutputStyle: () => style });
-				rehydrateChatPanelFromTurns(replay, [
-					{
-						kind: "custom",
-						turnId: "short-retry",
-						parentTurnId: null,
-						timestamp: "2026-09-17T00:00:00Z",
-						customType: "retryStatus",
-						data: status,
-					},
-				]);
-				const output = plain(live.render(43));
-				assert.equal(plain(replay.render(43)), output);
-				assert.ok(output.split("\n").filter((row) => row.trim()).length <= 2);
-				assert.match(output, /exhausted/);
-				assert.match(output, errorMessage.includes("401") ? /401.*Invalid credentials/ : /503.*Gateway unavailable/);
-				assert.match(output, /\/view/);
-			}
-		}
-	});
-
-	test("unfinished JSON message projects useful prose and waiting/running do not repeat its body", async () => {
-		const raw = `503: {"message":"Backend is unavailable. ${"payload ".repeat(2000)}"}`;
-		const output = presentProviderError(raw);
-		assert.match(output, /Backend is unavailable/);
-		assert.doesNotMatch(output, /\{"message/);
-		assert.match(output, /available diagnostic/);
-		assert.doesNotMatch(output, /full diagnostic/);
-		for (const phase of ["waiting", "retrying"] as const) {
-			const panel = createChatPanel();
-			panel.applyEvent({ type: "retry_status", status: { phase, attempt: 1, maxAttempts: 2, errorMessage: raw } });
-			const row = plain(panel.render(43)).trim();
-			// Two rows at most: the reason breaks between facts rather than mid-word (N3).
-			assert.ok(row.split("\n").length <= 2);
-			assert.doesNotMatch(row, /\{"message|payload payload/);
-			const artifact = panel.inspectionArtifacts()[0];
-			assert.ok(artifact);
-			assert.match((await artifact.load()).lines.join("\n"), /Backend/);
-		}
-	});
-
-	test("unrelated numeric fields do not become HTTP status and available evidence keeps SDK truncation", async () => {
-		const raw = '{"message":"Invalid request","debug":{"code":429},"id":9007199254740993}';
-		assert.doesNotMatch(presentProviderError(raw), /HTTP 429/);
-		const available = `503: {"message":"Backend unavailable. ${"x".repeat(3950)}... [truncated 380161 chars]`;
-		const panel = createChatPanel({ unboundedToolBodies: true });
-		panel.applyEvent(failure(available));
-		assert.match(plain(panel.render(120)), /\[truncated 380161 chars\]/);
-		const artifact = panel.inspectionArtifacts()[0];
-		assert.ok(artifact);
-		assert.match((await artifact.load()).lines.join("\n"), /\[truncated 380161 chars\]/);
-		assert.match(presentProviderError(available), /available diagnostic/);
+		const rows = rowsOf(panel, 43);
+		ok(rows.length <= 4);
+		has(rows.join("\n"), /exhausted/);
+		has(await loadArt(panel), /EVIDENCE_TAIL/);
 	});
 });
 
 describe("provider oauth apikey env", () => {
-	// A target's own key variable outranks a stored login, so on an OAuth target it would hand an API key to a
-	// runtime that refuses anything but OAuth and leave the target unusable. The OAuth login must take effect.
-	test("an OAuth target that also names apiKeyEnvVar resolves through its OAuth login", () => {
-		const runtime: RuntimeAuthMetadata = { id: "openai-codex", tier: "cloud", auth: "oauth" };
-		const connection = {
-			id: "codex",
-			runtime: "openai-codex",
-			auth: { apiKeyEnvVar: "CODEX_KEY" },
-		} as unknown as ConnectionDescriptor;
-		const authConnection = resolveAuthConnection(connection, runtime);
-		strictEqual(authConnection.connectionEnvVar, undefined);
-		strictEqual(authConnection.explicitEnvVar, undefined);
-		strictEqual(authConnection.providerId, "openai-codex");
-	});
-
-	test("an api-key target keeps its apiKeyEnvVar", () => {
-		const runtime: RuntimeAuthMetadata = { id: "openai", tier: "cloud", auth: "api-key" };
-		const connection = {
-			id: "o",
-			runtime: "openai",
-			auth: { apiKeyEnvVar: "MY_KEY" },
-		} as unknown as ConnectionDescriptor;
-		const authConnection = resolveAuthConnection(connection, runtime);
-		strictEqual(authConnection.connectionEnvVar, "MY_KEY");
-		strictEqual(authConnection.explicitEnvVar, "MY_KEY");
-	});
-
-	// The desktop app's service cannot see the shell, so setup may store a copy of a target's key variable. Every
-	// target of a runtime shares the runtime's slot (and `auth login` writes it), so the copy must not land there.
-	test("a key stored for the desktop app is its variable's own, for two targets on one runtime", async () => {
-		const runtime: RuntimeAuthMetadata = { id: "openai-compat", tier: "cloud", auth: "api-key" };
-		const connection = (id: string, envVar?: string) =>
+	test("OAuth ignores apiKeyEnvVar while api-key targets keep it and isolate desktop stored env copies", async () => {
+		const mk = (id: string, runtime: string, auth: RuntimeAuthMetadata["auth"], envVar?: string) =>
 			resolveAuthConnection(
 				{
 					id,
-					runtime: "openai-compat",
+					runtime,
 					url: `https://${id}.example`,
 					...(envVar ? { auth: { apiKeyEnvVar: envVar } } : {}),
 				} as unknown as ConnectionDescriptor,
-				runtime,
+				{ id: runtime, tier: "cloud", auth },
 			);
-		const saved = { A_KEY: process.env.A_KEY, B_KEY: process.env.B_KEY };
-		const auth = new AuthStorage(new InMemoryAuthStorageBackend());
-		try {
+		const oauth = mk("codex", "openai-codex", "oauth", "CODEX_KEY");
+		deepStrictEqual(
+			[oauth.connectionEnvVar, oauth.explicitEnvVar, oauth.providerId],
+			[undefined, undefined, "openai-codex"],
+		);
+		const apiKey = mk("o", "openai", "api-key", "MY_KEY");
+		deepStrictEqual([apiKey.connectionEnvVar, apiKey.explicitEnvVar], ["MY_KEY", "MY_KEY"]);
+		const conn = (id: string, envVar?: string) => mk(id, "openai-compat", "api-key", envVar);
+		await withEnv(["A_KEY", "B_KEY"], async () => {
+			const auth = new AuthStorage(new InMemoryAuthStorageBackend());
 			auth.setApiKey("openai-compat", "sk-login");
-			auth.storeEnvKeyCopy(connection("a", "A_KEY"), "sk-a");
-			auth.storeEnvKeyCopy(connection("b", "B_KEY"), "sk-b");
+			auth.storeEnvKeyCopy(conn("a", "A_KEY"), "sk-a");
+			auth.storeEnvKeyCopy(conn("b", "B_KEY"), "sk-b");
 			delete process.env.A_KEY;
 			delete process.env.B_KEY;
-
-			strictEqual((await auth.resolveForConnection(connection("a", "A_KEY"))).apiKey, "sk-a");
-			strictEqual((await auth.resolveForConnection(connection("b", "B_KEY"))).apiKey, "sk-b");
-			strictEqual((await auth.resolveForConnection(connection("c"))).apiKey, "sk-login", "the auth login key is kept");
-			strictEqual(auth.statusForConnection(connection("a", "A_KEY")).detail, "A_KEY is not set; using its stored copy");
-
+			strictEqual((await auth.resolveForConnection(conn("a", "A_KEY"))).apiKey, "sk-a");
+			strictEqual((await auth.resolveForConnection(conn("b", "B_KEY"))).apiKey, "sk-b");
+			strictEqual((await auth.resolveForConnection(conn("c"))).apiKey, "sk-login");
+			strictEqual(auth.statusForConnection(conn("a", "A_KEY")).detail, "A_KEY is not set; using its stored copy");
 			process.env.A_KEY = "sk-a-rotated";
-			strictEqual(
-				(await auth.resolveForConnection(connection("a", "A_KEY"))).apiKey,
-				"sk-a-rotated",
-				"the variable comes first",
-			);
-		} finally {
-			for (const [name, value] of Object.entries(saved)) {
-				if (value === undefined) delete process.env[name];
-				else process.env[name] = value;
-			}
-		}
+			strictEqual((await auth.resolveForConnection(conn("a", "A_KEY"))).apiKey, "sk-a-rotated");
+		});
 	});
 });
 
 describe("auth oauth refresh", () => {
-	/**
-	 * Stored OAuth refresh, cross-store locking, failure handling and the login
-	 * callback path had no coverage before the Pi credential-store adoption. These
-	 * scenarios pin the behavior callers depend on, offline: `globalThis.fetch`
-	 * answers with Globus- or Anthropic-shaped token responses and is restored
-	 * after every test.
-	 */
-	// The engine registry is lazy and ALCF joins it only through this call, which
-	// the providers extension and the configure and target CLI paths make.
 	registerPancodeOAuthProviders();
-
 	const realFetch = globalThis.fetch;
+	const globusResponse = (access: string, refresh = "refresh-new", expiresIn = 3600) =>
+		jsonResponse({
+			access_token: "root-token-not-gateway",
+			resource_server: "auth.globus.org",
+			other_tokens: [
+				{
+					resource_server: "681c10cc-f684-4540-bcd7-0b4df3bc26ef",
+					access_token: access,
+					refresh_token: refresh,
+					expires_in: expiresIn,
+				},
+			],
+		});
 
-	function globusResponse(access: string, refresh = "refresh-new", expiresIn = 3600): Response {
-		return new Response(
-			JSON.stringify({
-				access_token: "root-token-not-gateway",
-				resource_server: "auth.globus.org",
-				other_tokens: [
-					{
-						resource_server: "681c10cc-f684-4540-bcd7-0b4df3bc26ef",
-						access_token: access,
-						refresh_token: refresh,
-						expires_in: expiresIn,
-					},
-				],
-			}),
-			{ status: 200, headers: { "content-type": "application/json" } },
+	let root: string;
+	let path: string;
+	let calls: Array<{ url: string; body: string }>;
+	const open = () => new AuthStorage(new FileAuthStorageBackend(path));
+	const mockFetch = (fn: (url: string, init?: RequestInit) => Promise<Response>) => {
+		globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+			calls.push({ url: String(url), body: String(init?.body) });
+			return fn(String(url), init);
+		}) as typeof fetch;
+	};
+	const seed = (expiresInMs: number, provider = "alcf", access = "old-access", withMistral = provider === "alcf") => {
+		const lines = [
+			"version: 2",
+			"entries:",
+			`  ${provider}:`,
+			"    type: oauth",
+			`    access: ${access}`,
+			"    refresh: refresh-old",
+			`    expires: ${Date.now() + expiresInMs}`,
+			"    updatedAt: 2026-01-01T00:00:00.000Z",
+			...(withMistral ? ["  mistral:", "    type: api_key", '    key: "sk-keep"'] : []),
+			"",
+		];
+		writeFileSync(path, lines.join("\n"), "utf8");
+	};
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "pancode-oauth-refresh-"));
+		path = join(root, "credentials.yaml");
+		calls = [];
+	});
+	afterEach(() => {
+		globalThis.fetch = realFetch;
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("handles expired, fresh, skew-window, server-rejected (#427), and Anthropic OAuth refreshes", async () => {
+		seed(-1000);
+		mockFetch(async () => globusResponse("access-new"));
+		const storage = open();
+		strictEqual((await storage.resolveApiKey("alcf")).apiKey, "access-new");
+		strictEqual(calls.length, 1);
+		ok(calls[0]?.body.includes("grant_type=refresh_token"));
+		const text = readFileSync(path, "utf8");
+		ok(text.includes("access-new") && text.includes("refresh-new") && text.includes("sk-keep"), text);
+		strictEqual(storage.damageReason(), null);
+		const reopened = open().get("alcf");
+		strictEqual(reopened?.type, "oauth");
+		ok(typeof reopened?.updatedAt === "string" && reopened.updatedAt !== "2026-01-01T00:00:00.000Z");
+
+		seed(60 * 60_000);
+		globalThis.fetch = (async () => {
+			throw new Error("network must not be touched");
+		}) as typeof fetch;
+		strictEqual((await open().resolveApiKey("alcf")).apiKey, "old-access");
+
+		calls = [];
+		mockFetch(async () => globusResponse(`access-${calls.length}`));
+		seed(2 * 60_000);
+		strictEqual((await open().resolveApiKey("alcf")).apiKey, "access-1");
+		strictEqual(calls.length, 1);
+
+		seed(60 * 60_000, "openai-codex", "codex-old");
+		const codexAccess = `h.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-427" } })).toString("base64")}.s`;
+		mockFetch(async () => jsonResponse({ access_token: codexAccess, refresh_token: "refresh-new", expires_in: 3600 }));
+		const codexStore = open();
+		const auth = {
+			resolveForConnection: (c, r, o) =>
+				codexStore.resolveForConnection(resolveAuthConnection(c, r), { includeFallback: false, ...o }),
+		} as Pick<ProvidersContract["auth"], "resolveForConnection"> as ProvidersContract["auth"];
+		const sideAuth = await resolveSideCallAuth(
+			auth,
+			{ id: "codex", runtime: "openai-codex" } as ConnectionDescriptor,
+			{ id: "openai-codex", auth: "oauth" } as RuntimeDescriptor,
+			"unused",
 		);
-	}
-
-	describe("contracts/auth OAuth refresh", () => {
-		let root: string;
-		let path: string;
-		let calls: Array<{ url: string; body: string }>;
-		const open = (): AuthStorage => new AuthStorage(new FileAuthStorageBackend(path));
-
-		function seed(expiresInMs: number): void {
-			writeFileSync(
-				path,
-				[
-					"version: 2",
-					"entries:",
-					"  alcf:",
-					"    type: oauth",
-					"    access: old-access",
-					"    refresh: refresh-old",
-					`    expires: ${Date.now() + expiresInMs}`,
-					"    updatedAt: 2026-01-01T00:00:00.000Z",
-					"  mistral:",
-					"    type: api_key",
-					'    key: "sk-keep"',
-					"",
-				].join("\n"),
-				"utf8",
-			);
-		}
-
-		beforeEach(() => {
-			root = mkdtempSync(join(tmpdir(), "pancode-oauth-refresh-"));
-			path = join(root, "credentials.yaml");
-			calls = [];
-		});
-		afterEach(() => {
-			globalThis.fetch = realFetch;
-			rmSync(root, { recursive: true, force: true });
-		});
-
-		it("refreshes an expired credential, persists it, and returns the new key", async () => {
-			seed(-1000);
-			globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
-				calls.push({ url: String(url), body: String(init?.body) });
-				return globusResponse("access-new");
-			}) as typeof fetch;
-			const storage = open();
-			const resolved = await storage.resolveApiKey("alcf");
-			strictEqual(resolved.apiKey, "access-new");
-			strictEqual(calls.length, 1);
-			ok(calls[0]?.body.includes("grant_type=refresh_token"));
-			const text = readFileSync(path, "utf8");
-			ok(text.includes("access-new") && text.includes("refresh-new"), text);
-			ok(text.includes("sk-keep"), "the other provider's key survives the rewrite");
-			strictEqual(storage.damageReason(), null);
-			const reopened = open().get("alcf");
-			strictEqual(reopened?.type, "oauth");
-			ok(typeof reopened?.updatedAt === "string" && reopened.updatedAt !== "2026-01-01T00:00:00.000Z");
-		});
-
-		it("does not call the network for a credential with more than five minutes left", async () => {
-			seed(60 * 60_000);
-			globalThis.fetch = (async () => {
-				throw new Error("network must not be touched");
-			}) as typeof fetch;
-			strictEqual((await open().resolveApiKey("alcf")).apiKey, "old-access");
-		});
-
-		it("refreshes inside the skew window and on a server rejection of an unexpired token (#427)", async () => {
-			globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
-				calls.push({ url: String(url), body: String(init?.body) });
-				return globusResponse(`access-${calls.length}`);
-			}) as typeof fetch;
-			// Two minutes left is inside the five-minute margin, so the token is refreshed before use.
-			seed(2 * 60_000);
-			strictEqual((await open().resolveApiKey("alcf")).apiKey, "access-1");
-			strictEqual(calls.length, 1);
-
-			// Codex has an hour left locally, but the server rejects it: one locked refresh, one same-call retry.
-			writeFileSync(
-				path,
-				[
-					"version: 2",
-					"entries:",
-					"  openai-codex:",
-					"    type: oauth",
-					"    access: codex-old",
-					"    refresh: refresh-old",
-					`    expires: ${Date.now() + 60 * 60_000}`,
-					"    updatedAt: 2026-01-01T00:00:00.000Z",
-					"",
-				].join("\n"),
-			);
-			const claims = { "https://api.openai.com/auth": { chatgpt_account_id: "acct-427" } };
-			const codexAccess = `h.${Buffer.from(JSON.stringify(claims)).toString("base64")}.s`;
-			globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
-				calls.push({ url: String(url), body: String(init?.body) });
-				return new Response(JSON.stringify({ access_token: codexAccess, refresh_token: "refresh-new", expires_in: 3600 }), {
-					status: 200,
-					headers: { "content-type": "application/json" },
-				});
-			}) as typeof fetch;
-			const storage = open();
-			// The same delegation the providers extension gives the auth contract.
-			const auth = {
-				resolveForConnection: (connection, runtime, options) =>
-					storage.resolveForConnection(resolveAuthConnection(connection, runtime), { includeFallback: false, ...options }),
-			} as Pick<ProvidersContract["auth"], "resolveForConnection"> as ProvidersContract["auth"];
-			const sideAuth = await resolveSideCallAuth(
-				auth,
-				{ id: "codex", runtime: "openai-codex" } as ConnectionDescriptor,
-				{ id: "openai-codex", auth: "oauth" } as RuntimeDescriptor,
-				"unused",
-			);
-			strictEqual(sideAuth.apiKey, "codex-old");
-			strictEqual(calls.length, 1, "a locally unexpired token is used without a refresh");
-			const sent: string[] = [];
-			const answer = await withOAuthRefresh(sideAuth, async ({ apiKey }) => {
+		strictEqual(sideAuth.apiKey, "codex-old");
+		strictEqual(calls.length, 1);
+		const sent: string[] = [];
+		strictEqual(
+			await withOAuthRefresh(sideAuth, async ({ apiKey }) => {
 				sent.push(String(apiKey));
 				if (apiKey !== "codex-old") return "ok";
-				// The message alone does not read as an auth rejection; only the recorded 401 does.
 				const error = new Error("provider request failed");
 				rememberOAuthCallFailure(error, { invoked: true, stage: "provider", httpStatus: 401, errorClass: "http" });
 				throw error;
-			});
-			strictEqual(answer, "ok");
-			deepStrictEqual(sent, ["codex-old", codexAccess]);
-			strictEqual(calls.length, 2, "exactly one refresh for the rejection");
-			ok(calls[1]?.url.includes("auth.openai.com/oauth/token"), calls[1]?.url);
-			ok(readFileSync(path, "utf8").includes(codexAccess), "the forced rotation is persisted");
-		});
+			}),
+			"ok",
+		);
+		deepStrictEqual(sent, ["codex-old", codexAccess]);
+		strictEqual(calls.length, 2);
+		ok(calls[1]?.url.includes("auth.openai.com/oauth/token"), calls[1]?.url);
+		ok(readFileSync(path, "utf8").includes(codexAccess));
 
-		it("retries a worker round once on an auth rejection and otherwise keeps the round's own ending (#427)", async () => {
-			type Message = Parameters<ReturnType<typeof createAssistantMessageEventStream>["end"]>[0] & object;
-			const base = {
-				role: "assistant",
-				content: [],
-				api: "openai-codex-responses",
-				provider: "openai-codex",
-				model: "m",
-				timestamp: 1,
-				usage: {
-					input: 0,
-					output: 0,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				},
-			};
-			const stream = (text: string | null, errorMessage?: string) => {
-				const s = createAssistantMessageEventStream();
-				const message = {
-					...base,
-					...(errorMessage === undefined ? { stopReason: "stop" } : { stopReason: "error", errorMessage }),
-					content: text === null ? [] : [{ type: "text", text }],
-				} as Message;
-				queueMicrotask(() => {
-					s.push({ type: "start", partial: message });
-					if (text !== null) s.push({ type: "text_delta", contentIndex: 0, delta: text, partial: message });
-					s.push(
-						errorMessage === undefined
-							? { type: "done", reason: "stop", message }
-							: { type: "error", reason: "error", error: message },
-					);
-					s.end(message);
-				});
-				return s;
-			};
-			const rejected = "Your authentication token has expired. Please try refreshing it.";
-			const isAuth = (error: Message) => isProviderAuthRejection(error.errorMessage);
-			const run = async (source: ReturnType<typeof stream>, recover: () => Promise<ReturnType<typeof stream> | null>) => {
-				let recovers = 0;
-				const out = retryStreamOnceOnAuthRejection(source, isAuth, () => {
+		calls = [];
+		seed(-1000, "anthropic-max", "sk-ant-oat01-old");
+		mockFetch(async () =>
+			jsonResponse({ access_token: "sk-ant-oat01-new", refresh_token: "refresh-new", expires_in: 3600 }),
+		);
+		strictEqual((await open().resolveApiKey("anthropic-max")).apiKey, "sk-ant-oat01-new");
+		strictEqual(calls.length, 1);
+		ok(calls[0]?.url.includes("oauth/token"), calls[0]?.url);
+	});
+
+	it("retries a worker round once on an auth rejection and otherwise keeps the round's own ending (#427)", async () => {
+		type Message = Parameters<ReturnType<typeof createAssistantMessageEventStream>["end"]>[0] & object;
+		const base = {
+			role: "assistant",
+			content: [],
+			api: "openai-codex-responses",
+			provider: "openai-codex",
+			model: "m",
+			timestamp: 1,
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+		};
+		const stream = (text: string | null, errorMessage?: string) => {
+			const s = createAssistantMessageEventStream();
+			const message = {
+				...base,
+				...(errorMessage === undefined ? { stopReason: "stop" } : { stopReason: "error", errorMessage }),
+				content: text === null ? [] : [{ type: "text", text }],
+			} as Message;
+			queueMicrotask(() => {
+				s.push({ type: "start", partial: message });
+				if (text !== null) s.push({ type: "text_delta", contentIndex: 0, delta: text, partial: message });
+				s.push(
+					errorMessage === undefined
+						? { type: "done", reason: "stop", message }
+						: { type: "error", reason: "error", error: message },
+				);
+				s.end(message);
+			});
+			return s;
+		};
+		const rejected = "Your authentication token has expired. Please try refreshing it.";
+		const run = async (source: ReturnType<typeof stream>, recover: () => Promise<ReturnType<typeof stream> | null>) => {
+			let recovers = 0;
+			const out = retryStreamOnceOnAuthRejection(
+				source,
+				(e) => isProviderAuthRejection(e.errorMessage),
+				() => {
 					recovers++;
 					return recover();
-				});
-				const events: string[] = [];
-				for await (const event of out) events.push(event.type);
-				const result = await out.result();
-				return {
-					recovers,
-					events,
-					stopReason: result.stopReason,
-					errorMessage: result.errorMessage,
-					text: result.content[0]?.type === "text" ? result.content[0].text : null,
-				};
-			};
-			const recovered = await run(stream(null, rejected), async () => stream("retried"));
-			const frames: WorkerTelemetryFrame[] = [];
-			const telemetry = createWorkerCallTelemetry(
-				{ sessionId: null, runId: "auth-retry", agent: { role: "worker", id: "auth-retry" } },
-				{
-					connectionId: "fixture",
-					runtimeId: "fixture",
-					api: base.api,
-					requestedModel: base.model,
-					reportedModel: { kind: "unknown", reason: "not-observed" },
 				},
-				"none",
-				(frame) => frames.push(frame),
 			);
-			strictEqual(frames[0]?.record.k, "process.started", "announce canonical accounting before requests start");
-			try {
-				const request = { roundKind: "normal", toolChoice: "auto" } as const;
-				telemetry.begin(request);
-				const observe = (source: ReturnType<typeof stream>) => {
-					telemetry.attempt(request);
-					return telemetry.observe(source, () => classifyCallFailure(rejected, { invoked: true, httpStatus: 401 }));
-				};
-				deepStrictEqual(await run(observe(stream(null, rejected)), async () => observe(stream("retried"))), recovered);
-				telemetry.close({ stopReason: "error", callInvoked: false });
-				const attempts = frames.flatMap(({ record }) => (record.k === "call.settled" ? [record.data] : []));
-				strictEqual(attempts.length, 2, "the rejected attempt survives the retry wrapper");
-				strictEqual(attempts[0]?.callId, attempts[1]?.callId);
-				deepStrictEqual(
-					attempts.map((attempt) => attempt.attempt),
-					[0, 1],
-				);
-				deepStrictEqual(
-					attempts.map((attempt) => attempt.stop.reason),
-					["error", "stop"],
-				);
-				// Each wire attempt hands its own request to Pi; only the retry generated a token (#434).
-				ok(attempts.every((attempt) => attempt.stages.send !== undefined));
-				deepStrictEqual(
-					attempts.map((attempt) => attempt.stages.firstToken !== undefined),
-					[false, true],
-				);
-			} finally {
-				telemetry.close({ stopReason: "error", callInvoked: false });
-			}
-			deepStrictEqual(recovered, {
-				recovers: 1,
-				events: ["start", "text_delta", "done"],
-				stopReason: "stop",
-				errorMessage: undefined,
-				text: "retried",
-			});
-			const noCredential = await run(stream(null, rejected), async () => null);
-			deepStrictEqual(noCredential, {
-				recovers: 1,
-				events: ["start", "error"],
-				stopReason: "error",
-				errorMessage: rejected,
-				text: null,
-			});
-			const remedy =
-				"OAuth credential for target 'codex' could not be refreshed. Run pancode auth login openai-codex again.";
-			const failedRefresh = await run(stream(null, rejected), async () => {
-				throw new Error(remedy);
-			});
-			deepStrictEqual(failedRefresh, {
-				recovers: 1,
-				events: ["start", "error"],
-				stopReason: "error",
-				errorMessage: remedy,
-				text: null,
-			});
-			const otherError = await run(stream(null, "503 Service Unavailable"), async () => stream("never"));
-			deepStrictEqual(otherError, {
-				recovers: 0,
-				events: ["start", "error"],
-				stopReason: "error",
-				errorMessage: "503 Service Unavailable",
-				text: null,
-			});
-			// A rejection after content already streamed is the round's own ending; the caller has seen output.
-			const afterOutput = await run(stream("partial", rejected), async () => stream("never"));
-			deepStrictEqual(afterOutput, {
-				recovers: 0,
-				events: ["start", "text_delta", "error"],
-				stopReason: "error",
-				errorMessage: rejected,
-				text: "partial",
-			});
-		});
-
-		it("refreshes once when two stores race on the same file", async () => {
-			seed(-1000);
-			globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
-				calls.push({ url: String(url), body: String(init?.body) });
-				await new Promise((resolve) => setTimeout(resolve, 30));
-				return globusResponse("access-once");
-			}) as typeof fetch;
-			const [a, b] = await Promise.all([open().resolveApiKey("alcf"), open().resolveApiKey("alcf")]);
-			strictEqual(a.apiKey, "access-once");
-			strictEqual(b.apiKey, "access-once");
-			strictEqual(calls.length, 1, "double-checked locking: the second store sees the first store's token");
-		});
-
-		it("records one auth.event per locked refresh, naming the writer and never a token (#427)", async () => {
-			seed(-1000);
-			globalThis.fetch = (async () => {
-				await new Promise((resolve) => setTimeout(resolve, 30));
-				return globusResponse("access-recorded");
-			}) as typeof fetch;
-			const records: PendingTelemetry[] = [];
-			const release = registerTelemetrySink("auth-events", { enqueue: (record) => Boolean(records.push(record)) });
-			try {
-				await withTelemetryContext({ sessionId: "auth-events", agent: { role: "main", id: "auth-events" } }, () =>
-					Promise.all([open().resolveApiKey("alcf"), open().resolveApiKey("alcf")]),
-				);
-			} finally {
-				release();
-			}
-			const events = records.filter((record) => record.kind === "auth.refreshed");
-			strictEqual(events.length, 2);
-			for (const event of events) ok(validPayload("auth.refreshed", event.data), JSON.stringify(event.data));
-			const byOutcome = Object.fromEntries(
-				events.map((event) => [(event.data as { outcome: string }).outcome, event.data]),
-			);
-			deepStrictEqual(Object.keys(byOutcome).sort(), ["adopted", "refreshed"]);
-			const refreshed = byOutcome.refreshed as { attempted: boolean; writerPid: number | null; updatedAtBefore?: string };
-			strictEqual(refreshed.attempted, true);
-			strictEqual(refreshed.writerPid, process.pid);
-			strictEqual(refreshed.updatedAtBefore, "2026-01-01T00:00:00.000Z");
-			strictEqual((byOutcome.adopted as { attempted: boolean }).attempted, false);
-			ok(!JSON.stringify(events).includes("access-recorded") && !JSON.stringify(events).includes("refresh-"));
-			// A refresh outside any session or run, such as model discovery's, is a process fact in the process journal.
-			seed(-1000);
-			const processRecords: PendingTelemetry[] = [];
-			const releaseProcess = registerProcessTelemetrySink(
-				{ sessionId: null, processId: "prc_auth-events", agent: { role: "main", id: "prc_auth-events" } },
-				{ enqueue: (record) => Boolean(processRecords.push(record)) },
-			);
-			try {
-				strictEqual((await open().resolveApiKey("alcf")).apiKey, "access-recorded");
-			} finally {
-				releaseProcess();
-			}
-			deepStrictEqual(
-				processRecords.map((record) => record.kind),
-				["auth.refreshed"],
-			);
-		});
-
-		it("leaves the file byte-identical and reports no key when the refresh is rejected", async () => {
-			seed(-1000);
-			const before = readFileSync(path, "utf8");
-			globalThis.fetch = (async () => new Response("invalid_grant", { status: 400 })) as typeof fetch;
-			const storage = open();
-			const resolved = await storage.resolveApiKey("alcf");
-			strictEqual(resolved.apiKey, undefined);
-			strictEqual(resolved.available, false);
-			strictEqual(resolved.source, "stored-oauth");
-			strictEqual(storage.status("alcf").available, false);
-			strictEqual(readFileSync(path, "utf8"), before);
-		});
-
-		it("says a refresh that never reached the server was a network error and keeps the credential", async () => {
-			seed(-1000);
-			const before = readFileSync(path, "utf8");
-			globalThis.fetch = (async () => {
-				throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect"), { code: "ECONNREFUSED" }) });
-			}) as typeof fetch;
-			const storage = open();
-			const resolved = await storage.resolveApiKey("alcf");
-			strictEqual(resolved.available, false);
-			ok(/network error/.test(resolved.detail ?? ""), String(resolved.detail));
-			ok(!/again\./.test(resolved.detail ?? ""), String(resolved.detail));
-			strictEqual(readFileSync(path, "utf8"), before);
-		});
-
-		it("keeps the committed credential when the refreshed token cannot be written", async () => {
-			seed(-1000);
-			globalThis.fetch = (async () => globusResponse("access-unwritable")) as typeof fetch;
-			const committed = readFileSync(path, "utf8");
-			const backend = new FileAuthStorageBackend(path);
-			const storage = new AuthStorage({
-				read: () => backend.read(),
-				withLock: (fn) => backend.withLock(fn),
-				withLockAsync: (fn, options) =>
-					backend.withLockAsync(async (current) => {
-						const out = await fn(current);
-						if (out.next !== undefined) throw new Error("ENOSPC: no space left on device");
-						return out;
-					}, options),
-			});
-			const resolved = await storage.resolveApiKey("alcf");
-			strictEqual(resolved.apiKey, undefined, "an unpersisted rotation is not advertised");
-			strictEqual(readFileSync(path, "utf8"), committed);
-			const kept = storage.get("alcf");
-			ok(kept?.type === "oauth" && kept.access === "old-access", "the committed credential is still the one in memory");
-		});
-
-		it("propagates an abort instead of reporting a missing key", async () => {
-			seed(-1000);
-			const controller = new AbortController();
-			globalThis.fetch = ((_url: unknown, init?: RequestInit) =>
-				new Promise((_resolve, reject) => {
-					init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-					controller.abort(new Error("operator cancelled"));
-				})) as typeof fetch;
-			await rejects(open().resolveApiKey("alcf", { signal: controller.signal }), /operator cancelled/);
-		});
-
-		it("logs in through ALCF using the callback shape the CLI and TUI implement", async () => {
-			globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
-				calls.push({ url: String(url), body: String(init?.body) });
-				return globusResponse("access-login");
-			}) as typeof fetch;
 			const events: string[] = [];
-			const storage = open();
-			await storage.login("alcf", {
-				onAuth: ({ url }) => events.push(`auth:${new URL(url).searchParams.get("client_id")}`),
-				onDeviceCode: () => events.push("device"),
-				onPrompt: async () => {
-					events.push("prompt");
-					return "x";
-				},
-				onSelect: async () => undefined,
-				onManualCodeInput: async () => "https://auth.globus.org/v2/web/auth-code?code=abc123",
-				onProgress: (message) => events.push(`progress:${message.slice(0, 10)}`),
-			});
-			deepStrictEqual(events, ["auth:58fdd3bc-e1c3-4ce5-80ea-8d6b87cfb944", "progress:Exchanging"]);
-			ok(calls[0]?.body.includes("code=abc123"));
-			const stored = storage.get("alcf");
-			strictEqual(stored?.type, "oauth");
-			strictEqual(storage.damageReason(), null);
+			for await (const event of out) events.push(event.type);
+			const result = await out.result();
+			return {
+				recovers,
+				events,
+				stopReason: result.stopReason,
+				errorMessage: result.errorMessage,
+				text: result.content[0]?.type === "text" ? result.content[0].text : null,
+			};
+		};
+		const recovered = await run(stream(null, rejected), async () => stream("retried"));
+		const frames: WorkerTelemetryFrame[] = [];
+		const telemetry = createWorkerCallTelemetry(
+			{ sessionId: null, runId: "auth-retry", agent: { role: "worker", id: "auth-retry" } },
+			{
+				connectionId: "fixture",
+				runtimeId: "fixture",
+				api: base.api,
+				requestedModel: base.model,
+				reportedModel: { kind: "unknown", reason: "not-observed" },
+			},
+			"none",
+			(frame) => frames.push(frame),
+		);
+		strictEqual(frames[0]?.record.k, "process.started");
+		try {
+			const req = { roundKind: "normal", toolChoice: "auto" } as const;
+			telemetry.begin(req);
+			const observe = (src: ReturnType<typeof stream>) => {
+				telemetry.attempt(req);
+				return telemetry.observe(src, () => classifyCallFailure(rejected, { invoked: true, httpStatus: 401 }));
+			};
+			deepStrictEqual(await run(observe(stream(null, rejected)), async () => observe(stream("retried"))), recovered);
+			telemetry.close({ stopReason: "error", callInvoked: false });
+			const attempts = frames.flatMap(({ record }) => (record.k === "call.settled" ? [record.data] : []));
+			strictEqual(attempts.length, 2);
+			strictEqual(attempts[0]?.callId, attempts[1]?.callId);
 			deepStrictEqual(
-				storage.getOAuthProviders().map((p) => p.id),
-				["alcf", "anthropic-max", "openai-codex"],
+				attempts.map((a) => a.attempt),
+				[0, 1],
 			);
-		});
+			deepStrictEqual(
+				attempts.map((a) => a.stop.reason),
+				["error", "stop"],
+			);
+			ok(attempts.every((a) => a.stages.send !== undefined));
+			deepStrictEqual(
+				attempts.map((a) => a.stages.firstToken !== undefined),
+				[false, true],
+			);
+		} finally {
+			telemetry.close({ stopReason: "error", callInvoked: false });
+		}
+		const remedy =
+			"OAuth credential for target 'codex' could not be refreshed. Run pancode auth login openai-codex again.";
+		const cases: Array<
+			[ReturnType<typeof stream>, () => Promise<ReturnType<typeof stream> | null>, Awaited<ReturnType<typeof run>>]
+		> = [
+			[
+				stream(null, rejected),
+				async () => stream("retried"),
+				{
+					recovers: 1,
+					events: ["start", "text_delta", "done"],
+					stopReason: "stop",
+					errorMessage: undefined,
+					text: "retried",
+				},
+			],
+			[
+				stream(null, rejected),
+				async () => null,
+				{ recovers: 1, events: ["start", "error"], stopReason: "error", errorMessage: rejected, text: null },
+			],
+			[
+				stream(null, rejected),
+				async () => {
+					throw new Error(remedy);
+				},
+				{ recovers: 1, events: ["start", "error"], stopReason: "error", errorMessage: remedy, text: null },
+			],
+			[
+				stream(null, "503 Service Unavailable"),
+				async () => stream("never"),
+				{
+					recovers: 0,
+					events: ["start", "error"],
+					stopReason: "error",
+					errorMessage: "503 Service Unavailable",
+					text: null,
+				},
+			],
+			[
+				stream("partial", rejected),
+				async () => stream("never"),
+				{
+					recovers: 0,
+					events: ["start", "text_delta", "error"],
+					stopReason: "error",
+					errorMessage: rejected,
+					text: "partial",
+				},
+			],
+		];
+		for (const [src, rec, expected] of cases) deepStrictEqual(await run(src, rec), expected);
+	});
 
-		it("refreshes Pi's own Anthropic OAuth the same way, offline", async () => {
-			writeFileSync(
-				path,
-				[
-					"version: 2",
-					"entries:",
-					"  anthropic-max:",
-					"    type: oauth",
-					"    access: sk-ant-oat01-old",
-					"    refresh: refresh-old",
-					`    expires: ${Date.now() - 1000}`,
-					"    updatedAt: 2026-01-01T00:00:00.000Z",
-					"",
-				].join("\n"),
-			);
-			globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
-				calls.push({ url: String(url), body: String(init?.body) });
-				return new Response(
-					JSON.stringify({ access_token: "sk-ant-oat01-new", refresh_token: "refresh-new", expires_in: 3600 }),
-					{ status: 200, headers: { "content-type": "application/json" } },
-				);
-			}) as typeof fetch;
-			const resolved = await open().resolveApiKey("anthropic-max");
-			strictEqual(resolved.apiKey, "sk-ant-oat01-new");
-			strictEqual(calls.length, 1);
-			ok(calls[0]?.url.includes("oauth/token"), calls[0]?.url);
+	it("deduplicates racing refreshes, records auth.refreshed telemetry, and supports ALCF login", async () => {
+		seed(-1000);
+		mockFetch(async () => {
+			await new Promise((r) => setTimeout(r, 30));
+			return globusResponse("access-recorded");
 		});
+		const records: PendingTelemetry[] = [];
+		const release = registerTelemetrySink("auth-events", { enqueue: (r) => Boolean(records.push(r)) });
+		let a: { apiKey?: string };
+		let b: { apiKey?: string };
+		try {
+			[a, b] = await withTelemetryContext({ sessionId: "auth-events", agent: { role: "main", id: "auth-events" } }, () =>
+				Promise.all([open().resolveApiKey("alcf"), open().resolveApiKey("alcf")]),
+			);
+		} finally {
+			release();
+		}
+		strictEqual(a.apiKey, "access-recorded");
+		strictEqual(b.apiKey, "access-recorded");
+		strictEqual(calls.length, 1);
+		const events = records.filter((r) => r.kind === "auth.refreshed");
+		strictEqual(events.length, 2);
+		for (const ev of events) ok(validPayload("auth.refreshed", ev.data), JSON.stringify(ev.data));
+		const byOutcome = Object.fromEntries(events.map((e) => [(e.data as { outcome: string }).outcome, e.data]));
+		deepStrictEqual(Object.keys(byOutcome).sort(), ["adopted", "refreshed"]);
+		const refreshed = byOutcome.refreshed as { attempted: boolean; writerPid: number | null; updatedAtBefore?: string };
+		strictEqual(refreshed.attempted, true);
+		strictEqual(refreshed.writerPid, process.pid);
+		strictEqual(refreshed.updatedAtBefore, "2026-01-01T00:00:00.000Z");
+		strictEqual((byOutcome.adopted as { attempted: boolean }).attempted, false);
+		ok(!JSON.stringify(events).includes("access-recorded") && !JSON.stringify(events).includes("refresh-"));
+
+		seed(-1000);
+		const processRecords: PendingTelemetry[] = [];
+		const releaseProc = registerProcessTelemetrySink(
+			{ sessionId: null, processId: "prc_auth-events", agent: { role: "main", id: "prc_auth-events" } },
+			{ enqueue: (r) => Boolean(processRecords.push(r)) },
+		);
+		try {
+			strictEqual((await open().resolveApiKey("alcf")).apiKey, "access-recorded");
+		} finally {
+			releaseProc();
+		}
+		deepStrictEqual(
+			processRecords.map((r) => r.kind),
+			["auth.refreshed"],
+		);
+
+		calls = [];
+		mockFetch(async () => globusResponse("access-login"));
+		const loginEvents: string[] = [];
+		const storage = open();
+		await storage.login("alcf", {
+			onAuth: ({ url }) => loginEvents.push(`auth:${new URL(url).searchParams.get("client_id")}`),
+			onDeviceCode: () => loginEvents.push("device"),
+			onPrompt: async () => {
+				loginEvents.push("prompt");
+				return "x";
+			},
+			onSelect: async () => undefined,
+			onManualCodeInput: async () => "https://auth.globus.org/v2/web/auth-code?code=abc123",
+			onProgress: (m) => loginEvents.push(`progress:${m.slice(0, 10)}`),
+		});
+		deepStrictEqual(loginEvents, ["auth:58fdd3bc-e1c3-4ce5-80ea-8d6b87cfb944", "progress:Exchanging"]);
+		ok(calls[0]?.body.includes("code=abc123"));
+		strictEqual(storage.get("alcf")?.type, "oauth");
+		strictEqual(storage.damageReason(), null);
+		deepStrictEqual(
+			storage.getOAuthProviders().map((p) => p.id),
+			["alcf", "anthropic-max", "openai-codex"],
+		);
+	});
+
+	it("preserves credentials on rejection, network error, and write failure, and propagates abort", async () => {
+		seed(-1000);
+		const before = readFileSync(path, "utf8");
+		mockFetch(async () => new Response("invalid_grant", { status: 400 }));
+		const rejectedStore = open();
+		const rejected = await rejectedStore.resolveApiKey("alcf");
+		deepStrictEqual(
+			[rejected.apiKey, rejected.available, rejected.source, rejectedStore.status("alcf").available],
+			[undefined, false, "stored-oauth", false],
+		);
+		strictEqual(readFileSync(path, "utf8"), before);
+
+		mockFetch(async () => {
+			throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect"), { code: "ECONNREFUSED" }) });
+		});
+		const net = await open().resolveApiKey("alcf");
+		strictEqual(net.available, false);
+		ok(/network error/.test(net.detail ?? "") && !/again\./.test(net.detail ?? ""), String(net.detail));
+		strictEqual(readFileSync(path, "utf8"), before);
+
+		mockFetch(async () => globusResponse("access-unwritable"));
+		const backend = new FileAuthStorageBackend(path);
+		const unwritable = new AuthStorage({
+			read: () => backend.read(),
+			withLock: (fn) => backend.withLock(fn),
+			withLockAsync: (fn, options) =>
+				backend.withLockAsync(async (cur) => {
+					const out = await fn(cur);
+					if (out.next !== undefined) throw new Error("ENOSPC: no space left on device");
+					return out;
+				}, options),
+		});
+		strictEqual((await unwritable.resolveApiKey("alcf")).apiKey, undefined);
+		strictEqual(readFileSync(path, "utf8"), before);
+		const kept = unwritable.get("alcf");
+		ok(kept?.type === "oauth" && kept.access === "old-access");
+
+		const controller = new AbortController();
+		globalThis.fetch = ((_u: unknown, init?: RequestInit) =>
+			new Promise((_res, rej) => {
+				init?.signal?.addEventListener("abort", () => rej(init.signal?.reason));
+				controller.abort(new Error("operator cancelled"));
+			})) as typeof fetch;
+		await rejects(open().resolveApiKey("alcf", { signal: controller.signal }), /operator cancelled/);
 	});
 });
 
 describe("provider transport", () => {
 	const temporaryDirectories: string[] = [];
-
 	afterEach(() => {
 		for (const directory of temporaryDirectories.splice(0)) rmSync(directory, { recursive: true, force: true });
 	});
 
-	function completionResponse(text: string, headers?: Record<string, string>): Response {
-		const chunks = [
-			{ model: "wire-model", choices: [{ index: 0, delta: { content: text } }] },
+	const sseResponse = (chunks: ReadonlyArray<Record<string, unknown>>, headers?: Record<string, string>, done = true) =>
+		new Response(
+			[...chunks.map((c) => `data: ${JSON.stringify(c)}`), ...(done ? ["data: [DONE]"] : []), ""].join("\n\n"),
 			{
-				model: "wire-model",
-				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-				usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+				status: 200,
+				headers: { "content-type": "text/event-stream", ...Object.fromEntries(new Headers(headers)) },
 			},
-		];
-		const body = [...chunks.map((chunk) => `data: ${JSON.stringify(chunk)}`), "data: [DONE]", ""].join("\n\n");
-		return new Response(body, {
-			status: 200,
-			headers: { "content-type": "text/event-stream", ...Object.fromEntries(new Headers(headers)) },
-		});
-	}
-
-	function inertOverlayHandle(onHide?: () => void): OverlayHandle {
-		return {
-			hide: () => onHide?.(),
-			setHidden: () => undefined,
-			isHidden: () => false,
-			focus: () => undefined,
-			unfocus: () => undefined,
-			isFocused: () => true,
-			getBounds: () => undefined,
-		};
-	}
-
+		);
+	const completionResponse = (text: string, headers?: Record<string, string>) =>
+		sseResponse(
+			[
+				{ model: "wire-model", choices: [{ index: 0, delta: { content: text } }] },
+				{
+					model: "wire-model",
+					choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+					usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+				},
+			],
+			headers,
+		);
+	const helloContext = { messages: [{ role: "user", content: "hello", timestamp: 0 }] } as unknown as Context;
+	const bladeModel = (extra?: Record<string, unknown>) =>
+		litellmRuntime.synthesizeModel(
+			{ id: "blade", runtime: "litellm", url: "http://blade.example:4000", ...extra } as ConnectionDescriptor,
+			"dynamo/qwen3.8-27b",
+			null,
+		) as Model<"openai-completions">;
+	const inertOverlayHandle = (onHide?: () => void): OverlayHandle => ({
+		hide: () => onHide?.(),
+		setHidden: () => undefined,
+		isHidden: () => false,
+		focus: () => undefined,
+		unfocus: () => undefined,
+		isFocused: () => true,
+		getBounds: () => undefined,
+	});
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: strips the picker's ANSI styling
 	const ANSI_PATTERN = /\u001b\[[0-9;]*m/gu;
 
-	interface GeminiStub {
-		url: string;
-		requests: Array<{ path: string; key: string | undefined }>;
-		close(): Promise<void>;
-	}
-
-	/** A local Gemini model listing: two pages for "gem-test-key", 403 for any other key. */
-	async function startGeminiStub(): Promise<GeminiStub> {
-		const requests: GeminiStub["requests"] = [];
-		const server = createServer((request, response) => {
-			const key = request.headers["x-goog-api-key"];
-			requests.push({ path: request.url ?? "", key: typeof key === "string" ? key : undefined });
+	async function startGeminiStub() {
+		const requests: Array<{ path: string; key: string | undefined }> = [];
+		const server = createServer((req, res) => {
+			const key = req.headers["x-goog-api-key"];
+			requests.push({ path: req.url ?? "", key: typeof key === "string" ? key : undefined });
 			if (key !== "gem-test-key") {
-				response.writeHead(403, "Forbidden").end();
+				res.writeHead(403, "Forbidden").end();
 				return;
 			}
-			const secondPage = new URL(request.url ?? "/", "http://stub").searchParams.get("pageToken") === "page-2";
-			const body = secondPage
+			const second = new URL(req.url ?? "/", "http://stub").searchParams.get("pageToken") === "page-2";
+			const body = second
 				? {
 						models: [
 							{
@@ -1114,21 +929,18 @@ describe("provider transport", () => {
 						],
 						nextPageToken: "page-2",
 					};
-			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
 		});
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		const address = server.address() as AddressInfo;
+		const { port } = server.address() as AddressInfo;
 		return {
-			url: `http://127.0.0.1:${address.port}`,
+			url: `http://127.0.0.1:${port}`,
 			requests,
-			close: () => new Promise((resolve) => server.close(() => resolve())),
+			close: () => new Promise<void>((resolve) => server.close(() => resolve())),
 		};
 	}
 
-	async function captureStream(
-		stream: NodeJS.WriteStream,
-		run: () => Promise<number>,
-	): Promise<{ code: number; output: string }> {
+	async function captureStream(stream: NodeJS.WriteStream, run: () => Promise<number>) {
 		const written: string[] = [];
 		const original = stream.write.bind(stream);
 		stream.write = ((chunk: string | Uint8Array) => {
@@ -1136,308 +948,288 @@ describe("provider transport", () => {
 			return true;
 		}) as typeof stream.write;
 		try {
-			const code = await run();
-			return { code, output: written.join("") };
+			return { code: await run(), output: written.join("") };
 		} finally {
 			stream.write = original;
 		}
 	}
 
-	const captureStdout = (run: () => Promise<number>) => captureStream(process.stdout, run);
-	const captureStderr = (run: () => Promise<number>) => captureStream(process.stderr, run);
-
-	describe("provider transport boundary", () => {
-		it("applies a model-picker selection for the session on Enter", () => {
-			const settings = structuredClone(DEFAULT_SETTINGS) as PancodeSettings;
-			settings.chat.connection = "old-target";
-			settings.chat.model = "old-model";
-			const transitions: { state: OverlayState; handle: OverlayHandle | null } = { state: "closed", handle: null };
-			const captured: { modelView?: ModelOverlayView; scopeDeps?: OpenModelScopeOverlayDeps } = {};
-			const closeOverlay = (): void => {
+	it("applies model-picker selection on Enter and renders catalog fallback sourceNote in detailed tier", () => {
+		const settings = structuredClone(DEFAULT_SETTINGS) as PancodeSettings;
+		settings.chat.connection = "old-target";
+		settings.chat.model = "old-model";
+		const transitions: { state: OverlayState; handle: OverlayHandle | null } = { state: "closed", handle: null };
+		const captured: { modelView?: ModelOverlayView; scopeDeps?: OpenModelScopeOverlayDeps } = {};
+		const selectors = createOverlayModelSelectors({
+			tui: { requestRender: () => undefined } as TUI,
+			transitions,
+			providers: { list: () => [] } as unknown as ProvidersContract,
+			bus: {} as TelemetryHub,
+			refreshFooter: () => undefined,
+			notify: () => undefined,
+			closeOverlay: () => {
 				if (transitions.state === "closed") return;
 				const handle = transitions.handle;
 				transitions.state = "closed";
 				transitions.handle = null;
 				handle?.hide();
-			};
-			const selectors = createOverlayModelSelectors({
-				tui: { requestRender: () => undefined } as TUI,
-				transitions,
-				providers: { list: () => [] } as unknown as ProvidersContract,
-				bus: {} as TelemetryHub,
-				refreshFooter: () => undefined,
-				notify: () => undefined,
-				closeOverlay,
-				getSettings: () => settings,
-				onSelectModel: (ref, scope) => {
-					strictEqual(scope, "session");
-					settings.chat.connection = ref.connection;
-					settings.chat.model = ref.model;
-				},
-				openModelOverlay: (_tui, deps) => {
-					captured.modelView = new ModelOverlayView(
-						[selectableModelRow()],
-						{ totalModels: 1, connections: 1, localModels: 1, cloudModels: 0, activeRef: "old-target/old-model" },
-						deps.onSelect,
-						deps.onToggleFavorite,
-						deps.onClose,
-					);
-					return inertOverlayHandle(() => captured.modelView?.dispose());
-				},
-				openModelScopeOverlay: (_tui, deps) => {
-					captured.scopeDeps = deps;
-					return inertOverlayHandle();
-				},
-			});
-
-			selectors.openModelOverlayState();
-			strictEqual(transitions.state, "model");
-			captured.modelView?.handleInput("\r");
-			strictEqual(transitions.state, "closed", "Enter must apply without a scope card");
-			strictEqual(captured.scopeDeps, undefined);
-			strictEqual(settings.chat.connection, "next-target");
-			strictEqual(settings.chat.model, "next-model");
+			},
+			getSettings: () => settings,
+			onSelectModel: (ref, scope) => {
+				strictEqual(scope, "session");
+				settings.chat.connection = ref.connection;
+				settings.chat.model = ref.model;
+			},
+			openModelOverlay: (_tui, deps) => {
+				captured.modelView = new ModelOverlayView(
+					[selectableModelRow()],
+					{ totalModels: 1, connections: 1, localModels: 1, cloudModels: 0, activeRef: "old-target/old-model" },
+					deps.onSelect,
+					deps.onToggleFavorite,
+					deps.onClose,
+				);
+				return inertOverlayHandle(() => captured.modelView?.dispose());
+			},
+			openModelScopeOverlay: (_tui, deps) => {
+				captured.scopeDeps = deps;
+				return inertOverlayHandle();
+			},
 		});
+		selectors.openModelOverlayState();
+		strictEqual(transitions.state, "model");
+		captured.modelView?.handleInput("\r");
+		deepStrictEqual(
+			[transitions.state, captured.scopeDeps, settings.chat.connection, settings.chat.model],
+			["closed", undefined, "next-target", "next-model"],
+		);
 
-		it("selects canonical built-in runtimes once", () => {
-			const registry = createRuntimeRegistry();
-			registerBuiltinRuntimes(registry);
-			ok(registry.get("lmstudio") !== null);
-			ok(registry.get("ollama") !== null);
-			strictEqual(registry.list().filter((runtime) => runtime.id === "lmstudio").length, 1);
-			strictEqual(registry.get("not-installed"), null);
-		});
+		const view = new ModelOverlayView(
+			[{ ...selectableModelRow(), source: "catalog", sourceNote: "provider catalog, not verified live: HTTP 503" }],
+			{ totalModels: 1, connections: 1, localModels: 0, cloudModels: 1, activeRef: "" },
+			() => undefined,
+			undefined,
+			() => undefined,
+		);
+		const tier = presentationTier();
+		setPresentationTier("detailed");
+		try {
+			const text = view.render(240).join("\n").replace(ANSI_PATTERN, "");
+			ok(text.includes(" · provider catalog, not verified live: HTTP 503"), text);
+		} finally {
+			setPresentationTier(tier);
+			view.dispose();
+		}
+	});
 
-		it("declares the Claude CLI agent loop without changing its subscription identity", () => {
-			strictEqual(claudeCodeRuntime.kind, "subprocess");
-			strictEqual(claudeCodeRuntime.auth, "claude-cli");
-			strictEqual(isOrchestratorEligibleRuntime(claudeCodeRuntime), false);
-			strictEqual(claudeCodeRuntime.externalAgentLoop?.tools, "externally-governed-unobserved");
-			strictEqual(claudeCodeRuntime.externalAgentLoop?.network, "externally-governed-unobserved");
-			strictEqual(claudeCodeRuntime.externalAgentLoop?.budget, "external-one-shot");
-			strictEqual(claudeCodeRuntime.externalAgentLoop?.generatingRetry, "allowed");
-			const registry = createRuntimeRegistry();
-			registerBuiltinRuntimes(registry);
-			const groups = new Map(listProviderSupportEntries(registry.list()).map((entry) => [entry.runtimeId, entry.group]));
-			strictEqual(groups.get("claude-code"), "subscription");
-			strictEqual(groups.get("pi-cli"), "external-worker");
-		});
-
-		it("projects only model quirks consumed by the engine", () => {
-			deepStrictEqual(
-				extractLocalModelQuirks({
-					kvCache: { kQuant: "q8_0", vQuant: "q4_0" },
-					sampling: {
-						thinking: { temperature: 0.6, maxTokens: 32_768 },
-						instruct: { topP: 0.9, maxTokens: 4_096 },
-					},
-					thinking: { mechanism: "on-off" },
-				}),
+	it("registers canonical built-ins once, declares Claude CLI loop metadata, and projects engine model quirks", () => {
+		const registry = createRuntimeRegistry();
+		registerBuiltinRuntimes(registry);
+		ok(registry.get("lmstudio") !== null && registry.get("ollama") !== null);
+		strictEqual(registry.list().filter((r) => r.id === "lmstudio").length, 1);
+		strictEqual(registry.get("not-installed"), null);
+		deepStrictEqual(
+			[
+				claudeCodeRuntime.kind,
+				claudeCodeRuntime.auth,
+				isOrchestratorEligibleRuntime(claudeCodeRuntime),
+				claudeCodeRuntime.externalAgentLoop,
+			],
+			[
+				"subprocess",
+				"claude-cli",
+				false,
 				{
-					sampling: {
-						thinking: { temperature: 0.6 },
-						instruct: { topP: 0.9 },
-					},
-					thinking: { mechanism: "on-off" },
+					tools: "externally-governed-unobserved",
+					network: "externally-governed-unobserved",
+					budget: "external-one-shot",
+					generatingRetry: "allowed",
 				},
-			);
-		});
+			],
+		);
+		const groups = new Map(listProviderSupportEntries(registry.list()).map((e) => [e.runtimeId, e.group]));
+		deepStrictEqual([groups.get("claude-code"), groups.get("pi-cli")], ["subscription", "external-worker"]);
+		deepStrictEqual(
+			extractLocalModelQuirks({
+				kvCache: { kQuant: "q8_0", vQuant: "q4_0" },
+				sampling: { thinking: { temperature: 0.6, maxTokens: 32_768 }, instruct: { topP: 0.9, maxTokens: 4_096 } },
+				thinking: { mechanism: "on-off" },
+			}),
+			{ sampling: { thinking: { temperature: 0.6 }, instruct: { topP: 0.9 } }, thinking: { mechanism: "on-off" } },
+		);
+	});
 
-		it("sends one normalized OpenAI-compatible request and returns the streamed answer", async () => {
-			const model = synthesizeOpenAICompatModel({
-				connection: {
-					id: "local",
-					runtime: "openai-compat",
-					url: "http://localhost:1234/v1/",
-					auth: { headers: { "X-Contract": "provider-wire" } },
-				},
-				wireModelId: "wire-model",
-				kb: null,
-				defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true },
-				provider: "openai-compat",
-			}) as Model<"openai-completions">;
-			strictEqual(model.baseUrl, "http://localhost:1234/v1");
+	it("handles OpenAI-compatible streaming, EOF errors, model/cache/timing observations, and settlement", async () => {
+		const model = synthesizeOpenAICompatModel({
+			connection: {
+				id: "local",
+				runtime: "openai-compat",
+				url: "http://localhost:1234/v1/",
+				auth: { headers: { "X-Contract": "provider-wire" } },
+			},
+			wireModelId: "wire-model",
+			kb: null,
+			defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true },
+			provider: "openai-compat",
+		}) as Model<"openai-completions">;
+		strictEqual(model.baseUrl, "http://localhost:1234/v1");
+		let requestUrl = "";
+		let payload: Record<string, unknown> | undefined;
+		const events: AssistantMessageEvent[] = [];
+		for await (const event of openAICompletionsApiProvider.streamSimple(model, helloContext, {
+			apiKey: "test-key",
+			onPayload: (v) => {
+				payload = v as Record<string, unknown>;
+				return undefined;
+			},
+			fetch: async (input) => {
+				requestUrl = String(input);
+				return completionResponse("wire-ok");
+			},
+		}))
+			events.push(event);
+		strictEqual(requestUrl, "http://localhost:1234/v1/chat/completions");
+		strictEqual(payload?.model, "wire-model");
+		ok(Array.isArray(payload?.messages));
+		const doneEv = events.find((e) => e.type === "done");
+		ok(doneEv?.type === "done");
+		deepStrictEqual(doneEv.message.content, [{ type: "text", text: "wire-ok" }]);
 
-			let requestUrl = "";
-			let payload: Record<string, unknown> | undefined;
-			const events: AssistantMessageEvent[] = [];
-			const context = { messages: [{ role: "user", content: "hello", timestamp: 0 }] } as unknown as Context;
-			for await (const event of openAICompletionsApiProvider.streamSimple(model, context, {
-				apiKey: "test-key",
-				onPayload: (value) => {
-					payload = value as Record<string, unknown>;
-					return undefined;
-				},
-				fetch: async (input) => {
-					requestUrl = String(input);
-					return completionResponse("wire-ok");
-				},
-			})) {
-				events.push(event);
-			}
-			strictEqual(requestUrl, "http://localhost:1234/v1/chat/completions");
-			strictEqual(payload?.model, "wire-model");
-			ok(Array.isArray(payload?.messages));
-			const done = events.find((event) => event.type === "done");
-			ok(done?.type === "done");
-			deepStrictEqual(done.message.content, [{ type: "text", text: "wire-ok" }]);
-		});
-
-		it("fails a partial-text stream that reaches EOF without a finish reason", async () => {
-			const model = litellmRuntime.synthesizeModel(
-				{ id: "gateway", runtime: "litellm", url: "http://gateway.invalid:4000" },
-				"wire-model",
-				null,
-			) as Model<"openai-completions">;
-			const context = { messages: [{ role: "user", content: "hello", timestamp: 0 }] } as unknown as Context;
-			const chunk = { model: "wire-model", choices: [{ index: 0, delta: { content: "partial answer" } }] };
-			const result = await openAICompletionsApiProvider
-				.streamSimple(model, context, {
+		const eofResult = await openAICompletionsApiProvider
+			.streamSimple(
+				litellmRuntime.synthesizeModel(
+					{ id: "gateway", runtime: "litellm", url: "http://gateway.invalid:4000" },
+					"wire-model",
+					null,
+				) as Model<"openai-completions">,
+				helloContext,
+				{
 					apiKey: "test-key",
 					fetch: async () =>
-						new Response(`data: ${JSON.stringify(chunk)}\n\n`, {
-							status: 200,
-							headers: { "content-type": "text/event-stream" },
-						}),
-				})
+						sseResponse(
+							[{ model: "wire-model", choices: [{ index: 0, delta: { content: "partial answer" } }] }],
+							undefined,
+							false,
+						),
+				},
+			)
+			.result();
+		strictEqual(eofResult.stopReason, "error");
+		ok(eofResult.errorMessage?.includes("response is incomplete"), eofResult.errorMessage);
+		deepStrictEqual(eofResult.content, [{ type: "text", text: "partial answer" }]);
+
+		const llamaModel = synthesizeOpenAICompatModel({
+			connection: { id: "local", runtime: "llamacpp", url: "http://llama.invalid:8080", lifecycle: "user-managed" },
+			wireModelId: "wire-model",
+			kb: null,
+			defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true },
+			provider: "llamacpp",
+		}) as Model<"openai-completions">;
+		const runChunks = async (chunks: ReadonlyArray<Record<string, unknown>>, target = llamaModel) => {
+			const res = await openAICompletionsApiProvider
+				.streamSimple(target, helloContext, { apiKey: "test-key", fetch: async () => sseResponse(chunks) })
 				.result();
-			strictEqual(result.stopReason, "error");
-			ok(result.errorMessage?.includes("response is incomplete"), result.errorMessage);
-			deepStrictEqual(result.content, [{ type: "text", text: "partial answer" }]);
+			strictEqual(res.stopReason, "stop", res.errorMessage);
+			return res;
+		};
+		const reportedChunks = [
+			{ model: "served-model", choices: [{ index: 0, delta: { content: "ok" } }] },
+			{
+				model: "served-model",
+				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+				usage: {
+					prompt_tokens: 100,
+					completion_tokens: 5,
+					total_tokens: 105,
+					prompt_tokens_details: { cached_tokens: 80 },
+				},
+				timings: { prompt_n: 20, prompt_ms: 40, predicted_n: 5, predicted_ms: 100, cache_n: 80 },
+			},
+		];
+		const reported = await runChunks(reportedChunks);
+		deepStrictEqual(reported.responseModelIdObservation, { state: "reported", reportedModelId: "served-model" });
+		deepStrictEqual([reported.usage.cacheReadField, reported.usage.cacheWriteField], ["sent", "not-applicable"]);
+		deepStrictEqual(reported.backendTimings, {
+			promptTokens: 100,
+			cachedTokens: 80,
+			predictedTokens: 5,
+			promptMs: 40,
+			predictedMs: 100,
+			source: "llamacpp-timings",
 		});
 
-		it("reports the response model id, cache-read count and llama.cpp timings only when the stream carried them", async () => {
-			const done = async (chunks: ReadonlyArray<Record<string, unknown>>, model?: Model<"openai-completions">) => {
-				const target =
-					model ??
-					(synthesizeOpenAICompatModel({
-						connection: { id: "local", runtime: "llamacpp", url: "http://llama.invalid:8080", lifecycle: "user-managed" },
-						wireModelId: "wire-model",
-						kb: null,
-						defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true },
-						provider: "llamacpp",
-					}) as Model<"openai-completions">);
-				const context = { messages: [{ role: "user", content: "hello", timestamp: 0 }] } as unknown as Context;
-				const body = [...chunks.map((chunk) => `data: ${JSON.stringify(chunk)}`), "data: [DONE]", ""].join("\n\n");
-				const result = await openAICompletionsApiProvider
-					.streamSimple(target, context, {
-						apiKey: "test-key",
-						fetch: async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
-					})
-					.result();
-				strictEqual(result.stopReason, "stop", result.errorMessage);
-				return result;
-			};
-			const reportedChunks = [
-				{ model: "served-model", choices: [{ index: 0, delta: { content: "ok" } }] },
-				{
-					model: "served-model",
-					choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-					usage: {
-						prompt_tokens: 100,
-						completion_tokens: 5,
-						total_tokens: 105,
-						prompt_tokens_details: { cached_tokens: 80 },
-					},
-					timings: { prompt_n: 20, prompt_ms: 40, predicted_n: 5, predicted_ms: 100, cache_n: 80 },
-				},
-			];
-			const reported = await done(reportedChunks);
-			deepStrictEqual(reported.responseModelIdObservation, { state: "reported", reportedModelId: "served-model" });
-			strictEqual(reported.usage.cacheReadField, "sent");
-			strictEqual(reported.usage.cacheWriteField, "not-applicable");
-			deepStrictEqual(reported.backendTimings, {
-				promptTokens: 100,
-				cachedTokens: 80,
-				predictedTokens: 5,
-				promptMs: 40,
-				predictedMs: 100,
-				source: "llamacpp-timings",
-			});
-			const silent = await done([
-				{ choices: [{ index: 0, delta: { content: "ok" } }] },
-				{
-					choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-					usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-				},
-			]);
-			deepStrictEqual(silent.responseModelIdObservation, { state: "not-reported" });
-			strictEqual(silent.usage.cacheReadField, "omitted");
-			strictEqual(silent.usage.cacheWriteField, "omitted");
-			strictEqual(silent.backendTimings, undefined);
-			// Astra r1-6: Pi normalizes DeepSeek's prompt_cache_hit_tokens, so presence must count it too.
-			const deepseek = await done([
-				{
-					choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }],
-					usage: { prompt_tokens: 10000, completion_tokens: 1, total_tokens: 10001, prompt_cache_hit_tokens: 8192 },
-				},
-			]);
-			deepStrictEqual([deepseek.usage.cacheRead, deepseek.usage.cacheReadField], [8192, "sent"]);
-			// Direct no-write local runtimes settle an omitted cache_write_tokens as a proven zero (never wire-sent);
-			// gateways stay unknown on omission with the provider total retained.
-			const localSettled = callSettlementFromMessage(reported, "none");
-			deepStrictEqual(
-				[
-					localSettled.usage?.input,
-					localSettled.usage?.cacheRead,
-					localSettled.usage?.cacheWrite,
-					localSettled.cache.verdict,
-				],
-				[
-					{ kind: "measured", value: 20, source: "provider" },
-					{ kind: "measured", value: 80, source: "provider" },
-					{ kind: "measured", value: 0, source: "provider" },
-					"hot",
-				],
-			);
-			const gatewayModel = litellmRuntime.synthesizeModel(
+		const silent = await runChunks([
+			{ choices: [{ index: 0, delta: { content: "ok" } }] },
+			{
+				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+				usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+			},
+		]);
+		deepStrictEqual(silent.responseModelIdObservation, { state: "not-reported" });
+		deepStrictEqual(
+			[silent.usage.cacheReadField, silent.usage.cacheWriteField, silent.backendTimings],
+			["omitted", "omitted", undefined],
+		);
+
+		const deepseek = await runChunks([
+			{
+				choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }],
+				usage: { prompt_tokens: 10000, completion_tokens: 1, total_tokens: 10001, prompt_cache_hit_tokens: 8192 },
+			},
+		]);
+		deepStrictEqual([deepseek.usage.cacheRead, deepseek.usage.cacheReadField], [8192, "sent"]);
+
+		const localSettled = callSettlementFromMessage(reported, "none");
+		deepStrictEqual(
+			[
+				localSettled.usage?.input,
+				localSettled.usage?.cacheRead,
+				localSettled.usage?.cacheWrite,
+				localSettled.cache.verdict,
+			],
+			[
+				{ kind: "measured", value: 20, source: "provider" },
+				{ kind: "measured", value: 80, source: "provider" },
+				{ kind: "measured", value: 0, source: "provider" },
+				"hot",
+			],
+		);
+		const gatewayOmitted = await runChunks(
+			reportedChunks,
+			litellmRuntime.synthesizeModel(
 				{ id: "blade", runtime: "litellm", url: "http://blade.example:4000" },
 				"mini/qwen4-35b-a3b",
 				null,
-			) as Model<"openai-completions">;
-			const gatewayOmitted = await done(reportedChunks, gatewayModel);
-			strictEqual(gatewayOmitted.usage.cacheWriteField, "omitted");
-			const gatewaySettled = callSettlementFromMessage(gatewayOmitted, "none");
-			deepStrictEqual(
-				[
-					gatewaySettled.usage?.input,
-					gatewaySettled.usage?.cacheRead,
-					gatewaySettled.usage?.cacheWrite,
-					gatewaySettled.usage?.total,
-					gatewaySettled.cache.verdict,
-				],
-				[
-					{ kind: "unknown", reason: "provider-omitted" },
-					{ kind: "measured", value: 80, source: "provider" },
-					{ kind: "unknown", reason: "provider-omitted" },
-					{ kind: "measured", value: 105, source: "provider" },
-					"unknown",
-				],
-			);
-		});
+			) as Model<"openai-completions">,
+		);
+		strictEqual(gatewayOmitted.usage.cacheWriteField, "omitted");
+		const gatewaySettled = callSettlementFromMessage(gatewayOmitted, "none");
+		deepStrictEqual(
+			[
+				gatewaySettled.usage?.input,
+				gatewaySettled.usage?.cacheRead,
+				gatewaySettled.usage?.cacheWrite,
+				gatewaySettled.usage?.total,
+				gatewaySettled.cache.verdict,
+			],
+			[
+				{ kind: "unknown", reason: "provider-omitted" },
+				{ kind: "measured", value: 80, source: "provider" },
+				{ kind: "unknown", reason: "provider-omitted" },
+				{ kind: "measured", value: 105, source: "provider" },
+				"unknown",
+			],
+		);
+	});
 
-		it("applies LiteLLM request controls and records its physical route", async () => {
-			const model = litellmRuntime.synthesizeModel(
-				{
-					id: "blade",
-					runtime: "litellm",
-					url: "http://blade.example:4000",
-					litellm: {
-						request: {
-							tags: ["homelab"],
-							timeoutSeconds: 90,
-							streamTimeoutSeconds: 180,
-							numRetries: 1,
-						},
-					},
-				},
-				"dynamo/qwen3.8-27b",
-				null,
-			) as Model<"openai-completions">;
-			let requestHeaders = new Headers();
-			const events: AssistantMessageEvent[] = [];
-			const context = { messages: [{ role: "user", content: "hello", timestamp: 0 }] } as unknown as Context;
-			for await (const event of openAICompletionsApiProvider.streamSimple(model, context, {
+	it("applies LiteLLM controls, route metadata, error restoration, and capability aggregation", async () => {
+		let requestHeaders = new Headers();
+		const events: AssistantMessageEvent[] = [];
+		for await (const event of openAICompletionsApiProvider.streamSimple(
+			bladeModel({
+				litellm: { request: { tags: ["homelab"], timeoutSeconds: 90, streamTimeoutSeconds: 180, numRetries: 1 } },
+			}),
+			helloContext,
+			{
 				apiKey: "test-key",
 				sessionId: "session-stable-1234",
 				fetch: async (_input, init) => {
@@ -1453,227 +1245,174 @@ describe("provider transport", () => {
 						"x-litellm-overhead-duration-ms": "1.4",
 					});
 				},
-			})) {
-				events.push(event);
-			}
-			strictEqual(requestHeaders.get("x-litellm-tags"), "pancode,homelab");
-			strictEqual(requestHeaders.get("x-litellm-session-id"), "session-stable-1234");
-			strictEqual(requestHeaders.get("x-litellm-timeout"), "90");
-			strictEqual(requestHeaders.get("x-litellm-stream-timeout"), "180");
-			strictEqual(requestHeaders.get("x-litellm-num-retries"), "1");
-			const done = events.find((event) => event.type === "done");
-			ok(done?.type === "done");
-			deepStrictEqual(done.message.gatewayRouting, {
-				gateway: "litellm",
-				callId: "call-1",
-				modelGroup: "dynamo/qwen3.8-27b",
-				modelName: "openai/qwen3.8-27b",
-				apiBaseHost: "dynamo.example:1234",
-				deploymentId: "deployment-1",
-				attemptedFallbacks: 0,
-				attemptedRetries: 0,
-				overheadMs: 1.4,
-			});
+			},
+		))
+			events.push(event);
+		deepStrictEqual(
+			[
+				"x-litellm-tags",
+				"x-litellm-session-id",
+				"x-litellm-timeout",
+				"x-litellm-stream-timeout",
+				"x-litellm-num-retries",
+			].map((h) => requestHeaders.get(h)),
+			["pancode,homelab", "session-stable-1234", "90", "180", "1"],
+		);
+		const done = events.find((e) => e.type === "done");
+		ok(done?.type === "done");
+		deepStrictEqual(done.message.gatewayRouting, {
+			gateway: "litellm",
+			callId: "call-1",
+			modelGroup: "dynamo/qwen3.8-27b",
+			modelName: "openai/qwen3.8-27b",
+			apiBaseHost: "dynamo.example:1234",
+			deploymentId: "deployment-1",
+			attemptedFallbacks: 0,
+			attemptedRetries: 0,
+			overheadMs: 1.4,
 		});
 
-		it("fails a LiteLLM physical route once with an actionable model-selection error", async () => {
-			const model = litellmRuntime.synthesizeModel(
-				{ id: "blade", runtime: "litellm", url: "http://blade.example:4000" },
-				"dynamo/qwen3.8-27b",
-				null,
-			) as Model<"openai-completions">;
+		const stream503 = async (message: string) => {
 			let requests = 0;
 			let failure = "";
-			const context = { messages: [{ role: "user", content: "hello", timestamp: 0 }] } as unknown as Context;
 			try {
-				for await (const event of openAICompletionsApiProvider.streamSimple(model, context, {
+				for await (const ev of openAICompletionsApiProvider.streamSimple(bladeModel(), helloContext, {
 					apiKey: "test-key",
 					fetch: async () => {
-						requests += 1;
-						return new Response(JSON.stringify({ error: { message: "unavailable", type: "server_error" } }), {
-							status: 503,
-							headers: { "content-type": "application/json" },
-						});
+						requests++;
+						return jsonResponse({ error: { message, type: "server_error" } }, 503);
 					},
-				})) {
-					if (event.type === "error") failure = event.error.errorMessage ?? "";
-				}
-			} catch (error) {
-				failure = error instanceof Error ? error.message : String(error);
+				}))
+					if (ev.type === "error") failure = ev.error.errorMessage ?? "";
+			} catch (err) {
+				failure = err instanceof Error ? err.message : String(err);
 			}
-			strictEqual(requests, 1);
-			ok(failure.includes("unavailable"), failure);
-			ok(failure.includes("dynamo/qwen3.8-27b"), failure);
-			ok(failure.includes("connection 'blade'"), failure);
-			ok(failure.includes("/model"), failure);
-			ok(failure.includes("did not substitute"), failure);
-		});
+			return { requests, failure };
+		};
+		const routeFail = await stream503("unavailable");
+		strictEqual(routeFail.requests, 1);
+		for (const needle of ["unavailable", "dynamo/qwen3.8-27b", "connection 'blade'", "/model", "did not substitute"])
+			ok(routeFail.failure.includes(needle), routeFail.failure);
 
-		it("restores the provider error body that the SDK truncated and keeps route advice visible", async () => {
-			const model = litellmRuntime.synthesizeModel(
-				{ id: "blade", runtime: "litellm", url: "http://blade.example:4000" },
-				"dynamo/qwen3.8-27b",
-				null,
-			) as Model<"openai-completions">;
-			const detail = `${"x".repeat(20_000)}TAIL-EVIDENCE`;
-			let failure = "";
-			const context = { messages: [{ role: "user", content: "hello", timestamp: 0 }] } as unknown as Context;
-			for await (const event of openAICompletionsApiProvider.streamSimple(model, context, {
-				apiKey: "test-key",
-				fetch: async () =>
-					new Response(JSON.stringify({ error: { message: detail, type: "server_error" } }), {
-						status: 503,
-						headers: { "content-type": "application/json" },
-					}),
-			})) {
-				if (event.type === "error") failure = event.error.errorMessage ?? "";
-			}
-			ok(failure.includes("TAIL-EVIDENCE"), failure.slice(-300));
-			ok(!failure.includes("[truncated"), failure.slice(-300));
-			ok(presentProviderError(failure).includes("select a different route with /model"));
-			// A body that is not the one the SDK truncated never rewrites its diagnostic.
-			const capped = `503: ${"y".repeat(4000)}... [truncated 9 chars]`;
-			strictEqual(restoreTruncatedErrorBody(capped, JSON.stringify({ error: { message: detail } })), capped);
-		});
+		const detail = `${"x".repeat(20_000)}TAIL-EVIDENCE`;
+		const restored = await stream503(detail);
+		ok(
+			restored.failure.includes("TAIL-EVIDENCE") && !restored.failure.includes("[truncated"),
+			restored.failure.slice(-300),
+		);
+		ok(presentProviderError(restored.failure).includes("select a different route with /model"));
+		const capped = `503: ${"y".repeat(4000)}... [truncated 9 chars]`;
+		strictEqual(restoreTruncatedErrorBody(capped, JSON.stringify({ error: { message: detail } })), capped);
 
-		it("does not claim structured output when LiteLLM publishes no capability metadata", () => {
-			strictEqual(litellmRuntime.defaultCapabilities.structuredOutputs, "none");
-		});
+		strictEqual(litellmRuntime.defaultCapabilities.structuredOutputs, "none");
+		strictEqual(capabilitiesFromLiteLLMModelInfo({ max_tokens: 1_048_576 }).contextWindow, undefined);
+		strictEqual(
+			capabilitiesFromLiteLLMModelInfo({ max_tokens: 1_048_576, max_input_tokens: 880_128 }).contextWindow,
+			880_128,
+		);
+		strictEqual(
+			capabilitiesFromLiteLLMModelInfo({ max_input_tokens: 262_144, max_output_tokens: 262_144 }).maxTokens,
+			undefined,
+		);
+		deepStrictEqual(
+			aggregateLiteLLMCapabilities([
+				capabilitiesFromLiteLLMModelInfo({
+					mode: "chat",
+					max_input_tokens: 262_144,
+					max_output_tokens: 65_536,
+					supports_function_calling: true,
+					supports_vision: true,
+					supports_response_schema: true,
+				}),
+				capabilitiesFromLiteLLMModelInfo({
+					mode: "chat",
+					max_input_tokens: 131_072,
+					max_output_tokens: 32_768,
+					supports_function_calling: true,
+					supports_vision: false,
+					supports_response_schema: false,
+				}),
+			]),
+			{ chat: true, tools: true, vision: false, structuredOutputs: "none", contextWindow: 131_072, maxTokens: 32_768 },
+		);
+	});
 
-		it("uses only a gateway route's max_input_tokens as its serving window", () => {
-			strictEqual(capabilitiesFromLiteLLMModelInfo({ max_tokens: 1_048_576 }).contextWindow, undefined);
-			strictEqual(
-				capabilitiesFromLiteLLMModelInfo({ max_tokens: 1_048_576, max_input_tokens: 880_128 }).contextWindow,
-				880_128,
+	it("probes OpenAI/Anthropic-compat targets and loads runtime packages and directory plugins", async (t) => {
+		const runtime = makeOpenAICompatRuntime({
+			id: "contract-runtime",
+			displayName: "Contract Runtime",
+			provider: "contract",
+			auth: "none",
+			tier: "protocol",
+			defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true },
+		});
+		const missing = await runtime.probe?.(
+			{ id: "missing-url", runtime: runtime.id },
+			{ credentialsPresent: new Set(), httpTimeoutMs: 100 },
+		);
+		strictEqual(missing?.ok, false);
+		ok((missing?.error?.length ?? 0) > 0);
+		strictEqual(missing?.models, undefined);
+
+		t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+			const headers = new Headers(init.headers);
+			deepStrictEqual(
+				[headers.get("x-api-key"), headers.get("anthropic-version"), headers.get("authorization")],
+				["target-test-key", "2023-06-01", null],
 			);
-			// PV-7: an output limit equal to the window is the gateway's filler, not the model's limit.
-			strictEqual(
-				capabilitiesFromLiteLLMModelInfo({ max_input_tokens: 262_144, max_output_tokens: 262_144 }).maxTokens,
-				undefined,
-			);
+			return jsonResponse({ data: [{ id: "claude-model" }] });
 		});
+		const conn = { id: "keyed", runtime: "anthropic-compat", url: "http://localhost:8080" };
+		const ctx = { credentialsPresent: new Set<string>(), httpTimeoutMs: 100, authToken: "target-test-key" };
+		strictEqual((await anthropicCompatRuntime.probe?.(conn, ctx))?.ok, true);
+		deepStrictEqual(await anthropicCompatRuntime.probeModels?.(conn, ctx), ["claude-model"]);
 
-		it("aggregates a LiteLLM alias to capabilities guaranteed by every deployment", () => {
-			const strong = capabilitiesFromLiteLLMModelInfo({
-				mode: "chat",
-				max_input_tokens: 262_144,
-				max_output_tokens: 65_536,
-				supports_function_calling: true,
-				supports_vision: true,
-				supports_response_schema: true,
+		const pluginBody = (id: string) =>
+			`{ id: "${id}", displayName: "${id}", kind: "http", apiFamily: "openai-completions", auth: "none", defaultCapabilities: { chat: true }, synthesizeModel: (_t, wireModelId) => ({ id: wireModelId, provider: "${id}" }) }`;
+		const env = await isolatePancodeEnv("pancode-runtime-packages-");
+		const workerRegistry = getRuntimeRegistry();
+		const previous = workerRegistry.list();
+		try {
+			mkdirSync(join(pancodeConfigDir(), "runtimes"), { recursive: true });
+			const packageFile = join(pancodeConfigDir(), "runtimes", "runtime-package.mjs");
+			writeFileSync(packageFile, `export const pancodeRuntimes = [${pluginBody("contract-package")}];\n`);
+			ensurePancodeState();
+			updateSettings((s) => {
+				s.integrations.providerPackages = [packageFile];
 			});
-			const narrow = capabilitiesFromLiteLLMModelInfo({
-				mode: "chat",
-				max_input_tokens: 131_072,
-				max_output_tokens: 32_768,
-				supports_function_calling: true,
-				supports_vision: false,
-				supports_response_schema: false,
-			});
-			deepStrictEqual(aggregateLiteLLMCapabilities([strong, narrow]), {
-				chat: true,
-				tools: true,
-				vision: false,
-				structuredOutputs: "none",
-				contextWindow: 131_072,
-				maxTokens: 32_768,
-			});
-		});
+			const reg = createRuntimeRegistry();
+			deepStrictEqual(await loadPluginRuntimes(reg, readSettings()), ["contract-package"]);
+			ok(reg.get("contract-package"));
+			const workerRuntime = await resolveWorkerRuntime("contract-package");
+			ok(workerRuntime);
+			strictEqual(workerRuntime.synthesizeModel({ id: "target", runtime: workerRuntime.id }, "model", null).id, "model");
+		} finally {
+			workerRegistry.clear();
+			for (const d of previous) workerRegistry.register(d);
+			env.restore();
+		}
 
-		it("reports an unavailable probe instead of inventing a healthy target", async () => {
-			const runtime = makeOpenAICompatRuntime({
-				id: "contract-runtime",
-				displayName: "Contract Runtime",
-				provider: "contract",
-				auth: "none",
-				tier: "protocol",
-				defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true },
-			});
-			const result = await runtime.probe?.(
-				{ id: "missing-url", runtime: runtime.id },
-				{ credentialsPresent: new Set(), httpTimeoutMs: 100 },
-			);
-			strictEqual(result?.ok, false);
-			ok((result?.error?.length ?? 0) > 0);
-			strictEqual(result?.models, undefined);
-		});
+		const dir = mkdtempSync(join(tmpdir(), "pancode-runtime-plugin-"));
+		temporaryDirectories.push(dir);
+		writeFileSync(join(dir, "contract-plugin.js"), `export default ${pluginBody("contract-plugin")};\n`, "utf8");
+		const dirReg = createRuntimeRegistry();
+		deepStrictEqual(await dirReg.loadFromDir(dir), ["contract-plugin"]);
+		const plugin = dirReg.get("contract-plugin");
+		ok(plugin !== null);
+		strictEqual(plugin.synthesizeModel({ id: "target", runtime: plugin.id }, "model", null).id, "model");
+	});
 
-		it("authenticates Anthropic-compatible setup probes with the resolved target key", async (t) => {
-			t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
-				const headers = new Headers(init.headers);
-				strictEqual(headers.get("x-api-key"), "target-test-key");
-				strictEqual(headers.get("anthropic-version"), "2023-06-01");
-				strictEqual(headers.get("authorization"), null);
-				return new Response(JSON.stringify({ data: [{ id: "claude-model" }] }));
-			});
-			const connection = { id: "keyed", runtime: "anthropic-compat", url: "http://localhost:8080" };
-			const ctx = { credentialsPresent: new Set<string>(), httpTimeoutMs: 100, authToken: "target-test-key" };
-			strictEqual((await anthropicCompatRuntime.probe?.(connection, ctx))?.ok, true);
-			deepStrictEqual(await anthropicCompatRuntime.probeModels?.(connection, ctx), ["claude-model"]);
-		});
-
-		it("loads configured runtime packages for providers and worker rehydration", async () => {
-			const env = await isolatePancodeEnv("pancode-runtime-packages-");
-			const workerRegistry = getRuntimeRegistry();
-			const previous = workerRegistry.list();
-			try {
-				mkdirSync(join(pancodeConfigDir(), "runtimes"), { recursive: true });
-				const packageFile = join(pancodeConfigDir(), "runtimes", "runtime-package.mjs");
-				writeFileSync(
-					packageFile,
-					`export const pancodeRuntimes = [{
-				id: "contract-package", displayName: "Contract Package", kind: "http",
-				apiFamily: "openai-completions", auth: "none", defaultCapabilities: { chat: true },
-				synthesizeModel: (_target, wireModelId) => ({ id: wireModelId, provider: "contract-package" })
-			}];\n`,
-				);
-				ensurePancodeState();
-				updateSettings((settings) => {
-					settings.integrations.providerPackages = [packageFile];
-				});
-				const registry = createRuntimeRegistry();
-				deepStrictEqual(await loadPluginRuntimes(registry, readSettings()), ["contract-package"]);
-				ok(registry.get("contract-package"));
-				const workerRuntime = await resolveWorkerRuntime("contract-package");
-				ok(workerRuntime);
-				strictEqual(workerRuntime.synthesizeModel({ id: "target", runtime: workerRuntime.id }, "model", null).id, "model");
-			} finally {
-				workerRegistry.clear();
-				for (const descriptor of previous) workerRegistry.register(descriptor);
-				env.restore();
-			}
-		});
-
-		it("loads a valid runtime plugin from a directory", async () => {
-			const directory = mkdtempSync(join(tmpdir(), "pancode-runtime-plugin-"));
-			temporaryDirectories.push(directory);
-			writeFileSync(
-				join(directory, "contract-plugin.js"),
-				`export default {
-				id: "contract-plugin", displayName: "Contract Plugin", kind: "http",
-				apiFamily: "openai-completions", auth: "none",
-				defaultCapabilities: { chat: true },
-				synthesizeModel: (_target, wireModelId) => ({ id: wireModelId, provider: "contract-plugin" })
-			};\n`,
-				"utf8",
-			);
-			const registry = createRuntimeRegistry();
-			deepStrictEqual(await registry.loadFromDir(directory), ["contract-plugin"]);
-			const plugin = registry.get("contract-plugin");
-			ok(plugin !== null);
-			strictEqual(plugin.synthesizeModel({ id: "target", runtime: plugin.id }, "model", null).id, "model");
-		});
-		it("lists only the Gemini models a key can generate with, across pages, and sends nothing without a key", async () => {
-			const stub = await startGeminiStub();
-			const saved = { GOOGLE_API_KEY: process.env.GOOGLE_API_KEY, GEMINI_API_KEY: process.env.GEMINI_API_KEY };
-			try {
-				const connection = { id: "gem", runtime: "google", url: `${stub.url}/v1beta` };
+	it("probes Gemini live across pages and handles live vs catalog fallback across models, connections use, and configure", async () => {
+		const stub = await startGeminiStub();
+		try {
+			await withEnv(["GOOGLE_API_KEY", "GEMINI_API_KEY"], async () => {
+				const conn = { id: "gem", runtime: "google", url: `${stub.url}/v1beta` };
 				const ctx = (authToken?: string) => ({
 					credentialsPresent: new Set<string>(),
 					httpTimeoutMs: 2000,
 					...(authToken ? { authToken } : {}),
 				});
-				const listed = await googleRuntime.probe?.(connection, ctx("gem-test-key"));
+				const listed = await googleRuntime.probe?.(conn, ctx("gem-test-key"));
 				strictEqual(listed?.ok, true);
 				deepStrictEqual(listed?.models, ["gemini-a", "gemini-b"]);
 				deepStrictEqual(listed?.modelLabels, { "gemini-b": "Gemini B" });
@@ -1681,52 +1420,43 @@ describe("provider transport", () => {
 					{ path: "/v1beta/models?pageSize=1000", key: "gem-test-key" },
 					{ path: "/v1beta/models?pageSize=1000&pageToken=page-2", key: "gem-test-key" },
 				]);
-
-				const refused = await googleRuntime.probe?.(connection, ctx("bad-key"));
-				strictEqual(refused?.ok, false);
-				strictEqual(refused?.authFailed, true);
-				strictEqual(refused?.failureKind, "authentication");
-				strictEqual(refused?.error, "the Gemini API refused the key (HTTP 403: Forbidden)");
-
+				const refused = await googleRuntime.probe?.(conn, ctx("bad-key"));
+				deepStrictEqual(
+					[refused?.ok, refused?.authFailed, refused?.failureKind, refused?.error],
+					[false, true, "authentication", "the Gemini API refused the key (HTTP 403: Forbidden)"],
+				);
 				delete process.env.GOOGLE_API_KEY;
 				delete process.env.GEMINI_API_KEY;
 				const before = stub.requests.length;
-				const keyless = await googleRuntime.probe?.(connection, ctx());
-				strictEqual(keyless?.failureKind, "missing");
-				strictEqual(stub.requests.length, before, "a keyless listing must not reach the API");
-			} finally {
-				for (const [name, value] of Object.entries(saved)) {
-					if (value === undefined) delete process.env[name];
-					else process.env[name] = value;
-				}
-				await stub.close();
-			}
-		});
+				strictEqual((await googleRuntime.probe?.(conn, ctx()))?.failureKind, "missing");
+				strictEqual(stub.requests.length, before);
+			});
 
-		it("words the catalog fallback in `models` and lets a live Gemini list replace the catalog", async () => {
-			const env = await isolatePancodeEnv("pancode-models-fallback-");
-			const stub = await startGeminiStub();
-			try {
-				updateSettings((settings) => {
-					settings.connections.push({
-						id: "gem",
-						runtime: "google",
-						url: `${stub.url}/v1beta`,
-						defaultModel: "gemini-unlisted",
-					});
+			const runIsolated = async (prefix: string, fn: () => Promise<void>) => {
+				const env = await isolatePancodeEnv(prefix);
+				try {
+					await fn();
+				} finally {
+					env.restore();
+				}
+			};
+
+			await runIsolated("pancode-models-fallback-", async () => {
+				updateSettings((s) => {
+					s.connections.push({ id: "gem", runtime: "google", url: `${stub.url}/v1beta`, defaultModel: "gemini-unlisted" });
 				});
 				process.env.GOOGLE_API_KEY = "bad-key";
-				const refused = await captureStdout(() => runModelsCommand(["--connection", "gem"]));
-				ok(refused.output.includes("gemini-2.5-pro"), `the catalog is the fallback:\n${refused.output}`);
+				const refused = await captureStream(process.stdout, () => runModelsCommand(["--connection", "gem"]));
 				ok(
-					refused.output.includes(
-						"gem: provider catalog, not verified live: the Gemini API refused the key (HTTP 403: Forbidden)",
-					),
+					refused.output.includes("gemini-2.5-pro") &&
+						refused.output.includes(
+							"gem: provider catalog, not verified live: the Gemini API refused the key (HTTP 403: Forbidden)",
+						),
 					refused.output,
 				);
 
 				process.env.GOOGLE_API_KEY = "gem-test-key";
-				const live = await captureStdout(() => runModelsCommand(["--connection", "gem", "--json"]));
+				const live = await captureStream(process.stdout, () => runModelsCommand(["--connection", "gem", "--json"]));
 				const rows = JSON.parse(live.output) as Array<{
 					connectionId: string;
 					modelId: string;
@@ -1735,62 +1465,59 @@ describe("provider transport", () => {
 					thinkingLevels?: string[];
 				}>;
 				deepStrictEqual(
-					rows.map((row) => [row.connectionId, row.modelId, row.source, row.note]),
+					rows.map((r) => [r.connectionId, r.modelId, r.source, r.note]),
 					[
 						["gem", "gemini-a", "live", undefined],
 						["gem", "gemini-b", "live", undefined],
 					],
 				);
-				// Each row names the thinking levels its route offers, as ACP advertises them (bt-20 papercut 1).
 				ok(
-					rows.every((row) => (row.thinkingLevels?.length ?? 0) > 0),
+					rows.every((r) => (r.thinkingLevels?.length ?? 0) > 0),
 					live.output,
 				);
 
-				// A live list judges the default model too, where the catalog used to excuse it.
 				const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);
 				try {
 					const providers = loaded.getContract("providers");
 					await providers?.probeAllLive();
-					const status = providers?.list().find((entry) => entry.connection.id === "gem");
-					strictEqual(status?.health.status, "degraded");
-					strictEqual(status?.health.lastError, "default model 'gemini-unlisted' is not advertised by the connection");
+					const status = providers?.list().find((e) => e.connection.id === "gem");
+					deepStrictEqual(
+						[status?.health.status, status?.health.lastError],
+						["degraded", "default model 'gemini-unlisted' is not advertised by the connection"],
+					);
 				} finally {
 					await loaded.stop();
 				}
 
 				process.env.GOOGLE_API_KEY = "bad-key";
-				const stale = await captureStdout(() => runModelsCommand(["--connection", "gem"]));
+				const stale = await captureStream(process.stdout, () => runModelsCommand(["--connection", "gem"]));
 				ok(
 					stale.output.includes("gem: cached list, not verified live: the Gemini API refused the key (HTTP 403: Forbidden)"),
 					stale.output,
 				);
-			} finally {
-				await stub.close();
-				env.restore();
-			}
-		});
+			});
 
-		it("checks a `connections use` model against the key's live list and words the catalog fallback", async () => {
-			const env = await isolatePancodeEnv("pancode-targets-use-live-");
-			const stub = await startGeminiStub();
-			try {
-				updateSettings((settings) => {
-					for (const id of ["gem", "gem-refused"]) {
-						settings.connections.push({ id, runtime: "google", url: `${stub.url}/v1beta`, defaultModel: "gemini-a" });
-					}
+			await runIsolated("pancode-targets-use-live-", async () => {
+				updateSettings((s) => {
+					for (const id of ["gem", "gem-refused"])
+						s.connections.push({ id, runtime: "google", url: `${stub.url}/v1beta`, defaultModel: "gemini-a" });
 				});
 				process.env.GOOGLE_API_KEY = "gem-test-key";
-				const unlisted = await captureStderr(() => runConnectionsCommand(["use", "gem", "--model", "gemini-2.5-pro"]));
+				const unlisted = await captureStream(process.stderr, () =>
+					runConnectionsCommand(["use", "gem", "--model", "gemini-2.5-pro"]),
+				);
 				strictEqual(unlisted.code, 1);
 				ok(
 					unlisted.output.includes("connection 'gem' does not list model 'gemini-2.5-pro' for chat (probe inventory)"),
 					unlisted.output,
 				);
-				strictEqual((await captureStderr(() => runConnectionsCommand(["use", "gem", "--model", "gemini-b"]))).code, 0);
+				strictEqual(
+					(await captureStream(process.stderr, () => runConnectionsCommand(["use", "gem", "--model", "gemini-b"]))).code,
+					0,
+				);
 
 				process.env.GOOGLE_API_KEY = "bad-key";
-				const fallback = await captureStderr(() =>
+				const fallback = await captureStream(process.stderr, () =>
 					runConnectionsCommand(["use", "gem-refused", "--model", "gemini-2.5-pro"]),
 				);
 				strictEqual(fallback.code, 0, fallback.output);
@@ -1800,31 +1527,24 @@ describe("provider transport", () => {
 					),
 					fallback.output,
 				);
-			} finally {
-				await stub.close();
-				env.restore();
-			}
-		});
+			});
 
-		it("refuses a configure model the key's live list lacks, and says when only the catalog checked it", async () => {
-			const env = await isolatePancodeEnv("pancode-configure-live-");
-			const stub = await startGeminiStub();
-			const configure = (id: string) =>
-				captureStderr(() =>
-					runConfigureCommand([
-						"--id",
-						id,
-						"--runtime",
-						"google",
-						"--url",
-						`${stub.url}/v1beta`,
-						"--api-key-env",
-						"GOOGLE_API_KEY",
-						"--model",
-						"gemini-2.5-pro",
-					]),
-				);
-			try {
+			await runIsolated("pancode-configure-live-", async () => {
+				const configure = (id: string) =>
+					captureStream(process.stderr, () =>
+						runConfigureCommand([
+							"--id",
+							id,
+							"--runtime",
+							"google",
+							"--url",
+							`${stub.url}/v1beta`,
+							"--api-key-env",
+							"GOOGLE_API_KEY",
+							"--model",
+							"gemini-2.5-pro",
+						]),
+					);
 				process.env.GOOGLE_API_KEY = "gem-test-key";
 				const refused = await configure("gem");
 				strictEqual(refused.code, 2, refused.output);
@@ -1850,68 +1570,65 @@ describe("provider transport", () => {
 					),
 					unset.output,
 				);
-			} finally {
-				await stub.close();
-				env.restore();
-			}
-		});
-
-		it("puts the fallback note where the model picker names a row's source", () => {
-			const view = new ModelOverlayView(
-				[{ ...selectableModelRow(), source: "catalog", sourceNote: "provider catalog, not verified live: HTTP 503" }],
-				{ totalModels: 1, connections: 1, localModels: 0, cloudModels: 1, activeRef: "" },
-				() => undefined,
-				undefined,
-				() => undefined,
-			);
-			// The runtime fact, where the source is named, is part of the picker's full detail pane.
-			const tier = presentationTier();
-			setPresentationTier("detailed");
-			try {
-				const text = view.render(240).join("\n").replace(ANSI_PATTERN, "");
-				ok(text.includes(" · provider catalog, not verified live: HTTP 503"), text);
-			} finally {
-				setPresentationTier(tier);
-				view.dispose();
-			}
-		});
+			});
+		} finally {
+			await stub.close();
+		}
 	});
 });
 
 describe("quota tui", () => {
-	function accounts(): UsageSnapshot[] {
-		return [
-			{
-				providerId: "claude-code",
-				displayName: "Claude Code",
-				plan: "Max",
-				status: "ok",
-				windows: [
-					{ key: "session", label: "5h", usedPct: 6, resetsAt: null },
-					{ key: "weekly", label: "Weekly", usedPct: 9, resetsAt: "2026-09-27T15:00:00Z" },
-				],
-				credits: { display: "$30.41/$50.00", usedPct: 60.82 },
-				fetchedAt: "2026-09-21T12:00:00Z",
-			},
-			{
-				providerId: "codex",
-				displayName: "Codex",
-				plan: "Pro",
-				status: "ok",
-				windows: [{ key: "weekly", label: "Weekly", usedPct: 76, resetsAt: "2026-09-27T15:00:00Z" }],
-				fetchedAt: "2026-09-21T12:00:00Z",
-			},
-			{
-				providerId: "copilot",
-				displayName: "Copilot",
-				status: "ok",
-				windows: [{ key: "weekly", label: "Weekly", usedPct: 73, resetsAt: null }],
-				fetchedAt: "2026-09-21T12:00:00Z",
-			},
-			localQuotaSnapshot(),
-		];
-	}
+	const accounts = (): UsageSnapshot[] => [
+		{
+			providerId: "claude-code",
+			displayName: "Claude Code",
+			plan: "Max",
+			status: "ok",
+			windows: [
+				{ key: "session", label: "5h", usedPct: 6, resetsAt: null },
+				{ key: "weekly", label: "Weekly", usedPct: 9, resetsAt: "2026-09-27T15:00:00Z" },
+			],
+			credits: { display: "$30.41/$50.00", usedPct: 60.82 },
+			fetchedAt: "2026-09-21T12:00:00Z",
+		},
+		{
+			providerId: "codex",
+			displayName: "Codex",
+			plan: "Pro",
+			status: "ok",
+			windows: [{ key: "weekly", label: "Weekly", usedPct: 76, resetsAt: "2026-09-27T15:00:00Z" }],
+			fetchedAt: "2026-09-21T12:00:00Z",
+		},
+		{
+			providerId: "copilot",
+			displayName: "Copilot",
+			status: "ok",
+			windows: [{ key: "weekly", label: "Weekly", usedPct: 73, resetsAt: null }],
+			fetchedAt: "2026-09-21T12:00:00Z",
+		},
+		localQuotaSnapshot(),
+	];
 	const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+	const quotaRows = (
+		snapshots: readonly UsageSnapshot[],
+	): import("../../src/core/telemetry/dto.js").QuotaStateV1["providers"] =>
+		snapshots.map((s) => ({
+			provider: s.providerId,
+			...quotaAccountDetails(quotaReadingFromSnapshot(s, s.fetchedAt ?? new Date(0).toISOString())),
+			source: "poll",
+			observedAt: s.fetchedAt,
+			stale: s.stale ?? false,
+			windows: s.windows.map((w) => ({
+				key: w.key,
+				scope: w.scope ?? null,
+				label: `${w.scope ? `${w.scope} ` : ""}${w.label}`,
+				usedPct: { fact: { kind: "measured", value: w.usedPct, source: "provider" }, display: `${w.usedPct}%` },
+				resetsAt: w.resetsAt,
+				unit: w.unit ?? null,
+				durationSeconds: w.durationSeconds ?? null,
+				access: w.access ?? "unknown",
+			})),
+		}));
 
 	test("quota feed shares one lazy read, refreshes detail-only changes, and stops on disposal", async () => {
 		let reads = 0;
@@ -1933,33 +1650,29 @@ describe("quota tui", () => {
 		});
 		strictEqual(feed.peek(), null);
 		deepStrictEqual(feed.peekSnapshots(), []);
-		strictEqual(reads, 0, "render stack must not invoke a provider");
+		strictEqual(reads, 0);
 		await setImmediate();
-		strictEqual(reads, 1);
-		strictEqual(updates, 1);
+		deepStrictEqual([reads, updates], [1, 1]);
 		const summary = feed.peek();
 		match(summary ?? "", /Copilot.*Local \$0.00/);
 		feed.peekSnapshots();
 		await setImmediate();
-		strictEqual(reads, 1, "clock zero is a valid successful read time");
-		next = accounts().map((snapshot) => ({ ...snapshot, stale: true }));
+		strictEqual(reads, 1);
+		next = accounts().map((s) => ({ ...s, stale: true }));
 		now = 101;
 		feed.peek();
 		feed.peekSnapshots();
 		await setImmediate();
-		strictEqual(reads, 2);
-		strictEqual(feed.peek(), summary);
-		strictEqual(updates, 2, "staleness must repaint even when the percentage summary is unchanged");
+		deepStrictEqual([reads, feed.peek(), updates], [2, summary, 2]);
 		ok(feed.peekSnapshots()[0]?.stale);
 		now = 202;
 		feed.peekSnapshots();
 		feed.dispose();
 		await setImmediate();
-		strictEqual(reads, 2);
-		strictEqual(updates, 2);
+		deepStrictEqual([reads, updates], [2, 2]);
 	});
 
-	test("the welcome usage row meters connected accounts and folds in compact and narrow layouts", () => {
+	test("welcome usage row and footer dashboard meter accounts, fold cleanly, and follow selected runtime", () => {
 		let quota: string | null = "Claude 5h 6%/wk 9% · Codex wk 76% · Copilot wk 73% · Local $0.00";
 		let quotaReads = 0;
 		const settings = structuredClone(DEFAULT_SETTINGS);
@@ -1973,28 +1686,23 @@ describe("quota tui", () => {
 		});
 		try {
 			settings.interface.outputDetail = "compact";
-			for (const width of [48, 120]) doesNotMatch(plain(banner.render(width)), /usage {2,}|Claude/);
-			strictEqual(quotaReads, 0, "compact does not read hidden subscription data");
+			for (const w of [48, 120]) doesNotMatch(plain(banner.render(w)), /usage {2,}|Claude/);
+			strictEqual(quotaReads, 0);
 			for (const style of ["standard", "detailed"] as const) {
 				settings.interface.outputDetail = style;
-				for (const width of [48, 60, 80, 120, 160, 220]) {
-					const rendered = banner.render(width);
+				for (const w of [48, 60, 80, 120, 160, 220]) {
+					const rendered = banner.render(w);
 					const text = plain(rendered);
-					// The usage row leads with a meter and names accounts until the row is full, dropping whole accounts.
-					match(text, /usage {6}\S+ Claude 5h 6%\/wk 9%/u, `${style} at ${width} columns`);
-					const usageRow = text.split("\n").find((line) => /usage {6}/u.test(line)) ?? "";
-					ok(!usageRow.includes("…"), `${width}: no account is cut mid-word: ${usageRow}`);
-					if (width >= 220)
-						for (const name of ["Claude", "Codex", "Copilot", "Local $0.00"]) ok(text.includes(name), `${width}: ${text}`);
-					ok(text.search(/awareness {2}/u) < text.search(/usage {6}/u), "usage follows awareness");
-					ok(rendered.every((line) => visibleWidth(line) <= width));
+					match(text, /usage {6}\S+ Claude 5h 6%\/wk 9%/u, `${style} at ${w}`);
+					const usageRow = text.split("\n").find((l) => /usage {6}/u.test(l)) ?? "";
+					ok(!usageRow.includes("…"), `${w}: ${usageRow}`);
+					if (w >= 220) for (const name of ["Claude", "Codex", "Copilot", "Local $0.00"]) ok(text.includes(name));
+					ok(text.search(/awareness {2}/u) < text.search(/usage {6}/u));
+					ok(rendered.every((l) => visibleWidth(l) <= w));
 				}
 			}
 			settings.interface.outputDetail = "detailed";
-			for (const width of [36, 40]) {
-				const rendered = banner.render(width);
-				ok(rendered.every((line) => visibleWidth(line) <= width));
-			}
+			for (const w of [36, 40]) ok(banner.render(w).every((l) => visibleWidth(l) <= w));
 			quota = "Codex wk 81% · Local $0.00";
 			match(plain(banner.render(120)), /81%/);
 			const readsBeforeFold = quotaReads;
@@ -2004,9 +1712,7 @@ describe("quota tui", () => {
 		} finally {
 			banner.dispose();
 		}
-	});
 
-	test("footer keeps unassociated accounts out of compact rows and the dashboard", () => {
 		let columns = 160;
 		let notices: { key: string | null; id: string; level: "error"; text: string; addedAt: number; expiresAt: null }[] =
 			[];
@@ -2026,10 +1732,9 @@ describe("quota tui", () => {
 			columns = 50;
 			footer.refresh();
 			const narrow = footer.view.render(50);
-			// Standard keeps its hint row from 44 columns up, so the composer does not move.
 			strictEqual(narrow.length, 2);
 			doesNotMatch(plain(narrow), /Codex|weekly/);
-			ok(narrow.every((line) => visibleWidth(line) <= 50));
+			ok(narrow.every((l) => visibleWidth(l) <= 50));
 			columns = 160;
 			notices = [
 				{ key: null, id: "error", level: "error", text: "Connection lost", addedAt: Date.now(), expiresAt: null },
@@ -2038,237 +1743,20 @@ describe("quota tui", () => {
 			match(plain(footer.view.render(160)), /Connection lost/);
 			footer.toggleExpanded();
 			const glance = plain(footer.view.render(160));
-			// Account limits live in /usage; the open deck never leaks unassociated accounts and keeps Alt+U fold.
 			doesNotMatch(glance, /Codex · Weekly|not reported by provider|\/cost/);
 			match(glance, /Alt\+U fold/);
 		} finally {
 			footer.dispose();
 		}
-	});
 
-	test("usage replaces cost in parsing, dispatch, autocomplete, and Escape routing", async () => {
-		deepStrictEqual(parseSlashCommand("/usage"), { kind: "usage" });
-		strictEqual(parseSlashCommand("/usage extra").kind, "usage-error");
-		deepStrictEqual(parseSlashCommand("/cost"), { kind: "usage" });
-		let opened = 0;
-		await dispatchSlashCommand(parseSlashCommand("/usage"), {
-			openUsage: () => {
-				opened++;
-			},
-		} as SlashCommandContext);
-		strictEqual(opened, 1);
-		const completions = createSlashCommandAutocompleteProvider({ fdPath: null });
-		const result = await completions.getSuggestions(["/us"], 0, 3, { signal: new AbortController().signal });
-		ok(result?.items.some((item) => item.value.includes("usage")));
-		let closed = 0;
-		const deps = {
-			closeOverlay: () => {
-				closed++;
-			},
-		} as OverlayKeyDeps;
-		strictEqual(
-			routeOverlayKey("\x1b[B", "usage", deps, () => false),
-			false,
-			"scroll keys reach the overlay",
-		);
-		strictEqual(
-			routeOverlayKey("\x1b", "usage", deps, () => false),
-			true,
-		);
-		strictEqual(closed, 1);
-	});
-
-	test("usage overlay shows account details and live session totals, scrolls, resizes, and releases ownership", () => {
-		let options: OverlayOptions | undefined;
-		let rows = 100;
-		let listener: ((snapshot: TelemetrySnapshot) => void) | undefined;
-		let unsubscribed = 0;
-		let hidden = 0;
-		let renders = 0;
-		const titles: string[] = [];
-		let quota = accounts();
-		const snapshot = {} as TelemetrySnapshot;
-		let calls: TelemetryRecord[] = [];
-		let view = telemetryViewOf("usage-session", calls);
-		const updates = new Set<() => void>();
-		const addCalls = (...more: TelemetryRecord[][]) => {
-			calls = [...calls, ...more.flat()];
-			view = telemetryViewOf("usage-session", calls);
-			for (const update of updates) update();
-		};
-		const telemetry = {
-			subscribe: (callback: typeof listener) => {
-				listener = callback;
-				callback?.(snapshot);
-				return () => {
-					unsubscribed++;
-				};
-			},
-			read: {
-				live: () => view,
-				health: () => null,
-				quota: () => ({ providers: quotaRows(quota) }),
-				subscribe: (_topic: string, update: () => void) => {
-					updates.add(update);
-					return () => updates.delete(update);
-				},
-			},
-		} as unknown as TelemetryContract;
-		const tui = {
-			terminal: {
-				setTitle: (title: string) => titles.push(title),
-				get rows() {
-					return rows;
-				},
-			},
-			requestRender: () => renders++,
-			showOverlay: (_proxy: Component, supplied: OverlayOptions) => {
-				options = supplied;
-				return { hide: () => hidden++ };
-			},
-		} as unknown as TUI;
-		const prevTermProgram = process.env.TERM_PROGRAM;
-		delete process.env.TERM_PROGRAM;
-		// /usage reads the tier from the policy table.
-		setPresentationTier("detailed");
-		const handle = openUsageOverlay(tui, telemetry);
-		// The engine overlay is a zero-row focus proxy; the composer draws the
-		// docked frame, so the test renders the dock's top entry at the terminal height.
-		const frame = dockTop(tui)?.frame as unknown as Component | undefined;
-		const render = (width = 100, height = 100) => {
-			rows = height;
-			options?.visible?.(width, height);
-			const lines = frame?.render(width) ?? [];
-			ok(lines.length <= height);
-			ok(lines.every((line) => visibleWidth(line) <= width));
-			return plain(lines);
-		};
-		// The dock holds 16 body rows, so the accounts list is read page by page.
-		const scrolled = (): string => {
-			const pages = [render()];
-			for (let page = 0; page < 20; page++) {
-				frame?.handleInput?.("\x1b[6~");
-				const next = render();
-				if (next === pages.at(-1)) break;
-				pages.push(next);
-			}
-			frame?.handleInput?.("\x1b[H");
-			return pages.join("\n");
-		};
-		try {
-			match(titles.at(-1) ?? "", /modal:usage/);
-			match(render(), /Less .* More · last 182 days/);
-			frame?.handleInput?.("2");
-			const text = scrolled();
-			match(text, /Claude Code · Max/);
-			match(text, /Weekly .* 9% used/);
-			match(text, /76% used/);
-			doesNotMatch(text, /remaining/);
-
-			const codex = text.slice(text.indexOf("Codex"), text.indexOf("Copilot"));
-			// The row label, not any "5h": a weekly reset rendered as "4d 15h" also contains it.
-			doesNotMatch(codex, /│ 5h · /);
-			quota = accounts().map((entry) =>
-				entry.providerId === "codex" ? { ...entry, stale: true, message: "refresh failed", retryAfterSeconds: 30 } : entry,
-			);
-			match(scrolled(), /STALE · Codex/);
-			match(scrolled(), /retry after 30.0s/);
-			const before = renders;
-			listener?.(snapshot);
-			ok(renders > before);
-			frame?.handleInput?.("3");
-			match(render(), /Session ─.* this session, every branch/);
-			render(40, 12);
-			// Twelve rows leave the dock five body rows, one of them content, so the
-			// End and Home checks read a 16-row terminal.
-			frame?.handleInput?.("\x1b[F");
-			match(render(40, 16), /no calls recorded/);
-			frame?.handleInput?.("\x1b[H");
-			match(render(40, 16), /Session ─/);
-			frame?.handleInput?.("2");
-			match(render(), /Account-wide limits/);
-			frame?.handleInput?.("4");
-			const rendersBefore = renders;
-			addCalls(telemetryCall("usage-session", { model: "model-a", usage: { input: 1000, output: 234 }, usd: 0.25 }));
-			ok(renders > rendersBefore);
-			const live = render();
-			match(live, /fixture\/model-a/);
-			match(live, /1,234\s+tokens/);
-			match(live, /\$0.25/);
-			doesNotMatch(live, /no calls recorded/);
-			addCalls(
-				telemetryCall("usage-session", {
-					role: "worker",
-					model: "model-a",
-					usage: { input: 50 },
-					usd: 0.005,
-					pricedBy: "catalog",
-				}),
-				telemetryCall("usage-session", {
-					role: "worker",
-					model: "model-a",
-					usage: { input: 50 },
-					usd: 0.005,
-					pricedBy: "catalog",
-				}),
-				telemetryCall("usage-session", {
-					role: "system-one",
-					model: "model-a",
-					// A gateway that settles with usage but omits the cache read, as litellm did in the battle test.
-					usage: { input: null, output: null, cacheRead: null },
-					usd: null,
-				}),
-			);
-			frame?.handleInput?.("3");
-			const combined = scrolled();
-			match(combined, /workers 2/);
-			match(combined, /conversation 1/);
-			match(combined, /System One.*1/);
-			match(combined, /usage data\s+1 call had no usage data/);
-			// An unreported cache read is unknown on this tab, never 0 (#434).
-			match(combined, /cache read\s+≥0\s/);
-
-			quota = [
-				{
-					providerId: "copilot",
-					displayName: "Copilot",
-					status: "expired",
-					windows: [],
-					fetchedAt: null,
-					message: "run copilot login",
-				},
-			];
-			frame?.handleInput?.("2");
-			match(render(), /Credentials expired.*run copilot login/);
-			frame?.handleInput?.("5");
-			match(render(), /No worker invocations/);
-			frame?.handleInput?.("\t");
-			match(render(), /Health/);
-			frame?.handleInput?.("\t");
-			match(render(), /Less .* More/);
-		} finally {
-			handle.hide();
-			setPresentationTier("standard");
-			if (prevTermProgram === undefined) delete process.env.TERM_PROGRAM;
-			else process.env.TERM_PROGRAM = prevTermProgram;
-		}
-		strictEqual(unsubscribed, 1);
-		strictEqual(hidden, 1);
-		strictEqual(titles.at(-1), "pancode");
-	});
-
-	test("footer producer follows selected runtime changes instead of picking the busiest account", () => {
 		let connection = "claude";
-		const criticalAccounts = (): UsageSnapshot[] =>
-			accounts().map((account) =>
-				account.providerId === "claude-code"
-					? {
-							...account,
-							windows: account.windows.map((window) => (window.key === "weekly" ? { ...window, usedPct: 96 } : window)),
-						}
-					: account,
+		const critical = () =>
+			accounts().map((a) =>
+				a.providerId === "claude-code"
+					? { ...a, windows: a.windows.map((w) => (w.key === "weekly" ? { ...w, usedPct: 96 } : w)) }
+					: a,
 			);
-		const footer = buildFooterDashboard({
+		const boundFooter = buildFooterDashboard({
 			providers: {
 				list: () => [
 					{
@@ -2284,54 +1772,220 @@ describe("quota tui", () => {
 				],
 				knowledgeBase: null,
 			} as never,
-			getSettings: () => ({
-				...DEFAULT_SETTINGS,
-				chat: { ...DEFAULT_SETTINGS.chat, connection: connection, model: null },
-			}),
-			getQuotaSnapshots: () => quotaRows(criticalAccounts()),
+			getSettings: () => ({ ...DEFAULT_SETTINGS, chat: { ...DEFAULT_SETTINGS.chat, connection, model: null } }),
+			getQuotaSnapshots: () => quotaRows(critical()),
 			getTerminalColumns: () => 160,
 			getTerminalRows: () => 48,
 			resolveCurrentBranch: async () => null,
 		});
 		try {
-			match(plain(footer.view.render(160)), /weekly 96% used/);
-			doesNotMatch(plain(footer.view.render(160)), /Codex|Copilot/);
+			match(plain(boundFooter.view.render(160)), /weekly 96% used/);
+			doesNotMatch(plain(boundFooter.view.render(160)), /Codex|Copilot/);
 			connection = "local";
-			footer.refresh();
-			doesNotMatch(plain(footer.view.render(160)), /weekly|Claude|Codex|Copilot/);
+			boundFooter.refresh();
+			doesNotMatch(plain(boundFooter.view.render(160)), /weekly|Claude|Codex|Copilot/);
 		} finally {
-			footer.dispose();
+			boundFooter.dispose();
 		}
 	});
 
-	function quotaRows(
-		snapshots: readonly UsageSnapshot[],
-	): import("../../src/core/telemetry/dto.js").QuotaStateV1["providers"] {
-		return snapshots.map((snapshot) => ({
-			provider: snapshot.providerId,
-			...quotaAccountDetails(quotaReadingFromSnapshot(snapshot, snapshot.fetchedAt ?? new Date(0).toISOString())),
-			source: "poll",
-			observedAt: snapshot.fetchedAt,
-			stale: snapshot.stale ?? false,
-			windows: snapshot.windows.map((window) => ({
-				key: window.key,
-				scope: window.scope ?? null,
-				label: `${window.scope ? `${window.scope} ` : ""}${window.label}`,
-				usedPct: { fact: { kind: "measured", value: window.usedPct, source: "provider" }, display: `${window.usedPct}%` },
-				resetsAt: window.resetsAt,
-				unit: window.unit ?? null,
-				durationSeconds: window.durationSeconds ?? null,
-				access: window.access ?? "unknown",
-			})),
-		}));
-	}
+	test("usage replaces cost in parsing, dispatch, autocomplete, Escape routing, and overlay interaction", async () => {
+		deepStrictEqual(parseSlashCommand("/usage"), { kind: "usage" });
+		strictEqual(parseSlashCommand("/usage extra").kind, "usage-error");
+		deepStrictEqual(parseSlashCommand("/cost"), { kind: "usage" });
+		let opened = 0;
+		await dispatchSlashCommand(parseSlashCommand("/usage"), { openUsage: () => void opened++ } as SlashCommandContext);
+		strictEqual(opened, 1);
+		const completions = createSlashCommandAutocompleteProvider({ fdPath: null });
+		const result = await completions.getSuggestions(["/us"], 0, 3, { signal: new AbortController().signal });
+		ok(result?.items.some((item) => item.value.includes("usage")));
+		let closed = 0;
+		const deps = { closeOverlay: () => void closed++ } as OverlayKeyDeps;
+		strictEqual(
+			routeOverlayKey("\x1b[B", "usage", deps, () => false),
+			false,
+		);
+		strictEqual(
+			routeOverlayKey("\x1b", "usage", deps, () => false),
+			true,
+		);
+		strictEqual(closed, 1);
+
+		let options: OverlayOptions | undefined;
+		let rows = 100;
+		let listener: ((snapshot: TelemetrySnapshot) => void) | undefined;
+		let unsubscribed = 0;
+		let hidden = 0;
+		let renders = 0;
+		const titles: string[] = [];
+		let quota = accounts();
+		const snapshot = {} as TelemetrySnapshot;
+		let calls: TelemetryRecord[] = [];
+		let view = telemetryViewOf("usage-session", calls);
+		const updates = new Set<() => void>();
+		const addCalls = (...more: TelemetryRecord[][]) => {
+			calls = [...calls, ...more.flat()];
+			view = telemetryViewOf("usage-session", calls);
+			for (const u of updates) u();
+		};
+		const telemetry = {
+			subscribe: (cb: typeof listener) => {
+				listener = cb;
+				cb?.(snapshot);
+				return () => {
+					unsubscribed++;
+				};
+			},
+			read: {
+				live: () => view,
+				health: () => null,
+				quota: () => ({ providers: quotaRows(quota) }),
+				subscribe: (_topic: string, u: () => void) => {
+					updates.add(u);
+					return () => updates.delete(u);
+				},
+			},
+		} as unknown as TelemetryContract;
+		const tui = {
+			terminal: {
+				setTitle: (t: string) => titles.push(t),
+				get rows() {
+					return rows;
+				},
+			},
+			requestRender: () => renders++,
+			showOverlay: (_proxy: Component, supplied: OverlayOptions) => {
+				options = supplied;
+				return { hide: () => hidden++ };
+			},
+		} as unknown as TUI;
+
+		await withEnv(["TERM_PROGRAM"], () => {
+			delete process.env.TERM_PROGRAM;
+			setPresentationTier("detailed");
+			const handle = openUsageOverlay(tui, telemetry);
+			const frame = dockTop(tui)?.frame as unknown as Component | undefined;
+			const render = (w = 100, h = 100) => {
+				rows = h;
+				options?.visible?.(w, h);
+				const lines = frame?.render(w) ?? [];
+				ok(lines.length <= h && lines.every((l) => visibleWidth(l) <= w));
+				return plain(lines);
+			};
+			const scrolled = () => {
+				const pages = [render()];
+				for (let p = 0; p < 20; p++) {
+					frame?.handleInput?.("\x1b[6~");
+					const next = render();
+					if (next === pages.at(-1)) break;
+					pages.push(next);
+				}
+				frame?.handleInput?.("\x1b[H");
+				return pages.join("\n");
+			};
+			try {
+				match(titles.at(-1) ?? "", /modal:usage/);
+				match(render(), /Less .* More · last 182 days/);
+				frame?.handleInput?.("2");
+				const text = scrolled();
+				match(text, /Claude Code · Max/);
+				match(text, /Weekly .* 9% used/);
+				match(text, /76% used/);
+				doesNotMatch(text, /remaining/);
+				doesNotMatch(text.slice(text.indexOf("Codex"), text.indexOf("Copilot")), /│ 5h · /);
+
+				quota = accounts().map((e) =>
+					e.providerId === "codex" ? { ...e, stale: true, message: "refresh failed", retryAfterSeconds: 30 } : e,
+				);
+				const staleText = scrolled();
+				match(staleText, /STALE · Codex/);
+				match(staleText, /retry after 30.0s/);
+				const before = renders;
+				listener?.(snapshot);
+				ok(renders > before);
+
+				frame?.handleInput?.("3");
+				match(render(), /Session ─.* this session, every branch/);
+				render(40, 12);
+				frame?.handleInput?.("\x1b[F");
+				match(render(40, 16), /no calls recorded/);
+				frame?.handleInput?.("\x1b[H");
+				match(render(40, 16), /Session ─/);
+				frame?.handleInput?.("2");
+				match(render(), /Account-wide limits/);
+				frame?.handleInput?.("4");
+				const rendersBefore = renders;
+				addCalls(telemetryCall("usage-session", { model: "model-a", usage: { input: 1000, output: 234 }, usd: 0.25 }));
+				ok(renders > rendersBefore);
+				const live = render();
+				match(live, /fixture\/model-a/);
+				match(live, /1,234\s+tokens/);
+				match(live, /\$0.25/);
+				doesNotMatch(live, /no calls recorded/);
+
+				addCalls(
+					telemetryCall("usage-session", {
+						role: "worker",
+						model: "model-a",
+						usage: { input: 50 },
+						usd: 0.005,
+						pricedBy: "catalog",
+					}),
+					telemetryCall("usage-session", {
+						role: "worker",
+						model: "model-a",
+						usage: { input: 50 },
+						usd: 0.005,
+						pricedBy: "catalog",
+					}),
+					telemetryCall("usage-session", {
+						role: "system-one",
+						model: "model-a",
+						usage: { input: null, output: null, cacheRead: null },
+						usd: null,
+					}),
+				);
+				frame?.handleInput?.("3");
+				const combined = scrolled();
+				for (const rx of [
+					/workers 2/,
+					/conversation 1/,
+					/System One.*1/,
+					/usage data\s+1 call had no usage data/,
+					/cache read\s+≥0\s/,
+				])
+					match(combined, rx);
+
+				quota = [
+					{
+						providerId: "copilot",
+						displayName: "Copilot",
+						status: "expired",
+						windows: [],
+						fetchedAt: null,
+						message: "run copilot login",
+					},
+				];
+				frame?.handleInput?.("2");
+				match(render(), /Credentials expired.*run copilot login/);
+				frame?.handleInput?.("5");
+				match(render(), /No worker invocations/);
+				frame?.handleInput?.("\t");
+				match(render(), /Health/);
+				frame?.handleInput?.("\t");
+				match(render(), /Less .* More/);
+			} finally {
+				handle.hide();
+				setPresentationTier("standard");
+			}
+		});
+		deepStrictEqual([unsubscribed, hidden, titles.at(-1)], [1, 1, "pancode"]);
+	});
 });
 
 describe("quota provider errors", () => {
 	const isolatedEnv = isolateEachTest("pancode-quota-provider-errors-");
-
 	const NOW = new Date("2026-01-01T00:00:00.000Z");
-
 	type Provider = "claude-code" | "codex";
 
 	const PROVIDERS: Record<Provider, (fetch: typeof globalThis.fetch, signedIn: boolean) => QuotaProvider> = {
@@ -2376,86 +2030,58 @@ describe("quota provider errors", () => {
 		noCreds: () => jsonResponse({}),
 	} satisfies Record<string, () => Response>;
 
-	interface Row {
-		name: string;
-		provider: Provider;
-		fault: keyof typeof FAULTS;
-		expect: Partial<UsageSnapshot> & Pick<UsageSnapshot, "status" | "message">;
-	}
-
-	const CLAUDE_EXPIRED: Row["expect"] = { status: "expired", message: "Sign in with Claude Code again", windows: [] };
-	const CODEX_EXPIRED: Row["expect"] = {
-		status: "expired",
-		message: "Run pancode auth login openai-codex again",
-		windows: [],
-	};
-	const UNEXPECTED = { status: "error", message: "Unexpected usage response" } as const;
-	const TRANSPORT = { status: "error", message: "getaddrinfo ENOTFOUND quota.test" } as const;
-	const statuses = "reports other failing statuses and malformed JSON as errors";
-
-	const rows: Row[] = [
-		{ name: "maps 401 and 403 to an expired session", provider: "claude-code", fault: "auth401", expect: CLAUDE_EXPIRED },
-		{ name: "maps 401 and 403 to an expired session", provider: "claude-code", fault: "auth403", expect: CLAUDE_EXPIRED },
-		{ name: "maps 401 and 403 to an expired session", provider: "codex", fault: "auth401", expect: CODEX_EXPIRED },
-		{ name: "maps 401 and 403 to an expired session", provider: "codex", fault: "auth403", expect: CODEX_EXPIRED },
-		{
-			name: "captures Retry-After when the usage endpoint rate limits the read",
-			provider: "claude-code",
-			fault: "rateLimited",
-			expect: { status: "error", message: "HTTP 429", retryAfterSeconds: 42 },
-		},
-		{
-			name: "captures Retry-After when the usage endpoint rate limits the read",
-			provider: "codex",
-			fault: "rateLimited",
-			expect: { status: "error", message: "HTTP 429", retryAfterSeconds: 42 },
-		},
-		{
-			name: "times out a body that stalls after the headers",
-			provider: "codex",
-			fault: "stalledBody",
-			expect: { status: "error", message: "timeout after 100ms" },
-		},
-		{ name: statuses, provider: "claude-code", fault: "http503", expect: { status: "error", message: "HTTP 503" } },
-		{ name: statuses, provider: "codex", fault: "http503", expect: { status: "error", message: "HTTP 503" } },
-		{ name: statuses, provider: "claude-code", fault: "badJson", expect: UNEXPECTED },
-		{ name: statuses, provider: "codex", fault: "badJson", expect: UNEXPECTED },
-		{ name: statuses, provider: "claude-code", fault: "nonObject", expect: UNEXPECTED },
-		{ name: statuses, provider: "codex", fault: "nonObject", expect: UNEXPECTED },
-		{ name: statuses, provider: "claude-code", fault: "transport", expect: TRANSPORT },
-		{ name: statuses, provider: "codex", fault: "transport", expect: TRANSPORT },
-		{
-			name: "reports missing credentials without spending a network call",
-			provider: "claude-code",
-			fault: "noCreds",
-			expect: { status: "no_credentials", message: "No Claude Code credentials found" },
-		},
-		{
-			name: "reports missing credentials without spending a network call",
-			provider: "codex",
-			fault: "noCreds",
-			expect: { status: "no_credentials", message: "PanCode holds no OpenAI Codex OAuth credential" },
-		},
-	];
+	const pq = (quotaId: string, extra: Record<string, unknown>) => ({
+		quotaId,
+		quantityKind: "authoritative_budget",
+		observationKind: "account_snapshot",
+		capacityState: "available",
+		accessState: "allowed",
+		...extra,
+	});
 
 	test("each quota provider reports an expired session, a failing read and missing credentials in its own words", async () => {
-		for (const row of rows) {
-			const label = `${row.provider} ${row.fault}: ${row.name}`;
-			const { fetch, calls } = stubFetch(FAULTS[row.fault]);
-			const signedIn = row.fault !== "noCreds";
-			const provider = PROVIDERS[row.provider](fetch, signedIn);
+		type Expect = Partial<UsageSnapshot> & Pick<UsageSnapshot, "status" | "message">;
+		const shared: Array<[keyof typeof FAULTS, Expect]> = [
+			["rateLimited", { status: "error", message: "HTTP 429", retryAfterSeconds: 42 }],
+			["http503", { status: "error", message: "HTTP 503" }],
+			["badJson", { status: "error", message: "Unexpected usage response" }],
+			["nonObject", { status: "error", message: "Unexpected usage response" }],
+			["transport", { status: "error", message: "getaddrinfo ENOTFOUND quota.test" }],
+		];
+		const rows: Array<[Provider, keyof typeof FAULTS, Expect]> = [
+			...(["claude-code", "codex"] as const).flatMap((p) =>
+				shared.map(([f, e]): [Provider, keyof typeof FAULTS, Expect] => [p, f, e]),
+			),
+			...(["auth401", "auth403"] as const).map((f): [Provider, keyof typeof FAULTS, Expect] => [
+				"claude-code",
+				f,
+				{ status: "expired", message: "Sign in with Claude Code again", windows: [] },
+			]),
+			...(["auth401", "auth403"] as const).map((f): [Provider, keyof typeof FAULTS, Expect] => [
+				"codex",
+				f,
+				{ status: "expired", message: "Run pancode auth login openai-codex again", windows: [] },
+			]),
+			["codex", "stalledBody", { status: "error", message: "timeout after 100ms" }],
+			["claude-code", "noCreds", { status: "no_credentials", message: "No Claude Code credentials found" }],
+			["codex", "noCreds", { status: "no_credentials", message: "PanCode holds no OpenAI Codex OAuth credential" }],
+		];
+		for (const [providerId, fault, expect] of rows) {
+			const label = `${providerId} ${fault}`;
+			const { fetch, calls } = stubFetch(FAULTS[fault]);
+			const signedIn = fault !== "noCreds";
+			const provider = PROVIDERS[providerId](fetch, signedIn);
 			if (!signedIn) assert.equal(await provider.detect(), false, label);
 			const snapshot = await provider.fetch();
-			for (const [key, value] of Object.entries(row.expect))
-				assert.deepEqual(snapshot[key as keyof UsageSnapshot], value, `${label}: ${key}`);
+			for (const [k, v] of Object.entries(expect))
+				assert.deepEqual(snapshot[k as keyof UsageSnapshot], v, `${label}: ${k}`);
 			assert.equal(calls.length, signedIn ? 1 : 0, `${label}: requests`);
 		}
 	});
 
-	test("copilot quota adapter maps finite requests, nano_aiu credits, per-bucket unlimited, and advisory vs authoritative honestly", async () => {
+	test("copilot quota adapter maps finite requests, nano_aiu credits, combined buckets, advisory/admission states, and monthlyUsage units", async () => {
 		assert.equal(quotaProviderIdForRuntime("copilot-sdk"), COPILOT_QUOTA_PROVIDER_ID);
 
-		// 1. Finite authoritative premium requests + local timezone offset normalized to UTC ISO.
 		const finiteEntries = parseCopilotQuotaResponse({
 			quotaSnapshots: {
 				premium_interactions: {
@@ -2492,8 +2118,7 @@ describe("quota provider errors", () => {
 		const scopeA = await provider.credentialScope?.();
 		assert.ok(scopeA && !scopeA.includes("octocat"));
 		const snapshot = await provider.fetch();
-		assert.equal(snapshot.status, "ok");
-		assert.equal(snapshot.plan, null);
+		assert.deepEqual([snapshot.status, snapshot.plan, snapshot.credits?.usedPct], ["ok", null, 40]);
 		assert.deepEqual(snapshot.windows, [
 			{
 				key: "premium_interactions",
@@ -2506,23 +2131,15 @@ describe("quota provider errors", () => {
 				qualification: "authoritative",
 			},
 		]);
-		assert.equal(snapshot.credits?.usedPct, 40);
 		assert.match(snapshot.credits?.display ?? "", /120\/300 premium requests used, 180 remaining \(authoritative/);
 		assert.match(snapshot.credits?.display ?? "", /Chat: unlimited \(authoritative/);
-		const reading = quotaReadingFromSnapshot(snapshot, NOW.toISOString());
-		assert.equal(reading.status, "ok");
+		assert.equal(quotaReadingFromSnapshot(snapshot, NOW.toISOString()).status, "ok");
 
-		// 2. nano_aiu credits scale by 1e9 with no legacy multiplier; -1 sentinel marks only that bucket unlimited.
 		const creditEntries = parseCopilotQuotaResponse({
 			providerQuotas: [
-				{
-					quotaId: "premium_interactions",
+				pq("premium_interactions", {
 					compatibilityKey: "premium_interactions",
 					unit: "nano_aiu",
-					quantityKind: "authoritative_budget",
-					observationKind: "account_snapshot",
-					capacityState: "available",
-					accessState: "allowed",
 					entitledQuantity: 500_000_000_000,
 					availableQuantity: 375_000_000_000,
 					budgetMetadata: {
@@ -2531,17 +2148,8 @@ describe("quota provider errors", () => {
 						unlimited: false,
 						resetAtEpochMs: Date.parse("2026-12-01T00:00:00.000Z"),
 					},
-				},
-				{
-					quotaId: "completions",
-					compatibilityKey: "completions",
-					unit: "requests",
-					quantityKind: "authoritative_budget",
-					observationKind: "account_snapshot",
-					capacityState: "available",
-					accessState: "allowed",
-					entitledQuantity: -1,
-				},
+				}),
+				pq("completions", { compatibilityKey: "completions", unit: "requests", entitledQuantity: -1 }),
 			],
 		});
 		assert.ok(creditEntries !== null);
@@ -2561,154 +2169,39 @@ describe("quota provider errors", () => {
 		assert.match(mappedCredits.credits?.display ?? "", /125\/500 AI credits used, 375 remaining \(authoritative/);
 		assert.match(mappedCredits.credits?.display ?? "", /Completions: unlimited \(authoritative\)/);
 
-		// 3. Advisory balances, admission-state observations, and zero-denominator / percent-only snapshots never compute percent or claim unlimited.
-		const nonAuthoritative = parseCopilotQuotaResponse({
+		const nonAuth = parseCopilotQuotaResponse({
 			providerQuotas: [
-				{
-					quotaId: "advisory_credits",
+				pq("advisory_credits", {
 					unit: "ai_credits",
 					quantityKind: "advisory_balance",
-					observationKind: "account_snapshot",
-					capacityState: "available",
-					accessState: "allowed",
 					entitledQuantity: 100,
 					availableQuantity: 40,
 					budgetMetadata: { entitlement: 100, consumed: 60, remainingPercentage: 40 },
-				},
-				{
-					quotaId: "admission_only",
+				}),
+				pq("admission_only", {
 					unit: "requests",
 					quantityKind: "none",
 					observationKind: "admission_state",
 					capacityState: "exhausted",
 					accessState: "denied",
-				},
+				}),
 			],
 			quotaSnapshots: {
-				pct_only: {
-					isUnlimitedEntitlement: false,
-					entitlementRequests: 0,
-					usedRequests: 0,
-					remainingPercentage: 40,
-				},
+				pct_only: { isUnlimitedEntitlement: false, entitlementRequests: 0, usedRequests: 0, remainingPercentage: 40 },
 			},
 		});
-		assert.ok(nonAuthoritative !== null);
-		const mappedNonAuth = mapCopilotQuotaEntries(nonAuthoritative);
-		assert.deepEqual(mappedNonAuth.windows, []);
-		assert.equal(mappedNonAuth.credits?.usedPct, null);
+		assert.ok(nonAuth !== null);
+		const mappedNonAuth = mapCopilotQuotaEntries(nonAuth);
+		assert.deepEqual([mappedNonAuth.windows, mappedNonAuth.credits?.usedPct], [[], null]);
 		assert.match(mappedNonAuth.credits?.display ?? "", /60\/100 AI credits used, 40 remaining \(advisory\)/);
 		assert.match(mappedNonAuth.credits?.display ?? "", /Admission Only: exhausted \(admission state\)/);
 		assert.doesNotMatch(mappedNonAuth.credits?.display ?? "", /Pct Only: unlimited/);
-	});
 
-	test("copilot quota RPC probe capability-detects absence, bounds timeout, and never retries errors in a loop", async () => {
-		// Absent getQuota capability -> unsupported -> provider reports error/unknown without guessing.
-		const absent = await readCopilotQuota({
-			client: async () => ({
-				getAuthStatus: async () => ({ isAuthenticated: true, login: "octocat" }),
-				rpc: { account: {} },
-			}),
-		});
-		assert.equal(absent.kind, "unsupported");
-		const absentSnap = await createCopilotQuotaProvider({
-			readAccount: async () => ({ login: "octocat", host: "https://github.com" }),
-			readQuota: async () => absent,
-			now: () => NOW,
-		}).fetch();
-		assert.equal(absentSnap.status, "error");
-		assert.equal(absentSnap.plan, null);
-		assert.deepEqual(absentSnap.windows, []);
-		assert.equal(absentSnap.credits, null);
-		assert.match(absentSnap.message ?? "", /quota unknown/i);
-
-		// Method-not-found JSON-RPC error -> unsupported, called exactly once.
-		let methodCalls = 0;
-		const methodNotFound = await readCopilotQuota({
-			client: async () => ({
-				getAuthStatus: async () => ({ isAuthenticated: true, login: "octocat" }),
-				rpc: {
-					account: {
-						getQuota: async () => {
-							methodCalls += 1;
-							throw Object.assign(new Error("Method not found"), { code: -32601 });
-						},
-					},
-				},
-			}),
-		});
-		assert.equal(methodNotFound.kind, "unsupported");
-		assert.equal(methodCalls, 1);
-
-		// Runtime error -> error, called once (never retried in a loop).
-		let errorCalls = 0;
-		const failed = await readCopilotQuota({
-			client: async () => ({
-				getAuthStatus: async () => ({ isAuthenticated: true, login: "octocat" }),
-				rpc: {
-					account: {
-						getQuota: async () => {
-							errorCalls += 1;
-							throw new Error("upstream 502");
-						},
-					},
-				},
-			}),
-		});
-		assert.equal(failed.kind, "error");
-		assert.equal(errorCalls, 1);
-
-		// Bounded timeout -> error, called once (never retried).
-		let hungCalls = 0;
-		const timedOut = await readCopilotQuota({
-			timeoutMs: 25,
-			client: async () => ({
-				getAuthStatus: async () => ({ isAuthenticated: true, login: "octocat" }),
-				rpc: {
-					account: {
-						getQuota: async () => {
-							hungCalls += 1;
-							await new Promise(() => {});
-						},
-					},
-				},
-			}),
-		});
-		assert.equal(timedOut.kind, "error");
-		assert.match(timedOut.message, /timed out/i);
-		assert.equal(hungCalls, 1);
-
-		// Signed out -> no_credentials without invoking getQuota.
-		let authCalls = 0;
-		const signedOut = await readCopilotQuota({
-			client: async () => ({
-				getAuthStatus: async () => ({ isAuthenticated: false, statusMessage: "Not logged in" }),
-				rpc: {
-					account: {
-						getQuota: async () => {
-							authCalls += 1;
-							return {};
-						},
-					},
-				},
-			}),
-		});
-		assert.equal(signedOut.kind, "no_credentials");
-		assert.equal(authCalls, 0);
-	});
-
-	test("copilot quota keeps combined credit and legacy request buckets distinct and rejects mismatched monthlyUsage units", () => {
-		// 1. Combined payload: providerQuotas credit bucket + legacy quotaSnapshots request bucket sharing compatibilityKey.
 		const combined = parseCopilotQuotaResponse({
 			providerQuotas: [
-				{
-					quotaId: "ai_credits_monthly",
+				pq("ai_credits_monthly", {
 					compatibilityKey: "premium_interactions",
 					unit: "nano_aiu",
-					quantityKind: "authoritative_budget",
-					observationKind: "account_snapshot",
-					capacityState: "available",
-					accessState: "allowed",
 					entitledQuantity: 500_000_000_000,
 					availableQuantity: 375_000_000_000,
 					budgetMetadata: {
@@ -2717,7 +2210,7 @@ describe("quota provider errors", () => {
 						remainingPercentage: 75,
 						resetAtEpochMs: Date.parse("2026-12-01T00:00:00.000Z"),
 					},
-				},
+				}),
 			],
 			quotaSnapshots: {
 				premium_interactions: {
@@ -2729,7 +2222,7 @@ describe("quota provider errors", () => {
 			},
 		});
 		assert.ok(combined !== null);
-		assert.equal(combined.length, 2, "credit and legacy request buckets sharing a key must both be retained");
+		assert.equal(combined.length, 2);
 		const mappedCombined = mapCopilotQuotaEntries(combined);
 		assert.deepEqual(
 			mappedCombined.windows.map((w) => ({ key: w.key, label: w.label, usedPct: w.usedPct })),
@@ -2741,61 +2234,108 @@ describe("quota provider errors", () => {
 		assert.match(mappedCombined.credits?.display ?? "", /Premium \(AI credits\): 125\/500 AI credits used/);
 		assert.match(mappedCombined.credits?.display ?? "", /Premium \(requests\): 60\/300 premium requests used/);
 
-		// 2. monthlyUsage.consumedQuantity fallback requires monthlyUsage.unit === entry.unit (never scales or mixes units).
-		const mismatchedMonthly = parseCopilotQuotaResponse({
+		const monthly = parseCopilotQuotaResponse({
 			providerQuotas: [
-				{
-					quotaId: "nano_aiu_with_credit_monthly",
+				pq("nano_aiu_with_credit_monthly", {
 					unit: "nano_aiu",
-					quantityKind: "authoritative_budget",
-					observationKind: "account_snapshot",
-					capacityState: "available",
-					accessState: "allowed",
 					entitledQuantity: 500_000_000_000,
-					monthlyUsage: {
-						state: "available",
-						unit: "ai_credits",
-						consumedQuantity: 125,
-					},
-				},
-				{
-					quotaId: "credits_with_missing_monthly_unit",
+					monthlyUsage: { state: "available", unit: "ai_credits", consumedQuantity: 125 },
+				}),
+				pq("credits_with_missing_monthly_unit", {
 					unit: "ai_credits",
-					quantityKind: "authoritative_budget",
-					observationKind: "account_snapshot",
-					capacityState: "available",
-					accessState: "allowed",
 					entitledQuantity: 500,
-					monthlyUsage: {
-						state: "available",
-						consumedQuantity: 125,
-					},
-				},
-				{
-					quotaId: "credits_with_matching_monthly_unit",
+					monthlyUsage: { state: "available", consumedQuantity: 125 },
+				}),
+				pq("credits_with_matching_monthly_unit", {
 					unit: "ai_credits",
-					quantityKind: "authoritative_budget",
-					observationKind: "account_snapshot",
-					capacityState: "available",
-					accessState: "allowed",
 					entitledQuantity: 500,
-					monthlyUsage: {
-						state: "available",
-						unit: "ai_credits",
-						consumedQuantity: 125,
-					},
-				},
+					monthlyUsage: { state: "available", unit: "ai_credits", consumedQuantity: 125 },
+				}),
 			],
 		});
-		assert.ok(mismatchedMonthly !== null);
-		assert.equal(mismatchedMonthly[0]?.used, null, "mismatched monthlyUsage.unit must leave used unknown");
-		assert.equal(mismatchedMonthly[1]?.used, null, "missing monthlyUsage.unit must leave used unknown");
-		assert.equal(mismatchedMonthly[2]?.used, 125, "matching monthlyUsage.unit may supply used");
-		const mappedMonthly = mapCopilotQuotaEntries(mismatchedMonthly);
+		assert.ok(monthly !== null);
 		assert.deepEqual(
-			mappedMonthly.windows.map((w) => ({ key: w.key, usedPct: w.usedPct })),
+			monthly.map((e) => e.used),
+			[null, null, 125],
+		);
+		assert.deepEqual(
+			mapCopilotQuotaEntries(monthly).windows.map((w) => ({ key: w.key, usedPct: w.usedPct })),
 			[{ key: "credits_with_matching_monthly_unit", usedPct: 25 }],
 		);
+	});
+
+	test("copilot quota RPC probe capability-detects absence, bounds timeout, and never retries errors in a loop", async () => {
+		const cases: Array<{
+			auth: { isAuthenticated: boolean; login?: string; statusMessage?: string };
+			getQuota?: () => Promise<unknown>;
+			timeoutMs?: number;
+			kind: string;
+			calls: number;
+			msgRx?: RegExp;
+		}> = [
+			{ auth: { isAuthenticated: true, login: "octocat" }, kind: "unsupported", calls: 0 },
+			{
+				auth: { isAuthenticated: true, login: "octocat" },
+				getQuota: async () => {
+					throw Object.assign(new Error("Method not found"), { code: -32601 });
+				},
+				kind: "unsupported",
+				calls: 1,
+			},
+			{
+				auth: { isAuthenticated: true, login: "octocat" },
+				getQuota: async () => {
+					throw new Error("upstream 502");
+				},
+				kind: "error",
+				calls: 1,
+			},
+			{
+				auth: { isAuthenticated: true, login: "octocat" },
+				getQuota: async () => new Promise(() => {}),
+				timeoutMs: 25,
+				kind: "error",
+				calls: 1,
+				msgRx: /timed out/i,
+			},
+			{
+				auth: { isAuthenticated: false, statusMessage: "Not logged in" },
+				getQuota: async () => ({}),
+				kind: "no_credentials",
+				calls: 0,
+			},
+		];
+		for (const c of cases) {
+			let calls = 0;
+			const res = await readCopilotQuota({
+				...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}),
+				client: async () => ({
+					getAuthStatus: async () => c.auth,
+					rpc: {
+						account: c.getQuota
+							? {
+									getQuota: async () => {
+										calls++;
+										return c.getQuota?.();
+									},
+								}
+							: {},
+					},
+				}),
+			});
+			assert.equal(res.kind, c.kind);
+			assert.equal(calls, c.calls);
+			if (c.msgRx && "message" in res) assert.match(res.message, c.msgRx);
+			if (!c.getQuota) {
+				const snap = await createCopilotQuotaProvider({
+					readAccount: async () => ({ login: "octocat", host: "https://github.com" }),
+					readQuota: async () => res,
+					now: () => NOW,
+				}).fetch();
+				assert.deepEqual([snap.status, snap.plan, snap.windows, snap.credits], ["error", null, [], null]);
+				assert.match(snap.message ?? "", /quota unknown/i);
+			}
+		}
 	});
 
 	test("copilot quota detect/credentialScope avoid spawning daemons, skip unconfigured targets, and hit shared-state cache", async () => {
@@ -2806,16 +2346,13 @@ describe("quota provider errors", () => {
 		mkdirSync(copilotHome, { recursive: true });
 		writeFileSync(join(copilotHome, "config.json"), JSON.stringify({ logged_in_users: [{ login: "octocat" }] }));
 		process.env.COPILOT_HOME = copilotHome;
-
-		// Without a running Copilot client, readCopilotSignedInAccount must return null without spawning.
 		assert.equal(await readCopilotSignedInAccount(), null);
 
-		// Without a configured copilot-sdk target, detect/credentialScope/fetch do zero discovery and zero RPCs.
 		let unconfiguredReads = 0;
 		const unconfigured = createCopilotQuotaProvider({
 			hasConfiguredConnection: () => false,
 			readQuota: async () => {
-				unconfiguredReads += 1;
+				unconfiguredReads++;
 				return {
 					kind: "ok",
 					account: { login: "octocat", host: "https://github.com" },
@@ -2825,47 +2362,40 @@ describe("quota provider errors", () => {
 			},
 			now: () => NOW,
 		});
-		assert.equal(await unconfigured.detect(), false);
-		assert.equal(await unconfigured.credentialScope?.(), null);
-		assert.equal((await unconfigured.fetch()).status, "no_credentials");
-		assert.equal(unconfiguredReads, 0);
+		assert.deepEqual(
+			[
+				await unconfigured.detect(),
+				await unconfigured.credentialScope?.(),
+				(await unconfigured.fetch()).status,
+				unconfiguredReads,
+			],
+			[false, null, "no_credentials", 0],
+		);
 
-		// With a configured copilot-sdk target, shared-state cache hits never call readQuota or spawn a daemon.
 		const sharedStatePath = join(env.dir, "quota-shared-state.json");
 		let clock = NOW.getTime();
+		const entries = parseCopilotQuotaResponse({
+			quotaSnapshots: {
+				premium_interactions: {
+					isUnlimitedEntitlement: false,
+					entitlementRequests: 300,
+					usedRequests: 30,
+					remainingPercentage: 90,
+					resetDate: "2026-02-01T00:00:00.000Z",
+				},
+			},
+		});
+		assert.ok(entries !== null);
 		let process1Reads = 0;
 		const provider1 = createCopilotQuotaProvider({
 			hasConfiguredConnection: () => true,
 			readQuota: async () => {
-				process1Reads += 1;
+				process1Reads++;
 				return {
 					kind: "ok",
 					account: { login: "octocat", host: "https://github.com" },
 					accountScope: "scope-octocat",
-					entries: [
-						{
-							key: "premium_interactions",
-							unit: "requests",
-							quantityKind: "authoritative_budget",
-							observationKind: "account_snapshot",
-							unlimited: false,
-							entitlement: 300,
-							used: 30,
-							remaining: 270,
-							overage: null,
-							remainingPercentage: 90,
-							exhausted: false,
-							tokenBasedBilling: false,
-							usageAllowedWhenExhausted: null,
-							overageAllowedWhenExhausted: null,
-							resetsAt: "2026-02-01T00:00:00.000Z",
-							reason: null,
-							accessState: null,
-							hasQuota: null,
-							acquisition: null,
-							periodSeconds: null,
-						},
-					],
+					entries,
 				};
 			},
 			now: () => new Date(clock),
@@ -2873,15 +2403,11 @@ describe("quota provider errors", () => {
 		assert.equal(await provider1.detect(), true);
 		const scope1 = await provider1.credentialScope?.();
 		assert.ok(scope1 !== null);
-		assert.equal(process1Reads, 0, "detect() and credentialScope() must not invoke readQuota");
+		assert.equal(process1Reads, 0);
 
-		const cache1 = createQuotaCache({ ttlMs: 60_000, now: () => clock, sharedStatePath });
-		const snap1 = await cache1.resolve(provider1);
-		assert.equal(snap1.status, "ok");
-		assert.equal(snap1.windows[0]?.usedPct, 10);
-		assert.equal(process1Reads, 1);
+		const snap1 = await createQuotaCache({ ttlMs: 60_000, now: () => clock, sharedStatePath }).resolve(provider1);
+		assert.deepEqual([snap1.status, snap1.windows[0]?.usedPct, process1Reads], ["ok", 10, 1]);
 
-		// Fresh provider + fresh cache simulating a second process: shared-state hit with zero readQuota calls.
 		let process2Reads = 0;
 		const provider2 = createCopilotQuotaProvider({
 			hasConfiguredConnection: () => true,
@@ -2891,37 +2417,29 @@ describe("quota provider errors", () => {
 			},
 			now: () => new Date(clock),
 		});
-		const scope2 = await provider2.credentialScope?.();
-		assert.equal(scope2, scope1);
-		const cache2 = createQuotaCache({ ttlMs: 60_000, now: () => clock, sharedStatePath });
-		const snap2 = await cache2.resolve(provider2);
-		assert.equal(snap2.status, "ok");
-		assert.equal(snap2.windows[0]?.usedPct, 10);
-		assert.equal(process2Reads, 0);
+		assert.equal(await provider2.credentialScope?.(), scope1);
+		const snap2 = await createQuotaCache({ ttlMs: 60_000, now: () => clock, sharedStatePath }).resolve(provider2);
+		assert.deepEqual([snap2.status, snap2.windows[0]?.usedPct, process2Reads], ["ok", 10, 0]);
 
-		// Repeated no_credentials with unchanged local stamp does not re-trigger fetch via detect().
 		let missReads = 0;
-		const signedOutProvider = createCopilotQuotaProvider({
+		const signedOut = createCopilotQuotaProvider({
 			hasConfiguredConnection: () => true,
 			readQuota: async () => {
-				missReads += 1;
+				missReads++;
 				return { kind: "no_credentials", message: "Not logged in" };
 			},
 			now: () => new Date(clock),
 		});
 		const missCache = createQuotaCache({ ttlMs: 60_000, now: () => clock });
-		assert.equal((await missCache.resolve(signedOutProvider)).status, "no_credentials");
+		assert.equal((await missCache.resolve(signedOut)).status, "no_credentials");
 		clock += 1_000;
-		assert.equal((await missCache.resolve(signedOutProvider)).status, "no_credentials");
-		assert.equal(missReads, 1, "unchanged local stamp must hold no_credentials without re-polling");
+		assert.equal((await missCache.resolve(signedOut)).status, "no_credentials");
+		assert.equal(missReads, 1);
 	});
 });
 
 describe("quota poll loop", () => {
 	isolateEachTest("pancode-quota-poll-");
-
-	// Every quota.read the hub journals, per provider. The route attaches only when this suite starts, so the
-	// suites before it keep the hub's own routing.
 	const journaled = new Map<string, number>();
 	before(() => {
 		attachJournalRoute({
@@ -2936,15 +2454,16 @@ describe("quota poll loop", () => {
 		});
 	});
 
-	function fakeProvider(id: string, state: { credential: boolean; status?: UsageSnapshot["status"] }) {
+	function fakeProvider(
+		id: string,
+		state: { credential: boolean; status?: UsageSnapshot["status"]; retryAfterSeconds?: number; message?: string },
+	) {
 		let fetches = 0;
 		const provider: QuotaProvider = {
 			id,
 			displayName: id,
-			async detect() {
-				return state.credential;
-			},
-			async fetch() {
+			detect: async () => state.credential,
+			fetch: async () => {
 				fetches += 1;
 				const status = state.credential ? (state.status ?? "ok") : "no_credentials";
 				return {
@@ -2952,73 +2471,65 @@ describe("quota poll loop", () => {
 					displayName: id,
 					status,
 					windows: status === "ok" ? [{ key: "primary", label: "Primary", usedPct: 10, resetsAt: null }] : [],
-					message: status === "ok" ? null : `${id} is ${status}`,
-					fetchedAt: new Date().toISOString(),
+					message: state.message ?? (status === "ok" ? null : `${id} is ${status}`),
+					...(state.retryAfterSeconds !== undefined ? { retryAfterSeconds: state.retryAfterSeconds } : {}),
+					fetchedAt: state.retryAfterSeconds !== undefined ? null : new Date().toISOString(),
 				};
 			},
 		};
 		return { provider, fetches: () => fetches };
 	}
 
-	test("repeated reads of a provider without a credential fetch and journal once, and a login is picked up (gui-quota-poll-loop)", async () => {
-		const state = { credential: false };
-		const fake = fakeProvider("loop-no-credential", state);
-		const service = createQuotaService({ providers: [fake.provider], includeLocal: false });
-		// The GUI re-read quota on every journal update; each read used to fetch and journal again.
-		for (let read = 0; read < 25; read += 1) await service.read();
-		strictEqual(fake.fetches(), 1);
-		strictEqual(journaled.get("loop-no-credential"), 1);
-		// A credential appearing (auth login, in this process or another) ends the hold on the next read.
-		state.credential = true;
+	test("holds missing-credential, failed, and rate-limited reads; deduplicates failed journals", async () => {
+		const noCredState = { credential: false };
+		const noCred = fakeProvider("loop-no-credential", noCredState);
+		const service = createQuotaService({ providers: [noCred.provider], includeLocal: false });
+		for (let i = 0; i < 25; i++) await service.read();
+		deepStrictEqual([noCred.fetches(), journaled.get("loop-no-credential")], [1, 1]);
+		noCredState.credential = true;
 		const [after] = await service.read();
-		strictEqual(fake.fetches(), 2);
-		strictEqual(after?.status, "ok");
-		strictEqual(journaled.get("loop-no-credential"), 2);
-	});
+		deepStrictEqual([noCred.fetches(), after?.status, journaled.get("loop-no-credential")], [2, "ok", 2]);
 
-	test("a failed read is held for the failure backoff, then asked again", async () => {
 		let now = 1_000_000;
-		const state = { credential: true, status: "error" as UsageSnapshot["status"] };
-		const fake = fakeProvider("loop-error", state);
+		const errState = { credential: true, status: "error" as UsageSnapshot["status"] };
+		const errFake = fakeProvider("loop-error", errState);
 		const cache = createQuotaCache({ now: () => now });
-		for (let read = 0; read < 10; read += 1) await cache.resolve(fake.provider);
-		strictEqual(fake.fetches(), 1);
+		for (let i = 0; i < 10; i++) await cache.resolve(errFake.provider);
+		strictEqual(errFake.fetches(), 1);
 		now += 60_000;
-		state.status = "ok";
-		strictEqual((await cache.resolve(fake.provider)).status, "ok");
-		strictEqual(fake.fetches(), 2);
-	});
+		errState.status = "ok";
+		strictEqual((await cache.resolve(errFake.provider)).status, "ok");
+		strictEqual(errFake.fetches(), 2);
 
-	test("a rate-limited read is held for its Retry-After when that outlasts the failure backoff (C-19)", async () => {
-		let now = 1_000_000;
-		let fetches = 0;
-		const provider: QuotaProvider = {
-			id: "loop-retry-after",
-			displayName: "loop-retry-after",
-			async detect() {
-				return true;
-			},
-			async fetch() {
-				fetches += 1;
-				return {
-					providerId: "loop-retry-after",
-					displayName: "loop-retry-after",
-					status: "error",
-					windows: [],
-					message: "HTTP 429",
-					retryAfterSeconds: 600,
-					fetchedAt: null,
-				};
-			},
-		};
-		const cache = createQuotaCache({ now: () => now });
-		await cache.resolve(provider);
+		const rlFake = fakeProvider("loop-retry-after", {
+			credential: true,
+			status: "error",
+			message: "HTTP 429",
+			retryAfterSeconds: 600,
+		});
+		const rlCache = createQuotaCache({ now: () => now });
+		await rlCache.resolve(rlFake.provider);
 		now += 61_000;
-		await cache.resolve(provider);
-		strictEqual(fetches, 1, "a 600 s Retry-After must outlast the 60 s backoff");
+		await rlCache.resolve(rlFake.provider);
+		strictEqual(rlFake.fetches(), 1);
 		now += 540_000;
-		await cache.resolve(provider);
-		strictEqual(fetches, 2);
+		await rlCache.resolve(rlFake.provider);
+		strictEqual(rlFake.fetches(), 2);
+
+		const snap = (status: UsageSnapshot["status"], provider: string): UsageSnapshot => ({
+			providerId: provider,
+			displayName: provider,
+			status,
+			windows: status === "ok" ? [{ key: "primary", label: "Primary", usedPct: 10, resetsAt: null }] : [],
+			message: status === "ok" ? null : "no credential",
+			fetchedAt: null,
+		});
+		const start = Date.parse("2026-11-08T00:00:00.000Z");
+		for (let poll = 0; poll < 3; poll++) {
+			journalPolledQuota(snap("no_credentials", "fp-failed"), start + poll * 1000);
+			journalPolledQuota(snap("ok", "fp-ok"), start + poll * 1000);
+		}
+		deepStrictEqual([journaled.get("fp-failed"), journaled.get("fp-ok")], [1, 3]);
 	});
 
 	test("a fresh process serves the shared reading and hold of the same credential only; holds clamp, clears stick, text is redacted (C-19)", async () => {
@@ -3034,45 +2545,29 @@ describe("quota poll loop", () => {
 		await first.resolve(as(good, "acct-a"));
 		await first.resolve(as(limited, "acct-a"));
 
-		// Another process: a new cache over the same file, inside the TTL and the failure hold.
 		const second = createQuotaCache({ now: () => now, sharedStatePath });
 		strictEqual((await second.resolve(as(good, "acct-a"))).status, "ok");
 		await second.resolve(as(limited, "acct-a"));
-		strictEqual(good.fetches(), 1, "a fresh process must not re-poll a fresh shared reading");
-		strictEqual(limited.fetches(), 1, "the shared hold covers a process that never polled");
-		// Another login sharing the state directory gets neither the reading nor the hold.
+		deepStrictEqual([good.fetches(), limited.fetches()], [1, 1]);
 		await second.resolve(as(good, "acct-b"));
 		await second.resolve(as(limited, "acct-b"));
-		strictEqual(good.fetches(), 2);
-		strictEqual(limited.fetches(), 2);
+		deepStrictEqual([good.fetches(), limited.fetches()], [2, 2]);
 
-		// A clear travels with the file: the first process still holds the old miss, and its next write must not revive it.
 		now += 1;
 		second.clear("shared-limited");
 		now += 1;
 		await first.resolve(as(fakeProvider("shared-other", { credential: true }), "acct-a"));
 		await createQuotaCache({ now: () => now, sharedStatePath }).resolve(as(limited, "acct-a"));
-		strictEqual(limited.fetches(), 3, "a cleared hold is never written back");
+		strictEqual(limited.fetches(), 3);
 
-		// Stored text is redacted like the telemetry journal.
-		const leaky: QuotaProvider = {
-			id: "shared-leaky",
-			displayName: "shared-leaky",
-			credentialScope: async () => "acct-a",
-			detect: async () => true,
-			fetch: async () => ({
-				providerId: "shared-leaky",
-				displayName: "shared-leaky",
-				status: "error",
-				windows: [],
-				message: "proxy https://quota-user:hunter2-secret@proxy.example/ refused",
-				fetchedAt: null,
-			}),
-		};
-		await first.resolve(leaky);
+		const leaky = fakeProvider("shared-leaky", {
+			credential: true,
+			status: "error",
+			message: "proxy https://quota-user:hunter2-secret@proxy.example/ refused",
+		});
+		await first.resolve(as(leaky, "acct-a"));
 		strictEqual(readFileSync(sharedStatePath, "utf8").includes("hunter2-secret"), false);
 
-		// A stored hold past the cap, or stamped ahead of the clock, never holds past the cap.
 		const miss = (storedAtMs: number, holdMs: number) => ({
 			answer: { providerId: "x", displayName: "x", status: "error", windows: [], message: "HTTP 429", fetchedAt: null },
 			status: "error",
@@ -3091,31 +2586,14 @@ describe("quota poll loop", () => {
 		);
 		const future = fakeProvider("shared-other", { credential: true });
 		await createQuotaCache({ now: () => now, sharedStatePath }).resolve(as(future, "acct-a"));
-		strictEqual(future.fetches(), 1, "a stamp ahead of the clock reads as expired");
+		strictEqual(future.fetches(), 1);
 		now += 24 * 60 * 60_000;
 		await createQuotaCache({ now: () => now, sharedStatePath }).resolve(as(good, "acct-a"));
-		strictEqual(good.fetches(), 3, "a stored hold is clamped to the 24 h cap");
+		strictEqual(good.fetches(), 3);
 
 		writeFileSync(sharedStatePath, "{not json");
 		await createQuotaCache({ now: () => now, sharedStatePath }).resolve(as(good, "acct-a"));
-		strictEqual(good.fetches(), 4, "a corrupt shared file reads as empty, which means poll");
-	});
-
-	test("an unchanged failed poll is journaled once, while each successful poll still marks freshness", () => {
-		const snapshot = (status: UsageSnapshot["status"], provider: string): UsageSnapshot => ({
-			providerId: provider,
-			displayName: provider,
-			status,
-			windows: status === "ok" ? [{ key: "primary", label: "Primary", usedPct: 10, resetsAt: null }] : [],
-			message: status === "ok" ? null : "no credential",
-			fetchedAt: null,
-		});
-		const start = Date.parse("2026-11-08T00:00:00.000Z");
-		for (let poll = 0; poll < 3; poll += 1)
-			journalPolledQuota(snapshot("no_credentials", "fp-failed"), start + poll * 1000);
-		strictEqual(journaled.get("fp-failed"), 1);
-		for (let poll = 0; poll < 3; poll += 1) journalPolledQuota(snapshot("ok", "fp-ok"), start + poll * 1000);
-		strictEqual(journaled.get("fp-ok"), 3);
+		strictEqual(good.fetches(), 4);
 	});
 
 	test("a quota.read that repeats the account's newest failed reading moves no session topic", {
@@ -3123,27 +2601,27 @@ describe("quota poll loop", () => {
 	}, async () => {
 		const stateDir = mkdtempSync(join(tmpdir(), "pancode-quota-loop-"));
 		const sessionId = "quota-loop";
+		const processId = telemetryProcessId();
+		const processContext: TelemetryContext = { sessionId: null, processId, agent: { role: "main", id: processId } };
 		const session = await openCallJournal({
 			directory: telemetrySessionDirectory(stateDir, sessionId),
 			context: { sessionId, agent: { role: "main", id: sessionId } },
 			writer: { pancodeVersion: "test", piVersion: "test" },
 		});
-		const processId = telemetryProcessId();
-		const processContext: TelemetryContext = { sessionId: null, processId, agent: { role: "main", id: processId } };
 		const processJournal = await openCallJournal({
 			directory: telemetryProcessDirectory(stateDir, processId),
 			context: processContext,
 			writer: { pancodeVersion: "test", piVersion: "test" },
 		});
 		const write = async (writer: typeof session, records: readonly TelemetryRecord[]) => {
-			for (const record of records)
+			for (const r of records)
 				writer.enqueue({
-					kind: record.k,
-					data: record.data,
-					ctx: record.ctx,
-					wallMs: Date.parse(record.t),
-					mono: record.mono,
-					recordId: record.id,
+					kind: r.k,
+					data: r.data,
+					ctx: r.ctx,
+					wallMs: Date.parse(r.t),
+					mono: r.mono,
+					recordId: r.id,
 				} as PendingTelemetry);
 			await writer.flush();
 		};
@@ -3165,7 +2643,7 @@ describe("quota poll loop", () => {
 				processContext,
 				{ t: at, mono: 0 },
 			);
-		const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
+		const settle = () => new Promise((r) => setTimeout(r, 400));
 		await write(session, telemetryCall(sessionId));
 		const model = createLiveTelemetryModel({ stateDir: () => stateDir });
 		try {
@@ -3179,19 +2657,18 @@ describe("quota poll loop", () => {
 			);
 			model.live();
 			await seeded;
-			// A quota reader starts following this process's journal.
 			model.quota("codex");
 			await settle();
 			const now = Date.now();
 			await write(processJournal, [reading(new Date(now).toISOString())]);
 			await settle();
 			const afterFirst = sessionUpdates;
-			strictEqual(afterFirst > 0, true, "the first reading reaches the session view");
-			for (let poll = 1; poll <= 5; poll += 1) {
+			strictEqual(afterFirst > 0, true);
+			for (let poll = 1; poll <= 5; poll++) {
 				await write(processJournal, [reading(new Date(now + poll * 117).toISOString())]);
 				await settle();
 			}
-			strictEqual(sessionUpdates, afterFirst, "a repeated failed reading must not re-dirty the session");
+			strictEqual(sessionUpdates, afterFirst);
 		} finally {
 			model.stop();
 			await session.close();

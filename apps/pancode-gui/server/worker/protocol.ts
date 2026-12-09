@@ -23,6 +23,8 @@ export type WorkerKind = "reads" | "ops";
 export type WorkerSettings = {
 	fixture?: boolean;
 	fixtureGraphDelayMs?: number;
+	configGraphDeadlineMs?: number;
+	backgroundYieldMs?: number;
 	readDelayMs?: number;
 	readDeadlineMs?: number;
 	readLanes?: number;
