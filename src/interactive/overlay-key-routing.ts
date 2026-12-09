@@ -130,11 +130,6 @@ interface DispatchBoardOverlayKeyDeps {
 	openCollectives?: () => void;
 	/** `r` marks every failure the board lists read. */
 	markDispatchFailuresRead?: () => void;
-	/**
-	 * `/` closes the panel and hands the key to the composer, so a typed command
-	 * runs against the panel that was open instead of a stale overlay state.
-	 */
-	startSlashCommand?: (data: string, fromOverlay?: OverlayState) => void;
 }
 
 interface CloseOverlayKeyDeps {

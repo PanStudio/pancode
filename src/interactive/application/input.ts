@@ -12,7 +12,7 @@ import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { holdExitSummaryForLauncher } from "../../domains/panes/workspace/exit-summary-handoff.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
-import { matchesKey, TuiAltScreen } from "../../engine/tui.js";
+import { TuiAltScreen } from "../../engine/tui.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
@@ -287,9 +287,6 @@ export function createAppInput(scope: ApplicationScope) {
 		openInlineSteer,
 		handleInlineSteerInput,
 		focusSelectedPeer,
-		onSlashCommandFromOverlay: (from) => {
-			scope.slashOriginOverlay = from;
-		},
 		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
 		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
 		isStreaming: () =>
@@ -427,15 +424,7 @@ export function createAppInput(scope: ApplicationScope) {
 				scope.reportOffers?.poke();
 				const overlayState = scope.overlayLifecycle.getState();
 				try {
-					const result = listener(data);
-					if (
-						scope.slashOriginOverlay != null &&
-						(scope.overlayLifecycle.getState() !== "closed" ||
-							(!matchesKey(data, "enter") && !editor.getText().startsWith("/")))
-					) {
-						scope.slashOriginOverlay = null;
-					}
-					return result;
+					return listener(data);
 				} catch (error) {
 					if (overlayState === "closed") throw error;
 					scope.overlayLifecycle.closeOverlay();

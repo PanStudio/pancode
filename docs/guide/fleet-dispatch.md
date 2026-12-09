@@ -2512,10 +2512,10 @@ hard block.
   a prompt submitted at launch wait for those reads, and the board shows them as they arrive
   ([fleet-run-history.ts](../../src/interactive/fleet-run-history.ts)). `Up` and `Down` (or `k` and `j`) move the cursor, `s`
   steers the selected run, and `x` cancels it.
-- `l` or `→` on a worker row enters the full-panel
+- `Enter` or `→` goes one layer in: the inline worker detail on every run, then the full-panel
   [live stream takeover](#agents-panel-live-stream-and-takeover) inside the Agents panel,
-  polling `feed.jsonl` every 250 ms and following retries and fleet successor runs. `Enter` and `Tab` toggle the inline worker detail on
-  every run, `PgUp` and `PgDn` page an open detail, and `Esc` backs out of takeover or folds an open detail before it closes the
+  polling `feed.jsonl` every 250 ms and following retries and fleet successor runs. `←` or `Backspace` goes one layer out,
+  `PgUp` and `PgDn` page an open detail, and `Esc` backs out of takeover or folds an open detail before it closes the
   board ([overlay-key-routing.ts](../../src/interactive/overlay-key-routing.ts)). The detail shows the phase, the running call
   with a redacted action descriptor (`bash running npm test`), the bounded tail of the
   worker's own prose, and the full task, route and budget lines. The default list
@@ -2542,7 +2542,7 @@ hard block.
   critical from 95.
 - `/fleet`, `Alt+W` (`Ctrl+G` then `w`), and `↓` on an empty composer open the in-process
   Agents hub (grouped by Needs input, Running, and Completed, with live coding-peer rows,
-  inline `Space` steering/prompting, and `l`/`→` [live stream takeover](#agents-panel-live-stream-and-takeover)). Settings → Workers (`/settings workers`) holds
+  inline `Space` steering/prompting, and `Enter`/`→` [live stream takeover](#agents-panel-live-stream-and-takeover)). Settings → Workers (`/settings workers`) holds
   the default worker, the standing placement preference, guided
   SSH add and optional Tailscale discovery, and host rows with readiness and capacity.
   Open an SSH row for evidence, timestamps, a recorded test, installation preview or
@@ -2597,7 +2597,7 @@ hard block.
 
 A second PanCode process on the same state directory also shows the live workers another process owns in this project, read from their run feeds, and draws their held approval asks as its own permission cards. An answer given there is written to the run's directory, bound to the ask's attempt and arguments, and the owning process applies it and records which process answered; the owner's open card closes. A run whose owning process is gone ends as dead and its asks are withdrawn. Cancelling a followed run records a durable cancel request, which its owner takes and seals as `canceled`. Nothing about another process's runs is journaled by the viewer ([cross-process-fleet.ts](../../src/domains/dispatch/cross-process-fleet.ts)).
 
-Pressing `l` or `→` on a worker row in the Agents panel enters a full-panel takeover reading the run's [display feed](../architecture/worker-dispatch-mechanics.md#run-event-journal) (`<state>/runs/<runId>/feed.jsonl`, folded incrementally by [run-feed-fold.ts](../../src/domains/dispatch/run-feed-fold.ts)) and polling every 250 ms while open.
+Pressing `Enter` or `→` on a worker row whose detail is open in the Agents panel enters a full-panel takeover reading the run's [display feed](../architecture/worker-dispatch-mechanics.md#run-event-journal) (`<state>/runs/<runId>/feed.jsonl`, folded incrementally by [run-feed-fold.ts](../../src/domains/dispatch/run-feed-fold.ts)) and polling every 250 ms while open.
 
 The takeover pins a header over the worker's facts and chronological stream. Each stream row carries its offset from the run's start:
 

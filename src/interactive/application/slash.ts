@@ -229,9 +229,7 @@ export function createAppSlash(scope: ApplicationScope) {
 		...(deps.seedTaskMemory ? { seedTaskMemory: deps.seedTaskMemory } : {}),
 		openBoard: (action) => {
 			const panelRouter = scope.appPresentation.panelRouter;
-			const origin = scope.slashOriginOverlay ?? null;
-			scope.slashOriginOverlay = null;
-			const boardWasOpen = scope.overlayLifecycle.getState() === "board" || origin === "board";
+			const boardWasOpen = scope.overlayLifecycle.getState() === "board";
 			if (action === "hide" || action === "close") {
 				if (boardWasOpen) {
 					if (scope.overlayLifecycle.getState() === "board") panelRouter.select("chat");

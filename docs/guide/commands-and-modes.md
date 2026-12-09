@@ -740,7 +740,7 @@ The command spellings and arguments are the [slash-command registry](../../src/s
 List overlays share one key model ([confirm-once.ts](../../src/interactive/overlays/confirm-once.ts)):
 
 - **Move and page.** ↑/↓ (and `j`/`k` in Tree, Tasks, Decisions and Research) move the selection. PgUp, PgDn, Home and End move through Tree, Decisions, Research and the steering queue. PgUp, PgDn and Home page Fleet approval, Handoff and Drafts, where End jumps to the bottom only in Handoff, and PgUp and PgDn page an open run detail in Fleet runs.
-- **Detail.** Tab opens the selected row's detail in Decisions and Fleet runs, and opens a review path in the hub; Enter also opens a fleet run's detail.
+- **Detail.** Tab opens the selected row's detail in Decisions, and opens a review path in the hub; Enter or `→` opens a fleet run's detail.
 - **Action letters.** `x` is the destructive letter, and in Tasks (drop), the steering queue (remove), Memory (reject), Fleet runs (cancel), Decisions (supersede) and Interop (decline a proposal) it asks once: the rail shows `x again` to confirm, and any other key keeps the row. `x` also removes in the hub. Other letters: `o` orders the Tree, `m` steers a fleet run (in Fleet runs, `/` closes the board and starts a command in the composer), `r` refreshes the hub, `R` restarts extensions in Extensions after asking once, and `s` sets scope in Interop.
 - **Filters.** In Help, typing goes to the filter, even after an arrow key. A filter given with `/views <text>` clears on the first Esc, and the next Esc closes the viewer. In Interop, Esc first leaves a pending plan, then closes.
 
@@ -1064,7 +1064,7 @@ do not accidentally become steering requests.
 The Agents panel (`/fleet`, `↓` on an empty composer, or `Alt+W`) makes this control path discoverable: use
 Up/Down or `j`/`k` to select a run, `m` to close the panel and prefill its
 exact `@<runId> ` steering prefix, and `x`, pressed twice, to cancel a live worker or queued
-retry. `Enter` or `Tab` toggles the selected run's detail, `l` or `Right` opens its live `feed.jsonl` stream full-panel (with automatic retry and fleet-step follow), `r` marks every failure the panel lists read, so the Fleet band stops counting them, and `Esc` leaves the stream or folds an open detail before closing the panel. At narrow widths, the footer prioritizes available steer/cancel actions over navigation and detail hints; Enter still expands the selected card. Completed runs offer no steer/cancel actions. A steer first reports `queued`; only the worker's
+retry. `Enter` or `Right` goes one layer in, to the selected run's detail and then its live `feed.jsonl` stream full-panel (with automatic retry and fleet-step follow), `Left` or `Backspace` one layer out, `r` marks every failure the panel lists read, so the Fleet band stops counting them, and `Esc` leaves the stream or folds an open detail before closing the panel. At narrow widths, the footer prioritizes available steer/cancel actions over navigation and detail hints; Enter still expands the selected card. Completed runs offer no steer/cancel actions. A steer first reports `queued`; only the worker's
 `pancode_steer_received` acknowledgement reports `received`. Single-shot
 subprocess runtimes and ACP delegation do not expose a live steering channel
 and are labeled accordingly.

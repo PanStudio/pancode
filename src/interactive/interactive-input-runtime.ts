@@ -172,7 +172,6 @@ export interface InteractiveInputRuntimeDeps {
 	openInlineSteer?: () => void;
 	handleInlineSteerInput?: (data: string) => void;
 	focusSelectedPeer?: () => boolean;
-	onSlashCommandFromOverlay?: (from: OverlayState) => void;
 	cancelActiveEditorBash: () => boolean;
 	isStreaming: () => boolean;
 	cancelActiveRun: () => void;
@@ -377,10 +376,6 @@ function buildOverlayKeyDeps(
 					},
 				}
 			: {}),
-		startSlashCommand: (data, fromOverlay) => {
-			if (fromOverlay !== undefined) deps.onSlashCommandFromOverlay?.(fromOverlay);
-			typeIntoEditor(data);
-		},
 		steerSelectedDispatch: deps.steerSelectedDispatch,
 		cancelSelectedDispatch: deps.cancelSelectedDispatch,
 		...(deps.dispatchBoard.isInlineSteerOpen

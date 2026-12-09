@@ -127,9 +127,6 @@ export function createAppEditor(scope: ApplicationScope) {
 			});
 			return;
 		}
-		if (!text.trimStart().toLowerCase().startsWith("/board")) {
-			scope.slashOriginOverlay = null;
-		}
 		editorSubmit.submitEditorText(text);
 	};
 	setRestartHost((text) => {
