@@ -2073,8 +2073,22 @@ function displayWritableRoots(roots: ReadonlyArray<string>): string {
 		.join(", ");
 }
 
-/** One line for a failed contained command whose output shows a refused write, else null. */
+/** Text the seccomp filter's EPERM on socket(AF_UNIX) leaves: herdr, tmux, nc, Python and X clients (#3). */
+const SOCKET_REFUSED = /\bEPERM\b|Operation not permitted|(?:can't|cannot|unable to) open display/iu;
+/** Write refusals the socket filter never causes. */
+const WRITE_ONLY_REFUSED = /\b(?:EROFS|EACCES)\b|Read-only file system|Permission denied/u;
+
+/** The rerun a refused Unix socket needs, when this host's launches load the filter that refuses them (#3). */
+function mainSandboxSocketHint(output: string, policy: MainSandboxPolicy): string | null {
+	if (policy.readOnly === true || !SOCKET_REFUSED.test(output)) return null;
+	if (unixSocketHostState(policy.unixSockets, sandboxAvailability()).kind !== "filter") return null;
+	return "sandbox: contained commands cannot create Unix-domain sockets (safety.sandboxUnixSockets: block), so a client of a local server, such as herdr, tmux, Docker or an X display, fails with Operation not permitted or cannot open its display. If it failed because of that, rerun it with unsandboxed: true and unsandboxed_reason naming the socket it needs; it runs only if the operator approves it on a card.";
+}
+
+/** One line for a failed contained command whose output shows a refused write or Unix socket, else null. */
 export function mainSandboxWriteHint(output: string, policy: MainSandboxPolicy): string | null {
+	const socket = WRITE_ONLY_REFUSED.test(output) ? null : mainSandboxSocketHint(output, policy);
+	if (socket !== null) return socket;
 	if (!WRITE_REFUSED.test(output)) return null;
 	if (policy.readOnly === true) {
 		return `sandbox: this run is read-only, so this command could write only to its scratch directory ${displayWritableRoots(policy.writableRoots)} and a private /tmp; the workspace and every other file outside PanCode's home stay unchanged, and a read-only run has no unsandboxed commands.`;
