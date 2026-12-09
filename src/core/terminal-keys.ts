@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Pure terminal key-host detection and layout/Option input aliasing.
+ * Pure terminal key-host detection and Greek-layout input aliasing.
  *
  * Identifies the outer terminal emulator and any enclosing multiplexers from
  * environment signals, derives leader keys, menu-routed Alt letters, CSI-u
- * capability and setting hints, and rewrites Greek-layout and macOS Option
+ * capability and setting hints, and rewrites Greek-layout modified
  * key sequences into their Latin equivalents.
  */
 
@@ -277,22 +277,6 @@ const GREEK_TO_LATIN: Readonly<Record<string, string>> = Object.fromEntries(
 	[...GREEK_KEYS].map((greek, index) => [greek, LATIN_KEYS[index] ?? ""]),
 );
 
-/**
- * macOS US Option characters for non-submitting, non-discarding Alt shortcuts
- * on the card and permission prompt. Option+E and Option+U are dead keys; ß
- * (Alt+S, Send now) and ≈ (Alt+X, Stop turn) are excluded so an Option alias
- * never submits or discards.
- */
-const MACOS_OPTION_TO_LATIN: Readonly<Record<string, string>> = {
-	"\u00b5": "m", // µ (Option+M)
-	"\u00f8": "o", // ø (Option+O)
-	"\u00ac": "l", // ¬ (Option+L)
-	"\u0153": "q", // œ (Option+Q)
-	"\u00a9": "g", // © (Option+G)
-	"\u2020": "t", // † (Option+T, permission terms)
-	"\u221a": "v", // √ (Option+V, mutation preview)
-};
-
 // Matches modifyOtherKeys payload after CSI (`\x1b[`): `27 ; <mod> ; <cp> ~`
 const MODIFY_OTHER_KEYS_RE = /^27;(\d+);(\d+)~$/u;
 // Matches kitty CSI u payload after CSI (`\x1b[`) with a modifier and no base-layout key (at most one colon before `;`).
@@ -311,17 +295,6 @@ function greekCodepointToLatinCodepoint(codepoint: number): number | null {
 	if (codepoint < 0x0370 || codepoint > 0x03ff) return null;
 	const latin = GREEK_TO_LATIN[String.fromCodePoint(codepoint).toLowerCase()];
 	return latin !== undefined ? latin.charCodeAt(0) : null;
-}
-
-/**
- * Rewrite a bare macOS US Option character into its CSI-u Alt form (`CSI <latin>;3u`),
- * which matches `alt+<latin>` in both legacy and Kitty protocol modes. Returns null
- * for ASCII, multi-char input, and unmapped characters.
- */
-export function optionAliasInput(data: string): string | null {
-	if (data.length !== 1 || data.charCodeAt(0) < 0x80) return null;
-	const latin = MACOS_OPTION_TO_LATIN[data];
-	return latin !== undefined ? `\x1b[${latin.charCodeAt(0)};3u` : null;
 }
 
 /**
