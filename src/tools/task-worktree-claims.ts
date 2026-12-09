@@ -141,12 +141,12 @@ function preservedView(
 	};
 }
 
-/** Whether `refs/heads/<branch>` exists, is provably absent (`rev-parse --verify --quiet` exit 1), or could not be checked. */
 /** `--verify --quiet` exits 1 with no output for a missing ref; any other failure leaves the question open. */
 function missingOrUnknown(error: unknown): "missing" | "unknown" {
 	return (error as { status?: unknown }).status === 1 ? "missing" : "unknown";
 }
 
+/** Whether `refs/heads/<branch>` exists, is provably absent (`rev-parse --verify --quiet` exit 1), or could not be checked. */
 function branchState(canonical: string, branch: string): "exists" | "missing" | "unknown" {
 	try {
 		git(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
@@ -234,9 +234,17 @@ export function recoverTaskWorktrees(
 	return result;
 }
 
-/** Whether a claim's branch is in HEAD and its working tree, when present, holds no change; false when unreadable. */
-function mergedAndClean(canonical: string, claim: Pick<TaskClaim, "branch" | "path">, branchExists: boolean): boolean {
+/**
+ * Whether a claim is still settled, its branch is in HEAD and its working tree, when present, holds no change; false
+ * when unreadable. A fleet resume or another cleanup may have taken the claim while it was screened.
+ */
+function mergedAndClean(
+	canonical: string,
+	claim: Pick<TaskClaim, "branch" | "ownerPath" | "path">,
+	branchExists: boolean,
+): boolean {
 	try {
+		if ((JSON.parse(readFileSync(claim.ownerPath, "utf8")) as { state?: unknown }).state !== "settled") return false;
 		if (branchExists) git(canonical, ["merge-base", "--is-ancestor", `refs/heads/${claim.branch}`, "HEAD"]);
 		return !existsSync(claim.path) || git(claim.path, ["status", "--porcelain", "--untracked-files=all"]).length === 0;
 	} catch {
