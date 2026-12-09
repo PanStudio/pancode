@@ -278,6 +278,10 @@
 - An external ACP agent with `projectContext: "bounded"` gets the project handbook projected for its role and working paths, capped at 6,000 characters, with rules about PanCode's own tools and recipes left out.
 - `/poll` reports a partial round as `N of M members answered` and names the failed and skipped seats, as `/council` does.
 - A worker's settle commit, a task landing, task worktree pruning and the sandbox secret scan no longer freeze the terminal while git runs. On a test machine the settle commit had blocked input for about 0.7 s.
+- A dispatch from a new PanCode process no longer re-verifies every past run's journal before it ranks routes. Each verified run's route history entry is kept in `route-history.json` in the cache directory, which is safe to delete, and one request's admission reads the history once instead of up to three times. With about 250 past runs, the time from the model's answer to the dispatch decision went from about 500 ms to 200 ms.
+- A task worktree checks out with four parallel workers wherever it is placed, and its index is refreshed once before landing reads it. Creating a 5,237-file worktree went from about 510 ms to 215 ms, and a landing status read from up to 830 ms to under 20 ms.
+- A batch whose intent declares `read_roots: ["."]` no longer refuses a member that narrows its reads to one file.
+- A worktree merge is no longer withheld when a worker's `declaredChecks` says no check applies, such as `None` or `No project check applies to a plain text file`. An entry asking the host to run a check still withholds it.
 
 ### Headless runs
 
