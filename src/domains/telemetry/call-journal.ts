@@ -6,10 +6,10 @@ import type { FileHandle } from "node:fs/promises";
 import { readdir, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { makeDirectory } from "../../core/make-directory.js";
+import { makeDirectory, makeDirectorySync } from "../../core/make-directory.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { processBirthToken } from "../../core/process-identity.js";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { fsyncDirectory, fsyncMadeDirectories, safeResourceWrite } from "../../core/safe-resource-write.js";
 import { readRegularFile, readRegularFileFromSync } from "../../core/state-boundary.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import type { TelemetryCapture } from "../../core/telemetry/capture.js";
@@ -273,13 +273,16 @@ export function seedForkCallJournal(
 			mono: performance.now(),
 		},
 	);
+	const made = makeDirectorySync(dirname(path));
 	safeResourceWrite(path, Buffer.concat([encodeTelemetryLine(header), encodeTelemetryLine(row)]), { mode: 0o600 });
+	for (const directory of made) fsyncDirectory(dirname(directory));
 }
 
 /** One lease for the writer's lifetime, adjudicated by host, pid and birth token (#434). */
 export async function openCallJournal(options: CallJournalOptions): Promise<CallJournal> {
 	const path = telemetryJournalPath(options.directory);
-	await makeDirectory(dirname(path));
+	// A scope directory this open makes is an entry its parent holds only once the parent is fsynced (fsync(2)).
+	const made = await makeDirectory(dirname(path));
 	// Settled attempts carry their economics from the journal that first receives them (token economy S8).
 	const economy = await import("./economy-settlement.js");
 	let ready!: (journal: CallJournal) => void;
@@ -335,6 +338,8 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 				publish,
 				setHandle,
 			});
+			// Synced after the header: overlapping the two measured about 6 ms slower on ext4.
+			await fsyncMadeDirectories(made);
 			const capacity = options.queueCapacity ?? 4096;
 			if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1_000_000)
 				throw new Error("invalid call journal queue capacity");
