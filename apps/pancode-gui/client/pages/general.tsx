@@ -10,6 +10,7 @@ import { RetryAlert } from "../design/run-inspection.js";
 import { StatusMark } from "../design/status.js";
 import { Keycaps } from "../interaction/Keycaps.js";
 import { formatKeybinding, KEYBINDINGS } from "../interaction/keybindings.js";
+import { useKeyboardSettings } from "../interaction/keyboard-context.js";
 import { requestReport } from "../report/report-events.js";
 import { problemReportRowView } from "../report/report-row-model.js";
 import { useShell } from "../shell/shell-context.js";
@@ -37,6 +38,7 @@ const SHORTCUTS = [
 ] as const;
 
 export function GeneralPage({ client }: { client: Client }) {
+	useKeyboardSettings();
 	const shell = useShell();
 	const selection = useWorkspaceSelection(client);
 	const theme = useTheme();

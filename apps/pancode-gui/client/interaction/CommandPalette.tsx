@@ -10,6 +10,7 @@ import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { rankCommands } from "./command-palette-model.js";
 import { Keycaps } from "./Keycaps.js";
 import { formatKeybinding, KEYBINDINGS, type KeybindingId } from "./keybindings.js";
+import { useKeyboardSettings } from "./keyboard-context.js";
 import { useListNavigation } from "./use-list-navigation.js";
 import "./interaction.css";
 
@@ -42,6 +43,8 @@ export function CommandPaletteBody({
 	/** Take focus on mount, caret at the end: the shell that held it has just been replaced. */
 	claimFocus?: boolean;
 }) {
+	// Chords print as the operator's overrides have them now.
+	useKeyboardSettings();
 	// The query starts empty on every open because the palette mounts fresh, which is deliberate: a
 	// stale filter is the most common way a launcher runs the wrong thing.
 	const [query, setQuery] = useState(initialQuery);

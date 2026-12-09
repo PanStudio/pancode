@@ -11,6 +11,7 @@ import type { HelpView } from "./help-model.js";
 import { HELP_VIEWS, helpContent } from "./help-model.js";
 import type { HelpMatch } from "./help-reference.js";
 import { Keycaps } from "./Keycaps.js";
+import { useKeyboardSettings } from "./keyboard-context.js";
 import { PUBLIC_HELP } from "./public-help.js";
 import "./help.css";
 
@@ -68,6 +69,8 @@ export function HelpReferenceBody({
 		input?.focus();
 		input?.setSelectionRange(input.value.length, input.value.length);
 	}, [searchRef]);
+	// The keyboard view prints the operator's overrides; a change of them redraws it.
+	useKeyboardSettings();
 	const content = helpContent(query, view);
 	// A view whose only section shares the tab's name would print that name twice; the tab already says it.
 	const viewTitle = HELP_VIEWS.find((item) => item.id === view)?.title;
