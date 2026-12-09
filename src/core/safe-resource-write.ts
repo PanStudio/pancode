@@ -202,6 +202,11 @@ async function fsyncDirectoryAsync(dir: string): Promise<void> {
 	}
 }
 
+/** Make each directory `makeDirectory` made durable as a new entry in its parent. */
+export async function fsyncMadeDirectories(made: readonly string[]): Promise<void> {
+	await Promise.all(made.map((directory) => fsyncDirectoryAsync(path.dirname(directory))));
+}
+
 /** Preserve the synchronous writer's durability while fsync runs in libuv (#428). */
 export async function safeResourceWriteAsync(
 	targetPath: string,

@@ -32,43 +32,50 @@ async function isDirectory(path: string): Promise<boolean> {
 	}
 }
 
-/** True once `path` is a directory; false on a first ENOENT when its parent may still be created. */
-function attemptSync(path: string, mode: number | undefined, parentMayHelp: boolean): boolean {
+/** `missing` is a first ENOENT while the parent may still be created. */
+type Attempt = "made" | "found" | "missing";
+
+function attemptSync(path: string, mode: number | undefined, parentMayHelp: boolean): Attempt {
 	try {
 		mkdirSync(path, { mode });
-		return true;
+		return "made";
 	} catch (error) {
 		if (errorCode(error) === "ENOENT") {
-			if (parentMayHelp) return false;
-		} else if (isDirectorySync(path)) return true;
+			if (parentMayHelp) return "missing";
+		} else if (isDirectorySync(path)) return "found";
 		throw error;
 	}
 }
 
-async function attempt(path: string, mode: number | undefined, parentMayHelp: boolean): Promise<boolean> {
+async function attempt(path: string, mode: number | undefined, parentMayHelp: boolean): Promise<Attempt> {
 	try {
 		await mkdir(path, { mode });
-		return true;
+		return "made";
 	} catch (error) {
 		if (errorCode(error) === "ENOENT") {
-			if (parentMayHelp) return false;
-		} else if (await isDirectory(path)) return true;
+			if (parentMayHelp) return "missing";
+		} else if (await isDirectory(path)) return "found";
 		throw error;
 	}
 }
 
-/** `mkdirSync(path, { recursive: true, mode })` without Node's unbounded ENOENT retry. */
-export function makeDirectorySync(path: string, mode?: number): void {
+/**
+ * `mkdirSync(path, { recursive: true, mode })` without Node's unbounded ENOENT retry. Returns the directories it made,
+ * outermost first: each is a new entry in its parent, durable only once that parent is fsynced (`fsyncDirectory`).
+ */
+export function makeDirectorySync(path: string, mode?: number): string[] {
 	const parent = dirname(path);
-	if (attemptSync(path, mode, parent !== path)) return;
-	makeDirectorySync(parent, mode);
-	attemptSync(path, mode, false);
+	const first = attemptSync(path, mode, parent !== path);
+	if (first !== "missing") return first === "made" ? [path] : [];
+	const made = makeDirectorySync(parent, mode);
+	return attemptSync(path, mode, false) === "made" ? [...made, path] : made;
 }
 
-/** `mkdir(path, { recursive: true, mode })` without Node's unbounded ENOENT retry. */
-export async function makeDirectory(path: string, mode?: number): Promise<void> {
+/** `mkdir(path, { recursive: true, mode })` without Node's unbounded ENOENT retry; returns what `makeDirectorySync` does. */
+export async function makeDirectory(path: string, mode?: number): Promise<string[]> {
 	const parent = dirname(path);
-	if (await attempt(path, mode, parent !== path)) return;
-	await makeDirectory(parent, mode);
-	await attempt(path, mode, false);
+	const first = await attempt(path, mode, parent !== path);
+	if (first !== "missing") return first === "made" ? [path] : [];
+	const made = await makeDirectory(parent, mode);
+	return (await attempt(path, mode, false)) === "made" ? [...made, path] : made;
 }

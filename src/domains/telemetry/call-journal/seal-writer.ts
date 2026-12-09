@@ -64,7 +64,9 @@ export async function sealJournalScope(state: CallJournalWriterState): Promise<b
 		});
 		const appended = (async () => {
 			await appendAll(current, line);
+			// One fsync for the seal line and the batch drained unsynced before it (E2).
 			await current.sync();
+			state.unsynced = false;
 			state.size = size;
 			state.chain = chain;
 			state.live.update(line);

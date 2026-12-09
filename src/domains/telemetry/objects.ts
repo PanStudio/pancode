@@ -10,7 +10,7 @@ import { Value } from "typebox/value";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectory } from "../../core/make-directory.js";
-import { safeResourceWriteAsync } from "../../core/safe-resource-write.js";
+import { fsyncMadeDirectories, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { literalUnion } from "../../core/telemetry/enums.js";
 import { EvidenceFindingsObjectSchema } from "../../core/telemetry/evidence-schemas.js";
 import { telemetryObjectsDirectory } from "../../core/telemetry/paths.js";
@@ -189,17 +189,13 @@ export function telemetryPromptStructure(prompt: {
 	};
 }
 
-async function objectDirectory(scopeDirectory: string, create: boolean): Promise<string | null> {
+/** The scope's `objects/`, made when missing, with the directories that made (`makeDirectory`). */
+async function objectDirectory(scopeDirectory: string): Promise<{ directory: string; made: string[] }> {
 	const directory = telemetryObjectsDirectory(scopeDirectory);
-	if (create) await makeDirectory(directory, 0o700);
-	try {
-		const stat = await lstat(directory);
-		if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("telemetry objects directory is not a directory");
-	} catch (error) {
-		if (!create && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
-		throw error;
-	}
-	return directory;
+	const made = await makeDirectory(directory, 0o700);
+	const stat = await lstat(directory);
+	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("telemetry objects directory is not a directory");
+	return { directory, made };
 }
 
 async function readObjectBytes(path: string): Promise<string | null> {
@@ -387,12 +383,13 @@ export async function storeTelemetryObject(
 	prepare: (subject: StoredSubject, value: unknown) => Preimage = storedPreimage,
 ): Promise<ObjectRef> {
 	const { ref, bytes } = prepare(subject, value);
-	const directory = await objectDirectory(scopeDirectory, true);
-	if (directory === null) throw new Error("telemetry object directory unavailable");
+	const { directory, made } = await objectDirectory(scopeDirectory);
 	const path = join(directory, `${ref.id}.json`);
 	const existing = await readObjectBytes(path);
 	if (existing !== null && existing !== bytes) throw new Error("telemetry object digest collision or corrupt preimage");
 	if (existing === null) await safeResourceWriteAsync(path, bytes, { mode: 0o600 });
+	// A new objects/ is durable in its scope before any ref names an object in it.
+	await fsyncMadeDirectories(made);
 	return ref;
 }
 
