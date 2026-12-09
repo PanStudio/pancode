@@ -154,6 +154,24 @@ function restorePriorSessionOrReopen(
 	deps.reopen();
 }
 
+/**
+ * Two processes appending to one ledger corrupt it. Refuse only a session whose owner is still running; a crashed
+ * one never ended and must stay resumable (#420).
+ */
+function liveOwnerNotice(meta: SessionMeta): string | null {
+	const owner = liveSessionOwner(meta);
+	if (!owner || owner.pid === process.pid) return null;
+	return `session ${meta.id.slice(0, 13)} is open in another terminal (pid ${owner.pid}${owner.host === hostname() ? "" : ` on ${owner.host}`}); end it there first`;
+}
+
+/** A resume this process refuses: the notice says why, and nothing switches. */
+function refuseResume(deps: OverlaySessionLifecycleDeps, notice: string | null | undefined): boolean {
+	if (!notice) return false;
+	emitCommandNotice(deps.getSlashNotice(), "warn", "resume", notice);
+	deps.requestRender();
+	return true;
+}
+
 /** The session `id` names exactly, wherever it was recorded, or null. */
 function sessionMetaById(id: string): SessionMeta | null {
 	try {
@@ -272,29 +290,11 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			deps.requestRender();
 			return;
 		}
-		// Two processes appending to one ledger corrupt it. Refuse only a session whose
-		// owner is still running; a crashed one never ended and must stay resumable (#420).
 		const target =
 			sessionId === preResumeSessionId
 				? undefined
 				: (listing.sessions.find((meta) => meta.id === sessionId) ?? sessionWithMissingCwd(sessionId) ?? undefined);
-		const elsewhere = openElsewhereNotice(target);
-		if (elsewhere) {
-			emitCommandNotice(deps.getSlashNotice(), "warn", "resume", elsewhere);
-			deps.requestRender();
-			return;
-		}
-		const owner = target ? liveSessionOwner(target) : null;
-		if (owner && owner.pid !== process.pid) {
-			emitCommandNotice(
-				deps.getSlashNotice(),
-				"warn",
-				"resume",
-				`session ${sessionId.slice(0, 13)} is open in another terminal (pid ${owner.pid}${owner.host === hostname() ? "" : ` on ${owner.host}`}); end it there first`,
-			);
-			deps.requestRender();
-			return;
-		}
+		if (refuseResume(deps, target && (openElsewhereNotice(target) ?? liveOwnerNotice(target)))) return;
 		const settlement = settleChatBeforeSessionSwitch(deps.chat);
 		if (settlement) await settlement;
 		try {
@@ -377,12 +377,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 				return;
 			}
 			// An exact id recorded in another folder, as the rail's goal members are, says where it opens.
-			const elsewhere = openElsewhereNotice(sessionMetaById(target));
-			if (elsewhere) {
-				emitCommandNotice(deps.getSlashNotice(), "warn", "resume", elsewhere);
-				deps.requestRender();
-				return;
-			}
+			if (refuseResume(deps, openElsewhereNotice(sessionMetaById(target)))) return;
 			const unreadable = listed.unreadable.find((entry) => entry.id === target);
 			if (unreadable) {
 				emitCommandNotice(
