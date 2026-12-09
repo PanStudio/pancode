@@ -27,6 +27,7 @@ import type {
 } from "../../lib/research/types.js";
 import type { ResearchRunner } from "../../session-control/research-runner.js";
 import { loadProjectVerifierCatalog } from "../../tools/verify/catalog.js";
+import { navStep, paneSwitcherLine } from "../campaign/campaign-model.js";
 import { localKey } from "../keyboard-owner.js";
 import {
 	buildResponsiveHint,
@@ -54,7 +55,18 @@ const LIVE_POLL_MS = 600;
 
 type ResearchScreen = "research" | "list" | "new";
 type ResearchFocusPane = "timeline" | "detail";
-type NewField = "check" | "metric" | "direction" | "iterations" | "trials" | "gates" | "scope" | "autonomy" | "goal";
+const NEW_FIELDS = [
+	"check",
+	"metric",
+	"direction",
+	"iterations",
+	"trials",
+	"gates",
+	"scope",
+	"autonomy",
+	"goal",
+] as const;
+type NewField = (typeof NEW_FIELDS)[number];
 
 export interface ResearchOverlayDeps {
 	runner: ResearchRunner;
@@ -203,24 +215,13 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 		const prevId = this.activeView?.campaign.id ?? null;
 		const prevCount = this.activeView?.iterations.length ?? -1;
 		this.campaigns = listResearchCampaigns(this.deps.runner.dataDir);
-		if (preserveId && this.activeId !== null) {
-			const fresh = readResearchCampaign(this.deps.runner.dataDir, this.activeId);
-			if (fresh) {
-				this.activeView = fresh;
-				if (fresh.campaign.id !== prevId || fresh.iterations.length !== prevCount) this.regrade = null;
-				this.clampSelections();
-				return;
-			}
-		}
+		const fresh =
+			preserveId && this.activeId !== null ? readResearchCampaign(this.deps.runner.dataDir, this.activeId) : null;
 		const first = this.campaigns[0];
-		if (first) {
-			this.activeId = first.campaign.id;
-			this.activeView = first;
-			if (first.campaign.id !== prevId || first.iterations.length !== prevCount) this.regrade = null;
-		} else {
-			this.activeView = null;
-			this.regrade = null;
-		}
+		if (!fresh && first) this.activeId = first.campaign.id;
+		const next = fresh ?? first ?? null;
+		this.activeView = next;
+		if (!next || next.campaign.id !== prevId || next.iterations.length !== prevCount) this.regrade = null;
 		this.clampSelections();
 	}
 
@@ -412,16 +413,10 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 			this.deps.requestRender();
 			return;
 		}
-		if (matchesKey(data, "up") || key === "k") {
+		const step = navStep(data, key);
+		if (step !== 0) {
 			if (this.campaigns.length > 0) {
-				this.listSelected = (this.listSelected - 1 + this.campaigns.length) % this.campaigns.length;
-				this.deps.requestRender();
-			}
-			return;
-		}
-		if (matchesKey(data, "down") || key === "j") {
-			if (this.campaigns.length > 0) {
-				this.listSelected = (this.listSelected + 1) % this.campaigns.length;
+				this.listSelected = (this.listSelected + step + this.campaigns.length) % this.campaigns.length;
 				this.deps.requestRender();
 			}
 			return;
@@ -456,17 +451,6 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 	}
 
 	private handleNewInput(data: string): void {
-		const order: NewField[] = [
-			"check",
-			"metric",
-			"direction",
-			"iterations",
-			"trials",
-			"gates",
-			"scope",
-			"autonomy",
-			"goal",
-		];
 		if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
 			this.screen = this.activeView ? "research" : "list";
 			this.deps.requestRender();
@@ -476,13 +460,14 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 			this.submitStart();
 			return;
 		}
+		const at = NEW_FIELDS.indexOf(this.activeField);
 		if (matchesKey(data, "tab") || matchesKey(data, "down")) {
-			this.activeField = order[(order.indexOf(this.activeField) + 1) % order.length] ?? "check";
+			this.activeField = NEW_FIELDS[(at + 1) % NEW_FIELDS.length] ?? "check";
 			this.deps.requestRender();
 			return;
 		}
 		if (matchesKey(data, "shift+tab") || matchesKey(data, "up")) {
-			this.activeField = order[(order.indexOf(this.activeField) - 1 + order.length) % order.length] ?? "check";
+			this.activeField = NEW_FIELDS[(at - 1 + NEW_FIELDS.length) % NEW_FIELDS.length] ?? "check";
 			this.deps.requestRender();
 			return;
 		}
@@ -634,22 +619,13 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 			this.deps.requestRender();
 			return;
 		}
-		if (matchesKey(data, "up") || key === "k") {
+		const step = navStep(data, key);
+		if (step !== 0) {
 			if (this.focusPane === "timeline" && rows.length > 0) {
-				this.selectedRow = (this.selectedRow - 1 + rows.length) % rows.length;
+				this.selectedRow = (this.selectedRow + step + rows.length) % rows.length;
 				this.detailScroll = 0;
 			} else {
-				this.detailScroll = Math.max(0, this.detailScroll - 1);
-			}
-			this.deps.requestRender();
-			return;
-		}
-		if (matchesKey(data, "down") || key === "j") {
-			if (this.focusPane === "timeline" && rows.length > 0) {
-				this.selectedRow = (this.selectedRow + 1) % rows.length;
-				this.detailScroll = 0;
-			} else {
-				this.detailScroll += 1;
+				this.detailScroll = Math.max(0, this.detailScroll + step);
 			}
 			this.deps.requestRender();
 			return;
@@ -664,20 +640,9 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 			this.deps.requestRender();
 			return;
 		}
-		if (key === "1") {
-			this.detailTab = "summary";
-			this.detailScroll = 0;
-			this.deps.requestRender();
-			return;
-		}
-		if (key === "2") {
-			this.detailTab = "samples";
-			this.detailScroll = 0;
-			this.deps.requestRender();
-			return;
-		}
-		if (key === "3") {
-			this.detailTab = "agent";
+		const pickedTab = (["summary", "samples", "agent"] as const)[["1", "2", "3"].indexOf(key)];
+		if (pickedTab !== undefined) {
+			this.detailTab = pickedTab;
 			this.detailScroll = 0;
 			this.deps.requestRender();
 			return;
@@ -800,17 +765,6 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 
 		lines.push(theme.style("accent", "Configure Hill-Climb Campaign", { bold: true }));
 		lines.push(rule(theme, width));
-		const fieldOrder: NewField[] = [
-			"check",
-			"metric",
-			"direction",
-			"iterations",
-			"trials",
-			"gates",
-			"scope",
-			"autonomy",
-			"goal",
-		];
 		const fieldRows = [
 			row("check", "Check", checkVal),
 			row("metric", "Metric key", renderTextField("metric", this.metricInput, "(JSON key printed by check, e.g. score)")),
@@ -838,7 +792,7 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 				),
 			);
 		} else if (remaining > 0) {
-			const activeIdx = Math.max(0, fieldOrder.indexOf(this.activeField));
+			const activeIdx = Math.max(0, NEW_FIELDS.indexOf(this.activeField));
 			const [start, end] = centeredWindow(fieldRows.length, activeIdx, remaining);
 			lines.push(...fieldRows.slice(start, end));
 		}
@@ -902,76 +856,45 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 		const samples = samplesPath ? readResearchSamples(this.deps.runner.dataDir, view.campaign.id, samplesPath) : null;
 		const layout = researchSplitLayout(width, this.zoomed);
 
-		if (layout.mode === "split") {
-			const left = renderResearchTimelinePane({
+		const timelinePane = (focused: boolean, paneWidth: number, height: number): string[] =>
+			renderResearchTimelinePane({
 				view,
 				rows,
 				selectedIndex: this.selectedRow,
-				focused: this.focusPane === "timeline",
-				width: layout.leftWidth,
-				height: bodyH,
+				focused,
+				width: paneWidth,
+				height,
 				tick: this.tick,
 			});
-			const right = renderResearchDetailPane({
+		const detailPane = (focused: boolean, paneWidth: number, height: number): string[] => {
+			const detail = renderResearchDetailPane({
 				view,
 				row: currentRow,
 				samples,
 				regrade: this.regrade,
 				tab: this.detailTab,
 				scrollOffset: this.detailScroll,
-				focused: this.focusPane === "detail",
-				width: layout.rightWidth,
-				height: bodyH,
+				focused,
+				width: paneWidth,
+				height,
 				...(proc ? { runnerStep: proc.step, runnerTail: proc.tail } : {}),
 			});
-			this.detailScroll = Math.min(this.detailScroll, right.maxScroll);
-			lines.push(...zipPaneColumns(pancodeTheme(), [left, right.lines], [layout.leftWidth, layout.rightWidth]));
+			this.detailScroll = Math.min(this.detailScroll, detail.maxScroll);
+			return detail.lines;
+		};
+
+		if (layout.mode === "split") {
+			const left = timelinePane(this.focusPane === "timeline", layout.leftWidth, bodyH);
+			const right = detailPane(this.focusPane === "detail", layout.rightWidth, bodyH);
+			lines.push(...zipPaneColumns(pancodeTheme(), [left, right], [layout.leftWidth, layout.rightWidth]));
 		} else {
 			const showSwitcher = bodyH >= 4;
 			const paneH = showSwitcher ? bodyH - 1 : bodyH;
 			if (showSwitcher) {
-				const tab = (active: boolean, label: string): string =>
-					active
-						? theme.style("selectedOption", `[${label}]`, { bold: true, bg: "selectionBackground" })
-						: theme.fg("annotation", label);
-				const modeTag = this.zoomed ? "zoomed, z unzooms" : "narrow, Tab switches";
-				lines.push(
-					truncateToWidth(
-						`${tab(this.focusPane === "timeline", "Timeline")}  ${tab(this.focusPane === "detail", "Detail")}  ${theme.fg("annotation", `(${modeTag})`)}`,
-						width,
-						GLYPH.ellipsis,
-						true,
-					),
-				);
+				lines.push(paneSwitcherLine("Timeline", this.focusPane === "timeline", this.zoomed, width));
 			}
-			if (this.focusPane === "timeline") {
-				lines.push(
-					...renderResearchTimelinePane({
-						view,
-						rows,
-						selectedIndex: this.selectedRow,
-						focused: true,
-						width: layout.width,
-						height: paneH,
-						tick: this.tick,
-					}),
-				);
-			} else {
-				const detail = renderResearchDetailPane({
-					view,
-					row: currentRow,
-					samples,
-					regrade: this.regrade,
-					tab: this.detailTab,
-					scrollOffset: this.detailScroll,
-					focused: true,
-					width: layout.width,
-					height: paneH,
-					...(proc ? { runnerStep: proc.step, runnerTail: proc.tail } : {}),
-				});
-				this.detailScroll = Math.min(this.detailScroll, detail.maxScroll);
-				lines.push(...detail.lines);
-			}
+			const pane = this.focusPane === "timeline" ? timelinePane : detailPane;
+			lines.push(...pane(true, layout.width, paneH));
 		}
 
 		return fitRows(lines, width, this.rows);

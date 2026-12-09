@@ -11,7 +11,7 @@
  */
 import { relative, stampLocal } from "../../core/format-time.js";
 import { renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { truncateToWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { aaNoiseStatus } from "../../lib/research/store.js";
 import type {
 	ResearchCampaignView,
@@ -22,7 +22,8 @@ import type {
 	ResearchSamples,
 	ResearchTrajectoryPoint,
 } from "../../lib/research/types.js";
-import { selectionLabel, selectionMark } from "../overlay-frame.js";
+import { fitLine, kvWriter, tabLabel } from "../campaign/campaign-model.js";
+import { centeredWindow, selectionLabel, selectionMark } from "../overlay-frame.js";
 import { dotSep, GLYPH, padAnsi, pancodeTheme, rule, spinnerFrame } from "../theme/index.js";
 
 const SPLIT_MIN_WIDTH = 96;
@@ -42,11 +43,6 @@ export function researchSplitLayout(totalWidth: number, zoomed: boolean): Resear
 	const rightWidth = avail - leftWidth;
 	if (rightWidth < 40) return { mode: "single", width: safe };
 	return { mode: "split", leftWidth, rightWidth };
-}
-
-function fitLine(text: string, width: number): string {
-	const clipped = visibleWidth(text) > width ? truncateToWidth(text, width, GLYPH.ellipsis, true) : text;
-	return padAnsi(clipped, width);
 }
 
 function formatMetric(value: number | null): string {
@@ -90,6 +86,13 @@ function formatTotalSpend(view: ResearchCampaignView): string {
 	if (s.usd === 0 && s.unpriced === 0) return "free";
 	return renderUsdSpend(s.usd, { estimated: s.estimated, unpriced: s.unpriced > 0 });
 }
+
+/** Tone, timeline glyph and timeline cell text per A/A noise verdict. */
+const AA_NOISE_LOOK = {
+	quiet: { tone: "success", glyph: GLYPH.ok, short: "quiet" },
+	noisy: { tone: "error", glyph: GLYPH.error, short: "noisy" },
+	inconclusive: { tone: "warning", glyph: GLYPH.degraded, short: "inconc" },
+} as const satisfies Record<ReturnType<typeof aaNoiseStatus>, { tone: string; glyph: string; short: string }>;
 
 function stateBadge(view: ResearchCampaignView, tick: number): string {
 	const theme = pancodeTheme();
@@ -178,13 +181,7 @@ export function renderResearchHeader(
 	if (liveStep) meta.push(theme.fg("accent", liveStep));
 	if (view.aa) {
 		const noise = aaNoiseStatus(view.aa.grade);
-		const noiseStyled =
-			noise === "quiet"
-				? theme.fg("success", "A/A quiet")
-				: noise === "noisy"
-					? theme.fg("error", "A/A noisy")
-					: theme.fg("warning", "A/A inconclusive");
-		meta.push(noiseStyled);
+		meta.push(theme.fg(AA_NOISE_LOOK[noise].tone, `A/A ${noise}`));
 	}
 	meta.push(`best ${view.best.slice(0, 10)}`);
 	meta.push(`branch ${view.campaign.ref.replace(/^refs\/heads\//u, "")}`);
@@ -422,8 +419,7 @@ export function renderResearchTimelinePane(input: {
 	if (rows.length === 0) {
 		lines.push(fitLine(theme.fg("annotation", "  Waiting for A/A and iterations..."), width));
 	} else {
-		const start = Math.max(0, Math.min(selectedIndex - Math.floor(listRows / 2), rows.length - listRows));
-		const end = Math.min(rows.length, start + listRows);
+		const [start, end] = centeredWindow(rows.length, selectedIndex, listRows);
 		for (let idx = start; idx < end; idx++) {
 			const item = rows[idx];
 			if (!item) continue;
@@ -432,24 +428,12 @@ export function renderResearchTimelinePane(input: {
 			if (item.kind === "aa") {
 				const aa = view.aa;
 				const noise = aa ? aaNoiseStatus(aa.grade) : "inconclusive";
-				const icon =
-					noise === "quiet"
-						? theme.fg("success", GLYPH.ok)
-						: noise === "noisy"
-							? theme.fg("error", GLYPH.error)
-							: theme.fg("warning", GLYPH.degraded);
-				const label = selectionLabel(isSelected, "A/A");
-				const outText =
-					noise === "quiet"
-						? theme.fg("success", "quiet")
-						: noise === "noisy"
-							? theme.fg("error", "noisy")
-							: theme.fg("warning", "inconc");
+				const look = AA_NOISE_LOOK[noise];
 				const cells = [
 					`${mark} `,
-					`${icon} `,
-					padAnsi(label, 5),
-					padAnsi(outText, 10),
+					`${theme.fg(look.tone, look.glyph)} `,
+					padAnsi(selectionLabel(isSelected, "A/A"), 5),
+					padAnsi(theme.fg(look.tone, look.short), 10),
 					padAnsi(truncateToWidth(formatDeltaColored(aa?.grade.delta ?? null, dir), 9, GLYPH.ellipsis, true), 10),
 					...(showGates ? [padAnsi(GLYPH.none, 7)] : []),
 					...(showHyp ? [padAnsi(GLYPH.none, 5)] : []),
@@ -503,12 +487,7 @@ function renderGradeSection(
 ): string[] {
 	const theme = pancodeTheme();
 	const out: string[] = [];
-	const kv = (label: string, value: string): void => {
-		const prefix = `${theme.fg("annotation", label.padEnd(13))} `;
-		const wrapped = wrapTextWithAnsi(value, Math.max(12, width - 14));
-		out.push(`${prefix}${wrapped[0] ?? ""}`);
-		for (const cont of wrapped.slice(1)) out.push(`${" ".repeat(14)}${cont}`);
-	};
+	const kv = kvWriter(out, width, 13);
 	kv("Verdict", `${grade.verdict} (${grade.classification})`);
 	kv("Medians", `${formatMetric(grade.baseMedian)} ${GLYPH.right} ${formatMetric(grade.candidateMedian)}`);
 	kv("Delta", formatDeltaColored(grade.delta, direction));
@@ -537,12 +516,7 @@ function buildSummaryTab(
 	const theme = pancodeTheme();
 	const dir = view.campaign.objective.direction;
 	const out: string[] = [];
-	const kv = (label: string, value: string): void => {
-		const prefix = `${theme.fg("annotation", label.padEnd(13))} `;
-		const wrapped = wrapTextWithAnsi(value, Math.max(12, width - 14));
-		out.push(`${prefix}${wrapped[0] ?? ""}`);
-		for (const cont of wrapped.slice(1)) out.push(`${" ".repeat(14)}${cont}`);
-	};
+	const kv = kvWriter(out, width, 13);
 
 	if (!row) {
 		if (view.stop) {
@@ -559,8 +533,7 @@ function buildSummaryTab(
 		out.push(theme.style("accent", "Baseline A/A Noise Check", { bold: true }));
 		kv("Status", `${noise}${aa.allowed ? " (allowed)" : ""}`);
 		kv("Base commit", view.campaign.base.slice(0, 12));
-		const audit = regrade?.grades.find((g) => g.of === "aa");
-		out.push(...renderGradeSection(aa.grade, dir, audit ? audit.agrees : null, width));
+		out.push(...renderGradeSection(aa.grade, dir, regrade?.grades.find((g) => g.of === "aa")?.agrees ?? null, width));
 		if (view.stop && view.stop.reason === "noisy" && view.stop.detail) {
 			out.push("");
 			kv("Stopped", view.stop.detail);
@@ -579,8 +552,8 @@ function buildSummaryTab(
 	if (it.grade) {
 		out.push("");
 		out.push(theme.style("accent", "Measurement Grade", { bold: true }));
-		const audit = regrade?.grades.find((g) => g.of === it.iteration);
-		out.push(...renderGradeSection(it.grade, dir, audit ? audit.agrees : null, width));
+		const agrees = regrade?.grades.find((g) => g.of === it.iteration)?.agrees ?? null;
+		out.push(...renderGradeSection(it.grade, dir, agrees, width));
 	}
 
 	if (it.gates.length > 0) {
@@ -671,12 +644,7 @@ function buildAgentTab(
 ): string[] {
 	const theme = pancodeTheme();
 	const out: string[] = [];
-	const kv = (label: string, value: string): void => {
-		const prefix = `${theme.fg("annotation", label.padEnd(12))} `;
-		const wrapped = wrapTextWithAnsi(value, Math.max(12, width - 13));
-		out.push(`${prefix}${wrapped[0] ?? ""}`);
-		for (const cont of wrapped.slice(1)) out.push(`${" ".repeat(13)}${cont}`);
-	};
+	const kv = kvWriter(out, width, 12);
 
 	if (row?.kind === "iteration" && row.iteration) {
 		const it = row.iteration;
@@ -754,13 +722,7 @@ export function renderResearchDetailPane(input: {
 		{ id: "samples", label: "2:Samples" },
 		{ id: "agent", label: "3:Files/Agent" },
 	];
-	const tabBar = tabs
-		.map((t) =>
-			t.id === tab
-				? theme.style("selectedOption", `[${t.label}]`, { bold: true, bg: "selectionBackground" })
-				: theme.fg("annotation", t.label),
-		)
-		.join(" ");
+	const tabBar = tabs.map((t) => tabLabel(t.id === tab, t.label)).join(" ");
 	const heading = !row ? "Details" : row.kind === "aa" ? "Baseline A/A" : `Iteration #${row.step}`;
 	lines.push(fitLine(`${ownerMark} ${theme.style("accent", heading, { bold: true })}`, width));
 	lines.push(fitLine(tabBar, width));
