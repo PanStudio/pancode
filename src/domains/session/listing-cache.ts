@@ -6,7 +6,7 @@
  * and most of those ledgers never change again.
  *
  * The facts are a function of `current.jsonl`'s bytes and the session id alone, so an entry answers only while the
- * ledger's size, mtime and inode match the stat taken before it was parsed. An append from any process, a worker or a
+ * ledger's size, mtime, ctime and inode match the stat taken before it was parsed. An append from any process, a worker or a
  * remote host included, changes that stat and re-parses that one ledger; an append that lands during the parse leaves
  * the older stat stored, so the next listing re-parses too. A ledger that failed to parse, or read with a damaged line,
  * is never stored, so its error or warning repeats on every listing as before. The file is disposable: a missing,
@@ -40,9 +40,11 @@ export interface ListingFacts {
 	lastTimestamp: string | null;
 }
 
+/** The ledger's stat when it was parsed. ctime catches what size and mtime miss: a chmod, or a same-size rewrite that restored the mtime. */
 interface CacheEntry {
 	size: number;
 	mtimeMs: number;
+	ctimeMs: number;
 	ino: number;
 	facts: ListingFacts;
 }
@@ -81,6 +83,7 @@ function isEntry(value: unknown): value is CacheEntry {
 		isRecord(value) &&
 		typeof value.size === "number" &&
 		typeof value.mtimeMs === "number" &&
+		typeof value.ctimeMs === "number" &&
 		typeof value.ino === "number" &&
 		isFacts(value.facts)
 	);
@@ -130,12 +133,16 @@ export function openListingCache(bucket: string): ListingCache {
 	return {
 		get(id, ledger) {
 			const entry = entries.get(id);
-			return entry && entry.size === ledger.size && entry.mtimeMs === ledger.mtimeMs && entry.ino === ledger.ino
+			return entry &&
+				entry.size === ledger.size &&
+				entry.mtimeMs === ledger.mtimeMs &&
+				entry.ctimeMs === ledger.ctimeMs &&
+				entry.ino === ledger.ino
 				? entry.facts
 				: undefined;
 		},
 		set(id, ledger, facts) {
-			entries.set(id, { size: ledger.size, mtimeMs: ledger.mtimeMs, ino: ledger.ino, facts });
+			entries.set(id, { size: ledger.size, mtimeMs: ledger.mtimeMs, ctimeMs: ledger.ctimeMs, ino: ledger.ino, facts });
 			dirty = true;
 		},
 		save(keep) {
