@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -434,12 +434,10 @@ export async function seedSettings(cwd: string, env: NodeJS.ProcessEnv, connecti
 
 /**
  * The CLI both sides of a hub comparison run: the server through `PANCODE_WEB_CLI`, the oracle directly.
- * Uses the built `dist/cli/index.js` when present to avoid tsx startup overhead, falling back to source.
+ * It is the checkout's source, so a missing or stale `dist/` cannot make the server answer with a problem or
+ * agree with old code.
  */
-const builtCli = fileURLToPath(new URL("../../../../dist/cli/index.js", import.meta.url));
-export const sourceCli = existsSync(builtCli)
-	? builtCli
-	: fileURLToPath(new URL("../fixtures/source-cli.mjs", import.meta.url));
+export const sourceCli = fileURLToPath(new URL("../fixtures/source-cli.mjs", import.meta.url));
 export const sourceCliEnv = { PANCODE_WEB_CLI: sourceCli } as const;
 
 export async function hubOracle(cwd: string, env: NodeJS.ProcessEnv) {

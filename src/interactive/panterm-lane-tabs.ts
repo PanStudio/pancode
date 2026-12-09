@@ -8,8 +8,8 @@
  * tab up to a hard cap of {@link MAX_CONCURRENT_LANE_TABS}, then immediately restores keyboard
  * focus to Panos's tab so the operator's typing stays undisturbed.
  *
- * Never wired in headless `pancode run`, ACP, worker entry, `herdr`, or plain terminals. Every
- * control-channel failure degrades silently and never interferes with dispatch.
+ * Never wired in headless `pancode run`, ACP, worker entry, `herdr`, or plain terminals. A tab that
+ * fails to open is reported through `notify` and never interferes with dispatch.
  */
 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -49,6 +49,8 @@ export interface PantermLaneTabsDeps {
 	) => Promise<{ readonly ok: true; readonly tabId: string } | { readonly ok: false; readonly error: string }>;
 	focusTab?: (tabId: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
 	listTabs?: () => Promise<PantermTabInfo[] | null>;
+	/** Says why a lane tab did not open, such as a panterm.exe WSL cannot run. */
+	notify?: (text: string) => void;
 }
 
 export interface PantermLaneTabsController {
@@ -208,6 +210,7 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 					const result = await openTab(spec);
 					if (!result.ok) {
 						openTabs.delete(payload.runId);
+						deps.notify?.(`Could not open a lane tab: ${result.error}`);
 						return;
 					}
 					if (disposed) {

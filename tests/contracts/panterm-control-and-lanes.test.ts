@@ -158,6 +158,13 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 					error: "tab not found",
 				});
 				strictEqual(await listPantermTabs({ env }), null);
+				deepStrictEqual(
+					await openThreadTab(
+						{ threadId: null, title: "repo", home: "/repo", sessionId: null },
+						{ host: { env, platform: "linux", execPath: "/usr/bin/node" } },
+					),
+					{ ok: false, error: "tab not found" },
+				);
 
 				mode = "zero-frame";
 				const zero = await sendPantermControl(["list"], { env });
@@ -168,6 +175,22 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 				strictEqual(closed.ok, false);
 			},
 		);
+	});
+
+	it("names a panterm.exe WSL cannot run instead of a silent channel", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pt-noexec-"));
+		try {
+			const exe = join(dir, "panterm.exe");
+			writeFileSync(exe, "MZ");
+			chmodSync(exe, 0o644);
+			const env = { TERM_PROGRAM: "PanTerm", [PANTERM_CONTROL_ENV]: "\\\\.\\pipe\\PanTerm.Control.0" };
+			deepStrictEqual(await sendPantermControl(["list"], { env, platform: "linux", binaryPath: exe }), {
+				ok: false,
+				error: "panterm.exe is not executable from WSL; run pancode doctor --fix",
+			});
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("resolves panterm.exe on WSL from windows.json (including custom mount root) without invoking cmd.exe", async () => {
@@ -402,7 +425,6 @@ describe("PanTerm thread tabs", () => {
 				"env",
 				"TERM_PROGRAM=PanTerm",
 				"COLORTERM=truecolor",
-				"--",
 				"/usr/bin/node",
 				"/repo/dist/cli/index.js",
 				"--resume",

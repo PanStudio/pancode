@@ -359,21 +359,21 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 			}
 		});
 
-		test("config graph: configured deadline leaves HTTP responsive and later worker reads usable", async () => {
-			const h = await harness({ fixtureGraphDelayMs: 250, configGraphDeadlineMs: 150 }, { lanes: "reads" });
+		test("config graph: actual 15-second deadline leaves HTTP responsive and later worker reads usable", async () => {
+			const h = await harness({ fixtureGraphDelayMs: 15_100 }, { lanes: "reads" });
 			try {
 				const workspace = await json(await h.post("/api/workspaces", { path: h.home.path }), Workspace);
 				const start = performance.now();
 				const pending = h.request(`/api/workspaces/${workspace.id}/config-graph`);
-				await setTimeout(40);
+				await setTimeout(300);
 				assert.equal((await h.request("/api/meta")).status, 200);
 				assert.ok(performance.now() - start < 1000, "HTTP should not block on the graph worker");
 				const expired = await pending;
 				assert.equal(expired.status, 503);
 				assert.equal((await expired.json()).code, "unavailable");
 				assert.ok(
-					performance.now() - start >= 130,
-					`The graph owns its configured deadline; observed ${performance.now() - start} ms`,
+					performance.now() - start >= 14_900,
+					`The graph owns a 15-second deadline; observed ${performance.now() - start} ms`,
 				);
 				assert.equal((await h.request("/api/programs")).status, 200, "A late graph result must not wedge later reads");
 			} finally {
