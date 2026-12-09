@@ -156,7 +156,7 @@ import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
 import { loopSafety } from "../harness/loop-guard.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
-import { createSessionLoopFixture } from "../harness/session-loop-fixture.js";
+import { createMemorySessionStub, createSessionLoopFixture } from "../harness/session-loop-fixture.js";
 import { writeSettledRun } from "../harness/settled-run.js";
 
 type CreateAgentFn = NonNullable<CreateChatLoopDeps["createAgent"]>;
@@ -250,9 +250,29 @@ describe("turn-outcome-settlement", () => {
 					],
 				}).contract;
 				const journals = newJournals();
+				const entries: SessionEntry[] = [];
+				const memory = createMemorySessionStub({
+					id: "outcome-session",
+					cwd: scratch.dir,
+					cwdHash: "outcome-repo",
+					entries,
+				});
+				let storedCount = 0;
+				let reservedUserId: string | undefined;
+				const session: typeof memory.session = continuation
+					? memory.session
+					: {
+							...memory.session,
+							// Non-continuation ignores reserved turn.id so the test proves outcome/parent links use the stored id.
+							append(turn) {
+								if (turn.kind === "user") reservedUserId = turn.id;
+								return memory.session.append({ ...turn, id: `stored-${++storedCount}` });
+							},
+						};
 				const fx = createSessionLoopFixture({
-					session: { id: "outcome-session", cwd: scratch.dir, cwdHash: "outcome-repo" },
+					session: { entries },
 					deps: {
+						session,
 						middleware,
 						turnOutcomeCollector: collector,
 						...(continuation
@@ -315,9 +335,12 @@ describe("turn-outcome-settlement", () => {
 					const outcome = row.data as TurnOutcomeRecord;
 					const userEntry = fx.entries.find((entry) => entry.kind === "message" && entry.role === "user");
 					ok(userEntry?.kind === "message");
-					strictEqual(outcome.turnId, userEntry.turnId);
+					if (!continuation) {
+						ok(reservedUserId !== undefined && reservedUserId !== "stored-1");
+					}
+					strictEqual(outcome.turnId, continuation ? userEntry.turnId : "stored-1");
 					strictEqual(outcome.turnIndex, 0);
-					strictEqual(row.parentTurnId, assistant.turnId);
+					strictEqual(row.parentTurnId, continuation ? assistant.turnId : "stored-2");
 					strictEqual(row.display, false);
 					strictEqual(outcome.coordinator.toolCalls, 0);
 					const { coordinator } = outcome.tokens;

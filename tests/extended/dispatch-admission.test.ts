@@ -248,11 +248,11 @@ function holdCapacityLockAsPeer(): () => void {
 	writeFileSync(lockPath, `${JSON.stringify({ host: hostname(), pid: process.ppid, at: new Date().toISOString() })}\n`);
 	return () => rmSync(lockPath, { force: true });
 }
-function captureHeartbeat(t: TestContext, delayMs = CAPTURED_HEARTBEAT_MS): () => void {
+function captureHeartbeat(t: TestContext): () => void {
 	const beats: Array<() => void> = [];
 	const realSetInterval = globalThis.setInterval;
 	t.mock.method(globalThis, "setInterval", (cb: (...args: unknown[]) => void, delay: number, ...args: unknown[]) => {
-		if (delay === delayMs) beats.push(() => cb(...args));
+		if (delay === CAPTURED_HEARTBEAT_MS) beats.push(() => cb(...args));
 		return realSetInterval(cb, delay, ...args);
 	});
 	return () => {

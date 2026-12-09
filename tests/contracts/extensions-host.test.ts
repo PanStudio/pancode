@@ -1714,7 +1714,7 @@ describe("extension run service", () => {
 		match((await pre.service.refusal({ answers: "answers: 5\n" })) ?? "", /answers/u);
 		match((await pre.service.refusal({ answers: "x".repeat(65 * 1024) })) ?? "", /exceed 64 KiB/u);
 		await rejects(pre.service.start({ ...base, answers: "x".repeat(65 * 1024) }), /exceed 64 KiB/u);
-		equal(pre.calls.length + gated.calls.length + deep.calls.length, 0);
+		equal(pre.calls.length + gated.calls.length + deep.calls.length + ro.calls.length, 0);
 		await rejects(ro.service.start(base), runError("refused"));
 		await rejects(ro.service.start({ ...base, readOnly: true, autonomy: "yolo" }), runError("refused"));
 		const roRun = await ro.service.start({ ...base, readOnly: true });
@@ -1936,7 +1936,6 @@ describe("runs, long commands, verbs and path grants", () => {
 		};
 		for (const [argv, from, re] of [
 			[["--in", "/"], ws, /^--in \/: cannot grant the filesystem root$/u],
-			[["--in", process.env.HOME], ws, /cannot grant the home directory itself$/u],
 			[["--in", join(env.dir, "config", "x")], ws, /overlaps PanCode-managed path/u],
 			[["--out", env.dir], ws, /overlaps PanCode-managed path/u],
 			[["--out", ".pancode/out"], ws, /overlaps PanCode-managed path .*\.pancode$/u],
@@ -1949,6 +1948,7 @@ describe("runs, long commands, verbs and path grants", () => {
 		] as const) {
 			match(refusal([...argv], from), re);
 		}
+		equal(refusal(["--in", process.env.HOME]), `--in ${process.env.HOME}: cannot grant the home directory itself`);
 		equal(refusal(["--in", ".pancode"]), "granted");
 		const nestedHome = join(env.dir, "homes", "alice");
 		mkdirSync(nestedHome, { recursive: true });
@@ -2183,8 +2183,7 @@ describe("an installed extension's work services", () => {
 			{ disable: "driver" },
 			[2, "drive-plain", []],
 		]);
-		const lines = stdout.trim().split("\n");
-		deepStrictEqual(JSON.parse(lines[0] ?? "null"), {
+		const grantJson = JSON.stringify({
 			paths: [
 				["--in", "read"],
 				["--out", "write"],
@@ -2192,13 +2191,13 @@ describe("an installed extension's work services", () => {
 			doc: { a: [1, 2] },
 			bad: "string",
 		});
-		equal(lines.at(-1), `undefined object ${argv.join(" ")} ${JSON.stringify(argv)}`);
+		equal(stdout, `${grantJson}\n${grantJson}\nundefined object ${argv.join(" ")} ${JSON.stringify(argv)}\n`);
 		equal(readFileSync(join(cwd, "made", "out", "copy.yaml"), "utf8"), "a: [1, 2]\n");
 		equal(existsSync(join(cwd, "released")), false);
 		match(
 			stderr,
 			new RegExp(
-				[
+				`^${[
 					"pancode drive-grant: --out \\.pancode/x: overlaps PanCode-managed path .*",
 					"see: pancode drive-grant --help",
 					"plain: a note",
@@ -2207,7 +2206,8 @@ describe("an installed extension's work services", () => {
 					"see: pancode drive-plain --help",
 					"pancode arena: extension:arena is not installed; pancode hub install extension:arena installs it",
 					"pancode drive-plain: extension:driver is disabled; pancode extensions enable driver enables it",
-				].join("\\n"),
+					"",
+				].join("\\n")}$`,
 				"u",
 			),
 		);
