@@ -116,6 +116,16 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - A review blocks landing only for a correctness defect or a regression on a surface the change was not meant to touch; every other finding becomes a note or a follow-up task. The lead reads the fix delta and lands, and a second review happens only when the fix itself reaches a higher tier's paths.
 - The maintainer's tier call for a change overrides this table.
 
+## Concurrent lanes
+<!-- pancode: audience=orchestrator paths=none -->
+- Split the work by path before anyone starts: each part owns its files, tests included, and one writer edits a path. The shared contract (types, ids, signatures) lands first on the integration branch and every part merges it before building on it; a change to another owner's file goes to that owner as an exact edit.
+- Dependencies install once, in the main checkout. A worktree uses that `node_modules` and runs pnpm with `--config.verify-deps-before-run=false`, because an install through a linked `node_modules` repoints the shared links into the worktree and removing the worktree then breaks every lane.
+- A part that changes `package.json`, `pnpm-lock.yaml` or `patches/` gets its own real `node_modules`. After it lands, the main checkout runs `pnpm install --offline --frozen-lockfile --trust-lockfile` and each open lane is checked to still resolve; before any worktree is removed, no link in the shared `node_modules` may point into it.
+- `dist/` belongs to one worktree, so a check that spawns the CLI or a worker builds in that worktree first. Parts run typecheck, the boundary checker, lint and the suites importing what they touched; only the integrator runs the merged tree's checks.
+- One heavy job runs per machine at a time (a full suite, a release build, a PanTerm build), niced beside the lanes' focused checks. A suite that hangs in a batch reruns alone under a timeout.
+- Before a red test blocks a landing, the integrator reruns its file on the base commit in the same environment, and a run that overlapped a dependency install is rerun before anyone judges it.
+- A long build starts from a pinned commit as soon as its inputs are final, in parallel with the remaining lanes. The landing confirms the built path did not change after the pin (`git diff <pin> <landed> -- apps/panterm`), and heavy caches (Rust target, xwin, zig) stay in one work dir every build reuses.
+
 ## Docs and prose
 - No `docs/` edits unless the brief includes docs, except the inventory rows lint demands; `CHANGELOG.md` belongs to release work. Put proposed changelog lines and deferred docs in your report.
 - `docs/README.md`, `docs/guide/` and `docs/architecture/` ship in npm as PanCode's self-knowledge corpus; generated `docs/wiki/` is dev reference only. Lint checks their relative links, anchors and backticked repository paths, and `scripts/ci/check-hygiene.ts` checks the `README.md` install block.
