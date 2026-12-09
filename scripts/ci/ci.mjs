@@ -57,7 +57,12 @@ async function test(directory, { tier, shard, packedInstall } = {}) {
 	// The same rg and fd on every machine: a missing one skips the search contracts without failing.
 	const tools = await ensureSearchTools(join(tmpdir(), "pancode-search-tools"));
 	process.env.PATH = withSearchTools(process.env, tools).PATH;
-	const tiers = tier ? [tier] : ["core", "gui", "package"];
+	const tiers = tier
+		? tier
+				.split(",")
+				.map((entry) => entry.trim())
+				.filter(Boolean)
+		: ["core", "gui", "package"];
 	const runPackedInstall = tier ? packedInstall === true : true;
 	const skipped = {};
 	const outcomes = await Promise.allSettled(
@@ -126,7 +131,12 @@ try {
 	if (mode === undefined) await all();
 	else if (mode === "check") await check();
 	else if (mode === "list") {
-		const tiers = values.tier ? [values.tier] : ["core", "gui", "package"];
+		const tiers = values.tier
+			? values.tier
+					.split(",")
+					.map((entry) => entry.trim())
+					.filter(Boolean)
+			: ["core", "gui", "package"];
 		for (const tier of tiers) {
 			for (const file of selectTestFiles(tier, values.shard)) console.log(`${tier}:${file}`);
 		}

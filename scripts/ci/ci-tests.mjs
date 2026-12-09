@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
@@ -128,8 +128,9 @@ export function selectTestFiles(tier, shard) {
 const cpus = availableParallelism();
 const envConcurrency = Number(process.env.PANCODE_TEST_CONCURRENCY);
 const rootConcurrency =
-	Number.isInteger(envConcurrency) && envConcurrency > 0 ? envConcurrency : cpus >= 16 ? 8 : cpus >= 8 ? 6 : 2;
-const guiConcurrency = Number.isInteger(envConcurrency) && envConcurrency > 0 ? envConcurrency : cpus >= 8 ? 4 : 2;
+	Number.isInteger(envConcurrency) && envConcurrency > 0 ? envConcurrency : cpus >= 16 ? 12 : cpus >= 8 ? 6 : 2;
+const guiConcurrency =
+	Number.isInteger(envConcurrency) && envConcurrency > 0 ? envConcurrency : cpus >= 16 ? 8 : cpus >= 8 ? 4 : 2;
 
 /** `skipped`, when given, receives the tier's skipped-test count: skips are how a missing tool or sandbox hides. */
 export async function runTests(tier, { skipped, shard } = {}) {
@@ -158,13 +159,18 @@ export async function runTests(tier, { skipped, shard } = {}) {
 		mkdirSync(fixtureClient, { recursive: true });
 		writeFileSync(join(fixtureClient, "index.html"), "<h1>Fixture client</h1>");
 	}
+	const compileCache = process.env.NODE_COMPILE_CACHE
+		? null
+		: mkdtempSync(join(tmpdir(), "pancode-node-compile-cache-"));
 	const started = performance.now();
 	const results = await runFiles(files, {
 		cwd,
 		preloads,
 		concurrency: tier === "core" || tier === "full" ? rootConcurrency : gui ? guiConcurrency : 2,
+		compileCache: compileCache ?? process.env.NODE_COMPILE_CACHE,
 	}).finally(() => {
 		if (fixtureClient) rmSync(fixtureClient, { recursive: true, force: true });
+		if (compileCache) rmSync(compileCache, { recursive: true, force: true });
 	});
 	const total = Object.fromEntries(summaryFields.map((name) => [name, 0]));
 	for (const result of results) for (const name of summaryFields) total[name] += result.summary[name] ?? 0;
@@ -205,12 +211,12 @@ const interrupted = (signal) => {
 };
 
 /** Runs each file in its own process group, `concurrency` at a time, printing each file's report whole as it ends. */
-async function runFiles(files, { cwd, preloads, concurrency }) {
+async function runFiles(files, { cwd, preloads, concurrency, compileCache }) {
 	const queue = [...files],
 		results = [];
 	const worker = async () => {
 		for (let file = queue.shift(); file !== undefined; file = queue.shift())
-			results.push(await runFile(file, { cwd, preloads }));
+			results.push(await runFile(file, { cwd, preloads, compileCache }));
 	};
 	for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, interrupted);
 	try {
@@ -221,14 +227,19 @@ async function runFiles(files, { cwd, preloads, concurrency }) {
 	return results;
 }
 
-function runFile(file, { cwd, preloads }) {
+function runFile(file, { cwd, preloads, compileCache }) {
 	return new Promise((resolve, reject) => {
 		const started = performance.now();
 		const child = spawn(
 			process.execPath,
 			["--import", "tsx", ...preloads.flatMap((preload) => ["--import", preload]), "--test", "--test-reporter=spec", file],
 			// A test child's default locale is fixed when it starts, so the runner that spawns it starts pinned.
-			{ cwd, detached: true, stdio: ["ignore", "pipe", "pipe"], env: pinGateEnv({ ...process.env }) },
+			{
+				cwd,
+				detached: true,
+				stdio: ["ignore", "pipe", "pipe"],
+				env: pinGateEnv({ ...process.env, ...(compileCache ? { NODE_COMPILE_CACHE: compileCache } : {}) }),
+			},
 		);
 		liveGroups.add(child.pid);
 		let transcript = "",

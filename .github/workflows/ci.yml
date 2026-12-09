@@ -188,10 +188,8 @@ jobs:
           done
           unshare -Urpf --kill-child --mount-proc true
       # A release publishes only from a push run whose core and GUI tiers passed against the tarball it ships.
-      - name: Run the core tier against the built tarball
-        run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier core
-      - name: Run the GUI tier against the built tarball
-        run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier gui
+      - name: Run the core and GUI tiers against the built tarball
+        run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier core,gui
 
   panterm-macos:
     name: panterm (macos)

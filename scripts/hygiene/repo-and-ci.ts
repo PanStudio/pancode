@@ -72,12 +72,15 @@ export function checkCiScripts(): void {
 		)
 			fail("ci-scripts", `ci (${major}) must verify the built npm tarball with --packed-install`);
 	}
+	const testJobTiers = new Set(
+		(jobs.test?.steps ?? []).flatMap((step) => {
+			if (!step.run?.includes("scripts/ci/ci.mjs test")) return [];
+			const match = /--tier\s+([a-z,]+)/u.exec(step.run);
+			return match?.[1]?.split(",").filter(Boolean) ?? [];
+		}),
+	);
 	for (const tier of ["core", "gui"])
-		if (
-			!jobs.test?.steps?.some(
-				(step) => step.run?.includes("scripts/ci/ci.mjs test") && step.run.includes(`--tier ${tier}`),
-			)
-		)
+		if (!testJobTiers.has(tier))
 			fail("ci-scripts", `the push-run test job must run the ${tier} tier against the built tarball`);
 	const pantermMacos = jobs["panterm-macos"];
 	if (pantermMacos?.name !== "panterm (macos)")
