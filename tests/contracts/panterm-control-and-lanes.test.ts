@@ -23,6 +23,7 @@ import {
 	parseControlReply,
 	sendPantermControl,
 } from "../../src/lib/panterm/control.js";
+import { openThreadTab } from "../../src/lib/panterm/thread-tabs.js";
 
 function readFrame(chunks: Buffer[]): { readonly fields: string[] | null; readonly complete: boolean } {
 	const buf = chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks);
@@ -246,5 +247,89 @@ describe("PanTerm attended lane-tab 4-tab cap and reconciliation", () => {
 		} finally {
 			controller.dispose();
 		}
+	});
+});
+
+describe("PanTerm thread tabs", () => {
+	it("opens a resume tab in the thread's home, focuses it by memory or title, never its own tab, and wraps WSL", async () => {
+		const tabs: PantermTabInfo[] = [{ id: "1", selected: true, title: "Ship uploads" }];
+		const opened: Array<{ cwd?: string; title?: string; program?: string; args?: readonly string[] }> = [];
+		const focused: string[] = [];
+		const host = {
+			env: { TERM_PROGRAM: "PanTerm", [PANTERM_CONTROL_ENV]: "/tmp/fake-panterm.sock", [PANTERM_TAB_ENV]: "1" },
+			platform: "linux" as const,
+			execPath: "/usr/bin/node",
+			entryScript: "/repo/dist/cli/index.js",
+		};
+		const deps = {
+			host,
+			listTabs: async () => tabs,
+			openTab: async (input: (typeof opened)[number]) => {
+				opened.push(input);
+				const tabId = String(tabs.length + 8);
+				tabs.push({ id: tabId, selected: true, title: input.title ?? "" });
+				return { ok: true as const, tabId };
+			},
+			focusTab: async (tabId: string) => {
+				focused.push(tabId);
+				return { ok: true as const };
+			},
+		};
+		const request = { threadId: "t_a", title: "Ship uploads", home: "/work/a", sessionId: "s1" };
+
+		// This process's own tab carries the title but is never the thread's tab: a resume tab opens in home.
+		deepStrictEqual(await openThreadTab(request, deps), { ok: true, tab: "opened" });
+		deepStrictEqual(opened[0], {
+			cwd: "/work/a",
+			title: "Ship uploads",
+			program: "/usr/bin/node",
+			args: ["/repo/dist/cli/index.js", "--resume", "s1"],
+		});
+
+		// The tab this process opened is focused even after its title changed.
+		const mine = tabs[1] as PantermTabInfo;
+		tabs[1] = { ...mine, title: "renamed" };
+		deepStrictEqual(await openThreadTab(request, deps), { ok: true, tab: "focused" });
+		deepStrictEqual(focused, [mine.id]);
+
+		// Another process's tab for a thread is found by its title.
+		tabs.push({ id: "42", selected: false, title: "Cut cold-start" });
+		const other = { threadId: "t_b", title: "Cut cold-start", home: "/work/b", sessionId: "s2" };
+		deepStrictEqual(await openThreadTab(other, deps), { ok: true, tab: "focused" });
+		deepStrictEqual(focused, [mine.id, "42"]);
+		strictEqual(opened.length, 1);
+
+		// Windows PanTerm driving WSL starts the tab through wsl.exe in the same distribution, user and folder.
+		const wsl = {
+			...deps,
+			host: {
+				...host,
+				env: { ...host.env, [PANTERM_CONTROL_ENV]: "\\\\.\\pipe\\panterm", WSL_DISTRO_NAME: "Ubuntu", USER: "me" },
+			},
+		};
+		const fresh = { threadId: "t_c", title: "Replace exporter", home: "/work/c", sessionId: "s3" };
+		deepStrictEqual(await openThreadTab(fresh, wsl), { ok: true, tab: "opened" });
+		deepStrictEqual(opened[1], {
+			cwd: "",
+			title: "Replace exporter",
+			program: "wsl.exe",
+			args: [
+				"-d",
+				"Ubuntu",
+				"-u",
+				"me",
+				"--cd",
+				"/work/c",
+				"--exec",
+				"env",
+				"TERM_PROGRAM=PanTerm",
+				"COLORTERM=truecolor",
+				"--",
+				"/usr/bin/node",
+				"/repo/dist/cli/index.js",
+				"--resume",
+				"s3",
+			],
+		});
 	});
 });
