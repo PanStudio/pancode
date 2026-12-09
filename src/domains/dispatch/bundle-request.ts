@@ -5,6 +5,7 @@ import { relative, resolve as resolvePath } from "node:path";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { asDirectoryPathBoundary } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { currentThreadLayer } from "../../core/settings-layers.js";
 import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
 import {
 	type CheckoutRootLookup,
@@ -140,6 +141,15 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			req = { ...req, ownerSessionId: sessionOrigin?.id ?? options?.getSessionId?.() ?? null };
 		if (req.ownerSessionCwdHash === undefined && sessionOrigin && sessionOrigin.id === req.ownerSessionId)
 			req = { ...req, ownerSessionCwdHash: sessionOrigin.cwdHash };
+		// Only the owner's own roots, read while it is current; a request owned by another session gets none.
+		if (req.ownerThreadRoots === undefined)
+			req = {
+				...req,
+				ownerThreadRoots:
+					sessionOrigin !== null && sessionOrigin !== undefined && sessionOrigin.id === req.ownerSessionId
+						? [...(currentThreadLayer()?.roots ?? [])]
+						: [],
+			};
 		const constraints = snapshotTurnConstraints(preparation?.turnConstraints ?? req.turnConstraints);
 		if (constraints) {
 			req = {

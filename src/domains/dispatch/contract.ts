@@ -233,6 +233,11 @@ export interface DispatchRequest extends JobSpec {
 	/** Original session directory identity, captured with its id and retained by retries (#434). */
 	ownerSessionCwdHash?: string;
 	/**
+	 * The owning session's goal-thread roots, captured with its id and kept by retries, so a local worker's sandbox
+	 * never takes the roots of a session the operator switched to meanwhile. Never model-authored.
+	 */
+	ownerThreadRoots?: string[];
+	/**
 	 * Whether the caller can yield to the main agent for a worker's live-grant ask (Phase D); absent outside the
 	 * dispatch tool.
 	 */
