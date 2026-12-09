@@ -26,7 +26,6 @@ export function createAppStartup(scope: ApplicationScope) {
 	const { presentation, footer, notifications, notify, editor, yoloActivation, busNoticeSink } = scope.appPresentation;
 	const { editorSubmit } = scope.appEditor;
 	const { openResumeOverlayState } = scope.appOverlays;
-	const { mux } = scope.appPanes;
 	const { undeliveredMessages } = scope.appInput;
 	const operatorSubscriptions = operatorExtensions
 		? (["session.started", "session.ended", "session.parked", "session.reattached", "session.turn_switched"] as const)
@@ -210,13 +209,6 @@ export function createAppStartup(scope: ApplicationScope) {
 				})
 				// The notice is advisory; a failed scan leaves the transcript as it was.
 				.catch(() => {});
-		});
-		// Parked orphans are reaped only now that the first frame is out, so pane
-		// host traffic never sits in front of the paint: a crashed session's hidden
-		// pane must not keep running beside this session.
-		afterPaint(() => {
-			if (startupAbort.signal.aborted) return;
-			void mux?.reapParkedOrphans().catch(() => 0);
 		});
 		if (process.env.PANCODE_UPDATE_CHECK !== "0" && !process.env.NO_UPDATE_NOTIFIER && !process.env.CI) {
 			// No import, disk probe, subprocess or registry request belongs on the boot path.

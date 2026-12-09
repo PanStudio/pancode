@@ -19,8 +19,6 @@ import type { HubContract } from "../domains/hub/index.js";
 import { expandSubmitText, type McpSubmitReader, type SubmitExpansion } from "../domains/hub/submit-expansion.js";
 import type { InteropContract } from "../domains/interop/index.js";
 import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
-import type { MuxContract } from "../domains/panes/index.js";
-import type { PanesOperations } from "../domains/panes/operations.js";
 import type { ProvidersContract, ThinkingLevel } from "../domains/providers/index.js";
 import type { AutonomyReport } from "../domains/safety/autonomy-window.js";
 import type { FleetHostSnapshot } from "../domains/scheduling/cluster.js";
@@ -44,8 +42,6 @@ import type {
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
-import type { createMuxBridge } from "./mux-bridge.js";
-import type { createPeerInbox } from "./peer-inbox.js";
 import type { OpenTasksOverlayOptions } from "./tasks-overlay.js";
 import type { BootInteractivity, TerminalLease } from "./terminal-lease.js";
 
@@ -100,28 +96,11 @@ export interface InteractiveDeps {
 	interop?: InteropContract;
 	share?: ShareArchiver;
 	/**
-	 * Pane layer. Every mux operation is best-effort and never reaches a
-	 * dispatch or a turn.
-	 */
-	mux?: MuxContract;
-	/**
-	 * Pane-layer operations behind `/panes` and the `panes` tool. Built by the
-	 * composition root so the tool registry and this surface drive one instance.
-	 */
-	panes?: PanesOperations;
-	/**
 	 * The shared job control behind `/loop`, from the composition root that owns
 	 * the session. Absent where no session-owned job host exists, which `/loop`
 	 * says instead of scheduling anything.
 	 */
 	jobs?: JobOperations;
-	/**
-	 * Factory seam for the dispatch-to-pane bridge, so a contract test can drive
-	 * it without a TUI. Production leaves it unset and gets `createMuxBridge`.
-	 */
-	createMuxBridge?: typeof createMuxBridge;
-	/** The peer prompt inbox, from the same composition root; absent on a plain boot. */
-	createPeerInbox?: typeof createPeerInbox;
 	/**
 	 * Shared tool registry. When wired, the permission overlay opens automatically
 	 * whenever a tool call is parked waiting for operator confirmation, and the

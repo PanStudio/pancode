@@ -194,12 +194,6 @@ export const TOOL_SUBJECTS = {
 	},
 	git: (args, context) =>
 		joinDefined("git", argText(args, "op"), argText(args, "rev"), pathArg(args, "path", context, null)),
-	panes: (args) =>
-		joinDefined(
-			"panes",
-			argText(args, "action"),
-			argText(args, "target") ?? argText(args, "name") ?? argText(args, "view") ?? argText(args, "layout"),
-		),
 	dispatch: dispatchSubject,
 	monitor: (args) => {
 		const run = argText(args, "run_id");

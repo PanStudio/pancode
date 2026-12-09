@@ -15,7 +15,6 @@
 import type { AcpSafeSettingsSnapshot } from "../acp/server-options.js";
 import type { AcpSafeSettingsPatch } from "../acp/types-settings.js";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
-import type { OutputStyle } from "../core/defaults.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../core/guardrails.js";
 import { type RouteProvenance, resolveRouteProvenance } from "../core/route-provenance.js";
@@ -74,7 +73,6 @@ interface SessionSettingsViewDeps {
 	/** Process-wide overrides from the command line; the root may still add to it before the first read. */
 	startupOverrides: SessionOverrides;
 	sessionRouting: SessionRoutingState;
-	outputStyleListeners: ReadonlySet<(style: OutputStyle) => void>;
 	/** Session-control's model decisions, passed in so this module stays off the Stage 0 seam. */
 	selectModel: typeof selectModel;
 	clampThinkingLevel: typeof clampThinkingLevel;
@@ -130,7 +128,7 @@ function advanceScopedConnection(
 }
 
 export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
-	const { config, providers, session, bus, startupOverrides, sessionRouting, outputStyleListeners } = deps;
+	const { config, providers, session, bus, startupOverrides, sessionRouting } = deps;
 	const conversationOverrides = new Map<string, SessionOverrides>();
 	let overrideSessionId = session?.current()?.id ?? null;
 	let sessionOverrides: SessionOverrides = new Map();
@@ -491,10 +489,6 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			sessionOverrides.set(id, value);
 			bumpSessionState();
 			publishSessionSettingsChange(previous, source);
-			if (id === "interface.outputDetail") {
-				const style = getCurrentSettings().interface.outputDetail;
-				for (const listener of outputStyleListeners) listener(style);
-			}
 			return;
 		}
 		// Same contract as a routing save: a refused write leaves the session

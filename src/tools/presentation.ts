@@ -94,7 +94,6 @@ const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentationPolicy>> = {
 	[ToolNames.Steer]: FOLDED,
 	[ToolNames.Tasks]: FOLDED,
 	[ToolNames.Ledger]: FOLDED,
-	[ToolNames.Panes]: FOLDED,
 	[ToolNames.Limitation]: FOLDED,
 	[ToolNames.Finish]: FOLDED,
 	[ToolNames.Decide]: FOLDED,
@@ -629,12 +628,6 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		verbs: CLASS_VERBS.execute,
 		object: shared(ToolNames.Git),
 		consumes: ["op", "rev", "path"],
-	},
-	[ToolNames.Panes]: {
-		class: "execute",
-		verbs: CLASS_VERBS.execute,
-		object: shared(ToolNames.Panes),
-		consumes: ["action", "target", "preset"],
 	},
 	[ToolNames.WebFetch]: {
 		class: "network",

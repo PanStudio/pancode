@@ -3944,7 +3944,6 @@ describe("tool classes", () => {
 				{ interpreter: "python3", script: "probe.py", args: ["--n", "5"] },
 				`${GLYPH.classExecute} ran \`python3 probe.py --n 5\` ✓`,
 			],
-			["panes", { action: "close", target: "logs" }, `${GLYPH.classExecute} ran panes close logs ✓`],
 			[
 				"ledger",
 				{ action: "post", kind: "finding", path: "src/a.ts", line: 12 },
@@ -4031,8 +4030,6 @@ describe("tool classes", () => {
 	});
 
 	it("states an exit code only when the result carries one", () => {
-		const panes = rows(settled("panes", { action: "list" }, text("2 panes", { action: "list", panes: [] })));
-		doesNotMatch(panes[0] ?? "", /exit/u);
 		const unknown = rows(settled("deploy_preview", { stage: "staging" }, text("deployed"), { actionClass: "execute" }));
 		ok(unknown[0]?.startsWith(`${GLYPH.classExecute} ran deploy_preview`), unknown[0]);
 		doesNotMatch(unknown[0] ?? "", /stage/u, "an argument the row does not consume leaves the header");

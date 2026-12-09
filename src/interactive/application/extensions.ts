@@ -19,7 +19,7 @@ import { createExtensionDevSession, type ExtensionDevSession } from "../extensio
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { formatKeyLabel } from "../keybinding-manager.js";
 import { createAmbientSurfaces } from "../surfaces/ambient.js";
-import { createExtensionPaneKeys } from "../surfaces/extension-pane-keys.js";
+import { createExtensionKeys } from "../surfaces/extension-keys.js";
 import { createWorkspaceSurfaces, WORKSPACE_LEAVE_KEY } from "../surfaces/registry.js";
 import { renderView } from "../surfaces/view-renderer.js";
 import type { ApplicationScope } from "./scope.js";
@@ -65,15 +65,13 @@ export function createAppExtensions(scope: ApplicationScope) {
 			resolve();
 		};
 	});
-	const extensionPane = createExtensionPaneKeys({
-		mux: deps.extensions ? deps.mux : undefined,
+	const extensionKeys = createExtensionKeys({
 		operator: () => operatorExtensions,
 		keybindings: () => scope.keybindings,
 		notify: (level, text, key) => scope.notify(level, text, key),
 	});
 	const operatorExtensions = deps.extensions
 		? new OperatorExtensions({
-				...(extensionPane.pane ? { pane: extensionPane.pane } : {}),
 				builtinCommandNames: () => BUILTIN_SLASH_NAMES,
 				behindBundledNotice: bundledPackBehindNotice,
 				services: createExtensionHostServices({
@@ -108,7 +106,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 				// A mute fences the runtime at once; the reload that unloads it waits for idle.
 				admits: (extensionId): boolean => devSession?.isMuted(extensionId) !== true,
 				onReload: (result, reason) => {
-					extensionPane.bindings();
+					extensionKeys.bindings();
 					if (deps.reloadClasses?.active) return;
 					if (result.status === "deferred") return;
 					const failed = result.status === "rejected" || result.degraded === undefined;
@@ -197,7 +195,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 					return leader ? `${formatKeyLabel(leader, "")} ${WORKSPACE_LEAVE_KEY} or /extensions leave` : "/extensions leave";
 				},
 				terminalRows: () => terminal.rows,
-				press: (extensionId, action, source = "leader") => extensionPane.press(extensionId, { id: action, source }),
+				press: (extensionId, action, source = "leader") => extensionKeys.press(extensionId, { id: action, source }),
 				leaderLabel: () => {
 					const leader = scope.keybindings.getKeys("pancode.leader")[0];
 					return leader ? formatKeyLabel(leader, "") : null;
@@ -215,12 +213,6 @@ export function createAppExtensions(scope: ApplicationScope) {
 		? createAmbientSurfaces({
 				operator: operatorExtensions,
 				tui,
-				dock: extensionPane.viewDock({
-					mux: deps.mux ?? null,
-					stateDir: deps.stateDir,
-					sessionId: () => deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
-					log: (message) => scope.notify("warning", message, "operator-extensions:dock"),
-				}),
 				overlay: () => scope.overlayLifecycle,
 				notice: (notice) => scope.notifications.add(notice),
 				appendCard: (render) =>
@@ -243,7 +235,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 	return {
 		updateAbort,
 		armDeferredUpdate,
-		extensionPane,
+		extensionKeys,
 		operatorExtensions,
 		turnObservations,
 		turnUsage,

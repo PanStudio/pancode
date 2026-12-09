@@ -11,7 +11,6 @@ import { runExtensionInterview } from "../../tools/extension-interview.js";
 import type { NotificationInput } from "../footer/notifications.js";
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
 import { frame, pancodeTheme } from "../theme/index.js";
-import type { ExtensionDockHost } from "./extension-dock.js";
 import { renderView } from "./view-renderer.js";
 
 const DRAWING_KEYS = [
@@ -20,7 +19,6 @@ const DRAWING_KEYS = [
 	"card",
 	"toast",
 	"panel",
-	"dock",
 	"regions",
 	"islands",
 	"workspace",
@@ -41,7 +39,7 @@ export function ambientDrawingPlace(output: ExtensionOutputV2): string {
 		...(output.status !== undefined ? ["the footer status"] : []),
 		...(output.band !== undefined ? ["its band"] : []),
 		...(output.toast !== undefined ? ["a toast"] : []),
-		...(output.dock !== undefined || output.regions !== undefined || output.islands !== undefined ? ["its dock"] : []),
+		...(output.regions !== undefined || output.islands !== undefined ? ["its dock"] : []),
 	];
 	return places.length > 0 ? places.join(" and ") : "its own display";
 }
@@ -59,7 +57,6 @@ export function hasExtensionDrawing(output: ExtensionOutputV2): boolean {
 interface AmbientDeps {
 	operator: Pick<OperatorExtensions, "surface" | "action" | "interview" | "closePanel">;
 	tui: Pick<TUI, "requestRender">;
-	dock: ExtensionDockHost;
 	overlay(): Pick<OverlayLifecycleController, "getState" | "openExtensionViewPanelState" | "openAskUserOverlayState">;
 	notice(input: NotificationInput): void;
 	appendCard(render: (width: number) => string[]): void;
@@ -85,16 +82,12 @@ export interface AmbientSurfaces {
 	dispose(): Promise<void>;
 }
 
-/** One terminal subscriber for one-shot events and persistent dock/panel updates. */
+/** One terminal subscriber for one-shot events and persistent panel updates. */
 export function createAmbientSurfaces(deps: AmbientDeps): AmbientSurfaces {
 	let disposed = false;
 	let scheduled = false;
 	let panelOwner: string | undefined;
-	let panelKind: "panel" | "dock" | undefined;
-	let pendingPanel: { owner: string; kind: "panel" | "dock" } | undefined;
-	let dockOwner: string | undefined;
-	let dockView: View | undefined;
-	let dockSequence = 0;
+	let pendingPanel: string | undefined;
 	let interview: AbortController | undefined;
 	// Recent transcript cards by number, so a cut one can open whole (WTF-P F07/F13).
 	const cards = new Map<number, { owner: string; view: View; cut: boolean }>();
@@ -115,7 +108,7 @@ export function createAmbientSurfaces(deps: AmbientDeps): AmbientSurfaces {
 		owner: string,
 		action: string,
 		key: string | undefined,
-		source: "panel" | "dock" | "board",
+		source: "panel" | "board",
 	): Promise<void> => {
 		try {
 			fallback(owner, await deps.operator.action(owner, { id: action, ...(key === undefined ? {} : { key }), source }));
@@ -123,13 +116,8 @@ export function createAmbientSurfaces(deps: AmbientDeps): AmbientSurfaces {
 			error(owner, problem);
 		}
 	};
-	const openPanel = (owner: string, kind: "panel" | "dock"): void => {
-		if (panelOwner === owner) {
-			panelKind = kind;
-			refresh();
-			return;
-		}
-		pendingPanel = { owner, kind };
+	const openPanel = (owner: string): void => {
+		if (panelOwner !== owner) pendingPanel = owner;
 		refresh();
 	};
 	const flush = (): void => {
@@ -138,30 +126,20 @@ export function createAmbientSurfaces(deps: AmbientDeps): AmbientSurfaces {
 		const next = pendingPanel;
 		if (next) {
 			pendingPanel = undefined;
-			let dockPanel: ExtensionPanelV2 | undefined;
-			const panel = (): ExtensionPanelV2 | undefined => {
-				const entry = deps.operator.surface.entry(next.owner);
-				if ((panelKind ?? next.kind) === "panel") return entry?.panel;
-				const view = entry?.dock;
-				if (!view) return undefined;
-				if (dockPanel?.view !== view) dockPanel = { title: "Dock", view };
-				return dockPanel;
-			};
+			const panel = (): ExtensionPanelV2 | undefined => deps.operator.surface.entry(next)?.panel;
 			if (
 				panel() &&
-				deps.overlay().openExtensionViewPanelState(next.owner, {
+				deps.overlay().openExtensionViewPanelState(next, {
 					panel,
-					press: (target) => press(next.owner, target.action, target.key, "panel"),
+					press: (target) => press(next, target.action, target.key, "panel"),
 					onClosed() {
 						panelOwner = undefined;
-						panelKind = undefined;
-						deps.operator.closePanel(next.owner);
+						deps.operator.closePanel(next);
 						refresh();
 					},
 				})
 			) {
-				panelOwner = next.owner;
-				panelKind = next.kind;
+				panelOwner = next;
 			}
 			return;
 		}
@@ -191,13 +169,6 @@ export function createAmbientSurfaces(deps: AmbientDeps): AmbientSurfaces {
 	};
 	function refresh(): void {
 		if (disposed) return;
-		if (dockOwner) {
-			const view = deps.operator.surface.entry(dockOwner)?.dock;
-			if (view !== dockView) {
-				dockView = view;
-				deps.dock.update(dockOwner, view ?? null);
-			}
-		}
 		deps.tui.requestRender();
 		if (!scheduled) {
 			scheduled = true;
@@ -237,32 +208,8 @@ export function createAmbientSurfaces(deps: AmbientDeps): AmbientSurfaces {
 					break;
 				}
 				case "panel":
-					openPanel(event.extensionId, "panel");
+					openPanel(event.extensionId);
 					break;
-				case "dock": {
-					const sequence = ++dockSequence;
-					if (!deps.dock.available()) {
-						openPanel(event.extensionId, "dock");
-						break;
-					}
-					dockOwner = event.extensionId;
-					dockView = event.view;
-					void deps.dock
-						.open(event.extensionId, event.extensionId, event.view)
-						.then((opened) => {
-							if (disposed || sequence !== dockSequence) return;
-							if (!opened) {
-								dockOwner = undefined;
-								dockView = undefined;
-								openPanel(event.extensionId, "dock");
-							} else {
-								dockView = undefined;
-								refresh();
-							}
-						})
-						.catch((problem) => error(event.extensionId, problem));
-					break;
-				}
 				case "interview":
 					interviews.push(event);
 					break;
@@ -274,9 +221,6 @@ export function createAmbientSurfaces(deps: AmbientDeps): AmbientSurfaces {
 					break;
 			}
 		refresh();
-	});
-	const unpress = deps.dock.onPress((owner, target) => {
-		void press(owner, target.action, target.key, "dock");
 	});
 	return {
 		refresh,
@@ -317,12 +261,10 @@ export function createAmbientSurfaces(deps: AmbientDeps): AmbientSurfaces {
 			if (disposed) return;
 			disposed = true;
 			unsubscribe();
-			unpress();
 			interview?.abort();
 			interviews.length = 0;
 			pendingPanel = undefined;
 			if (panelOwner) deps.operator.closePanel(panelOwner);
-			await deps.dock.dispose();
 		},
 	};
 }

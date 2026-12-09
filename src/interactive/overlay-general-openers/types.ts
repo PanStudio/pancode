@@ -8,7 +8,6 @@ import type { NotificationLevel } from "../../core/views/notice-words.js";
 import type { AgentsContract } from "../../domains/agents/contract.js";
 import type { FleetRunLauncher } from "../../domains/dispatch/fleet-run-launcher.js";
 import type { DispatchContract, executeFleetRun, FleetRunPreviewInput } from "../../domains/dispatch/index.js";
-import type { MuxContract } from "../../domains/panes/contract.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { BudgetPreflight } from "../../domains/scheduling/contract.js";
 import type { ContextLedger } from "../../domains/session/context-ledger.js";
@@ -121,7 +120,6 @@ export interface OverlayGeneralOpenersDeps {
 	openCampaignOverlay?: typeof openCampaignOverlay;
 	openResearchOverlay?: typeof openResearchOverlay;
 	providers?: ProvidersContract;
-	mux?: MuxContract | null;
 	/**
 	 * The steering queue the navigator works on, and the editor-side actions
 	 * only the application can perform. Absent, the navigator is unavailable.

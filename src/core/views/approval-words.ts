@@ -23,17 +23,8 @@ export const MCP_SKILL_APPROVAL_RULE_ID = "mcp-skill-approval";
  */
 export const SHELL_EGRESS_RULE_ID = "shell-egress";
 
-/**
- * The rail a model-initiated pane focus or zoom asks on. Only the operator
- * answers it: moving the operator's live keyboard is never auto-approved.
- */
-export const PANES_KEYBOARD_FOCUS_RULE_ID = "panes-keyboard-focus";
-
 /** What a shell-egress ask does, where a card names the effect of a call; its synthetic `web_read` reads no file. */
 export const SHELL_EGRESS_EFFECT_TEXT = "connects to the network";
-
-/** What a panes keyboard-focus ask does, where a card or parked row names the effect of `panes` focus/zoom. */
-export const PANES_KEYBOARD_FOCUS_EFFECT_TEXT = "moves your keyboard focus";
 
 /** The rail as the card, the parked row and the grant row name it. */
 export const SESSION_CODE_CONSENT_TEXT = "session test-runner consent";

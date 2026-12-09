@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { PANES_KEYBOARD_FOCUS_RULE_ID } from "../core/views/approval-words.js";
 import { credentialedCallKind } from "../domains/safety/call-consequence.js";
 import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { redactApprovalText } from "./approval-request-facts.js";
@@ -18,14 +17,13 @@ interface ApprovalRiskInputs {
 }
 
 export function approvalRiskInputs(view: ApprovalRequestView): ApprovalRiskInputs {
-	const focusAsk = view.axis.kind === "net" && view.axis.ruleId === PANES_KEYBOARD_FOCUS_RULE_ID;
 	return {
 		actionClass: view.actionClass,
 		escapes: view.escapeReason !== undefined || (view.axis.kind === "net" && view.axis.ruleId === SANDBOX_ESCAPE_RULE_ID),
 		outward: view.exposure === "outward",
 		credentialed: credentialedCallKind(view.consequence) !== null,
 		contained:
-			(view.actionClass === "read" && !focusAsk) ||
+			view.actionClass === "read" ||
 			(view.actionClass === "execute" && view.sandboxed === true) ||
 			(view.actionClass === "write" && view.reach === "workspace" && view.mutation !== undefined),
 	};

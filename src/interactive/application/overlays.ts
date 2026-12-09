@@ -76,7 +76,9 @@ export function createAppOverlays(scope: ApplicationScope) {
 			...settingActions,
 			...(deps.userTasks
 				? {
-						userTasks: markingHands(deps.userTasks, (id, at, sid) => scope.appPanes.userTasksInbox?.markHandled(id, at, sid)),
+						userTasks: markingHands(deps.userTasks, (id, at, sid) =>
+							scope.appTurnSources.userTasksInbox?.markHandled(id, at, sid),
+						),
 					}
 				: {}),
 		},
@@ -136,10 +138,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 		onAskUserRoundClosed: (roundId) => scope.sessionFile.observeAskUserClosed(roundId),
 	});
 	const { closeOverlay, openResumeOverlayState } = scope.overlayLifecycle;
-	const toggleDispatchBoardOverlay = (): void => {
-		scope.appPresentation.agentsPeers.refresh();
-		scope.overlayLifecycle.toggleDispatchBoardOverlay();
-	};
+	const toggleDispatchBoardOverlay = (): void => scope.overlayLifecycle.toggleDispatchBoardOverlay();
 
 	const { cancelSelectedDispatch, steerSelectedDispatch } = createDispatchSteering({
 		getSelectedRow: () => (dispatchBoard.hasVisibleTarget() ? dispatchBoard.selectedRow() : null),
@@ -165,16 +164,6 @@ export function createAppOverlays(scope: ApplicationScope) {
 			tui.requestRender();
 			return;
 		}
-		const row = dispatchBoard.selectedRow();
-		if (row?.peer !== undefined && row.peer.state === "blocked") {
-			notify(
-				"info",
-				`${row.peer.label} is blocked on input in its pane; press f to focus it`,
-				`dispatch-board:peer:${row.runId}`,
-			);
-			tui.requestRender();
-			return;
-		}
 		steerSelectedDispatch();
 	};
 
@@ -189,46 +178,15 @@ export function createAppOverlays(scope: ApplicationScope) {
 		}
 		if (outcome.kind === "submit") {
 			const { row, text } = outcome;
-			if (row.peer !== undefined) {
-				const peer = row.peer;
-				const panes = deps.panes;
-				if (!panes) {
-					notify("info", `pane peer ${peer.label} is unavailable`, `dispatch-board:peer:${peer.paneId}`);
-				} else {
-					void panes.send({ target: peer.label, paneId: peer.paneId, text }).then((res) => {
-						if (res.status === "sent") {
-							notify(
-								"info",
-								res.queued ? `queued prompt for ${peer.label}` : `sent prompt to ${peer.label}`,
-								`dispatch-board:peer:${peer.paneId}`,
-							);
-						} else if (res.status === "unconfirmed") {
-							notify("info", `prompt handed to ${peer.label} (unconfirmed)`, `dispatch-board:peer:${peer.paneId}`);
-						} else if (res.status === "not-found") {
-							notify("warning", `peer ${peer.label} is no longer open`, `dispatch-board:peer:${peer.paneId}`);
-						} else notify("warning", res.reason, `dispatch-board:peer:${peer.paneId}`);
-						tui.requestRender();
-					});
-				}
-			} else {
-				try {
-					deps.dispatch.steer(row.runId, text);
-					notify("info", `steered ${row.agentId}`, `dispatch-board:steer:${row.runId}`);
-				} catch (err) {
-					const msg = err instanceof Error ? err.message : String(err);
-					notify("error", `could not steer ${row.agentId}: ${msg}`, `dispatch-board:steer:${row.runId}`);
-				}
+			try {
+				deps.dispatch.steer(row.runId, text);
+				notify("info", `steered ${row.agentId}`, `dispatch-board:steer:${row.runId}`);
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				notify("error", `could not steer ${row.agentId}: ${msg}`, `dispatch-board:steer:${row.runId}`);
 			}
 		}
 		tui.requestRender();
-	};
-
-	const focusSelectedPeer = (): boolean => {
-		if (!dispatchBoard.hasVisibleTarget()) return false;
-		const peer = dispatchBoard.selectedRow()?.peer;
-		if (peer === undefined || !deps.mux?.available()) return false;
-		void deps.mux.focusPane(peer.paneId);
-		return true;
 	};
 
 	const cancelActiveRun = (): void => {
@@ -329,7 +287,6 @@ export function createAppOverlays(scope: ApplicationScope) {
 		steerSelectedDispatch,
 		openInlineSteer,
 		handleInlineSteerInput,
-		focusSelectedPeer,
 		cancelActiveRun,
 		startNewSession,
 		pendingNewSession: () => newSessionInFlight,

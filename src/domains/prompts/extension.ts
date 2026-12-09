@@ -8,7 +8,6 @@ import type { DomainBundle, DomainContext, DomainExtension } from "../../core/do
 import { sha256Hex } from "../../core/hash.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { detectPancodeRepo } from "../../core/pancode-repo.js";
-import { PANE_PEER_IDS } from "../../core/pane-peers.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { projectPythonLine } from "../../core/project-python.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
@@ -35,8 +34,6 @@ import {
 } from "../context/index.js";
 import { readHubInventory } from "../hub/index.js";
 import { suggestableSkills } from "../hub/skills/loader.js";
-import { interopAgentKind, peerModeCapabilities } from "../interop/index.js";
-import type { InteropAgentRecord } from "../interop/types.js";
 import { loadMcpServerConfig } from "../mcp/config.js";
 import { parseRigorOverride, rigorResolution } from "../safety/rigor.js";
 import type { SchedulingContract } from "../scheduling/contract.js";
@@ -142,8 +139,6 @@ export function createPromptsBundle(
 			agents: [],
 			playbooks: [],
 			mcpServers: [],
-			peers: [],
-			peerConnections: [],
 			bundledPacks: [],
 		};
 		try {
@@ -194,18 +189,6 @@ export function createPromptsBundle(
 							.map((server) => server.id);
 		} catch {
 			// Project and malformed declarations stay behind gateway find, which reports them.
-		}
-		try {
-			// The recorded report, never a probe: a session start does not wait on detection.
-			const interop = context.getContract("interop");
-			const configured = new Set((interop?.configured() ?? []).map((agent) => agent.id));
-			snapshot.peers = (interop?.lastReport()?.agents ?? []).map((record) => ({
-				record,
-				configuredAcp: configured.has(record.kind),
-			}));
-			snapshot.peerConnections = (config()?.get().connections ?? []).map(({ id, runtime }) => ({ id, runtime }));
-		} catch {
-			// An unreadable report lists no peers; /interop shows the agents and why.
 		}
 		try {
 			const inventory = readHubInventory({
@@ -405,7 +388,6 @@ export function createPromptsBundle(
 				hasFleetHosts: (settings?.fleet.hosts.length ?? 0) > 0,
 				...(options.noSkills === true ? { skillDiscoveryEnabled: false } : {}),
 				...(contextFiles.length > 0 ? { contextFiles } : {}),
-				...(readyPeerLines(sources.catalogs, input.sessionInputs).length > 0 ? { peers: true } : {}),
 			};
 			const compiled = compile(table, {
 				identity: "identity.pancode",
@@ -735,37 +717,7 @@ interface CatalogSnapshot {
 	agents: CatalogEntry[];
 	playbooks: CatalogEntry[];
 	mcpServers: string[];
-	peers: Array<{ record: InteropAgentRecord; configuredAcp: boolean }>;
-	peerConnections: Array<{ id: string; runtime: string }>;
 	bundledPacks: CatalogEntry[];
-}
-
-/**
- * One line per installed agent with a mode `peerModeCapabilities` reports
- * ready, and how to reach it. Only a pane handoff is ever ready, and only
- * when this session carries `panes`; a configured headless connection is named
- * beside it for dispatch.
- */
-function readyPeerLines(catalogs: CatalogSnapshot, inputs: SessionPromptInputs): string[] {
-	if (inputs.providerSupportsTools === false) return [];
-	const names = new Set(inputs.toolNames ?? []);
-	return catalogs.peers.flatMap(({ record, configuredAcp }) => {
-		const kind = interopAgentKind(record.kind);
-		if (!kind || !(PANE_PEER_IDS as ReadonlyArray<string>).includes(kind.id)) return [];
-		const modes = peerModeCapabilities(kind, record, {
-			configuredAcp,
-			configuredConnections: catalogs.peerConnections,
-			paneAvailable: names.has("panes"),
-		});
-		if (!modes.some((mode) => mode.mode === "pane" && mode.status === "ready")) return [];
-		const connection = modes.find((mode) => mode.mode === "headless" && mode.status !== "unavailable")
-			?.connectionIds?.[0];
-		const reach = [
-			`panes(action="handoff", peer="${kind.id}")`,
-			...(connection !== undefined && names.has("dispatch") ? [`dispatch with connection="${connection}"`] : []),
-		];
-		return [`- ${kind.id}: ${reach.join(", or ")}`];
-	});
 }
 
 /**
@@ -864,13 +816,6 @@ function catalogFragments(
 		sections.push(
 			playbookCatalogHeader(names.has("dispatch"), inputs.headless === true, autonomy === "yolo"),
 			...catalogLines(catalogs.playbooks, namesOnly),
-		);
-	}
-	const peers = readyPeerLines(catalogs, inputs);
-	if (peers.length > 0) {
-		sections.push(
-			"Peers (other coding agents installed here; a handoff is interactive and its result unverified):",
-			...peers,
 		);
 	}
 	if (catalogs.mcpServers.length > 0 && names.has("gateway")) {

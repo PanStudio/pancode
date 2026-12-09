@@ -41,15 +41,8 @@ import { ExtensionRequestTimeout, ExtensionRuntimeProcessV2, type RuntimeProcess
 import type { ExtensionSandboxReport } from "./runtime-sandbox.js";
 import { createExtensionKeyValueHost } from "./runtime-state.js";
 import { type ExtensionGlobWatch, watchExtensionGlobs } from "./runtime-watch.js";
-import {
-	confinedPaneArgv,
-	type PackBinaryCaller,
-	packLaunch,
-	runPackBinary,
-	servePackPane,
-} from "./services/binary-runs.js";
+import { type PackBinaryCaller, packLaunch, runPackBinary } from "./services/binary-runs.js";
 import type { ExtensionKeyClaims } from "./services/keys.js";
-import type { ExtensionPaneHost } from "./services/pane.js";
 import { createExtensionWork, type ExtensionWorkOptions } from "./services/work.js";
 import { pruneOrphanedExtensionSessionState } from "./session-state.js";
 import { validateSkin } from "./skin-schema.js";
@@ -114,8 +107,6 @@ export interface OperatorRuntimeV2Options {
 	embed?: (request: ExtensionEmbeddingRequest, signal: AbortSignal, workspace: string) => Promise<EmbeddingResponse>;
 	/** The consent-gated host services; its `embed` wins over the option above. */
 	services?: ExtensionServiceHost;
-	/** The dock pane `ctx.pane` drives, disposed with the runtime; absent outside an interactive session in herdr. */
-	pane?: ExtensionPaneHost;
 	/**
 	 * Every built-in slash name and alias. A package's bare alias is offered
 	 * only in a host that passes these, so it can never shadow a built-in.
@@ -499,7 +490,6 @@ export class OperatorExtensionRuntimeV2 {
 		const complete = entry.runtimeV2.services?.model ? services?.complete : undefined;
 		const blobs = entry.runtimeV2.services?.store ? services?.blobs : undefined;
 		const binaries = entry.runtimeV2.binaries ?? [];
-		const pane = entry.runtimeV2.services?.pane ? this.options.pane : undefined;
 		// Read when each call arrives: a runtime started for a writable turn serves read-only turns too.
 		const caller = (parent: string): PackBinaryCaller => ({
 			owner: extensionIdentity(entry),
@@ -509,10 +499,9 @@ export class OperatorExtensionRuntimeV2 {
 		});
 		const unixSockets = this.options.sandboxUnixSockets?.();
 		const sandboxMode = (this.options.sandboxMode ?? layeredSandboxMode)(context.workspace);
-		const launchFor = (via: "run" | "pane") => () =>
+		const launchFor = () =>
 			packLaunch(
 				entry.id,
-				via,
 				(this.options.confine ?? layeredConfineList)(context.workspace),
 				context.workspace,
 				paths.storeDir,
@@ -541,31 +530,7 @@ export class OperatorExtensionRuntimeV2 {
 			...(binaries.length > 0
 				? {
 						binaries: (request, signal, parent) =>
-							runPackBinary(entry.id, binaries, request, paths.storeDir, caller(parent), signal, launchFor("run")),
-					}
-				: {}),
-			...(pane
-				? {
-						pane: (op, payload, parent) =>
-							servePackPane(
-								entry.id,
-								binaries,
-								op,
-								payload,
-								caller(parent),
-								(policy) =>
-									pane.call(
-										{
-											extensionId: entry.id,
-											declaration: entry.runtimeV2,
-											storeDir: paths.storeDir,
-											...(policy !== undefined ? { confine: (argv, cwd) => confinedPaneArgv(policy, argv, cwd) } : {}),
-										},
-										op,
-										payload,
-									),
-								launchFor("pane"),
-							),
+							runPackBinary(entry.id, binaries, request, paths.storeDir, caller(parent), signal, launchFor),
 					}
 				: {}),
 			...(unixSockets !== undefined ? { unixSockets } : {}),
@@ -683,7 +648,6 @@ export class OperatorExtensionRuntimeV2 {
 					: "installation disabled, removed, replaced, or changed; run /reload after reviewed installation",
 			);
 			this.retire(process, "installation-revoked");
-			void this.options.pane?.release(id);
 			if (this.surface.activeWorkspace?.extensionId === id) this.leaveWorkspace();
 			// Keep existing fail-closed hooks armed until the operator explicitly runs /reload (no silent guard removal).
 			this.options.onDiagnostic?.(
@@ -747,21 +711,12 @@ export class OperatorExtensionRuntimeV2 {
 			if (reason === "startup" && this.options.onlyId === undefined && this.options.pruneOrphanedSessionState !== false)
 				pruneOrphanedExtensionSessionState((this.options.stateDir ?? pancodeStateDir)(), context.sessionId);
 			if (reason !== "startup") await this.closeSession(reason);
-			const prior = [...this.processes.keys(), ...this.deferred.keys()];
 			// Every instance restarts; state and the picture are host-held, so nothing is lost but in-flight work.
 			this.retireAll(reason);
 			await Promise.all(this.retired);
 			const eligible = list.filter(
 				(entry): entry is ApiV2Extension => isApiV2(entry) && (!this.options.onlyId || entry.id === this.options.onlyId),
 			);
-			// A pane keeps playing across a reload; it closes once its package can no longer drive it.
-			const paneOwner = this.options.pane?.owner() ?? null;
-			for (const id of new Set([...prior, ...(paneOwner ? [paneOwner] : [])]))
-				if (
-					this.options.pane?.owns(id) &&
-					!eligible.some((entry) => entry.id === id && entry.runtimeV2.services?.pane === true)
-				)
-					await this.options.pane.release(id);
 			let room = this.capacity();
 			for (const entry of eligible) {
 				if (!this.options.onlyId && startsOnDemand(entry)) {
@@ -1460,10 +1415,6 @@ export class OperatorExtensionRuntimeV2 {
 				: [],
 		);
 	}
-	/** An observation only one runtime may see, such as the change of its own pane. */
-	observeExtension(extensionId: string, event: ExtensionObservationV2): void {
-		if (!this.closed) this.observeOne(extensionId, event);
-	}
 	private deliver(event: ExtensionObservationV2): void {
 		for (const process of this.processes.values()) this.enqueue(process, event);
 	}
@@ -1605,6 +1556,5 @@ export class OperatorExtensionRuntimeV2 {
 		await Promise.all(this.retired);
 		if (this.surface.activeWorkspace) this.recordWorkspaceChange(this.surface.activeWorkspace, null);
 		this.surface.reset(() => false);
-		await this.options.pane?.dispose();
 	}
 }

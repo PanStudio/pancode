@@ -365,26 +365,13 @@ export function openHelpOverlay(
 			detail: () => [
 				"# Fleet runs & steering",
 				"**Internal helpers**: Scout and other shadow agents appear as agent cards started by PanCode. Compact shows identity and status, standard adds the current action while running, and detailed shows the full worker card. `/views` opens the complete report. Helpers remain inspectable and steerable/cancellable through this board using the same supported actions, without floating fleet cards.",
-				`**Agents panel**: /fleet, the down arrow on an empty composer, or ${manager.actionLabel("pancode.dispatchBoard.toggle")} toggles the in-process Agents hub (workers, collectives, and live coding-peer panes). Use Up/Down or j/k to select a live or recent run.`,
+				`**Agents panel**: /fleet, the down arrow on an empty composer, or ${manager.actionLabel("pancode.dispatchBoard.toggle")} toggles the in-process Agents hub (workers and collectives). Use Up/Down or j/k to select a live or recent run.`,
 				"**Enter or Right**: goes one layer in: a run's inline worker-progress detail, then its live `feed.jsonl` stream full-panel (with automatic retry and fleet-step follow). Esc, Left or Backspace goes one layer out, and Esc closes the panel from the list.",
 				"**Live stream**: `t` toggles the task prompt, and `j`/`k`, PgUp/PgDn, Ctrl+U/D, or `g`/`G` scroll.",
 				"**Steer**: press `m` (message) on a live native run to close the board and prefill `@<runId> `. Add guidance and submit it normally. The first notice means queued; a received notice confirms worker delivery.",
 				"**Cancel**: press `x` on a running, stale, queued, or retry-waiting run. The row changes to canceling while the worker or retry is being stopped.",
 				"**Capabilities**: ACP delegation runs cannot accept live steering. The board footer only advertises actions supported by the selected row.",
 				"**Tasks versus runs**: `/tasks` shows the agent's plan steps. Fleet runs are concrete delegated worker executions and remain in this board as recent terminal history.",
-			],
-		},
-		{
-			id: "topic-panes",
-			label: "panes  The logs and shell panes, and what closes them",
-			cells: topicCells("panes", "The logs and shell panes, and what closes them"),
-			group: "Topics",
-			detail: () => [
-				"# Panes",
-				"**Where it works**: PanCode's own pane host, which bare `pancode` opens. A plain session started without the pane layer (plain terminal without panes, editor terminal, SSH, tmux, or your own herdr) loads no pane layer and reports `/panes` inactive. `/panes open logs|shell` need a live host.",
-				"**Hidden surfaces**: parked docks return to their slot at the share you last gave them. The parking tab goes away when its last pane leaves, and `/quit` closes everything.",
-				"**Logs and shell**: `/panes open logs` follows the newest dispatched run's journal; `/panes open shell` opens a shell in the workspace. A second open focuses the pane that is already there. `/panes close <name|all>` closes them, and `/quit` closes the workspace.",
-				"**Engine**: panes run a vendored pane host installed with `pancode panes install`; `pancode doctor` and `/panes` say whether it resolved.",
 			],
 		},
 		{

@@ -77,7 +77,6 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	],
 	["extensions test", "", "extensions test <path>"],
 	["extensions validate", "", "extensions validate <path> [--json]"],
-	["extensions view", "", "extensions view --watch <frame-file> [--dock-taps <tap-file>]"],
 	[
 		"fleet admission",
 		"show the dispatch admission gate, or drain or open it",
@@ -154,7 +153,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	[
 		"fleet view",
 		"read one run's ledger entry, event journal, and run record, or list a fleet root's steps",
-		"fleet view <runId|fleetRootId|ledgerId[:collectiveId]> [--collective [<collectiveId>]] [--follow [--pane] | --json] [--all]",
+		"fleet view <runId|fleetRootId|ledgerId[:collectiveId]> [--collective [<collectiveId>]] [--follow | --json] [--all]",
 	],
 	[
 		"fleet wait",
@@ -201,7 +200,6 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	["memory propose", "", "memory propose --from-evidence <runId> [scope options] | --from-claim <claim-id-prefix>"],
 	["memory prune", "", "memory prune --stale"],
 	["memory reject", "", "memory reject <memoryId>"],
-	["panes install", "", "panes install [--force] [--json]"],
 	[
 		"playbook commands",
 		"draft a commented playbook command registry from declared project entries",

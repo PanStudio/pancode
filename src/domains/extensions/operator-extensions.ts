@@ -43,7 +43,6 @@ export type OperatorExtensionsOptions = Pick<
 	| "pruneOrphanedSessionState"
 	| "work"
 	| "grants"
-	| "pane"
 	| "builtinCommandNames"
 > & {
 	embed?: (request: ExtensionEmbeddingRequest, signal: AbortSignal, workspace: string) => Promise<EmbeddingResponse>;
@@ -152,9 +151,6 @@ export class OperatorExtensions {
 	}
 	keyClaims(): ExtensionKeyClaims[] {
 		return this.v2.keyClaims();
-	}
-	observeExtension(extensionId: string, observation: ExtensionObservationV2): void {
-		this.v2.observeExtension(extensionId, observation);
 	}
 	action(extensionId: string, event: ExtensionUiAction): Promise<ExtensionOutputV2> {
 		return this.v2.action(extensionId, event);

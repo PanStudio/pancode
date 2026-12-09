@@ -30,10 +30,10 @@ import type { createAppEditor } from "./editor.js";
 import type { createAppExtensions } from "./extensions.js";
 import type { createAppInput } from "./input.js";
 import type { createAppOverlays } from "./overlays.js";
-import type { createAppPanes } from "./panes.js";
 import type { createAppPresentation } from "./presentation.js";
 import type { createAppProjection } from "./projection.js";
 import type { createAppStartup } from "./startup.js";
+import type { createAppTurnSources } from "./turn-sources.js";
 
 type ApplicationShell = ReturnType<typeof createProcessInteractiveShell>;
 
@@ -123,7 +123,7 @@ export interface ApplicationScope {
 	readonly appProjection: ReturnType<typeof createAppProjection>;
 	readonly appEditor: ReturnType<typeof createAppEditor>;
 	readonly appOverlays: ReturnType<typeof createAppOverlays>;
-	readonly appPanes: ReturnType<typeof createAppPanes>;
+	readonly appTurnSources: ReturnType<typeof createAppTurnSources>;
 	readonly appInput: ReturnType<typeof createAppInput>;
 	readonly appStartup: ReturnType<typeof createAppStartup>;
 	readonly interactiveSubscriptions: ReturnType<typeof createInteractiveSubscriptions>;

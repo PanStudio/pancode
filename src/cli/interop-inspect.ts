@@ -44,8 +44,6 @@ interface InteropInspectAgent {
 	readonly acp: boolean;
 	/** PanCode-owned headless runtime and the two local facts required to launch it. */
 	readonly headless: { runtimeId: string; configured: boolean; binaryPresent: boolean } | null;
-	/** The kind has a pane mode and its CLI is installed, read from `modes`; a host with no pane mode is never eligible. */
-	readonly paneEligible: boolean;
 	/** Launch choices with a status, precise limitation, and next setup action. */
 	readonly modes: ReadonlyArray<PeerModeCapability>;
 	/** Whether the ACP adapter can start without a network install; null for a kind with no recipe. */
@@ -121,7 +119,6 @@ async function interopInspectSnapshot(now: () => number = Date.now): Promise<Int
 		const modes = peerModeCapabilities(kind, record, {
 			configuredAcp: isConfigured,
 			configuredConnections: settings.connections,
-			paneAvailable: null,
 		});
 		const adoption = adoptionStates(kind.id, record.inventory);
 		agents.push({
@@ -162,7 +159,6 @@ async function interopInspectSnapshot(now: () => number = Date.now): Promise<Int
 						binaryPresent: record.binary !== undefined,
 					}
 				: null,
-			paneEligible: modes.some((mode) => mode.mode === "pane" && mode.status !== "unavailable"),
 			modes,
 			adapter: kind.acp ? (record.adapter ?? "unknown") : isConfigured ? "unknown" : null,
 			configured: isConfigured,
@@ -195,7 +191,7 @@ export async function runInteropInspect(args: ReadonlyArray<string>): Promise<nu
 	else
 		for (const agent of snapshot.agents) {
 			process.stdout.write(
-				`${agent.label}: ${agent.presence}; version ${agent.version ?? "unknown"}; ACP ${agent.acp ? (agent.configured ? "configured" : "not configured") : "unsupported"}; adapter ${agent.adapter ?? "unsupported"}; headless ${agent.headless ? `${agent.headless.runtimeId} (${agent.headless.binaryPresent ? "binary installed" : "install CLI"}, ${agent.headless.configured ? "connection configured" : "connection needed"})` : "unsupported"}; pane ${agent.paneEligible ? "CLI installed" : agent.modes.some((mode) => mode.mode === "pane") ? "unavailable" : "unsupported"}\n`,
+				`${agent.label}: ${agent.presence}; version ${agent.version ?? "unknown"}; ACP ${agent.acp ? (agent.configured ? "configured" : "not configured") : "unsupported"}; adapter ${agent.adapter ?? "unsupported"}; headless ${agent.headless ? `${agent.headless.runtimeId} (${agent.headless.binaryPresent ? "binary installed" : "install CLI"}, ${agent.headless.configured ? "connection configured" : "connection needed"})` : "unsupported"}\n`,
 			);
 			for (const mode of agent.modes) {
 				process.stdout.write(`  ${mode.mode}: ${mode.status}; ${mode.reason}. Next: ${mode.setupAction}\n`);

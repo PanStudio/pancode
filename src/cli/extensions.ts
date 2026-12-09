@@ -51,7 +51,6 @@ Commands:
   pancode extensions init <id> [--template status|hook|panel|tool|workspace] [--out <path>]
   pancode extensions validate <path> [--json]
   pancode extensions test <path>
-  pancode extensions view --watch <frame-file> [--dock-taps <tap-file>]
   pancode extensions list [--all] [--json] [--user|--project]
   pancode extensions discover <path> [--json]
   pancode extensions run <id> <command> [--json] -- [arguments]
@@ -199,9 +198,6 @@ function printList(items: ReadonlyArray<InstalledExtension>): void {
 }
 
 export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Promise<number> {
-	if (argv[0] === "view") {
-		return viewCommand(argv.slice(1));
-	}
 	if (argv[0] === "init" || argv[0] === "validate" || argv[0] === "test") return authoringCommand(argv);
 	let parsed: Parsed;
 	try {
@@ -785,11 +781,6 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 		].join("\n")}\n`,
 	);
 	return 0;
-}
-
-async function viewCommand(argv: ReadonlyArray<string>): Promise<number> {
-	const { runExtensionsView } = await import("./extensions-view.js");
-	return runExtensionsView(argv);
 }
 
 async function authoringCommand(argv: ReadonlyArray<string>): Promise<number> {

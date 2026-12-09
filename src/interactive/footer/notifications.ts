@@ -269,8 +269,6 @@ function createDesktopNotifier(deps: DesktopNotifierDeps): DesktopNotifier {
 	return {
 		notify(event) {
 			if (!deps.interactiveTty()) return;
-			// Managed peer panes stay silent while the main PanCode session keeps its desktop notifications (D2).
-			if (env.PANCODE_MANAGED_PANE === "1") return;
 			if (!deps.enabled()) return;
 			try {
 				deps.write(buildDesktopNotifySequence(event, env));

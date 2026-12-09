@@ -239,9 +239,8 @@ const AGENT_GROUP_LABEL: Readonly<Record<AgentHubGroup, string>> = {
 	completed: "Completed",
 };
 
-/** True when a worker run awaits operator approval/input or a peer pane is blocked on its operator. */
-export function rowNeedsInput(row: Pick<DispatchBoardRow, "status" | "progress" | "peer">): boolean {
-	if (row.peer !== undefined) return row.peer.state === "blocked";
+/** True when a worker run awaits operator approval or input. */
+export function rowNeedsInput(row: Pick<DispatchBoardRow, "status" | "progress">): boolean {
 	if (row.status !== "running") return false;
 	if (row.progress?.phase === "waiting") return true;
 	if (row.progress?.awaitingApproval !== true) return false;
@@ -251,7 +250,6 @@ export function rowNeedsInput(row: Pick<DispatchBoardRow, "status" | "progress" 
 
 function rowAgentGroup(row: DispatchBoardRow): AgentHubGroup {
 	if (rowNeedsInput(row)) return "needs-input";
-	if (row.peer !== undefined) return "running";
 	if (!isTerminalStatus(row.status)) return "running";
 	return "completed";
 }

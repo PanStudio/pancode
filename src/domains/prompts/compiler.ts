@@ -133,8 +133,6 @@ export interface SessionPromptInputs {
 	memorySection?: string;
 	/** True when the main session's shell commands run under an OS sandbox on this host. */
 	sandbox?: boolean;
-	/** True when another installed agent is listed as a peer this session can hand work to. */
-	peers?: boolean;
 }
 
 export interface CompileInputs {
@@ -693,7 +691,6 @@ function sessionFacts(inputs: SessionPromptInputs, autonomyLevel: string): Sessi
 		sandbox: inputs.sandbox === true,
 		autonomy: sessionAutonomyCondition(autonomyLevel, inputs.yoloConfinement),
 		terminal: inputs.terminal === true,
-		peers: inputs.peers === true,
 	};
 }
 
@@ -709,7 +706,6 @@ function workerFacts(inputs: WorkerPromptInputs): SessionFacts {
 		sandbox: inputs.sandbox === true,
 		autonomy: inputs.permit?.allowance.executeAutonomy === "yolo" ? "yolo" : "default",
 		terminal: false,
-		peers: false,
 	};
 }
 

@@ -4,9 +4,7 @@
 import { strict as assert } from "node:assert";
 import { deepStrictEqual, equal, match, notEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
-	appendFileSync,
 	chmodSync,
 	existsSync,
 	mkdirSync,
@@ -88,10 +86,8 @@ import {
 	syncPackBinaries,
 } from "../../src/domains/extensions/services/binaries.js";
 import type { PackBinaryCaller } from "../../src/domains/extensions/services/binary-runs.js";
-import { runPackBinary, servePackPane } from "../../src/domains/extensions/services/binary-runs.js";
+import { runPackBinary } from "../../src/domains/extensions/services/binary-runs.js";
 import { resolveExtensionKeys } from "../../src/domains/extensions/services/keys.js";
-import type { ExtensionPaneOwner } from "../../src/domains/extensions/services/pane.js";
-import { createExtensionPaneHost } from "../../src/domains/extensions/services/pane.js";
 import { presetConnectionsFromSettings } from "../../src/domains/extensions/services/run-env.js";
 import type {
 	ExtensionRunCeilings,
@@ -121,8 +117,6 @@ import {
 } from "../../src/domains/install/copilot-sdk-install.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
-import type { MuxContract, MuxOpenUtilityPaneRequest } from "../../src/domains/panes/contract.js";
-import type { MuxPaneRecord } from "../../src/domains/panes/types.js";
 import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import { modelEndpointKey } from "../../src/domains/providers/index.js";
@@ -143,9 +137,8 @@ import { startExtensionHost } from "../../src/entry/extension-host.js";
 import { createExtensionReloadCoordinator } from "../../src/entry/extension-reload.js";
 import { buildExtensionPromptGate, buildExtensionRuntimeHooks } from "../../src/entry/extension-runtime-hooks.js";
 import { createKeybindingManagerForTesting } from "../../src/interactive/keybinding-manager.js";
-import { settleExtensionKeys } from "../../src/interactive/surfaces/extension-pane-keys.js";
-import { createDockKeyGate } from "../../src/lib/panes/dock-keys.js";
-import { currentProgramPlatform, findPinnedProgram, resolveVendoredBinary } from "../../src/lib/programs/index.js";
+import { settleExtensionKeys } from "../../src/interactive/surfaces/extension-keys.js";
+import { currentProgramPlatform } from "../../src/lib/programs/index.js";
 import { toolSignatureFromState } from "../../src/session-control/chat-loop/messages.js";
 import type { CreateChatLoopDeps } from "../../src/session-control/chat-loop.js";
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
@@ -486,24 +479,15 @@ test("a bare alias, a program, a changed pin, a program's new key, a global key 
 		commands: [{ name: "play", description: "play", alias: "tunes" }],
 		binaries: [program("player", "1.0.0", "b", ["THEME", "VOLUME"]), program("helper", "2.0.0", "c", [])],
 		keys: [{ key: "alt+m", action: "play", label: "Play" }],
-		services: { pane: true },
-		events: ["pane_changed"],
 	});
 	deepStrictEqual(envelopeGrowth(base, grown), [
 		"claims bare commands: /tunes",
-		"may open a pane below PanCode",
 		"program player changed: 1.0.0 (approved 1.0.0)",
 		"program player environment: VOLUME",
 		"new program: helper 2.0.0",
 		"new keys: alt+m:play",
-		"new events: pane_changed",
 	]);
 	deepStrictEqual(envelopeGrowth(grown, grown), []);
-	throws(() => envelope({ services: { pane: true } }), /needs a declared binary/u);
-	throws(
-		() => envelope({ binaries: [program("player", "1.0.0", "a", [])], events: ["pane_changed"] }),
-		/declares no runtime.services.pane/u,
-	);
 });
 
 const runtimeSource = `export default (api) => {
@@ -708,266 +692,6 @@ test("the noninteractive host completes and puts the same as the attended one", 
 	]);
 });
 
-/**
- * The services a package's manifest unlocks beyond model calls and blobs.
- * `ctx.pane`: one pane per extension in the dock slot the View dock shares,
- * running only a declared binary, with taps and the global key classified by
- * one gate and every change reported to the package.
- */
-
-const BINARY = "pancode-pane-fixture";
-
-function paneBinary(): ExtensionBinaryDeclaration {
-	return {
-		...binaryMetadata,
-		name: BINARY,
-		env: ["FIXTURE_HOME"],
-		downloads: {},
-		documents: [],
-	};
-}
-
-interface FakeMux {
-	mux: MuxContract;
-	opened: MuxOpenUtilityPaneRequest[];
-	closed: string[];
-	slot: { paneId: string; label: string; hidden: boolean } | null;
-	exit(): void;
-}
-
-function fakeMux(options: { available?: boolean } = {}): FakeMux {
-	const gone = new Set<(record: MuxPaneRecord) => void>();
-	let next = 1;
-	const fake: FakeMux = {
-		opened: [],
-		closed: [],
-		slot: null,
-		exit() {
-			const slot = fake.slot;
-			if (!slot) return;
-			fake.slot = null;
-			for (const handler of gone)
-				handler({
-					ref: { paneId: slot.paneId, tabId: "t", workspaceId: "w" },
-					purpose: "utility",
-					label: slot.label,
-					openedAt: 0,
-				});
-		},
-		mux: undefined as unknown as MuxContract,
-	};
-	fake.mux = {
-		available: () => options.available !== false,
-		detection: () => ({ reason: "not inside herdr" }),
-		onPaneGone(handler: (record: MuxPaneRecord) => void) {
-			gone.add(handler);
-			return () => gone.delete(handler);
-		},
-		docks: () => (fake.slot ? [{ slot: "extension", paneId: fake.slot.paneId, hidden: fake.slot.hidden }] : []),
-		dockVisibility: () => (fake.slot ? (fake.slot.hidden ? "hidden" : "visible") : "closed"),
-		async openUtilityPane(request: MuxOpenUtilityPaneRequest) {
-			fake.opened.push(request);
-			const paneId = `p${next++}`;
-			fake.slot = { paneId, label: request.label, hidden: request.dock?.hidden === true };
-			return { paneId, tabId: "t", workspaceId: "w" };
-		},
-		async closePane(paneId: string) {
-			fake.closed.push(paneId);
-			if (fake.slot?.paneId === paneId) fake.exit();
-			return true;
-		},
-		async hideDock() {
-			if (fake.slot) fake.slot.hidden = true;
-			return fake.slot !== null;
-		},
-		async showDock() {
-			if (!fake.slot) return null;
-			fake.slot.hidden = false;
-			return { paneId: fake.slot.paneId, tabId: "t", workspaceId: "w" };
-		},
-		async focusSelf() {
-			return true;
-		},
-	} as unknown as MuxContract;
-	return fake;
-}
-
-describe("extension pane service", () => {
-	let root: string;
-	let previousData: string | undefined;
-	const owner = (extensionId: string): ExtensionPaneOwner => ({
-		extensionId,
-		declaration: { binaries: [paneBinary()] },
-		storeDir: path.join(root, "store", extensionId),
-	});
-
-	before(() => {
-		root = mkdtempSync(path.join(tmpdir(), "pane-service-"));
-		previousData = process.env.PANCODE_DATA_DIR;
-		process.env.PANCODE_DATA_DIR = path.join(root, "data");
-		for (const id of ["music", "other"]) {
-			const dir = path.join(root, "data", "tools", "ext", id, BINARY, "1.0.0");
-			const bytes = "#!/bin/sh\n";
-			const execName = process.platform === "win32" ? `${BINARY}.exe` : BINARY;
-			mkdirSync(dir, { recursive: true });
-			writeFileSync(path.join(dir, execName), bytes);
-			chmodSync(path.join(dir, execName), 0o755);
-			writeFileSync(
-				path.join(dir, "pancode-install.json"),
-				JSON.stringify({
-					id: path.posix.join("ext", id, BINARY),
-					version: "1.0.0",
-					binarySha256: { [execName]: createHash("sha256").update(bytes).digest("hex") },
-				}),
-			);
-			mkdirSync(path.join(root, "store", id), { recursive: true });
-		}
-	});
-	after(() => {
-		if (previousData === undefined) delete process.env.PANCODE_DATA_DIR;
-		else process.env.PANCODE_DATA_DIR = previousData;
-		rmSync(root, { recursive: true, force: true });
-	});
-
-	it("opens the declared binary in the shared dock slot, once, and reports each change", async () => {
-		const fake = fakeMux();
-		const changes: string[] = [];
-		const host = createExtensionPaneHost({
-			mux: () => fake.mux,
-			press: () => undefined,
-			changed: (id, change) => changes.push(`${id}:${change.state}:${change.reason}`),
-		});
-		const music = owner("music");
-		const state = await host.call(music, "open", {
-			binary: BINARY,
-			args: ["--playlist", "pancode"],
-			env: { FIXTURE_HOME: "home" },
-			title: "music",
-			rows: 18,
-			share: 0.05,
-		});
-		strictEqual(state, "visible");
-		strictEqual(fake.opened.length, 1);
-		const request = fake.opened[0];
-		deepStrictEqual(request?.argv.slice(1), ["--playlist", "pancode"]);
-		strictEqual(path.basename(request?.argv[0] ?? ""), BINARY);
-		strictEqual(request?.cwd, music.storeDir);
-		deepStrictEqual(request?.env, { FIXTURE_HOME: "home" });
-		deepStrictEqual(request?.dock, { slot: "extension", share: 0.05, minCells: 18 });
-		strictEqual(await host.call(music, "open", { binary: BINARY }), "visible");
-		strictEqual(fake.opened.length, 1);
-
-		strictEqual(await host.call(music, "hide", {}), "hidden");
-		strictEqual(await host.call(music, "state", {}), "hidden");
-		strictEqual(await host.call(music, "reveal", {}), "visible");
-		fake.exit();
-		strictEqual(await host.call(music, "state", {}), "closed");
-		deepStrictEqual(changes, [
-			"music:visible:opened",
-			"music:hidden:hidden",
-			"music:visible:revealed",
-			"music:closed:exited",
-		]);
-	});
-
-	it("refuses what the manifest did not declare and anything outside the store", async () => {
-		const withMux = (mux: () => MuxContract | null) =>
-			createExtensionPaneHost({ mux, press: () => undefined, changed: () => undefined });
-		const host = withMux(() => fakeMux().mux);
-		const music = owner("music");
-		const open = (fields: Record<string, unknown> = {}, pane = host) =>
-			pane.call(music, "open", { binary: BINARY, ...fields });
-		const tap = (file: string) => open({ tap: { file, action: "toggle" } });
-		await rejects(open({ binary: "sh" }), /pane binary 'sh' is not declared/u);
-		await rejects(open({ env: { LD_PRELOAD: "x" } }), /does not declare the environment key LD_PRELOAD/u);
-		await rejects(tap("../escape"), /inside the extension's store/u);
-		const victim = path.join(root, "victim.txt");
-		writeFileSync(victim, "keep-me");
-		symlinkSync(victim, path.join(music.storeDir, "escape-link"));
-		await rejects(tap("escape-link"), /symbolic link/u);
-		strictEqual(readFileSync(victim, "utf8"), "keep-me");
-		symlinkSync(path.join(root, "dangling-target"), path.join(music.storeDir, "dangling-link"));
-		await rejects(tap("dangling-link"), /symbolic link/u);
-		strictEqual(existsSync(path.join(root, "dangling-target")), false);
-		await rejects(open({ rows: 40 }), /rows must be a whole number from 1 to 24/u);
-		await rejects(
-			open(
-				{},
-				withMux(() => fakeMux({ available: false }).mux),
-			),
-			/terminal panes are not available \(not inside herdr\)/u,
-		);
-		await rejects(
-			open(
-				{},
-				withMux(() => null),
-			),
-			/no pane host/u,
-		);
-	});
-
-	it("takes the slot from the View dock and from another extension's pane", async () => {
-		const fake = fakeMux();
-		const changes: string[] = [];
-		let viewClosed = 0;
-		const host = createExtensionPaneHost({
-			mux: () => fake.mux,
-			press: () => undefined,
-			changed: (id, change) => changes.push(`${id}:${change.state}:${change.reason}`),
-			closeViewDock: async () => {
-				viewClosed += 1;
-				fake.slot = null;
-				return true;
-			},
-		});
-		fake.slot = { paneId: "viewer", label: "extension", hidden: false };
-		await host.call(owner("music"), "open", { binary: BINARY });
-		strictEqual(viewClosed, 1);
-		await host.call(owner("other"), "open", { binary: BINARY });
-		strictEqual(host.owns("other"), true);
-		strictEqual(await host.call(owner("music"), "state", {}), "closed");
-		deepStrictEqual(changes, ["music:visible:opened", "music:closed:replaced", "other:visible:opened"]);
-		strictEqual(await host.yieldSlot(), true);
-		strictEqual(fake.slot, null);
-		await host.call(owner("music"), "open", { binary: BINARY });
-		await host.release("music");
-		deepStrictEqual(changes.slice(-3), ["other:closed:replaced", "music:visible:opened", "music:closed:closed"]);
-	});
-
-	it("presses the tap action from the pane's tap file and the global key through one double-tap gate", async () => {
-		const fake = fakeMux();
-		let clock = 0;
-		const presses: string[] = [];
-		const host = createExtensionPaneHost({
-			mux: () => fake.mux,
-			press: (id, action) => presses.push(`${id}:${action.id}:${action.source}:${action.key}`),
-			changed: () => undefined,
-			gate: createDockKeyGate({ now: () => clock }),
-		});
-		const music = owner("music");
-		await host.call(music, "open", { binary: BINARY, tap: { file: "taps/pane", action: "toggle" } });
-		appendFileSync(path.join(music.storeDir, "taps", "pane"), "tap\n");
-		for (let wait = 0; wait < 40 && presses.length === 0; wait += 1) await new Promise((done) => setTimeout(done, 25));
-		clock = 100;
-		host.key("music", "toggle");
-		clock = 200;
-		host.key("music", "next");
-		clock = 5000;
-		host.key("music", "toggle");
-		await new Promise((done) => setTimeout(done, 10));
-		deepStrictEqual(presses, [
-			"music:toggle:dock:tap",
-			"music:toggle:key:double",
-			"music:next:key:tap",
-			"music:toggle:key:tap",
-		]);
-		strictEqual(host.owner(), "music");
-		await host.dispose();
-		strictEqual(host.owner(), null);
-		strictEqual(fake.slot, null);
-	});
-});
-
 describe("extension binaries service", () => {
 	const NAME = "pancode-bin-fixture";
 	const script = Buffer.from(`#!/bin/sh\nprintf '%s|%s|%s' "$FIXTURE_HOME" "$(pwd)" "$1"\n`);
@@ -985,8 +709,10 @@ describe("extension binaries service", () => {
 	function binary(sha256: string): ExtensionBinaryDeclaration {
 		const platform = currentProgramPlatform();
 		return {
-			...paneBinary(),
+			...binaryMetadata,
 			name: NAME,
+			env: ["FIXTURE_HOME"],
+			documents: [],
 			downloads: platform ? { [platform]: { url: "https://example.invalid/fixture", sha256, archive: "raw" } } : {},
 		};
 	}
@@ -1031,27 +757,6 @@ describe("extension binaries service", () => {
 			/ctx.binaries runs only from a command, an action or a tool call, not from an event or timer handler/u,
 		);
 		await rejects(run("tool", true), /read-only turn/u);
-		let served = 0;
-		const serve = async () => {
-			served += 1;
-			return "visible";
-		};
-		const open = { binary: NAME, args: ["status"] };
-		await rejects(servePackPane("fixture", [pinned], "open", open, caller("observe"), serve), /ctx.pane runs only/u);
-		await rejects(servePackPane("fixture", [pinned], "open", open, caller("action", true), serve), /read-only turn/u);
-		await rejects(servePackPane("fixture", [pinned], "state", {}, caller("command", true), serve), /read-only turn/u);
-		strictEqual(await servePackPane("fixture", [pinned], "open", open, caller("action"), serve), "visible");
-		strictEqual(served, 1);
-		deepStrictEqual(
-			recentPackActivity("fixture")
-				.filter((entry) => entry.kind === "binary:pane")
-				.map((entry) => [entry.outcome, entry.details?.parent]),
-			[
-				["refused", "observe"],
-				["refused", "action"],
-				["ok", "action"],
-			],
-		);
 		const runs = recentPackActivity("fixture").filter((entry) => entry.kind === "binary:run");
 		deepStrictEqual(
 			runs.slice(-3).map((entry) => [entry.outcome, entry.details?.parent, entry.details?.args]),
@@ -3170,30 +2875,6 @@ describe("a run home's digest", () => {
 			JSON.stringify({ name: COPILOT_SDK_PACKAGE, version: COPILOT_SDK_VERSION, type: "module", exports: "./sdk.mjs" }),
 		);
 		writeFileSync(join(sdk, "sdk.mjs"), "export class CopilotClient {}\n");
-		const operatorTools = join(env.dir, "operator-data", "tools");
-		const herdr = findPinnedProgram("herdr");
-		assert.ok(herdr !== null);
-		const platform = currentProgramPlatform();
-		assert.ok(platform !== null);
-		const herdrDownload = herdr.downloads[platform];
-		assert.ok(herdrDownload !== undefined);
-		const execName = process.platform === "win32" ? `${herdr.primaryBinary}.exe` : herdr.primaryBinary;
-		const herdrDir = join(operatorTools, herdr.id, herdr.version);
-		const herdrBinary = join(herdrDir, execName);
-		const herdrBytes = `#!/bin/sh\nprintf 'herdr ${herdr.version}\\n'\n`;
-		mkdirSync(herdrDir, { recursive: true });
-		writeFileSync(herdrBinary, herdrBytes, { mode: 0o755 });
-		chmodSync(herdrBinary, 0o755);
-		writeFileSync(
-			join(herdrDir, "pancode-install.json"),
-			JSON.stringify({
-				id: herdr.id,
-				version: herdr.version,
-				platform,
-				sha256: herdrDownload.sha256,
-				binarySha256: { [execName]: createHash("sha256").update(herdrBytes).digest("hex") },
-			}),
-		);
 		const config = process.env.PANCODE_CONFIG_DIR;
 		const home = join(env.dir, "out", "01-luna", "home");
 		Object.assign(process.env, (await runHomes()).env(home));
@@ -3203,8 +2884,6 @@ describe("a run home's digest", () => {
 		const entry = resolveCopilotSdkEntry();
 		assert.ok(entry !== null, "the run resolves the operator's copilot-sdk");
 		assert.equal(realpathSync(entry), realpathSync(join(sdk, "sdk.mjs")));
-		// A vendored tool the operator installed resolves from their toolchain root, not the home's empty one.
-		assert.equal(resolveVendoredBinary("herdr")?.binaryPath, herdrBinary);
 
 		// Without the component, the install hint names the operator's directory, never the run's home.
 		for (const [error, dir] of [

@@ -53,7 +53,6 @@ export function isMutatingToolCall(toolName: string, rawArgs: unknown): boolean 
 		return fields.ok && !isGitInspectOp(fields.op);
 	}
 	if (name === ToolNames.Verify) return false;
-	if (name === ToolNames.Panes && args?.action === "open") return bashCommandMutates(args.command);
 	const classified = classify({ tool: name, ...(args !== undefined ? { args } : {}) });
 	if (classified.reasons.includes(STEER_CANCEL_REASON)) return false;
 	// Every MCP tool except resource reads is held because the loop cannot see the operator's per-tool class.

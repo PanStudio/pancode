@@ -154,7 +154,6 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		},
 		...(deps.openBoard ? { openBoard: deps.openBoard } : {}),
 		openView: deps.openView,
-		...(deps.panes ? { panes: deps.panes } : {}),
 		...(deps.attach ? { attach: deps.attach } : {}),
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		setThinkingLevel: (level) => {

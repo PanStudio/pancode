@@ -36,10 +36,9 @@ export interface SessionFacts {
 	autonomy: AutonomyCondition;
 	/** True only in the terminal UI, where replies render through the TUI's Markdown. */
 	terminal: boolean;
-	peers: boolean;
 }
 
-const FACT_CONDITION_NAMES = ["sandbox", "terminal", "peers"] as const;
+const FACT_CONDITION_NAMES = ["sandbox", "terminal"] as const;
 
 /** Every name a `{name}` row marker may use: a builtin capability, a surface, or a session fact. */
 export const ROW_CONDITION_NAMES: ReadonlySet<string> = new Set<string>([
@@ -113,7 +112,6 @@ function conditionHolds(name: string, facts: SessionFacts): boolean {
 	if ((PROMPT_SURFACES as ReadonlyArray<string>).includes(name)) return facts.surface === name;
 	if (name === "sandbox") return facts.sandbox;
 	if (name === "terminal") return facts.terminal;
-	if (name === "peers") return facts.peers;
 	return facts.capabilities.has(name);
 }
 

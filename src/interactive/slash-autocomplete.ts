@@ -234,7 +234,6 @@ const COMPLETION_SLOT_MANIFEST: Readonly<Record<string, CompletionSlotName>> = {
 	"tasks/done:pos:id": "tasks",
 	"tasks/remove:pos:id": "tasks",
 	"view/verify:pos:runId": "runs",
-	"panes/open:pos:preset-or-argv": "pane-presets",
 	"model:pos:pattern": "models",
 	"preset:pos:name": "presets",
 	"thinking:pos:level": "thinking-levels",
@@ -324,7 +323,7 @@ function usageText(ref: { name: string; args?: CommandArgsSpec }, subcommand?: s
 		.replace(/\n$/u, "");
 }
 
-const BARE_VALID_PARENTS = new Set(["context", "memory", "panes"]);
+const BARE_VALID_PARENTS = new Set(["context", "memory"]);
 
 interface SlashContext {
 	line: string;

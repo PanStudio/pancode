@@ -149,7 +149,7 @@ describe("hub default packs", () => {
 				[],
 			);
 
-			for (const name of ["music", "arena", "research", "campaign"]) {
+			for (const name of ["arena", "research", "campaign"]) {
 				const row = catalog.find((entry) => entry.kind === "extension" && entry.name === name);
 				ok(row, `expected bundled extension:${name} in catalog`);
 				equal(row.default, undefined);

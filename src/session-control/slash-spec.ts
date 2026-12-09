@@ -45,7 +45,6 @@ export const COMPLETION_SLOT_NAMES = [
 	"playbooks",
 	"tasks",
 	"runs",
-	"pane-presets",
 	"thinking-levels",
 	"paths",
 ] as const;

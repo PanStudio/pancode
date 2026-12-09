@@ -97,8 +97,6 @@ interface RuntimeProcessV2Options {
 	 * the call belongs to, which the host checks on every call.
 	 */
 	binaries?: (request: PackBinaryRunRequest, signal: AbortSignal, parent: string) => Promise<PackBinaryRunResult>;
-	/** One `ctx.pane` call; the pane host checks the payload against the declaration, and the caller as `binaries`. */
-	pane?: (op: string, payload: unknown, parent: string) => Promise<unknown>;
 	onState?: () => void;
 	/** A rejection the runtime's code left unhandled once it was active, once per distinct reason; the runtime keeps serving. */
 	onUnhandled?: (error: string) => void;
@@ -225,7 +223,6 @@ const SERVICE_CALLS = {
 	complete: RUNTIME_V2_LIMITS.completionConcurrency,
 	blobs: 4,
 	binaries: 2,
-	pane: 2,
 	runs: 8,
 	worktrees: 4,
 	verify: 4,
@@ -237,7 +234,6 @@ const SERVICE_LABELS: Record<ServiceKind, string> = {
 	complete: "model",
 	blobs: "store",
 	binaries: "binary",
-	pane: "pane",
 	runs: "runs",
 	worktrees: "worktrees",
 	verify: "verify",
@@ -708,16 +704,6 @@ export class ExtensionRuntimeProcessV2 {
 			const parent = this.pending.get(m.parentRequestId)?.kind ?? "";
 			timeoutMs = request.timeoutMs + 1000;
 			run = (signal) => binaries(request, signal, parent);
-		} else if (kind === "pane") {
-			const pane = this.options.pane;
-			if (!services?.pane || !pane)
-				throw new Error("pane: this session has no pane host; start PanCode in a terminal to open its pane host");
-			const request = m.request;
-			if (!request || typeof request !== "object" || Array.isArray(request)) throw new Error("invalid pane request");
-			const { op, ...payload } = request as Record<string, unknown>;
-			if (typeof op !== "string") throw new Error("invalid pane request");
-			const parent = this.pending.get(m.parentRequestId)?.kind ?? "";
-			run = () => pane(op, payload, parent);
 		} else {
 			const blobs = this.options.blobs;
 			if (!services?.store || !blobs) throw new Error("store service is not declared or available");

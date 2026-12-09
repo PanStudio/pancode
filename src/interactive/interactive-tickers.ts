@@ -31,8 +31,6 @@ export interface InteractiveTickersDeps {
 	isFooterExpanded: () => boolean;
 	/** Bound to TaskBoardStore.cachedSnapshot; repaint must never fold the session ledger. */
 	getTaskBoard?: TaskBoardStore["cachedSnapshot"];
-	/** Periodic refresh hook while the Agents hub is open (polls coding-peer states). */
-	onDispatchBoardTick?: () => void;
 	/** Fast feed.jsonl poll while full-panel takeover is active; returns true when the stream advanced. */
 	pollDispatchFeed?: () => boolean;
 	/** True while the Agents panel is showing a live-feed takeover so feed polling runs at 250ms cadence. */
@@ -131,7 +129,6 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 			} else {
 				stopDispatchFeedTicker();
 			}
-			deps.onDispatchBoardTick?.();
 			deps.tui.requestRender();
 		}, 1_000);
 		// Process liveness belongs to the application controller's keepAlive

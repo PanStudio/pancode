@@ -73,7 +73,7 @@ import type { ToolRegistry } from "../../src/tools/registry/contract.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
-describe("prompt peers catalog", () => {
+describe("prompt catalogs", () => {
 	const claude = (binary: string | undefined): InteropAgentRecord => ({
 		kind: "claude-code",
 		presence: binary ? "present" : "absent",
@@ -120,20 +120,6 @@ describe("prompt peers catalog", () => {
 		};
 	}
 
-	async function compileWith(t: TestContext, record: InteropAgentRecord, tools: ReadonlyArray<string>) {
-		return (await promptCompiler(t, record, tools))();
-	}
-
-	const handoff = 'claude-code: panes(action="handoff", peer="claude-code")';
-	const row = "Another installed agent (see Peers in Catalogs)";
-
-	it("lists an installed peer and the harness row when a pane host can reach it", async (t) => {
-		const prompt = await compileWith(t, claude("/usr/bin/claude"), ["panes", "dispatch"]);
-		ok(prompt.includes("Peers ("), prompt.slice(prompt.indexOf("# Catalogs")));
-		ok(prompt.includes(handoff), "reach line");
-		ok(prompt.includes(row), "harness row");
-	});
-
 	it("lists catalog names without purposes under a 48k window, keeping agent markers (S-87)", async (t) => {
 		const compile = await promptCompiler(t, claude(undefined), ["dispatch"]);
 		const full = await compile(200_000);
@@ -144,17 +130,6 @@ describe("prompt peers catalog", () => {
 		ok(catalog.includes("\n- scout (shadow, read-only)\n"), catalog);
 	});
 
-	for (const [why, record, tools] of [
-		["no pane host", claude("/usr/bin/claude"), ["dispatch"]],
-		["no installed CLI", claude(undefined), ["panes", "dispatch"]],
-	] as const) {
-		it(`names no peer when no mode is ready: ${why}`, async (t) => {
-			const prompt = await compileWith(t, record, tools);
-			ok(!prompt.includes("Peers ("), "no Peers group");
-			ok(!prompt.includes(row), "no harness row");
-		});
-	}
-
 	it("lists uninstalled bundled specialist packs on attended sessions that reach pancode_hub, and omits them headless", async (t) => {
 		const compile = await promptCompiler(t, claude(undefined), ["gateway", "pancode_hub"]);
 		const attended = await compile(undefined, { toolNames: ["gateway"] });
@@ -162,7 +137,7 @@ describe("prompt peers catalog", () => {
 			attended.includes("Bundled packs (not installed; propose installing one only when the task clearly benefits"),
 			attended,
 		);
-		for (const ref of ["extension:arena", "extension:campaign", "extension:music", "extension:research"]) {
+		for (const ref of ["extension:arena", "extension:campaign", "extension:research"]) {
 			ok(attended.includes(`- ${ref}:`), `expected ${ref} in attended catalog`);
 		}
 		ok(!attended.includes("extension:local-status"), "example extension stays out of specialist pack suggestions");
@@ -192,11 +167,11 @@ describe("prompt preconditions", () => {
 		it("parses requires, surfaces and when", () => {
 			withFragments(
 				{
-					"a.md": `${header("test.a", "requires: [job, panes]\nsurfaces: [attended, worker]\nwhen: { sandbox: active, autonomy: yolo-unconfined }\n")}body\n`,
+					"a.md": `${header("test.a", "requires: [job, verify]\nsurfaces: [attended, worker]\nwhen: { sandbox: active, autonomy: yolo-unconfined }\n")}body\n`,
 				},
 				(root) => {
 					const fragment = loadFragments(root).byId.get("test.a");
-					deepStrictEqual(fragment?.requires, ["job", "panes"]);
+					deepStrictEqual(fragment?.requires, ["job", "verify"]);
 					deepStrictEqual(fragment?.surfaces, ["attended", "worker"]);
 					deepStrictEqual(fragment?.when, { sandbox: "active", autonomy: "yolo-unconfined" });
 				},
@@ -233,7 +208,7 @@ describe("prompt preconditions", () => {
 	describe("fragment preconditions in the compiled prompt", () => {
 		const real = loadFragments();
 		// operating.user-control stands in for any attended fragment: it is replaced
-		// by one that requires `job` and carries a `{panes}` row and an inline `{verify}`.
+		// by one that requires `job` and carries an inline `{verify}`.
 		const probe = (requires: string): FragmentTable => {
 			const original = real.byId.get("operating.user-control") as LoadedFragment;
 			const byId = new Map(real.byId);
@@ -243,8 +218,6 @@ describe("prompt preconditions", () => {
 				requires: [requires],
 				body: [
 					"Probe opens. Wait with `job`.",
-					"- {panes} Keep a server in `panes`, not a background",
-					"  shell.",
 					"- Always here. {verify} Run `verify` on the declared",
 					"  check. Then stop.",
 				].join("\n"),
@@ -275,15 +248,9 @@ describe("prompt preconditions", () => {
 			const table = probe(ToolNames.Read);
 			const without = prompt(table, [ToolNames.Read]);
 			ok(without.includes("Probe opens. Wait with `job`.\n- Always here. Then stop."), without);
-			ok(!without.includes("panes"), without);
-			const withBoth = prompt(table, [ToolNames.Read, ToolNames.Panes, ToolNames.Verify]);
-			ok(
-				withBoth.includes(
-					"- Keep a server in `panes`, not a background\n  shell.\n- Always here. Run `verify` on the declared\n  check. Then stop.",
-				),
-				withBoth,
-			);
-			ok(!withBoth.includes("{"), withBoth);
+			const withVerify = prompt(table, [ToolNames.Read, ToolNames.Verify]);
+			ok(withVerify.includes("- Always here. Run `verify` on the declared\n  check. Then stop."), withVerify);
+			ok(!withVerify.includes("{"), withVerify);
 		});
 
 		it("records the preconditions that held in the fragment manifest", () => {

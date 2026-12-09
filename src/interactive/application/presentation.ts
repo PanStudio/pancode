@@ -6,14 +6,12 @@
  * parts, the setting actions, the notice sinks and the attach controller.
  */
 
-import { detectEditorTerminal } from "../../core/editor-terminal.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
-import { createAgentsPeerRowsSource } from "../agents-peers.js";
 import { createAttachController } from "../attach-host.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, TURN_TIMING_ENTRY } from "../command-output.js";
@@ -72,10 +70,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		},
 		onChange: () => tui.requestRender(),
 	});
-	const agentsPeers = createAgentsPeerRowsSource({
-		...(deps.mux ? { mux: deps.mux } : {}),
-		requestRender: () => tui.requestRender(),
-	});
 	// Top-bar panel router: mounts today's overlay bodies behind Chat | Agents | Tasks | Board | Views.
 	const panelRouter = createPanelRouter({
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
@@ -95,10 +89,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 			return keyboardOwner(focusedComponent(tui)).hasPendingInput !== true;
 		},
 		closeOverlay: () => scope.overlayLifecycle?.closeOverlay(),
-		openAgents: () => {
-			agentsPeers.refresh();
-			scope.overlayLifecycle?.toggleDispatchBoardOverlay();
-		},
+		openAgents: () => scope.overlayLifecycle?.toggleDispatchBoardOverlay(),
 		openTasks: () => scope.overlayLifecycle?.openTasksOverlayState(),
 		openBoard: () => scope.overlayLifecycle?.openBoardOverlayState(),
 		openViews: () => scope.overlayLifecycle?.openViewOverlayState(),
@@ -108,11 +99,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getLastCommand: () => scope.lastSlashCommand,
 		getProjectConfigReminder: () => projectTrust.reminder(),
-		commandUnavailable: (command) => {
-			if (command !== "panes" || deps.panes !== undefined) return undefined;
-			const editor = detectEditorTerminal();
-			return editor !== null ? `off in ${editor.name} terminal; use /views` : "needs a pane host; this session has none";
-		},
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		getQueuedMessageCount: () => {
 			const queue = deps.chat.queuedMessages();
@@ -146,7 +132,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
-		getPeerRows: () => agentsPeers.rows(),
 		getPermissionInspection: () => {
 			if (scope.overlayLifecycle === undefined || scope.overlayLifecycle === null) return "none";
 			if (!scope.overlayLifecycle.canInspectMutation()) return "none";
@@ -364,7 +349,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 
 	return {
 		projectTrust,
-		agentsPeers,
 		panelRouter,
 		presentation,
 		keybindings,

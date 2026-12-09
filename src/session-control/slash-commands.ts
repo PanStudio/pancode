@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { detectEditorTerminal, editorTerminalPanesHint } from "../core/editor-terminal.js";
-import { PANE_PEER_IDS, type PanePeerId } from "../core/pane-peers.js";
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import { isExtensionCommandToken } from "../domains/extensions/operator-commands.js";
-import {
-	PANES_PRESET_IDS,
-	PANES_PRESETS,
-	type PanesStatus,
-	resolvePanesPresetId,
-} from "../domains/panes/operations.js";
 import type { ExtensionReloadOutcome } from "../entry/extension-reload.js";
-import { pinnedProgramMissing } from "../lib/programs/index.js";
 import type { NoticeLevel } from "./notice-source.js";
 import type {
 	BuiltinSlashCommand,
@@ -60,23 +51,6 @@ import { matchFromSpec, type ParsedArgs, usageLine } from "./slash-spec.js";
 
 export type { SettingsAreaId };
 
-/** `/panes peer <peer> [brief] [--cwd <path>]`; a bare verb lists the peers this machine can open. */
-function panesPeerFromArgs(parsed: ParsedArgs): SlashCommand {
-	if (parsed.positionals.length === 0) return { kind: "panes-peers" };
-	if (parsed.error) return usageError("panes", parsed.error, "peer");
-	const peer = parsed.positionals[0] ?? "";
-	if (!(PANE_PEER_IDS as ReadonlyArray<string>).includes(peer)) {
-		return usageError("panes", `${peer} is not a peer PanCode can open. Name one of ${PANE_PEER_IDS.join(", ")}`, "peer");
-	}
-	const cwd = parsed.flags.get("--cwd");
-	return {
-		kind: "peer-pane",
-		peer: peer as PanePeerId,
-		...(parsed.rest?.trim() ? { brief: parsed.rest.trim() } : {}),
-		...(typeof cwd === "string" ? { cwd } : {}),
-	};
-}
-
 function usageNotice(entry: BuiltinSlashCommand, subcommand?: string): string {
 	return usageLine(entry, subcommand).trim();
 }
@@ -99,40 +73,7 @@ export function answerUsage(
 	return "rejected";
 }
 
-/**
- * `/panes` output, as plain lines. Pure so the contract test asserts the text
- * an operator reads rather than the object behind it, and so the registry keeps
- * its promise not to reach a renderer.
- */
-function formatPanesStatus(status: PanesStatus): ReadonlyArray<string> {
-	// What an operator asks first: can PanCode open panes here, and which are open.
-	// The settings and wire facts follow on one details line, in words.
-	const lead = status.available
-		? "Panes: available. PanCode opens panes beside this one in its own workspace."
-		: `Panes: unavailable. ${status.reason}`;
-	const row = (label: string, value: string): string => `  ${label.padEnd(12)} ${value}`;
-	const lines = [lead];
-	for (const dock of status.docks) {
-		const share = `${(dock.targetShare * 100).toFixed(0)}% of the window`;
-		const slot = `${dock.slot[0]?.toUpperCase() ?? ""}${dock.slot.slice(1)} dock`;
-		lines.push(row(slot, dock.hidden ? `hidden; it takes ${share} when shown` : `shown · ${share}`));
-	}
-	if (status.panes.length === 0) lines.push(row("Open now", "none"));
-	else
-		for (const [index, pane] of status.panes.entries()) {
-			const notes = [pane.adopted ? "adopted from an earlier session" : "", pane.pending ? "opening" : ""].filter(Boolean);
-			lines.push(row(index === 0 ? "Open now" : "", `${pane.label}${notes.length > 0 ? ` (${notes.join(", ")})` : ""}`));
-		}
-	// One preset per row, command first, so each reads as something to type.
-	for (const [index, preset] of PANES_PRESETS.entries())
-		lines.push(row(index === 0 ? "Open one" : "", `/panes open ${preset.id} · ${preset.summary}`));
-	if (status.available) {
-		lines.push(row("Details", `journal ${status.settings.journal ? "on" : "off"}`));
-	}
-	return lines;
-}
-
-const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
+const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "attach",
 		rank: 3,
@@ -176,176 +117,6 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 							? "approver"
 							: "pair";
 			void ctx.attach.admit(ceiling).then((result) => ctx.notice(result.level, result.text));
-		},
-	},
-	{
-		name: "panes",
-		rank: 3,
-		acp: false,
-		description: "Show pane status, open a utility pane or a coding peer",
-		group: "PanCode",
-		kinds: ["panes", "panes-open", "panes-zoom", "panes-close", "panes-peers", "peer-pane"],
-		args: {
-			subcommands: {
-				peer: {
-					parseFlagsBeforeRest: true,
-					flags: [{ name: "--cwd", takesValue: true, valueName: "path" }],
-					positionals: [
-						{ name: "peer", required: true },
-						{ name: "brief", required: false, rest: true },
-					],
-				},
-				// A rest positional, so an argv pane keeps its own flags: the parser
-				// would otherwise refuse `--follow` as an unknown flag of `/panes`.
-				open: { positionals: [{ name: "preset-or-argv", required: true, rest: true }] },
-				zoom: { positionals: [{ name: "target", required: false }] },
-				close: { positionals: [{ name: "target", required: false }] },
-			},
-		},
-		subcommandDescriptions: {
-			peer: "Open a coding peer in a PanCode-owned interactive pane",
-			open: `Open a utility pane (${PANES_PRESET_IDS.join(", ")}, or a command)`,
-			zoom: "Toggle zoom on a PanCode-owned pane (or self)",
-			close: "Close a PanCode-owned pane, or all of them",
-		},
-		fromArgs(parsed) {
-			if (parsed.subcommand === "peer") return panesPeerFromArgs(parsed);
-			if (parsed.error) return usageError("panes", parsed.error, parsed.subcommand);
-			if (parsed.subcommand === "open") {
-				const rest = (parsed.rest ?? "").trim();
-				if (rest.length === 0) return usageError("panes", "Missing required argument: preset-or-argv", "open");
-				const argv = rest.split(/\s+/).filter((token) => token.length > 0);
-				const first = argv[0] ?? "";
-				// A bare preset name is a preset; anything else is operator argv,
-				// which the tool surface deliberately cannot ask for.
-				const preset = resolvePanesPresetId(first);
-				if (argv.length === 1 && preset !== null) return { kind: "panes-open", preset };
-				return { kind: "panes-open", argv };
-			}
-			if (parsed.subcommand === "zoom") {
-				return { kind: "panes-zoom", target: parsed.positionals[0] ?? "" };
-			}
-			if (parsed.subcommand === "close") {
-				return { kind: "panes-close", target: parsed.positionals[0] ?? "all" };
-			}
-			if (parsed.positionals.length > 0) {
-				return usageError("panes", `Unexpected argument: ${parsed.positionals[0]}`);
-			}
-			return { kind: "panes" };
-		},
-		handle(command, ctx) {
-			if (command.kind === "panes-peers") {
-				const listing = ctx.panes?.peers?.();
-				if (!listing || !ctx.panes) {
-					return answerUsage(
-						{
-							kind: "usage-error",
-							command: "panes",
-							subcommand: "peer",
-							reason: `Name the coding agent to open beside PanCode: ${PANE_PEER_IDS.join(", ")}. A brief after it becomes its first prompt`,
-						},
-						ctx,
-					);
-				}
-				// The bare verb answers "which agents would open here?" with what is on this machine.
-				const status = ctx.panes.status();
-				const width = Math.max(...listing.map((row) => row.peer.length));
-				const lines = [
-					status.available
-						? "Peers: coding agents PanCode can open in a pane beside this one. PanCode does not track or review their work."
-						: `Peers: none can open now. ${status.reason}`,
-					...listing.map(
-						(row) => `  ${row.peer.padEnd(width)}  ${row.found ? "installed" : `not found; install ${row.binary} to use it`}`,
-					),
-					`  ${"Open one".padEnd(width)}  /panes peer <agent> [brief]; the brief becomes its first prompt, and --cwd <path> picks its folder`,
-				];
-				// One write is one block: a write per line drew a spacer between rows wherever a row wrapped.
-				ctx.io.stdout(`${lines.join("\n")}\n`);
-				ctx.render?.();
-				return;
-			}
-			const panes = ctx.panes;
-			if (!panes) {
-				// Inactive by choice, not unavailable: the operations object exists
-				// whenever terminal panes are active.
-				ctx.notice("info", panesInactiveWords("panes are inactive"));
-				return;
-			}
-			const runLocal = ctx.runLocalOperation ?? ((operation: () => Promise<void>) => void operation());
-			if (command.kind === "peer-pane") {
-				runLocal(async () => {
-					const result = await panes.handoff({
-						peer: command.peer,
-						...(command.brief ? { brief: command.brief } : {}),
-						...(command.cwd ? { cwd: command.cwd } : {}),
-					});
-					if (result.status === "opened") {
-						ctx.notice(
-							"success",
-							`Opened ${command.peer} in a pane beside this one, working in ${result.cwd}. It runs on its own: PanCode keeps no run record of it and does not review its changes.`,
-						);
-					} else if (result.status === "missing-binary") {
-						ctx.notice("warn", result.detail);
-					} else {
-						ctx.notice("warn", result.reason);
-					}
-				});
-				return;
-			}
-			if (command.kind === "panes") {
-				runLocal(async () => {
-					ctx.io.stdout(`${formatPanesStatus(panes.status()).join("\n")}\n`);
-					ctx.render?.();
-				});
-				return;
-			}
-			if (command.kind === "panes-open") {
-				runLocal(async () => {
-					const result = await panes.open({
-						...(command.preset ? { preset: command.preset } : {}),
-						...(command.argv ? { argv: command.argv } : {}),
-					});
-					if (result.status === "opened") {
-						if (result.paneId !== null) {
-							ctx.notice("success", `${result.existing ? "focused" : "opened"} pane ${result.name ?? result.label}`);
-						}
-					} else if (result.status === "missing-binary") {
-						// This is a synchronous slash-surface line, not a transient pane-host
-						// notification. It remains visible when no pane was ever created and
-						// reuses the exact doctor/tools diagnostic including the install hint.
-						ctx.io.stdout(`${result.detail}\n`);
-						ctx.render?.();
-					} else {
-						ctx.notice("warn", result.reason);
-					}
-				});
-				return;
-			}
-			if (command.kind === "panes-zoom") {
-				runLocal(async () => {
-					const result = await panes.zoom(command.target);
-					if (result.status === "zoomed") {
-						ctx.notice("success", `toggled zoom on ${result.name ?? result.label}`);
-					} else if (result.status === "not-found") {
-						ctx.notice("warn", `no PanCode-owned pane matches ${result.target}`);
-					} else {
-						ctx.notice("warn", result.reason);
-					}
-				});
-				return;
-			}
-			if (command.kind !== "panes-close") return;
-			runLocal(async () => {
-				const result = await panes.close(command.target);
-				if (result.status === "closed") {
-					const what = result.labels.length > 0 ? `: ${result.labels.join(", ")}` : "";
-					ctx.notice(result.closed > 0 ? "success" : "info", `closed ${result.closed} pane(s)${what}`);
-				} else if (result.status === "not-found") {
-					ctx.notice("warn", `no PanCode-owned pane matches ${result.target}`);
-				} else {
-					ctx.notice("warn", result.reason);
-				}
-			});
 		},
 	},
 	{
@@ -393,27 +164,10 @@ const CANONICAL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	...CONTEXT_SLASH_COMMANDS,
 	...FLEET_SLASH_COMMANDS,
 	...MEMORY_SLASH_COMMANDS,
-	...PANES_SLASH_COMMANDS,
+	...SURFACE_SLASH_COMMANDS,
 	...MODEL_SLASH_COMMANDS,
 	...SESSION_SLASH_COMMANDS,
 ];
-
-/**
- * Why a pane feature is off in this session. Inside an editor terminal panes stay off by default; a home without
- * PanCode's pane host is told the install, since launch does not say it on every start (bt-11 #4); otherwise the ways
- * to start a session with panes.
- */
-export function panesInactiveWords(
-	lead: string,
-	env: Readonly<Record<string, string | undefined>> = process.env,
-): string {
-	const editor = detectEditorTerminal(env);
-	if (editor !== null) return `${lead}: ${editorTerminalPanesHint(editor)}`;
-	if (pinnedProgramMissing("herdr")) {
-		return `${lead}: terminal panes are not installed. Run \`pancode panes install\`, then restart \`pancode\``;
-	}
-	return `${lead}: this session started without panes. Restart \`pancode\` in a terminal to open its pane host`;
-}
 
 const contextCommand = CANONICAL_SLASH_COMMANDS.find((entry) => entry.name === "context");
 export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [

@@ -12,12 +12,12 @@ import { createAppEditor } from "./application/editor.js";
 import { createAppExtensions } from "./application/extensions.js";
 import { createAppInput } from "./application/input.js";
 import { createAppOverlays } from "./application/overlays.js";
-import { createAppPanes } from "./application/panes.js";
 import { createAppPresentation } from "./application/presentation.js";
 import { createAppProjection } from "./application/projection.js";
 import type { ApplicationScope } from "./application/scope.js";
 import { createAppSlash } from "./application/slash.js";
 import { createAppStartup } from "./application/startup.js";
+import { createAppTurnSources } from "./application/turn-sources.js";
 import type { ApplicationController } from "./application-controller.js";
 import { presentContextCommands } from "./context-command-presentation.js";
 import { createExitSummaryCollector } from "./exit-summary-collector.js";
@@ -30,7 +30,7 @@ import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
 import { createSidebarNavController } from "./sidebar-nav.js";
-import { createSidebarRail, isManagedWindowRailEligible, type SidebarRail } from "./sidebar-rail.js";
+import { createSidebarRail, isSidebarRailEligible, type SidebarRail } from "./sidebar-rail.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
 
@@ -297,8 +297,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get appOverlays() {
 			return appOverlays;
 		},
-		get appPanes() {
-			return appPanes;
+		get appTurnSources() {
+			return appTurnSources;
 		},
 		get appInput() {
 			return appInput;
@@ -325,11 +325,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		);
 	};
 	const sidebarRail: SidebarRail | null =
-		tui instanceof TuiAltScreen &&
-		isManagedWindowRailEligible({
-			mode: initialInterface?.mode ?? "regular",
-			panesAvailable: deps.mux?.available() === true,
-		})
+		tui instanceof TuiAltScreen && isSidebarRailEligible(initialInterface?.mode ?? "regular")
 			? createSidebarRail({
 					initialExpanded: deps.initialSidebarRailExpanded ?? false,
 					getNav: () => scope.sidebarNav,
@@ -362,14 +358,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					requestRender: () => tui.requestRender(),
 					onActionOutcome: (result) => {
 						const outcome = result.outcome;
-						if (
-							(outcome.status === "unavailable" ||
-								outcome.status === "stale" ||
-								outcome.status === "closed" ||
-								outcome.status === "refused" ||
-								outcome.status === "blocked") &&
-							outcome.reason
-						) {
+						if ((outcome.status === "unavailable" || outcome.status === "blocked") && outcome.reason) {
 							notify("info", outcome.reason, `sidebar:${result.kind}`);
 						}
 					},
@@ -408,23 +397,18 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			return false;
 		},
 		closeOverlay: () => scope.overlayLifecycle.closeOverlay(),
-		openFleetRuns: () => {
-			appPresentation.agentsPeers.refresh();
-			scope.overlayLifecycle.toggleDispatchBoardOverlay();
-		},
+		openFleetRuns: () => scope.overlayLifecycle.toggleDispatchBoardOverlay(),
 		selectRun: (runId, options) => appPresentation.dispatchBoard.selectRun(runId, options),
 		openSettings: (area) => scope.overlayLifecycle.openSettingsOverlayState(area),
 		canOpenSettings: () => deps.getSettings !== undefined && deps.writeSettings !== undefined,
-		...(deps.panes ? { panes: { handoff: deps.panes.handoff } } : {}),
-		...(deps.mux ? { mux: deps.mux } : {}),
 		requestRender: () => tui.requestRender(),
 	});
 	sessionFileCleanups.push(
 		scope.overlayLifecycle.permissionCards().onCardShown((view) => sessionFile.observeApprovalCardShown(view)),
 	);
 	sessionFile.publishLive();
-	const appPanes = createAppPanes(scope);
-	const { showMachineTurn, detachedBatchWake, interactiveSubscriptions } = appPanes;
+	const appTurnSources = createAppTurnSources(scope);
+	const { showMachineTurn, detachedBatchWake, interactiveSubscriptions } = appTurnSources;
 	const appInput = createAppInput(scope);
 
 	const appStartup = createAppStartup(scope);

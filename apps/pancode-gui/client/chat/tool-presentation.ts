@@ -592,7 +592,6 @@ const KINDS: Readonly<Record<string, Kind>> = {
 	dispatch: { chip: "dispatch", body: "dispatch" },
 	monitor: { chip: "control", body: "json" },
 	steer: { chip: "control", body: "json" },
-	panes: { chip: "control", body: "json" },
 	context: { chip: "context", body: "json" },
 	configure_pancode: { chip: "settings", body: "json" },
 	ask_user: { chip: "ask", body: "ask" },

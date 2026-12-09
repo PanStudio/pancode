@@ -218,11 +218,6 @@ function baseClassify(tool: string): ActionClass | null {
 		case ToolNames.Ledger:
 		// detail reads a stored compact tool result from this session's store.
 		case ToolNames.Detail:
-		// Non-handoff panes actions operate on PanCode-owned terminal surfaces and
-		// expose only PanCode-owned views, layout actions, and bare shells (focus
-		// and zoom confirm separately). The peer handoff action is classified
-		// as dispatch above because its coding CLI may edit the workspace.
-		case ToolNames.Panes:
 		// limitation appends a typed receipt to the session ledger and touches
 		// nothing else, so it is never gated behind a confirmation.
 		case ToolNames.Limitation:
@@ -1353,14 +1348,6 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 	// no tag: a message or a grant hands work to the worker.
 	if (call.tool === ToolNames.Steer && call.args?.action === "cancel") {
 		return { actionClass: "dispatch", reasons: [STEER_CANCEL_REASON] };
-	}
-	if (call.tool === ToolNames.Panes && call.args?.action === "handoff") {
-		return { actionClass: "dispatch", reasons: ["panes:interactive-peer-handoff"] };
-	}
-	// Input typed into a peer is work handed to another agent, the same act as
-	// the handoff that opened it, so it is admitted the same way.
-	if (call.tool === ToolNames.Panes && call.args?.action === "send") {
-		return { actionClass: "dispatch", reasons: ["panes:interactive-peer-input"] };
 	}
 	if (call.tool === ToolNames.WebFetch && webFetchIsOutward(call.args)) {
 		return { actionClass: "write", reasons: ["web-fetch:outward"] };

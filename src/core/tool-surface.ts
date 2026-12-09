@@ -102,7 +102,6 @@ export const TOOL_PLACEMENT: Readonly<Record<BuiltinToolName, ToolPlacement>> = 
 	[ToolNames.Steer]: "direct",
 	[ToolNames.Tasks]: "direct",
 	[ToolNames.Ledger]: "direct",
-	[ToolNames.Panes]: "direct",
 	[ToolNames.Limitation]: "direct",
 	[ToolNames.Finish]: "direct",
 	[ToolNames.Decide]: "direct",

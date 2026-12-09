@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
 import type { ExtensionOutputV2 } from "@pancode/sdk/extension";
-import type { PanePeerId } from "../core/pane-peers.js";
 import type { PresetSettings } from "../core/presets.js";
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -25,7 +24,6 @@ import type {
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import type { InteropAgentId, InteropProposal, InteropReport } from "../domains/interop/index.js";
 import type { OperatorMemoryScope } from "../domains/memory/operator-statement.js";
-import type { PanesOperations, PanesPresetId } from "../domains/panes/operations.js";
 import type { ProvidersContract, ResolvedModelRef } from "../domains/providers/index.js";
 import type { BundleRequest } from "../domains/report/bundle-flow.js";
 import type { ReportTextDuplicate, ReportTextHost } from "../domains/report/text-flow.js";
@@ -203,16 +201,6 @@ type SlashCommandVariant =
 	| { kind: "view-verify"; runId: string }
 	/** `/attach`: open, narrow, widen or close this session's attach socket. */
 	| { kind: "attach"; action: "observe" | "approve" | "pair" | "off" | "status" }
-	/** `/panes`: mode, health, pane inventory, effective settings. */
-	| { kind: "panes" }
-	/** A preset the model may also ask for, or operator-only argv. Never both. */
-	| { kind: "panes-open"; preset?: PanesPresetId; argv?: ReadonlyArray<string> }
-	| { kind: "peer-pane"; peer: PanePeerId; brief?: string; cwd?: string }
-	/** Toggle zoom on a PanCode-owned pane. */
-	| { kind: "panes-zoom"; target: string }
-	| { kind: "panes-close"; target: string }
-	/** Bare `/panes peer`: the peers this machine can open. */
-	| { kind: "panes-peers" }
 	| { kind: "board"; action: "toggle" | "hide" | "close" | { view: string } }
 	| { kind: "thinking-set"; level: string }
 	| { kind: "thinking-picker" }
@@ -621,11 +609,6 @@ interface SessionCommandContext {
 	openBoard?: (action: "toggle" | "hide" | "close" | { view: string }) => BoardSlashOutcome;
 	/** Open `/views`, the full observability artifact viewer. */
 	openView?: (filter?: string) => void;
-	/**
-	 * The pane layer's operator surface; absent when the host did not compose
-	 * pane operations at all.
-	 */
-	panes?: PanesOperations;
 	/** The attach socket behind `/attach`. Absent outside the interactive terminal. */
 	attach?: AttachOperations;
 	/** The shared job control behind `/loop`. Absent where no session-owned job host exists. */

@@ -35,8 +35,6 @@ import {
 import { createMemoryPromptReader } from "../../domains/memory/prompt-cache.js";
 import type { TaskMemoryBank } from "../../domains/memory/task-bank.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
-import type { MuxContract } from "../../domains/panes/contract.js";
-import type { PanesOperations } from "../../domains/panes/operations.js";
 import { pluginSnapshotFor } from "../../domains/plugins/index.js";
 import { agentRoleToolWarnings } from "../../domains/providers/agent-role-warnings.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
@@ -120,9 +118,7 @@ interface BootToolsInput {
 	memoryEnabledNow: () => boolean;
 	memoryOwner: MemoryRuntime;
 	memoryWorkspaceRoot: () => string;
-	mux: MuxContract | undefined;
 	options: BootOptions;
-	panes: PanesOperations | null;
 	persistSavedMutation: SessionSettingsView["persistSavedMutation"];
 	providers: ProvidersContract;
 	reportSession: {
@@ -185,9 +181,7 @@ export function registerBootTools(input: BootToolsInput) {
 		memoryEnabledNow,
 		memoryOwner,
 		memoryWorkspaceRoot,
-		mux,
 		options,
-		panes,
 		persistSavedMutation,
 		providers,
 		reportSession,
@@ -409,10 +403,6 @@ export function registerBootTools(input: BootToolsInput) {
 		},
 		getAdmissionAutonomy: resolveAdmissionAutonomy,
 		...(interactive ? { dispatchBackground } : {}),
-		// Registered only when a pane host answered detection, so the tool is
-		// absent from the prompt on a machine with none rather than present and
-		// always refusing.
-		...(panes && mux !== undefined && mux.detection().socketPath !== null ? { panes } : {}),
 		getCostCeilingUsd: () => result.getContract("scheduling")?.ceilingUsd() ?? 0,
 		...(config ? { getWorkerRosters: () => config.get().fleet.rosters } : {}),
 		...(config ? { getDispatchSchemaComposition: () => dispatchSchemaCompositionFor(config.get().fleet) } : {}),

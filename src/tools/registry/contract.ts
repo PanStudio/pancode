@@ -791,8 +791,6 @@ export interface ToolRegistry {
 	 * settings reloaded: what decided them may have changed.
 	 */
 	forgetRefusals(): void;
-	/** Resolve the main-session OS sandbox policy for a detached command pane, or refuse when unavailable. */
-	paneCommandSandboxPolicy(cwd: string, options?: { readOnly?: boolean }): MainSandboxPolicy | { refused: string };
 	/**
 	 * Host-only: whether a command job's effects would run as the direct bash calls they stand for, with the same
 	 * containment. `needs_judge` names an ask only the safety judge may still admit, at the registry's own invoke.

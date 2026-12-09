@@ -19,7 +19,7 @@ import type { SlashCommandContext } from "../../session-control/slash-command-ty
 import { displaySafe } from "../display-safe.js";
 import { stampLocal, wallClockLocal } from "../format-time.js";
 import type { PancodeKeybindingManager } from "../keybinding-manager.js";
-import { settleExtensionKeys } from "../surfaces/extension-pane-keys.js";
+import { settleExtensionKeys } from "../surfaces/extension-keys.js";
 import {
 	chip,
 	chipRows,

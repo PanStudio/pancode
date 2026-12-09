@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { mcpLiveStatuses } from "../../cli/mcp.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
-import { outerHerdrCoords } from "../../core/pane-host-socket.js";
 import { armRestartHandoff } from "../../core/restart-handoff.js";
 import { resolveMemoryRoute } from "../../core/session-routing.js";
+import { outerHerdrCoords } from "../../core/terminal-host.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
 import { readTaskMemorySpendSummary, taskMemoryBankSize } from "../../domains/memory/index.js";
@@ -50,9 +50,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		mcpSubmit,
 		memoryIntervention,
 		memoryOwner,
-		mux,
 		options,
-		panes,
 		providers,
 		readCurrentSessionEntries,
 		recordBoot,
@@ -78,7 +76,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		toolBootstrap,
 		toolRegistry,
 		userTasks,
-		withPanes,
 		worktreeRecovery,
 		yoloRefusal,
 	} = surface;
@@ -110,7 +107,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 	const outerHerdr = outerHerdrCoords();
 	const outerHerdrReporter =
 		outerHerdr !== null
-			? (await (await import("../../domains/panes/index.js")).loadOuterHerdrReporter())({
+			? (await import("../../lib/herdr/outer-reporter.js")).createOuterHerdrReporter({
 					bus,
 					coords: outerHerdr,
 					getSessionId: () => session?.current()?.id ?? null,
@@ -183,17 +180,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		share: createShareArchiver(
 			config?.update ? { writeSettings: (mutate) => config.update?.(mutate, "slash-command") } : undefined,
 		),
-		...(mux ? { mux } : {}),
-		...(panes ? { panes } : {}),
-		// The interactive surface never imports the panes glue itself; the
-		// factories arrive only on an active boot, through the same dynamic
-		// import that loaded the mux domain.
-		...(withPanes
-			? {
-					createMuxBridge: withPanes.createMuxBridge,
-					createPeerInbox: withPanes.createPeerInbox,
-				}
-			: {}),
 		toolRegistry,
 		...(session ? { session } : {}),
 		...(session ? { readSessionEntries: readCurrentSessionEntries } : {}),

@@ -470,25 +470,6 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			followUpHint: "Use monitor(mode=status) to confirm the run state after steering.",
 		},
 	},
-	[ToolNames.Panes]: {
-		objective:
-			"Open, focus, arrange, close, and inventory panes and tabs in this PanCode window, including another PanCode/Panos tab or coding peer.",
-		uiLabel: "Panes",
-		// list lands on the same state twice; open starts a second pane
-		// and close is a no-op the second time, so the surface as a whole is not.
-		resultSizePolicy: {
-			kind: "exact",
-			maxBytes: 8_192,
-			followUpHint: 'Call panes with action="list" to re-read the pane inventory.',
-		},
-		promptHint:
-			'When asked to open a tab with PanCode or Panos in a folder, call panes(action="handoff", peer="pancode", where="tab", cwd=<folder>) and omit brief (omit tab unless naming a specific new tab; new tabs and background skip the split floor, while reusing an existing tab splits). ' +
-			'When asked to open a pane and run Claude, use panes(action="handoff", peer="claude-code") and omit brief unless a task was supplied. ' +
-			'brief is the CLI initial user prompt, not instructions for starting it. open with view="shell" opens a bare utility shell. ' +
-			"Only handoff panes support send/read/wait; utility panes cannot be driven or reused through this tool. " +
-			"If asked to use an existing utility pane, explain that limit before opening a different handoff pane; do not claim it was reused. " +
-			'Always use panes (never bash) for tabs and panes in this window, and speak in PanCode terms ("tab", "pane") without naming internal pane-host software.',
-	},
 	[ToolNames.Limitation]: {
 		objective: "Record a needed check that could not run here, and why.",
 		uiLabel: "Limitation",

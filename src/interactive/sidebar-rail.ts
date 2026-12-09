@@ -2,17 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /**
- * Managed-window Projects/Fleet side rail (Sidebar C).
+ * PanTerm's Projects/Fleet side rail (Sidebar C).
  *
- * Renders Projects and Fleet runs drawn by PanCode inside the Panos anchor while
- * leaving the host's process tab strip untouched. Starts collapsed by default in
- * eligible managed windows unless explicitly overridden by the caller, and
+ * Renders Projects (read-only) and Fleet runs drawn by PanCode beside the
+ * transcript. Starts collapsed by default unless explicitly overridden by the
+ * caller, and
  * expand/collapse works through both a dedicated mouse control and the
  * `pancode.sidebar.toggle` keyboard action.
  */
 
-import { detectEditorTerminal } from "../core/editor-terminal.js";
-import { isLaunchedInPancodePaneHost } from "../core/pane-host-socket.js";
 import { terminalHost } from "../core/terminal-host.js";
 import {
 	type Component,
@@ -44,36 +42,18 @@ const MIN_MAIN_COLUMN_WIDTH = 20;
 /** Minimum total columns required before the rail renders at all. */
 const MIN_SIDEBAR_RAIL_TERMINAL_WIDTH = 30;
 
-export interface ManagedWindowRailEligibilityInput {
-	readonly mode: TuiMode;
-	/** True when PanCode's bound pane host is active and reachable (false when panes are off). */
-	readonly panesAvailable: boolean;
-	readonly env?: Readonly<Record<string, string | undefined>>;
-}
-
 /**
- * Whether this session runs inside a managed PanCode window eligible for the
- * PanCode-drawn Projects/Fleet side rail (PanTerm + PanCode's private pane host
- * in fullscreen mode). Plain terminals, personal herdr hosts, editor terminals,
- * SSH, tmux/zellij/screen, regular/inline mode, and panes-off sessions always
- * return false.
+ * Whether this session draws the Projects/Fleet side rail: the fullscreen transcript in PanTerm. Plain terminals,
+ * herdr and other multiplexers, editor terminals, and regular/inline mode never do.
  */
-export function isManagedWindowRailEligible(input: ManagedWindowRailEligibilityInput): boolean {
-	if (input.mode !== "fullscreen") return false;
-	if (!input.panesAvailable) return false;
-	const env = input.env ?? process.env;
-	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return false;
-	if (env.TMUX || env.ZELLIJ || env.STY) return false;
-	if (detectEditorTerminal(env) !== null) return false;
-	if (!isLaunchedInPancodePaneHost(env)) return false;
-	const host = terminalHost(env);
-	return host.panterm !== null && host.herdr !== null;
+export function isSidebarRailEligible(
+	mode: TuiMode,
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+	return mode === "fullscreen" && terminalHost(env).panterm !== null;
 }
 
-export type SidebarRailMenuTarget =
-	| { readonly kind: "project"; readonly id: string }
-	| { readonly kind: "run"; readonly id: string }
-	| { readonly kind: "rail" };
+export type SidebarRailMenuTarget = { readonly kind: "run"; readonly id: string } | { readonly kind: "rail" };
 
 export interface SidebarRailOptions {
 	/** Initial visibility; defaults to collapsed (`false`) when omitted. */
@@ -184,10 +164,9 @@ function frameRow(content: string, innerWidth: number, border: string): string {
 
 function projectGlyph(item: SidebarProjectItem): {
 	glyph: string;
-	tone: "selectedOption" | "attention" | "annotation";
+	tone: "selectedOption" | "annotation";
 } {
 	if (item.current) return { glyph: GLYPH.running, tone: "selectedOption" };
-	if (item.openTab !== null) return { glyph: GLYPH.hollow, tone: "attention" };
 	return { glyph: GLYPH.sep, tone: "annotation" };
 }
 
@@ -317,8 +296,7 @@ function renderExpandedRail(
 	const runs = snapshot?.runs ?? [];
 
 	// Projects section.
-	const projectSuffix = snapshot !== null && !snapshot.panesAvailable ? theme.fg("annotation", "(no tabs)") : undefined;
-	pushSectionHeading("Projects", projectSuffix);
+	pushSectionHeading("Projects");
 	if (snapshot === null && loading) {
 		if (lines.length < bodyLimit) {
 			lines.push(frameRow(`  ${theme.fg("annotation", `Loading${GLYPH.ellipsis}`)}`, innerWidth, border));
@@ -335,47 +313,14 @@ function renderExpandedRail(
 		let renderedProjects = 0;
 		for (const item of projects) {
 			if (lines.length >= bodyLimit || renderedProjects >= projectRowCap) break;
-			const rowY = lines.length;
 			const marker = projectGlyph(item);
 			const prefix = ` ${theme.fg(marker.tone, marker.glyph)} `;
-			const prefixWidth = 3;
-			const textBudget = Math.max(1, innerWidth - prefixWidth - menuTriggerWidth - 1);
-			const clippedLabel = truncateToWidth(item.label, textBudget, GLYPH.ellipsis, false);
+			const clippedLabel = truncateToWidth(item.label, Math.max(1, innerWidth - 4), GLYPH.ellipsis, false);
 			const labelStyled = item.current
 				? theme.style("selectedOption", clippedLabel, { bg: "selectionBackground" })
-				: item.openTab !== null
-					? theme.fg("body", clippedLabel)
-					: theme.fg("secondaryDescription", clippedLabel);
-			let rowContent = `${prefix}${labelStyled}`;
-			if (showMenuAffordance) {
-				const used = prefixWidth + visibleWidth(clippedLabel);
-				const pad = Math.max(1, innerWidth - used - menuTriggerWidth);
-				rowContent = `${rowContent}${" ".repeat(pad)}${theme.fg("annotation", `${GLYPH.ellipsis} `)}`;
-			}
-			lines.push(frameRow(rowContent, innerWidth, border));
-			const target: SidebarRailMenuTarget = { kind: "project", id: item.dir };
-			const triggerStartX = showMenuAffordance ? Math.max(1, innerWidth - menuTriggerWidth) : innerWidth;
-			hits.push({
-				kind: "action",
-				y: rowY,
-				startX: 0,
-				endX: triggerStartX,
-				action: item.primaryAction,
-			});
-			if (showMenuAffordance) {
-				hits.push({
-					kind: "menu-trigger",
-					y: rowY,
-					startX: triggerStartX,
-					endX: innerWidth,
-					target,
-				});
-			}
-			hits.push({ kind: "row-context", y: rowY, startX: 0, endX: innerWidth, target });
+				: theme.fg("secondaryDescription", clippedLabel);
+			lines.push(frameRow(`${prefix}${labelStyled}`, innerWidth, border));
 			renderedProjects += 1;
-			if (sameMenuTarget(openMenu, target) && lines.length < bodyLimit) {
-				renderInlineMenuRows(item.menu, innerWidth, border, lines.length, bodyLimit, lines, hits);
-			}
 		}
 	}
 
@@ -517,10 +462,6 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	const reconcileOpenMenu = (snap: SidebarNavSnapshot): void => {
 		const target = openMenuTarget;
 		if (target === null || target.kind === "rail") return;
-		if (target.kind === "project") {
-			if (!snap.projects.some((project) => project.dir === target.id)) openMenuTarget = null;
-			return;
-		}
 		if (!snap.runs.some((run) => run.runId === target.id)) openMenuTarget = null;
 	};
 

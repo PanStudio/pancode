@@ -4,9 +4,8 @@
  * Shared Arena persistence, blind projection, Elo standings, and live NDJSON stream
  * reader over `.pancode/data/arena/` (schemaVersion 1).
  *
- * Pure `src/lib/` module: imports only Node builtins and `src/core/`, so both the
- * TUI overlay, the runner, and the lightweight mux pane viewer (`src/cli/arena-pane.ts`)
- * share one authoritative blind redactor, vote lock, and Elo calculation.
+ * Pure `src/lib/` module: imports only Node builtins and `src/core/`, so the TUI
+ * overlay and the runner share one authoritative blind redactor, vote lock, and Elo calculation.
  */
 import {
 	appendFileSync,

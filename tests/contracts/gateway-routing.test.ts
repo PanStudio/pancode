@@ -1083,8 +1083,8 @@ describe("gateway prompt", () => {
 				);
 
 				// Attached schema bytes, measured as the handoff did. Every direct tool
-				// this registry attaches is counted; panes needs a pane host and ask_user
-				// an interactive bridge, so neither is on this surface.
+				// this registry attaches is counted; ask_user needs an interactive
+				// bridge, so it is not on this surface.
 				const sizes = tools
 					.map((tool) => ({
 						name: tool.name,

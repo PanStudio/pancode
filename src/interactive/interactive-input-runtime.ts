@@ -171,7 +171,6 @@ export interface InteractiveInputRuntimeDeps {
 	cancelSelectedDispatch: () => void;
 	openInlineSteer?: () => void;
 	handleInlineSteerInput?: (data: string) => void;
-	focusSelectedPeer?: () => boolean;
 	cancelActiveEditorBash: () => boolean;
 	isStreaming: () => boolean;
 	cancelActiveRun: () => void;
@@ -383,7 +382,6 @@ function buildOverlayKeyDeps(
 			: {}),
 		...(deps.openInlineSteer ? { openInlineSteer: deps.openInlineSteer } : {}),
 		...(deps.handleInlineSteerInput ? { handleInlineSteerInput: deps.handleInlineSteerInput } : {}),
-		...(deps.focusSelectedPeer ? { focusSelectedPeer: deps.focusSelectedPeer } : {}),
 		confirmCancelSelectedDispatch: () => {
 			const board = deps.dispatchBoard;
 			if (board.armCancel === undefined || board.cancelArmed === undefined) return true;

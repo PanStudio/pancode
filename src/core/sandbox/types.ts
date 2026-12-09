@@ -87,7 +87,6 @@ export const SANDBOX_LAUNCHERS = [
 	"staging",
 	"mcp-stdio",
 	"extension-binary",
-	"extension-pane",
 	"yaml-hook",
 	"typed-git",
 	"search",

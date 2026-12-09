@@ -18,7 +18,6 @@ interface ExtensionSurfaceEntry {
 	readonly version: number;
 	readonly status?: ExtensionStatus;
 	readonly band?: View;
-	readonly dock?: View;
 	/** Present while the operator has this extension's panel open. */
 	readonly panel?: ExtensionPanelV2;
 	/** Kept while the workspace is inactive, so entering shows the latest. */
@@ -42,7 +41,6 @@ export type ExtensionSurfaceEvent =
 	| { kind: "card"; extensionId: string; view: View }
 	| { kind: "toast"; extensionId: string; toast: ExtensionToast }
 	| { kind: "panel"; extensionId: string; panel: ExtensionPanelV2 }
-	| { kind: "dock"; extensionId: string; view: View }
 	| { kind: "interview"; extensionId: string; interview: Interview }
 	| { kind: "prompt"; extensionId: string; prompt: { fill: string } | { submit: string } }
 	| { kind: "workspace"; previous: ActiveExtensionWorkspace | null; active: ActiveExtensionWorkspace | null };
@@ -97,7 +95,7 @@ export class ExtensionSurfaceModel {
 		const next: Mutable<ExtensionSurfaceEntry> = { ...(previous ?? { version: 0, islands: [] }), regions };
 		let changed = false;
 		const events: Array<ExtensionSurfaceEvent | null> = [];
-		const assign = <K extends "status" | "band" | "dock">(key: K, value: ExtensionSurfaceEntry[K] | null | undefined) => {
+		const assign = <K extends "status" | "band">(key: K, value: ExtensionSurfaceEntry[K] | null | undefined) => {
 			if (value === undefined) return;
 			changed = true;
 			if (value === null) delete next[key];
@@ -105,11 +103,6 @@ export class ExtensionSurfaceModel {
 		};
 		assign("status", output.status);
 		assign("band", output.band);
-		if (output.dock !== undefined) {
-			// A dock is a pane the operator opens; until then a dock view is only kept.
-			assign("dock", output.dock);
-			if (output.dock !== null && operator) events.push({ kind: "dock", extensionId, view: output.dock });
-		}
 		for (const region of REGIONS) {
 			const value = output.regions?.[region];
 			if (value === undefined) continue;

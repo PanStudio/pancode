@@ -16,7 +16,6 @@ import type { SafetyDecision } from "../../domains/safety/contract.js";
 import type { OperatorDefaultScope, OperatorYoloScope } from "../../domains/safety/policy-engine.js";
 import { operatorOnlyAsk } from "../../domains/safety/safety-judge.js";
 import { type AutonomyLevel, DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
-import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
 import type { ToolSpec } from "../tool-spec.js";
 import { applyRegisteredToolClassification } from "./call-prep.js";
 import type { HostEffectCall, RegistryDeps, ToolInvokeOptions, ToolRegistry } from "./contract.js";
@@ -264,29 +263,6 @@ export function createOperatorScopes(reg: RegistryScope) {
 			sourceCall,
 		);
 	};
-	const paneCommandSandboxPolicy = (
-		workspace: string,
-		options?: { readOnly?: boolean },
-	): MainSandboxPolicy | { refused: string } => {
-		const state = deps.sandboxState?.();
-		if (state?.mode === "off") {
-			return { refused: "command panes require the OS sandbox (safety.sandbox is off)" };
-		}
-		const readOnly = deps.readOnly === true || options?.readOnly === true;
-		const containment = deps.containment?.();
-		const hasSandbox = readOnly ? containment?.readOnlySandbox === true : containment?.sandbox === true;
-		if (!hasSandbox) {
-			return { refused: "command panes require the OS sandbox, which is not available on this host" };
-		}
-		return shellSandboxPolicy(
-			{
-				workspace,
-				scratchRoots: effectiveScratchRoots(deps.scratchRoots?.() ?? [], workspace),
-				...(readOnly ? { readOnly: true as const } : {}),
-			},
-			undefined,
-		);
-	};
 	/**
 	 * True yolo for this registry's calls (#407): the operator's session at
 	 * yolo, or a worker whose permit inherited it. Admission decides the net;
@@ -306,7 +282,6 @@ export function createOperatorScopes(reg: RegistryScope) {
 		admitJobCommands,
 		jobNeedsContainment,
 		shellSandboxPolicy,
-		paneCommandSandboxPolicy,
 		trueYolo,
 	};
 }

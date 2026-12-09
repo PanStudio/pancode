@@ -988,7 +988,6 @@ describe("slash-model", () => {
 			notice("/quit", {}),
 			"In the terminal, /quit exits PanCode. On the desktop, close this session from the session menu or close the window.",
 		);
-		assert.equal(notice("/panes", {}), "/panes is a terminal command and has no equivalent in PanCode on the desktop.");
 	});
 
 	test("the slash list offers what this task can serve under Also works, after everything it lists itself", () => {
@@ -999,7 +998,7 @@ describe("slash-model", () => {
 		for (const name of ["compact", "init", "model", "new", "help", "rename", "cost"])
 			assert.ok(names.includes(name), name);
 		assert.ok(!names.includes("status"), "the catalog's status is listed as the catalog's");
-		assert.ok(!names.includes("quit") && !names.includes("panes"), "a notice is not something to pick");
+		assert.ok(!names.includes("quit") && !names.includes("upgrade"), "a notice is not something to pick");
 		assert.ok(!names.some((name) => listed.some((entry) => entry.name === name)), "no name is listed twice");
 		const bare = aliasEntries(facts({ capabilities: { commands: true } as never, paneAvailable: false }), []).map(
 			(entry) => entry.name,
@@ -1051,7 +1050,7 @@ describe("slash-model", () => {
 		for (const name of ["btw", "draft", "reload", "views", "trust"])
 			assert.equal(resolveAlias(`/${name}`, bare)?.alias.target.kind, "notice", name);
 		// Every terminal-only name is a notice, never a prompt.
-		for (const name of ["restart", "upgrade", "panes"])
+		for (const name of ["restart", "upgrade"])
 			assert.equal(resolveAlias(`/${name}`, full)?.alias.target.kind, "notice", name);
 		assert.ok(!SLASH_ALIASES.some((spec) => spec.names.includes("files") && spec.target.kind === "notice"));
 	});

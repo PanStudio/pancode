@@ -24,7 +24,7 @@
  * run reads its whole feed.
  */
 
-import { closeSync, constants, openSync, readdirSync, readSync, rmSync, statSync } from "node:fs";
+import { closeSync, constants, openSync, readSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { unlinkedStateDirectory } from "../../core/state-boundary.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -79,29 +79,6 @@ function runStateDirectory(stateDir: string, runId: string): string {
 /** One run's feed file. */
 export function runFeedPath(runId: string, stateDir: string = pancodeStateDir()): string {
 	return join(runStateDirectory(stateDir, runId), RUN_FEED_FILE);
-}
-
-/** The run whose display feed was written most recently, for `/panes open logs` (#434). */
-export function newestRunFeedRunId(stateDir: string = pancodeStateDir()): string | null {
-	if (stateRootRemoved()) return null;
-	let names: string[];
-	try {
-		names = readdirSync(join(stateDir, "runs"));
-	} catch {
-		return null;
-	}
-	let newest: { runId: string; at: number } | null = null;
-	for (const runId of names) {
-		if (!isSafeRunId(runId)) continue;
-		try {
-			const stats = statSync(runFeedPath(runId, stateDir), { throwIfNoEntry: false });
-			if (stats === undefined || !stats.isFile()) continue;
-			if (newest === null || stats.mtimeMs > newest.at) newest = { runId, at: stats.mtimeMs };
-		} catch {
-			// A run pruned while the directory is scanned has no feed to follow (#434).
-		}
-	}
-	return newest?.runId ?? null;
 }
 
 /** Remove the feeds of runs that left the ledger ring; recordings beside them keep their own authority. */

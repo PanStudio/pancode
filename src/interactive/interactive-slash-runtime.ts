@@ -13,7 +13,6 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { ExtensionsContract } from "../domains/extensions/index.js";
 import type { HubContract } from "../domains/hub/index.js";
 import type { installSkill } from "../domains/hub/skills/marketplace.js";
-import type { PanesOperations } from "../domains/panes/operations.js";
 import {
 	type ProvidersContract,
 	type ResolvedThinkingCapability,
@@ -213,8 +212,6 @@ export interface InteractiveSlashRuntimeDeps {
 	seedTaskMemory?: () => TaskMemorySeedCommandResult;
 	openBoard?: SlashCommandContext["openBoard"];
 	openView: (filter?: string) => void;
-	/** Pane-layer operations behind `/panes`. Absent when the mux resolved to `none`. */
-	panes?: PanesOperations;
 	/** The attach socket behind `/attach`. Absent outside the interactive terminal. */
 	attach?: AttachOperations;
 	/** The shared job control behind `/loop`. Absent where no session-owned job host exists. */

@@ -1,45 +1,36 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The terminal's side of an extension's pane and global keys. A package's
- * pane shares the dock slot with the View dock; its keys yield to every
- * PanCode binding and leader letter, and are pressed through the same gate
- * as the pane's taps, so a double press means the same thing from either.
+ * The terminal's side of an extension's global keys. They yield to every
+ * PanCode binding and leader letter; a second press of the same key within
+ * the gate's window is the double press.
  */
 import type { ExtensionUiAction } from "@pancode/sdk/extension";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
 import { PANCODE_APP_KEYBINDINGS, PANCODE_KEYBINDINGS } from "../../domains/config/keybindings.js";
 import type { OperatorExtensions } from "../../domains/extensions/operator-extensions.js";
 import { extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
+import { createKeyGate } from "../../domains/extensions/services/key-gate.js";
 import {
 	type ExtensionKeyBinding,
 	type ExtensionKeyClaims,
 	resolveExtensionKeys,
 } from "../../domains/extensions/services/keys.js";
-import { createExtensionPaneHost, type ExtensionPaneHost } from "../../domains/extensions/services/pane.js";
-import type { MuxContract } from "../../domains/panes/contract.js";
 import type { Keybinding, KeyId } from "../../engine/tui.js";
-import { createDockKeyGate } from "../../lib/panes/dock-keys.js";
 import type { PancodeKeybindingManager } from "../keybinding-manager.js";
-import { createExtensionDockHost, type ExtensionDockHost } from "./extension-dock.js";
 import { WORKSPACE_FOCUS_KEY, WORKSPACE_LEAVE_KEY } from "./registry.js";
 
 type LeaderEntry = { key: string; label: string; run: () => void };
 
-export interface ExtensionPaneKeysDeps {
-	/** Absent outside herdr: no pane host, and a key presses its action directly. */
-	mux: MuxContract | undefined;
+export interface ExtensionKeysDeps {
 	/** Read late: the operator and the key manager are built after this. */
 	operator: () => OperatorExtensions | undefined;
 	keybindings: () => PancodeKeybindingManager;
 	notify: (level: NotificationLevel, text: string, key?: string) => void;
 }
 
-export interface ExtensionPaneKeys {
-	readonly pane: ExtensionPaneHost | undefined;
+export interface ExtensionKeys {
 	press(extensionId: string, action: ExtensionUiAction): void;
-	/** The View dock, which yields the shared slot to a pane and which a pane closes to take it. */
-	viewDock(deps: Omit<Parameters<typeof createExtensionDockHost>[0], "yieldSlot">): ExtensionDockHost;
 	/** Settles the declared keys now; a refusal is said once per session. */
 	bindings(): ExtensionKeyBinding[];
 	/** The input runtime's hooks: the workspace's leader entries then each bound key's letter, and the keys themselves. */
@@ -75,10 +66,9 @@ export function settleExtensionKeys(
 	return resolveExtensionKeys(claims, taken, letters);
 }
 
-export function createExtensionPaneKeys(deps: ExtensionPaneKeysDeps): ExtensionPaneKeys {
-	let viewDock: ExtensionDockHost | undefined;
+export function createExtensionKeys(deps: ExtensionKeysDeps): ExtensionKeys {
 	const refused = new Set<string>();
-	const gate = createDockKeyGate();
+	const gate = createKeyGate();
 	const press = (extensionId: string, action: ExtensionUiAction): void => {
 		void deps
 			.operator()
@@ -90,21 +80,6 @@ export function createExtensionPaneKeys(deps: ExtensionPaneKeysDeps): ExtensionP
 				),
 			);
 	};
-	const mux = deps.mux;
-	const pane = mux
-		? createExtensionPaneHost({
-				mux: () => mux,
-				press,
-				changed: (extensionId, change) =>
-					deps.operator()?.observeExtension(extensionId, { event: "pane_changed", ...change }),
-				closeViewDock: async () => {
-					await viewDock?.close();
-					return !mux.docks().some((dock) => dock.slot === "extension");
-				},
-				log: (message) => deps.notify("warning", message, "operator-extensions:pane"),
-				gate,
-			})
-		: undefined;
 	const bindings = (): ExtensionKeyBinding[] => {
 		const claims = deps.operator()?.keyClaims() ?? [];
 		if (claims.length === 0) return [];
@@ -122,20 +97,13 @@ export function createExtensionPaneKeys(deps: ExtensionPaneKeysDeps): ExtensionP
 		return settled.bound;
 	};
 	const pressKey = (binding: ExtensionKeyBinding): void => {
-		if (pane) pane.key(binding.extensionId, binding.action);
-		else
-			void gate.press(`${binding.extensionId}\0${binding.action}`, {
-				single: () => press(binding.extensionId, { id: binding.action, source: "key", key: "tap" }),
-				double: () => press(binding.extensionId, { id: binding.action, source: "key", key: "double" }),
-			});
+		void gate.press(`${binding.extensionId}\0${binding.action}`, {
+			single: () => press(binding.extensionId, { id: binding.action, source: "key", key: "tap" }),
+			double: () => press(binding.extensionId, { id: binding.action, source: "key", key: "double" }),
+		});
 	};
 	return {
-		pane,
 		press,
-		viewDock(dockDeps) {
-			viewDock = createExtensionDockHost({ ...dockDeps, ...(pane ? { yieldSlot: () => pane.yieldSlot() } : {}) });
-			return viewDock;
-		},
 		bindings,
 		inputHooks: (workspace) => ({
 			extraLeaderTargets: () => {

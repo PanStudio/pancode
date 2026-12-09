@@ -67,7 +67,6 @@ export interface InteropOverlayDeps {
 	report: () => InteropReport | null;
 	proposals: () => ReadonlyArray<InteropProposal>;
 	configured: () => ReadonlyArray<{ id: string; command: string; args: ReadonlyArray<string> }>;
-	paneAvailable?: boolean | null;
 	accept: (kind: InteropAgentId) => void;
 	decline: (kind: InteropAgentId) => void;
 	onClose: () => void;
@@ -139,12 +138,7 @@ function commandLine(command: string, args: ReadonlyArray<string>): string {
  * The launch modes a peer offers, one fact per mode: its status as a chip,
  * the reason, and the next step. Pure projection of the domain's answer.
  */
-function modeFacts(
-	id: InteropAgentId,
-	report: InteropReport | null,
-	configuredIds: ReadonlySet<string>,
-	paneAvailable: boolean | null,
-): Fact[] {
+function modeFacts(id: InteropAgentId, report: InteropReport | null, configuredIds: ReadonlySet<string>): Fact[] {
 	const kind = interopAgentKind(id);
 	const record = report?.agents.find((agent) => agent.kind === id);
 	if (!kind || !record) return [];
@@ -155,7 +149,6 @@ function modeFacts(
 		peerModeCapabilities(kind, record, {
 			configuredAcp: configuredIds.has(id),
 			configuredConnections: readSettings().connections,
-			paneAvailable,
 		}),
 	).map((mode) => ({
 		label: mode.mode,
@@ -180,8 +173,7 @@ function buildItems(deps: InteropOverlayDeps, settings: AdoptionSettings): ListO
 	const configuredAgents = displaySafe(deps.configured());
 	const proposals = displaySafe(deps.proposals());
 	const configuredIds = new Set(configuredAgents.map((agent) => agent.id));
-	const paneAvailable = deps.paneAvailable ?? null;
-	const modes = (id: InteropAgentId): Fact[] => modeFacts(id, report, configuredIds, paneAvailable);
+	const modes = (id: InteropAgentId): Fact[] => modeFacts(id, report, configuredIds);
 	// The domain re-proposes a declined agent whose binary moved or changed
 	// version, so an agent that stands declined and is not proposed again is
 	// declined, whatever fingerprint the version probe computed this time.
@@ -621,14 +613,13 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 	const settings: AdoptionSettings = { scope: "user", filter: undefined };
 	const surface = ctx.interop;
 	const deps: InteropOverlayDeps = surface
-		? { ...surface, paneAvailable: ctx.panes?.status().available ?? false, onClose }
+		? { ...surface, onClose }
 		: {
 				report: () => null,
 				proposals: () => [],
 				configured: () => [],
 				accept: () => {},
 				decline: () => {},
-				paneAvailable: false,
 				onClose,
 			};
 	const originalReport = deps.report;

@@ -154,7 +154,6 @@ export function createAppEditor(scope: ApplicationScope) {
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
 		isFooterExpanded: () => footer.isExpanded(),
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
-		onDispatchBoardTick: () => scope.appPresentation.agentsPeers.refresh(),
 		pollDispatchFeed: () => scope.appPresentation.dispatchBoard.pollLiveFeed(),
 		isDispatchTakeoverActive: () => scope.appPresentation.dispatchBoard.takeoverActive(),
 	});

@@ -11,21 +11,15 @@ import { mainShellContained, mainShellSandboxSettings } from "../../core/sandbox
 import { emitApproval } from "../../core/telemetry/approvals.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import { parseMcpConfigText } from "../../domains/mcp/index.js";
 import type { MiddlewareContract } from "../../domains/middleware/contract.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/tool-choice-control.js";
-import type { MuxContract } from "../../domains/panes/contract.js";
 import { reportWiring } from "../../domains/report/wiring.js";
 import { type AutonomyWindow, describeOpenDecision } from "../../domains/safety/autonomy-window.js";
 import type { SafetyContract } from "../../domains/safety/contract.js";
 import type { EscapeScopeLedger } from "../../domains/safety/escape-scope.js";
 import type { GitHookDriftGuard } from "../../domains/safety/hook-drift.js";
-import {
-	type FlowRestrictionSet,
-	flowUnmediatedAgentRefusal,
-	isFlowRestrictionSet,
-} from "../../domains/safety/index.js";
+import { type FlowRestrictionSet, isFlowRestrictionSet } from "../../domains/safety/index.js";
 import { createStandingChecks } from "../../domains/safety/observed-checks.js";
 import type { ProtectedArtifactsRegistration } from "../../domains/safety/protected-artifacts-registration.js";
 import type { SafetyJudgeSeat } from "../../domains/safety/safety-judge.js";
@@ -136,7 +130,6 @@ interface BootRegistryInput {
 	activePathEntries: () => readonly SessionEntry[];
 	autonomyWindow: AutonomyWindow;
 	bus: TelemetryHub;
-	dispatch: DispatchContract;
 	flowLedger: ReturnType<typeof createFlowLedger>;
 	flowPort: {
 		carried: () => FlowRestrictionSet | null;
@@ -147,7 +140,6 @@ interface BootRegistryInput {
 	loopGuard: ReturnType<typeof createLoopGuardRegistration>;
 	middleware: MiddlewareContract;
 	middlewareToolChoice: MiddlewareToolChoiceControl;
-	mux: MuxContract | undefined;
 	operatorReturned: () => void;
 	options: BootOptions;
 	protectedArtifactsGuard: ProtectedArtifactsRegistration;
@@ -158,13 +150,12 @@ interface BootRegistryInput {
 	session: SessionContract | undefined;
 	sessionCodeConsent: SessionCodeConsent;
 	unattendedYolo: () => boolean;
-	withPanes: typeof import("../with-panes.js") | null;
 	cells: BootRegistryCells;
 }
 
 /**
  * Stage P8: the main tool registry and its permission bridge, the ask_user and report seams, the task and decision
- * boards with their run links, dispatch backgrounding, and the panes runtime.
+ * boards with their run links, and dispatch backgrounding.
  */
 export function buildBootRegistry(stageInput: BootRegistryInput) {
 	const {
@@ -173,14 +164,12 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		activePathEntries,
 		autonomyWindow,
 		bus,
-		dispatch,
 		flowLedger,
 		flowPort,
 		hookDrift,
 		loopGuard,
 		middleware,
 		middlewareToolChoice,
-		mux,
 		operatorReturned,
 		options,
 		protectedArtifactsGuard,
@@ -191,7 +180,6 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		session,
 		sessionCodeConsent,
 		unattendedYolo,
-		withPanes,
 	} = stageInput;
 	const { cells } = stageInput;
 	// Sessions whose snapshot start-of-session prune has run in this process.
@@ -410,26 +398,10 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	// Operator-initiated backgrounding is a TUI affordance: the registry is the
 	// one object the dispatch tool and the keypress both hold.
 	const dispatchBackground = createDispatchBackgroundRegistry();
-	// One `PanesOperations` instance drives both the `panes` tool and the
-	// `/panes` slash command, so the model and the operator cannot be told
-	// different things about the same pane. Model tool registration below
-	// remains gated on a live pane host.
-	const panes =
-		withPanes && mux
-			? withPanes.createPanesRuntime({
-					mux,
-					getSettings: () => cells.getCurrentSettings(),
-					getDispatchSnapshot: () => dispatch.snapshot(),
-					resolveCommandSandboxPolicy: (cwd, opts) => toolRegistry.paneCommandSandboxPolicy(cwd, opts),
-					agentRefusal: () => flowUnmediatedAgentRefusal(flowLedger.policy(), null),
-					getCwd: () => process.cwd(),
-				})
-			: null;
 	return {
 		askUserBridge,
 		decisionBoard,
 		dispatchBackground,
-		panes,
 		reportSession,
 		taskBoard,
 		toolRegistry,

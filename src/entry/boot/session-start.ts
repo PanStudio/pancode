@@ -111,7 +111,6 @@ export async function startBootSession(input: BootSessionInput) {
 	const agents = result.getContract("agents");
 	const resources = result.getContract("hub");
 	const extensions = result.getContract("extensions");
-	const mux = result.getContract("panes");
 	const contextDomain = result.getContract("context");
 	const interop = result.getContract("interop");
 	const initialNotices = interactive
@@ -141,7 +140,6 @@ export async function startBootSession(input: BootSessionInput) {
 		interop,
 		middleware,
 		middlewareRegistrar,
-		mux,
 		prompts,
 		resources,
 		safety,

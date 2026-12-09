@@ -12,7 +12,7 @@ import type {
 	WorkspaceRegion,
 } from "../extension/public-api-v2.js";
 
-export type ExtensionSlot = "status" | "band" | "card" | "toast" | "panel" | "dock" | "interview";
+export type ExtensionSlot = "status" | "band" | "card" | "toast" | "panel" | "interview";
 
 export interface ExtensionCommandDeclarationV2 {
 	name: string;
@@ -99,8 +99,7 @@ export interface ExtensionBinaryDownload {
 
 /**
  * A third-party program at one version, downloaded and verified at install and
- * run by the host outside the runtime sandbox, only through `ctx.binaries` and
- * `ctx.pane`. Only the pinned copy runs, never a program of the same name on PATH.
+ * run by the host outside the runtime sandbox, only through `ctx.binaries`. Only the pinned copy runs, never a program of the same name on PATH.
  */
 export interface ExtensionBinaryDeclaration {
 	name: string;
@@ -223,8 +222,6 @@ export interface ExtensionRunsServiceDeclaration {
 
 export interface ExtensionServicesDeclaration {
 	embedding: boolean;
-	/** One terminal pane in the host's dock, running a declared binary. */
-	pane?: boolean;
 	model?: ExtensionModelServiceDeclaration;
 	store?: ExtensionStoreServiceDeclaration;
 	/** Headless `pancode run` processes, reached from commands and actions only. */

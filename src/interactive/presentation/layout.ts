@@ -28,11 +28,7 @@ export function createPresentationLayout(
 	const { banner, chatPanel, dispatchBoardStore, followUpQueuePanel, renderTrace, settings } = scope.panelsStage;
 	const { editor } = scope.editorStage;
 	const dispatchBoard = factories.createDispatchBoardView(
-		() => {
-			const peerRows = deps.getPeerRows?.() ?? [];
-			const runRows = dispatchBoardStore.rows();
-			return peerRows.length === 0 ? runRows : [...runRows, ...peerRows];
-		},
+		() => dispatchBoardStore.rows(),
 		() => scope.telemetrySnapshot,
 		{ failureReview: scope.factsStage.fleetBand, ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) },
 	);

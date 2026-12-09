@@ -49,7 +49,6 @@ export type OverlayLifecycleApplicationDeps = Pick<
 	| "systemOne"
 	| "systemOneControl"
 	| "interop"
-	| "mux"
 	| "telemetry"
 	| "onContextClear"
 	| "onForkSession"
@@ -599,7 +598,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.fleetPlans ? { fleetPlans: deps.fleetPlans } : {}),
 		...(deps.app.fleetRuns ? { fleetRuns: deps.app.fleetRuns } : {}),
 		providers: deps.app.providers,
-		mux: deps.app.mux ?? null,
 	});
 
 	// The report host and the domain behind it load on the first /report, never at boot.

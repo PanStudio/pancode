@@ -100,8 +100,6 @@ export interface InteractivePresentationDeps {
 	extensionCommands?: import("./slash-autocomplete.js").SlashAutocompleteOptions["extensionCommands"];
 	/** Live count of hooks activated on ready, non-failed extension runtimes. */
 	getActiveExtensionHookCount?: () => number;
-	/** Session facts that dim or omit palette rows, such as `/panes` without a pane host. */
-	commandUnavailable?: (command: string) => string | undefined;
 	commandHidden?: (command: string) => boolean;
 	/** What an active extension workspace draws in place of the host's parts. */
 	workspaceSurfaces?: WorkspaceSurfaces;
@@ -159,8 +157,6 @@ export interface InteractivePresentationDeps {
 	getApprovalSteerTarget?: () => { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
 	/** The overlay holding the keyboard, so a dock can stop naming composer keys while it does. */
 	getOverlayState?: () => string;
-	/** Interactive coding-peer pane rows projected into the Agents hub; empty when panes are off. */
-	getPeerRows?: () => ReadonlyArray<import("./dispatch-row-model.js").DispatchBoardRow>;
 	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */
 	getPermissionInspection?: () => import("./permission-hint.js").PermissionInspectionHint;
 	/** Whether that prompt's terms are open, so the rail's Esc says it hides them rather than denying. */

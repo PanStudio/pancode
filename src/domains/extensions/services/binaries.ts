@@ -238,7 +238,7 @@ export function parsePackBinaryRun(
 	};
 }
 
-export function parseBinaryArgs(value: unknown): string[] {
+function parseBinaryArgs(value: unknown): string[] {
 	const args = value ?? [];
 	if (!Array.isArray(args) || args.length > BINARY_RUN_LIMITS.args)
 		throw new Error(`binary arguments must be a list of at most ${BINARY_RUN_LIMITS.args} strings`);
@@ -248,7 +248,7 @@ export function parseBinaryArgs(value: unknown): string[] {
 	return args as string[];
 }
 
-export function parseBinaryEnv(value: unknown, binary: ExtensionBinaryDeclaration): Record<string, string> {
+function parseBinaryEnv(value: unknown, binary: ExtensionBinaryDeclaration): Record<string, string> {
 	if (value === undefined) return {};
 	if (value === null || typeof value !== "object" || Array.isArray(value))
 		throw new Error("binary environment must be an object");

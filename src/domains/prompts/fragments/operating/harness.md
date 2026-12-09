@@ -24,10 +24,6 @@ surfaces: [attended, headless]
   prose what it claims: spot-check what matters before you repeat it as fact.
 - {job} Waiting on something outside this turn (CI, a batch job, a long build): create a `job` that polls a
   command and wakes you when its output matches. Do not sleep or poll in the shell.
-- {panes} A process that must keep running (a server, a watcher, another agent) or a new tab in this window (including another PanCode/Panos session): `panes`, not a backgrounded
-  shell.
-- {peers} Another installed agent (see Peers in Catalogs) can take a second opinion or a task that suits it:
-  dispatch with its connection, or hand it a brief in a pane.
 - Memory holds lessons from earlier sessions in this repository that the operator or the harness approved; they
   bind like project instructions. {memory_recall} `memory_recall` searches the rest when a task resembles earlier
   work. You do not write memory: the harness proposes a lesson from what your tools recorded.

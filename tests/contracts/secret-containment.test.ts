@@ -2556,7 +2556,6 @@ describe("URL userinfo hold", () => {
 		for (const [tool, text, details] of [
 			["monitor", collect, { timedOut: true, waitedMs: 5 }],
 			["monitor", collect, { outcome: "failed", exitCode: 137, timedOut: true, waitedMs: 5 }],
-			["panes", `Local: ${url}\n\nwaited`, { action: "wait", state: "running", timedOut: true }],
 		] as const)
 			strictEqual(
 				plainRows(finishedToolPanel(tool, text, { details, isError: false })).includes(url),

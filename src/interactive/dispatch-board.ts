@@ -468,35 +468,8 @@ function tableWindowLines(
 }
 
 const NO_FLEET_RUNS = "No active agents or runs in this session.";
-const WORKER_LIST_NOTE =
-	"Workers, collectives, and coding peers appear here grouped by Needs input, Running, and Completed.";
+const WORKER_LIST_NOTE = "Workers and collectives appear here grouped by Needs input, Running, and Completed.";
 const START_RUN_COMMAND = "/run <agent> <task>";
-
-function peerDetailLines(theme: PancodeTheme, row: DispatchBoardRow, width: number): string[] {
-	const peer = row.peer;
-	if (peer === undefined) return [];
-	const stateText =
-		peer.state === "blocked"
-			? theme.fg("attention", "needs input in peer pane")
-			: peer.state === "idle"
-				? theme.fg("annotation", "idle")
-				: theme.fg("action", "running");
-	const actions = peer.state === "blocked" ? "[f] focus pane" : `[Space] prompt${SEP}[f] focus pane`;
-	return [
-		cardUnitsLine(
-			theme,
-			"peer",
-			[
-				theme.fg("body", sanitizeCallTargetText(peer.label)),
-				...(peer.agent ? [theme.fg("footerIdentity", sanitizeCallTargetText(peer.agent))] : []),
-			],
-			width,
-		),
-		cardUnitsLine(theme, "state", [stateText], width),
-		cardUnitsLine(theme, "pane", [theme.fg("annotation", sanitizeCallTargetText(peer.paneId))], width),
-		cardUnitsLine(theme, "actions", [theme.fg("keyboardHint", actions)], width),
-	];
-}
 
 function emptyFleetPage(theme: PancodeTheme, width: number, rows: number): string[] {
 	const ink = onRaisedTheme(theme);
@@ -624,16 +597,6 @@ function formatDispatchBoardBody(
 			};
 		}
 		const row = item.row;
-		if (row.peer !== undefined) {
-			return {
-				title: runRuleTitle(row),
-				meta: `${stripPaint(runStatusCell(theme, row, undefined, factsWidth))} ${GLYPH.sep} ${formatElapsed(row.elapsedMs)}`,
-				runId: row.runId,
-				body: peerDetailLines(theme, row, factsWidth),
-				hidden: 0,
-				plan: true,
-			};
-		}
 		const evidence = deriveRunEvidenceState(telemetry, row.runId);
 		const load =
 			row.endpoint === undefined
@@ -794,7 +757,6 @@ type InlineSteerInputOutcome =
 	| {
 			kind: "target-gone";
 			label: string;
-			targetKind: "worker" | "peer";
 			runId: string;
 			message: string;
 			alreadyNotified: boolean;
@@ -912,11 +874,6 @@ export function dispatchBoardHintEntries(
 	const entries: HintEntry[] = [...boardWide, { key: GLYPH.upDown, verb: "select" }];
 	const steerable = isDispatchBoardRowSteerable(row);
 	const canSteerInline = steerable && board.canOpenInlineSteer?.() !== false;
-	if (row.peer !== undefined) {
-		entries.push({ key: "f", verb: "focus pane", short: "focus", critical: row.peer.state === "blocked" });
-		if (canSteerInline) entries.push({ key: "Space", verb: "prompt", critical: true });
-		return entries;
-	}
 	// Enter goes one layer in: the run's detail, then its live stream. A run that can take a message leads with steer and
 	// cancel; otherwise detail is what is left to read. A council's detail is its members' answers, a plan's its steps.
 	if (!board.detailExpanded())
@@ -963,12 +920,11 @@ function droppedKeyRows(entries: ReadonlyArray<HintEntry>, width: number, esc: H
 }
 
 type InlineSteerState =
-	| { status: "active"; row: DispatchBoardRow; label: string; kind: "worker" | "peer" }
+	| { status: "active"; row: DispatchBoardRow; label: string }
 	| {
 			status: "target-gone";
 			row: DispatchBoardRow;
 			label: string;
-			kind: "worker" | "peer";
 			message: string;
 			notified: boolean;
 	  }
@@ -985,7 +941,7 @@ function renderShortBoardFallback(
 		const note =
 			inlineSteer.status === "target-gone"
 				? `${inlineSteer.message}${SEP}[Esc] dismiss`
-				: `Enlarge terminal to send ${inlineSteer.kind === "peer" ? "prompt" : "steer"}${SEP}[Esc] cancel`;
+				: `Enlarge terminal to send steer${SEP}[Esc] cancel`;
 		return [truncateToWidth(` ${theme.fg("warning", note)}`, width, GLYPH.ellipsis, false)];
 	}
 	const count = `${currentRows.length} ${currentRows.length === 1 ? "agent" : "agents"}`;
@@ -1003,8 +959,7 @@ function renderInlineSteerBarLines(inlineSteer: InlineSteerState, inlineInput: I
 			truncateToWidth(` ${theme.fg("warning", note)}`, width, GLYPH.ellipsis, false),
 		];
 	}
-	const verb = inlineSteer.kind === "peer" ? "Prompt" : "Steer";
-	const lead = `${verb} ${sanitizeCallTargetText(inlineSteer.label)} ${GLYPH.crumb} `;
+	const lead = `Steer ${sanitizeCallTargetText(inlineSteer.label)} ${GLYPH.crumb} `;
 	const paintedLead = theme.fg("selectedOption", lead);
 	const inputWidth = Math.max(8, width - visibleWidth(lead));
 	const inputLine = inlineInput.render(inputWidth)[0] ?? "";
@@ -1111,7 +1066,6 @@ export function createDispatchBoardView(
 		const target = inlineSteer;
 		const match = currentRows.find((row) => row.runId === target.row.runId);
 		if (match === undefined) return null;
-		if (target.kind === "peer" && match.peer?.paneId !== target.row.peer?.paneId) return null;
 		return isDispatchBoardRowSteerable(match) ? match : null;
 	};
 
@@ -1137,21 +1091,15 @@ export function createDispatchBoardView(
 		if (findLiveInlineTarget(currentRows) !== null) return;
 		const target = inlineSteer;
 		const match = currentRows.find((row) => row.runId === target.row.runId);
-		const samePeer = target.kind !== "peer" || match?.peer?.paneId === target.row.peer?.paneId;
 		const safeLabel = sanitizeCallTargetText(target.label);
 		const message =
-			target.kind === "peer"
-				? match === undefined || !samePeer
-					? `Peer ${safeLabel} closed; draft cancelled.`
-					: `Peer ${safeLabel} is waiting on input in its pane; draft cancelled.`
-				: match === undefined
-					? `Worker ${safeLabel} is no longer available; draft cancelled.`
-					: `Worker ${safeLabel} is no longer running; draft cancelled.`;
+			match === undefined
+				? `Worker ${safeLabel} is no longer available; draft cancelled.`
+				: `Worker ${safeLabel} is no longer running; draft cancelled.`;
 		inlineSteer = {
 			status: "target-gone",
 			row: target.row,
 			label: target.label,
-			kind: target.kind,
 			message,
 			notified: false,
 		};
@@ -1172,7 +1120,7 @@ export function createDispatchBoardView(
 		}
 		const previous = currentRows.find((row) => row.runId === selectedRunId);
 		const held = visibleRows.find((row) => row.runId === selectedRunId);
-		const isLive = (row: DispatchBoardRow): boolean => row.peer !== undefined || isDispatchBoardRowCancellable(row);
+		const isLive = (row: DispatchBoardRow): boolean => isDispatchBoardRowCancellable(row);
 		const live = chosen || (held !== undefined && isLive(held)) ? undefined : visibleRows.find(isLive);
 		const selected =
 			live ??
@@ -1242,7 +1190,7 @@ export function createDispatchBoardView(
 						? ""
 						: inlineSteer.status === "target-gone"
 							? `gone:${inlineSteer.row.runId}:${inlineSteer.message}`
-							: `active:${inlineSteer.row.runId}:${inlineSteer.kind}`;
+							: `active:${inlineSteer.row.runId}`;
 				const fallbackKey = `short|${safeWidth}|${budget}|${skinEpoch()}|${inlineShortKey}|${currentRows.map(rowSignature).join(";")}`;
 				renderedSelectedLine = null;
 				renderedInlineEndRow = null;
@@ -1272,7 +1220,7 @@ export function createDispatchBoardView(
 					? ""
 					: inlineSteer.status === "target-gone"
 						? `gone:${inlineSteer.row.runId}:${inlineSteer.message}`
-						: `active:${inlineSteer.row.runId}:${inlineSteer.row.peer?.paneId ?? ""}:${inlineInput.getValue()}`;
+						: `active:${inlineSteer.row.runId}:${inlineInput.getValue()}`;
 			const key = `${safeWidth}|${budget}|${selectedRunId}|${detailExpanded()}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
 			// The reveal animation reuses a layout, so its detail can come into view without a new one. A review drops the
 			// layout, because the unread note is part of it.
@@ -1455,8 +1403,7 @@ export function createDispatchBoardView(
 			inlineSteer = {
 				status: "active",
 				row,
-				label: row.peer?.label ?? row.agentId,
-				kind: row.peer !== undefined ? "peer" : "worker",
+				label: row.agentId,
 			};
 			inlineInput.setValue("");
 			inlineInput.focused = true;
@@ -1485,7 +1432,6 @@ export function createDispatchBoardView(
 				return {
 					kind: "target-gone",
 					label: inlineSteer.label,
-					targetKind: inlineSteer.kind,
 					runId: inlineSteer.row.runId,
 					message: inlineSteer.message,
 					alreadyNotified,

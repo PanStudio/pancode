@@ -4,16 +4,14 @@
  * Built-in Arena TUI canvas (`/arena`).
  *
  * Runs one prompt on 2 to 4 configured connection/models side by side in live
- * PanCode panes (both in-TUI split columns/grid and optional real PanCode mux
- * panes in an owned `"arena"` tab), keeps identities strictly blind until the
+ * in-TUI split columns or a grid, keeps identities strictly blind until the
  * operator votes, reveals model/duration/tokens/cost immediately on vote, and
  * tracks Elo standings over `.pancode/data/arena/`.
  */
 import type { NotificationLevel } from "../../core/views/notice-words.js";
-import type { MuxContract } from "../../domains/panes/contract.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
-import { Input, isKeyRelease, matchesKey, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { Input, isKeyRelease, matchesKey, wrapTextWithAnsi } from "../../engine/tui.js";
 import {
 	arenaMatchView,
 	choiceFitsMatch,
@@ -62,7 +60,6 @@ import {
 	renderStandingsLines,
 	zipArenaColumns,
 } from "./arena-model.js";
-import { type ArenaMuxPanesController, createArenaMuxPanesController } from "./arena-mux-panes.js";
 
 const LIVE_POLL_MS = 300;
 const DEFAULT_TIMEOUT_SECONDS = 600;
@@ -74,7 +71,6 @@ export interface ArenaOverlayDeps {
 	runner: ArenaRunner;
 	providers: ProvidersContract;
 	workspace: string;
-	mux: MuxContract | null;
 	initialRequest?: ArenaOpenRequest;
 	notify: (level: NotificationLevel, text: string, key?: string) => void;
 	onClose: () => void;
@@ -126,12 +122,10 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 	private newOptionCursor = 0;
 
 	private statusMessage: { level: "info" | "warn" | "error"; text: string } | null = null;
-	private readonly muxPanes: ArenaMuxPanesController;
 	private readonly unsubscribeRunner: () => void;
 	private readonly pollTimer: ReturnType<typeof setInterval>;
 
 	constructor(private readonly deps: ArenaOverlayDeps) {
-		this.muxPanes = createArenaMuxPanesController(deps.mux, () => deps.workspace);
 		this.contenderOptions = arenaContenderOptions(deps.providers.list());
 		const catalog = loadProjectVerifierCatalog(deps.workspace);
 		if (catalog.ok && catalog.source) {
@@ -398,9 +392,6 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 				? [{ key: vote === null ? "v" : "V", verb: vote === null ? "vote blind" : "revote", critical: true }]
 				: []),
 			...(isRunning ? [{ key: "x", verb: this.cancelArmed ? "confirm cancel" : "cancel", critical: true }] : []),
-			...(this.muxPanes.available()
-				? [{ key: "p", verb: this.muxPanes.isOpen() ? "reopen mux panes" : "open mux panes" }]
-				: []),
 			{ key: "n", verb: "new" },
 			{ key: "m", verb: "matches" },
 			{ key: "s", verb: "standings" },
@@ -429,14 +420,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 			tab("m", "Matches", this.screen === "matches"),
 			tab("s", "Standings", this.screen === "standings"),
 		].join("  ");
-		const right = this.muxPanes.available()
-			? theme.fg(
-					"guidance",
-					this.muxPanes.isOpen() ? `mux panes: ${this.muxPanes.layout()} ([L] layout, [P] close)` : "[p] open mux panes",
-				)
-			: "";
-		const gap = Math.max(2, width - visibleWidth(tabs) - visibleWidth(right));
-		return padAnsi(`${tabs}${" ".repeat(gap)}${right}`, width, GLYPH.ellipsis);
+		return padAnsi(tabs, width, GLYPH.ellipsis);
 	}
 
 	private renderArena(width: number, height: number): string[] {
@@ -1110,39 +1094,6 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 					this.deps.runner.cancel();
 				}
 			}
-		} else if (data === "p") {
-			void this.muxPanes.open(this.deps.runner.dataDir, match.id, count).then((result) => {
-				if (this.disposed) return;
-				if (result.ok) {
-					this.statusMessage = result.warning
-						? {
-								level: "warn",
-								text: `Opened ${result.count} blind panes in mux tab "arena" (arrange skipped: ${result.warning}).`,
-							}
-						: {
-								level: "info",
-								text: `Opened ${result.count} blind panes in mux tab "arena" (${result.layout}).`,
-							};
-					this.deps.notify("success", `arena: opened ${result.count} blind panes in tab "arena"`, "arena:mux");
-				} else {
-					this.statusMessage = { level: "warn", text: result.reason };
-				}
-				this.deps.requestRender();
-			});
-		} else if (data === "L" && this.muxPanes.isOpen()) {
-			void this.muxPanes.cycleLayout().then((result) => {
-				if (this.disposed) return;
-				this.statusMessage = result.ok
-					? { level: "info", text: `Rearranged "arena" tab to ${result.layout}.` }
-					: { level: "warn", text: result.reason };
-				this.deps.requestRender();
-			});
-		} else if (data === "P" && this.muxPanes.isOpen()) {
-			void this.muxPanes.close().then((closed) => {
-				if (this.disposed) return;
-				this.statusMessage = { level: "info", text: `Closed ${closed} arena mux pane(s).` };
-				this.deps.requestRender();
-			});
 		} else {
 			this.scrollFocusedPane(data);
 		}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * One call to an extension's pinned program, through `ctx.binaries` or `ctx.pane`: who may ask, read on every call,
+ * One call to an extension's pinned program, through `ctx.binaries`: who may ask, read on every call,
  * and the record each run or refusal leaves. Only a command, an action or an admitted tool call may start a program,
  * never in a read-only turn.
  */
@@ -12,12 +12,7 @@ import { runCommandVector } from "../../../core/safe-exec.js";
 import { type HostLaunchLabel, notConfinedLabel } from "../../../core/sandbox/host-launch.js";
 import { seamLaunchLabel, seamOrHostLaunch, settleHostLaunch } from "../../../core/sandbox/host-launch-record.js";
 import type { SandboxLaunchRecord } from "../../../core/sandbox/launch-record.js";
-import {
-	confinedIntegrationPolicy,
-	type MainSandboxPolicy,
-	optInLaunch,
-	planMainSandboxSpawn,
-} from "../../../core/sandbox/main-session.js";
+import { confinedIntegrationPolicy, type MainSandboxPolicy, optInLaunch } from "../../../core/sandbox/main-session.js";
 import { layeredMainHomeReads } from "../../../core/settings-layers.js";
 import { ownerTelemetryContext } from "../../../core/telemetry/context.js";
 import { telemetryHub } from "../../../core/telemetry/hub.js";
@@ -74,16 +69,11 @@ type PackLaunch = { label: HostLaunchLabel; policy?: MainSandboxPolicy } | { ref
  */
 export function packLaunch(
 	extensionId: string,
-	via: "run" | "pane",
 	confine: ReadonlyArray<string>,
 	workspace: string,
 	storeDir: string,
 ): PackLaunch {
-	const decided = optInLaunch(
-		via === "pane" ? "extension-pane" : "extension-binary",
-		`extension:${extensionId}`,
-		confine,
-	);
+	const decided = optInLaunch("extension-binary", `extension:${extensionId}`, confine);
 	if ("refused" in decided) return decided;
 	if (!decided.confined) return { label: decided.label };
 	return {
@@ -99,17 +89,6 @@ export function packLaunch(
 	};
 }
 
-/** A pane program's argv inside the sandbox, and the cleanup to run once the pane is gone; or why it cannot start. */
-export function confinedPaneArgv(
-	policy: MainSandboxPolicy,
-	argv: ReadonlyArray<string>,
-	cwd: string,
-): { argv: string[]; release: () => void } | { refused: string } {
-	const plan = planMainSandboxSpawn(policy, { argv: [...argv] }, cwd);
-	if (plan.kind === "refused") return { refused: plan.message };
-	return { argv: [plan.file, ...plan.args], release: plan.afterExit };
-}
-
 /** Who asks for a program, read when the call arrives: the request it serves and whether this turn is read-only. */
 export interface PackBinaryCaller {
 	owner: PackIdentity;
@@ -119,18 +98,17 @@ export interface PackBinaryCaller {
 	readOnly: boolean;
 }
 
-/** Why `ctx.binaries` or `ctx.pane` may not act for this request, or null. */
+/** Why `ctx.binaries` may not act for this request, or null. */
 function packBinaryRefusal(
-	service: "binaries" | "pane",
 	caller: Pick<PackBinaryCaller, "parent" | "readOnly">,
 ): { code: PackBinaryRefusalCode; reason: string } | null {
 	const parent = normalizeParent(caller.parent);
 	if (!BINARY_PARENTS.has(parent))
 		return {
 			code: "background-request",
-			reason: `ctx.${service} runs only from a command, an action or a tool call, not from ${PARENT_LABELS[parent] ?? `a ${parent} request`}`,
+			reason: `ctx.binaries runs only from a command, an action or a tool call, not from ${PARENT_LABELS[parent] ?? `a ${parent} request`}`,
 		};
-	if (caller.readOnly) return { code: "read-only", reason: `ctx.${service} is refused in a read-only turn` };
+	if (caller.readOnly) return { code: "read-only", reason: `ctx.binaries is refused in a read-only turn` };
 	return null;
 }
 
@@ -162,7 +140,6 @@ interface PackBinaryOutcome {
 function recordPackBinaryRun(
 	caller: PackBinaryCaller,
 	binary: ExtensionBinaryDeclaration,
-	via: "run" | "pane",
 	args: ReadonlyArray<string>,
 	result: PackBinaryOutcome,
 ): void {
@@ -182,7 +159,7 @@ function recordPackBinaryRun(
 				binary: binary.name,
 				version: binary.version,
 				...(sha256 !== undefined ? { sha256 } : {}),
-				via,
+				via: "run",
 				parent,
 				outcome: result.outcome,
 				...(result.reasonCode !== undefined ? { reasonCode: result.reasonCode } : {}),
@@ -198,7 +175,7 @@ function recordPackBinaryRun(
 	}
 	recordPackActivity({
 		owner,
-		kind: via === "pane" ? "binary:pane" : "binary:run",
+		kind: "binary:run",
 		outcome: result.outcome,
 		...(caller.sessionId !== null ? { sessionId: caller.sessionId } : {}),
 		details: {
@@ -218,14 +195,13 @@ function recordPackBinaryRun(
 function admitPackBinary(
 	extensionId: string,
 	binary: ExtensionBinaryDeclaration,
-	via: "run" | "pane",
 	args: ReadonlyArray<string>,
 	caller: PackBinaryCaller,
 	launch: PackLaunch,
 ): string {
-	const callerRefusal = packBinaryRefusal(via === "pane" ? "pane" : "binaries", caller);
+	const callerRefusal = packBinaryRefusal(caller);
 	if (callerRefusal !== null) {
-		recordPackBinaryRun(caller, binary, via, args, {
+		recordPackBinaryRun(caller, binary, args, {
 			outcome: "refused",
 			reasonCode: callerRefusal.code,
 			reason: callerRefusal.reason,
@@ -234,7 +210,7 @@ function admitPackBinary(
 	}
 	const resolved = packBinaryPath(extensionId, binary);
 	if ("reason" in resolved) {
-		recordPackBinaryRun(caller, binary, via, args, {
+		recordPackBinaryRun(caller, binary, args, {
 			outcome: "refused",
 			reasonCode: "not-installed",
 			reason: resolved.reason,
@@ -242,7 +218,7 @@ function admitPackBinary(
 		throw new Error(resolved.reason);
 	}
 	if ("refused" in launch) {
-		recordPackBinaryRun(caller, binary, via, args, {
+		recordPackBinaryRun(caller, binary, args, {
 			outcome: "refused",
 			reasonCode: "no-sandbox",
 			reason: launch.refused,
@@ -270,7 +246,7 @@ export async function runPackBinary(
 	const binary = binaries.find((entry) => entry.name === request.name);
 	if (!binary) throw new Error(`binary '${request.name}' is not declared`);
 	const launch = launchFor();
-	const binaryPath = admitPackBinary(extensionId, binary, "run", request.args, caller, launch);
+	const binaryPath = admitPackBinary(extensionId, binary, request.args, caller, launch);
 	const { label, policy } = launch as Exclude<PackLaunch, { refused: string }>;
 	const started = performance.now();
 	let result: Awaited<ReturnType<typeof runCommandVector>>;
@@ -286,7 +262,7 @@ export async function runPackBinary(
 			...(signal ? { signal } : {}),
 		});
 	} catch (error) {
-		recordPackBinaryRun(caller, binary, "run", request.args, {
+		recordPackBinaryRun(caller, binary, request.args, {
 			outcome: "failed",
 			launch: settleHostLaunch(label, { outcome: "launch-failed" }),
 			durationMs: performance.now() - started,
@@ -294,7 +270,7 @@ export async function runPackBinary(
 		});
 		throw error;
 	}
-	recordPackBinaryRun(caller, binary, "run", request.args, {
+	recordPackBinaryRun(caller, binary, request.args, {
 		outcome: result.timedOut ? "timeout" : result.exitCode === 0 ? "ok" : "failed",
 		launch: seamOrHostLaunch(result.sandbox, label, result),
 		exitCode: result.exitCode,
@@ -307,49 +283,4 @@ export async function runPackBinary(
 		stdout: capText(result.stdout),
 		stderr: capText(result.stderr),
 	};
-}
-
-/**
- * One `ctx.pane` call for this caller. Every op is checked against the caller; an `open`, which starts the pinned
- * program in the pane, is journaled with its outcome and where it ran, as is any refusal. `call` gets the
- * policy a confined program's pane runs under.
- */
-export async function servePackPane(
-	extensionId: string,
-	binaries: ReadonlyArray<ExtensionBinaryDeclaration>,
-	op: string,
-	payload: unknown,
-	caller: PackBinaryCaller,
-	call: (policy?: MainSandboxPolicy) => Promise<unknown>,
-	launchFor: () => PackLaunch = () => ({ label: notConfinedLabel("extension-pane", `extension:${extensionId}`) }),
-): Promise<unknown> {
-	const raw = payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
-	const binary = op === "open" ? binaries.find((entry) => entry.name === raw.binary) : undefined;
-	if (binary === undefined) {
-		const refusal = packBinaryRefusal("pane", caller);
-		if (refusal) throw new Error(refusal.reason);
-		return call();
-	}
-	const args = Array.isArray(raw.args) ? raw.args.filter((arg): arg is string => typeof arg === "string") : [];
-	const launch = launchFor();
-	admitPackBinary(extensionId, binary, "pane", args, caller, launch);
-	const { label, policy } = launch as Exclude<PackLaunch, { refused: string }>;
-	const started = performance.now();
-	try {
-		const state = await call(policy);
-		recordPackBinaryRun(caller, binary, "pane", args, {
-			outcome: "ok",
-			launch: settleHostLaunch(label, { outcome: "ran" }),
-			durationMs: performance.now() - started,
-		});
-		return state;
-	} catch (error) {
-		recordPackBinaryRun(caller, binary, "pane", args, {
-			outcome: "failed",
-			launch: settleHostLaunch(label, { outcome: "launch-failed" }),
-			durationMs: performance.now() - started,
-			reason: error instanceof Error ? error.message : String(error),
-		});
-		throw error;
-	}
 }

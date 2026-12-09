@@ -94,8 +94,6 @@ export function envelopeLines(envelope: ExtensionCapabilityEnvelope, extensionId
 	if (envelope.aliases) lines.push(`Claims: ${list(envelope.aliases.map((name) => `/${name}`))}`);
 	if (envelope.keys)
 		lines.push(`Keys: ${list(envelope.keys.map((binding) => `${formatAltKey(binding.key)} runs ${binding.label}`))}`);
-	if (envelope.services?.pane)
-		lines.push("Terminal pane: one pane in the dock below PanCode, running a program listed here");
 	for (const binary of envelope.binaries ?? [])
 		lines.push(
 			`Runs outside the sandbox: ${binary.name} ${binary.version} (only the pinned copy, verified by sha256${binary.env.length > 0 ? `; it may set ${binary.env.join(", ")}` : ""})`,

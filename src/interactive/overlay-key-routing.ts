@@ -124,8 +124,6 @@ interface DispatchBoardOverlayKeyDeps {
 	isInlineSteerOpen?: () => boolean;
 	openInlineSteer?: () => void;
 	handleInlineSteerInput?: (data: string) => void;
-	/** `f` focuses the selected coding-peer pane when a peer row is selected. */
-	focusSelectedPeer?: () => boolean;
 	/** `c` swaps the board for the Collectives view beside it; absent, the key does nothing here. */
 	openCollectives?: () => void;
 	/** `r` marks every failure the board lists read. */
@@ -347,7 +345,6 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	else if (matchesKey(data, "x")) {
 		if (deps.confirmCancelSelectedDispatch?.() !== false) deps.cancelSelectedDispatch();
 	} else if (takeover) return false;
-	else if (matchesKey(data, "f") && deps.focusSelectedPeer?.() === true) return true;
 	else if (deps.openCollectives !== undefined && matchesKey(data, "c")) deps.openCollectives();
 	else if (deps.markDispatchFailuresRead !== undefined && matchesKey(data, "r")) deps.markDispatchFailuresRead();
 	else return false;

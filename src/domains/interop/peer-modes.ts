@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
-import { PANE_PEER_IDS } from "../../core/pane-peers.js";
 import type { InteropAgentKind, InteropAgentRecord } from "./types.js";
 
 export type PeerModeStatus = "ready" | "experimental" | "unavailable";
 
 export interface PeerModeCapability {
-	mode: "acp" | "headless" | "pane";
+	mode: "acp" | "headless";
 	status: PeerModeStatus;
 	reason: string;
 	setupAction: string;
@@ -20,8 +19,6 @@ export interface PeerModeCapability {
 interface PeerModeContext {
 	configuredAcp: boolean;
 	configuredConnections: ReadonlyArray<{ id: string; runtime: string }>;
-	/** null means a static inspector cannot observe the current interactive pane host. */
-	paneAvailable: boolean | null;
 }
 
 export function isInteropHeadlessRuntime(runtimeId: string): boolean {
@@ -102,31 +99,6 @@ export function peerModeCapabilities(
 			setupAction,
 			command: connectionIds.length > 0 ? `/run --connection ${connectionIds[0]} <agent> <task>` : null,
 			connectionIds,
-		});
-	}
-	if (kind.binaryNames.length > 0 && (PANE_PEER_IDS as readonly string[]).includes(kind.id)) {
-		const status: PeerModeStatus =
-			!binaryPresent || context.paneAvailable === false
-				? "unavailable"
-				: context.paneAvailable === true
-					? "ready"
-					: "experimental";
-		modes.push({
-			mode: "pane",
-			status,
-			reason: !binaryPresent
-				? `${kind.binaryNames[0]} CLI is missing`
-				: context.paneAvailable === false
-					? "terminal panes are unavailable in this session"
-					: context.paneAvailable === null
-						? "installed CLI; static inspection cannot verify a live pane host"
-						: "installed CLI and pane host are available; this is an interactive handoff",
-			setupAction: !binaryPresent
-				? installAction(kind)
-				: context.paneAvailable === true
-					? `Run /panes peer ${kind.id} <brief>`
-					: "Start PanCode in a terminal to open its pane host",
-			command: binaryPresent ? `/panes peer ${kind.id} <brief>` : null,
 		});
 	}
 	return modes;

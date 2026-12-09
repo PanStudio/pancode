@@ -83,10 +83,6 @@ export const TOOL_PLANES: Readonly<Record<BuiltinToolName, PlaneExpectation>> = 
 	// review the board depends on. Sequential so two posts in one batch do not
 	// interleave against the local post cap.
 	[ToolNames.Ledger]: { plane: "orchestrate", actionClass: "read", executionMode: "sequential" },
-	// panes projects PanCode's own runs onto a pane host and opens preset utility
-	// panes. It mutates no workspace, so it stays read class; sequential because
-	// two pane operations in one batch would race the same pane registry.
-	[ToolNames.Panes]: { plane: "orchestrate", actionClass: "read", executionMode: "sequential" },
 	// limitation records a typed receipt in the session ledger and nothing
 	// else: no filesystem, no shell. Read class so it never trips a safety
 	// gate; parallel because the call is pure and idempotent.
@@ -149,8 +145,6 @@ const INTERACTIVE_BOUND_TOOLS = new Set<ToolName>([
 	ToolNames.ConfigurePancode,
 	ToolNames.RestartSession,
 ]);
-/** Registered only when a pane host answered detection and the mux is live. */
-const PANES_BOUND_TOOLS = new Set<ToolName>([ToolNames.Panes]);
 /**
  * Registered with a worker port or an ownership-scoped session selector.
  */
@@ -197,7 +191,6 @@ export function isWorkerSurfaceExcludedTool(name: ToolName): boolean {
 		name === ToolNames.Job ||
 		DISPATCH_BOUND_TOOLS.has(name) ||
 		INTERACTIVE_BOUND_TOOLS.has(name) ||
-		PANES_BOUND_TOOLS.has(name) ||
 		DECISION_BOUND_TOOLS.has(name) ||
 		VISION_BOUND_TOOLS.has(name) ||
 		MEMORY_RECALL_BOUND_TOOLS.has(name) ||
@@ -210,11 +203,11 @@ export function isWorkerSurfaceExcludedTool(name: ToolName): boolean {
 	);
 }
 /**
- * Builtin tools a headless `pancode run` host never registers: it has no pane host, so no panes, and the
- * interactive plane exists only when an `--answers` file stands in for the operator.
+ * Builtin tools a headless `pancode run` host never registers: the interactive plane exists only when an
+ * `--answers` file stands in for the operator.
  */
 export function isHeadlessHostExcludedTool(name: ToolName, answers: boolean): boolean {
-	return PANES_BOUND_TOOLS.has(name) || (!answers && INTERACTIVE_BOUND_TOOLS.has(name));
+	return !answers && INTERACTIVE_BOUND_TOOLS.has(name);
 }
 /** The RETRIEVE plane, omitted wholesale by a hermetic run (tools/network-policy.ts). */
 const NETWORK_BOUND_TOOLS = new Set<ToolName>([ToolNames.WebRead, ToolNames.WebFetch]);
@@ -225,7 +218,6 @@ interface BuiltinToolPolicyOptions {
 	includeSessionTools?: boolean;
 	includeDispatchTools?: boolean;
 	includeInteractiveTools?: boolean;
-	includePanesTools?: boolean;
 	includeLedgerTools?: boolean;
 	/**
 	 * Unlike the others, this defaults to true: every registry registers
@@ -282,7 +274,6 @@ export function validateBuiltinToolPolicy(
 	const includeSessionTools = options.includeSessionTools ?? false;
 	const includeDispatchTools = options.includeDispatchTools ?? false;
 	const includeInteractiveTools = options.includeInteractiveTools ?? false;
-	const includePanesTools = options.includePanesTools ?? false;
 	const includeLedgerTools = options.includeLedgerTools ?? false;
 	const includeNetworkTools = options.includeNetworkTools ?? true;
 	const includeShellTool = options.includeShellTool ?? true;
@@ -295,7 +286,6 @@ export function validateBuiltinToolPolicy(
 		if (!includeSessionTools && SESSION_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (!includeDispatchTools && DISPATCH_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (!includeInteractiveTools && INTERACTIVE_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (!includePanesTools && PANES_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (!includeLedgerTools && LEDGER_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (!includeNetworkTools && NETWORK_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (!includeShellTool && SHELL_BOUND_TOOLS.has(tool)) required.delete(tool);

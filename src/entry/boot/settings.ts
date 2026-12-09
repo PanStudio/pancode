@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
-import type { OutputStyle } from "../../core/defaults.js";
 import { type SessionOverrides, seedSessionRouting } from "../../core/session-routing.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
@@ -23,7 +22,6 @@ interface BootSettingsInput {
 	initialRoutingSettings: PancodeSettings;
 	interactive: boolean;
 	options: BootOptions;
-	outputStyleListeners: Set<(style: OutputStyle) => void>;
 	providers: ProvidersContract;
 	selectModel: typeof selectModel;
 	session: SessionContract | undefined;
@@ -43,7 +41,6 @@ export function buildBootSettings(input: BootSettingsInput) {
 		initialRoutingSettings,
 		interactive,
 		options,
-		outputStyleListeners,
 		providers,
 		selectModel,
 		session,
@@ -129,7 +126,6 @@ export function buildBootSettings(input: BootSettingsInput) {
 		bus,
 		startupOverrides,
 		sessionRouting,
-		outputStyleListeners,
 		selectModel,
 		clampThinkingLevel,
 	});

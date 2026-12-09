@@ -148,10 +148,6 @@ function ambient(raw: Record<string, unknown>, declaration: ExtensionRuntimeDecl
 			view: view(panel.view, "panel.view"),
 		};
 	}
-	if (raw.dock !== undefined) {
-		needs(declaration, "dock");
-		output.dock = raw.dock === null ? null : view(raw.dock, "dock");
-	}
 	if (raw.regions !== undefined) {
 		const declared = new Set(declaration.workspaces.flatMap((workspace) => workspace.regions));
 		const regions = record(raw.regions, "regions", REGIONS);
@@ -176,7 +172,7 @@ function ambient(raw: Record<string, unknown>, declaration: ExtensionRuntimeDecl
 	return output;
 }
 
-const AMBIENT_KEYS = ["status", "band", "card", "toast", "panel", "dock", "regions", "islands"] as const;
+const AMBIENT_KEYS = ["status", "band", "card", "toast", "panel", "regions", "islands"] as const;
 
 export function parseExtensionOutputV2(
 	value: unknown,

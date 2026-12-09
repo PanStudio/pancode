@@ -2,13 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /**
- * The interactive application's pane stage: the mux bridge, the peer inbox, the detached batch wake,
- * the output-detail cycle key, and the interactive subscriptions.
+ * The interactive application's turn sources: the user-tasks inbox, the detached batch wake, the output-detail
+ * cycle key, and the interactive subscriptions.
  */
 
 import type { PancodeSettings } from "../../core/config.js";
 import { nextOutputStyle } from "../../core/defaults.js";
-import { pancodeStateDir } from "../../core/xdg.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
 import { appendNotice, appendOperatorAside } from "../command-output.js";
@@ -19,7 +18,7 @@ import { createUserTasksInbox } from "../user-tasks-inbox.js";
 import { WORKER_SETTLED_ENTRY } from "../worker-replay.js";
 import type { ApplicationScope } from "./scope.js";
 
-export function createAppPanes(scope: ApplicationScope) {
+export function createAppTurnSources(scope: ApplicationScope) {
 	const { deps, tui, exitSummary, sessionTranscript } = scope;
 	const { operatorExtensions } = scope.appExtensions;
 	const {
@@ -35,22 +34,7 @@ export function createAppPanes(scope: ApplicationScope) {
 		busNoticeSink,
 	} = scope.appPresentation;
 	const { editorSubmit, interactiveTickers } = scope.appEditor;
-	// Built only when a pane host answered detection, so a session with no
-	// panes subscribes to nothing and the bus handlers do not exist at all.
-	// The factories arrive from the panes composition root (or a test); a plain
-	// session loads none of the bridge code.
-	const mux = deps.mux;
-	const muxActive = mux !== undefined && mux.detection().socketPath !== null;
-	const muxBridge =
-		muxActive && deps.createMuxBridge
-			? deps.createMuxBridge({
-					bus: deps.bus,
-					mux,
-					notice: (level, text) => appendNotice(level, text, busNoticeSink),
-				})
-			: null;
-	// Another PanCode that opened this one in a pane reaches it here, as a turn on
-	// the queue rather than as keys in the terminal.
+	// A turn another source starts (a handed task, a detached batch) is painted with where it came from.
 	const showMachineTurn = (text: string, origin: string): void => {
 		chatRenderer.mutate(() => chatPanel.appendUser(text), "user-submit");
 		appendOperatorAside(origin, {
@@ -60,17 +44,7 @@ export function createAppPanes(scope: ApplicationScope) {
 		});
 		tui.requestRender();
 	};
-	const peerInbox =
-		muxActive && deps.createPeerInbox
-			? deps.createPeerInbox({
-					bus: deps.bus,
-					mux,
-					chat: deps.chat,
-					stateDir: pancodeStateDir(),
-					showTurn: showMachineTurn,
-				})
-			: null;
-	// An operator task another terminal hands to this session starts its turn here, with or without a pane host.
+	// An operator task another terminal hands to this session starts its turn here.
 	const userTasksInbox = deps.userTasksInbox
 		? createUserTasksInbox({
 				bus: deps.bus,
@@ -178,10 +152,7 @@ export function createAppPanes(scope: ApplicationScope) {
 	scope.adoptLiveWorker = (runId) => interactiveSubscriptions.workers.adopt(runId);
 
 	return {
-		mux,
-		muxBridge,
 		showMachineTurn,
-		peerInbox,
 		userTasksInbox,
 		detachedBatchWake,
 		cycleOutputStyle,

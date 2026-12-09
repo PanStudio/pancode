@@ -509,7 +509,6 @@ export async function checkPromptPreconditions(): Promise<void> {
 		sandbox: true,
 		autonomy: "default",
 		terminal: true,
-		peers: true,
 	});
 	const used = new Set<string>();
 	for (const fragment of loadFragments().byId.values()) {

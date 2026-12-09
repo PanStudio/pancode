@@ -127,7 +127,9 @@ export function createAppSlash(scope: ApplicationScope) {
 		...(deps.share ? { share: deps.share } : {}),
 		...(deps.userTasks
 			? {
-					userTasks: markingHands(deps.userTasks, (id, at, sid) => scope.appPanes.userTasksInbox?.markHandled(id, at, sid)),
+					userTasks: markingHands(deps.userTasks, (id, at, sid) =>
+						scope.appTurnSources.userTasksInbox?.markHandled(id, at, sid),
+					),
 				}
 			: {}),
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
@@ -256,7 +258,6 @@ export function createAppSlash(scope: ApplicationScope) {
 			scope.appPresentation.panelRouter.noteViewOpened(filter);
 			scope.overlayLifecycle.openViewOverlayState(filter);
 		},
-		...(deps.panes ? { panes: deps.panes } : {}),
 		attach: attachController,
 		...(loopJobs ? { jobs: loopJobs.jobs } : {}),
 		openModel: () => scope.overlayLifecycle.openModelOverlayState(),

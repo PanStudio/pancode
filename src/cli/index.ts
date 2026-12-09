@@ -107,7 +107,7 @@ Project and hub:
   pancode context <verb>       PANCODE.md, codemap, wiki and working set for this project
   pancode agents|tasks|verifiers|memory|claims|store  recipes, tasks, checks, memory, claims, store
   pancode hub|extensions|mcp|archive  packs, extension authoring, MCP servers, archives
-  pancode programs|interop|panes  pinned programs, external coding agents, the pane host
+  pancode programs|interop     pinned programs, external coding agents
   pancode semantic             search
   pancode report|usage         reports to the maintainers, cross-session usage facts
   pancode <verb> [--json]      a verb an installed extension declares; built-in names always win
@@ -492,7 +492,6 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	],
 	["programs", async (subArgs) => (await import("./programs.js")).runProgramsCommand(subArgs)],
 	["interop", async (subArgs) => (await import("./interop.js")).runInteropCommand(subArgs)],
-	["panes", async (subArgs) => (await import("./panes.js")).runPanesCommand(subArgs)],
 	["doctor", async (subArgs) => (await import("./doctor.js")).runDoctorCommand(subArgs)],
 	["paths", async (subArgs) => (await import("./paths.js")).runPathsCommand(subArgs)],
 	// Hidden: the installers' closing message.

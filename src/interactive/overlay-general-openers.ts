@@ -366,7 +366,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			runner: arenaRunner,
 			providers,
 			workspace,
-			mux: deps.mux ?? null,
 			...(request !== undefined ? { initialRequest: request } : {}),
 			notify: deps.notify,
 			onClose: deps.closeOverlay,

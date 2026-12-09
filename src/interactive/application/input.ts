@@ -10,7 +10,6 @@ import type { PancodeSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { holdExitSummaryForLauncher } from "../../domains/panes/workspace/exit-summary-handoff.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { TuiAltScreen } from "../../engine/tui.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
@@ -31,7 +30,7 @@ function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArra
 
 export function createAppInput(scope: ApplicationScope) {
 	const { deps, tui, shell, lease, exitSummary, sessionFile, renderTrace } = scope;
-	const { updateAbort, extensionPane, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
+	const { updateAbort, extensionKeys, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
 		scope.appExtensions;
 	const {
 		panelRouter,
@@ -60,13 +59,11 @@ export function createAppInput(scope: ApplicationScope) {
 		steerSelectedDispatch,
 		openInlineSteer,
 		handleInlineSteerInput,
-		focusSelectedPeer,
 		cancelActiveRun,
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
 	} = scope.appOverlays;
-	const { muxBridge, peerInbox, userTasksInbox, detachedBatchWake, cycleOutputStyle, interactiveSubscriptions } =
-		scope.appPanes;
+	const { userTasksInbox, detachedBatchWake, cycleOutputStyle, interactiveSubscriptions } = scope.appTurnSources;
 	const exitBlocker = (): "editor" | "work" | "settling" | null => {
 		if (editor.getText().length > 0) return "editor";
 		const queue = deps.chat.queuedMessages();
@@ -141,7 +138,7 @@ export function createAppInput(scope: ApplicationScope) {
 			void scope.refreshLiveWorkspaceGit(true);
 			if (scope.sidebarRail?.isExpanded()) void scope.sidebarRail.refresh();
 		},
-		...extensionPane.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
+		...extensionKeys.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
 		hasQueuedMessages: () => {
 			const queue = deps.chat.queuedMessages();
 			return queue.steer.length + queue.followUp.length > 0;
@@ -286,7 +283,6 @@ export function createAppInput(scope: ApplicationScope) {
 		cancelSelectedDispatch,
 		openInlineSteer,
 		handleInlineSteerInput,
-		focusSelectedPeer,
 		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
 		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
 		isStreaming: () =>
@@ -342,8 +338,6 @@ export function createAppInput(scope: ApplicationScope) {
 				programStatus.dispose();
 				terminalColors.dispose();
 				terminalRefresh.dispose();
-				muxBridge?.dispose();
-				peerInbox?.dispose();
 				userTasksInbox?.dispose();
 				attachController.dispose();
 				detachedBatchWake.dispose();
@@ -396,9 +390,6 @@ export function createAppInput(scope: ApplicationScope) {
 			if (lines.length === 0) return;
 			const text = `${lines.join("\n")}\n`;
 			process.stdout.write(text);
-			// In PanCode's private pane host this pane closes with the workspace, so the
-			// exit marker also carries the summary to the operator's own terminal.
-			holdExitSummaryForLauncher(text);
 		},
 		onShutdown: async () => {
 			try {

@@ -3,9 +3,7 @@
 
 import type { createAcpElicitationChannel, createAcpInterviewChannel } from "../../acp/host-members.js";
 import type { PancodeSettings } from "../../core/config.js";
-import type { OutputStyle } from "../../core/defaults.js";
 import { type LoadResult, loadDomains } from "../../core/domain-loader.js";
-import { isInsidePancodePaneHost } from "../../core/pane-host-socket.js";
 import type { StartupTimer } from "../../core/startup-timer.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { type getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../../core/termination.js";
@@ -88,7 +86,7 @@ interface BootDomainsInput {
 }
 
 /**
- * Stage P1: the ACP handshake channels, the panes rung, the memory runtime and the owned middleware and telemetry
+ * Stage P1: the ACP handshake channels, the memory runtime and the owned middleware and telemetry
  * domains, the domain load itself, and the dispatch contract with its shutdown and persist hooks.
  */
 export async function loadBootDomains(input: BootDomainsInput) {
@@ -106,10 +104,8 @@ export async function loadBootDomains(input: BootDomainsInput) {
 		worktreeRecovery,
 	} = input;
 	const { cells } = input;
-	// Panes are an interactive-surface projection. Headless, ACP, and worker boots
-	// gate detection off so they never resolve a socket path or open a descriptor.
-	// This mirrors the `interactive` predicate computed after the domains load.
-	const muxInteractive = !options.headless && options.acp === undefined && process.env.PANCODE_INTERACTIVE === "1";
+	// Mirrors the `interactive` predicate computed after the domains load.
+	const interactive = !options.headless && options.acp === undefined && process.env.PANCODE_INTERACTIVE === "1";
 	// An ACP client counts as attended only when it advertised so at initialize.
 	// The deferred front answers initialize before this boot, so the handshake is
 	// already settled here; a plain client advertises nothing and keeps the
@@ -124,13 +120,6 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				unattendedWindowMs: () => unattendedWindowMs(cells.getCurrentSettings().safety.unattendedAfterMs),
 			})
 		: undefined;
-	// The rung is settled once, before the config contract loads, off whether
-	// this process runs inside PanCode's own pane host. An inactive rung loads
-	// nothing: the whole extension, mux domain included, lives behind the
-	// dynamic import below.
-	const withPanes = muxInteractive && isInsidePancodePaneHost() ? await import("../with-panes.js") : null;
-	// Session-only output style toggles, reported to PanCode's pane host so its chrome follows.
-	const outputStyleListeners = new Set<(style: OutputStyle) => void>();
 
 	// Assigned once the extension reload coordinator exists, after the domains
 	// load; a worker dispatched before that carries no extension hooks.
@@ -240,7 +229,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 					// Scripted runs keep suggestions off stderr; malformed-file warnings still flow.
 					suggest: options.headless === undefined || (options.headless.mode !== "json" && process.stderr.isTTY === true),
 					// TUI and ACP consume the stored hints on their own notice surfaces.
-					...(options.acp === undefined && !muxInteractive ? { sink: (hint) => bootStderr(`pancode: ${hint.text}\n`) } : {}),
+					...(options.acp === undefined && !interactive ? { sink: (hint) => bootStderr(`pancode: ${hint.text}\n`) } : {}),
 				},
 			}),
 			// Live probes exercise this session's chat model once the effective view
@@ -268,16 +257,6 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			// Budget alerts and the plan baseline read the ceiling through the
 			// session's effective view, where `--max-cost-usd` sets it.
 			createSchedulingDomainModule({ getSettings: () => cells.effectiveSettingsForDispatch?.() }),
-			...(withPanes
-				? [
-						withPanes.createMuxDomainModule({
-							log: (level, message) => {
-								if (level === "warning") bootStderr(`PanCode: terminal panes: ${message}\n`);
-							},
-							onSessionOutputStyle: (listener) => outputStyleListeners.add(listener),
-						}),
-					]
-				: []),
 			dispatchModule,
 		],
 		{ diagnostic: bootStderr, ...(bootPhaseBoundary ? { beforeEach: bootPhaseBoundary } : {}) },
@@ -331,10 +310,8 @@ export async function loadBootDomains(input: BootDomainsInput) {
 		loadDispatchEngine: dispatchModule.loadEngine,
 		memoryOwner,
 		middlewareDomain,
-		outputStyleListeners,
 		result,
 		telemetryDomain,
-		withPanes,
 		domainsState: {
 			get unsubscribeDispatchShutdown() {
 				return unsubscribeDispatchShutdown;

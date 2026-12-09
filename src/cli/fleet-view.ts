@@ -46,18 +46,7 @@ import {
 	resolveAgentLedgerId,
 	runCollectiveView,
 } from "./fleet-view-collective.js";
-import { DEFAULT_WIDTH, loadRunViewModel, MIN_WIDTH, resolveRunId, truncatePlain } from "./fleet-view-model.js";
-import {
-	createPanePaint,
-	type LogsPaneScroll,
-	type LogsPaneView,
-	loadLogsPane,
-	logsPaneView,
-	PANE_CHROME_ROWS,
-	PANE_DEFAULT_WIDTH,
-	paneTier,
-	renderLogsPane,
-} from "./fleet-view-pane.js";
+import { DEFAULT_WIDTH, loadRunViewModel, MIN_WIDTH, resolveRunId } from "./fleet-view-model.js";
 import { renderRunView } from "./fleet-view-render.js";
 import {
 	CODE_STEP_PREFIX,
@@ -71,7 +60,6 @@ import {
 
 const HELP = `pancode fleet view <runId|fleetRootId|ledgerId[:collectiveId]> [--follow] [--all]
 pancode fleet view <ledgerId> --collective [<collectiveId>] [--follow | --json] [--all]
-pancode fleet view <runId> --follow --pane [--all]
 pancode fleet view <runId> --json [--all]
 
 Follow one dispatched run from its durable state: the run ledger entry, the
@@ -90,8 +78,6 @@ and its captured command output.
   --collective [cN]  read collectives from the ledger (optionally filtered to one collective id)
   --json       print the snapshot (or collective view) as JSON
   --follow     keep tailing whole lines as they land, then stay open (q exits)
-  --pane       with --follow: the logs pane, one clipped row per event at the pane's
-               width (the logs pane runs this)
   --all        allow inspection across every project (default: this project)
 
 Without --follow the current snapshot is printed and the command exits.
@@ -126,7 +112,6 @@ interface ParsedViewArgs {
 	collectiveId?: string;
 	dirs?: CliDirs;
 	follow: boolean;
-	pane: boolean;
 	all: boolean;
 	json: boolean;
 	help: boolean;
@@ -136,7 +121,6 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 	const parsed: ParsedViewArgs = {
 		collective: false,
 		follow: false,
-		pane: false,
 		all: false,
 		json: false,
 		help: false,
@@ -161,10 +145,6 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 			parsed.json = true;
 			continue;
 		}
-		if (arg === "--pane") {
-			parsed.pane = true;
-			continue;
-		}
 		if (arg === "--all") {
 			parsed.all = true;
 			continue;
@@ -187,12 +167,6 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 	}
 	if (parsed.json && parsed.follow) {
 		return "--json prints one snapshot; drop --follow";
-	}
-	if (parsed.pane && !parsed.follow) {
-		return "--pane belongs to --follow";
-	}
-	if (parsed.collective && parsed.pane) {
-		return "--collective reads an agentives ledger; drop --pane";
 	}
 	return parsed;
 }
@@ -246,7 +220,6 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		if (!("rootId" in root)) {
 			const fallbackLedger = resolveAgentLedgerId(parsed.runId);
 			if ("ledgerId" in fallbackLedger) {
-				if (parsed.pane) return fail("--pane follows a run id, not a collective ledger");
 				return runCollectiveView({
 					ledgerId: fallbackLedger.ledgerId,
 					follow: parsed.follow,
@@ -258,7 +231,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 				? fail(`unknown fleet run '${parsed.runId}' (no record under ${fleetRunsDir()})`)
 				: fail(`fleet root id '${parsed.runId}' is ambiguous: ${root.candidates.slice(0, 8).join(", ")}`);
 		}
-		if (parsed.follow && !parsed.pane) {
+		if (parsed.follow) {
 			const ledgerForRoot = resolveAgentLedgerId(root.rootId);
 			if ("ledgerId" in ledgerForRoot) {
 				return runCollectiveView({
@@ -272,7 +245,6 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		const fleetModel = loadFleetRunViewModel(root.rootId, { scope });
 		if (fleetModel === null) return fail(`unknown fleet run '${root.rootId}'`);
 		if (parsed.json) return fail("--json takes a run id; view the fleet root without it to list its step run ids");
-		if (parsed.pane) return fail("--pane follows a run id, not a fleet root");
 		if (parsed.follow) {
 			process.stderr.write("pancode fleet view: --follow applies to a run id, not a fleet root; printing the index\n");
 		}
@@ -283,7 +255,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 	if (!("runId" in resolved) && parsed.runId.startsWith(CODE_STEP_PREFIX)) {
 		const step = loadCodeStepViewModel(parsed.runId, scope);
 		if (step !== null) {
-			if (parsed.follow || parsed.pane) return fail("a code step has settled; drop --follow and --pane");
+			if (parsed.follow) return fail("a code step has settled; drop --follow");
 			if (parsed.json) process.stdout.write(`${JSON.stringify(step, null, 2)}\n`);
 			else process.stdout.write(`${renderCodeStepView(step, terminalWidth()).join("\n")}\n`);
 			return 0;
@@ -292,7 +264,6 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 	if (!("runId" in resolved)) {
 		const resolvedLedger = resolveAgentLedgerId(parsed.runId);
 		if ("ledgerId" in resolvedLedger) {
-			if (parsed.pane) return fail("--pane follows a run id, not a collective ledger");
 			return runCollectiveView({
 				ledgerId: resolvedLedger.ledgerId,
 				follow: parsed.follow,
@@ -315,25 +286,6 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		return 0;
 	}
 
-	if (parsed.pane) {
-		if (process.stdout.isTTY === true && process.stdin.isTTY === true) return followPane(runId, scope);
-		// One frame of the pane, unpainted, so a pipe still reads what the pane would show.
-		process.stderr.write("pancode fleet view: --pane needs an interactive terminal; printing one frame\n");
-		const source = loadLogsPane(runId, scope);
-		const frame =
-			source === null
-				? [`run ${runId} left the ledger.`]
-				: renderLogsPane(
-						logsPaneView(source, null).view,
-						{ top: null },
-						process.stdout.columns ?? PANE_DEFAULT_WIDTH,
-						null,
-						paneTier(),
-						createPanePaint("none"),
-					);
-		process.stdout.write(`${frame.join("\n")}\n`);
-		return 0;
-	}
 	// A non-TTY stdout has no alternate screen and no keypresses, so --follow
 	// there would spin without ever being readable or quittable. Print the
 	// snapshot and say why, rather than hanging a pipe.
@@ -345,88 +297,6 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		return 0;
 	}
 	return followRun(runId, scope);
-}
-
-/**
- * The logs pane loop: the same poll cadence as {@link followRun}, the tier re-read from the selection file on each
- * tick, and the frame memoized on width, height, tier, scroll and the feed's position so an idle pane renders nothing
- * new. `↑` and `↓` scroll and stop following; `f` follows again; `q` hides the pane by ending its process.
- */
-async function followPane(runId: string, scope: ReturnType<typeof fleetInspectionScope>): Promise<number> {
-	const { PassiveProcessTerminal, TuiAltScreen, isKeyRelease, matchesKey } = await import("../engine/tui-primitives.js");
-	const terminal = new PassiveProcessTerminal();
-	const tui = new TuiAltScreen(terminal, undefined, undefined, {
-		copySelection: (text) =>
-			import("../engine/clipboard.js")
-				.then(({ copyToSystemClipboard }) => copyToSystemClipboard(text, (sequence) => terminal.write(sequence)))
-				.catch(() => "Copy failed: clipboard module did not load"),
-	});
-	let ledger: LedgerSnapshot | null = null;
-	const rows = (): ReadonlyArray<RunEnvelope> => {
-		ledger = readLedgerSnapshot(ledger);
-		return ledger.runs;
-	};
-	const paint = createPanePaint();
-	const scroll: LogsPaneScroll = { top: null };
-	let tier = paneTier();
-	let current: { key: string; view: LogsPaneView } | null = null;
-	const load = (): void => {
-		const source = loadLogsPane(runId, scope, rows);
-		current = source === null ? null : logsPaneView(source, current);
-	};
-	load();
-	let frameKey = "";
-	let frame: string[] = [];
-
-	const view = {
-		render(width: number): string[] {
-			if (current === null) return [truncatePlain(` run ${runId} left the ledger.`, Math.max(1, width))];
-			const height = Math.max(PANE_CHROME_ROWS + 1, terminal.rows);
-			const key = `${width}x${height}|${tier}|${current.key}|${scroll.top ?? "follow"}`;
-			if (key !== frameKey) {
-				frame = renderLogsPane(current.view, scroll, width, height, tier, paint);
-				frameKey = key;
-			}
-			return frame;
-		},
-		invalidate(): void {
-			frameKey = "";
-		},
-	};
-	tui.addChild(view);
-
-	return await new Promise<number>((resolve) => {
-		let settled = false;
-		const timer = setInterval(() => {
-			load();
-			tier = paneTier();
-			tui.requestRender();
-		}, POLL_MS);
-		const finish = (): void => {
-			if (settled) return;
-			settled = true;
-			clearInterval(timer);
-			removeInput();
-			tui.stop();
-			resolve(0);
-		};
-		const removeInput = tui.addInputListener((data: string) => {
-			if (isKeyRelease(data)) return undefined;
-			if (data === "q" || matchesKey(data, "ctrl+c") || matchesKey(data, "escape")) {
-				finish();
-				return { consume: true };
-			}
-			const maxTop = scroll.maxTop ?? 0;
-			if (matchesKey(data, "up") || data === "k") scroll.top = Math.max(0, (scroll.top ?? maxTop) - 1);
-			else if (matchesKey(data, "down") || data === "j") scroll.top = Math.min(maxTop, (scroll.top ?? maxTop) + 1);
-			else if (data === "f") scroll.top = null;
-			else return undefined;
-			tui.requestRender();
-			return { consume: true };
-		});
-		tui.start();
-		tui.requestRender();
-	});
 }
 
 /**

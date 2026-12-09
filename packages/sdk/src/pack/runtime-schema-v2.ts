@@ -130,7 +130,6 @@ const EVENTS: ReadonlyArray<Exclude<ExtensionObservationEventV2, "tick">> = [
 	"fs_changed",
 	"workspace_enter",
 	"workspace_leave",
-	"pane_changed",
 ];
 const HOOK_POINTS: ReadonlyArray<ExtensionHookPoint> = [
 	"prompt_submit",
@@ -139,7 +138,7 @@ const HOOK_POINTS: ReadonlyArray<ExtensionHookPoint> = [
 	"turn_start",
 	"turn_end",
 ];
-const SLOTS: ReadonlyArray<ExtensionSlot> = ["status", "band", "card", "toast", "panel", "dock", "interview"];
+const SLOTS: ReadonlyArray<ExtensionSlot> = ["status", "band", "card", "toast", "panel", "interview"];
 const REGIONS: ReadonlyArray<WorkspaceRegion | "islands"> = ["header", "board", "islands", "rail", "footer"];
 const ACCESS: ReadonlyArray<ExtensionContentAccess> = ["prompt", "tool-args", "tool-results", "assistant-text"];
 const ENTRYPOINT_SUFFIXES = [".mjs", ".ts", ".mts"];
@@ -712,7 +711,7 @@ export function parseExtensionRuntimeV2(
 	const services = record(
 		raw.services ?? {},
 		"runtime.services",
-		["embedding", "pane", "model", "store", "runs", "worktrees", "verify", "claims"],
+		["embedding", "model", "store", "runs", "worktrees", "verify", "claims"],
 		policy,
 	);
 	const model = parseModelService(services.model, policy);
@@ -727,7 +726,6 @@ export function parseExtensionRuntimeV2(
 	const promote = parsePromote(raw.promote, tools);
 	const binaries = parseBinaries(raw.binaries, policy);
 	const keys = parseKeys(raw.keys, policy);
-	const pane = flag(services.pane, "runtime.services.pane", false);
 	const declaration: ExtensionRuntimeDeclarationV2 = {
 		api: 2,
 		entrypoint,
@@ -748,7 +746,6 @@ export function parseExtensionRuntimeV2(
 		},
 		services: {
 			embedding: flag(services.embedding, "runtime.services.embedding", false),
-			...(pane ? { pane } : {}),
 			...(model !== undefined ? { model } : {}),
 			...(store !== undefined ? { store } : {}),
 			...(runs !== undefined ? { runs } : {}),
@@ -774,9 +771,6 @@ export function parseExtensionRuntimeV2(
 		if (command.long && runs === undefined)
 			fail(`runtime.commands[${index}].long`, "needs runtime.services.runs: a long command drives headless runs");
 	if (claims && !verify) fail("runtime.services.claims", "needs runtime.services.verify: a claim comes from a check");
-	if (pane && binaries.length === 0) fail("runtime.services.pane", "needs a declared binary to run");
-	if (declaration.events.includes("pane_changed") && !pane)
-		fail("runtime.events", "names pane_changed but the package declares no runtime.services.pane");
 	const writesBeyondStore = declaration.permissions.fs.write.some((root) => root !== "store");
 	for (const [index, tool] of declaration.tools.entries()) {
 		if (tool.actionClass === "read" && (declaration.permissions.exec || writesBeyondStore || binaries.length > 0))
@@ -882,7 +876,6 @@ function hasService(services: ExtensionRuntimeDeclarationV2["services"]): boolea
 	return (
 		services !== undefined &&
 		(services.embedding ||
-			services.pane === true ||
 			services.model !== undefined ||
 			services.store !== undefined ||
 			services.runs !== undefined ||
@@ -1077,7 +1070,6 @@ export function envelopeGrowth(approved: ExtensionCapabilityEnvelope, next: Exte
 		"paths named on the command line",
 		added(cliPathGrantTexts(approved.cli ?? []), cliPathGrantTexts(next.cli ?? [])),
 	);
-	if (next.services?.pane && !approved.services?.pane) growth.push("may open a pane below PanCode");
 	for (const binary of next.binaries ?? []) {
 		const prior = approved.binaries?.find((entry) => entry.name === binary.name);
 		if (!prior) {

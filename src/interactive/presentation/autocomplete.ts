@@ -8,7 +8,6 @@ import { peekHarnessProfile } from "../../core/harness-profile.js";
 import { presetNames } from "../../core/presets.js";
 import { listPlaybooks } from "../../domains/agents/playbook.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
-import { PANES_PRESETS } from "../../domains/panes/operations.js";
 import { thinkingLevelDisplayWord } from "../../domains/providers/index.js";
 import type { FileReferenceCompletionSource } from "../file-reference-completion.js";
 import { createFileReferenceCompletionSource } from "../file-reference-completion.js";
@@ -104,7 +103,6 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				}
 			: {}),
 		...(deps.extensionCommands ? { extensionCommands: deps.extensionCommands } : {}),
-		...(deps.commandUnavailable ? { unavailable: deps.commandUnavailable } : {}),
 		...(deps.commandHidden ? { hidden: deps.commandHidden } : {}),
 		completionSources: {
 			agents: async () => {
@@ -228,13 +226,6 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				})),
 			"shareable-runs": async () => runValues(true),
 			runs: async () => runValues(false),
-			"pane-presets": async () =>
-				PANES_PRESETS.map((preset) => ({
-					id: preset.id,
-					value: preset.id,
-					label: preset.id,
-					description: preset.summary,
-				})),
 			paths: async ({ prefix, signal }) => {
 				const cwd = getCwd();
 				if (pathSource?.cwd !== cwd) pathSource = { cwd, source: createFileReferenceCompletionSource({ basePath: cwd }) };

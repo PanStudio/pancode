@@ -12,7 +12,6 @@ import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.
 import { FLEET_PLACEMENT_HEADER, rememberSessionFleetHost } from "../domains/dispatch/fleet-placement-preference.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
 import { DEFAULT_KILL_GRACE_MS, DEFAULT_TEARDOWN_BOUND_MS, type McpElicitationHost } from "../domains/mcp/index.js";
-import type { PanesOperations } from "../domains/panes/operations.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { BrowserTool } from "./browser/index.js";
@@ -38,7 +37,6 @@ import { createLedgerTool } from "./ledger.js";
 import { createMemoryNoteTool, type MemoryNoteDeps } from "./memory-note.js";
 import { createMemoryRecallTool, type MemoryRecallDeps } from "./memory-recall.js";
 import { monitorToolSurface } from "./monitor-surface.js";
-import { createPanesAdmissionHooks, panesToolSurface } from "./panes-surface.js";
 import type { RegistryDeps, ToolRegistry } from "./registry/contract.js";
 import type { ReportToolDeps } from "./report.js";
 import { reportToolSurface } from "./report-surface.js";
@@ -82,11 +80,6 @@ interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities
 	playbooks?: DispatchPlaybookPort;
 	/** Live decision board snapshot; dispatch seals its active refs onto every request. */
 	getDecisionBoard?: () => ReadonlyArray<DecisionLedgerEntry>;
-	/**
-	 * Pane operations. Present only when a pane host answered detection, which
-	 * is what keeps the `panes` tool out of the prompt on a machine with none.
-	 */
-	panes?: PanesOperations;
 	flow?: RegistryDeps["flow"];
 	/**
 	 * Local MCP servers for the gateway. Absent means one is built for the
@@ -283,17 +276,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			),
 		});
 	}
-	if (deps.panes) {
-		const panes = deps.panes;
-		registry.register({
-			...builtin(
-				lazyTool({ ...panesToolSurface, ...createPanesAdmissionHooks(panes) }, async () =>
-					(await import("./panes.js")).createPanesTool({ panes, ...(deps.flow !== undefined ? { flow: deps.flow } : {}) }),
-				),
-				{ path: "src/tools/panes.ts", scope: "core" },
-			),
-		});
-	}
+
 	if (deps.report) {
 		const report = deps.report;
 		registry.register({
@@ -319,7 +302,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			),
 		});
 	}
-	assertRegisteredBuiltinTools(registry, registration, Boolean(deps.dispatch), Boolean(deps.panes));
+	assertRegisteredBuiltinTools(registry, registration, Boolean(deps.dispatch));
 	for (const diagnostic of registerHarnessExtensionTools(registry, cwd)) {
 		deps.bus?.emit("extension.load_failed", { message: diagnostic.message });
 	}
