@@ -490,8 +490,9 @@ describe("auth recovery", () => {
 			{ status, headers: { "content-type": "application/problem+json" } },
 		);
 
-	test("a pasted launch link, or one with a path, yields its ticket; a token link or anything else yields nothing", () => {
+	test("a pasted launch link, one with a path, or its bare fragment yields its ticket; a token link or anything else yields nothing", () => {
 		assert.equal(ticketFromLaunchInput(`http://127.0.0.1:4317/#ticket=${ticket}`), ticket);
+		assert.equal(ticketFromLaunchInput(` #ticket=${ticket}\n`), ticket);
 		assert.equal(ticketFromLaunchInput(`  [pancode:gui] http://127.0.0.1:4317/hub#ticket=${ticket}\n`), ticket);
 		assert.equal(ticketFromLaunchInput(`http://127.0.0.1:4317/#token=${ticket}`), null);
 		assert.equal(ticketFromLaunchInput(ticket), null);
@@ -525,11 +526,15 @@ describe("auth recovery", () => {
 
 	test("a loopback page follows a loopback link to its port; any other link is spent where the page is", () => {
 		const local = `http://127.0.0.1:7373/#ticket=${ticket}`;
-		assert.equal(originFromLaunchInput(`[pancode:gui] ${local}`, "127.0.0.1"), "http://127.0.0.1:7373");
+		const loopback = new URL("http://127.0.0.1:4317");
+		const away = new URL("http://100.64.0.7:4343");
+		assert.equal(originFromLaunchInput(`[pancode:gui] ${local}`, loopback), "http://127.0.0.1:7373");
 		// The loopback link pasted in a browser on another machine names that machine, not the server.
-		assert.equal(originFromLaunchInput(local, "100.64.0.7"), null);
-		assert.equal(originFromLaunchInput(`http://100.64.0.7:4343/#ticket=${ticket}`, "127.0.0.1"), null);
-		assert.equal(originFromLaunchInput(`http://127.0.0.1@evil.example/#ticket=${ticket}`, "127.0.0.1"), null);
+		assert.equal(originFromLaunchInput(local, away), null);
+		assert.equal(originFromLaunchInput(`http://100.64.0.7:4343/#ticket=${ticket}`, loopback), null);
+		assert.equal(originFromLaunchInput(`http://127.0.0.1@evil.example/#ticket=${ticket}`, loopback), null);
+		// A bare fragment names no address, so it is spent at the page's own (#2).
+		assert.equal(originFromLaunchInput(`#ticket=${ticket}`, away), "http://100.64.0.7:4343");
 		assert.equal(ticketFromLaunchInput(`http://100.64.0.7:4343/#ticket=${ticket}`), ticket);
 	});
 });

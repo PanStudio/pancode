@@ -36,7 +36,7 @@ export function Reconnect({ refused }: { refused: boolean }) {
 			<p>
 				To get a fresh link, run <code className="reconnect__command">pancode gui</code> on the machine that serves{" "}
 				<strong>{entry}</strong>. That may not be the device you are reading this on, and it is that machine even when this
-				window was showing another host. Then open the link it prints, or paste it here.
+				window was showing another host. Then open the link it prints, or paste the link or its #ticket= part here.
 			</p>
 			<form
 				onSubmit={(event) => {

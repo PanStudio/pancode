@@ -36,8 +36,12 @@ export function useTokenRejected() {
 	);
 }
 
+const cleaned = (text: string) => text.trim().replace(/^\[pancode:gui\]\s+(?:From another machine:\s+)?/u, "");
+/** A bare `#ticket=` fragment (#2) is a link to this page's own address with the address left off. */
+const bare = (text: string) => cleaned(text).startsWith("#");
+
 function launchInput(text: string) {
-	const link = text.trim().replace(/^\[pancode:gui\]\s+(?:From another machine:\s+)?/u, "");
+	const link = cleaned(text);
 	if (!/^https?:\/\/\S+$/iu.test(link)) return null;
 	try {
 		const url = new URL(link);
@@ -47,12 +51,16 @@ function launchInput(text: string) {
 	}
 }
 
-/** Read only the fragment of the single URL whose origin the form checks. */
+/** Read only the fragment of the single URL whose origin the form checks, or the bare fragment. */
 export function ticketFromLaunchInput(text: string): string | null {
-	return /^#ticket=([\w-]{43})$/u.exec(launchInput(text)?.hash ?? "")?.[1] ?? null;
+	return /^#ticket=([\w-]{43})$/u.exec(bare(text) ? cleaned(text) : (launchInput(text)?.hash ?? ""))?.[1] ?? null;
 }
 
-export function originFromLaunchInput(text: string, page = globalThis.location?.hostname): string | null {
+export function originFromLaunchInput(
+	text: string,
+	page: Pick<Location, "hostname" | "origin"> | undefined = globalThis.location,
+): string | null {
+	if (bare(text)) return page?.origin ?? null;
 	const url = launchInput(text);
-	return url?.hostname === page ? (url?.origin ?? null) : null;
+	return url?.hostname === page?.hostname ? (url?.origin ?? null) : null;
 }
