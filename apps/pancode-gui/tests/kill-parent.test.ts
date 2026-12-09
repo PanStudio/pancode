@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, test } from "node:test";
+import { describe, type TestContext, test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { routes } from "../contracts/routes.js";
 import { ChildrenFile } from "../server/acp/children-file.js";
@@ -30,10 +30,22 @@ async function open(server: Awaited<ReturnType<typeof processServer>>, path: str
 	return json(response, routes.newSession.response);
 }
 
+/** Registers cleanups to run in LIFO order so servers/sleepers stop before their scratch home is deleted. */
+function lifoCleanup(t: TestContext) {
+	const stack: Array<() => unknown> = [];
+	t.after(async () => {
+		for (let i = stack.length - 1; i >= 0; i--) await stack[i]?.();
+	});
+	return (fn: () => unknown) => {
+		stack.push(fn);
+	};
+}
+
 describe("kill-parent ownership and recovery", { concurrency: true }, () => {
 	test("killed owner leaves its slow child alive; restart exposes unknown then closed and preserves session ledger bytes", async (t) => {
+		const defer = lifoCleanup(t);
 		const home = await scratchHome();
-		t.after(home.close);
+		defer(home.close);
 		const state = join(home.path, "state"),
 			ledger = join(state, "sessions");
 		await mkdir(ledger, { recursive: true });
@@ -41,7 +53,7 @@ describe("kill-parent ownership and recovery", { concurrency: true }, () => {
 			bytes = '{"type":"sentinel","unchanged":true}\n';
 		await writeFile(sentinel, bytes);
 		const first = await processServer({ ...home.env, PANCODE_WEB_FIXTURE_SCENARIO: "slow" });
-		t.after(() => first.close("SIGKILL"));
+		defer(() => first.close("SIGKILL"));
 		const session = await open(first, home.path);
 		await first.post(`/api/sessions/${session.id}/turns`, { text: "Wait" });
 		const files = new AppFiles(state),
@@ -51,7 +63,7 @@ describe("kill-parent ownership and recovery", { concurrency: true }, () => {
 		await first.close("SIGKILL");
 		assert.equal(await childRunning(pid), true);
 		const second = await processServer(home.env);
-		t.after(() => second.close());
+		defer(() => second.close());
 		const recovering = await json(await second.request(`/api/sessions/${session.id}`), routes.session.response);
 		assert.equal(recovering.state, "unknown");
 		assert.equal(recovering.recoveredOrphan, true);
@@ -65,11 +77,12 @@ describe("kill-parent ownership and recovery", { concurrency: true }, () => {
 	});
 
 	test("two live servers preserve each other's ownership and graceful shutdown removes only their own children", async (t) => {
+		const defer = lifoCleanup(t);
 		const home = await scratchHome();
-		t.after(home.close);
+		defer(home.close);
 		const [first, second] = await Promise.all([processServer(home.env), processServer(home.env)]);
-		t.after(() => first.close());
-		t.after(() => second.close());
+		defer(() => first.close());
+		defer(() => second.close());
 		await open(first, home.path);
 		await open(second, home.path);
 		const files = new AppFiles(join(home.path, "state")),
@@ -89,10 +102,11 @@ describe("kill-parent ownership and recovery", { concurrency: true }, () => {
 	});
 
 	test("pid reuse drops the stale row without signalling an unrelated live process", async (t) => {
+		const defer = lifoCleanup(t);
 		const home = await scratchHome();
-		t.after(home.close);
+		defer(home.close);
 		const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-		t.after(() => {
+		defer(() => {
 			sleeper.kill("SIGKILL");
 		});
 		assert.ok(sleeper.pid);
@@ -116,7 +130,7 @@ describe("kill-parent ownership and recovery", { concurrency: true }, () => {
 			result: undefined,
 		}));
 		const server = await processServer(home.env);
-		t.after(() => server.close());
+		defer(() => server.close());
 		await until(async () => ((await files.read("children")) as unknown[]).length === 0);
 		assert.equal(await childRunning(sleeper.pid), true);
 	});
@@ -142,11 +156,12 @@ describe("kill-parent ownership and recovery", { concurrency: true }, () => {
 	});
 
 	test("invalid 0.9.1 ownership rows refuse startup without signalling and name the file, pids, command and remedy", async (t) => {
+		const defer = lifoCleanup(t);
 		const home = await scratchHome();
-		t.after(home.close);
+		defer(home.close);
 		const marker = "pancode-invalid-children-marker";
 		const sleeper = spawn(process.execPath, ["-e", `/* ${marker} */ setInterval(() => {}, 1000)`], { stdio: "ignore" });
-		t.after(() => {
+		defer(() => {
 			sleeper.kill("SIGKILL");
 		});
 		assert.ok(sleeper.pid);
@@ -218,11 +233,12 @@ describe("kill-parent ownership and recovery", { concurrency: true }, () => {
 	});
 
 	test("invalid 0.9.1 bakery lock claim and workspaces state name the absolute file path and remedy", async (t) => {
+		const defer = lifoCleanup(t);
 		const home = await scratchHome();
-		t.after(home.close);
+		defer(home.close);
 		const marker = "pancode-invalid-lock-marker";
 		const sleeper = spawn(process.execPath, ["-e", `/* ${marker} */ setInterval(() => {}, 1000)`], { stdio: "ignore" });
-		t.after(() => {
+		defer(() => {
 			sleeper.kill("SIGKILL");
 		});
 		assert.ok(sleeper.pid);
@@ -267,14 +283,15 @@ describe("kill-parent ownership and recovery", { concurrency: true }, () => {
 	});
 
 	test("invalid records never expose argv for null or pid-* birth tokens and redact verified commands", async (t) => {
+		const defer = lifoCleanup(t);
 		const home = await scratchHome();
-		t.after(home.close);
+		defer(home.close);
 		const secretShort = "sk-test-123";
 		const secretLong = "sk-proj-1234567890abcdefghij";
 		const sleeper = spawn(process.execPath, ["-e", `/* ${secretShort} ${secretLong} */ setInterval(() => {}, 1000)`], {
 			stdio: "ignore",
 		});
-		t.after(() => {
+		defer(() => {
 			sleeper.kill("SIGKILL");
 		});
 		assert.ok(sleeper.pid);

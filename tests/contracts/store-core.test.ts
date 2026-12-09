@@ -10,7 +10,7 @@ import {
 	rejects,
 	throws,
 } from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
 	chmodSync,
@@ -1125,10 +1125,13 @@ describe("tool", () => {
 		);
 
 		body(await tool.run({ op: "put", tag: "results", path: "out/summary.csv" }));
+		// `get` hands out a read-only copy, so edit the stored file itself.
 		const live = storeBlobPath(root, "results", "summary.csv");
-		const st = statSync(live);
+		// touch -r copies the full-precision mtime, as a copy tool that preserves timestamps would.
+		const stamp = join(root, "stamp");
+		execFileSync("touch", ["-r", live, stamp]);
 		writeFileSync(live, "x,y\n3,4\n");
-		utimesSync(live, st.atime, st.mtime);
+		execFileSync("touch", ["-r", stamp, live]);
 		is(body(await tool.run({ op: "stat", ref: "results:summary.csv" })).drift, "changed");
 
 		const files = Array.from({ length: 4 }, (_, i) => {

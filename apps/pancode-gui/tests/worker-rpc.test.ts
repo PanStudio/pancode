@@ -29,7 +29,7 @@ describe("worker RPC", { concurrency: 4 }, () => {
 
 		before(async () => {
 			home = await scratchHome();
-			worker = new WorkerHost("reads", { fixture: true, readDelayMs: 80, readLanes: 1, backgroundYieldMs: 150 }, home.env);
+			worker = new WorkerHost("reads", { fixture: true, readDelayMs: 80, readLanes: 1, backgroundYieldMs: 600 }, home.env);
 			await worker.ready();
 		});
 
@@ -59,17 +59,31 @@ describe("worker RPC", { concurrency: 4 }, () => {
 
 		test("a background read still lands while requests keep every lane busy", { timeout: 20000 }, async () => {
 			// Two requests always in flight on one lane: whenever it frees, a request is already waiting.
+			// Under pure FIFO the background read would run 3rd (~240 ms, <= 2 foreground completions).
+			// With backgroundYieldMs=600, foreground requests run ahead of it until the yield timer promotes it.
 			let streaming = true;
+			let foregroundCompleted = 0;
 			const stream = async () => {
-				while (streaming) await worker.call("programs.list", {});
+				while (streaming) {
+					await worker.call("programs.list", {});
+					foregroundCompleted += 1;
+				}
 			};
 			const streams = [stream(), stream()];
 			const started = Date.now();
 			await worker.call("programs.list", {}, { background: true });
 			const waited = Date.now() - started;
+			const completedBeforeLanding = foregroundCompleted;
 			streaming = false;
 			await Promise.all(streams);
-			assert.ok(waited >= 120 && waited < 3000, `background read waited ${waited} ms`);
+			assert.ok(
+				waited >= 500 && waited < 3000,
+				`background read waited ${waited} ms (expected yield >= 500 ms, not FIFO)`,
+			);
+			assert.ok(
+				completedBeforeLanding >= 4,
+				`foreground reads must run ahead of background while yielding; saw ${completedBeforeLanding}`,
+			);
 		});
 	});
 
@@ -113,10 +127,12 @@ describe("worker RPC", { concurrency: 4 }, () => {
 
 	test("worker exit fails pending reads and the next call restarts the worker", async (t) => {
 		const home = await scratchHome();
-		t.after(home.close);
 		const settings = { fixture: true, crashRead: true };
 		const worker = new WorkerHost("reads", settings, home.env);
-		t.after(() => worker.close());
+		t.after(async () => {
+			await worker.close();
+			await home.close();
+		});
 		await assert.rejects(worker.call("programs.list", {}), /worker exited/);
 		settings.crashRead = false;
 		assert.equal((await worker.call("programs.list", {})).rows.length, PINNED_PROGRAMS.length);
@@ -124,9 +140,11 @@ describe("worker RPC", { concurrency: 4 }, () => {
 
 	test("warm read lanes overlap, so one slow adapter no longer holds the next read", async (t) => {
 		const home = await scratchHome();
-		t.after(home.close);
 		const worker = new WorkerHost("reads", { fixture: true, readDelayMs: 150, readLanes: 2 }, home.env);
-		t.after(() => worker.close());
+		t.after(async () => {
+			await worker.close();
+			await home.close();
+		});
 		await Promise.all([worker.call("programs.list", {}), worker.call("programs.list", {})]);
 		assert.equal(worker.laneCount, 2);
 		const start = performance.now();
