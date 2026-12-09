@@ -106,6 +106,8 @@ export interface SlashCompletionItem extends AutocompleteItem {
 	submenu?: { parent: string; back: true };
 	/** Cursor adjustment after insertion; quoted directories keep it before the closing quote. */
 	cursorOffset?: number;
+	/** An `@` row that is a file or folder on disk: the viewer reads `absolutePath`, and `path` is what the draft names. */
+	file?: { path: string; absolutePath: string };
 }
 
 /** The slice of a loaded prompt template that the composer needs to offer it as a slash command. */
@@ -428,6 +430,9 @@ function fileReferenceContext(lines: string[], cursorLine: number, cursorCol: nu
 	return null;
 }
 
+/** Recent `@` file completions one provider remembers, newest first, so their folders rank up. */
+const RECENT_MENTIONS = 16;
+
 /** Values the typed text names: prefix matches, then (two or more letters) its letters in order. */
 function sourceRows(
 	values: ReadonlyArray<CompletionValue>,
@@ -453,6 +458,7 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 	private readonly sourceBySlot: Record<CompletionSlotName, CompletionSource>;
 	private readonly promptTemplates: () => ReadonlyArray<PromptCommandTemplate>;
 	private generation = 0;
+	private recentMentions: string[] = [];
 
 	constructor(
 		basePath: string,
@@ -536,7 +542,11 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 		if (!context) {
 			const reference = fileReferenceContext(lines, cursorLine, cursorCol);
 			if (reference) {
-				const values = await this.fileReferences({ query: reference.query, signal: options.signal });
+				const values = await this.fileReferences({
+					query: reference.query,
+					signal: options.signal,
+					mentioned: this.recentMentions,
+				});
 				if (generation !== this.generation || options.signal.aborted || values.length === 0) return null;
 				return {
 					prefix: reference.prefix,
@@ -553,6 +563,7 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 							appendSpace: !value.isDirectory,
 							...(quotedDirectory ? { cursorOffset: -1 } : {}),
 							...(value.isDirectory ? { submenu: { parent: `@${value.path}`, back: true } } : {}),
+							...(value.absolutePath !== undefined ? { file: { path: value.path, absolutePath: value.absolutePath } } : {}),
 						};
 					}),
 				};
@@ -903,6 +914,9 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 		if (!completion.replacement || completion.disabledReason) {
 			return { lines, cursorLine, cursorCol: _cursorCol };
 		}
+		const mention = completion.kind === "value" ? completion.file?.path : undefined;
+		if (mention !== undefined)
+			this.recentMentions = [mention, ...this.recentMentions.filter((path) => path !== mention)].slice(0, RECENT_MENTIONS);
 		const current = lines[cursorLine] ?? "";
 		if (completion.appendSpace && completion.quote && current[completion.replacement.end] === completion.quote) {
 			const needsSpace = !/\s/.test(current[completion.replacement.end + 1] ?? "");
