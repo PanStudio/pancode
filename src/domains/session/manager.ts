@@ -11,7 +11,6 @@ import {
 	createSessionAsync as engineCreateSessionAsync,
 	resumeSession as engineResumeSession,
 	findSessionDir,
-	openSession,
 	type PancodeSessionMeta,
 	type PancodeSessionWriter,
 	type PancodeTurnRecord,
@@ -28,7 +27,6 @@ import {
 	registeredLiveOwner,
 	SessionLiveError,
 } from "../../lib/heartbeat/live-owner.js";
-import { collectSessionEntries } from "./compaction/session-entries.js";
 import type { SessionEntryInput, SessionMeta, TurnInput } from "./contract.js";
 import { isSessionEntry, type SessionEntry } from "./entries.js";
 import { SessionEntriesIndex } from "./entries-index.js";
@@ -125,7 +123,8 @@ export function resumeSessionState(sessionId: string): {
 	state: SessionManagerState;
 	nodes: ReadonlyArray<SessionTreeNode>;
 } {
-	const metaPath = join(findSessionDir(sessionId), "meta.json");
+	const dir = findSessionDir(sessionId);
+	const metaPath = join(dir, "meta.json");
 	// Checking ownership and publishing the new owner must be one cross-process claim.
 	return withStateFileLockSync(metaPath, () => {
 		// A delete that held the lock first has already taken the record away.
@@ -137,14 +136,14 @@ export function resumeSessionState(sessionId: string): {
 		// The live registry also names a run that holds the session but has not stamped meta.json (SPEC L3).
 		const owner = liveSessionOwner(persistedMeta) ?? registeredLiveOwner(sessionId);
 		if (owner && owner.pid !== process.pid) throw new SessionLiveError(liveSessionRefusal(sessionId, owner));
-		const paths = sessionPaths(persistedMeta);
-		const candidate = openSession(sessionId);
-		// Use the replay schema before engineResumeSession clears endedAt or
-		// the domain caller parks its current writer. The engine reader retains
-		// its established tolerance for interrupted JSONL fragments.
-		collectSessionEntries(candidate.turns(), paths.current, persistedMeta.id);
-		const { meta, writer, tree } = engineResumeSession(sessionId, { fileEntries: candidate.fileEntries() });
-		const state: SessionManagerState = { meta: meta as SessionMeta, writer: withHeartbeat(meta, writer) };
+		// The index's one read applies the replay schema before engineResumeSession
+		// clears endedAt or the domain caller parks its current writer, and is the
+		// only parse of the ledger (TURN-8). The engine reader retains its
+		// established tolerance for interrupted JSONL fragments.
+		const entriesIndex = new SessionEntriesIndex(join(dir, "current.jsonl"));
+		const fileEntries = entriesIndex.load();
+		const { meta, writer, tree } = engineResumeSession(sessionId, { fileEntries });
+		const state: SessionManagerState = { meta: meta as SessionMeta, writer: withHeartbeat(meta, writer), entriesIndex };
 		return { state, nodes: tree };
 	});
 }

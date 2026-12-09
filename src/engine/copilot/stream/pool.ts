@@ -10,12 +10,7 @@ import { lstatSync } from "node:fs";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { isNarrationSummary } from "../../../core/narration-summary.js";
 import { isRecord } from "../../../core/type-guards.js";
-import {
-	isSessionJsonlHeader,
-	readSessionFileEntriesRange,
-	readSessionMeta,
-	sessionCurrentPath,
-} from "../../session.js";
+import { isSessionJsonlHeader, readSessionFileEntries, readSessionMeta, sessionCurrentPath } from "../../session.js";
 import { onCopilotRuntimeGone, VERIFIED_COPILOT_SDK } from "../client.js";
 import {
 	type CopilotConversationRecord,
@@ -357,7 +352,7 @@ function verifyParentLedgerBoundary(
 		path = sessionCurrentPath(parentId);
 		stat = lstatSync(path, { throwIfNoEntry: false });
 		if (!stat || stat.isSymbolicLink() || !stat.isFile()) return null;
-		raw = readSessionFileEntriesRange(path, 0, 0, { retainBytes: false, onWarning: () => (malformed = true) }).entries;
+		raw = readSessionFileEntries(path, { onWarning: () => (malformed = true) });
 	} catch {
 		return null;
 	}

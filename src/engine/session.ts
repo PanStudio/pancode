@@ -24,7 +24,7 @@ import { readPiMonoVersion } from "./pi-mono-names.js";
  * It is pure node: fs, path, crypto.
  */
 
-import { randomBytes } from "node:crypto";
+import { type Hash, randomBytes } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import {
 	closeSync,
@@ -377,21 +377,23 @@ interface SessionJsonlRange {
 	nextOffset: number;
 	nextLineNumber: number;
 	stat: BigIntStats | null;
-	bytes: Buffer;
 }
 
-/** Keep incomplete final records outside the committed cursor so later appends reparse them. */
+/**
+ * Keep incomplete final records outside the committed cursor so later appends reparse them.
+ * `hash` receives exactly the committed bytes [offset, nextOffset), streamed rather than retained.
+ */
 export function readSessionFileEntriesRange(
 	path: string,
 	offset = 0,
 	lineNumber = 0,
-	options: SessionJsonlReadOptions & { retainBytes?: boolean } = {},
+	options: SessionJsonlReadOptions & { hash?: Hash } = {},
 ): SessionJsonlRange {
 	const readPath = recoverJsonlTargetIfMissing(path);
-	if (readPath === null)
-		return { entries: [], completeEntries: 0, nextOffset: 0, nextLineNumber: 0, stat: null, bytes: Buffer.alloc(0) };
+	if (readPath === null) return { entries: [], completeEntries: 0, nextOffset: 0, nextLineNumber: 0, stat: null };
 	const entries: unknown[] = [];
-	const chunks: Buffer[] = [];
+	// Bytes past the last newline seen so far: committed only once a later newline arrives.
+	let unhashed: Buffer[] = [];
 	const warn = options.onWarning ?? defaultSessionJsonlWarning;
 	const fd = openSync(readPath, "r");
 	const buffer = Buffer.allocUnsafe(SESSION_JSONL_READ_CHUNK_BYTES);
@@ -405,8 +407,8 @@ export function readSessionFileEntriesRange(
 		while (position < size) {
 			const bytesRead = readSync(fd, buffer, 0, Math.min(buffer.length, size - position), position);
 			if (bytesRead === 0) break;
-			if (options.retainBytes !== false) chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
-			pending += decoder.write(buffer.subarray(0, bytesRead));
+			const slice = buffer.subarray(0, bytesRead);
+			pending += decoder.write(slice);
 			for (;;) {
 				const newlineIndex = pending.indexOf("\n");
 				if (newlineIndex < 0) break;
@@ -415,21 +417,27 @@ export function readSessionFileEntriesRange(
 				lineNumber += 1;
 				parseSessionJsonlLine(line, lineNumber, readPath, entries, warn);
 			}
-			const lastNewline = buffer.subarray(0, bytesRead).lastIndexOf(0x0a);
-			if (lastNewline >= 0) nextOffset = position + lastNewline + 1;
+			const lastNewline = slice.lastIndexOf(0x0a);
+			if (lastNewline >= 0) {
+				nextOffset = position + lastNewline + 1;
+				for (const part of unhashed) options.hash?.update(part);
+				unhashed = [];
+				options.hash?.update(slice.subarray(0, lastNewline + 1));
+			}
+			if (options.hash && lastNewline + 1 < bytesRead) unhashed.push(Buffer.from(slice.subarray(lastNewline + 1)));
 			position += bytesRead;
 		}
 		pending += decoder.end();
 		const completeEntries = entries.length;
 		if (pending.length > 0) parseSessionJsonlLine(pending, lineNumber + 1, readPath, entries, warn);
-		return { entries, completeEntries, nextOffset, nextLineNumber: lineNumber, stat, bytes: Buffer.concat(chunks) };
+		return { entries, completeEntries, nextOffset, nextLineNumber: lineNumber, stat };
 	} finally {
 		closeSync(fd);
 	}
 }
 
 export function readSessionFileEntries(path: string, options: SessionJsonlReadOptions = {}): unknown[] {
-	return readSessionFileEntriesRange(path, 0, 0, { ...options, retainBytes: false }).entries;
+	return readSessionFileEntriesRange(path, 0, 0, options).entries;
 }
 
 interface SessionTailReadResult {
@@ -1401,7 +1409,7 @@ export function openSession(id: string): PancodeSessionReader {
 export function resumeSession(
 	id: string,
 	options: {
-		/** The ledger as `openSession(id).fileEntries()` just read it, under the same claim, so it is not parsed twice. */
+		/** The raw ledger records the caller already read under the same claim, so it is not parsed twice. */
 		fileEntries?: ReadonlyArray<unknown>;
 	} = {},
 ): {

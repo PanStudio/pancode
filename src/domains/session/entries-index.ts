@@ -84,7 +84,13 @@ export class SessionEntriesIndex {
 		return this.snapshot;
 	}
 
-	private ingest(): void {
+	/** Resume's one full read: the raw records, header included, seed both the index and the writer (TURN-8). */
+	load(): unknown[] {
+		return this.ingest() ?? [];
+	}
+
+	/** The raw records this call read, or null when the ledger is unchanged. */
+	private ingest(): unknown[] | null {
 		let current: BigIntStats | null;
 		try {
 			current = statSync(this.path, { bigint: true });
@@ -94,7 +100,7 @@ export class SessionEntriesIndex {
 		}
 		const prior = this.stat;
 		const sameFile = prior !== null && current !== null && prior.dev === current.dev && prior.ino === current.ino;
-		if (sameSnapshot(prior, current)) return;
+		if (sameSnapshot(prior, current)) return null;
 		// Appends preserve the prefix; atomic rewrites change identity. Same-size
 		// edits and truncation must invalidate even when the entry count is unchanged.
 		let append = sameFile && prior !== null && current !== null && current.size > prior.size;
@@ -105,7 +111,10 @@ export class SessionEntriesIndex {
 			append = onDisk?.equals(this.committed.copy().digest()) === true;
 		}
 		this.observedAppend = null;
-		const range = readSessionFileEntriesRange(this.path, append ? this.offset : 0, append ? this.lineNumber : 0);
+		const committed = append ? this.committed.copy() : createHash("sha256");
+		const range = readSessionFileEntriesRange(this.path, append ? this.offset : 0, append ? this.lineNumber : 0, {
+			hash: committed,
+		});
 		// An atomic replacement between stat and open invalidates the tail cursor.
 		if (
 			append &&
@@ -113,8 +122,7 @@ export class SessionEntriesIndex {
 			(prior === null || range.stat.dev !== prior.dev || range.stat.ino !== prior.ino || range.stat.size < prior.size)
 		) {
 			this.stat = null;
-			this.ingest();
-			return;
+			return this.ingest();
 		}
 		const parsed = collectSessionEntries(
 			range.entries.filter((entry) => !isSessionJsonlHeader(entry)),
@@ -134,13 +142,11 @@ export class SessionEntriesIndex {
 		// A header consumes an engine entry but does not appear in the domain list.
 		for (let i = 0; i < range.completeEntries; i++) if (!isSessionJsonlHeader(range.entries[i])) completeParsed++;
 		this.completeEntries = prefixLength + completeParsed;
-		const rangeOffset = append ? this.offset : 0;
-		if (!append) this.committed = createHash("sha256");
-		const completeBytes = range.nextOffset - rangeOffset;
-		if (completeBytes > 0) this.committed.update(range.bytes.subarray(0, completeBytes));
+		this.committed = committed;
 		this.offset = range.nextOffset;
 		this.lineNumber = range.nextLineNumber;
 		this.stat = range.stat;
 		this.snapshot = null;
+		return range.entries;
 	}
 }
