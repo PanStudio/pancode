@@ -59,6 +59,21 @@ hyparquet 1.34.1 (https://github.com/hyparam/hyparquet)
   Licensed under the MIT License.
   Used to read Parquet files.
 
+--------------------------------------------------------------------
+PanTerm desktop window
+
+The installers place PanTerm, PanCode's desktop terminal window, under the
+PanCode data directory at tools/panterm/<version>/. PanTerm is the Rio
+terminal with PanCode's patches in apps/panterm/patches/, built from the Rio
+commit pinned in apps/panterm/upstream.lock. Each PanTerm archive carries
+Rio's license as LICENSE, beside the licenses of its embedded fonts and, on
+Windows, of ConPTY.
+
+Rio v0.5.32 (https://github.com/raphamorim/rio)
+  Copyright (c) 2022-present Raphael Amorim.
+  Licensed under the MIT License.
+  Used as the terminal behind PanTerm.
+
 Bundled terminal compatibility code
 ----------------------------------
 PanCode bundles the JavaScript from the pinned @earendil-works/pi-tui with a
