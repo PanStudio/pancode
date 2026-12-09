@@ -178,8 +178,8 @@ const HISTORY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const FOLD_CACHE_FILE = "route-history.json";
 const FOLD_CACHE_FORMAT = 1;
 /**
- * The write waits this long after the fold that needs it, so the dispatch that read the history admits its runs first.
- * A process that exits sooner leaves its newly folded runs for the next process to fold.
+ * A write after a dispatch's read waits this long, so that dispatch admits its runs first; a warm, which runs while
+ * nothing is admitted, writes at once. A process that exits sooner leaves its newly folded runs to the next process.
  */
 const FOLD_CACHE_WRITE_DELAY_MS = 2_000;
 /** A long session rewrites the file at most this often. */
@@ -393,7 +393,7 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 		addedSinceRead = true;
 		return adopted;
 	};
-	const persist = (): void => {
+	const persist = (delayMs: number): void => {
 		if (!unpersisted || persistTimer !== null) return;
 		persistTimer = setTimeout(
 			() => {
@@ -404,7 +404,7 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 					// The file is disposable: a failed write costs the next process a fold, nothing more.
 				});
 			},
-			Math.max(FOLD_CACHE_WRITE_DELAY_MS, nextPersistAt - Date.now()),
+			Math.max(delayMs, nextPersistAt - Date.now()),
 		);
 		persistTimer.unref();
 	};
@@ -482,7 +482,7 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 				addedSinceRead = true;
 				await new Promise<void>((resolve) => setImmediate(resolve).unref());
 			}
-			persist();
+			persist(0);
 		},
 		read() {
 			let changed = false;
@@ -521,7 +521,7 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 			}
 			if (addedSinceRead) changed = true;
 			addedSinceRead = false;
-			persist();
+			persist(FOLD_CACHE_WRITE_DELAY_MS);
 			if (last !== null && !changed) return last;
 			version += 1;
 			last = { entries: entries.sort(sortEntries), runs, version };
