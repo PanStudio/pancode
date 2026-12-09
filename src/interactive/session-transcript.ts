@@ -10,7 +10,7 @@ import {
 	continuityContextFromSession,
 } from "../session-control/model-session-replay.js";
 
-type SessionOwner = Pick<SessionContract, "create" | "current">;
+type SessionOwner = Pick<SessionContract, "create" | "current" | "readEntries">;
 type SessionChat = Pick<ChatLoop, "resetForSession">;
 type RoutingSettings = Pick<PancodeSettings, "chat">;
 
@@ -22,12 +22,12 @@ export interface SessionTranscriptDeps {
 	chat: SessionChat;
 	refreshStatus: () => void;
 	getCwd?: () => string;
-	readStructuredEntries?: (sessionId: string) => SessionEntry[];
+	readStructuredEntries?: (sessionId: string) => ReadonlyArray<SessionEntry>;
 }
 
 export interface SessionTranscript {
 	ensureSessionForLocalEntry(): void;
-	readStructuredEntries(sessionId: string): SessionEntry[];
+	readStructuredEntries(sessionId: string): ReadonlyArray<SessionEntry>;
 	refreshChatContextFromSession(leafTurnId: string | null): void;
 	/** Pure: reads only in-memory state, so the footer may call it on every repaint. */
 	liveSessionTurns(): number | null;
@@ -237,8 +237,11 @@ export function createSessionTranscript(deps: SessionTranscriptDeps): SessionTra
 		deps.session.create(input);
 	};
 
-	const readStructuredEntries = (sessionId: string): SessionEntry[] =>
-		(deps.readStructuredEntries ?? readStructuredEntriesFromDisk)(sessionId);
+	// The current session's ledger is parsed once and kept in step with every append (TURN-8); reading it from disk
+	// again was a second full parse on every /resume, /tree switch, /fork and /handoff. Another id reads its own ledger.
+	const readStructuredEntries = (sessionId: string): ReadonlyArray<SessionEntry> =>
+		deps.readStructuredEntries?.(sessionId) ??
+		(deps.session?.current()?.id === sessionId ? deps.session.readEntries() : readStructuredEntriesFromDisk(sessionId));
 
 	const refreshChatContextFromSession = (leafTurnId: string | null): void => {
 		if (!deps.readSessionEntries) return;

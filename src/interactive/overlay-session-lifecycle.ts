@@ -56,7 +56,7 @@ export interface OverlaySessionLifecycleDeps {
 	chatPanel: ChatPanel;
 	/** The one transcript reset: the panel plus every view folded alongside it. */
 	resetTranscript(): void;
-	readStructuredEntries(sessionId: string): SessionEntry[];
+	readStructuredEntries(sessionId: string): ReadonlyArray<SessionEntry>;
 	getSlashNotice(): SlashCommandContext["notice"];
 	onResumeSession?(sessionId: string): void;
 	onForkSession?(parentTurnId: string, input?: { cwd?: string }): void;
@@ -188,7 +188,11 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 	 * session total and the last-turn line are read off the same lineage in the
 	 * same call, so a switch cannot move one and leave the other behind.
 	 */
-	function rescopeToBranch(session: SessionContract, turns: SessionEntry[], leafTurnId: string | null): void {
+	function rescopeToBranch(
+		session: SessionContract,
+		turns: ReadonlyArray<SessionEntry>,
+		leafTurnId: string | null,
+	): void {
 		const defaults = sessionUsageDefaults(session);
 		deps.sessionUsage?.resetSession(defaults.sessionId);
 		deps.setLastTurnSummary?.(lastTurnSummaryFromLedger(turns, defaults, leafTurnId));

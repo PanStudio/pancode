@@ -13,7 +13,7 @@ import type { TurnSummary } from "./status/index.js";
 export function hydrateResumedSessionPresentation(
 	session: SessionContract,
 	panel: ChatPanel,
-	readEntries: (id: string) => SessionEntry[],
+	readEntries: (id: string) => ReadonlyArray<SessionEntry>,
 	setSummary: (summary: TurnSummary | null) => void,
 	seedToolCounts?: (counts: ToolTallySnapshot) => void,
 ): void {
