@@ -378,8 +378,8 @@ test("ProgramsPage distinguishes a PATH executable from an installed vendored co
 		],
 	);
 	const html = render(cache, "/programs", <ProgramsPage client={client} />);
-	assert.match(html, /aria-label="Panes"/);
-	assert.match(html, /<h2>Panes<span class="version">1\.0\.0<\/span><\/h2>/);
+	assert.match(html, /aria-label="herdr"/);
+	assert.match(html, /<h2>herdr<span class="version">1\.0\.0<\/span><\/h2>/);
 	assert.match(html, /Using PATH/);
 	assert.match(html, /Resolved version/);
 	assert.match(html, /2.0.0/);

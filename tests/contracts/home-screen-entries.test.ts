@@ -37,14 +37,7 @@ import { displayWidth } from "../../src/cli/text-layout.js";
 import { expandFolderInput, validateFolderPath, workspaceConcern } from "../../src/cli/workspace-check.js";
 import { cwdHash } from "../../src/core/cwd-hash.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import {
-	APPROVED_WORKSPACE_ENV,
-	consumeApprovedWorkspaceToken,
-	issueApprovedWorkspaceToken,
-	PANCODE_PRIVATE_HOST_ENV,
-} from "../../src/core/pane-host-socket.js";
 import { consumeLauncherWindowMarker, isLauncherWindow, LAUNCHER_WINDOW_ENV } from "../../src/core/terminal-host.js";
-import { win32PaneLaunch } from "../../src/domains/panes/workspace/platform-win32.js";
 import type { SessionMeta } from "../../src/domains/session/contract.js";
 import {
 	listRecentSessionWorkspaces,
@@ -116,9 +109,7 @@ test("homeScreenEligible: SSH counts as a plain terminal", () => {
 	strictEqual(homeScreenEligible(eligibility({ env, cwd: HOME })), true);
 });
 
-test("homeScreenEligible: never inside PanCode's pane host, on resume or restart handoff, with the setting off, or without a terminal", () => {
-	const paneEnv = { HERDR_ENV: "1", HERDR_SOCKET_PATH: `/run/user/1000/pancode-${"a".repeat(12)}.sock` };
-	strictEqual(homeScreenEligible(eligibility({ env: paneEnv, cwd: HOME })), false);
+test("homeScreenEligible: never on resume or restart handoff, with the setting off, or without a terminal", () => {
 	strictEqual(homeScreenEligible(eligibility({ env: LAUNCHER_ENV, resume: true })), false);
 	strictEqual(homeScreenEligible(eligibility({ env: LAUNCHER_ENV, restartHandoff: true })), false);
 	strictEqual(homeScreenEligible(eligibility({ cwd: HOME, restartHandoff: true })), false);
@@ -721,141 +712,6 @@ test("runHomeScreen: supports project pick, resume pick, open-folder, new-projec
 		ok(!startEntry.hint.includes("\r"), "Start here hint must strip carriage returns");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("approved workspace token is strictly one-shot, socket/launcher/TTL bound, symlink-contained, and cleared on win32", () => {
-	const stateDir = mkdtempSync(join(tmpdir(), "pancode-approved-ws-"));
-	const socketPath = `/run/user/1000/pancode-${"a".repeat(12)}.sock`;
-	const otherSocket = `/run/user/1000/pancode-${"b".repeat(12)}.sock`;
-	const paneEnv = (token: string, sock = socketPath): NodeJS.ProcessEnv => ({
-		HERDR_ENV: "1",
-		HERDR_SOCKET_PATH: sock,
-		[PANCODE_PRIVATE_HOST_ENV]: "1",
-		[APPROVED_WORKSPACE_ENV]: token,
-	});
-	try {
-		const now = 1_700_000_000_000;
-		const issued = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now });
-		const env1 = paneEnv(issued.token);
-		strictEqual(
-			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir, now }, env1),
-			true,
-		);
-		strictEqual(env1[APPROVED_WORKSPACE_ENV], undefined, "must delete env after consumption");
-		// Replay of the same token is rejected.
-		const envReplay = paneEnv(issued.token);
-		strictEqual(
-			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir, now }, envReplay),
-			false,
-		);
-		strictEqual(envReplay[APPROVED_WORKSPACE_ENV], undefined);
-
-		// Wrong socket, missing private host provenance, or expired TTL are rejected.
-		const issuedSock = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now });
-		strictEqual(
-			consumeApprovedWorkspaceToken(
-				"/home/ada",
-				{ insidePaneHost: true, terminalLease: true, stateDir, now },
-				paneEnv(issuedSock.token, otherSocket),
-			),
-			false,
-		);
-		const issuedNoProv = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now });
-		const envNoProv: NodeJS.ProcessEnv = {
-			HERDR_ENV: "1",
-			HERDR_SOCKET_PATH: socketPath,
-			[APPROVED_WORKSPACE_ENV]: issuedNoProv.token,
-		};
-		strictEqual(
-			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir, now }, envNoProv),
-			false,
-		);
-		issuedNoProv.cleanup();
-
-		const issuedExpired = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now, ttlMs: 1_000 });
-		strictEqual(
-			consumeApprovedWorkspaceToken(
-				"/home/ada",
-				{ insidePaneHost: true, terminalLease: true, stateDir, now: now + 2_000 },
-				paneEnv(issuedExpired.token),
-			),
-			false,
-		);
-
-		// Wrong cwd fails and still consumes/deletes the token.
-		const issuedWrong = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now });
-		const envWrong = paneEnv(issuedWrong.token);
-		strictEqual(
-			consumeApprovedWorkspaceToken("/etc", { insidePaneHost: true, terminalLease: true, stateDir, now }, envWrong),
-			false,
-		);
-		strictEqual(envWrong[APPROVED_WORKSPACE_ENV], undefined);
-
-		// Forged plain path or outside pane host / non-TTY are rejected and cleared.
-		const envForged = paneEnv("/home/ada");
-		strictEqual(
-			consumeApprovedWorkspaceToken("/home/ada", { insidePaneHost: true, terminalLease: true, stateDir, now }, envForged),
-			false,
-		);
-		strictEqual(envForged[APPROVED_WORKSPACE_ENV], undefined);
-
-		const issuedOutside = issueApprovedWorkspaceToken("/home/ada", { stateDir, socketPath, now });
-		try {
-			const envOutside = paneEnv(issuedOutside.token);
-			strictEqual(
-				consumeApprovedWorkspaceToken(
-					"/home/ada",
-					{ insidePaneHost: false, terminalLease: true, stateDir, now },
-					envOutside,
-				),
-				false,
-			);
-			strictEqual(envOutside[APPROVED_WORKSPACE_ENV], undefined);
-
-			const envNonTty = paneEnv(issuedOutside.token);
-			strictEqual(
-				consumeApprovedWorkspaceToken(
-					"/home/ada",
-					{ insidePaneHost: true, terminalLease: false, stateDir, now },
-					envNonTty,
-				),
-				false,
-			);
-			strictEqual(envNonTty[APPROVED_WORKSPACE_ENV], undefined);
-		} finally {
-			issuedOutside.cleanup();
-		}
-
-		// Symlinked state/mux fails containment check.
-		const escapeTarget = mkdtempSync(join(tmpdir(), "pancode-approved-escape-"));
-		const badState = mkdtempSync(join(tmpdir(), "pancode-approved-bad-"));
-		try {
-			symlinkSync(escapeTarget, join(badState, "mux"));
-			let threw = false;
-			try {
-				issueApprovedWorkspaceToken("/home/ada", { stateDir: badState, socketPath, now });
-			} catch {
-				threw = true;
-			}
-			strictEqual(threw, true, "must refuse issuing token through symlinked state/mux");
-		} finally {
-			rmSync(escapeTarget, { recursive: true, force: true });
-			rmSync(badState, { recursive: true, force: true });
-		}
-
-		// Windows persistent shell clears one-shot handover vars in finally block.
-		const winLaunch = win32PaneLaunch(["node", "pancode.js"], undefined, {
-			keepShell: true,
-			clearEnv: [APPROVED_WORKSPACE_ENV, LAUNCHER_WINDOW_ENV],
-		});
-		ok(
-			winLaunch?.env.PANCODE_PANE_RUN?.includes(
-				`finally { Remove-Item Env:${APPROVED_WORKSPACE_ENV},Env:${LAUNCHER_WINDOW_ENV} -ErrorAction Ignore }`,
-			),
-		);
-	} finally {
-		rmSync(stateDir, { recursive: true, force: true });
 	}
 });
 

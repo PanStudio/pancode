@@ -7,13 +7,12 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, afterEach, before, describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { spawn } from "node-pty";
-import { findPinnedProgram } from "../../src/lib/programs/index.js";
 import { makeScratchHome } from "../harness/scratch-env.js";
-import { type StrayProcess, stopProcessesCarrying } from "../harness/stray-processes.js";
+import { stopProcessesCarrying } from "../harness/stray-processes.js";
 
 // The Stage 0 shell must answer the terminal while Stage 1 hydrates. Boot turns
 // the event loop between its phases, so keystrokes, submits, Ctrl+C, resize and
@@ -59,18 +58,6 @@ after(() => {
 	server.close();
 });
 
-/** Pane hosts a test's launch started, reaped by release() and reported by the test that started them. */
-const strayHosts: StrayProcess[] = [];
-
-afterEach(() => {
-	const hosts = strayHosts.splice(0);
-	deepStrictEqual(
-		hosts.map((host) => `${host.pid} ${host.argv.join(" ")}`),
-		[],
-		"the launch opened a pane host; every test here boots PanCode in this terminal",
-	);
-});
-
 interface Fixture {
 	readonly home: string;
 	readonly project: string;
@@ -96,14 +83,6 @@ chat:
   connection: handoff-local
   model: handoff-model
 `,
-	);
-	// The launcher would install herdr into this empty home and host the session in it. A fresh
-	// launch-install failure for the pin keeps it in this terminal, silently, as these frames expect.
-	// The guard is indirect, so release() reaps any host that starts anyway and afterEach fails the test.
-	mkdirSync(join(home.dir, "state", "mux"), { recursive: true });
-	writeFileSync(
-		join(home.dir, "state", "mux", "herdr-install-failed.json"),
-		JSON.stringify({ version: findPinnedProgram("herdr")?.version, at: Date.now() }),
 	);
 	const renderTrace = join(home.dir, "render.jsonl");
 	return {
@@ -202,7 +181,7 @@ function launch(env: NodeJS.ProcessEnv, cwd: string): Terminal {
 /**
  * End a test's CLI and remove its fixture. The CLI is killed outright, and
  * once it is gone every process still carrying its home is stopped too, and
- * waited for, before the home is deleted: a pane host it started is detached,
+ * waited for, before the home is deleted: a process it started detached
  * survives the kill, and would otherwise run on in a deleted home for as long
  * as the machine does. The host is asked to stop over its socket first.
  */
@@ -213,7 +192,7 @@ async function release(terminal: Terminal, scratch: Fixture): Promise<void> {
 	} finally {
 		const home = scratch.env.PANCODE_HOME;
 		try {
-			if (home) strayHosts.push(...(await stopProcessesCarrying("PANCODE_HOME", home)).filter((stray) => stray.herdrHost));
+			if (home) await stopProcessesCarrying("PANCODE_HOME", home);
 		} finally {
 			scratch.cleanup();
 		}

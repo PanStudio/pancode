@@ -48,16 +48,16 @@ describe("egress policy", () => {
 		});
 		for (const url of [
 			"http://localhost:1234",
-			"https://fixture.invalid/herdr?redirect=elsewhere",
-			"https://fixture.invalid.evil/herdr",
+			"https://fixture.invalid/asciinema?redirect=elsewhere",
+			"https://fixture.invalid.evil/asciinema",
 		])
 			await assert.rejects(fetcher(url), /outside the pinned/);
 		assert.equal(calls, 0);
-		await fetcher("https://fixture.invalid/herdr");
+		await fetcher("https://fixture.invalid/asciinema");
 		assert.equal(calls, 1);
 		const h = await harness();
 		t.after(h.close);
-		const operation = await json(await h.post("/api/programs/herdr/install"), Accepted);
+		const operation = await json(await h.post("/api/programs/asciinema/install"), Accepted);
 		assert.equal((await terminal(h.operations, operation.operationId)).status, "succeeded");
 	});
 });
@@ -72,7 +72,7 @@ describe("process policy", () => {
 		});
 		await assert.rejects(fetcher("http://127.0.0.1:9999/private"), /outside the pinned/);
 		assert.equal(calls, 0);
-		await fetcher("https://fixture.invalid/herdr");
+		await fetcher("https://fixture.invalid/asciinema");
 		assert.equal(calls, 1);
 	});
 
@@ -94,8 +94,8 @@ describe("process policy", () => {
 		const h = await harness();
 		t.after(h.close);
 		await mkdir(join(h.home.path, "data/tools"), { recursive: true });
-		await symlink(root, join(h.home.path, "data/tools/herdr"));
-		const accepted = await json(await h.post("/api/programs/herdr/install"), Accepted);
+		await symlink(root, join(h.home.path, "data/tools/asciinema"));
+		const accepted = await json(await h.post("/api/programs/asciinema/install"), Accepted);
 		const record = await terminal(h.operations, accepted.operationId);
 		assert.ok(record.status === "failed");
 		assert.equal(record.problem.code, "validation");
@@ -279,13 +279,13 @@ describe("HTTP programs", () => {
 				}
 			}
 		})();
-		const first = await h.post("/api/programs/herdr/install", { force: false }, "install-key");
+		const first = await h.post("/api/programs/asciinema/install", { force: false }, "install-key");
 		assert.equal(first.status, 202);
 		const { operationId } = await json(first, Accepted);
-		assert.deepEqual(await (await h.post("/api/programs/herdr/install", { force: false }, "install-key")).json(), {
+		assert.deepEqual(await (await h.post("/api/programs/asciinema/install", { force: false }, "install-key")).json(), {
 			operationId,
 		});
-		assert.equal((await h.post("/api/programs/herdr/install", { force: true }, "install-key")).status, 409);
+		assert.equal((await h.post("/api/programs/asciinema/install", { force: true }, "install-key")).status, 409);
 		const cancel = await h.post(`/api/operations/${operationId}/cancel`);
 		assert.equal(cancel.status, 409);
 		assert.equal((await json(cancel, Problem)).code, "unsupported");
@@ -302,28 +302,28 @@ describe("HTTP programs", () => {
 		const finished = events.find((event) => event.type === "operation.finished");
 		assert.ok(finished?.type === "operation.finished");
 		assert.deepEqual(finished.payload.operation, record);
-		const installed = (await json(await h.request("/api/programs"), Programs)).find((row) => row.id === "herdr");
+		const installed = (await json(await h.request("/api/programs"), Programs)).find((row) => row.id === "asciinema");
 		assert.equal(installed?.installed, true);
 		assert.equal(installed?.resolution.source, "vendored");
 		const file = join(
 			h.home.path,
-			"data/tools/herdr",
-			PINNED_PROGRAMS.find((row) => row.id === "herdr")?.version ?? "",
-			"herdr",
+			"data/tools/asciinema",
+			PINNED_PROGRAMS.find((row) => row.id === "asciinema")?.version ?? "",
+			"asciinema",
 		);
 		assert.ok(existsSync(file));
-		const removal = await h.post("/api/programs/herdr/remove");
+		const removal = await h.post("/api/programs/asciinema/remove");
 		assert.equal(removal.status, 202);
 		assert.equal((await terminal(h.operations, (await json(removal, Accepted)).operationId)).status, "succeeded");
 		assert.equal(existsSync(file), false);
 		assert.equal((await h.post("/api/programs/unknown/install")).status, 404);
 		assert.equal((await h.post("/api/programs/bad!/install")).status, 422);
 		assert.equal((await h.post("/api/programs/%2e%2e/install")).status, 404);
-		assert.equal((await h.post("/api/programs/herdr/install", { force: "yes" })).status, 422);
-		assert.equal((await h.post("/api/programs/herdr/install", { extra: true })).status, 422);
+		assert.equal((await h.post("/api/programs/asciinema/install", { force: "yes" })).status, 422);
+		assert.equal((await h.post("/api/programs/asciinema/install", { extra: true })).status, 422);
 		assert.equal(
 			(
-				await h.request("/api/programs/herdr/install", {
+				await h.request("/api/programs/asciinema/install", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: "{}",
@@ -336,7 +336,7 @@ describe("HTTP programs", () => {
 	test("domain installation failure is a redacted terminal problem", async (t) => {
 		const h = await harness({ failInstall: true });
 		t.after(h.close);
-		const { operationId } = await json(await h.post("/api/programs/herdr/install"), Accepted);
+		const { operationId } = await json(await h.post("/api/programs/asciinema/install"), Accepted);
 		const record = await terminal(h.operations, operationId);
 		assert.ok(record.status === "failed");
 		assert.equal(record.problem.code, "operation_failed");
@@ -357,7 +357,7 @@ describe("HTTP programs", () => {
 			PINNED_PROGRAMS.map((pin) => pin.summary),
 		);
 		assert.equal(Number(response.headers.get("X-Pancode-Worker-Thread")), h.reads.threadId);
-		const accepted = await json(await h.post("/api/programs/herdr/remove"), Accepted);
+		const accepted = await json(await h.post("/api/programs/asciinema/remove"), Accepted);
 		assert.equal((await terminal(h.operations, accepted.operationId)).status, "succeeded");
 		assert.ok((h.ops.threadId ?? 0) > 0);
 		assert.notEqual(h.ops.threadId, h.reads.threadId);
@@ -368,21 +368,21 @@ describe("HTTP programs", () => {
 		t.after(pathHome.close);
 		const directory = join(pathHome.path, "path");
 		await mkdir(directory);
-		const executable = join(directory, "herdr");
-		const source = `#!/bin/sh\nprintf 'herdr ${PINNED_PROGRAMS.find((row) => row.id === "herdr")?.version}\\n'\n`;
+		const executable = join(directory, "asciinema");
+		const source = `#!/bin/sh\nprintf 'asciinema ${PINNED_PROGRAMS.find((row) => row.id === "asciinema")?.version}\\n'\n`;
 		await writeFile(executable, source);
 		await chmod(executable, 0o755);
 		const h = await harness({}, { env: { PATH: directory } });
 		t.after(h.close);
-		const installed = await json(await h.post("/api/programs/herdr/install"), Accepted);
+		const installed = await json(await h.post("/api/programs/asciinema/install"), Accepted);
 		assert.equal((await terminal(h.operations, installed.operationId)).status, "succeeded");
-		const before = (await json(await h.request("/api/programs"), Programs)).find((row) => row.id === "herdr");
+		const before = (await json(await h.request("/api/programs"), Programs)).find((row) => row.id === "asciinema");
 		assert.equal(before?.installed, true);
 		assert.equal(before?.resolution.source, "path");
 		assert.equal(before?.resolution.binaryPath, executable);
-		const removed = await json(await h.post("/api/programs/herdr/remove"), Accepted);
+		const removed = await json(await h.post("/api/programs/asciinema/remove"), Accepted);
 		assert.equal((await terminal(h.operations, removed.operationId)).status, "succeeded");
-		const after = (await json(await h.request("/api/programs"), Programs)).find((row) => row.id === "herdr");
+		const after = (await json(await h.request("/api/programs"), Programs)).find((row) => row.id === "asciinema");
 		assert.equal(after?.installed, false);
 		assert.equal(after?.resolution.source, "path");
 		assert.equal(after?.resolution.binaryPath, executable);

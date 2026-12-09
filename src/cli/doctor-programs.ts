@@ -4,22 +4,14 @@ import { tmpdir } from "node:os";
 import { runCommandVector } from "../core/safe-exec.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { resolveOnPath } from "../domains/interop/detect.js";
-import {
-	describeResolution,
-	type ProgramStatus,
-	programStatuses,
-	resolveVendoredBinary,
-} from "../lib/programs/index.js";
+import { describeResolution, programStatuses } from "../lib/programs/index.js";
 import { popplerInstallHint } from "../tools/read-documents/pdf.js";
 
 /**
  * One row per pinned external tool: where it resolves, and how the version
  * found compares to the pin.
  *
- * No row is ever an error. herdr hosts PanCode's panes and always runs from
- * PanCode's own pinned copy, never one on PATH, so its row describes that copy and
- * a missing one is a WARN that the next launch repairs. Every other tool is
- * optional: a missing one is a WARN with the command that installs it only
+ * No row is ever an error. Every tool is optional: a missing one is a WARN with the command that installs it only
  * while an enabled integration needs it; otherwise it is INFO.
  *
  * A PATH copy PanCode rejected for being below the registry floor is never
@@ -31,47 +23,12 @@ import { popplerInstallHint } from "../tools/read-documents/pdf.js";
  * a binary that is right there on their PATH.
  */
 export function programFindings(): DoctorFinding[] {
-	return programStatuses().map((status) =>
-		status.id === "herdr"
-			? paneHostFinding(status)
-			: {
-					ok: true,
-					name: `external tool ${status.id}`,
-					detail: describeResolution(status),
-					level: status.resolution.source === "none" ? ("info" as const) : ("ok" as const),
-				},
-	);
-}
-
-/**
- * The pinned herdr the launcher runs (`vendoredHerdr` in workspace-launch.ts),
- * never a herdr on PATH. Shared by the toolchain row and doctor's
- * `panes binary` row, so the two cannot disagree about which binary hosts the panes.
- */
-export function paneHostFinding(status: ProgramStatus, name = "terminal panes"): DoctorFinding {
-	const vendored = resolveVendoredBinary("herdr");
-	if (vendored !== null) {
-		return {
-			ok: true,
-			name,
-			level: "ok",
-			detail: `pane host ${vendored.version} (PanCode's pinned copy) at ${vendored.binaryPath}`,
-		};
-	}
-	if (!status.supported) {
-		return {
-			ok: true,
-			name,
-			level: "info",
-			detail: "no pinned pane host for this platform; PanCode runs without panes",
-		};
-	}
-	return {
+	return programStatuses().map((status) => ({
 		ok: true,
-		name,
-		level: "warn",
-		detail: `pane host ${status.version} is not installed; run \`pancode panes install\``,
-	};
+		name: `external tool ${status.id}`,
+		detail: describeResolution(status),
+		level: status.resolution.source === "none" ? ("info" as const) : ("ok" as const),
+	}));
 }
 
 /**

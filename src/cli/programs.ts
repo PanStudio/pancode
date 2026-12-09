@@ -51,8 +51,7 @@ Commands:
   pancode programs install <id> [--force|-f] [--json]  download, verify, and vendor a program
   pancode programs remove <id>|--all [--json]  delete every vendored version of a program
 
-The installers and \`pancode panes install\` provision the pane host; other tools
-download only through \`pancode programs install\`.
+Tools download only through \`pancode programs install\`.
 
 An install keeps one version directory per program: once the pinned version is in
 place, versions it superseded are pruned, along with any staging directory left
@@ -239,11 +238,6 @@ function parse(argv: ReadonlyArray<string>): Parsed {
 	return out;
 }
 
-function programLabel(id: string): string {
-	if (id === "herdr") return "Panes";
-	return id;
-}
-
 function listTools(json: boolean): number {
 	const statuses = programStatuses();
 	const components = COMPONENTS.map(componentStatus);
@@ -252,7 +246,7 @@ function listTools(json: boolean): number {
 		return 0;
 	}
 	const rows = statuses.map((status) => [
-		programLabel(status.id),
+		status.id,
 		status.version,
 		status.license,
 		status.resolution.source,
@@ -311,7 +305,7 @@ function statusTool(id: string | undefined, json: boolean): number {
 	const rejection = describeFloorRejection(status);
 	const installedVersions = installedProgramVersions(entry.id);
 	const lines = [
-		`${programLabel(entry.id)} ${entry.version} (${entry.license})`,
+		`${entry.id} ${entry.version} (${entry.license})`,
 		`  ${entry.summary}`,
 		`  homepage    ${entry.homepage}`,
 		`  binaries    ${entry.binaries.join(", ")}`,

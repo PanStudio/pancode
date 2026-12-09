@@ -23,7 +23,7 @@ import { type OutputChunk, rollup } from "rollup";
  *   1. the first session boot stage that loads the chunk, so a stage's file
  *      holds nothing an earlier stage could have done without and the staged
  *      preload in src/entry/stage1-preload.ts keeps its event-loop turns;
- *   2. which exact paths reach it ({@link EXACT_PATHS}), so the launcher, a
+ *   2. which exact paths reach it ({@link EXACT_PATHS}), so a
  *      headless run, a native worker and the Stage 0 owner each load exactly
  *      the chunks they loaded before, only in fewer files.
  * Inside a cell, chunks fold together while every other load stays cheap. A
@@ -46,21 +46,10 @@ import { type OutputChunk, rollup } from "rollup";
 /** The interactive session's `import()` crossings, in boot order (src/cli/pancode.ts, src/entry/stage1-preload.ts). */
 const SESSION_STAGES: ReadonlyArray<readonly [name: string, roots: ReadonlyArray<string>]> = [
 	["entry", ["src/cli/index.ts"]],
-	// What the workspace launcher loads before it starts the pane host; the pane session repeats it.
-	[
-		"launch",
-		["src/core/compile-cache.ts", "src/cli/pancode.ts", "src/cli/workspace-check.ts", "src/cli/workspace-launch.ts"],
-	],
+	// What the bare command loads before it decides where the session runs.
+	["launch", ["src/core/compile-cache.ts", "src/cli/pancode.ts", "src/cli/workspace-check.ts"]],
 	// The rest of what runs before the first frame.
-	[
-		"shell",
-		[
-			"src/cli/project-trust-card.ts",
-			"src/domains/panes/workspace/exit-marker.ts",
-			"src/core/terminal-background.ts",
-			"src/interactive/terminal-lease.ts",
-		],
-	],
+	["shell", ["src/cli/project-trust-card.ts", "src/core/terminal-background.ts", "src/interactive/terminal-lease.ts"]],
 	// The preloader stands alone: sharing a file with the stage it is about to load would link that whole stage
 	// as its own import, in one task, before it could yield once.
 	["preload", ["src/entry/stage1-preload.ts"]],
@@ -107,21 +96,6 @@ const SESSION_STAGES: ReadonlyArray<readonly [name: string, roots: ReadonlyArray
 const EXACT_PATHS: ReadonlyArray<
 	readonly [name: string, roots: ReadonlyArray<string>, follow?: ReadonlyArray<string>]
 > = [
-	// The workspace launcher: the launch stage plus what starts the pane host and the session inside it.
-	[
-		"launcher",
-		[
-			"src/cli/index.ts",
-			"src/core/compile-cache.ts",
-			"src/cli/pancode.ts",
-			"src/cli/workspace-check.ts",
-			"src/cli/workspace-launch.ts",
-			"src/lib/programs/index.ts",
-			"src/domains/panes/workspace/launch.ts",
-			"src/domains/panes/child-env.ts",
-			"src/core/terminal-background.ts",
-		],
-	],
 	["stage0", ["src/interactive/terminal-lease.ts"]],
 	[
 		"headless",

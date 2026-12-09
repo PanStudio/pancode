@@ -19,7 +19,6 @@ import {
 	toolActionEffect,
 	toolAvailability,
 	toolCandidateNote,
-	toolDisplayName,
 	toolResolution,
 } from "./programs-model.js";
 // .settings-filter rules live in settings.css; import them here so a direct load does not depend on Settings loading first.
@@ -241,7 +240,7 @@ export function ProgramsPage({
 			)}
 			<div className="tools">
 				{visibleTools?.map((tool, index) => {
-					const label = toolDisplayName(tool);
+					const label = tool.id;
 					const candidate = toolCandidateNote(tool);
 					const ToolContainer = compact ? "details" : "article";
 					return (

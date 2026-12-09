@@ -27,9 +27,7 @@ import { probeBinaryRunnable } from "./version.js";
  * Install a pinned tool into the vendor root.
  *
  * Three rules shape this file. Nothing downloads unless an operator, the
- * installer, or post-install upgrade asked for it; the one startup path that
- * reaches it is the launcher re-provisioning an already-installed pane host on
- * a pin bump (src/cli/workspace-launch.ts). Nothing is written until the
+ * installer, or post-install upgrade asked for it; no startup path reaches it. Nothing is written until the
  * asset's checksum matches the pin, and a mismatch leaves the disk unchanged.
  * Every version directory is staged, verified (receipt, binary/runtime sha256,
  * execute permissions, and runnable probe on the host platform) BEFORE touching
@@ -89,22 +87,6 @@ export interface ProgramInstallResult {
 	/** Path-free failure category for callers that do not display raw program details. */
 	failureKind?: ProgramInstallFailureKind;
 	message: string;
-}
-
-/** Path-free wording for a failed install of PanCode's pane host. */
-export function describePaneHostInstallFailure(kind: ProgramInstallFailureKind | undefined): string {
-	switch (kind) {
-		case "offline":
-			return "download failed (offline, unreachable, or timed out)";
-		case "checksum":
-			return "download verification failed (checksum mismatch)";
-		case "disk":
-			return "disk is full, the install directory is not writable, or a file blocks it";
-		case "unsupported":
-			return "no pane host build is available for this platform";
-		default:
-			return "pane host setup failed";
-	}
 }
 
 function classifyDiskError(error: unknown): ProgramInstallFailureKind {

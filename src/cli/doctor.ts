@@ -91,7 +91,6 @@ import { dispatchAdmissionFindings } from "./doctor-dispatch-admission.js";
 import { hpcToolchainFindings } from "./doctor-hpc.js";
 import { installRecordFindings } from "./doctor-install-records.js";
 import { installationFindings } from "./doctor-installation.js";
-import { panesFindings } from "./doctor-panes.js";
 import { pdfAttachmentFinding, programFindings } from "./doctor-programs.js";
 import {
 	homeStorageFinding,
@@ -156,13 +155,6 @@ interface DoctorCollectOptions {
 }
 
 type DoctorRenderRate = Pick<FrameClock, "rate" | "peakRate" | "overrunCount">;
-
-/**
- * herdr presents a pane frame at most once per 16 ms (`MIN_RENDER_INTERVAL`, herdr `src/app/mod.rs:39`, pinned 0.9.5),
- * apart from short bursts right after a keystroke, so the screen gets about 62 frames a second inside it whatever
- * PanCode renders.
- */
-const HERDR_PRESENT_FPS = 62;
 
 function readUserSettings(): PancodeSettings | null {
 	try {
@@ -651,7 +643,7 @@ function terminalHostFinding(
 		host.panterm === null
 			? []
 			: [
-					host.herdr !== null ? "embedded terminal (managed panes)" : "embedded terminal",
+					"embedded terminal",
 					refreshMhz === null
 						? "monitor refresh not reported"
 						: `monitor ${(refreshMhz / 1000).toFixed(refreshMhz % 1000 === 0 ? 0 : 2)} Hz`,
@@ -665,9 +657,6 @@ function terminalHostFinding(
 			`interface.mode=${effectiveMode} (${modeOrigin})`,
 			`interface.frameRate=${effectiveFrameRate} fps (${rateOrigin})`,
 			...(render !== undefined ? [`peak ${render.peakRate} fps, ${render.overrunCount} frames dropped`] : []),
-			...(host.herdr !== null && effectiveFrameRate > HERDR_PRESENT_FPS
-				? [`managed panes show at most ${HERDR_PRESENT_FPS} fps`]
-				: []),
 		].join(` ${GLYPH.sep} `),
 	};
 }
@@ -903,10 +892,6 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	const storeChecks = storeFindings(workspaceRoot);
 	const terminalCheck = terminalHostFinding(workspaceRoot, userSettings, options.render);
 	const keyChecks = [...(terminalCheck === null ? [] : [terminalCheck]), keysFinding()];
-	// The pane sweep pings a socket and reads PATH; it creates nothing except the
-	// journal directory it is asked about, which is inside the state root doctor
-	// has already agreed not to build on an untouched home.
-	const paneChecks = untouched ? [] : await panesFindings();
 	// The validation contract lives in the workspace, not the home, so it is
 	// checked on every run: a broken contract is why rigor stayed normal.
 	const contractChecks = [validationContractFinding(workspaceRoot)];
@@ -949,7 +934,6 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 		...hpcChecks,
 		...storeChecks,
 		...keyChecks,
-		...paneChecks,
 		...contractChecks,
 		...scratchChecks,
 		...worktreeChecks,

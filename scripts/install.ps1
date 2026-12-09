@@ -8,9 +8,8 @@
 #
 # -Bundle (or PANCODE_BUNDLE) installs that archive and makes no network call:
 # SDK components configured connections need are not restored (-IncludeClaudeSdk
-# is refused), terminal panes are set up only from a pane host already installed
-# or a local PANCODE_PROGRAMS_MIRROR directory, and any sibling desktop component
-# archive verified by SHA256SUMS or a .sha256 sidecar next to the bundle is installed.
+# is refused), and any sibling desktop component archive verified by SHA256SUMS
+# or a .sha256 sidecar next to the bundle is installed.
 #
 # The Windows counterpart of scripts/install.sh, with the same layout so
 # `pancode doctor`, `upgrade` and `uninstall` read both the same way:
@@ -243,11 +242,6 @@ function Install-Pancode {
 		}
 		Say "would unpack the bundle into $installRoot\versions\<version>"
 		Say "would run pancode upgrade --post-install (which restores any SDK components configured connections need)"
-		if ($Options.Bundle) {
-			Say "would then set up PanCode's terminal pane host without a download: pancode panes install"
-		} else {
-			Say "would then install PanCode's terminal pane host: pancode panes install"
-		}
 		if (-not $pantermSupported) {
 			Say "PanCode will open in your terminal"
 		}
@@ -604,47 +598,6 @@ function Install-Pancode {
 		if ($LASTEXITCODE -ne 0) { Fail "active CLI failed version check" }
 		Ok "$reported"
 
-		# PanCode hosts its terminal panes in a private copy of herdr, pinned by sha256 and fetched from
-		# herdr's releases or PANCODE_PROGRAMS_MIRROR. It is part of the install, but never fails it:
-		# PanCode runs in the plain terminal, says so once, and never downloads on first launch.
-		# A bundle install makes no network call, as in install.sh: `panes install` keeps a pinned pane
-		# host already in the data directory and reads a local mirror directory from disk, so upstream
-		# and a URL mirror are swapped for an empty local directory and a missing pin fails at once.
-		$savedPaneMirror = $env:PANCODE_PROGRAMS_MIRROR
-		$paneOffline = $false
-		if ($Options.Bundle) {
-			$paneMirror = ([string]$savedPaneMirror).Trim()
-			if (-not $paneMirror -or ($paneMirror -match "^[a-z][a-z0-9+.-]*://" -and $paneMirror -notmatch "^file:")) {
-				$env:PANCODE_PROGRAMS_MIRROR = Join-Path $work "no-network"
-				$paneOffline = $true
-			}
-		}
-		try {
-			# A failed pane install can still return a JSON receipt with the reason.
-			$panes = (Invoke-NativeCapture $node @($entry, "panes", "install", "--json")).StdOut | ConvertFrom-Json
-		} catch {
-			$panes = $null
-		} finally {
-			if ($null -eq $savedPaneMirror) { Remove-Item Env:PANCODE_PROGRAMS_MIRROR -ErrorAction SilentlyContinue } else { $env:PANCODE_PROGRAMS_MIRROR = $savedPaneMirror }
-		}
-		$rawPaneOk = Get-JsonProp $panes "ok"
-		$paneOk = ($rawPaneOk -is [bool]) -and $rawPaneOk
-		$paneFailureKind = [string](Get-JsonProp $panes "failureKind")
-		$paneMessage = [string](Get-JsonProp $panes "message")
-		$panePruneRaw = Get-JsonProp $panes "pruneFailed"
-		$panePruneFailed = if ($null -ne $panePruneRaw) { @($panePruneRaw).Count } else { 0 }
-		if ($panes -and $paneOk) {
-			$paneMsg = if ($paneMessage) { $paneMessage } else { "terminal panes ready" }
-			if ($panePruneFailed -gt 0) { WarnOptional $paneMsg } else { Ok $paneMsg }
-		} elseif ($paneOffline -and $panes -and $paneFailureKind -eq "offline") {
-			WarnOptional "terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online. PanCode runs in the plain terminal until then"
-		} elseif ($panes -and $paneFailureKind -eq "unsupported" -and $paneMessage) {
-			WarnOptional "$paneMessage. PanCode runs in the plain terminal on this platform"
-		} elseif ($panes -and $paneMessage) {
-			WarnOptional "$paneMessage. PanCode runs in the plain terminal until it is installed"
-		} else {
-			WarnOptional "terminal panes are not set up yet. PanCode runs in the plain terminal until you run: pancode panes install"
-		}
 		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before GUI
 		# background/Start Menu setup so the Start Menu entry finds and targets PanTerm (I-6 d/e).
 		if ($pantermSupported -and -not $pantermReused -and $pantermArchive) {

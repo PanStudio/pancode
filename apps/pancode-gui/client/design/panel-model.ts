@@ -61,7 +61,7 @@ export const PANELS = {
 		eyebrow: eyebrow("Pinned programs", "this installation", "install and remove"),
 		title: "Programs",
 		boundary:
-			"Resolution is read from this machine: PanCode's pane host runs PanCode's pinned copy only; other tools prefer a compatible copy on PATH, then the vendored pin. Removing a vendored copy leaves any PATH installation in place.",
+			"Resolution is read from this machine: tools prefer a compatible copy on PATH, then the vendored pin. Removing a vendored copy leaves any PATH installation in place.",
 	},
 	routing: {
 		eyebrow: eyebrow("Models", "worker routing", "read offline"),

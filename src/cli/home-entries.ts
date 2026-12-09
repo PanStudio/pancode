@@ -8,7 +8,6 @@
  */
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
-import { isInsidePancodePaneHost } from "../core/pane-host-socket.js";
 import { isLauncherWindow } from "../core/terminal-host.js";
 import { workspaceConcern } from "../core/workspace-concern.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -57,13 +56,12 @@ export interface HomeScreenEligibilityInput {
 }
 
 /**
- * Whether this launch opens on the home screen: an interactive terminal launch outside PanCode's own pane host, with no
- * session already named, not a `/restart` handoff, and the setting not off, that is either PanCode's own window or
+ * Whether this launch opens on the home screen: an interactive terminal launch with no session already
+ * named, not a `/restart` handoff, and the setting not off, that is either PanCode's own window or
  * starts in the home or a system folder. A launch in a project folder starts there directly.
  */
 export function homeScreenEligible(input: HomeScreenEligibilityInput): boolean {
 	if (input.headless || input.acp || !input.terminalLease || !input.canSelect) return false;
-	if (isInsidePancodePaneHost(input.env)) return false;
 	if (input.resume || input.restartHandoff === true || input.setting === "off") return false;
 	const launcher = input.launcherWindow ?? isLauncherWindow(input.env);
 	return launcher || workspaceConcern(input.cwd, input.home) !== null;

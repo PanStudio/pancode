@@ -578,7 +578,7 @@ async function assertInstalledWebApp(packageRoot: string, bin: string, prefix: s
 			"the reads worker lists every pinned tool",
 		);
 
-		const removal = await request("/api/programs/herdr/remove", {});
+		const removal = await request("/api/programs/asciinema/remove", {});
 		strictEqual(removal.status, 202);
 		const { operationId } = (await removal.json()) as { operationId: string };
 		let operation: { status: string } | undefined;

@@ -65,10 +65,8 @@ Options:
                         instead of fetching one; for hosts without network
                         access. Pins the install and makes no network call:
                         SDK components configured connections need are not
-                        restored (--include-claude-sdk is refused), terminal
-                        panes are set up only from a pane host already
-                        installed or a local PANCODE_PROGRAMS_MIRROR
-                        directory, and any sibling desktop component archive
+                        restored (--include-claude-sdk is refused), and any
+                        sibling desktop component archive
                         verified by SHA256SUMS or a .sha256 file beside the
                         bundle is installed automatically. Env: PANCODE_BUNDLE
   --install-dir <dir>   Install root. Env: PANCODE_INSTALL_DIR
@@ -605,53 +603,6 @@ finish_install() {
 	esac
 }
 
-# The pane host is provisioned by `pancode panes install --json`.
-# It never uses or touches an operator copy on PATH, and a failure here never fails the install:
-# PanCode runs in the plain terminal, says so once, and `pancode panes install` retries.
-# A bundle install makes no network call. `panes install` keeps a pinned copy already in the data
-# directory without fetching and reads a local PANCODE_PROGRAMS_MIRROR directory from disk, so
-# upstream and a URL mirror are swapped for an empty local directory and a missing pin fails at once.
-provision_workspace() {
-	# Same command as install.ps1, so both installers provision the pane host identically.
-	pane_mirror="${PANCODE_PROGRAMS_MIRROR:-}"
-	pane_offline=0
-	if [ -n "$bundle_arg" ]; then
-		# Trimmed the way `panes install` trims it, so a blank value counts as upstream here too.
-		pane_mirror="$(printf '%s' "$pane_mirror" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-		case "$pane_mirror" in
-			file:*) ;;
-			'' | [A-Za-z]*://*)
-				pane_mirror="$work/no-network"
-				pane_offline=1
-				;;
-		esac
-	fi
-	PANCODE_PROGRAMS_MIRROR="$pane_mirror" "$node_bin" "$entry" panes install --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err" || true
-	pane_status="$("$node_bin" -e 'try { const d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); const tok = (v) => (typeof v === "string" && v && !/\s/.test(v) ? v : "-"); const bool = (v) => (typeof v === "boolean" ? String(v) : "-"); const cnt = (v) => (Array.isArray(v) ? String(v.length) : "0"); process.stdout.write([bool(d?.ok), tok(d?.failureKind), cnt(d?.pruneFailed)].join(" ")); } catch {}' "$work/workspace.out")" || pane_status=""
-	pane_ok="-"
-	pane_kind="-"
-	pane_prune_failed="0"
-	if [ -n "$pane_status" ]; then
-		IFS=' ' read -r pane_ok pane_kind pane_prune_failed <<EOF
-$pane_status
-EOF
-	fi
-	pane_message="$("$node_bin" -e 'try { const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).message; if (typeof m === "string") process.stdout.write(m); } catch {}' "$work/workspace.out")" || pane_message=""
-	if [ "$pane_ok" = true ]; then
-		if [ "$pane_prune_failed" != 0 ]; then
-			warn "${pane_message:-terminal panes ready}"
-		else
-			ok "${pane_message:-terminal panes ready}"
-		fi
-	elif [ "$pane_offline" = 1 ] && [ "$pane_kind" = offline ]; then
-		warn "terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online. PanCode runs in the plain terminal until then"
-	elif [ "$pane_kind" = unsupported ]; then
-		warn "${pane_message:-terminal panes are not available on this platform}. PanCode runs in the plain terminal on this platform"
-	else
-		warn "${pane_message:-terminal panes were not set up; retry with: pancode panes install}. PanCode runs in the plain terminal until the pane host is installed"
-	fi
-}
-
 default_data_dir() {
 	if [ -n "${PANCODE_DATA_DIR:-}" ]; then
 		printf '%s\n' "${PANCODE_DATA_DIR%/}"
@@ -992,7 +943,7 @@ fetch_panterm() {
 }
 
 # Unpacks the verified PanTerm archive into the contract location and writes pancode-install.json.
-# Runs after provision_workspace and before offer_gui so desktop/Start Menu setup finds PanTerm.
+# Runs before offer_gui so desktop/Start Menu setup finds PanTerm.
 install_panterm() {
 	case "$panterm_mode" in
 		none) return 0 ;;
@@ -2092,7 +2043,6 @@ main() {
 		# bundle_file is set by an online download too, so only --bundle or PANCODE_BUNDLE sets it here.
 		PANCODE_BUNDLE="${bundle_arg:+$bundle_file}" PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
 	fi
-	provision_workspace
 	install_panterm
 	offer_gui
 	warn_about_shadowing_pancode

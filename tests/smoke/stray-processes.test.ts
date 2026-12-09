@@ -13,14 +13,13 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TMP_ROOT_HARNESS = join(ROOT, "tests", "harness", "tmp-root.ts");
 
 /**
- * Starts a stand-in pane host the way a launcher does: detached, by a process
- * that exits at once, so nothing in the tree leads back to whoever started it.
- * Its argv reads `herdr ... server`, which is what the stray scan matches.
+ * Starts a stand-in process detached, by a process that exits at once, so
+ * nothing in the tree leads back to whoever started it.
  */
 const ABANDON_HOST = `
 const { spawn } = require("node:child_process");
 const host = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "server"], {
-	argv0: "herdr",
+	argv0: "stray",
 	detached: true,
 	stdio: "ignore",
 });
@@ -43,16 +42,16 @@ function killQuietly(pid: number): void {
 	}
 }
 
-describe("stray pane hosts", { skip: process.platform !== "linux" }, () => {
-	it("stopProcessesCarrying returns only once an abandoned host has exited", async () => {
+describe("stray processes", { skip: process.platform !== "linux" }, () => {
+	it("stopProcessesCarrying returns only once an abandoned process has exited", async () => {
 		const home = mkdtempSync(join(tmpdir(), "pancode-stray-home-"));
 		const pid = abandonHost({ ...process.env, PANCODE_HOME: home });
 		try {
-			ok(processAlive(pid), "the stand-in host is running");
+			ok(processAlive(pid), "the stand-in process is running");
 			const stopped = await stopProcessesCarrying("PANCODE_HOME", home);
 			ok(
-				stopped.some((stray) => stray.pid === pid && stray.herdrHost),
-				"the scan names it as a pane host",
+				stopped.some((stray) => stray.pid === pid),
+				"the scan names it",
 			);
 			ok(!processAlive(pid), "the host has exited when the stop returns");
 		} finally {
@@ -62,7 +61,7 @@ describe("stray pane hosts", { skip: process.platform !== "linux" }, () => {
 	});
 
 	for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
-		it(`a run stopped by ${signal} still stops the pane host a test abandoned`, async () => {
+		it(`a run stopped by ${signal} still stops the process a test abandoned`, async () => {
 			// A fresh run root nested in this run's, owned by the child below.
 			const parent = mkdtempSync(join(tmpdir(), "pancode-stray-run-"));
 			const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: parent };
@@ -94,15 +93,15 @@ describe("stray pane hosts", { skip: process.platform !== "linux" }, () => {
 					runner.once("exit", (code) => reject(new Error(`runner exited ${code} before it was ready`)));
 				});
 				host = abandonHost({ ...process.env, PANCODE_TEST_TMP_ROOT: root });
-				ok(processAlive(host), "the stand-in host is running");
+				ok(processAlive(host), "the stand-in process is running");
 				// "close", not "exit": stderr has drained once it fires.
 				const exited = new Promise((resolve) => runner.once("close", resolve));
 				runner.kill(signal);
 				await exited;
 				const deadline = Date.now() + 2_000;
 				while (processAlive(host) && Date.now() < deadline) await new Promise((settle) => setTimeout(settle, 25));
-				ok(!processAlive(host), `the run's ${signal} teardown left pane host ${host} running`);
-				ok(stderr.includes(`${host} herdr`), `the run reports the host it stopped:\n${stderr}`);
+				ok(!processAlive(host), `the run's ${signal} teardown left process ${host} running`);
+				ok(stderr.includes(`${host} stray`), `the run reports the host it stopped:\n${stderr}`);
 			} finally {
 				runner.kill("SIGKILL");
 				if (host > 0) killQuietly(host);

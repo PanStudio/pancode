@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export type { ProgramFetcher, ProgramInstallResult } from "./install.js";
 export {
-	describePaneHostInstallFailure,
 	installPinnedProgram,
 	installProgram,
 	isVerifiedProgramPin,
@@ -18,12 +17,10 @@ export {
 	describeFloorRejection,
 	describeResolution,
 	installRemedy,
-	pinnedProgramMissing,
 	programStatus,
 	programStatuses,
 	resolvePinnedEntryBinary,
 	resolveProgramBinary,
-	resolveVendoredBinary,
 } from "./resolve.js";
 export type {
 	PinnedProgram,

@@ -525,51 +525,6 @@ async function runRestart(installation: Installation): Promise<number> {
 	});
 }
 
-async function refreshPanesAfterUpgrade(presenter: InstallPresenter): Promise<void> {
-	const {
-		currentProgramPlatform,
-		describePaneHostInstallFailure,
-		findPinnedProgram,
-		installedProgramVersions,
-		installProgram,
-		isVerifiedProgramPin,
-	} = await import("../lib/programs/index.js");
-	const herdrVersions = installedProgramVersions("herdr");
-	if (herdrVersions.length === 0) return;
-
-	const platform = currentProgramPlatform();
-	if (platform === null) return;
-
-	let needsRetry = false;
-	const herdrPin = findPinnedProgram("herdr");
-	if (herdrPin !== null && herdrPin.downloads[platform] !== undefined) {
-		const needsHerdr = !isVerifiedProgramPin("herdr") || herdrVersions.some((version) => version !== herdrPin.version);
-		if (needsHerdr) {
-			try {
-				const res = await installProgram("herdr");
-				const failedPrune = res.pruneFailed.map((item) => item.version);
-				if (!res.ok) {
-					presenter.warn(`Terminal pane host could not be updated: ${describePaneHostInstallFailure(res.failureKind)}`);
-					needsRetry = true;
-				} else if (failedPrune.length > 0) {
-					presenter.warn(
-						`Terminal pane host ${res.version} ready, but could not remove older ${failedPrune.length === 1 ? "version" : "versions"} ${failedPrune.join(", ")}`,
-					);
-				} else if (!res.skipped) {
-					presenter.completedStep(`Updated terminal pane host to ${res.version}`);
-				}
-			} catch {
-				presenter.warn(`Terminal pane host could not be updated: ${describePaneHostInstallFailure("other")}`);
-				needsRetry = true;
-			}
-		}
-	}
-
-	if (needsRetry) {
-		presenter.commandAdvice("To retry panes setup, run:", "pancode panes install");
-	}
-}
-
 export interface UpgradeDependencies {
 	inspectInstallation: typeof inspectInstallation;
 	lookUpAvailableVersion: typeof lookUpAvailableVersion;
@@ -578,7 +533,6 @@ export interface UpgradeDependencies {
 	runDoctorFixAfterInstall: typeof runDoctorFixAfterInstall;
 	runPostInstallUpgrade: typeof runPostInstallUpgrade;
 	restoreRuntimeComponents: typeof restoreConfiguredRuntimeComponents;
-	refreshPanesAfterUpgrade: typeof refreshPanesAfterUpgrade;
 	runBackgroundRestart: typeof runBackgroundRestart;
 	runRestart: typeof runRestart;
 	isInteractive: () => boolean;
@@ -592,7 +546,6 @@ const DEFAULT_DEPENDENCIES: UpgradeDependencies = {
 	runDoctorFixAfterInstall,
 	runPostInstallUpgrade,
 	restoreRuntimeComponents: restoreConfiguredRuntimeComponents,
-	refreshPanesAfterUpgrade,
 	runBackgroundRestart,
 	runRestart,
 	isInteractive: () => Boolean(process.stdin.isTTY && process.stdout.isTTY),
@@ -1170,12 +1123,6 @@ export async function runUpgradeCommand(
 	// A bundle install makes no network call, so its post-install names the missing components instead of fetching them.
 	const offline = opts.postInstall && Boolean(process.env.PANCODE_BUNDLE?.trim());
 	await deps.restoreRuntimeComponents(presenter, { dryRun: false, ...(offline ? { offline } : {}) });
-	// Only npm/pnpm/Bun post-install refreshes panes here; native installers (including WinGet-identified
-	// ones) already run `panes install`, and source checkouts never download panes during metadata refresh.
-	const isPackageManagerPostInstall = opts.postInstall && (method === "npm" || method === "pnpm" || method === "bun");
-	if (!offline && isPackageManagerPostInstall) {
-		await deps.refreshPanesAfterUpgrade(presenter);
-	}
 	if (!opts.postInstall && method === "source") sourceAdvice();
 
 	const after = getVersionInfo().pancode;

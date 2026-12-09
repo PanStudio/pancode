@@ -13,12 +13,6 @@ import { sha256Hex } from "./hash.js";
 import { LAUNCHER_NOTICE_ENV } from "./launcher-notice.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { resolvePackageRoot } from "./package-root.js";
-import {
-	APPROVED_WORKSPACE_ENV,
-	disabledToolHerdrSocket,
-	isLaunchedInPancodePaneHost,
-	PANCODE_PRIVATE_HOST_ENV,
-} from "./pane-host-socket.js";
 import { relaunchScript } from "./relaunch-script.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { LAUNCHER_WINDOW_ENV } from "./terminal-host.js";
@@ -40,7 +34,6 @@ export const MAX_EXTENSION_RUN_DEPTH = 2;
 // non-interactive shell sources it, and apps read it as ENV=production.
 const PANCODE_CONTROL_ENV_KEYS = [
 	"PANCODE_INTERACTIVE",
-	APPROVED_WORKSPACE_ENV,
 	LAUNCHER_WINDOW_ENV,
 	LAUNCHER_NOTICE_ENV,
 	"BASH_ENV",
@@ -91,22 +84,12 @@ function toolTmuxDir(): string | null {
 }
 
 /**
- * Drops the host terminal's coordinates from a tool command's environment, in place. Inside PanCode's own launched
- * private pane host (`PANCODE_PRIVATE_PANE_HOST=1` plus a PanCode host socket), `HERDR_SOCKET_PATH` is pointed at a
- * disabled socket inside that host's private runtime dir so a bare `herdr` cannot fall back to the operator's outer
- * default socket (I-15); plain terminals, SSH and operator-owned pane hosts stay unredirected. Under tmux, a private
- * socket directory stops a bare `tmux` from reaching the host server.
+ * Drops the host terminal's coordinates from a tool command's environment, in place. Under tmux, a private socket
+ * directory stops a bare `tmux` from reaching the host server.
  */
 export function dropHostTerminalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-	const privateHostSocket = isLaunchedInPancodePaneHost(process.env)
-		? process.env.HERDR_SOCKET_PATH
-		: isLaunchedInPancodePaneHost(env)
-			? env.HERDR_SOCKET_PATH
-			: null;
 	for (const key of Object.keys(env)) if (key.startsWith("HERDR_")) Reflect.deleteProperty(env, key);
 	for (const key of HOST_TERMINAL_ENV_KEYS) Reflect.deleteProperty(env, key);
-	Reflect.deleteProperty(env, PANCODE_PRIVATE_HOST_ENV);
-	if (privateHostSocket !== null) env.HERDR_SOCKET_PATH = disabledToolHerdrSocket(privateHostSocket);
 	if (process.env.TMUX !== undefined && process.env.TMUX !== "") {
 		const dir = toolTmuxDir();
 		if (dir !== null) env.TMUX_TMPDIR = dir;
@@ -301,45 +284,4 @@ export function applyToolEnvControls(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 	const boardFacts = toolEnvBoardFactsDirectory();
 	if (boardFacts !== undefined) env.PANCODE_BOARD_FACTS = boardFacts;
 	return env;
-}
-
-export const CAPTURED_TOOL_CONTROL_ENV_KEYS = [
-	AUTONOMY_CEILING_ENV,
-	YOLO_CONFINEMENT_PIN_ENV,
-	EXTENSION_RUN_DEPTH_ENV,
-	"PANCODE_BOARD_FACTS",
-] as const;
-
-/** Capture the session's live tool-control environment variables for detached runners such as command panes. */
-export function captureToolControlEnv(): Record<string, string> {
-	const applied = applyToolEnvControls({});
-	const captured: Record<string, string> = {};
-	for (const key of CAPTURED_TOOL_CONTROL_ENV_KEYS) {
-		const value = applied[key];
-		if (typeof value === "string" && value.length > 0) captured[key] = value;
-	}
-	return captured;
-}
-
-/**
- * Apply captured tool-control environment variables using the same only-tighten rule as
- * {@link applyToolEnvControls}.
- */
-export function applyInheritedToolControlEnv(controlEnv: Readonly<Record<string, string>>): void {
-	const currentCeiling = process.env[AUTONOMY_CEILING_ENV];
-	const inheritedCeiling = currentCeiling !== undefined && currentCeiling !== "" ? currentCeiling : undefined;
-	const effectiveCeiling = stricterCeiling(inheritedCeiling, controlEnv[AUTONOMY_CEILING_ENV]);
-	const effectivePin = yoloConfinementPinned(process.env) || yoloConfinementPinned(controlEnv);
-	const effectiveDepth = stricterRunDepth(process.env[EXTENSION_RUN_DEPTH_ENV], controlEnv[EXTENSION_RUN_DEPTH_ENV]);
-
-	if (effectiveCeiling !== undefined) process.env[AUTONOMY_CEILING_ENV] = effectiveCeiling;
-	if (effectivePin) process.env[YOLO_CONFINEMENT_PIN_ENV] = "contained";
-	if (effectiveDepth !== undefined) process.env[EXTENSION_RUN_DEPTH_ENV] = effectiveDepth;
-	if (effectiveCeiling !== undefined || effectivePin) {
-		setToolEnvAutonomy(effectiveCeiling !== undefined ? () => effectiveCeiling : null, effectivePin ? () => true : null);
-	}
-	const boardFacts = controlEnv.PANCODE_BOARD_FACTS;
-	if (boardFacts !== undefined && boardFacts.length > 0) {
-		setToolEnvBoardFacts(() => boardFacts);
-	}
 }

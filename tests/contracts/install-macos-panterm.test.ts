@@ -102,7 +102,6 @@ function makeFakeBundle(dir: string, version: string, target: string): string {
 		[
 			'const fs = require("node:fs");',
 			"const args = process.argv.slice(2);",
-			'if (args[0] === "panes") { console.log(JSON.stringify({ message: "panes ok" })); process.exit(0); }',
 			'if (args[0] === "gui" && args[1] === "background" && args[2] === "install") {',
 			"  if (process.env.PANCODE_TEST_GUI_LOG) {",
 			"    const checkPath = process.env.PANCODE_TEST_PANTERM_CHECK || '';",

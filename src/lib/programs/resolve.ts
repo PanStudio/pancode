@@ -253,22 +253,6 @@ function resolveEntryBinary(entry: PinnedProgram, binary: string): ProgramResolu
 }
 
 /**
- * The vendored pin of a registry tool and nothing else: no PATH lookup, no
- * version probe. This is what PanCode runs when the tool is part of PanCode itself
- * rather than something it borrows from the operator, which is the case for
- * herdr hosting PanCode's own private panes: an operator's herdr is their
- * program, at their version, with their config, and hosting on it would break
- * the isolation the private host exists for. Null when the pin is not installed
- * or fails receipt/digest verification.
- */
-export function resolveVendoredBinary(id: string): { binaryPath: string; version: string } | null {
-	const entry = findPinnedProgram(id);
-	if (entry === null) return null;
-	const path = findVendoredBinary(entry, entry.primaryBinary);
-	return path !== null ? { binaryPath: path, version: entry.version } : null;
-}
-
-/**
  * One binary of a row at its pin and nothing else: no PATH lookup, no version probe. A program an extension
  * declares resolves only here, so a same-named program on PATH never runs in place of the bytes the operator approved.
  */
@@ -282,14 +266,6 @@ export function resolvePinnedEntryBinary(entry: PinnedProgram, binary: string): 
 		pathCandidate: null,
 		vendoredPath,
 	};
-}
-
-/** Whether this platform has a pinned build of `id` that this home has not installed, the gap its install command closes. */
-export function pinnedProgramMissing(id: string): boolean {
-	const entry = findPinnedProgram(id);
-	const platform = currentProgramPlatform();
-	if (entry === null || platform === null || entry.downloads[platform] === undefined) return false;
-	return resolveVendoredBinary(id) === null;
 }
 
 /** Per-entry state for the CLI and doctor. */
@@ -322,8 +298,7 @@ export function installRemedy(id: string): string {
  * What a rejected PATH copy was, and which floor it failed. Null when there is
  * no PATH copy or when the one there was accepted.
  *
- * The floors are deliberately conservative: herdr's sits at the pin because
- * PanCode drives socket surfaces verified against only that release. That is a defensible choice and a costly one, since it rejects
+ * The floors are deliberately conservative. That is a defensible choice and a costly one, since it rejects
  * binaries an operator installed themselves and that mostly work. The cost is
  * only payable if the rejection is legible, so every renderer of a rejection
  * names the path, the version found, and the floor it missed, and never reports

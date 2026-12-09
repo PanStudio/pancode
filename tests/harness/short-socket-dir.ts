@@ -5,8 +5,8 @@
  *
  * `tests/harness/tmp-root.ts` puts each test file under `<TMPDIR>/ct-XXXXXX`.
  * When the caller passes a long `TMPDIR`, Unix domain sockets inside that root
- * exceed `sun_path` (104 bytes on macOS, 108 on Linux) or the pane host's
- * 100-byte socket budget. This helper keeps the directory inside `tmpdir()`
+ * exceed `sun_path` (104 bytes on macOS, 108 on Linux).
+ * This helper keeps the directory inside `tmpdir()`
  * when it fits, otherwise walks up safe writable ancestors of `tmpdir()` first
  * (never touching `$HOME`, `/tmp`, `/var/tmp`, or a `.git` root) and only then
  * falls back to `XDG_RUNTIME_DIR` or `/run/user/<uid>`.

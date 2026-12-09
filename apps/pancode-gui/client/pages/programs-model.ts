@@ -12,12 +12,6 @@ export interface ToolResolution {
 	tone: StatusTone;
 }
 
-/** User-facing feature label for a pinned program row, keeping internal binary ids out of titles. */
-export function toolDisplayName(tool: Pick<Program, "id">): string {
-	if (tool.id === "herdr") return "Panes";
-	return tool.id;
-}
-
 export function toolResolution(tool: Pick<Program, "supported" | "resolution">): ToolResolution {
 	if (!tool.supported) return { label: "Platform unsupported", tone: "neutral" };
 	if (tool.resolution.source === "path") return { label: "Using PATH", tone: "success" };
@@ -61,7 +55,7 @@ export function matchesTool(tool: Program, query: string, filter: ToolFilter): b
 		(filter === "unsupported" && !tool.supported);
 	return (
 		matchesState &&
-		`${toolDisplayName(tool)} ${tool.id} ${tool.summary} ${tool.version} ${toolResolution(tool).label}`
+		`${tool.id} ${tool.summary} ${tool.version} ${toolResolution(tool).label}`
 			.toLocaleLowerCase("en-US")
 			.includes(query.trim().toLocaleLowerCase("en-US"))
 	);

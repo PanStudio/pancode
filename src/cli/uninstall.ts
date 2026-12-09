@@ -77,9 +77,8 @@ removed here. Every project PanCode has run in is recorded in the session
 metadata, so the real run and --dry-run both list them and name the command that
 clears one. The PATH block install.sh appended goes with the
 launcher when its two marked lines are unchanged; any other mention in a shell
-startup file is reported, never edited. PanCode's private pane host is
-stopped before its binary is removed. Uninstall stops while a session is still
-open.
+startup file is reported, never edited. Uninstall stops while a session is
+still open.
 Owned graphical background services are stopped and disabled before their state is
 removed; their desktop launchers are removed using the app's ownership manifests.
 
@@ -1214,50 +1213,6 @@ function otherPancodeOnPath(pathPancode: string | null, localLink: string): stri
  * shell. Naming the file and leaving the edit to the operator is the honest
  * trade, so these rows are listed as kept rather than as removals.
  */
-/** Sockets of PanCode's private herdr hosts that still exist, from `<state>/mux/<hash>/socket-path`. */
-function privatePaneHosts(stateDir: string): string[] {
-	const mux = join(stateDir, "mux");
-	let roots: string[];
-	try {
-		roots = readdirSync(mux);
-	} catch {
-		return [];
-	}
-	return roots.flatMap((name) => {
-		try {
-			const socket = readFileSync(join(mux, name, "socket-path"), "utf8").trim();
-			return isAbsolute(socket) && lstatSync(socket).isSocket() ? [socket] : [];
-		} catch {
-			return [];
-		}
-	});
-}
-
-/** Ask a private host to stop and wait for its socket to go quiet. True when it is gone. */
-async function stopPaneHost(socketPath: string): Promise<boolean> {
-	const { createMuxClient } = await import("../domains/panes/index.js");
-	const answers = async (): Promise<boolean> => {
-		const client = createMuxClient({ socketPath, connectTimeoutMs: 500, requestTimeoutMs: 500 });
-		try {
-			await client.ping({ timeoutMs: 500 });
-			return true;
-		} catch {
-			return false;
-		} finally {
-			await client.close();
-		}
-	};
-	if (!(await answers())) return true;
-	const client = createMuxClient({ socketPath, connectTimeoutMs: 500, requestTimeoutMs: 2_000 });
-	await client.serverStop().catch(() => undefined);
-	await client.close();
-	for (let attempt = 0; attempt < 30; attempt++) {
-		if (!(await answers())) return true;
-		await new Promise((done) => setTimeout(done, 100));
-	}
-	return false;
-}
-
 const PATH_BLOCK_MARK = "# added by pancode install.sh";
 
 const candidateBinDirs = (binDir: string): string[] => [...new Set([binDir, realPathOf(binDir)])];
@@ -1556,7 +1511,6 @@ function planUninstall(
 		launcher.kind === "remove" && installerRecord ? (installerExeFiles(linkPath, installerRecord.root) ?? []) : [];
 	const runtimeSize = installerRecord ? measurePath(installerRecord.root) : null;
 	const shellEdits = detectShellRcEdits(dirname(linkPath));
-	const paneHosts = platform === "win32" ? [] : privatePaneHosts(dirs.state);
 	const npmPrefix = method === "npm" && platform !== "win32" ? installation.prefix : null;
 	const removePackage = npmPrefix !== null && !args.keepBinary && !args.keepPackage;
 	// A root that is not provably PanCode's is never deleted recursively; it is kept and named.
@@ -1695,13 +1649,6 @@ function planUninstall(
 		if (state && !refused.state) state.detail = "sessions, telemetry; gui is kept";
 	}
 
-	for (const socket of paneHosts)
-		items.push({
-			label: "Pane host",
-			path: socket,
-			status: "remove",
-			detail: "PanCode's private pane host; stopped first",
-		});
 	if (npmPrefix !== null)
 		items.push({
 			label: "npm package",
@@ -1763,7 +1710,6 @@ function planUninstall(
 		launcherFiles,
 		runtimeSize,
 		shellEdits,
-		paneHosts,
 		npmPrefix,
 		removePackage,
 		refused,
@@ -1879,7 +1825,6 @@ export async function runUninstallCommand(
 		launcherFiles,
 		runtimeSize,
 		shellEdits,
-		paneHosts,
 		npmPrefix,
 		removePackage,
 		refused,
@@ -1977,14 +1922,6 @@ export async function runUninstallCommand(
 		const failures: RemovalFailure[] = [];
 		const kept: string[] = [];
 		const stayed = new Set<string>();
-		// The pinned herdr binary lives in the data root; its server goes first.
-		for (const socket of paneHosts) {
-			if (await stopPaneHost(socket)) presenter.completedStep(`Stopped the pane host at ${shortenPath(socket)}`);
-			else {
-				stayed.add(`Pane host|${socket}`);
-				kept.push(`Pane host: ${shortenPath(socket)} (it did not stop; it exits with its terminal)`);
-			}
-		}
 		try {
 			await web.remove();
 			for (const item of web.items) presenter.completedStep(`Removed ${item.label}`);

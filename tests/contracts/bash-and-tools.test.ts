@@ -45,11 +45,6 @@ import {
 } from "../../src/core/bash-exec.js";
 import { bashShellEnvironment, POSIX_BASH, resolveBashShell } from "../../src/core/bash-shell.js";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
-import {
-	disabledToolHerdrSocket,
-	isPancodeHostSocket,
-	PANCODE_PRIVATE_HOST_ENV,
-} from "../../src/core/pane-host-socket.js";
 import { runCommandVector } from "../../src/core/safe-exec.js";
 import { setRunDeadline } from "../../src/core/termination-phase.js";
 import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
@@ -435,7 +430,6 @@ describe("bash-exec-settlement", () => {
 		it("runs bash and safe-exec children without a controlling terminal or the host's pane coordinates", async () => {
 			const hostSocket = "/run/user/0/pancode/pancode-000000000000.sock";
 			const host: Record<string, string> = {
-				[PANCODE_PRIVATE_HOST_ENV]: "1",
 				HERDR_ENV: "1",
 				HERDR_SOCKET_PATH: hostSocket,
 				HERDR_PANE_ID: "w1:p1",
@@ -447,7 +441,7 @@ describe("bash-exec-settlement", () => {
 			Object.assign(process.env, host);
 			const probe = [
 				// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
-				'printf "env=%s|%s|%s|%s|%s|%s\\n" "${PANCODE_PRIVATE_PANE_HOST-}" "${HERDR_ENV-}" "${HERDR_PANE_ID-}" "${TMUX-}" "${TMUX_PANE-}" "${GPG_TTY-}"',
+				'printf "env=%s|%s|%s|%s|%s\\n" "${HERDR_ENV-}" "${HERDR_PANE_ID-}" "${TMUX-}" "${TMUX_PANE-}" "${GPG_TTY-}"',
 				// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
 				'printf "herdr=%s\\n" "${HERDR_SOCKET_PATH-}"',
 				// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
@@ -464,13 +458,10 @@ describe("bash-exec-settlement", () => {
 					baseEnv: { ...process.env },
 					timeoutMs: 30_000,
 				});
-				const expectedSocket = disabledToolHerdrSocket(hostSocket);
-				strictEqual(isPancodeHostSocket(expectedSocket), false);
 				for (const out of [bash.stdout, vectorAllowlist.stdout, vectorInherited.stdout]) {
-					match(out, /^env=\|\|\|\|\|$/mu);
-					match(out, new RegExp(`^herdr=${expectedSocket.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}$`, "mu"));
+					match(out, /^env=\|\|\|\|$/mu);
+					match(out, /^herdr=$/mu);
 					ok(!out.includes(hostSocket), `child inherited host socket: ${out}`);
-					ok(!out.includes("pancode-tool-herdr-"), `child used a predictable tmpdir socket: ${out}`);
 					match(out, /^tmux=\S*pancode-tool-tmux-/mu);
 					const ids = /^sid=(\d+) pid=(\d+)$/mu.exec(out);
 					ok(ids !== null && ids[1] === ids[2], `the command leads its own session: ${out}`);
@@ -513,68 +504,6 @@ describe("bash-exec-settlement", () => {
 					}
 				}
 				rmSync(dir, { recursive: true, force: true });
-			}
-		});
-
-		it("leaves HERDR_SOCKET_PATH unredirected in a plain terminal and inside an operator-owned pane host", async () => {
-			const trackedKeys = new Set([
-				PANCODE_PRIVATE_HOST_ENV,
-				"HERDR_ENV",
-				"HERDR_SOCKET_PATH",
-				"HERDR_PANE_ID",
-				"HERDR_WORKSPACE_ID",
-				"TMUX",
-				"TMUX_PANE",
-				"TMUX_TMPDIR",
-				...Object.keys(process.env).filter((key) => key.startsWith("HERDR_")),
-			]);
-			const saved = new Map([...trackedKeys].map((key) => [key, process.env[key]]));
-			const clearTracked = (): void => {
-				for (const key of trackedKeys) Reflect.deleteProperty(process.env, key);
-			};
-			const probe = [
-				// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
-				'printf "env=%s|%s|%s\\n" "${PANCODE_PRIVATE_PANE_HOST-}" "${HERDR_ENV-}" "${HERDR_PANE_ID-}"',
-				// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
-				'printf "herdr=%s\\n" "${HERDR_SOCKET_PATH-}"',
-				// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
-				'printf "tmux=%s\\n" "${TMUX_TMPDIR-}"',
-			].join("; ");
-			const assertUnredirected = async (): Promise<void> => {
-				const runs = [
-					await runBashCommand(probe, { timeoutMs: 30_000 }),
-					await runCommandVector("/bin/sh", ["-c", probe], { timeoutMs: 30_000 }),
-					await runCommandVector("/bin/sh", ["-c", probe], { baseEnv: { ...process.env }, timeoutMs: 30_000 }),
-				];
-				for (const run of runs) {
-					match(run.stdout, /^env=\|\|$/mu);
-					match(run.stdout, /^herdr=$/mu);
-					match(run.stdout, /^tmux=$/mu);
-				}
-			};
-			try {
-				// Plain terminal / SSH / panes off: no HERDR_ENV and no HERDR_SOCKET_PATH redirect.
-				clearTracked();
-				await assertUnredirected();
-
-				// Operator-owned pane host with custom socket: coordinates strip per M-12, socket is never redirected.
-				clearTracked();
-				process.env.HERDR_ENV = "1";
-				process.env.HERDR_SOCKET_PATH = "/run/user/0/herdr/custom-operator.sock";
-				process.env.HERDR_PANE_ID = "w1:p1";
-				await assertUnredirected();
-
-				// Operator-owned pane host whose socket filename copies PanCode's naming without launcher provenance: still not redirected.
-				clearTracked();
-				process.env.HERDR_ENV = "1";
-				process.env.HERDR_SOCKET_PATH = "/run/user/0/pancode/pancode-000000000000.sock";
-				process.env.HERDR_PANE_ID = "w1:p1";
-				await assertUnredirected();
-			} finally {
-				for (const [key, value] of saved) {
-					if (value === undefined) Reflect.deleteProperty(process.env, key);
-					else process.env[key] = value;
-				}
 			}
 		});
 	});

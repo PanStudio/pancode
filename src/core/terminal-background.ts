@@ -42,82 +42,6 @@ export function terminalBackgroundColor(env: NodeJS.ProcessEnv = process.env): R
 	return hint !== null && (reportedScheme === null || reportedScheme === hint.scheme) ? hint.color : null;
 }
 
-/**
- * What a launcher tells the session it starts in a pane about the real terminal. Both are true only for that one
- * start, so the session forgets them once read and the pane's shell is started without them.
- */
-export const TERMINAL_HANDOVER_VARS = ["PANCODE_TERMINAL_BACKGROUND", "PANCODE_TERMINAL_SIZE"] as const;
-
-/** No exact background color to hand over; a scheme hint alone is not RGB. */
-const NO_REPORTED_BACKGROUND = "none";
-
-/** Hand over the terminal's size and exact background color, whether from OSC 11 or a fixed COLORFGBG index. */
-export function terminalHandover(
-	stdout: Pick<NodeJS.WriteStream, "columns" | "rows"> = process.stdout,
-	env: NodeJS.ProcessEnv = process.env,
-): Record<string, string> {
-	const color = terminalBackgroundColor(env);
-	// Send an explicit “none” when there is no exact color. An unset variable would make the session probe
-	// again inside the pane, where nothing answers before the host's client attaches.
-	const handed: Record<string, string> = {
-		PANCODE_TERMINAL_BACKGROUND:
-			color === null ? NO_REPORTED_BACKGROUND : color.map((channel) => channel.toString(16).padStart(2, "0")).join(""),
-	};
-	if (stdout.columns > 0 && stdout.rows > 0) handed.PANCODE_TERMINAL_SIZE = `${stdout.columns}x${stdout.rows}`;
-	return handed;
-}
-
-/** How often a session waiting for its pane's size writes to the pane, which is what makes the host apply it. */
-const HOST_NUDGE_MS = 4;
-
-/** How much of the terminal a pane host's own chrome may take from its one pane. */
-const HOST_CHROME = { columns: 12, rows: 6 } as const;
-
-/**
- * A session its launcher starts in a pane is running before the host's client has attached, and until then the
- * pane has the host's default size, not the terminal's. A first frame laid out for that size was on screen for 14
- * to 60 ms before the one at the real size replaced it. The launcher hands over the terminal's size, and the first
- * frame waits for the pane to come within the host's chrome of it. The wait is bounded: a host that never resizes
- * the pane gets its frame anyway.
- */
-export async function awaitHandedTerminalSize(
-	options: { stdout?: NodeJS.WriteStream; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
-): Promise<void> {
-	const stdout = options.stdout ?? process.stdout;
-	const env = options.env ?? process.env;
-	const handed = /^(\d+)x(\d+)$/u.exec(env.PANCODE_TERMINAL_SIZE ?? "");
-	Reflect.deleteProperty(env, "PANCODE_TERMINAL_SIZE");
-	if (handed === null || !stdout.isTTY) return;
-	const columns = Number(handed[1]);
-	const rows = Number(handed[2]);
-	const attached = (): boolean =>
-		stdout.columns <= columns &&
-		stdout.columns >= columns - HOST_CHROME.columns &&
-		stdout.rows <= rows &&
-		stdout.rows >= rows - HOST_CHROME.rows;
-	if (attached()) return;
-	await new Promise<void>((resolve) => {
-		const finish = (): void => {
-			clearTimeout(timer);
-			clearInterval(nudge);
-			stdout.off("resize", onResize);
-			resolve();
-		};
-		const onResize = (): void => {
-			if (attached()) finish();
-		};
-		const timer = setTimeout(finish, options.timeoutMs ?? 1_000);
-		// The host resizes the pane when its client attaches but applies that on the pane's next write, or failing
-		// that on its own tick about 250 ms later. A session that waits in silence waits for the tick (238 ms of
-		// idle before the first frame on 4 of 5 launches), so it keeps writing a sequence that changes nothing on
-		// screen: the resize then follows within 2 ms of the first write after the attach.
-		const write = (): boolean => stdout.write("\u001b[m");
-		const nudge = setInterval(write, HOST_NUDGE_MS);
-		stdout.on("resize", onResize);
-		write();
-	});
-}
-
 /** Moves whenever the reported background changes; caches of painted rows key on it through skinEpoch. */
 export function terminalColorVersion(): number {
 	return version;
@@ -302,8 +226,7 @@ async function probeTerminalRefreshRate(
 	const stdout = options.stdout ?? process.stdout;
 	const env = options.env ?? process.env;
 	if (!stdin.isTTY || !stdout.isTTY) return null;
-	const host = terminalHost(env);
-	if (host.panterm === null || host.herdr !== null) return null;
+	if (terminalHost(env).panterm === null) return null;
 	// Follow CSI ? 7701 h with DA1, which every terminal answers, so a PanTerm build or SSH hop
 	// that ignores 7701 costs one round trip instead of waiting for the timeout.
 	const reply = await probeUntilDa1(
@@ -323,8 +246,7 @@ async function probeTerminalRefreshRate(
 /**
  * Lightweight terminal host and refresh probe for CLI diagnostics (`pancode doctor`) without touching OSC 11 colors:
  * asks XTVERSION + DA1 when the environment does not already name PanTerm, then asks PanTerm for its monitor refresh
- * rate (`CSI ? 7701`). No-op outside a TTY or inside herdr (where `PANCODE_OUTER_TERMINAL` / `PANCODE_OUTER_REFRESH_MHZ`
- * already carry the outer PanTerm facts).
+ * rate (`CSI ? 7701`). No-op outside a TTY or inside herdr, which answers both queries itself.
  */
 export async function probeTerminalHost(
 	options: { stdin?: NodeJS.ReadStream; stdout?: NodeJS.WriteStream; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
@@ -352,7 +274,7 @@ export async function probeTerminalHost(
  * terminal-host.ts, and DA1, which every terminal answers, so a terminal that
  * ignores either query costs one round trip rather than the timeout. When the
  * terminal identifies as PanTerm, also queries its monitor refresh rate so
- * Stage 0 and herdr launches receive it before the first frame. Bytes that
+ * Stage 0 receives it before the first frame. Bytes that
  * are not one of the replies, such as keys typed during the probe, are
  * handed back to stdin for the editor.
  */
@@ -362,26 +284,13 @@ export async function probeTerminalBackground(
 	const stdin = options.stdin ?? process.stdin;
 	const stdout = options.stdout ?? process.stdout;
 	const env = options.env ?? process.env;
-	// A pane host has no background to report until a client attaches, and a session its launcher starts is up
-	// before that. The launcher hands over the color it resolved for the real terminal, or “none”.
-	const handed = /^(?:[0-9a-f]{6}|none)$/iu.exec(env.PANCODE_TERMINAL_BACKGROUND ?? "")?.[0];
-	// Read once: a restarted session and every child asks the terminal for itself.
-	Reflect.deleteProperty(env, "PANCODE_TERMINAL_BACKGROUND");
 	const themeForced = terminalThemeForced(env);
 	const vscode = detectEditorTerminal(env)?.id === "vscode";
 	if (colorDisabled(env) || !stdin.isTTY || !stdout.isTTY) return themeForced ? terminalBackground(env) : null;
-	if (handed !== undefined) {
-		if (!themeForced && handed !== NO_REPORTED_BACKGROUND) {
-			const channel = (at: number): number => Number.parseInt(handed.slice(at, at + 2), 16);
-			reportTerminalColors({ background: [channel(0), channel(2), channel(4)] });
-		}
-		return terminalBackground(env);
-	}
 	// With a forced theme, skip OSC 11 and ask XTVERSION and DA1 alone for PanTerm identity (and VS Code image support).
-	// When PanTerm is already known from the environment (outside herdr), fold CSI ? 7701 h into the same query so we
-	// pay one terminal round trip instead of two; otherwise probe refresh only if XTVERSION discovers PanTerm.
-	const initialHost = terminalHost(env);
-	const probeRefreshInline = initialHost.panterm !== null && initialHost.herdr === null;
+	// When PanTerm is already known from the environment, fold CSI ? 7701 h into the same query so we pay one
+	// terminal round trip instead of two; otherwise probe refresh only if XTVERSION discovers PanTerm.
+	const probeRefreshInline = terminalHost(env).panterm !== null;
 	const query = `${themeForced ? "" : "\u001b]11;?\u0007"}\u001b[>0q${probeRefreshInline ? `\u001b[?${PANTERM_REFRESH_MODE}h` : ""}\u001b[c`;
 	const reply = await probeUntilDa1(
 		stdin,
@@ -405,7 +314,7 @@ export async function probeTerminalBackground(
 	}
 	if (probeRefreshInline) {
 		if (refreshMilliHertz !== null) reportRefreshRate(refreshMilliHertz);
-	} else if (terminalHost(env).panterm !== null && terminalHost(env).herdr === null) {
+	} else if (terminalHost(env).panterm !== null) {
 		await probeTerminalRefreshRate(options);
 	}
 	return terminalBackground(env);

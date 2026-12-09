@@ -125,7 +125,7 @@ export async function homeSteps(run: SmokeRun) {
 		await page.locator(":root:not([data-theme])").waitFor();
 		assert.equal(await page.evaluate(() => localStorage.getItem("pancode-gui-theme")), "system");
 		await navigate("Programs");
-		await page.getByRole("article", { name: "herdr", exact: true }).waitFor();
+		await page.getByRole("article", { name: "asciinema", exact: true }).waitFor();
 		await check("programs");
 		if (width === 1600 || width === 390)
 			await page.screenshot({ path: join(output, `programs-${width}.png`), fullPage: true });
@@ -143,7 +143,7 @@ export async function homeSteps(run: SmokeRun) {
 		await check("stale-bundle");
 		await page.unroute("**/api/meta");
 		await page.reload();
-		await page.locator("main").getByRole("article", { name: "herdr", exact: true }).waitFor();
+		await page.locator("main").getByRole("article", { name: "asciinema", exact: true }).waitFor();
 		assert.equal(await staleNotice.count(), 0, "a matching server still shows the stale-bundle notice");
 	});
 	await step("trace run", async () => {

@@ -4,7 +4,6 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { relaunchPancodeProcessEnv } from "./agent-environment.js";
 import { runningBuildId } from "./build-info.js";
-import { APPROVED_WORKSPACE_ENV } from "./pane-host-socket.js";
 import { relaunchScript } from "./relaunch-script.js";
 import { RESTART_EXEC_ENV, restartIntentPath } from "./restart-intent.js";
 import { markRestartHandoff } from "./restart-status.js";
@@ -21,14 +20,13 @@ export interface RestartTarget {
 	version?: string | null;
 }
 
-/** Drop one-shot launcher, approval, and stale exec-restart markers before handing off a restarted image. */
+/** Drop one-shot launcher and stale exec-restart markers before handing off a restarted image. */
 function restartHandoffEnv(
 	options: { execPid?: string; preserveLauncherWindow?: boolean; stripPackageRoot?: boolean } = {},
 ): NodeJS.ProcessEnv {
 	const env = relaunchPancodeProcessEnv();
 	if (options.preserveLauncherWindow === true) env[LAUNCHER_WINDOW_ENV] = "1";
 	else delete env[LAUNCHER_WINDOW_ENV];
-	delete env[APPROVED_WORKSPACE_ENV];
 	delete env[RESTART_EXEC_ENV];
 	if (options.stripPackageRoot === true) delete env.PANCODE_PACKAGE_ROOT;
 	if (options.execPid !== undefined) env[RESTART_EXEC_ENV] = options.execPid;

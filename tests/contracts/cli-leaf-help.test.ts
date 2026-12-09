@@ -195,7 +195,6 @@ describe("lifecycle leaves refuse with one diagnostic and, under --json, one fai
 		[["reset", "--state", "--json"], "confirmation_required"],
 		[["uninstall", "--json"], "confirmation_required"],
 		[["doctor", "--yes", "--json"], "usage"],
-		[["panes", "install", "--bogus", "--json"], "unknown_flag"],
 		[["interop", "adopt", "--json"], "usage"],
 	] as const) {
 		it(`pancode ${args.join(" ")} exits 2 with ${slug}`, async () => {

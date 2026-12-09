@@ -10,7 +10,6 @@ import {
 } from "../../src/core/terminal-background.js";
 import {
 	hostInterfaceValues,
-	outerTerminalHandover,
 	reportRefreshRate,
 	reportTerminalVersion,
 	terminalHost,
@@ -157,14 +156,13 @@ test("refresh probe finishes on DA1 without waiting for timeout when terminal ne
 	strictEqual(tty.rawStdin.isRaw, false);
 	strictEqual(terminalRefreshMilliHertz({ TERM_PROGRAM: "PanTerm" }), null);
 	strictEqual((tty.rawStdin.read() as Buffer | null)?.toString("latin1"), "ab");
-	deepStrictEqual(outerTerminalHandover({ TERM_PROGRAM: "PanTerm" }), { PANCODE_OUTER_TERMINAL: "PanTerm" });
 	deepStrictEqual(
 		hostInterfaceValues(() => false, { TERM_PROGRAM: "PanTerm" }),
 		{ "interface.mode": "fullscreen" },
 	);
 });
 
-test("refresh probe collects split CSI ? 7701 + DA1 replies, strips both, and hands refresh across panes", async (t) => {
+test("refresh probe collects split CSI ? 7701 + DA1 replies, and strips both", async (t) => {
 	t.after(() => {
 		reportTerminalVersion("");
 		reportRefreshRate(0);
@@ -191,10 +189,8 @@ test("refresh probe collects split CSI ? 7701 + DA1 replies, strips both, and ha
 	strictEqual(tty.rawStdin.isRaw, false);
 	strictEqual(terminalRefreshMilliHertz({}), 144_000);
 	strictEqual((tty.rawStdin.read() as Buffer | null)?.toString("latin1"), "xyz");
-	const handover = outerTerminalHandover({});
-	deepStrictEqual(handover, { PANCODE_OUTER_TERMINAL: "PanTerm", PANCODE_OUTER_REFRESH_MHZ: "144000" });
 	deepStrictEqual(
-		hostInterfaceValues(() => false, { HERDR_ENV: "1", TERM_PROGRAM: "herdr", ...handover }),
+		hostInterfaceValues(() => false, {}),
 		{ "interface.mode": "fullscreen", "interface.frameRate": 144 },
 	);
 

@@ -658,18 +658,6 @@ describe("smoke/built CLI core", { concurrency: false }, () => {
 			const freshSettings = readFileSync(join(scratch.root, "config", "settings.yaml"), "utf8");
 			// The scaffold sets no key: every setting keeps its built-in default until the user sets it.
 			deepStrictEqual(parseYaml(freshSettings), { version: 2 });
-			// Panes are on by default now, so a fresh home warns that the pinned pane host
-			// is not installed yet and names the launch that installs it (69ba19993).
-			const paneHost = fixedReport.findings.find((entry) => entry.name === "terminal panes");
-			match(
-				paneHost?.detail ?? "",
-				/^pane host \S+ is not installed; run `pancode panes install`|PanCode's pinned copy|no pinned pane host/u,
-			);
-			for (const finding of fixedReport.findings.filter((entry) => /panes|external tool herdr/u.test(entry.name))) {
-				if (finding !== paneHost)
-					strictEqual(finding.level === undefined || finding.level === "ok", true, `${finding.name}: ${finding.detail}`);
-				strictEqual(/install with|set interface\.panes/u.test(finding.detail), false, finding.detail);
-			}
 
 			const incomplete = await runCli(["configure", "--runtime", "openai-compat"], { env: scratch.env });
 			strictEqual(incomplete.code, 2);

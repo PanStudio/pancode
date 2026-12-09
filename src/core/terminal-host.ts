@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The host PanCode draws into: PanTerm (PanCode's own terminal), herdr (the pane host), both (herdr inside a PanTerm
- * window), or neither. One owner for those signals, so keys, pictures and links agree about where PanCode runs.
+ * The host PanCode draws into: PanTerm (PanCode's own terminal), an operator's herdr pane, or neither. One owner for
+ * those signals, so keys, pictures and links agree about where PanCode runs.
  *
  * PanTerm is recognized by `TERM_PROGRAM=PanTerm`, or by its XTVERSION reply (`PanTerm <version>`), which the startup
  * probe asks for and which reaches PanCode where the variable does not, across `wsl.exe` or SSH. herdr overwrites
- * `TERM_PROGRAM` in its panes and answers XTVERSION and private modes itself, so inside herdr PanTerm and its monitor
- * refresh rate are known from `PANCODE_OUTER_TERMINAL` and `PANCODE_OUTER_REFRESH_MHZ`, which PanCode's pane launcher
- * hands to the session it starts when it opens herdr in a PanTerm window, and which every PanCode in that session inherits.
+ * `TERM_PROGRAM` in its panes and answers XTVERSION and private modes itself, so inside herdr PanTerm is not seen.
  *
  * A leaf with no I/O: the probe in terminal-background.ts reports the XTVERSION reply here.
  */
@@ -21,8 +19,6 @@ type Env = Readonly<Record<string, string | undefined>>;
 
 /** PanTerm's product name: its `TERM_PROGRAM` and the first word of its XTVERSION reply. */
 const PANTERM = "PanTerm";
-const OUTER_TERMINAL_VAR = "PANCODE_OUTER_TERMINAL";
-const OUTER_REFRESH_VAR = "PANCODE_OUTER_REFRESH_MHZ";
 
 /**
  * One-launch marker set only by PanCode's window launcher (desktop entry, macOS app, Start Menu launcher, and WSL
@@ -83,29 +79,18 @@ export function onHostInterfaceChange(listener: () => void): () => void {
 	};
 }
 
-function parseRefreshMilliHertz(value: string | undefined): number | null {
-	const trimmed = value?.trim();
-	if (trimmed === undefined || !/^\d+$/u.test(trimmed)) return null;
-	const parsed = Number(trimmed);
-	return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
 /**
  * The monitor refresh rate PanTerm reported for this host, in millihertz, or null when unavailable or outside PanTerm.
- * Directly under PanTerm this comes from PanTerm's `CSI ? 7701` report (live or startup probe); inside herdr it comes
- * from `PANCODE_OUTER_REFRESH_MHZ` handed over by the outer launcher before herdr took the terminal.
+ * It comes from PanTerm's `CSI ? 7701` report (live or startup probe).
  */
 export function terminalRefreshMilliHertz(env: Env = process.env): number | null {
-	const host = terminalHost(env);
-	if (host.panterm === null) return null;
-	if (host.herdr !== null) return parseRefreshMilliHertz(env[OUTER_REFRESH_VAR]);
-	return reportedRefreshMilliHertz ?? parseRefreshMilliHertz(env[OUTER_REFRESH_VAR]);
+	return terminalHost(env).panterm === null ? null : reportedRefreshMilliHertz;
 }
 
 /**
  * What PanTerm supplies for interface settings no layer sets: the fullscreen transcript wherever PanCode draws into
- * PanTerm, and one frame per refresh of PanTerm's monitor (from live `CSI ? 7701` reports directly in PanTerm, or handed
- * over via `PANCODE_OUTER_REFRESH_MHZ` into herdr) within the frame clock's range. `isSet` says whether a settings layer sets a path.
+ * PanTerm, and one frame per refresh of PanTerm's monitor (from live `CSI ? 7701` reports) within the frame clock's
+ * range. `isSet` says whether a settings layer sets a path.
  */
 export function hostInterfaceValues(isSet: (path: string) => boolean, env: Env = process.env): HostInterfaceValues {
 	const host = terminalHost(env);
@@ -153,7 +138,7 @@ function herdrSignal(env: Env): string | null {
 }
 
 function pantermSignal(env: Env, insideHerdr: boolean): string | null {
-	if (insideHerdr) return isPanTerm(env[OUTER_TERMINAL_VAR]) ? `${OUTER_TERMINAL_VAR}=${PANTERM}` : null;
+	if (insideHerdr) return null;
 	if (isPanTerm(env.TERM_PROGRAM)) return `TERM_PROGRAM=${PANTERM}`;
 	if (reportedVersion !== null && isPanTerm(reportedVersion.split(" ")[0])) return `XTVERSION ${reportedVersion}`;
 	return null;
@@ -167,6 +152,19 @@ export function terminalHost(env: Env = process.env): TerminalHost {
 /** Whether `env` runs inside a herdr pane (`TERM_PROGRAM=herdr` or truthy `HERDR_ENV`). */
 export function isInsideHerdr(env: Env = process.env): boolean {
 	return herdrSignal(env) !== null;
+}
+
+/** Coordinates of the operator's herdr pane this PanCode runs in. */
+export interface OuterHerdrCoords {
+	readonly socketPath: string;
+	readonly paneId: string;
+}
+
+/** Non-null when this process sits in an operator's herdr pane that it can report its state to. */
+export function outerHerdrCoords(env: Env = process.env): OuterHerdrCoords | null {
+	const socketPath = env.HERDR_SOCKET_PATH;
+	const paneId = env.HERDR_PANE_ID;
+	return env.HERDR_ENV === "1" && socketPath && paneId ? { socketPath, paneId } : null;
 }
 
 /**
@@ -194,19 +192,6 @@ export function consumeLauncherWindowMarker(env: NodeJS.ProcessEnv = process.env
 	return active;
 }
 
-/**
- * What PanCode's pane launcher hands the session it starts in herdr about the window herdr runs in. Empty unless that
- * window is PanTerm, which herdr's panes cannot see for themselves; carries the probed monitor refresh rate when known.
- */
-export function outerTerminalHandover(env: Env = process.env): Record<string, string> {
-	if (terminalHost(env).panterm === null) return {};
-	const refreshMilliHertz = terminalRefreshMilliHertz(env);
-	return {
-		[OUTER_TERMINAL_VAR]: PANTERM,
-		...(refreshMilliHertz !== null ? { [OUTER_REFRESH_VAR]: String(refreshMilliHertz) } : {}),
-	};
-}
-
 function hasEnvValue(value: string | undefined): boolean {
 	return typeof value === "string" && value.trim().length > 0;
 }
@@ -224,7 +209,6 @@ function herdrOuterTerminalSupportsKitty(env: Env): boolean {
 	// The SSH check `open-browser.ts` `isSshSession` makes, inlined: this module runs before the first frame and
 	// stays off that module's process-spawning import closure.
 	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return false;
-	if (isPanTerm(env[OUTER_TERMINAL_VAR])) return true;
 	if (detectEditorTerminal(env) !== null) return false;
 	if (
 		hasEnvValue(env.VSCODE_INJECTION) ||
