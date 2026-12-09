@@ -321,7 +321,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 	"pancode.tasks.open": {
 		defaultKeys: [],
 		label: "Tasks",
-		description: "Tasks (/tasks; ↓ on an empty composer)",
+		description: "Tasks (/tasks; → on an empty composer)",
 		command: "/tasks",
 		scope: "composer",
 		kind: "toggle",

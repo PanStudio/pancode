@@ -126,6 +126,9 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		runCancel: 0,
 		steer: 0,
 		output: 0,
+		agents: 0,
+		tasks: 0,
+		sidebar: 0,
 	};
 	const count =
 		(action: keyof typeof counts, by = 1) =>
@@ -178,6 +181,14 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 			cycleScopedModelBackward: noop,
 			backgroundActiveDispatch: noop,
 			openQueueNavigator: noop,
+			selectPanel: (panel) => {
+				if (panel === "agents" || panel === "tasks") counts[panel]++;
+				return true;
+			},
+			toggleSidebar: () => {
+				counts.sidebar++;
+				return true;
+			},
 		},
 		overlay: {
 			getState: () => state,
@@ -318,6 +329,15 @@ it("routes press/repeat/release before viewport and keeps literal paste inert", 
 	f.expectAfter("\x1b[108;3u", { state: "closed" });
 	f.expectAfter("\x1b[200~/model\n\x1b[201~", { submit: 0, draft: "/model\n" });
 	f.expectAfter(enter, { submit: 1 });
+});
+it("empty-composer Down, Right and Left open Agents, Tasks and the side rail on the first press only", () => {
+	const f = fixture();
+	f.expectAfter("\x1b[B", { agents: 1, tasks: 0, sidebar: 0 });
+	f.expectAfter("\x1b[C", { agents: 1, tasks: 1, sidebar: 0 });
+	f.expectAfter("\x1b[D", { agents: 1, tasks: 1, sidebar: 1 });
+	f.expectAfter(["\x1b[1;1:2B", "\x1b[1;1:2C", "\x1b[1;1:2D"], { agents: 1, tasks: 1, sidebar: 1 }, "auto-repeat");
+	f.terminal.send("x");
+	f.expectAfter(["\x1b[B", "\x1b[C", "\x1b[D"], { agents: 1, tasks: 1, sidebar: 1, draft: "x" }, "a draft");
 });
 it("Ctrl+X clears the whole draft in one press and undo brings it back (TUI-5)", () => {
 	const f = fixture();

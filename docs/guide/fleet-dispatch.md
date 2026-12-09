@@ -2540,7 +2540,7 @@ hard block.
 - The context meter renders the worker's last-message context occupancy
   against the model's context window: healthy below 80 percent, warn from 80,
   critical from 95.
-- `/fleet`, `Alt+W` (`Ctrl+G` then `w`), and `←` on an empty composer open the in-process
+- `/fleet`, `Alt+W` (`Ctrl+G` then `w`), and `↓` on an empty composer open the in-process
   Agents hub (grouped by Needs input, Running, and Completed, with live coding-peer rows,
   inline `Space` steering/prompting, and `l`/`→` [live stream takeover](#agents-panel-live-stream-and-takeover)). Settings → Workers (`/settings workers`) holds
   the default worker, the standing placement preference, guided

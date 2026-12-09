@@ -247,7 +247,7 @@ Keys inside the Board panel:
 
 Board views load in-process when first shown and on `r`. After a turn in which the main agent ran a tool that can change files or when new board facts are stored, reloads coalesce and refresh the active view while marking other views stale until visited. A new or resumed session refreshes the list of views. An image section draws inline up to 18 rows using Kitty graphics where the terminal draws them, half-block cells otherwise, and text captions for SVG or 16-color terminals. At narrow widths the active tab stays visible with previous/next markers, and at 1-2 body rows the panel shows a single-line resize fallback rather than clipped headers.
 
-`/view board` continues to list the same views inside `/view` (highlighting the Board tab in the top bar), previewing each view with the same layout and listing drill-down rows below it.
+`/view board` continues to list the same views inside `/view`, previewing each view with the same layout and listing drill-down rows below it.
 
 ## Dock geometry
 

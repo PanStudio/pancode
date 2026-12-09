@@ -820,7 +820,7 @@ Three rules cover every key:
 
 The menu also carries the transcript entries: `z` undoes the focused editable field, `r` toggles transcript search, `p`/`n` page the transcript up and down, and Home/End jump to its bounds; previous/next prompt are reachable with arrows and Enter. The menu names its seven viewport actions in PanCode's own words: Search transcript, Page up, Page down, Top, Bottom, Previous prompt and Next prompt. Letters `b` and `j` are reserved for an active extension workspace.
 
-On an empty composer: `?` key card, `/` commands, `!` shell command, `@` file mention, Left arrow the Fleet Runs board, Down arrow the task board. `Esc` stops a run; `Ctrl+C` twice or `Ctrl+D` on an empty idle composer exits; `Ctrl+Z` suspends (run `fg` to resume; unavailable on Windows, and it also works from an open overlay and from transcript search). `/tasks`, `/decisions` and `/tree` keep their boards behind slash commands; scoped model cycling keeps configurable action IDs and has no default key.
+On an empty composer: `?` key card, `/` commands, `!` shell command, `@` file mention, Down arrow the Agents panel, Right arrow the task board, Left arrow the side rail. `Esc` stops a run; `Ctrl+C` twice or `Ctrl+D` on an empty idle composer exits; `Ctrl+Z` suspends (run `fg` to resume; unavailable on Windows, and it also works from an open overlay and from transcript search). `/tasks`, `/decisions` and `/tree` keep their boards behind slash commands; scoped model cycling keeps configurable action IDs and has no default key.
 
 | Editing or contextual key | Behavior |
 | --- | --- |
@@ -1061,7 +1061,7 @@ and forwards the text to an HTTP or SDK worker's steering channel. File-looking
 tokens such as `@package.json` are rejected so ordinary repository references
 do not accidentally become steering requests.
 
-The Agents panel (`/fleet`, `←` on an empty composer, or `Alt+W`) makes this control path discoverable: use
+The Agents panel (`/fleet`, `↓` on an empty composer, or `Alt+W`) makes this control path discoverable: use
 Up/Down or `j`/`k` to select a run, `m` to close the panel and prefill its
 exact `@<runId> ` steering prefix, and `x`, pressed twice, to cancel a live worker or queued
 retry. `Enter` or `Tab` toggles the selected run's detail, `l` or `Right` opens its live `feed.jsonl` stream full-panel (with automatic retry and fleet-step follow), `r` marks every failure the panel lists read, so the Fleet band stops counting them, and `Esc` leaves the stream or folds an open detail before closing the panel. At narrow widths, the footer prioritizes available steer/cancel actions over navigation and detail hints; Enter still expands the selected card. Completed runs offer no steer/cancel actions. A steer first reports `queued`; only the worker's
@@ -1227,11 +1227,11 @@ Task-board guidance and ordinary continuation preserve proposal-only scope. Defe
 
 Use `/hub` and `/hub skills|plugins|extensions` to browse packs. `/skill <name>` activates a loaded skill; `/hub interop` reviews external coding-agent peers; `/extensions` manages extensions. See [The hub](panhub.md), [Interop](interop.md), and [Extensions and sharing](extensions-and-sharing.md).
 
-With an empty composer, press `?` for the docked key card, `←` for Fleet Runs, or `↓` for Tasks. The next key closes the key card without taking another action. With a draft, `?` inserts text and the arrows move the cursor.
+With an empty composer, press `?` for the docked key card, `↓` for Agents, `→` for Tasks, or `←` for the side rail. Only the first press of a held arrow counts. The next key closes the key card without taking another action. With a draft, `?` inserts text and the arrows move the cursor.
 
 `/usage` opens the docked Activity tab with workspace session history and current consumption. Its six tabs are Activity (`1`), Accounts (`2`), Session (`3`), Models (`4`), Workers (`5`) and Health (`6`); `/usage <tab>` opens on one. Use Tab to switch tabs and PgUp/PgDn, Home or End to read a long tab.
 
-Live Fleet runs reserve a section just above the composer. This summary never covers transcript text and disappears when no run is live. Open the in-process Agents hub with `/fleet`, `Alt+W`, or `←` on an empty composer in any terminal (with or without a pane host).
+Live Fleet runs reserve a section just above the composer. This summary never covers transcript text and disappears when no run is live. Open the in-process Agents hub with `/fleet`, `Alt+W`, or `↓` on an empty composer in any terminal (with or without a pane host).
 
 Open `/settings models` (or `/config`, or `/login`) to add or edit connections inside the TUI. Choose **Add a connection**, or select a connection and choose **Edit URL, runtime and default model**. The shared configure connection wizard runs in a TUI overlay. Use arrows to select, type to edit or filter a model list, Enter to continue, Esc to go back, and Ctrl+C to cancel setup. Connection settings remain a draft until **Save connection**, which writes global settings; credentials are stored when browser sign-in succeeds. Editing a connection preserves explicit chat, fleet and memory model defaults.
 

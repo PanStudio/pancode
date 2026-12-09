@@ -55,8 +55,9 @@ function composerRows(menuKey: string | null, wide: boolean): QuickHelpRow[] {
 		{ key: "!", verb: "shared shell" },
 		{ key: "!!", verb: wide ? "private shell (hidden)" : "private shell" },
 		{ key: "@", verb: "attach a file" },
-		{ key: asciiOnly() ? keyName("left") : GLYPH.left, verb: "workers" },
-		{ key: asciiOnly() ? keyName("down") : GLYPH.down, verb: "tasks" },
+		{ key: asciiOnly() ? keyName("down") : GLYPH.down, verb: "agents" },
+		{ key: asciiOnly() ? keyName("right") : GLYPH.right, verb: "tasks" },
+		{ key: asciiOnly() ? keyName("left") : GLYPH.left, verb: "side rail" },
 		...(menuKey ? [{ key: menuKey, verb: wide ? "actions menu by letter" : "actions menu" }] : []),
 		{ key: "Esc", verb: "stop a run" },
 		{ key: `${keyName("ctrl+c")} ${GLYPH.times}2`, verb: "exit" },
@@ -131,7 +132,7 @@ function collapsedPowersRow(
 
 /**
  * Trim the key list to `budget` rows, ending with a single `… N more in /help` line when rows are held back.
- * In two-column layout, the 9 composer prefixes stay whole and only trailing right-column actions trim;
+ * In two-column layout, the 10 composer prefixes stay whole and only trailing right-column actions trim;
  * in one-column layout, both prefixes and top actions keep room so primary keys (`Alt+U Details`, `Alt+M`) stay visible.
  */
 function fitKeySection(

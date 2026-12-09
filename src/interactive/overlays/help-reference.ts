@@ -340,7 +340,7 @@ export function openHelpOverlay(
 					.map(([id, name]) => `${manager.actionLabel(id)} ${name}`)
 					.join(", ")}; ${manager.actionLabel("pancode.thinking.cycle")} cycles thinking effort.`,
 				`${manager.actionLabel("pancode.leader")} opens the action menu, and the same letter runs the same action there, so it works in terminals that never deliver Alt. A few actions live only in the menu: d background worker, x dismiss notice, y autonomy. Shift+Tab is t there. Arrows and Enter reach every entry.`,
-				"On an empty composer: ? shows the key card, / commands, ! shell, @ a file, left arrow the workers, down arrow the tasks. Esc stops a run; Ctrl+C twice or Ctrl+D exits.",
+				"On an empty composer: ? shows the key card, / commands, ! shell, @ a file, down arrow the agents, right arrow the tasks, left arrow the side rail. Esc stops a run; Ctrl+C twice or Ctrl+D exits.",
 				"Rebinding a direct key never moves its menu letter. An explicit [] disables both. This help lists your effective keys; settings are never rewritten.",
 				...unboundLine(),
 			],
@@ -365,7 +365,7 @@ export function openHelpOverlay(
 			detail: () => [
 				"# Fleet runs & steering",
 				"**Internal helpers**: Scout and other shadow agents appear as agent cards started by PanCode. Compact shows identity and status, standard adds the current action while running, and detailed shows the full worker card. `/view` opens the complete report. Helpers remain inspectable and steerable/cancellable through this board using the same supported actions, without floating fleet cards.",
-				`**Agents panel**: /fleet, the left arrow on an empty composer, or ${manager.actionLabel("pancode.dispatchBoard.toggle")} toggles the in-process Agents hub (workers, collectives, and live coding-peer panes). Use Up/Down or j/k to select a live or recent run.`,
+				`**Agents panel**: /fleet, the down arrow on an empty composer, or ${manager.actionLabel("pancode.dispatchBoard.toggle")} toggles the in-process Agents hub (workers, collectives, and live coding-peer panes). Use Up/Down or j/k to select a live or recent run.`,
 				"**Enter**: toggles the inline worker-progress detail on any run, and Esc folds an open detail before it closes the panel.",
 				"**Live stream**: press `l` or Right on a run to open its live `feed.jsonl` stream full-panel (with automatic retry and fleet-step follow); press Esc, Left, `h`, or Backspace to return to the list, `t` to toggle the task prompt, and `j`/`k`, PgUp/PgDn, Ctrl+U/D, or `g`/`G` to scroll.",
 				"**Steer**: press `m` (message) on a live native run to close the board and prefill `@<runId> `. Add guidance and submit it normally. The first notice means queued; a received notice confirms worker delivery.",

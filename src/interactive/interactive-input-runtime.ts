@@ -9,6 +9,7 @@ import {
 	ApplicationInputTuiAltScreen,
 	decodePrintableKey,
 	isKeyRelease,
+	isKeyRepeat,
 	matchesKey,
 	TuiAltScreen,
 } from "../engine/tui.js";
@@ -752,15 +753,15 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				quickHelp.open();
 				return true;
 			}
-			if (matchesKey(data, "left")) {
-				deps.actions.recordFeature?.("/fleet");
-				deps.overlay.toggleDispatchBoardOverlay();
-				return true;
-			}
-			if (matchesKey(data, "down")) {
-				deps.actions.recordFeature?.("/tasks");
-				deps.overlay.openTasksOverlayState();
-				return true;
+			// The arrows reach the chrome by where it sits: Agents below the composer, Tasks to the right, the rail to
+			// the left. Only a first press counts, so Down held while walking history back to an empty draft stops
+			// there instead of opening Agents, and a held Left does not flap the rail.
+			const panel = matchesKey(data, "down") ? "agents" : matchesKey(data, "right") ? "tasks" : undefined;
+			if (panel !== undefined || matchesKey(data, "left")) {
+				if (isKeyRepeat(data)) return true;
+				if (panel === undefined) return deps.actions.toggleSidebar?.() ?? false;
+				deps.actions.recordFeature?.(panel === "agents" ? "/fleet" : "/tasks");
+				return deps.actions.selectPanel?.(panel) ?? false;
 			}
 			return false;
 		},
