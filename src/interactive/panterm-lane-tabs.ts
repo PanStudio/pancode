@@ -21,12 +21,14 @@ import {
 	focusPantermTab,
 	isPantermControlAvailable,
 	isWindowsNamedPipeChannel,
+	listPantermTabs,
 	type OpenPantermTabInput,
 	openPantermTab,
 	PANTERM_CONTROL_ENV,
 	PANTERM_LANE_FLAG,
 	PANTERM_PARENT_TAB_FLAG,
 	PANTERM_TAB_ENV,
+	type PantermTabInfo,
 } from "../lib/panterm/control.js";
 import { type AgentTraitLookup, isContextOperationRun } from "../session-control/worker-stream.js";
 
@@ -34,7 +36,7 @@ import { type AgentTraitLookup, isContextOperationRun } from "../session-control
 export const MAX_CONCURRENT_LANE_TABS = 4;
 
 const MAX_TAB_TITLE_CHARS = 44;
-const VALID_WSL_TOKEN = /^[\w.-]{1,64}$/u;
+const VALID_WSL_TOKEN = /^[A-Za-z0-9_][\w.-]{0,63}$/u;
 
 export interface LaneTabLaunchSpec extends OpenPantermTabInput {
 	readonly cwd: string;
@@ -59,6 +61,7 @@ export interface PantermLaneTabsDeps {
 		input: OpenPantermTabInput,
 	) => Promise<{ readonly ok: true; readonly tabId: string } | { readonly ok: false; readonly error: string }>;
 	focusTab?: (tabId: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
+	listTabs?: () => Promise<PantermTabInfo[] | null>;
 }
 
 export interface PantermLaneTabsController {
@@ -164,7 +167,7 @@ function buildLaneTabLaunchSpec(input: {
 		if (input.cwd.length > 0) {
 			wslArgs.push("--cd", input.cwd);
 		}
-		wslArgs.push("--exec", "env", "TERM_PROGRAM=PanTerm", "COLORTERM=truecolor", ...command);
+		wslArgs.push("--exec", "env", "TERM_PROGRAM=PanTerm", "COLORTERM=truecolor", "--", ...command);
 		return {
 			cwd: "",
 			title,
@@ -207,15 +210,40 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 	const getCwd = deps.getCwd ?? (() => process.cwd());
 	const openTab = deps.openTab ?? ((input: OpenPantermTabInput) => openPantermTab(input, { env, platform }));
 	const focusTab = deps.focusTab ?? ((tabId: string) => focusPantermTab(tabId, { env, platform }));
+	const listTabs = deps.listTabs ?? (() => listPantermTabs({ env, platform }));
 
-	const activeTabs = new Map<string, TrackedLaneTab>();
+	const openTabs = new Map<string, TrackedLaneTab>();
+	let openQueue: Promise<void> = Promise.resolve();
 	let disposed = false;
 
-	const releaseRun = (runId: string): void => {
-		const entry = activeTabs.get(runId);
+	const markRunSettled = (runId: string): void => {
+		const entry = openTabs.get(runId);
 		if (entry === undefined) return;
 		entry.settled = true;
-		activeTabs.delete(runId);
+	};
+
+	const reconcileOpenTabs = async (): Promise<void> => {
+		let hasSettledWithTabId = false;
+		for (const entry of openTabs.values()) {
+			if (entry.settled && entry.tabId !== undefined) {
+				hasSettledWithTabId = true;
+				break;
+			}
+		}
+		if (!hasSettledWithTabId) return;
+		let liveTabs: PantermTabInfo[] | null = null;
+		try {
+			liveTabs = await listTabs();
+		} catch {
+			liveTabs = null;
+		}
+		if (disposed || liveTabs === null) return;
+		const liveIds = new Set(liveTabs.map((tab) => tab.id));
+		for (const [runId, entry] of openTabs.entries()) {
+			if (entry.tabId !== undefined && !liveIds.has(entry.tabId)) {
+				openTabs.delete(runId);
+			}
+		}
 	};
 
 	const restoreParentFocus = (): void => {
@@ -229,7 +257,7 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 	const onRunStarted = (payload: DispatchStartedPayload): void => {
 		if (disposed || maxTabs === 0) return;
 		if (!interactiveTty() || !isPantermControlAvailable(env)) return;
-		if (activeTabs.has(payload.runId) || activeTabs.size >= maxTabs) return;
+		if (openTabs.has(payload.runId)) return;
 		if (
 			!shouldOpenLaneTab(payload, {
 				...(deps.agentTraits !== undefined ? { agentTraits: deps.agentTraits } : {}),
@@ -238,9 +266,6 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 		) {
 			return;
 		}
-
-		const entry: TrackedLaneTab = { settled: false };
-		activeTabs.set(payload.runId, entry);
 
 		const spec = buildLaneTabLaunchSpec({
 			runId: payload.runId,
@@ -254,29 +279,40 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 			...(entryScript !== undefined ? { entryScript } : {}),
 		});
 
-		void openTab(spec)
-			.then((result) => {
-				if (!result.ok) {
-					activeTabs.delete(payload.runId);
-					return;
+		// Serialize cap reconciliation and slot reservation so bursts cannot exceed MAX_CONCURRENT_LANE_TABS open tabs.
+		openQueue = openQueue
+			.then(async () => {
+				if (disposed || openTabs.has(payload.runId)) return;
+				await reconcileOpenTabs();
+				if (disposed || openTabs.has(payload.runId) || openTabs.size >= maxTabs) return;
+				const entry: TrackedLaneTab = { settled: false };
+				openTabs.set(payload.runId, entry);
+				try {
+					const result = await openTab(spec);
+					if (!result.ok) {
+						openTabs.delete(payload.runId);
+						return;
+					}
+					if (disposed) {
+						openTabs.delete(payload.runId);
+						return;
+					}
+					entry.tabId = result.tabId;
+					restoreParentFocus();
+				} catch {
+					openTabs.delete(payload.runId);
 				}
-				restoreParentFocus();
-				if (disposed || entry.settled) {
-					activeTabs.delete(payload.runId);
-					return;
-				}
-				entry.tabId = result.tabId;
 			})
 			.catch(() => {
-				activeTabs.delete(payload.runId);
+				// Best effort: never propagate an unhandled rejection from lane-tab opening.
 			});
 	};
 
 	const unsubscribers = [
 		deps.bus.subscribe("run.started", onRunStarted),
-		deps.bus.subscribe("run.completed", (payload) => releaseRun(payload.runId)),
-		deps.bus.subscribe("run.failed", (payload) => releaseRun(payload.runId)),
-		deps.bus.subscribe("run.aborted", (payload) => releaseRun(payload.runId)),
+		deps.bus.subscribe("run.completed", (payload) => markRunSettled(payload.runId)),
+		deps.bus.subscribe("run.failed", (payload) => markRunSettled(payload.runId)),
+		deps.bus.subscribe("run.aborted", (payload) => markRunSettled(payload.runId)),
 		deps.bus.subscribe("session.ended", () => dispose()),
 	];
 
@@ -284,12 +320,12 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 		if (disposed) return;
 		disposed = true;
 		for (const unsubscribe of unsubscribers) unsubscribe();
-		for (const entry of activeTabs.values()) entry.settled = true;
-		activeTabs.clear();
+		for (const entry of openTabs.values()) entry.settled = true;
+		openTabs.clear();
 	};
 
 	return {
-		activeCount: () => activeTabs.size,
+		activeCount: () => openTabs.size,
 		dispose,
 	};
 }

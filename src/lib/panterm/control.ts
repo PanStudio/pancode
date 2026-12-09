@@ -16,8 +16,9 @@
  * rejections.
  */
 
+import { spawn } from "node:child_process";
+import { readdirSync } from "node:fs";
 import { createConnection } from "node:net";
-import { runCommandVector } from "../../core/safe-exec.js";
 import { terminalHost } from "../../core/terminal-host.js";
 import { statOrNull } from "../programs/paths.js";
 import { findExecutableOnPath } from "../programs/resolve.js";
@@ -197,10 +198,6 @@ function sendOverUnixSocket(
 				}
 				expectedPayloadLength = length;
 			}
-			if (expectedPayloadLength === null && receivedBytes > 4 + MAX_CONTROL_FRAME_BYTES) {
-				finish({ ok: false, error: "PanTerm control reply exceeded maximum frame size" });
-				return;
-			}
 			if (expectedPayloadLength !== null && receivedBytes >= 4 + expectedPayloadLength) {
 				const combined = chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks, receivedBytes);
 				const payload = combined.subarray(4, 4 + expectedPayloadLength);
@@ -233,15 +230,118 @@ function ensureWslEnvVariable(existing: string | undefined, name: string): strin
 	const trimmed = existing?.trim() ?? "";
 	if (trimmed.length === 0) return name;
 	const entries = trimmed.split(":").filter((entry) => entry.length > 0);
-	const present = entries.some((entry) => entry.split("/")[0]?.toUpperCase() === name.toUpperCase());
-	return present ? trimmed : `${trimmed}:${name}`;
+	const upper = name.toUpperCase();
+	let replaced = false;
+	const next = entries.map((entry) => {
+		const [key, flags = ""] = entry.split("/");
+		if (key?.toUpperCase() !== upper) return entry;
+		replaced = true;
+		// `/u` forwards only Win32 -> WSL; drop `u` (or replace with bare name) so WSL -> Win32 works too.
+		const filteredFlags = flags.replace(/u/giu, "");
+		return filteredFlags.length > 0 ? `${name}/${filteredFlags}` : name;
+	});
+	return replaced ? next.join(":") : `${trimmed}:${name}`;
 }
 
-function resolveNamedPipeClientBinary(
+const MINIMAL_PIPE_ENV_KEYS = ["PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC"] as const;
+
+function minimalPantermCliEnv(
+	env: NodeJS.ProcessEnv,
+	channel: string,
+	platform: NodeJS.Platform,
+): Record<string, string> {
+	const clean: Record<string, string> = {};
+	for (const key of MINIMAL_PIPE_ENV_KEYS) {
+		const value = env[key];
+		if (typeof value === "string" && value.length > 0) clean[key] = value;
+	}
+	clean[PANTERM_CONTROL_ENV] = channel;
+	if (platform !== "win32") {
+		clean.WSLENV = ensureWslEnvVariable(env.WSLENV, PANTERM_CONTROL_ENV);
+	}
+	return clean;
+}
+
+let cachedWslWindowsPanterm: string | null | undefined;
+
+async function probeWslLocalAppData(env: NodeJS.ProcessEnv): Promise<string | null> {
+	const cmd = findExecutableOnPath("cmd.exe", { platform: "linux", env }) ?? "/mnt/c/Windows/System32/cmd.exe";
+	if (!statOrNull(cmd)?.isFile()) return null;
+	const cleanEnv: Record<string, string> = {};
+	for (const key of MINIMAL_PIPE_ENV_KEYS) {
+		const value = env[key];
+		if (typeof value === "string" && value.length > 0) cleanEnv[key] = value;
+	}
+	return await new Promise<string | null>((resolve) => {
+		let settled = false;
+		const finish = (value: string | null): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve(value);
+		};
+		let out = "";
+		let child: ReturnType<typeof spawn>;
+		try {
+			child = spawn(cmd, ["/d", "/c", "echo", "%LOCALAPPDATA%"], {
+				stdio: ["ignore", "pipe", "ignore"],
+				shell: false,
+				windowsHide: true,
+				env: cleanEnv,
+			});
+		} catch {
+			finish(null);
+			return;
+		}
+		const timer = setTimeout(() => {
+			try {
+				child.kill("SIGKILL");
+			} catch {
+				// Best-effort timeout kill.
+			}
+			finish(null);
+		}, 2_000);
+		timer.unref?.();
+		child.stdout?.on("data", (chunk: Buffer) => {
+			if (out.length < 4096) out += chunk.toString("utf8");
+		});
+		child.on("error", () => finish(null));
+		child.on("close", (code) => {
+			if (code !== 0) {
+				finish(null);
+				return;
+			}
+			const trimmed = out.trim();
+			finish(trimmed.length > 0 && !trimmed.includes("%LOCALAPPDATA%") ? trimmed : null);
+		});
+	});
+}
+
+function scanWslMountedPanterm(env: NodeJS.ProcessEnv): string | null {
+	const usersRoot = "/mnt/c/Users";
+	let entries: string[];
+	try {
+		entries = readdirSync(usersRoot);
+	} catch {
+		return null;
+	}
+	const linuxUser = env.USER?.trim().toLowerCase();
+	const candidates: string[] = [];
+	for (const userDir of entries) {
+		const candidate = `${usersRoot}/${userDir}/AppData/Local/PanCode/PanTerm/panterm.exe`;
+		const stat = statOrNull(candidate);
+		if (!stat?.isFile() || stat.size <= 0) continue;
+		if (linuxUser && userDir.toLowerCase() === linuxUser) return candidate;
+		candidates.push(candidate);
+	}
+	return candidates.length === 1 ? (candidates[0] ?? null) : null;
+}
+
+async function resolveNamedPipeClientBinary(
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
 	explicitBinary: string | undefined,
-): string | null {
+): Promise<string | null> {
 	if (explicitBinary && explicitBinary.trim().length > 0) return explicitBinary.trim();
 	if (platform === "win32") return findPanterm({ platform: "win32", env });
 	const winLocation = resolveWindowsPantermLocation(env);
@@ -254,7 +354,25 @@ function resolveNamedPipeClientBinary(
 	}
 	const onPath = findExecutableOnPath("panterm.exe", { platform: "linux", env });
 	if (onPath !== null) return onPath;
-	return findPanterm({ platform, env });
+	if (cachedWslWindowsPanterm !== undefined) {
+		if (cachedWslWindowsPanterm !== null && statOrNull(cachedWslWindowsPanterm)?.isFile()) {
+			return cachedWslWindowsPanterm;
+		}
+		cachedWslWindowsPanterm = undefined;
+	}
+	const localAppData = await probeWslLocalAppData(env);
+	if (localAppData !== null) {
+		const probed = resolveWindowsPantermLocation(env, localAppData);
+		const wslPath = probed !== null ? windowsPathToWslMount(probed.path) : null;
+		if (wslPath !== null && statOrNull(wslPath)?.isFile()) {
+			cachedWslWindowsPanterm = wslPath;
+			return wslPath;
+		}
+	}
+	const scanned = scanWslMountedPanterm(env);
+	cachedWslWindowsPanterm = scanned;
+	// Never fall back to a Linux ELF panterm binary for a Windows named pipe.
+	return scanned;
 }
 
 async function sendOverPantermCli(
@@ -267,53 +385,82 @@ async function sendOverPantermCli(
 		binaryPath?: string;
 	},
 ): Promise<PantermControlResult<string[]>> {
-	const binary = resolveNamedPipeClientBinary(options.env, options.platform, options.binaryPath);
+	const binary = await resolveNamedPipeClientBinary(options.env, options.platform, options.binaryPath);
 	if (binary === null) {
 		return { ok: false, error: "panterm.exe not found for named-pipe control channel" };
 	}
 	const sanitizedFields = fields.map((field) => (field.includes("\0") ? field.replaceAll("\0", "") : field));
-	const extraEnv: Record<string, string> = {
-		[PANTERM_CONTROL_ENV]: channel,
-	};
-	if (options.platform !== "win32") {
-		extraEnv.WSLENV = ensureWslEnvVariable(options.env.WSLENV, PANTERM_CONTROL_ENV);
-	}
-	const stdoutChunks: Buffer[] = [];
-	let stdoutBytes = 0;
-	let oversized = false;
-	const result = await runCommandVector(binary, ["--control", ...sanitizedFields], {
-		timeoutMs: options.timeoutMs,
-		env: extraEnv,
-		baseEnv: options.env,
-		output: {
-			onStdout(chunk: Buffer) {
-				if (oversized) return;
-				stdoutBytes += chunk.byteLength;
-				if (stdoutBytes > MAX_CONTROL_FRAME_BYTES) {
-					oversized = true;
-					return;
+	const cleanEnv = minimalPantermCliEnv(options.env, channel, options.platform);
+	return await new Promise<PantermControlResult<string[]>>((resolve) => {
+		let settled = false;
+		let timedOut = false;
+		let oversized = false;
+		const stdoutChunks: Buffer[] = [];
+		let stdoutBytes = 0;
+		const stderrChunks: Buffer[] = [];
+		let stderrBytes = 0;
+		const finish = (result: PantermControlResult<string[]>): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve(result);
+		};
+		let child: ReturnType<typeof spawn>;
+		try {
+			child = spawn(binary, ["--control", ...sanitizedFields], {
+				stdio: ["ignore", "pipe", "pipe"],
+				shell: false,
+				windowsHide: true,
+				env: cleanEnv,
+			});
+		} catch (error) {
+			finish({ ok: false, error: error instanceof Error ? error.message : String(error) });
+			return;
+		}
+		const timer = setTimeout(() => {
+			timedOut = true;
+			try {
+				child.kill("SIGKILL");
+			} catch {
+				// Best-effort timeout kill.
+			}
+			finish({ ok: false, error: "PanTerm control request timed out" });
+		}, options.timeoutMs);
+		timer.unref?.();
+		child.stdout?.on("data", (chunk: Buffer) => {
+			if (oversized) return;
+			stdoutBytes += chunk.byteLength;
+			if (stdoutBytes > MAX_CONTROL_FRAME_BYTES) {
+				oversized = true;
+				try {
+					child.kill("SIGKILL");
+				} catch {
+					// Best-effort cap kill.
 				}
-				stdoutChunks.push(chunk);
-			},
-		},
+				finish({ ok: false, error: "PanTerm control reply exceeded maximum frame size" });
+				return;
+			}
+			stdoutChunks.push(chunk);
+		});
+		child.stderr?.on("data", (chunk: Buffer) => {
+			if (stderrBytes >= 4096) return;
+			const take = chunk.subarray(0, 4096 - stderrBytes);
+			stderrBytes += take.byteLength;
+			stderrChunks.push(take);
+		});
+		child.on("error", (error: Error) => {
+			finish({ ok: false, error: error.message || "failed to launch panterm.exe --control" });
+		});
+		child.on("close", () => {
+			if (timedOut || oversized) return;
+			if (stdoutBytes > 0) {
+				finish(parseControlReply(decodeControlFields(Buffer.concat(stdoutChunks, stdoutBytes))));
+				return;
+			}
+			const detail = Buffer.concat(stderrChunks, stderrBytes).toString("utf8").trim();
+			finish({ ok: false, error: detail.length > 0 ? detail : "PanTerm control channel unreachable" });
+		});
 	});
-	if (oversized) {
-		return { ok: false, error: "PanTerm control reply exceeded maximum frame size" };
-	}
-	if (!result.launched) {
-		return { ok: false, error: result.failure ?? "failed to launch panterm.exe --control" };
-	}
-	if (result.timedOut) {
-		return { ok: false, error: "PanTerm control request timed out" };
-	}
-	if (result.aborted) {
-		return { ok: false, error: "PanTerm control request aborted" };
-	}
-	if (stdoutBytes > 0) {
-		return parseControlReply(decodeControlFields(Buffer.concat(stdoutChunks, stdoutBytes)));
-	}
-	const detail = result.stderr.trim();
-	return { ok: false, error: detail.length > 0 ? detail : "PanTerm control channel unreachable" };
 }
 
 /**

@@ -285,7 +285,17 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		process.stdout.write(`${renderFleetRunView(fleetModel, terminalWidth()).join("\n")}\n`);
 		return 0;
 	}
-	const resolved = resolveRunId(parsed.runId, scope);
+	let resolved = resolveRunId(parsed.runId, scope);
+	if (!("runId" in resolved) && resolved.candidates.length === 0 && parsed.pantermLane) {
+		// Background ledger persistence after run.started can lag tab launch by a moment; retry briefly.
+		for (let attempt = 0; attempt < 20; attempt += 1) {
+			await new Promise<void>((resolveDelay) => {
+				setTimeout(resolveDelay, 100);
+			});
+			resolved = resolveRunId(parsed.runId, scope);
+			if ("runId" in resolved || resolved.candidates.length > 0) break;
+		}
+	}
 	if (!("runId" in resolved) && parsed.runId.startsWith(CODE_STEP_PREFIX)) {
 		const step = loadCodeStepViewModel(parsed.runId, scope);
 		if (step !== null) {
@@ -361,6 +371,7 @@ function hasPendingApproval(model: RunViewModel): boolean {
 
 function isCleanSuccess(model: RunViewModel): boolean {
 	if (!model.terminal) return false;
+	if (model.record === undefined) return false;
 	if (model.outcome !== "succeeded" && model.outcome !== "completed") return false;
 	if (model.gate !== undefined) return false;
 	if (model.evidence.startsWith("RUN SEAL FAILED")) return false;
@@ -374,15 +385,19 @@ function laneStatusOf(model: RunViewModel | null): LaneStatus {
 }
 
 function sanitizeOscTitle(text: string): string {
-	// Strip C0/C1 control characters (including ESC, BEL, NUL, newlines) before emitting OSC 0.
+	// Strip C0/C1/DEL control characters and bidi format controls before emitting OSC 0.
 	let stripped = "";
-	for (const ch of text) {
+	for (const ch of text.replace(/\p{Cf}+/gu, "")) {
 		const code = ch.charCodeAt(0);
 		stripped += code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? " " : ch;
 	}
 	const cleaned = stripped.replace(/\s+/g, " ").trim();
-	if (cleaned.length <= MAX_LANE_TITLE_CHARS) return cleaned;
-	return `${cleaned.slice(0, MAX_LANE_TITLE_CHARS - 1).trimEnd()}${GLYPH.ellipsis}`;
+	const chars = Array.from(cleaned);
+	if (chars.length <= MAX_LANE_TITLE_CHARS) return cleaned;
+	return `${chars
+		.slice(0, MAX_LANE_TITLE_CHARS - 1)
+		.join("")
+		.trimEnd()}${GLYPH.ellipsis}`;
 }
 
 function laneTabTitle(model: RunViewModel | null, runId: string, status: LaneStatus): string {
@@ -487,15 +502,23 @@ async function followRun(
 				});
 		};
 
+		const cancelAutoClose = (): void => {
+			if (autoCloseTimer !== null) {
+				clearTimeout(autoCloseTimer);
+				autoCloseTimer = null;
+			}
+			autoCloseScheduled = false;
+		};
+
 		const scheduleAutoClose = (): void => {
 			if (laneMode === null || autoCloseScheduled || settled) return;
 			autoCloseScheduled = true;
 			autoCloseTimer = setTimeout(() => {
 				autoCloseTimer = null;
-				if (settled) return;
+				if (settled || currentLaneStatus !== "succeeded") return;
 				void listPantermTabs()
 					.then((tabs) => {
-						if (settled || tabs === null) return;
+						if (settled || currentLaneStatus !== "succeeded" || tabs === null) return;
 						const selfTab = tabs.find((tab) => tab.id === laneMode.selfTabId);
 						// Auto-close only when the operator is not currently viewing this tab.
 						if (selfTab !== undefined && !selfTab.selected) {
@@ -522,6 +545,8 @@ async function followRun(
 			}
 			if (nextStatus === "succeeded") {
 				scheduleAutoClose();
+			} else {
+				cancelAutoClose();
 			}
 		};
 
