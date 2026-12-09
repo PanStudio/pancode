@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, it, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { setThreadSettingsSource } from "../../src/core/settings-layers.js";
 import { withStateFileLock } from "../../src/core/state-file-lock.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
@@ -2341,4 +2342,53 @@ describe("runWriterLimitedBatch (DSP-3)", () => {
 			process.off("unhandledRejection", onUnhandled);
 		}
 	});
+});
+
+it("a retry after a session switch keeps the owning session's goal roots; a request another session owns gets none", async (t) => {
+	const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pancode-owner-roots-")));
+	const rootsOf: Record<string, string[]> = { A: [join(cwd, "a-extra")], B: [join(cwd, "b-extra")] };
+	let current = "A";
+	setThreadSettingsSource(() => ({ path: join(cwd, "t.json"), config: {}, roots: rootsOf[current] ?? [] }));
+	t.after(() => setThreadSettingsSource(null));
+	const readable: string[][] = [];
+	// The stub worker settles without a report; keep the connection from cooling between the three dispatches.
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.retry.breakerThreshold = 100;
+	const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+		getSessionId: () => current,
+		getSessionOrigin: () => ({ id: current, cwdHash: "h" }),
+		spawnWorker: (spec) => {
+			readable.push([...(spec.sandbox?.readableRoots ?? [])]);
+			return {
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+				abort: () => {},
+				send: () => true,
+				events: (async function* () {})(),
+			};
+		},
+	});
+	await bundle.extension.start();
+	t.after(() => bundle.extension.stop?.());
+	const run = async (req: Partial<DispatchRequest>) => {
+		const handle = await bundle.contract.dispatch({
+			agentId: "scout",
+			executionRole: "explorer",
+			task: "Inspect isolated fixture evidence.",
+			cwd,
+			requestOrigin: "internal",
+			resultContractOverride: { kind: "provenance-report" },
+			...req,
+		});
+		await handle.finalPromise.catch(() => {});
+		return readable.at(-1) ?? [];
+	};
+	ok((await run({})).includes(join(cwd, "a-extra")));
+	current = "B";
+	// A retry re-enters with the request it was first admitted under, stamped with its owner and that owner's roots.
+	const retried = await run({ ownerSessionId: "A", ownerThreadRoots: [join(cwd, "a-extra")] });
+	deepStrictEqual([retried.includes(join(cwd, "a-extra")), retried.includes(join(cwd, "b-extra"))], [true, false]);
+	const foreign = await run({ ownerSessionId: "A" });
+	deepStrictEqual([foreign.includes(join(cwd, "a-extra")), foreign.includes(join(cwd, "b-extra"))], [false, false]);
 });
