@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from "node:fs";
 import { join } from "node:path";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
 	atomicWrite,
 	cwdHash,
+	defaultSessionJsonlWarning,
 	formatUnreadableSessionMessage,
 	type PancodeSessionOwner,
 	readSessionFileEntries,
@@ -21,6 +22,7 @@ import { collectSessionEntries } from "./compaction/session-entries.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 import { resolveSessionCwd } from "./cwd-fallback.js";
 import { isSessionHeader, type LabelEntry, type SessionInfoEntry } from "./entries.js";
+import { type ListingCache, type ListingFacts, openListingCache } from "./listing-cache.js";
 import { resumedSessionRoute } from "./resumed-route.js";
 
 function ledgerReadFailureReason(error: unknown): string {
@@ -60,6 +62,7 @@ function readListingEntry(
 	cwd: string,
 	sessionDir: string,
 	dirName: string,
+	cache: ListingCache,
 ): { kind: "skip" } | { kind: "session"; meta: SessionMeta } | { kind: "unreadable"; entry: UnreadableSession } {
 	const metaPath = join(sessionDir, "meta.json");
 	const currentPath = join(sessionDir, "current.jsonl");
@@ -84,7 +87,7 @@ function readListingEntry(
 	}
 	const meta = read.meta as SessionMeta;
 	try {
-		enrichMetaForListing(meta, currentPath);
+		enrichMetaForListing(meta, currentPath, cache);
 		return { kind: "session", meta };
 	} catch (error) {
 		return makeUnreadable(
@@ -111,12 +114,14 @@ export function listSessionListing(cwd: string): SessionListing {
 	if (!existsSync(dir)) return { sessions: [], unreadable: [] };
 	const sessions: SessionMeta[] = [];
 	const unreadable: UnreadableSession[] = [];
+	const cache = openListingCache(hash);
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		if (!entry.isDirectory()) continue;
-		const item = readListingEntry(cwd, join(dir, entry.name), entry.name);
+		const item = readListingEntry(cwd, join(dir, entry.name), entry.name, cache);
 		if (item.kind === "session") sessions.push(item.meta);
 		else if (item.kind === "unreadable") unreadable.push(item.entry);
 	}
+	cache.save(new Set(sessions.map((meta) => meta.id)));
 	sessions.sort((a, b) => {
 		const aKey = a.lastActivityAt ?? a.createdAt ?? "";
 		const bKey = b.lastActivityAt ?? b.createdAt ?? "";
@@ -258,7 +263,10 @@ export function sessionWithMissingCwd(id: string): SessionMeta | null {
  * so `/resume <id>` costs one transcript instead of every transcript in the project.
  */
 export function sessionListingFor(cwd: string, id: string): SessionListing {
-	const item = readListingEntry(cwd, join(pancodeStateDir(), "sessions", cwdHash(cwd), id), id);
+	const hash = cwdHash(cwd);
+	const cache = openListingCache(hash);
+	const item = readListingEntry(cwd, join(pancodeStateDir(), "sessions", hash, id), id, cache);
+	cache.save();
 	return {
 		sessions: item.kind === "session" ? [item.meta] : [],
 		unreadable: item.kind === "unreadable" ? [item.entry] : [],
@@ -291,8 +299,10 @@ export function validateReadableSessionForHome(
 	} catch {
 		return { ok: false, unreadable: false, message: "Session folder is no longer available." };
 	}
-	const sessionDir = join(pancodeStateDir(), "sessions", cwdHash(meta.cwd), meta.id);
-	const item = readListingEntry(meta.cwd, sessionDir, meta.id);
+	const hash = cwdHash(meta.cwd);
+	const cache = openListingCache(hash);
+	const item = readListingEntry(meta.cwd, join(pancodeStateDir(), "sessions", hash, meta.id), meta.id, cache);
+	cache.save();
 	if (item.kind === "session") return { ok: true, meta: item.meta };
 	if (item.kind === "unreadable") {
 		return { ok: false, unreadable: true, message: formatUnreadableSessionMessage(item.entry) };
@@ -737,6 +747,8 @@ interface ScanResult {
 	memoryOff: boolean;
 	/** The newest recorded `modelChange` route; null fields when the session never switched. */
 	route: { connection: string | null; model: string | null };
+	/** False when a damaged line was skipped: the listing cache must not keep it, so the warning repeats. */
+	clean: boolean;
 }
 
 function hasAssistantContent(payload: unknown): boolean {
@@ -759,9 +771,15 @@ function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 		flowRestricted: false,
 		memoryOff: false,
 		route: { connection: null, model: null },
+		clean: true,
 	};
 	if (!existsSync(currentPath)) return result;
-	const fileEntries = readSessionFileEntries(currentPath);
+	const fileEntries = readSessionFileEntries(currentPath, {
+		onWarning: (warning) => {
+			result.clean = false;
+			defaultSessionJsonlWarning(warning);
+		},
+	});
 	const headerIssue = sessionHeaderIssue(fileEntries, currentPath, sessionId);
 	if (headerIssue !== null) {
 		throw new UnreadableSessionError(currentPath, headerIssue.reason, headerIssue.message, sessionId);
@@ -817,24 +835,47 @@ function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 	return result;
 }
 
-function enrichMetaForListing(meta: SessionMeta, currentPath: string): void {
-	const scan = scanCurrentJsonl(currentPath, meta.id);
-	meta.hasModelTurn = scan.hasModelTurn;
-	if (scan.route.connection !== null && scan.route.model !== null) {
-		meta.currentConnection = scan.route.connection;
-		meta.currentModel = scan.route.model;
-	}
-	if (scan.name) meta.name = scan.name;
-	const labelValues = [...scan.labels.values()].map((entry) => entry.label.trim()).filter((label) => label.length > 0);
-	if (labelValues.length > 0) meta.labels = labelValues;
+/** What a listing row takes from the ledger. Changing it? Bump CACHE_FORMAT in listing-cache.ts. */
+function scanListingFacts(currentPath: string, id: string): { facts: ListingFacts; clean: boolean } {
+	const scan = scanCurrentJsonl(currentPath, id);
 	const preview = scan.firstUserMessage ?? scan.firstAssistantMessage;
-	if (preview) {
-		meta.firstMessagePreview =
-			preview.length > PREVIEW_MAX_CHARS ? `${preview.slice(0, PREVIEW_MAX_CHARS - 1)}…` : preview;
+	const facts: ListingFacts = {
+		hasModelTurn: scan.hasModelTurn,
+		connection: scan.route.connection,
+		model: scan.route.model,
+		name: scan.name,
+		labels: [...scan.labels.values()].map((entry) => entry.label.trim()).filter((label) => label.length > 0),
+		preview: preview && preview.length > PREVIEW_MAX_CHARS ? `${preview.slice(0, PREVIEW_MAX_CHARS - 1)}…` : preview,
+		messageCount: scan.messageCount,
+		lastTimestamp: scan.lastTimestamp,
+	};
+	return { facts, clean: scan.clean };
+}
+
+function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: ListingCache): void {
+	// Statted before the parse, so an append racing it leaves an older key and the next listing parses again.
+	let ledger: Stats | undefined;
+	try {
+		ledger = statSync(currentPath);
+	} catch {
+		// No ledger: the scan reads it as empty and there is nothing to key a cache entry on.
 	}
-	if (scan.messageCount > 0) meta.messageCount = scan.messageCount;
-	const fallbackMtime = readMtimeIso(currentPath);
-	const activity = scan.lastTimestamp ?? fallbackMtime ?? meta.endedAt ?? meta.createdAt ?? null;
+	let facts = ledger && cache.get(meta.id, ledger);
+	if (!facts) {
+		const scanned = scanListingFacts(currentPath, meta.id);
+		facts = scanned.facts;
+		if (ledger && scanned.clean) cache.set(meta.id, ledger, facts);
+	}
+	meta.hasModelTurn = facts.hasModelTurn;
+	if (facts.connection !== null && facts.model !== null) {
+		meta.currentConnection = facts.connection;
+		meta.currentModel = facts.model;
+	}
+	if (facts.name) meta.name = facts.name;
+	if (facts.labels.length > 0) meta.labels = facts.labels;
+	if (facts.preview) meta.firstMessagePreview = facts.preview;
+	if (facts.messageCount > 0) meta.messageCount = facts.messageCount;
+	const activity = facts.lastTimestamp ?? ledger?.mtime.toISOString() ?? meta.endedAt ?? meta.createdAt ?? null;
 	if (activity) meta.lastActivityAt = activity;
 }
 

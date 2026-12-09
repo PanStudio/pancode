@@ -260,7 +260,7 @@ const reportedSessionJsonlWarnings = new Set<string>();
 // bound. Forgetting everything at the cap at worst repeats a warning once.
 const REPORTED_SESSION_JSONL_WARNING_LIMIT = 1000;
 
-function defaultSessionJsonlWarning(warning: SessionJsonlWarning): void {
+export function defaultSessionJsonlWarning(warning: SessionJsonlWarning): void {
 	const key = `${warning.path}:${warning.line}:${warning.message}`;
 	if (reportedSessionJsonlWarnings.has(key)) return;
 	if (reportedSessionJsonlWarnings.size >= REPORTED_SESSION_JSONL_WARNING_LIMIT) reportedSessionJsonlWarnings.clear();
