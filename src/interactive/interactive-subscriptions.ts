@@ -205,7 +205,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		const label = plainOutcomeLabel(payload.outcome);
 		// A reason that already opens with the outcome says it once: `stopped responding, so PanCode stopped it`.
 		const what = why === null ? label : why.startsWith(label) ? why : `${label}: ${why}`;
-		const text = sanitizeCallTargetText(`${who} ${what} ${GLYPH.sep} /view dispatch:${payload.runId}`);
+		const text = sanitizeCallTargetText(`${who} ${what} ${GLYPH.sep} /views dispatch:${payload.runId}`);
 		const hold = setTimeout(() => {
 			heldRunFailures.delete(entry.assignmentId);
 			deps.notify("warning", text, `run-failed:${entry.assignmentId}`);

@@ -498,6 +498,6 @@ export function renderWorkerUsage(
 			),
 		);
 	}
-	out.push(theme.fg("annotation", "/view dispatch:<run> opens a run's record"));
+	out.push(theme.fg("annotation", "/views dispatch:<run> opens a run's record"));
 	return out.flatMap((line) => wrapTextWithAnsi(theme.base("fieldValue", line), safe));
 }

@@ -1,7 +1,7 @@
 # Board views and board facts
 
 The board shows analysis views inside the in-process Board panel (`Alt+K` / `Alt+4` / `/board`),
-in `/view board`, and in the desktop app's Board drill-in. This page is the reference for the two JSON
+in `/views board`, and in the desktop app's Board drill-in. This page is the reference for the two JSON
 contracts behind it: the view document every view arrives as,
 `pancode.board.view/v1`, and the fact file analysis code writes for PanCode's
 own views, `pancode.board.fact/v1`. The [analytics guide](../guide/analytics.md)
@@ -10,13 +10,13 @@ shows them in use.
 ## How a view reaches the screen
 
 ```text
-core builder ─> BoardViewSource.load() ─> pancode.board.view/v1 ─> layout ─> Board panel, /view, desktop app
+core builder ─> BoardViewSource.load() ─> pancode.board.view/v1 ─> layout ─> Board panel, /views, desktop app
 ```
 
-- **Sources.** A view is a `BoardViewSource` ([board-source.ts](../../src/core/views/board-source.ts)): an id, a title and `load(arg?)`, which returns a document and never throws. `boardViewSources` ([board-views.ts](../../src/session-control/board-views.ts)) is the one list the Board panel, `/view` and the desktop app read: the core views Data, Chart and Experiment.
+- **Sources.** A view is a `BoardViewSource` ([board-source.ts](../../src/core/views/board-source.ts)): an id, a title and `load(arg?)`, which returns a document and never throws. `boardViewSources` ([board-views.ts](../../src/session-control/board-views.ts)) is the one list the Board panel, `/views` and the desktop app read: the core views Data, Chart and Experiment.
 - **Core views.** `boardFactViews` ([views.ts](../../src/domains/board-facts/views.ts)) builds Data, Chart and Experiment from the session's board-facts store and the project's fact files on every load; see [The core views](#the-core-views).
 - **Failures.** A load that cannot produce a valid document returns `boardFailureDocument`: the view's title and one `fail` status row whose detail names the reason.
-- **Layout.** `layoutBoardView` ([board-layout.ts](../../src/core/views/board-layout.ts)) turns a document and a width into rows of spans tagged with theme roles. It imports no terminal or React code, so the in-process Board panel ([board-panel.ts](../../src/interactive/board-panel.ts)), `/view` ([board-render.ts](../../src/interactive/board-render.ts)) and other surfaces paint the same rows with their own colors.
+- **Layout.** `layoutBoardView` ([board-layout.ts](../../src/core/views/board-layout.ts)) turns a document and a width into rows of spans tagged with theme roles. It imports no terminal or React code, so the in-process Board panel ([board-panel.ts](../../src/interactive/board-panel.ts)), `/views` ([board-render.ts](../../src/interactive/board-render.ts)) and other surfaces paint the same rows with their own colors.
 
 ## The view document: `pancode.board.view/v1`
 
@@ -61,9 +61,9 @@ The validator is `validateBoardView` in [board-view.ts](../../src/core/views/boa
 | `image` | `path`: relative to the session's working directory, forward slashes, no leading `/`, drive letter, `..` or empty part (at most 400 characters). `alt`: required text (at most 400). `output`: for a notebook path, `{cell, index}`, both counted from 1: which image output of which cell. |
 | `text` | `text`: at most 16,000 characters, newlines allowed. |
 
-`/view board` lists each view, and once a view is opened it lists every distinct `open` word of its status and table rows as a child entry titled `<view> › <row label or first cell>`, so every level is reachable from `/view` as well as the Board panel ([board-views.ts](../../src/session-control/board-views.ts)).
+`/views board` lists each view, and once a view is opened it lists every distinct `open` word of its status and table rows as a child entry titled `<view> › <row label or first cell>`, so every level is reachable from `/views` as well as the Board panel ([board-views.ts](../../src/session-control/board-views.ts)).
 
-The layout draws an image section as its `alt` text, wrapped, above its path (and cell and output for a notebook), also wrapped. The first `alt` row carries the image's locator and how many rows the `alt` text takes, so a surface that can draw pictures puts the picture in place of those rows and keeps the path rows under it as the caption. The terminal Board panel and `/view board` render the text rows; the desktop app draws the picture itself ([PanCode on the desktop](../guide/gui.md#board)).
+The layout draws an image section as its `alt` text, wrapped, above its path (and cell and output for a notebook), also wrapped. The first `alt` row carries the image's locator and how many rows the `alt` text takes, so a surface that can draw pictures puts the picture in place of those rows and keeps the path rows under it as the caption. The terminal Board panel and `/views board` render the text rows; the desktop app draws the picture itself ([PanCode on the desktop](../guide/gui.md#board)).
 
 ## Board facts
 

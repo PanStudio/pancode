@@ -44,7 +44,7 @@ export function safetyNetRailText(ruleId: string): string {
 	return `safety net: ${ruleId.replaceAll("-", " ")}`;
 }
 
-/** What an action class means, in words for an operator; the class itself stays in /view and the audit rows. */
+/** What an action class means, in words for an operator; the class itself stays in /views and the audit rows. */
 const ACTION_CLASS_WORDS: Readonly<Record<string, string>> = {
 	read: "reads files",
 	write: "writes files",

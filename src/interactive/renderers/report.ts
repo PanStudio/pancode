@@ -93,7 +93,7 @@ export function renderTranscriptReport(
 	const facts = theme.fg("annotation", `${GLYPH.dot} ${clean(summary)}`);
 	const head = `${label} ${facts}`;
 	if (!policy.evidence && !unbounded) {
-		const hint = visibleWidth(head) > safeWidth ? " /view" : "";
+		const hint = visibleWidth(head) > safeWidth ? " /views" : "";
 		const titleWidth = safeWidth - visibleWidth(facts) - 1 - hint.length;
 		const compactHead =
 			titleWidth > 2
@@ -138,7 +138,7 @@ export function renderTranscriptReport(
 	if (remaining > 0 || clipped)
 		lines.push(
 			...cardRows(
-				`${GLYPH.ellipsis} ${remaining > 0 ? `${remaining} more ${GLYPH.sep} ` : ""}Detailed or /view for all`,
+				`${GLYPH.ellipsis} ${remaining > 0 ? `${remaining} more ${GLYPH.sep} ` : ""}Detailed or /views for all`,
 				safeWidth,
 				failure,
 				"commandHint",

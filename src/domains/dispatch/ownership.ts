@@ -17,7 +17,7 @@
  * Two strengths of check, for two kinds of use:
  *   owns  acting on a row: nudging, collecting, cancelling, continuing,
  *         recovering its gate decisions.
- *   sees  reading a row: status, receipt, evidence, the /view overlay. A
+ *   sees  reading a row: status, receipt, evidence, the /views overlay. A
  *         sibling session in the same project may read its runs.
  *
  * A fork carries its ancestors' history, so it inherits what they dispatched

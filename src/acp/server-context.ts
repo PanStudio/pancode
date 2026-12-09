@@ -177,7 +177,7 @@ export function registerAcpServerContext(scope: AcpServerScope): void {
 		}
 	});
 
-	// The terminal's /view artifacts, from the overlay's own providers.
+	// The terminal's /views artifacts, from the overlay's own providers.
 	const artifactDeps = (request: Record<string, unknown>) => {
 		scope.guards.requireInitialized();
 		if (options.artifacts === undefined) {

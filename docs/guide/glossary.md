@@ -22,7 +22,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 | Fleet | The workers available to you and the routes they run on. |
 | Dispatch | Handing a task to a worker, with `/run` in a session or `pancode run --agent` from a shell. |
 | Worktree | A separate checkout of your repository on its own branch, where a worker can change files without touching yours. |
-| Run record | The sealed record of a finished worker run: what it did, what it changed and which checks passed. `/view verify <runId>` checks it. |
+| Run record | The sealed record of a finished worker run: what it did, what it changed and which checks passed. `/views verify <runId>` checks it. |
 | Check (verifier) | A command in `.pancode/verifiers.yaml` that decides whether work is right, such as a test suite or a benchmark. |
 | Peer | Another coding agent, such as Claude Code, Codex or OpenCode, that PanCode hands a task to. See [Coding agent interoperability](interop.md). |
 | Skill | Written instructions for a procedure, in a `SKILL.md` file, that the agent loads when the task needs it. See [Prompts, skills, and share archives](extensions-and-sharing.md). |
@@ -127,7 +127,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `WorkerShareFacts` in [worker-share.ts](../../src/session-control/worker-share.ts).
 
 ### 21. Fold
-- **Definition**: Presenting an action as a short summary in the current output detail tier. `Alt+O` cycles compact, standard and detailed. Use `/view transcript` for full available details.
+- **Definition**: Presenting an action as a short summary in the current output detail tier. `Alt+O` cycles compact, standard and detailed. Use `/views transcript` for full available details.
 - **Owning Type**: `WorkerEntryRenderOptions` in [worker-entry.ts](../../src/interactive/renderers/worker-entry.ts).
 
 ### 22. Interop

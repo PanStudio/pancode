@@ -126,7 +126,7 @@ describe("VS Code family editor opener", () => {
 		);
 	});
 
-	it("invokes the stubbed openInEditor seam on 'o' in /view and falls back to path notice without an editor", async () => {
+	it("invokes the stubbed openInEditor seam on 'o' in /views and falls back to path notice without an editor", async () => {
 		const item: ViewArtifact = {
 			id: "workspace:notebook",
 			category: "workspace",

@@ -352,7 +352,7 @@ export interface PancodeAcpServerOptions {
 	 */
 	workspace?: (cwd: string, options?: { reuse?: boolean }) => Promise<WorkspaceSnapshot>;
 	/**
-	 * The `/view` overlay's provider inputs for the bound session, read for
+	 * The `/views` overlay's provider inputs for the bound session, read for
 	 * `_pancode/artifacts/*`. Absent means both methods are not announced
 	 * and refuse.
 	 */

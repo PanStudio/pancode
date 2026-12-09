@@ -500,7 +500,7 @@ function journalRows(
 	};
 	// The ids are for someone matching a journal on disk, so they come after the counts, whole or not at all.
 	const idRow = (name: OwnerName | undefined): string[] => {
-		// The process journal's id names nothing an operator can act on; a session or run id is what /resume and /view take.
+		// The process journal's id names nothing an operator can act on; a session or run id is what /resume and /views take.
 		if (!name || name.id.length === 0 || name.label === "this PanCode process") return [];
 		const inline = `${name.label} id ${name.id}`;
 		if (visibleWidth(inline) <= width) return [theme.fg("annotation", inline)];

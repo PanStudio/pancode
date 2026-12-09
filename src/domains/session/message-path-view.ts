@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What became of each operator message, folded from the session timeline's `message` rows for `/view`. The journal
+ * What became of each operator message, folded from the session timeline's `message` rows for `/views`. The journal
  * holds lengths and points, never text, so a path is identified by when it was sent and how long it was.
  */
 

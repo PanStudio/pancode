@@ -10,7 +10,7 @@ import { renderNoticeRow } from "./notice.js";
 import { previewBudget, previewRows } from "./preview.js";
 import { presentProviderError, providerErrorEvidence } from "./provider-error.js";
 
-const AVAILABLE_DIAGNOSTIC = /\s*\.\.\. \[available diagnostic: \/view transcript\]$/u;
+const AVAILABLE_DIAGNOSTIC = /\s*\.\.\. \[available diagnostic: \/views transcript\]$/u;
 
 /**
  * A retry-status payload as its notice text, without the mark: the `↻` in the
@@ -39,7 +39,7 @@ export function renderRetryStatus(
 		return previewRows(renderNoticeRow(formatRetryStatus(heading), "retry", width), limit, width, false, "  ", 2);
 	}
 	// Attempts collapse into this one row while the retry is open, so the reason stays on it; the full
-	// diagnostic is one /view away and a settled retry states it below.
+	// diagnostic is one /views away and a settled retry states it below.
 	if (status.phase !== "cancelled" && status.phase !== "exhausted") {
 		// While PanCode is still retrying, advice to pick another route and resend is not yet the next step.
 		const reason = presentProviderError(errorMessage, { remedyStated: true }).replace(AVAILABLE_DIAGNOSTIC, "").trim();
@@ -49,7 +49,7 @@ export function renderRetryStatus(
 		const head = formatRetryStatus(width < 90 ? lean : heading);
 		const whole = renderNoticeRow(`${head} ${GLYPH.sep} ${reason}`, "retry", width);
 		if (whole.length <= 2) return whole;
-		// Past two rows the reason keeps its first sentence; the rest is evidence /view already holds.
+		// Past two rows the reason keeps its first sentence; the rest is evidence /views already holds.
 		const first = reason.split(/(?<=\.)\s+/u)[0] ?? reason;
 		const rows = renderNoticeRow(`${head} ${GLYPH.sep} ${first}`, "retry", width);
 		if (rows.length <= 2) return rows;
@@ -65,7 +65,7 @@ export function renderRetryStatus(
 	const inner = Math.max(1, width - 2);
 	const rows = wrapTextWithAnsi(diagnosis, inner);
 	if (limit === 2 && rows.length > 1) {
-		const hint = " /view";
+		const hint = " /views";
 		return [
 			headingRow,
 			`  ${pancodeTheme().fg("body", truncateToWidth(`${truncateToWidth(diagnosis, Math.max(1, inner - hint.length))}${hint}`, inner))}`,

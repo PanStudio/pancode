@@ -364,7 +364,7 @@ export function openHelpOverlay(
 			group: "Topics",
 			detail: () => [
 				"# Fleet runs & steering",
-				"**Internal helpers**: Scout and other shadow agents appear as agent cards started by PanCode. Compact shows identity and status, standard adds the current action while running, and detailed shows the full worker card. `/view` opens the complete report. Helpers remain inspectable and steerable/cancellable through this board using the same supported actions, without floating fleet cards.",
+				"**Internal helpers**: Scout and other shadow agents appear as agent cards started by PanCode. Compact shows identity and status, standard adds the current action while running, and detailed shows the full worker card. `/views` opens the complete report. Helpers remain inspectable and steerable/cancellable through this board using the same supported actions, without floating fleet cards.",
 				`**Agents panel**: /fleet, the down arrow on an empty composer, or ${manager.actionLabel("pancode.dispatchBoard.toggle")} toggles the in-process Agents hub (workers, collectives, and live coding-peer panes). Use Up/Down or j/k to select a live or recent run.`,
 				"**Enter**: toggles the inline worker-progress detail on any run, and Esc folds an open detail before it closes the panel.",
 				"**Live stream**: press `l` or Right on a run to open its live `feed.jsonl` stream full-panel (with automatic retry and fleet-step follow); press Esc, Left, `h`, or Backspace to return to the list, `t` to toggle the task prompt, and `j`/`k`, PgUp/PgDn, Ctrl+U/D, or `g`/`G` to scroll.",

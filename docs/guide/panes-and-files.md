@@ -127,11 +127,11 @@ editor's integrated terminal (VS Code family via `TERM_PROGRAM=vscode`,
 including Cursor, Windsurf, VSCodium, Remote-SSH and WSL terminals; JetBrains
 via `TERMINAL_EMULATOR=JetBrains-JediTerm`; and Zed via `ZED_TERM`), and a
 launch from a pane of PanCode's own host. A plain session loads no pane code.
-In an editor terminal, board content stays reachable through `/view`, dock
-toggles and pane commands explain why panes are off and point to `/view`, and
+In an editor terminal, board content stays reachable through `/views`, dock
+toggles and pane commands explain why panes are off and point to `/views`, and
 `interface.panes.inEditorTerminal: true` (restart) forces PanCode's private pane
 host on. Its command palette lists `/panes` dimmed with `needs a pane host;
-this session has none` (or `off in <editor> terminal; use /view` inside an
+this session has none` (or `off in <editor> terminal; use /views` inside an
 editor terminal).
 
 Inside PanCode's private host, the pane layer activates when `HERDR_ENV=1` is set
@@ -169,7 +169,7 @@ The `panes mode` row reports what a bare `pancode` would do from where doctor ru
 From a pane of your own herdr it reads ``plain; bare `pancode` stays in this terminal (already inside a terminal multiplexer)``.
 Inside PanCode's own host, or under tmux, zellij, screen, `TERM=dumb`, or an
 editor's integrated terminal (VS Code, JetBrains, Zed), it says the launch stays
-in the terminal and why; in an editor terminal it also names `/view` and the
+in the terminal and why; in an editor terminal it also names `/views` and the
 `interface.panes.inEditorTerminal` override.
 The `panes journal dir` row reads `has no run journal yet` when `<state>/telemetry/runs` does not exist and warns when it is not writable, because `fleet view` then has no transcript to follow.
 
@@ -247,7 +247,7 @@ Keys inside the Board panel:
 
 Board views load in-process when first shown and on `r`. After a turn in which the main agent ran a tool that can change files or when new board facts are stored, reloads coalesce and refresh the active view while marking other views stale until visited. A new or resumed session refreshes the list of views. An image section draws inline up to 18 rows using Kitty graphics where the terminal draws them, half-block cells otherwise, and text captions for SVG or 16-color terminals. At narrow widths the active tab stays visible with previous/next markers, and at 1-2 body rows the panel shows a single-line resize fallback rather than clipped headers.
 
-`/view board` continues to list the same views inside `/view`, previewing each view with the same layout and listing drill-down rows below it.
+`/views board` continues to list the same views inside `/views`, previewing each view with the same layout and listing drill-down rows below it.
 
 ## Dock geometry
 

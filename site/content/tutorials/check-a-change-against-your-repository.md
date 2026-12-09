@@ -76,7 +76,7 @@ Required checks run through `verify` without argument or working-directory overr
 
 ## Read the result where you work
 
-On the desktop alpha, the Session column's **Artifacts** card lists outputs and session records, **Changes** lists the files a turn changed, and **Evidence** appears once a run has a record. In the terminal, `/view` opens artifacts and run records.
+On the desktop alpha, the Session column's **Artifacts** card lists outputs and session records, **Changes** lists the files a turn changed, and **Evidence** appears once a run has a record. In the terminal, `/views` opens artifacts and run records.
 
 ::: capture tui-view-result
 :::

@@ -104,7 +104,7 @@ export interface ChatPanel extends Component {
 	markToolReplayed?(toolCallId: string): void;
 	/**
 	 * Stamp what a replay appends with the time of the ledger entry it replays;
-	 * undefined returns to the live clock. `/view` states each act's age from it.
+	 * undefined returns to the live clock. `/views` states each act's age from it.
 	 */
 	replayAt?(timestampMs: number | undefined): void;
 	/**

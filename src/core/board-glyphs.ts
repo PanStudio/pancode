@@ -3,7 +3,7 @@
 import { GLYPH } from "./glyphs.js";
 import type { BoardGlyphs } from "./views/board-layout.js";
 
-/** The board's marks from the shared glyph table, so ASCII mode reads the same in the pane and in `/view`. */
+/** The board's marks from the shared glyph table, so ASCII mode reads the same in the pane and in `/views`. */
 export function boardGlyphs(): BoardGlyphs {
 	return {
 		ok: GLYPH.ok,

@@ -159,7 +159,7 @@ export interface InteractiveDeps {
 	getTaskMemorySeedOffer?: () => { source: string; count: number } | null;
 	/** Merge the newest structured handoff into the current task bank. */
 	seedTaskMemory?: () => TaskMemorySeedCommandResult;
-	/** XDG state dir (pancodeStateDir()). `/view verify` reads the run's sealed scope under it. */
+	/** XDG state dir (pancodeStateDir()). `/views verify` reads the run's sealed scope under it. */
 	stateDir: string;
 	/** XDG data dir (pancodeDataDir()). The memory overlay reads and writes its records under it. */
 	dataDir: string;

@@ -1501,7 +1501,7 @@ describe("launcher eligibility", () => {
 		equal(calls[3]?.state, "release");
 		ok(calls.every((c, i) => i === 0 || c.seq > (calls[i - 1]?.seq ?? 0)));
 	});
-	it("detects editor terminals, stays plain by default, honors the setting override, and explains /view", () => {
+	it("detects editor terminals, stays plain by default, honors the setting override, and explains /views", () => {
 		deepStrictEqual(detectEditorTerminal({ TERM_PROGRAM: "vscode" }), {
 			id: "vscode",
 			name: "VS Code",
@@ -1534,7 +1534,7 @@ describe("launcher eligibility", () => {
 			const doctor = panesModeFinding(env, null);
 			match(doctor.detail, new RegExp(`plain; bare \`pancode\` stays in this terminal \\(${name}`));
 			ok(doctor.detail.includes(EDITOR_TERMINAL_PANES_SETTING), doctor.detail);
-			ok(doctor.detail.includes("/view"), doctor.detail);
+			ok(doctor.detail.includes("/views"), doctor.detail);
 
 			const overridden = panesModeFinding(env, null, { allowEditorTerminal: true });
 			match(
@@ -1545,7 +1545,7 @@ describe("launcher eligibility", () => {
 			const notice = panesInactiveWords("panes are inactive", env);
 			ok(notice.includes(name), notice);
 			ok(notice.includes(EDITOR_TERMINAL_PANES_SETTING), notice);
-			ok(notice.includes("/view"), notice);
+			ok(notice.includes("/views"), notice);
 		}
 	});
 });

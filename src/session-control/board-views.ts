@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Every board view a session offers, and the `/view` provider that lists them. The in-process Board panel, `/view` and the GUI
+ * Every board view a session offers, and the `/views` provider that lists them. The in-process Board panel, `/views` and the GUI
  * read this one list, so a view shows the same document on every surface.
  */
 
@@ -31,10 +31,10 @@ export function toolMayChangeFiles(tool: string): boolean {
 	return plane !== "observe" && plane !== "retrieve" && plane !== "interact";
 }
 
-/** Rows `/view` keeps for search and copy; the preview draws through `render` at its own width. */
+/** Rows `/views` keeps for search and copy; the preview draws through `render` at its own width. */
 const PLAIN_WIDTH = 100;
 
-/** One board view, or one of its rows one level down, as a `/view` artifact. */
+/** One board view, or one of its rows one level down, as a `/views` artifact. */
 function boardArtifact(
 	source: BoardViewSource,
 	deps: { render: (document: BoardViewDocument, width: number) => string[] },
@@ -76,7 +76,7 @@ function boardArtifact(
 }
 
 /**
- * Board views as `/view` artifacts: listing names the views and runs nothing; opening one loads its document, the
+ * Board views as `/views` artifacts: listing names the views and runs nothing; opening one loads its document, the
  * same load the dock runs, and lists its drill-down rows under it. The surface supplies the renderer, so the layout
  * and its colors are that surface's.
  */

@@ -63,7 +63,7 @@ import {
 	workerSilenceWords,
 } from "./worker-activity.js";
 
-// The `proof` row: the colored state marker, then the dim `/view` filter an operator would type.
+// The `proof` row: the colored state marker, then the dim `/views` filter an operator would type.
 export function evidenceCardLine(
 	theme: PancodeTheme,
 	evidence: RunEvidencePresentation,
@@ -72,7 +72,7 @@ export function evidenceCardLine(
 	const presentation = evidenceStatePresentation(evidence.state);
 	if (!presentation) return null;
 	const units = [theme.fg(presentation.token, `${presentation.glyph} ${presentation.word} to inspect`)];
-	units.push(theme.fg("annotation", `/view ${evidence.viewFilter}`));
+	units.push(theme.fg("annotation", `/views ${evidence.viewFilter}`));
 	return cardUnitsLine(theme, "evidence", units, contentWidth);
 }
 
@@ -159,7 +159,7 @@ function progressAnswerLines(
 	const hiddenLines = progress.droppedLines + hiddenRows;
 	if (hiddenLines > 0 || progress.droppedBytes > 0) {
 		const facts = [
-			`/view dispatch:${runId}`,
+			`/views dispatch:${runId}`,
 			...(hiddenLines > 0 ? [`${hiddenLines} more line${hiddenLines === 1 ? "" : "s"}`] : []),
 			...(progress.droppedBytes > 0 ? [`${progress.droppedBytes} bytes outran the view`] : []),
 		];
@@ -245,7 +245,7 @@ export function trustCardLines(
 			: cardWrappedValueLines(
 					theme,
 					"why",
-					`${theme.fg("body", reason)}${theme.fg("annotation", `${SEP}/view dispatch:${row.runId}`)}`,
+					`${theme.fg("body", reason)}${theme.fg("annotation", `${SEP}/views dispatch:${row.runId}`)}`,
 					contentWidth,
 				);
 	const valueWidth = Math.max(1, contentWidth - CARD_KV_KEY_WIDTH - 1);

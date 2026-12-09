@@ -278,7 +278,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 		defaultKeys: "alt+5",
 		label: "Views panel",
 		description: "Switch to the Views panel",
-		command: "/view",
+		command: "/views",
 		scope: "composer",
 		kind: "toggle",
 		repeat: false,

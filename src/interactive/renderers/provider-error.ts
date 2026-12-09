@@ -15,7 +15,7 @@ import { redactStreamingSecretString, redactUrlCredentials } from "../../lib/sec
 const SCAN_LIMIT = 8_192;
 const DISPLAY_LIMIT = 600;
 const ROUTE_ADVICE_TAIL = 1_024;
-const AVAILABLE_DIAGNOSTIC_TAIL = " ... [available diagnostic: /view transcript]";
+const AVAILABLE_DIAGNOSTIC_TAIL = " ... [available diagnostic: /views transcript]";
 
 /** Discard incomplete control sequences at the scan boundary, including their payload. */
 function terminalSafePrefix(value: string, limit: number): string {
@@ -320,5 +320,5 @@ export function providerFailureEvidence(route: ProviderFailureRoute, value: stri
 					.replace(AVAILABLE_DIAGNOSTIC_TAIL, "")
 					.replace(ERROR_MARKER, "")
 					.trim();
-	return [where, said, "/view transcript has the full text"].filter(Boolean).join(` ${GLYPH.sep} `);
+	return [where, said, "/views transcript has the full text"].filter(Boolean).join(` ${GLYPH.sep} `);
 }

@@ -86,7 +86,7 @@ Every PanCode extension is namespaced under `agentCapabilities._meta`, so a stri
 | `pancode/jobs` | `{version: 1, list: "_pancode/jobs/list", event: "job.changed"}` | the session's job controller is wired |
 | `pancode/telemetry` | `{version: 1, methods: {session, calls, cost, cache, timeline, run, runs, quota, health, whyStopped, explain}, update: "_pancode/telemetry/update"}` | a telemetry read model is wired |
 | `pancode/workspace` | `{version: 1, update: "session_info_update"}` | workspace facts are wired |
-| `pancode/artifacts` | `{version: 1, list, read, categories, perCategory: 200}` | `/view` artifacts are wired |
+| `pancode/artifacts` | `{version: 1, list, read, categories, perCategory: 200}` | `/views` artifacts are wired |
 | `pancode/fleet` | `{version: 1, preview, run, runResultFacts: true, resume: true}` | fleet control is wired |
 | `pancode/collectives` | `{version: 1, snapshot, deltas, follow, notification}` | collectives views are wired; see [Collectives views](#collectives-views) |
 | `pancode/extensions` | `{version: 1, list, reload}` | extension control is wired |
@@ -180,7 +180,7 @@ Anything not listed returns `-32601` `method_not_found`. Methods answer after `i
 | `_pancode/aside/ask`, `draft`, `cancel` | client to server | The `/btw` and `/draft` rounds beside the session. |
 | `_pancode/extensions/list`, `reload` | client to server | Lists the running session's extensions and reloads them. |
 | `_pancode/hub/reload` | client to server | Runs `/reload hub`. |
-| `_pancode/artifacts/list`, `read` | client to server | Lists and pages the `/view` artifacts. See [Artifacts](#artifacts). |
+| `_pancode/artifacts/list`, `read` | client to server | Lists and pages the `/views` artifacts. See [Artifacts](#artifacts). |
 | `_pancode/fleet/preview`, `run` | client to server | Compiles a playbook; starts it only when the fresh plan hash equals the approved hash. |
 | `_pancode/collectives/snapshot`, `deltas`, `follow` | client to server | Reads the session's collectives as an audience-scoped snapshot or ledger deltas, and starts or stops update notices. See [Collectives views](#collectives-views). |
 | `_pancode/collectives/updated` | server to client | Notification that a followed session's collectives ledger moved. |
@@ -367,7 +367,7 @@ The values are illustrative. No other settings leaf, URL, auth fact, credential 
 
 ### Artifacts
 
-`_pancode/artifacts/list` and `_pancode/artifacts/read` serve the terminal's `/view` artifacts to a client (`src/acp/artifacts.ts`). Both read the providers the overlay reads (`src/session-control/view-artifacts/`), so a client lists the same rows with the same titles and reads the same lines. Titles and subtitles pass through the overlay's sanitizer (control sequences stripped, secrets redacted). Bodies travel as loaded. A protected artifact's load renders its protection record and never the file. The provider module loads on first use.
+`_pancode/artifacts/list` and `_pancode/artifacts/read` serve the terminal's `/views` artifacts to a client (`src/acp/artifacts.ts`). Both read the providers the overlay reads (`src/session-control/view-artifacts/`), so a client lists the same rows with the same titles and reads the same lines. Titles and subtitles pass through the overlay's sanitizer (control sequences stripped, secrets redacted). Bodies travel as loaded. A protected artifact's load renders its protection record and never the file. The provider module loads on first use.
 
 The `pancode/artifacts` capability is `{version: 1, list, read, categories, perCategory: 200}`. `categories` names the 13 categories a client may request: `message-path`, `accountability`, `evidence`, `run`, `dispatch`, `task-ledger`, `workspace`, `tool-output`, `screenshots`, `protected-artifact`, `compaction`, `prompt-manifest`, and `audit`. The terminal's `transcript` category is excluded because the client already holds the conversation.
 

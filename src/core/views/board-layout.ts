@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The board's layout model: a view document at a width becomes rows of role-tagged spans. The board pane and `/view`
+ * The board's layout model: a view document at a width becomes rows of role-tagged spans. The board pane and `/views`
  * paint the roles with their own theme; neither decides layout. Cell measurement comes from the caller, so this
  * module stays free of terminal code and every surface measures the way it draws.
  */

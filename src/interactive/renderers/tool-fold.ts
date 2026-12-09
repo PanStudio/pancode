@@ -43,7 +43,7 @@ export function hasToolBody(lines: readonly string[]): boolean {
 	return lines.some((line) => line.startsWith(RAIL_NORMAL()) || line.startsWith(RAIL_ERROR()));
 }
 
-/** Whether a call changed files or ran a command: what `/view` lists under Diffs & checks, ahead of the rest of the transcript. */
+/** Whether a call changed files or ran a command: what `/views` lists under Diffs & checks, ahead of the rest of the transcript. */
 export function isChangeOrCheckCall(wire: ToolExecutionStart | ToolExecutionFinished): boolean {
 	const toolClass = resolveRow(wire).spec.class;
 	return toolClass === "mutate" || toolClass === "execute";
@@ -100,7 +100,7 @@ function countNouns(calls: readonly ToolExecutionFinished[]): string {
 
 /**
  * A run of task-board calls of one action as one row: `◆ dropped 7 tasks · t2, t3 · 1/8 done ✓`. Each call restates
- * the board, so the count is the last call's. The notes stay in Detailed and `/view`.
+ * the board, so the count is the last call's. The notes stay in Detailed and `/views`.
  */
 function renderTaskRun(calls: readonly ToolExecutionFinished[], width: number): string[] {
 	const rows = calls.map((wire) => resolveRow(presentedCall(wire)));
@@ -311,7 +311,7 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 /**
  * A run of clean reads and searches. A budget of 0 (Compact) is one row that counts them: `▸ explored 3 files ✓`.
  * A positive budget (Standard) heads the run with `▸ inspected 3 files` and lists each call beneath it with its own
- * facts on the rail; a run longer than the budget lists one call fewer and ends on how many more `/view` holds.
+ * facts on the rail; a run longer than the budget lists one call fewer and ends on how many more `/views` holds.
  */
 function renderExploreBurst(calls: readonly ToolExecutionFinished[], width: number, burstRows: number): string[] {
 	const ok = green(STATUS_OK_GLYPH);
@@ -327,7 +327,7 @@ function renderExploreBurst(calls: readonly ToolExecutionFinished[], width: numb
 	const hidden = calls.length - shown.length;
 	if (hidden > 0) {
 		rows.push(
-			railedChild(railRow(toolMeta(`${GLYPH.ellipsis} ${hidden} more calls`), toolMeta("/view"), childWidth), width),
+			railedChild(railRow(toolMeta(`${GLYPH.ellipsis} ${hidden} more calls`), toolMeta("/views"), childWidth), width),
 		);
 	}
 	return rows;
@@ -337,7 +337,7 @@ function renderExploreBurst(calls: readonly ToolExecutionFinished[], width: numb
  * A run of settled calls of one fold family, in Compact: one row that counts
  * them, and their targets nested beneath it. Changes keep each file's change
  * facts, since those are what a change is. Durations and byte counts stay in
- * `/view`. A run of reads and searches stacks by `burstRows` instead (see
+ * `/views`. A run of reads and searches stacks by `burstRows` instead (see
  * `renderExploreBurst`).
  */
 export function renderFoldedGroup(

@@ -55,7 +55,7 @@ export function safetyBlockedNotice(payload: unknown): BusNotice | null {
 	const why = ruleId.length > 0 ? `(rule ${ruleId})` : `because it ${actionClassWords(payload.actionClass)}`;
 	return {
 		level: "warn",
-		text: `PanCode's safety net blocked ${payload.tool} ${why}. This gate applies at every autonomy level, and /view shows the full reason.`,
+		text: `PanCode's safety net blocked ${payload.tool} ${why}. This gate applies at every autonomy level, and /views shows the full reason.`,
 		source: "safety",
 	};
 }

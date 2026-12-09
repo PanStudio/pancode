@@ -50,7 +50,7 @@ export interface PanelRouter {
 	canSwitch(): boolean;
 	/** Jump directly to `panel`; returns false when a blocking modal holds the screen. */
 	select(panel: PanelId): boolean;
-	/** Record how `/view` opened so Board vs Views highlights accurately. */
+	/** Record how `/views` opened so Board vs Views highlights accurately. */
 	noteViewOpened(initialFilter?: string): void;
 }
 

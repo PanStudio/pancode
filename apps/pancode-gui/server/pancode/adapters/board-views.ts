@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * A session's board for the desktop app, read in the reads worker: the same view list the terminal's Board panel and
- * `/view` read. Pictures and dataset previews resolve only inside the session's workspace.
+ * `/views` read. Pictures and dataset previews resolve only inside the session's workspace.
  */
 import { stat } from "node:fs/promises";
 import { extname } from "node:path";

@@ -245,7 +245,7 @@ export function createWorkerEscalations(
 		const after = entry.fallback === "fail" ? ", and the worker run fails" : "";
 		deps.appendNotice(
 			"warn",
-			`${entry.agentId}'s ${entry.tool} call needs approval, but ${refusal}. Unanswered, it is denied when its window ends${after}. /view dispatch:${entry.runId}`,
+			`${entry.agentId}'s ${entry.tool} call needs approval, but ${refusal}. Unanswered, it is denied when its window ends${after}. /views dispatch:${entry.runId}`,
 		);
 	};
 
@@ -306,7 +306,7 @@ export function createWorkerEscalations(
 						: cause === "answered"
 							? `${call} was answered in another PanCode session.`
 							: `Your answer to ${call} came too late. It did not run, ${after}.`;
-		deps.appendNotice("warn", `${what} /view dispatch:${entry.runId}`);
+		deps.appendNotice("warn", `${what} /views dispatch:${entry.runId}`);
 	};
 
 	const removeQueuedWorkers = (matches: (entry: WorkerEscalationEntry) => boolean): WorkerEscalationEntry[] => {

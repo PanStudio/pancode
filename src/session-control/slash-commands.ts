@@ -370,7 +370,7 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		handle(command, ctx) {
 			if (command.kind !== "board") return;
 			if (!ctx.openBoard) {
-				ctx.notice("info", "Board panel is only available in interactive mode; /view board lists the same views.");
+				ctx.notice("info", "Board panel is only available in interactive mode; /views board lists the same views.");
 				return;
 			}
 			const result = ctx.openBoard(command.action);

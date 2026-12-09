@@ -22,7 +22,7 @@ Show me around PanCode
 | Stop | What to show | Read first |
 | --- | --- | --- |
 | The screen | The composer, the status line under it, `?` for the key card, `/` for commands, the details view | [Commands and modes](commands-and-modes.md), [Keyboard and terminals](keyboard-and-terminals.md) |
-| Working | Asking in plain words, `@` to attach a file, `!` to run a shell command, stopping a run, `/rewind` to undo file changes, `/view` to read any tool call in full | [Commands and modes](commands-and-modes.md), [Tool usage](tool-usage.md) |
+| Working | Asking in plain words, `@` to attach a file, `!` to run a shell command, stopping a run, `/rewind` to undo file changes, `/views` to read any tool call in full | [Commands and modes](commands-and-modes.md), [Tool usage](tool-usage.md) |
 | Models and settings | `/model`, `/settings`, output detail, thinking effort | [Configuration and connections](configuration-and-connections.md) |
 | Context and sessions | `/context`, `/compact`, `/resume`, `/tree`, `/memory` | [Context continuity](context-continuity.md), [Proactive memory](proactive-memory.md) |
 | Workers | `/run`, `/fleet`, `/tasks`, `/loop` | [Fleet dispatch](fleet-dispatch.md), [Built-in agents](built-in-agents.md) |

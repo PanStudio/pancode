@@ -16,7 +16,7 @@
  * `renderTranscriptNotice` is the tier-aware form an event notice takes in the
  * transcript: one row, info suppressed at compact, the subsystem tag kept only
  * at detailed. `renderNoticeRow` is the whole notice, as command output and
- * /view print it.
+ * /views print it.
  *
  * Pure: no I/O, no module-level mutable state beyond the shared theme handle.
  */
@@ -116,14 +116,14 @@ function renderCallout(source: NoticeSource, text: string, mark: NoticeMark, wid
 /**
  * A reminder is written to the model, so the operator's transcript keeps one
  * row of it: that PanCode reminded the model, and of what. The whole text is in
- * /view, which renders the block in full.
+ * /views, which renders the block in full.
  */
 function renderReminderRow(text: string, mark: NoticeMark, width: number): string[] {
 	const { glyph, token } = MARKS[mark];
 	const gist = reminderGist(text);
 	const lead = `${theme.fg(token, glyph)} ${theme.style(token, "Reminder", { bold: true })} ${theme.fg("annotation", `to the model ${GLYPH.sep}`)} `;
-	const tail = theme.fg("commandHint", ` ${GLYPH.sep} /view`);
-	// The /view pointer shows whenever the row holds less than the whole reminder.
+	const tail = theme.fg("commandHint", ` ${GLYPH.sep} /views`);
+	// The /views pointer shows whenever the row holds less than the whole reminder.
 	const whole = gist.length >= text.trim().replace(/[.!?:]$/u, "").length;
 	const fits = visibleWidth(lead) + visibleWidth(gist) <= width;
 	const room = Math.max(1, width - visibleWidth(lead) - (whole && fits ? 0 : visibleWidth(tail)));
@@ -133,7 +133,7 @@ function renderReminderRow(text: string, mark: NoticeMark, width: number): strin
 
 /**
  * One whole notice. An event keeps its mark in the gutter and wraps; an advisory, which the emitting source names,
- * is an open island. A reminder keeps one row unless `full` asks for its whole text, as /view does. Empty text
+ * is an open island. A reminder keeps one row unless `full` asks for its whole text, as /views does. Empty text
  * renders nothing.
  */
 export function renderNoticeRow(
@@ -168,7 +168,7 @@ function isQuiet(mark: NoticeMark): boolean {
 /**
  * A notice as the transcript shows it at the current tier. Compact suppresses info and success; every tier gives an
  * event one row, cut with `…`, and only detailed keeps its subsystem tag. An advisory keeps its island or reminder
- * row. `full` is /view, which prints the whole notice at every tier.
+ * row. `full` is /views, which prints the whole notice at every tier.
  */
 export function renderTranscriptNotice(
 	text: string,

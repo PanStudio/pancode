@@ -111,7 +111,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		commandUnavailable: (command) => {
 			if (command !== "panes" || deps.panes !== undefined) return undefined;
 			const editor = detectEditorTerminal();
-			return editor !== null ? `off in ${editor.name} terminal; use /view` : "needs a pane host; this session has none";
+			return editor !== null ? `off in ${editor.name} terminal; use /views` : "needs a pane host; this session has none";
 		},
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		getQueuedMessageCount: () => {

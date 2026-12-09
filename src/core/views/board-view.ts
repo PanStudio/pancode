@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The board view document, `pancode.board.view/v1`: the one shape every board view arrives in. The board pane,
- * `/view` and the GUI render this document and nothing else, so it carries no terminal or React import.
+ * `/views` and the GUI render this document and nothing else, so it carries no terminal or React import.
  *
  * A document is refused whole with the first reason found, never half-rendered: it is built from workspace names and
  * data and crosses a file and a process boundary, so every string is plain text with no control bytes and every list

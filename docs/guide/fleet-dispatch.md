@@ -2319,7 +2319,7 @@ died before it sealed never inherits a green step's success: `fleet list` shows 
 
 ### Inspect worker runs
 
-Inspect a worker run with `pancode fleet view <runId> --json`, or open the dispatch runs in `/view` ([/view](../architecture/observability.md)). A run's record states the worker's outcome, route, usage, cost and evidence; `/view verify <runId>` and `pancode fleet verify <runId> --json` check its seal. The [fleet CLI viewer](#inspect-fleet-runs-from-the-cli) also shows the run's ledger row and available transcript. Headless `pancode run --agent` reads the sealed result's own typed fields: a `Failed checks:` block lists the checks a verifier or code step ran that failed, a `Not verified:` block lists declared checks that never ran and other stated limits, and the command prints the sealed result itself when the worker wrote no prose; [exit-codes-and-output.md](exit-codes-and-output.md) describes that output ([run-output.ts](../../src/cli/run-output.ts)).
+Inspect a worker run with `pancode fleet view <runId> --json`, or open the dispatch runs in `/views` ([/views](../architecture/observability.md)). A run's record states the worker's outcome, route, usage, cost and evidence; `/views verify <runId>` and `pancode fleet verify <runId> --json` check its seal. The [fleet CLI viewer](#inspect-fleet-runs-from-the-cli) also shows the run's ledger row and available transcript. Headless `pancode run --agent` reads the sealed result's own typed fields: a `Failed checks:` block lists the checks a verifier or code step ran that failed, a `Not verified:` block lists declared checks that never ran and other stated limits, and the command prints the sealed result itself when the worker wrote no prose; [exit-codes-and-output.md](exit-codes-and-output.md) describes that output ([run-output.ts](../../src/cli/run-output.ts)).
 
 A headless main-agent `pancode run` that asked for a change and delegated it reads the
 dispatch the same way. When a dispatch failed or never started a worker, no later read,
@@ -2461,7 +2461,7 @@ hard block.
 - A `/run` reports its admission once. A run that never started, such as
   one naming an unknown agent or an unusable connection, reads as `<command> refused: <reason>`
   with no run to inspect, and a failure after the run began reads as that run's failure
-  with its `/view dispatch:<runId>` link. A run still waiting for a worker slot after a
+  with its `/views dispatch:<runId>` link. A run still waiting for a worker slot after a
   short delay gets a queued notice. Over ACP the command's reply waits for admission, so
   it says started or queued only for an admitted run and otherwise carries the refusal and
   its reason at error level ([work.ts](../../src/session-control/slash-handlers/work.ts),
@@ -2479,7 +2479,7 @@ hard block.
   from execution status. A failure reason prints on the rail. A council synthesis
   that succeeded while some members gave no answer is headed `! partial` instead of a
   plain success.
-- Model-launched workers use `◆`; operator-launched workers use `◇`. Both follow the current output detail. Compact shows outcomes: a `/run` card is its one run row, with the changes and checks of a settled run in place of the task, and a worker row under a dispatch header appears only when it failed, carries a warning or waits on you. Standard adds the bounded evidence: a facts row and up to 3 answer rows. Detailed adds provenance and telemetry: the telemetry row, the tool trail (up to 3 rows), up to 8 answer rows and the run's `/view dispatch:<runId>` reference. A run that stopped to ask you something shows its question, up to 16 rows, at every tier. `Alt+O` cycles the tiers for the session. `/view transcript` and `/view dispatch:<runId>` expose full available details. Execution success and validation quality remain separate facts.
+- Model-launched workers use `◆`; operator-launched workers use `◇`. Both follow the current output detail. Compact shows outcomes: a `/run` card is its one run row, with the changes and checks of a settled run in place of the task, and a worker row under a dispatch header appears only when it failed, carries a warning or waits on you. Standard adds the bounded evidence: a facts row and up to 3 answer rows. Detailed adds provenance and telemetry: the telemetry row, the tool trail (up to 3 rows), up to 8 answer rows and the run's `/views dispatch:<runId>` reference. A run that stopped to ask you something shows its question, up to 16 rows, at every tier. `Alt+O` cycles the tiers for the session. `/views transcript` and `/views dispatch:<runId>` expose full available details. Execution success and validation quality remain separate facts.
 - Sharing: nothing an operator-started run (`/run`) produced enters
   the main model's context unless `--share` was passed or the operator runs
   `/fleet share [runId]`; runs the model started return through the dispatch tool result as
@@ -2526,7 +2526,7 @@ hard block.
   worker is saying or touching. Progress settles on `agent_end`, with the live phase shown as `finishing` until the terminal run event arrives, or as `waiting for a verification slot` and then `running host checks` while host verification checks the worker's work. It keeps 40 lines and 4096 bytes of tail, 8
   distinct tool names, 4 recent actions, and accepts 16 KB of delta bytes per
   250 ms; what the bounds refuse is counted and named on the card beside the
-  `/view dispatch:<runId>` deep link.
+  `/views dispatch:<runId>` deep link.
 - Action descriptors are composed where the arguments are trusted: the tool
   registry's admission path, the Claude tool mapper, and the ACP update
   mapper. Each reads a fixed verb vocabulary and a fixed argument-field

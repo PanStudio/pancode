@@ -394,7 +394,7 @@ describe("gateway authority", () => {
 			}
 		});
 
-		it("propagates the artifact contract through the gateway so /view lists the document", async () => {
+		it("propagates the artifact contract through the gateway so /views lists the document", async () => {
 			const cwd = scratch();
 			const gateway = harness(cwd, "yolo", "gateway", "approve");
 			const args = { op: "call", capability: ToolNames.Artifact, args: ARTIFACT_ARGS };

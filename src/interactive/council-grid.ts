@@ -30,7 +30,7 @@ const COUNCIL_COLUMN_MIN_WIDTH = 34;
 /** Blank columns between two side-by-side member columns. */
 const COUNCIL_COLUMN_GUTTER = 2;
 
-/** Rows of a member's bounded answer tail a column shows before it defers to `/view`. */
+/** Rows of a member's bounded answer tail a column shows before it defers to `/views`. */
 const COUNCIL_ANSWER_ROWS = 4;
 
 /** One council run as the board draws it: the roster facts plus the run's presentation. */
@@ -127,7 +127,7 @@ function answerRows(theme: PancodeTheme, member: CouncilMemberView, width: numbe
 		return [
 			...(member.droppedLines > 0 ? [note(`${GLYPH.ellipsis} ${member.droppedLines} earlier`)] : []),
 			...shown.map((row) => `${rail}${theme.fg("assistantProse", row)}`),
-			...(hidden > 0 ? [note(`${GLYPH.ellipsis} ${hidden} more in /view dispatch:${member.runId}`)] : []),
+			...(hidden > 0 ? [note(`${GLYPH.ellipsis} ${hidden} more in /views dispatch:${member.runId}`)] : []),
 		];
 	}
 	const shown = wrapped.slice(Math.max(0, wrapped.length - maxRows));
@@ -177,7 +177,7 @@ function councilMemberLines(
 		}
 		lines.push(
 			truncateToWidth(
-				theme.fg("annotation", `${failed ? `no answer ${GLYPH.sep} why in` : "answer in"} /view dispatch:${member.runId}`),
+				theme.fg("annotation", `${failed ? `no answer ${GLYPH.sep} why in` : "answer in"} /views dispatch:${member.runId}`),
 				width,
 				GLYPH.ellipsis,
 				false,

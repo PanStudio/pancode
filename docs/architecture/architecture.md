@@ -68,7 +68,7 @@ Library surfaces outside `src/domains/`: the pinned external-program registry is
 | safety | `src/domains/safety/**` | Ordered policy engine, path policy, zero-access rails, journaled decisions. |
 | scheduling | `src/domains/scheduling/**` | Budget ceilings, host cluster states, local capacity, batch capacity checks. |
 | semantic | `src/domains/semantic/**` | The optional semantic context index: source extraction, embedding records and their per-profile storage generations, and its application boundary in `app.ts`: the embedding service, search for the `context` tool and CLI, the extension embedding capability, and the session-scoped background refresh. No model is contacted at startup. |
-| session | `src/domains/session/**` | Append-only JSONL transcripts, tree navigation, compaction, handoff, `/view` artifact providers. |
+| session | `src/domains/session/**` | Append-only JSONL transcripts, tree navigation, compaction, handoff, `/views` artifact providers. |
 | share | `src/domains/share/**` | The library behind portable project and user archive export and import: context, prompts, skills, agents, playbooks, settings and extensions. |
 | store | `src/domains/store/**` | The project store behind the `store` tool and `pancode store`: tags and blobs outside the working tree, their records and provenance, cross-process locks, and the `local`, `shared`, and `s3` backends. See [the store guide](../guide/panstore.md). |
 | system-one | `src/domains/system-one/**` | The opt-in decision layer: typed questions about one object, pluggable engines and the runner. See [System One](system-one.md). |

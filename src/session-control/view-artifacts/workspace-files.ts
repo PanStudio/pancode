@@ -295,7 +295,7 @@ export class ToolOutputArtifactProvider implements ArtifactProvider {
 	}
 }
 
-/** A screenshot file read for `/view` is refused above this size; its row still names the path. */
+/** A screenshot file read for `/views` is refused above this size; its row still names the path. */
 const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
 
 async function loadScreenshot(path: string): Promise<ViewArtifactLoadResult> {

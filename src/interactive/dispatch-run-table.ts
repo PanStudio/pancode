@@ -347,7 +347,7 @@ function cursorLead(theme: PancodeTheme, context: BoardCellContext, selected: bo
 /** A run's text: live rows say what they are doing, then the task (6.1); every other state reads as its cell says. */
 function runTextCell(theme: PancodeTheme, row: DispatchBoardRow, context: BoardCellContext): TableCell {
 	if (context.inspectFinished && isTerminalStatus(row.status) && row.plan === undefined)
-		return { text: `/view dispatch:${row.runId}`, tone: "muted" };
+		return { text: `/views dispatch:${row.runId}`, tone: "muted" };
 	const cell = runActivityCell(theme, row, context.now);
 	const live = row.status === "running" || row.status === "stale";
 	const task = row.taskSummary ? sanitizeCallTargetText(row.taskSummary) : null;

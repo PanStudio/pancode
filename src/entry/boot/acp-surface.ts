@@ -380,7 +380,7 @@ export async function runAcpSurface(
 			plan: () => taskBoard.snapshot(),
 			workspace: (cwd, probeOptions) =>
 				probeWorkspaceAsync(cwd, probeOptions?.reuse ? { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS } : {}),
-			// /view's providers, bound to the session this host is running.
+			// /views' providers, bound to the session this host is running.
 			...(session
 				? {
 						artifacts: {

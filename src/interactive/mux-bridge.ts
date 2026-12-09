@@ -121,7 +121,7 @@ export function createMuxBridge(deps: MuxBridgeDeps): MuxBridge {
 		if (identity.council !== undefined && why === NEVER_STARTED_WORDS) return;
 		// A council member goes by the roster label the operator watched it under, as its card and row do.
 		const who = identity.council === undefined ? identity.agentId : `council member ${identity.council.label}`;
-		const text = `${who} ${plainOutcomeLabel(outcome)}${why === null ? "" : `: ${why}`} ${GLYPH.sep} /view dispatch:${identity.runId}`;
+		const text = `${who} ${plainOutcomeLabel(outcome)}${why === null ? "" : `: ${why}`} ${GLYPH.sep} /views dispatch:${identity.runId}`;
 		const hold = setTimeoutFn(() => {
 			heldFailures.delete(identity.runId);
 			if (!disposed) deps.notice?.("error", text);

@@ -134,8 +134,8 @@ PanCode's own views are Data, Chart and Experiment, built from the
 [board facts](#board-facts) below. `Tab` cycles views, `Enter` opens a row one
 level down, `r` runs the view again, inline images draw via Kitty graphics or
 half-block cells, and the shown view refreshes automatically after a turn that
-changed files or stored new facts. `/view board` also lists the same views in
-`/view`, previews each one, and lists the drill-down rows below the view you open.
+changed files or stored new facts. `/views board` also lists the same views in
+`/views`, previews each one, and lists the drill-down rows below the view you open.
 
 In the desktop app the same views are the Board drill-in of a task, and the
 figures a turn produced appear under its answer
@@ -181,7 +181,7 @@ as failed. See
 PanCode runs in the integrated terminal of VS Code and its family (Cursor,
 Windsurf, VSCodium, including Remote and WSL terminals), JetBrains IDEs and
 Zed as the plain terminal interface, with no pane host, so it does not fight
-the editor's own panels. `/board` (`Alt+K`) and `/view board` open the board's views in-process without
+the editor's own panels. `/board` (`Alt+K`) and `/views board` open the board's views in-process without
 a pane host, while `/panes` says why panes are off.
 `interface.panes.inEditorTerminal: true` opens PanCode's pane host there anyway
 from the next start ([Turn panes on](panes-and-files.md#turn-panes-on)).
@@ -190,11 +190,11 @@ In VS Code:
 
 - **Images.** With `terminal.integrated.enableImages` on and the GPU
   (WebGL) renderer in use, VS Code reports that it can draw images, and PanCode
-  draws figures inline in tool results and `/view` previews. When it cannot, an
+  draws figures inline in tool results and `/views` previews. When it cannot, an
   image-bearing card shows one line, `Images off in VS Code; enable
   terminal.integrated.enableImages (WebGL)`. `PI_IMAGE_PROTOCOL` overrides the
   choice.
-- **Open in the editor.** In `/view`, pressing `o` on an artifact that has a
+- **Open in the editor.** In `/views`, pressing `o` on an artifact that has a
   file, such as a notebook or a figure, opens it in the running editor window
   (`code --reuse-window <file>`, or the Cursor, Windsurf, VSCodium or Insiders
   command when that is the editor), and the footer names the key as

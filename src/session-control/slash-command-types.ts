@@ -619,7 +619,7 @@ interface SessionCommandContext {
 	seedTaskMemory?: () => TaskMemorySeedCommandResult;
 	/** Open or close the in-process Board panel (`/board`). Absent outside interactive mode. */
 	openBoard?: (action: "toggle" | "hide" | "close" | { view: string }) => BoardSlashOutcome;
-	/** Open `/view`, the full observability artifact viewer. */
+	/** Open `/views`, the full observability artifact viewer. */
 	openView?: (filter?: string) => void;
 	/**
 	 * The pane layer's operator surface; absent when the host did not compose

@@ -37,7 +37,7 @@ const TURNS_BETWEEN_TIPS = 3;
 const DIRECT_SCORE = 3;
 /** A question about one feature outranks the generic ask-PanCode lesson, but not a direct match. */
 const SPECIFIC_SCORE = 2.5;
-/** A long turn that fits a worker outranks the generic /view lesson it also triggers. */
+/** A long turn that fits a worker outranks the generic /views lesson it also triggers. */
 const WORKER_SCORE = 1.5;
 
 interface GuidanceTurn {
@@ -213,9 +213,9 @@ export const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 	},
 	{
 		id: "view",
-		feature: "/view",
+		feature: "/views",
 		score: (turn) => (turn.toolCalls >= 10 ? 1 : 0),
-		text: () => "/view browses every tool call and result from this session; Enter on one shows it in full.",
+		text: () => "/views browses every tool call and result from this session; Enter on one shows it in full.",
 	},
 	{
 		id: "project-context",
@@ -244,7 +244,7 @@ export const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 				context,
 				"pancode.output.cycle",
 				(key) =>
-					`${key} cycles output detail: compact folds tool trails; detailed shows bounded previews. /view opens full details.`,
+					`${key} cycles output detail: compact folds tool trails; detailed shows bounded previews. /views opens full details.`,
 			),
 	},
 	{

@@ -37,7 +37,7 @@ Look up a word from the terminal, then follow its guide to use it. The full refe
 | Fleet | The workers available to you and the routes they run on. |
 | Dispatch | Handing a task to a worker, with `/run` in a session or `pancode run --agent` from a shell. |
 | Worktree | A separate checkout of your repository on its own branch, where a worker can change files without touching yours. |
-| Run record | The sealed record of a finished worker run: what it did, what it changed and which checks passed. `/view verify <runId>` checks it. |
+| Run record | The sealed record of a finished worker run: what it did, what it changed and which checks passed. `/views verify <runId>` checks it. |
 | Check (verifier) | A command in `.pancode/verifiers.yaml` that decides whether work is right, such as a test suite or a benchmark. |
 | Peer | Another coding agent, such as Claude Code, Codex or OpenCode, that PanCode hands a task to. See [Coding agent interoperability](/docs/guide/interop.html). |
 | Store | A place outside your working tree for result files and datasets, shared by every checkout of the project. See [Store](/docs/guide/panstore.html). |

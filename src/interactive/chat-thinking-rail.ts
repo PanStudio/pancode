@@ -16,10 +16,10 @@ import { GLYPH, pancodeTheme, SGR_ITALIC } from "./theme/index.js";
  * Static marker used when thinking is folded. This matches pi-coding-agent's
  * hidden-thinking presentation and avoids previewing reasoning content.
  */
-const THINKING_HIDDEN_LABEL = `Thinking ${GLYPH.sep} /view`;
-/** Replayed reasoning the connection's history dropped: `/view` has nothing to open, so the row offers nothing. */
+const THINKING_HIDDEN_LABEL = `Thinking ${GLYPH.sep} /views`;
+/** Replayed reasoning the connection's history dropped: `/views` has nothing to open, so the row offers nothing. */
 export const THINKING_NOT_RETAINED_LABEL = `Thinking ${GLYPH.sep} streamed live, not kept`;
-/** Reasoning the provider redacted: it sent no text, so `/view` has nothing to open either. */
+/** Reasoning the provider redacted: it sent no text, so `/views` has nothing to open either. */
 export const THINKING_PROVIDER_HIDDEN_LABEL = `Thinking ${GLYPH.sep} hidden by provider`;
 /** Prose beside a tool call that reached PanCode only as the provider's summary, which the reply then shows. */
 export const THINKING_PROVIDER_SUMMARIZED_LABEL = `Thinking ${GLYPH.sep} summarized by provider`;
@@ -122,7 +122,7 @@ function renderProseThinkingRail(
 		const row = truncateToWidth(`${THINKING_LEAD}${last}`, Math.max(1, width - PROSE_GUTTER_WIDTH), GLYPH.ellipsis);
 		return [styleThinkingRow(row, 0)];
 	}
-	// A bounded excerpt spends no rows on paragraph breaks; /view keeps them. The excerpt opens with the word
+	// A bounded excerpt spends no rows on paragraph breaks; /views keeps them. The excerpt opens with the word
 	// that says what it is, because the rail alone is the same mark a tool's output wears.
 	const wrapped = wrapTextWithAnsi(`${THINKING_LEAD}${text}`, Math.max(1, width - PROSE_GUTTER_WIDTH));
 	const kept = unbounded ? wrapped : wrapped.filter((row) => row.trim().length > 0);

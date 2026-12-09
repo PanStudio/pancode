@@ -119,7 +119,7 @@ export interface WorkerEntryState {
 	runtime: WorkerRunRuntime;
 	/** Bounded worker prose: the live tail while running, the sealed answer once settled. */
 	text: string;
-	/** Lines the bound dropped from `text`; renders the `/view dispatch:` tail. */
+	/** Lines the bound dropped from `text`; renders the `/views dispatch:` tail. */
 	droppedLines: number;
 	/** Distinct tool names in first-use order, bounded. */
 	tools: string[];

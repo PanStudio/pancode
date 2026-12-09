@@ -58,7 +58,7 @@ and the source disagree, the source in `src/` is authoritative.
    which number must match. Approval cards appear for commands PanCode cannot
    sandbox or recognize; see
    [Sandbox and safety](guide/sandbox-and-safety.md).
-   `/view` shows the evidence it kept.
+   `/views` shows the evidence it kept.
 5. **Write the finish line down.** `.pancode/quality.yaml` names the checks
    each changed path needs. See [Project quality policies](guide/quality-policy.md).
 6. **Use a second model.** Add another connection with `/config` → **Add a connection**, switch chat with
@@ -101,7 +101,7 @@ in your browser.
 | Extensions: code in its own process, capability envelope, sandbox, hooks, runtime tools, commands, workspaces, and lifecycle | [Extensions](guide/harness-extensions.md) |
 | TUI layout, responsive behavior, colors, and interaction rules | [TUI Design](architecture/tui-design.md) |
 | Terminal panes beside a session and the files pane: install, keys, settings, doctor, troubleshooting | [Panes and the Files Pane](guide/panes-and-files.md) |
-| The Board panel and `/view board`: the Data, Chart and Experiment views built from the facts each turn produced | [The Board panel](guide/panes-and-files.md#the-board-panel) |
+| The Board panel and `/views board`: the Data, Chart and Experiment views built from the facts each turn produced | [The Board panel](guide/panes-and-files.md#the-board-panel) |
 | Focus radio in a pane, shipped as the music extension pack; its pane uses the `extension` dock slot | [Music pack](../hub/packs/extensions/music/README.md) |
 | The agent's `browser` tool: pages, Playwright scripts, dev servers, screenshots, host grants and attaching to a running browser | [Browser](guide/tool-usage.md#browser-drive-a-headless-browser-session) |
 | A second terminal on a running session: `/attach observe\|approve\|pair` and `pancode session attach` | [Interactive slash commands](guide/commands-and-modes.md#interactive-slash-commands) |
@@ -133,7 +133,7 @@ in your browser.
 | Improve a measured metric with verified research campaigns | [Research and Arena](guide/research-and-arena.md) |
 | Compare models blind with vote-based standings, shipped as the arena extension pack | [Arena pack](../hub/packs/extensions/arena/README.md) |
 | Run one seeded project across a roster of models, shipped as the campaign extension pack | [Campaign pack](../hub/packs/extensions/campaign/README.md) |
-| The `/view` artifact viewer | [Observability](architecture/observability.md#view) |
+| The `/views` artifact viewer | [Observability](architecture/observability.md#view) |
 | Run evidence assessments, findings, and reviewed memory | [Evidence and Memory](architecture/evidence-and-memory.md) |
 | Telemetry events, per-scope journals, capture modes and consent, objects, seals and bundles, verify, share and import, retention, and the read model | [Telemetry](architecture/telemetry.md) |
 | Where generated files live and who should read them | [Artifact Placement](architecture/artifact-placement.md) |

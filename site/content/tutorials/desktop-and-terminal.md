@@ -15,7 +15,7 @@ The terminal combines the conversation, tool calls, permissions, and worker acti
 
 ![PanCode in the terminal changing one line of temperature.mjs to fix a failing test, then running the declared test check through verify with exit 0](/assets/tui-verify.webp)
 
-Each tool call stays on its own line with its result, so you can see what ran before you read the answer. `/view` opens the recorded calls and their output.
+Each tool call stays on its own line with its result, so you can see what ran before you read the answer. `/views` opens the recorded calls and their output.
 
 ::: capture anim-fix-a-test
 :::

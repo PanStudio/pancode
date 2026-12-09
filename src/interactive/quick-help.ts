@@ -69,7 +69,7 @@ function powerColumns(wide: boolean, detailed: boolean): { left: QuickHelpRow[];
 		{ key: "/run", verb: wide ? "dispatch parallel workers" : "parallel workers" },
 		{ key: "/loop", verb: wide ? "schedule recurring checks" : "recurring checks" },
 		{ key: "/tasks", verb: wide ? "agent & operator boards" : "task boards" },
-		...(detailed ? [{ key: "/view", verb: "inspect tool calls" }] : []),
+		...(detailed ? [{ key: "/views", verb: "inspect tool calls" }] : []),
 	];
 	const right: QuickHelpRow[] = [
 		{ key: "/memory", verb: wide ? "project notes & lessons" : "project notes" },
@@ -268,7 +268,7 @@ function quickHelpBodyRows(
 		const tightNatural = [...tightLead, ...zipCols(leftAllPowers, rightLines)];
 		if (tightNatural.length <= bodyRows) return tightNatural;
 
-		// At detailed 96x39 (19 rows), place /view & /settings below the shorter right Actions column so all 8 fit whole.
+		// At detailed 96x39 (19 rows), place /views & /settings below the shorter right Actions column so all 8 fit whole.
 		if (extraPowers.length > 0) {
 			const balancedFull = [...fullLead, ...zipCols(leftBasePowers, rightWithExtras)];
 			if (balancedFull.length <= bodyRows) return balancedFull;

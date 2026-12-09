@@ -73,7 +73,7 @@ export interface RunTelemetryFacts {
 	lastAction?: string;
 	/** The trust record's word once settled: `grounded`, `not trusted`. */
 	record?: string;
-	/** A reference the sub-line ends with and never cuts: `/view dispatch:<run>`. */
+	/** A reference the sub-line ends with and never cuts: `/views dispatch:<run>`. */
 	reference?: string;
 }
 
@@ -95,7 +95,7 @@ export interface RunFacts {
 	elapsed?: string;
 	/** Epoch milliseconds; oldest first inside a sort group. */
 	startedAt?: number;
-	/** Names the run in the `/view dispatch:<run>` reference a continued failure reason ends with. */
+	/** Names the run in the `/views dispatch:<run>` reference a continued failure reason ends with. */
 	runId?: string;
 	/** Present when the surface shows the telemetry sub-line (detailed). */
 	telemetry?: RunTelemetryFacts;
@@ -147,7 +147,7 @@ export interface RunRowLayout {
 	state: RunState;
 	/** The run row, never wider than the width asked. */
 	cells: RunCell[];
-	/** A failure reason too long for the row continues here, ending with `/view dispatch:<run>`. */
+	/** A failure reason too long for the row continues here, ending with `/views dispatch:<run>`. */
 	continuation: RunCell[] | null;
 	/** The telemetry sub-line when the facts carry telemetry. */
 	telemetry: RunCell[] | null;
@@ -501,7 +501,7 @@ export function runRow(facts: RunFacts, options: RunRowOptions): RunRowLayout {
 		}
 		if (broken !== null) {
 			const lead = subLineLead(options.rail ?? true, true);
-			const reference = facts.runId === undefined ? undefined : `/view dispatch:${facts.runId}`;
+			const reference = facts.runId === undefined ? undefined : `/views dispatch:${facts.runId}`;
 			const rest = fitWithTail(
 				[{ slot: "reason", text: broken.rest, role: "error" }],
 				reference === undefined ? undefined : { slot: "reference", text: reference, role: "metadata" },

@@ -707,7 +707,7 @@ export function renderToolSubline(
 
 /**
  * What a call's row states, as one line of plain text with its class mark and
- * without its outcome tail: `$ ran \`npm test\` · exit 1`. `/view` titles the
+ * without its outcome tail: `$ ran \`npm test\` · exit 1`. `/views` titles the
  * call with it, so the list reads like the transcript. The requesting model is the same on nearly every row and cut
  * the exit and size facts off the list, so only the preview names it.
  */

@@ -92,7 +92,7 @@ function renderEvidenceDetails(evidence: RunEvidence, path: string): string[] {
 	];
 }
 
-/** A settled run as the `/view` summaries read it: its settled facts and the result object they name. */
+/** A settled run as the `/views` summaries read it: its settled facts and the result object they name. */
 interface SettledRunView {
 	runId: string;
 	settled: NonNullable<RunTelemetryV1["settled"]>;
@@ -395,7 +395,7 @@ export function runTitle(env: RunEnvelope): string {
 	return safeTitle(`${plainOutcomeLabel(env.outcome ?? env.status)} · ${env.agentId} · ${env.task}`, env.id);
 }
 
-/** Finished runs by their sealed run record: the `run` category, whose id `/view verify` names (#434). */
+/** Finished runs by their sealed run record: the `run` category, whose id `/views verify` names (#434). */
 export class RunRecordArtifactProvider implements ArtifactProvider {
 	readonly category = "run" as const;
 

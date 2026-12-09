@@ -470,7 +470,7 @@ export const SLASH_ALIASES: readonly SlashAliasSpec[] = [
 		available: (facts) => !!facts.capabilities?.extensions,
 	},
 	{
-		names: ["view"],
+		names: ["views"],
 		summary: "Open this session's artifacts beside the session",
 		target: { kind: "pane", view: "artifacts" },
 		available: (facts) => facts.paneAvailable,

@@ -6,7 +6,7 @@ export { ACP_ARTIFACTS_LIST_METHOD, ACP_ARTIFACTS_META_KEY, ACP_ARTIFACTS_READ_M
 
 /**
  * `_pancode/artifacts/list` and `_pancode/artifacts/read`: the session's
- * `/view` artifacts for an ACP client (ACP ask 03).
+ * `/views` artifacts for an ACP client (ACP ask 03).
  *
  * Both read the providers the terminal overlay reads, from
  * src/session-control/view-artifacts/, so a client lists the same rows with
@@ -29,7 +29,7 @@ import type {
 import { AcpRequestError } from "./errors.js";
 
 /**
- * Every `/view` category except `transcript`, which is the terminal chat
+ * Every `/views` category except `transcript`, which is the terminal chat
  * panel's rendering of the conversation a client already holds.
  */
 export const ACP_ARTIFACT_CATEGORIES: readonly ViewArtifactCategory[] = [

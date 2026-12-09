@@ -1482,7 +1482,7 @@ describe("dispatch session ownership across sessions", () => {
 			ok(!ownership.ownsBatch({ sessionId: "t", cwd: project }));
 		});
 
-		it("lists /view dispatch rows from this session and this project only", async () => {
+		it("lists /views dispatch rows from this session and this project only", async () => {
 			const project = join(scratch.dir, "project");
 			mkdirSync(project, { recursive: true });
 			const row = (id: string, sessionId: string | null, cwd: string) => ({ ...fixtureEnvelope(id), sessionId, cwd });
@@ -1493,7 +1493,7 @@ describe("dispatch session ownership across sessions", () => {
 					row("sibling", "t", project),
 					row("legacy", null, project),
 					row("foreign", "t", "/other-project"),
-					// A fork's /view lists its ancestors' runs as monitor does, through a deleted parent too (FL-14).
+					// A fork's /views lists its ancestors' runs as monitor does, through a deleted parent too (FL-14).
 					row("parent", "m", "/parent-project"),
 					row("grandparent", "g", "/grand-project"),
 				]),

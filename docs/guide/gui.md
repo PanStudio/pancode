@@ -442,7 +442,7 @@ When a paid request reaches the session cost ceiling, the request parks inside t
 
 ### Artifacts
 
-The Artifacts drill-in reads the session's `/view` artifacts through `_pancode/artifacts/list` and `_pancode/artifacts/read`, available when the child announces `_meta["pancode/artifacts"]`. Without the capability the drill-in says `This connection does not expose saved artifacts. You can still review file edits and paths reported in the conversation.` with a `Review file changes` button.
+The Artifacts drill-in reads the session's `/views` artifacts through `_pancode/artifacts/list` and `_pancode/artifacts/read`, available when the child announces `_meta["pancode/artifacts"]`. Without the capability the drill-in says `This connection does not expose saved artifacts. You can still review file edits and paths reported in the conversation.` with a `Review file changes` button.
 
 - **List.** Rows show the title, an optional subtitle, the category and `Protected` where a read returns only a protection record. The child lists the newest 200 rows in each category, and the drill-in notes `Showing the newest N artifacts in each category.` when it clipped. A `Kind` filter narrows the list to one of the categories the child announced, which are `message-path` (what became of each operator message, from the session's telemetry journal), `accountability`, `evidence`, `run` (finished runs by their sealed run record), `dispatch`, `task-ledger`, `workspace`, `tool-output`, `protected-artifact`, `compaction`, `prompt-manifest` and `audit` (the safety decisions in the session's telemetry journals). The list refetches when a turn settles, and a `Refresh` button reads it again.
 - **Read.** A body loads in pages of 500 lines with `Previous` and `Next` and a `Lines a-b of n` counter. Lines render literally in a code block, never as Markdown or HTML. `Show details` switches to the artifact's details view where it has one. A protected artifact shows the child's refusal reason in place of its content, and `N oversized lines were shortened by PanCode.` appears when lines were clipped to fit a page. A page is also bounded by the child to 512 KiB of encoded lines.
@@ -540,7 +540,7 @@ A line whose first word is not a catalog command or a prompt template is checked
 | `/rewind`, `/undo` | Open Restore workspace files. |
 | `/btw <question>`, `/draft <request>` | Answer the side question or draft the request in a panel, when the task announced the matching capability. A bare `/btw` or `/draft` is the Session row of the slash palette. |
 | `/reload` | Run the task's `/reload [settings\|hub\|extensions\|prompts\|mcp\|all]` and show its report, when the task advertises the command; otherwise reload the task's extension runtimes, when the task announced extensions. |
-| `/view` | Open the task's artifacts beside the conversation. |
+| `/views` | Open the task's artifacts beside the conversation. |
 | `/quit`, `/exit` | Say where that is done instead; nothing else happens. |
 | `/restart`, `/upgrade`, `/panes`, `/extensions dev` | Say `/<name> is a terminal command and has no equivalent in this app.` |
 | `/trust` | Points to the task pane's `Project trust` section, where each ignored surface has a `Review` button. |

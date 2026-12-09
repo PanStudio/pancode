@@ -152,7 +152,7 @@
 - A resumed or forked session's receipt still says partly done or not done where the seal lowered a declared done, as the live receipt did.
 - The completion row reads declared done.
 - `/context` says no estimate yet before the first request and names the room left in the window.
-- `/view` opens on the newest tool call, marks a failed call in its list, previews a running call as running, and drops the requesting model from list titles.
+- `/views` opens on the newest tool call, marks a failed call in its list, previews a running call as running, and drops the requesting model from list titles.
 - A resumed session that opens past a compaction says earlier turns were summarized, and a resumed council replays as the card it was.
 - Empty states offer only the keys that do something, and an empty sessions list says there are no sessions instead of blaming a filter.
 - The exit summary leaves out the autonomy and work rows for a visit that ran nothing.
@@ -439,7 +439,7 @@
 - A partial branch commits as `partial: ...` and is squashed without that prefix when it lands. Worktree commits use the worker's `commitMessage`.
 - Finished worktree edits are committed on the kept branch even when grading fails.
 - Reading outside the workspace needs one approval per root per run. The card shows the roots for every task, and worker prompts name the approved ones.
-- A council member can name an agent, a connection or both, and a refused council names the seat and what it lacks. The synthesis and each member's `/view` link show in the transcript.
+- A council member can name an agent, a connection or both, and a refused council names the seat and what it lacks. The synthesis and each member's `/views` link show in the transcript.
 - The council card quotes the `/council` task. Council seats skip host verification and read "answered, not verified".
 - The compete judge sees changed files, deleted files and removed tests, and `apply` is refused with `mode=compete` in favour of `apply_winner`. A winner whose host checks did not pass, or whose work lies outside its write roots, is refused.
 - When no compete candidate wins, the candidate diffs and recovery refs are reported, without secret-bearing files. The `apply_winner` card shows the branch, destination, mode and subject.
@@ -741,14 +741,14 @@
 - The board's core views refresh as soon as PanCode has stored a turn's facts, so they show the turn that just ended. A dataset a script builds from quoted parts, such as `ROOT / "data" / "orders.csv"`, counts as touched, and so does a workbook or data file an MCP call names through its server's declared path arguments, such as the Excel server's `read_range`.
 - The board pane draws image sections as pictures: Kitty graphics where the terminal around it draws them, half-block cells otherwise, with the path as the caption.
 - The desktop app shows the board as the Board drill-in of a task: the same views as tabs, rows that open, tables, pictures with a full-size view, and the first 50 rows of a dataset under its Data entry. The figures a turn produced appear under its answer. Views refresh when the session's board facts change or after a turn that may have changed files.
-- `/view board` lists every board view, previews it with the same layout, and lists each row that opens below the opened view, so every level stays reachable without panes.
+- `/views board` lists every board view, previews it with the same layout, and lists each row that opens below the opened view, so every level stays reachable without panes.
 - Once a session's board has opened, PanCode records the figures a turn produced (an image and the script that made it, or a notebook's image output by cell), the datasets it read, wrote or queried, with rows, columns, types and null counts for CSV, TSV and `.xlsx` files (the first sheet; date cells stay Excel serial numbers), and the last DuckDB query, in `board-facts.json` beside the transcript. It records names and counts, never cell values, and a fork copies it; figures a dispatched worker wrote count too. Analysis scripts add dataset and experiment facts as `pancode.board.fact/v1` files in the folder `PANCODE_BOARD_FACTS` names, which PanCode sets for the commands its main session runs, keeps per project in its state directory and leaves writable in the main session's sandbox.
 
 ### Editor terminals and VS Code
 
-- A bare `pancode` in the integrated terminal of VS Code and its family, JetBrains IDEs or Zed runs the plain terminal interface with no pane host. `/view` keeps the board's views reachable, the pane keys and commands say why panes are off, and `interface.panes.inEditorTerminal: true` opens the pane host there from the next start. `pancode doctor` names the editor in its `panes mode` row.
-- In VS Code's terminal with `terminal.integrated.enableImages` on and the WebGL renderer, PanCode draws images in tool results and `/view` previews. With images off, an image-bearing card shows one line naming the setting.
-- In a VS Code family terminal, `o` in `/view` opens the selected artifact's file in the running editor window (`code`, `code-insiders`, `cursor`, `windsurf` or `codium` with `--reuse-window`), and only on that key press. With neither `VISUAL` nor `EDITOR` set, external edits such as `Alt+G` use that editor's command with `--wait --reuse-window` before `nano` or `vi`.
+- A bare `pancode` in the integrated terminal of VS Code and its family, JetBrains IDEs or Zed runs the plain terminal interface with no pane host. `/views` keeps the board's views reachable, the pane keys and commands say why panes are off, and `interface.panes.inEditorTerminal: true` opens the pane host there from the next start. `pancode doctor` names the editor in its `panes mode` row.
+- In VS Code's terminal with `terminal.integrated.enableImages` on and the WebGL renderer, PanCode draws images in tool results and `/views` previews. With images off, an image-bearing card shows one line naming the setting.
+- In a VS Code family terminal, `o` in `/views` opens the selected artifact's file in the running editor window (`code`, `code-insiders`, `cursor`, `windsurf` or `codium` with `--reuse-window`), and only on that key press. With neither `VISUAL` nor `EDITOR` set, external edits such as `Alt+G` use that editor's command with `--wait --reuse-window` before `nano` or `vi`.
 
 ### Workers
 
@@ -869,7 +869,7 @@ PanCode reads no 0.9.1 spelling and converts nothing. Before your first run:
 - A resumed session whose working directory is gone offers **Fork here** beside Continue here: it copies the session into this directory and leaves the original unchanged. Continue here runs the session in this terminal's directory for the rest of the process, and the footer, `/resume` list, forks and workspace facts follow it. `/resume <id>` and `pancode --resume <id>` reach such a session by its exact id.
 - `/reload [settings|hub|extensions|prompts|mcp|all]` runs in the terminal, over ACP and from a `pancode run --steer-channel` line, with the same report everywhere. Settings, hub and prompts reload at once, and changed settings take effect from the next turn. An extensions or MCP reload requested during a turn waits for the turn to settle.
 - Session facts (settings that need a restart, changed git hooks, an extension that failed to load, a failed middleware hook, a reload that waited) reach every surface as notices: the terminal's footer or transcript, ACP `session_info_update` with `_meta["pancode/notice"]`, and `[pancode:notice] <level>: <text>` on a headless run's stderr.
-- Branch summaries, and compaction summaries opened in `/view`, draw their Mermaid blocks as diagrams.
+- Branch summaries, and compaction summaries opened in `/views`, draw their Mermaid blocks as diagrams.
 - On Linux and macOS an external `SIGTSTP` suspends PanCode the way `Ctrl+Z` does, and `fg` restores the terminal.
 - The `/model` picker shows a model's display name beside its id when the name says more.
 - The sign-in dialog copies its URL on `Ctrl+X`, and for a device-code sign-in `Enter` opens the browser, copies the code, or both, as its hint row says. Closing the Connect dialog cancels the sign-in and releases its callback port, so another sign-in can start straight away.
@@ -1062,7 +1062,7 @@ Changed behaviour:
 
 - A new look: the Pan/Code palette and wordmark, a `>P_` mark, and yolo mode painting its own composer rails. `PANCODE_ASCII=1`, `TERM=dumb` and `TERM=unknown` draw all chrome, diagram line art and the turn receipt in ASCII.
 - `pancode --resume [<id|prefix>]` reopens a session (bare opens the picker) and `--continue` opens the project's latest. `pancode --target <id> --model <ref>` opens a session on another chat route without changing `settings.yaml`.
-- `/view` opens on Diffs & checks. A cut transcript card says how to see the rest.
+- `/views` opens on Diffs & checks. A cut transcript card says how to see the rest.
 - `/help` finds commands by alias, and `/help <plugin>` lists a plugin's prompts beside its extension commands.
 - Turn receipts split fresh and cached input and state cache writes. The exit summary covers the whole visit and names the parts nothing measured.
 - `/context` shows the autocompact threshold and output reserve, including after `/compact`. `/usage` names the quota window that binds first.

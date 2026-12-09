@@ -100,7 +100,7 @@ export interface ChatPanelScope {
 	readonly now: () => number;
 	/**
 	 * When an entry or action happened. Live, that is now; a replay pins it to
-	 * the ledger entry being replayed, so `/view` states the age of the act and
+	 * the ledger entry being replayed, so `/views` states the age of the act and
 	 * not of the resume.
 	 */
 	replayStampMs: number | undefined;

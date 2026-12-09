@@ -1035,7 +1035,7 @@ describe("slash-model", () => {
 		assert.equal(resolveAlias("/btw what does the retry loop do", full)?.rest, "what does the retry loop do");
 		assert.deepEqual(target("/draft split the parser"), { kind: "action", action: "draft" });
 		assert.deepEqual(target("/reload"), { kind: "action", action: "extensions" });
-		assert.deepEqual(target("/view"), { kind: "pane", view: "artifacts" });
+		assert.deepEqual(target("/views"), { kind: "pane", view: "artifacts" });
 		assert.deepEqual(target("/trust"), { kind: "pane", view: "session" });
 		// A bare hub the catalog refuses opens what the terminal opens; its verbs stay the catalog's.
 		const entries = slashEntries(full);

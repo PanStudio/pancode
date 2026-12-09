@@ -40,7 +40,7 @@ If a files or companion pane is unavailable, run `pancode doctor` and read its `
 
 ## Work stopped or a check failed
 
-Read the recorded command and output in the desktop's **Artifacts** card or terminal `/view`. A failed test can point to a useful next task; ask PanCode to explain the failure before changing the test's acceptance criteria.
+Read the recorded command and output in the desktop's **Artifacts** card or terminal `/views`. A failed test can point to a useful next task; ask PanCode to explain the failure before changing the test's acceptance criteria.
 
 For an interrupted context handoff, inspect `/context` and follow [save and resume work](/docs/guide/context-continuity.html).
 

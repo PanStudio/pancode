@@ -189,7 +189,7 @@ export function renderToolArguments(
 		if (out.length > maxRows || full.length > chars) {
 			return [
 				...out.slice(0, Math.max(0, maxRows - 1)),
-				...cardRows(toolMeta(`${GLYPH.ellipsis} more arguments${SEP}/view`), width, isError),
+				...cardRows(toolMeta(`${GLYPH.ellipsis} more arguments${SEP}/views`), width, isError),
 			];
 		}
 	}

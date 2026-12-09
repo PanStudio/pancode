@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /**
- * Open workspace files and `/view` artifacts in the enclosing VS Code family editor
+ * Open workspace files and `/views` artifacts in the enclosing VS Code family editor
  * (VS Code, VS Code Insiders, Cursor, Windsurf, VSCodium) on explicit operator action.
  *
  * Every path lookup and process launch goes through injectable seams so tests never

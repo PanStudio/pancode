@@ -2073,7 +2073,7 @@ describe("URL userinfo hold", () => {
 		}
 	});
 
-	test("/view holds open thinking the way the rail does", async () => {
+	test("/views holds open thinking the way the rail does", async () => {
 		const panel = openThinkingPanel("clone https://user:ZQXJ");
 		const open = panel.inspectionArtifacts().find((artifact) => artifact.title.startsWith("Thinking"));
 		strictEqual(open?.title, "Thinking · clone https://user:");
@@ -2285,7 +2285,7 @@ describe("URL userinfo hold", () => {
 				hidden(await viewOf(thinkingPanel(prefix, "aborted", true)), `thinking view ${where}`);
 				const killed = killedBashPanel(prefix, { outcome: "abort", aborted: true, outputEndsOpen: true });
 				hidden(plainRows(killed), `killed ${where}`);
-				// /view redacts a tool's rows one at a time, so a flag and its value on two lines is a gap with or without an abort.
+				// /views redacts a tool's rows one at a time, so a flag and its value on two lines is a gap with or without an abort.
 				if (!text.includes("\n")) hidden(await viewOf(killed), `killed view ${where}`);
 			}
 			const fold = createWorkerProgressFold();
@@ -2744,7 +2744,7 @@ describe("URL userinfo hold", () => {
 		}
 	});
 
-	test("a /view row whose redaction outgrows it is fitted to its width again", async () => {
+	test("a /views row whose redaction outgrows it is fitted to its width again", async () => {
 		const text = "it does not govern auth-token x refresh or login in any code path that exists and auth-token y";
 		const panel = finishedToolPanel("bash", text, { isError: false, args: { command: "run" }, panel: assistantPanel() });
 		for (const artifact of panel.inspectionArtifacts()) {

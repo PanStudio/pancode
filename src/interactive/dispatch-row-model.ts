@@ -249,7 +249,7 @@ export function isDispatchBoardRowCancellable(row: DispatchBoardRow): boolean {
 	return row.status === "running" || row.status === "stale" || row.status === "enqueued" || row.status === "retrying";
 }
 
-/** Rows of worker prose an expanded card shows before it defers to `/view`. */
+/** Rows of worker prose an expanded card shows before it defers to `/views`. */
 export const WORKER_PROGRESS_CARD_ROWS = 6;
 
 export const STATUS_ORDER: Record<DispatchBoardStatus, number> = {
@@ -395,13 +395,13 @@ export type EvidenceState = "ready" | "none";
 
 /**
  * Compact, presentation-ready evidence readiness for one run. Derived purely
- * from a TelemetrySnapshot: no run scope is read and no /view artifact bodies
- * are inspected. `viewFilter` is the `/view` deep-link an operator would type
+ * from a TelemetrySnapshot: no run scope is read and no /views artifact bodies
+ * are inspected. `viewFilter` is the `/views` deep-link an operator would type
  * to inspect the run or its assessment.
  */
 export interface RunEvidencePresentation {
 	state: EvidenceState;
-	/** The `/view` filter text: evidence:<runId> once assessed, dispatch:<runId> before. */
+	/** The `/views` filter text: evidence:<runId> once assessed, dispatch:<runId> before. */
 	viewFilter: string;
 }
 

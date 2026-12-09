@@ -10,7 +10,7 @@
  *
  *   <mark> <verb> <object> · <facts>  <status>   head: hanging wrap, status atomic
  *     │ <section rows>                           body: rail + budgeted sections
- *     │ … 12 more lines · /view                  cut hint inside the rail
+ *     │ … 12 more lines · /views                  cut hint inside the rail
  */
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { GLYPH, pancodeTheme, releaseSpaces } from "./theme/index.js";

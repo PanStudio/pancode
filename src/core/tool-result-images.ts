@@ -4,7 +4,7 @@
  * The images a settled tool result can show a person, read from the shape every surface stores: the result's
  * `content` blocks (what the model saw on an image route), `details.displayImages` (the bounded display copies the
  * browser tool makes when the route takes no image input, so the model saw none) and `details.shots` (the screenshot
- * files the browser tool wrote, present on every route). Shared by the ACP wire, the terminal card and `/view` so each
+ * files the browser tool wrote, present on every route). Shared by the ACP wire, the terminal card and `/views` so each
  * surface draws the same screenshots. Pure: no file reads.
  */
 import { extname, isAbsolute } from "node:path";

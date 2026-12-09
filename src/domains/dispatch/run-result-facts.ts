@@ -267,7 +267,7 @@ function runResultFactsOf(record: RunTelemetryV1 | null, gates: ReadonlyArray<Ga
 	};
 }
 
-/** The headline of a tool error: its first sentence, before any output it quotes, which `/view` keeps whole. */
+/** The headline of a tool error: its first sentence, before any output it quotes, which `/views` keeps whole. */
 const firstSentence = (text: string): string => {
 	const stripped = text.replace(/^verify:\s*/u, "").trim();
 	const end = stripped.search(/\.(\s|$)|:\s|\n/u);

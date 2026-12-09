@@ -293,7 +293,7 @@ describe("PanCode rendering invariants", () => {
 		panel.applyEvent({ type: "agent_end", messages } as never);
 		return plainRender(panel, 100);
 	};
-	const markerRows = (rendered: string) => rendered.split("\n").filter((row) => row.startsWith("│ Thinking · /view"));
+	const markerRows = (rendered: string) => rendered.split("\n").filter((row) => row.startsWith("│ Thinking · /views"));
 
 	it("folds a thinking model's explorations across its reasoning in Compact, one marker per run", () => {
 		const rendered = thinkingTurn("compact", [
@@ -307,9 +307,9 @@ describe("PanCode rendering invariants", () => {
 		match(rendered, /^▸ explored 2 files, 1 search {2,}✓$/mu);
 		// A marker ahead of the fold, one ahead of the command, and one ahead of the answer.
 		deepStrictEqual(markerRows(rendered), [
-			"│ Thinking · /view",
-			"│ Thinking · /view",
-			"│ Thinking · /view · 200 tokens",
+			"│ Thinking · /views",
+			"│ Thinking · /views",
+			"│ Thinking · /views · 200 tokens",
 		]);
 		ok(rendered.indexOf("· 200 tokens") < rendered.indexOf("The jitter was real randomness."), rendered);
 	});
@@ -321,10 +321,10 @@ describe("PanCode rendering invariants", () => {
 		]);
 		strictEqual(rendered.match(/explored/gu)?.length, 1, rendered);
 		const rows = rendered.split("\n");
-		const marker = rows.findIndex((row) => row.startsWith("│ Thinking · /view"));
+		const marker = rows.findIndex((row) => row.startsWith("│ Thinking · /views"));
 		ok(marker >= 0 && marker < rows.findIndex((row) => row.startsWith("▸ explored")), rendered);
 		// The answer's own reasoning keeps its marker, which carries the turn's count.
-		deepStrictEqual(markerRows(rendered), ["│ Thinking · /view", "│ Thinking · /view · 80 tokens"]);
+		deepStrictEqual(markerRows(rendered), ["│ Thinking · /views", "│ Thinking · /views · 80 tokens"]);
 	});
 
 	it("shows Standard's reasoning tail before PanCode's words and one excerpt row before an action", () => {
@@ -346,7 +346,7 @@ describe("PanCode rendering invariants", () => {
 			["read the module", "read"],
 			[Array.from({ length: 12 }, (_, line) => `step ${line} of the plan`).join("\n"), null],
 		]);
-		match(cut, /\n│ Thinking · … \d+ rows · \/view\n│ step/u);
+		match(cut, /\n│ Thinking · … \d+ rows · \/views\n│ step/u);
 		const detailed = thinkingTurn("detailed", [["read the module", "read"]]);
 		match(detailed, /│ Thinking · read the module\n\n▸ read src\/retry\.js/u);
 	});
@@ -588,7 +588,7 @@ describe("worker rendering invariants", () => {
 			pending: true,
 		} as unknown as WorkerEntryState;
 		const live = renderWorkerEntryLines(entry, 100, { unbounded: true }).map(stripTerminalSequences).join("\n");
-		// The live row states the phase; the answer tail reads in /view, with dead markup neutralized.
+		// The live row states the phase; the answer tail reads in /views, with dead markup neutralized.
 		match(live, /Evidence found\.\s+Reporting now\./u);
 		doesNotMatch(live, /<tool_call>|"secrets"/u);
 	});
@@ -1337,7 +1337,7 @@ describe("Pi TUI compatibility", () => {
 		);
 		includesAll(
 			underImages(null, { TERM_PROGRAM: "vscode" }, () => onlyFallback(renderToolExecution(pngCall, 140), 140)),
-			["/view (o)", VSCODE_IMAGES_OFF_HINT],
+			["/views (o)", VSCODE_IMAGES_OFF_HINT],
 		);
 		includesAll(
 			underImages(null, { TERM_PROGRAM: "vscode" }, () => onlyFallback(renderToolExecution(pngCall, 80), 80)),
@@ -3232,7 +3232,7 @@ describe("transcript block grammar", () => {
 				{
 					level: "warn" as const,
 					text:
-						"Worker scout asks to run bash, which runs a command: autonomy default asks. Approve once, or Esc denies this call. /view dispatch:run-9",
+						"Worker scout asks to run bash, which runs a command: autonomy default asks. Approve once, or Esc denies this call. /views dispatch:run-9",
 					source: "fleet" as const,
 				},
 				"Fleet",
@@ -3303,7 +3303,7 @@ describe("transcript block grammar", () => {
 		match(detailed, /│ README\.md\n {2}│ src\n {2}│ note to model · Demo guidance: use the evidence/u);
 		match(detailed, /· \+1 more$/u);
 		doesNotMatch(detailed, /\[middleware:/u);
-		// The full result in /view is what the model read, notes included.
+		// The full result in /views is what the model read, notes included.
 		const full = stripTerminalSequences(renderToolExecution(listing, 100, { unbounded: true }).join("\n"));
 		match(full, /\[middleware:info\] Demo guidance/u);
 		// Output that only quotes the tag mid-line stays output.
@@ -3782,7 +3782,7 @@ describe("transcript block grammar", () => {
 		deepStrictEqual(trail(false), [
 			`  │ ${GLYPH.phaseTool} read docs/retry.md`,
 			`  │ ${GLYPH.phaseTool} limitation`,
-			`  │ ${GLYPH.phaseTool} … 2 earlier calls · /view dispatch:run-3`,
+			`  │ ${GLYPH.phaseTool} … 2 earlier calls · /views dispatch:run-3`,
 		]);
 		deepStrictEqual(trail(true), []);
 		const live = stripTerminalSequences(
@@ -3812,11 +3812,11 @@ describe("transcript block grammar", () => {
 		deepStrictEqual(trail, [
 			`  │ ${GLYPH.phaseTool} read docs/a-long-name${GLYPH.ellipsis}`,
 			`  │ ${GLYPH.phaseTool} used evidence ${GLYPH.times}3`,
-			`  │ ${GLYPH.phaseTool} … 1 earlier call · /view dispatch:run-5`,
+			`  │ ${GLYPH.phaseTool} … 1 earlier call · /views dispatch:run-5`,
 		]);
 	});
 
-	it("inspects a card in /view and /export as the Detailed card states it, with the answer whole and raw", () => {
+	it("inspects a card in /views and /export as the Detailed card states it, with the answer whole and raw", () => {
 		const answer = `{"verdict":"pass","checks":[{"name":"docs match","passed":true,"evidence":"${"read both files. ".repeat(40)}"}]}`;
 		const entry = {
 			...workerCard("run-4"),
@@ -4220,12 +4220,12 @@ describe("tool classes", () => {
 		const command = ["  │ command › cd src", "  │   ls"];
 		deepStrictEqual(rows(call, "standard", 100).slice(1), command);
 		const done = { ...call, result: "file.ts", isError: false };
-		deepStrictEqual(rows(done, "standard", 100).slice(1), ["  │ full command · /view", "  │ file.ts"]);
+		deepStrictEqual(rows(done, "standard", 100).slice(1), ["  │ full command · /views", "  │ file.ts"]);
 		deepStrictEqual(rows({ ...done, isError: true }, "standard", 100).slice(1, 3), command);
 		deepStrictEqual(rows(done, "detailed", 100).slice(1, 3), command);
 	});
 
-	it("points an offloaded result at /view instead of printing its scratch path", () => {
+	it("points an offloaded result at /views instead of printing its scratch path", () => {
 		const offloadPath = `/home/operator/.local/state/pancode/scratch/1t6ygq/${"a".repeat(64)}.txt`;
 		const fetched = {
 			toolCallId: "f",
@@ -4240,10 +4240,10 @@ describe("tool classes", () => {
 		};
 		for (const style of ["compact", "standard", "detailed"] as const) {
 			const rows = renderToolPreview(fetched, 100, transcriptDetail(style)).map(stripTerminalSequences);
-			match(rows[0] ?? "", /· full output · \/view$/u, style);
+			match(rows[0] ?? "", /· full output · \/views$/u, style);
 			doesNotMatch(rows.join("\n"), /scratch\/1t6ygq|a{64}/u);
 		}
-		// The full body in /view states where the rest is.
+		// The full body in /views states where the rest is.
 		match(
 			stripTerminalSequences(renderToolExecution(fetched, 140, { unbounded: true }).join("\n")),
 			new RegExp(`full output {2}${offloadPath.replaceAll(".", "\\.")}`, "u"),

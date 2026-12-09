@@ -43,7 +43,7 @@ node:test  ### 3 (100%)
 
 `majority` means an answer has more than half the votes; `plurality` means it leads without a majority. A `tie` means the top two are level. The terminal image in Guide details shows a separate poll using one model for all three seats.
 
-Here all three chose `node:test`, on both models, and gave the same reason: it ships with Node and adds no dependency. `/view` opens each full answer. A participant whose vote names none of the options is asked again, with the options quoted.
+Here all three chose `node:test`, on both models, and gave the same reason: it ships with Node and adds no dependency. `/views` opens each full answer. A participant whose vote names none of the options is asked again, with the options quoted.
 
 ## Declare a council roster
 
@@ -84,7 +84,7 @@ The `reader` member finished without answering the question. Its whole answer wa
 Yes. `index.test.js` tests `add(2, 2) === 4`. The smallest test is a single assertion that calls `add` with two inputs and checks the expected result; the existing test already does this.
 ```
 
-A council does not hide a weak member. `/view` shows each member's answer beside the synthesis, so you can see that this verdict rests on one member's reading.
+A council does not hide a weak member. `/views` shows each member's answer beside the synthesis, so you can see that this verdict rests on one member's reading.
 
 `--synthesis vote` tallies the members' votes instead, and `none`, the default, returns each answer as it is. `--rounds 2` or `3` shows each member the others' previous answers before it answers again. `--deadline 90s` stops a member that runs too long, and the council returns the rest marked partial.
 

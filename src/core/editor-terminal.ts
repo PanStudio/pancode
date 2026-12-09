@@ -3,7 +3,7 @@
 
 /**
  * Pure editor-terminal detection shared by the workspace launcher, `pancode doctor`,
- * dock toggles, `/view`, and image/opener paths.
+ * dock toggles, `/views`, and image/opener paths.
  *
  * Inside an editor's integrated terminal (VS Code family, JetBrains, Zed), a bare
  * `pancode` runs the plain TUI without taking over the pane with herdr.
@@ -55,5 +55,5 @@ export function detectEditorTerminal(
  * because PanCode runs inside an editor's integrated terminal.
  */
 export function editorTerminalPanesHint(editor: EditorTerminal): string {
-	return `panes stay off in ${editor.name}; use \`/view\` or set \`${EDITOR_TERMINAL_PANES_SETTING}: true\` (restart)`;
+	return `panes stay off in ${editor.name}; use \`/views\` or set \`${EDITOR_TERMINAL_PANES_SETTING}: true\` (restart)`;
 }

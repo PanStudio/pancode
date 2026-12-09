@@ -19,7 +19,7 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
  * the operator can read (one line is enough).
  *
  * Placement: gateway. The gateway propagates `details.kind` and `details.paths`
- * from this result unchanged so `/view` still lists the document. The agent-tool
+ * from this result unchanged so `/views` still lists the document. The agent-tool
  * adapter then sets an event's `details.kind` to the result kind ("ok"), so a
  * reader of tool events takes the artifact's kind from the call's arguments.
  * The write is an atomic publish (temp file, fsync, rename) so a failed write

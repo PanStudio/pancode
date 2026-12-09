@@ -43,7 +43,7 @@ export function appendNotice(
 	} else {
 		const mark = level === "info" && /^\S+ cancelled\b/u.test(normalized) ? "cancelled" : NOTICE_MARKS[level];
 		sink.appendReplayBlock((width, _detail, unbounded) => {
-			// A reminder keeps its own one-row gist; /view keeps every token whole.
+			// A reminder keeps its own one-row gist; /views keeps every token whole.
 			const whole = unbounded === true || (source === "reminder" && width >= 8);
 			const text = whole ? normalized : cutWideTokens(normalized, noticeRoom(width, source));
 			return renderNoticeRow(text, mark, width, source, unbounded === true);
@@ -99,7 +99,7 @@ interface WrappedWords {
 
 /**
  * Words packed greedily at spaces: `firstRoom` cells on the first row, `restRoom` after. A word wider than its row
- * is the only thing cut, with `…`; `whole` (/view) breaks it across rows instead so nothing is lost.
+ * is the only thing cut, with `…`; `whole` (/views) breaks it across rows instead so nothing is lost.
  */
 function wrapWords(text: string, firstRoom: number, restRoom: number, whole: boolean): WrappedWords {
 	const rows: string[] = [];
@@ -209,7 +209,7 @@ function wrapCommandLine(line: string, width: number, shared: ValueColumn | null
 
 /**
  * A multi-line command reply as a report card. Compact keeps the counter head. Standard draws the label table with
- * each value wrapped inside its value column; Detailed and /view keep the producer's own layout, wrapped the same way.
+ * each value wrapped inside its value column; Detailed and /views keep the producer's own layout, wrapped the same way.
  */
 function renderCommandReport(report: TranscriptReport, width: number, style: OutputStyle = "standard", whole = false) {
 	if (!tierPolicy(style).evidence && !whole) return renderTranscriptReport(report, width, style, false);
@@ -233,7 +233,7 @@ function renderCommandReport(report: TranscriptReport, width: number, style: Out
 			cut ||= wrapped.cut;
 			for (const row of wrapped.rows) lines.push(...cardRows(row, safeWidth, failure, "body"));
 		}
-		if (cut) lines.push(...cardRows(`${GLYPH.ellipsis} /view for all`, safeWidth, failure, "commandHint"));
+		if (cut) lines.push(...cardRows(`${GLYPH.ellipsis} /views for all`, safeWidth, failure, "commandHint"));
 		return lines;
 	}
 	const clean = (text: string) => sanitizeCallTargetText(redactUrlCredentials(text));
@@ -262,7 +262,7 @@ function renderCommandReport(report: TranscriptReport, width: number, style: Out
 	if (remaining > 0 || clipped)
 		lines.push(
 			...cardRows(
-				`${GLYPH.ellipsis} ${remaining > 0 ? `${remaining} more ${GLYPH.sep} ` : ""}Detailed or /view for all`,
+				`${GLYPH.ellipsis} ${remaining > 0 ? `${remaining} more ${GLYPH.sep} ` : ""}Detailed or /views for all`,
 				safeWidth,
 				failure,
 				"commandHint",

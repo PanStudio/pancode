@@ -262,13 +262,13 @@ export function selectContextualMoment(
 
 		// 4. First settled turn with >= 3 tool calls
 		const last = state.agent.lastTurn;
-		if (last !== null && last.toolCount >= TOOLS_MOMENT_MIN_CALLS && eligible("moment:first-tools", ["/view"])) {
+		if (last !== null && last.toolCount >= TOOLS_MOMENT_MIN_CALLS && eligible("moment:first-tools", ["/views"])) {
 			const text =
 				width >= 96
-					? "/view inspects recorded tool calls and full outputs"
+					? "/views inspects recorded tool calls and full outputs"
 					: width >= 80
-						? "/view inspects tool calls and outputs"
-						: "/view inspects tool calls";
+						? "/views inspects tool calls and outputs"
+						: "/views inspects tool calls";
 			return { id: "moment:first-tools", text };
 		}
 	}

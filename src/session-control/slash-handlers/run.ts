@@ -172,7 +172,7 @@ async function runAttributed(
 			progressBus?.emit("run.progressed", { runId: handle.runId, agentId: request.agentId, event });
 		}
 		const receipt = await handle.finalPromise;
-		const view = `/view dispatch:${handle.runId}`;
+		const view = `/views dispatch:${handle.runId}`;
 		if (receipt.outcome === "canceled") {
 			const why = workerFailureHeadline(receipt.outcomeDetail) ?? "cancelled at your request";
 			// A cancel removes an idle worktree but keeps one holding work, which nothing else on screen says.
@@ -200,7 +200,7 @@ async function runAttributed(
 		const msg = err instanceof Error ? err.message : String(err);
 		if (admission === "started" && runId !== null) {
 			// The run began, so it has a record to inspect; this is its failure, not a refusal to start.
-			notice("error", `${request.agentId} failed: ${msg} · /view dispatch:${runId}`);
+			notice("error", `${request.agentId} failed: ${msg} · /views dispatch:${runId}`);
 		} else if (err instanceof AdmissionCanceledError) {
 			notice("info", `${request.agentId} cancelled before it started, so nothing ran`);
 		} else {

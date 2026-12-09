@@ -453,7 +453,7 @@ export function ledgerTail(
 			? ""
 			: `${toolMeta(SEP)}${yellow(sanitizeCallTargetText(`blocked ${blockedHosts}; to admit: ${blockedGrant}`))}`;
 	// An offloaded result says where the rest is, not what its path is: the
-	// path is a 64-hex name that wrapped a row across three, and /view and the
+	// path is a 64-hex name that wrapped a row across three, and /views and the
 	// full body's footer state it.
 	// A command that printed nothing has no fuller output to point at, even when its empty result was filed.
 	const offloadPath = executed && !printedNothing(finished) ? offloadPathOf(finished) : null;
@@ -464,7 +464,7 @@ export function ledgerTail(
 				? ""
 				: offloadFileMissing(finished)
 					? toolMeta(`${SEP}full output gone after the 14-day retention sweep`)
-					: toolMeta(`${SEP}full output${SEP}/view`),
+					: toolMeta(`${SEP}full output${SEP}/views`),
 	};
 }
 

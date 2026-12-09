@@ -315,7 +315,7 @@ export function createTaskNudgeRegistration(options: CreateTaskNudgeRegistration
 			return [
 				// Row 162, fleet design 4.3: an undeclared turn is carried onward; on a declared one the host seals the fact.
 				{ kind: "request_continuation", message, note: namedTasksNote("open", openTasks(board)), fact: "open_task" },
-				// Bookkeeping for the model: the ledger keeps it for /view, the operator's transcript shows no row. A declared turn
+				// Bookkeeping for the model: the ledger keeps it for /views, the operator's transcript shows no row. A declared turn
 				// is over, so it gets none: the sealed fact and the next turn's board digest carry the open tasks.
 				...(input.metadata?.completionState === undefined
 					? [{ kind: "inject_reminder", message, severity: "warn", audience: "model" } as const]

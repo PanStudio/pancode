@@ -413,7 +413,7 @@ export type ReplayBlockRenderer = (
 
 /**
  * Every entry and action carries the time it happened (`at`): the event's time
- * live, the ledger entry's on replay. `/view` states each one's age from it.
+ * live, the ledger entry's on replay. `/views` states each one's age from it.
  */
 export type TranscriptEntry =
 	| { role: "user"; text: string; at: number; status?: () => UserTurnStatus; origin?: string; queued?: true }

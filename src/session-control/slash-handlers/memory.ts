@@ -100,7 +100,7 @@ export const MEMORY_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 	},
 	{
-		name: "view",
+		name: "views",
 		rank: 2,
 		acp: false,
 		description: "Browse session artifacts and verify run records",
@@ -115,7 +115,7 @@ export const MEMORY_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			},
 		},
 		fromArgs(parsed) {
-			if (parsed.error) return { kind: "usage-error", command: "view", reason: parsed.error };
+			if (parsed.error) return { kind: "usage-error", command: "views", reason: parsed.error };
 			if (parsed.subcommand === "verify") {
 				const runId = parsed.positionals[0] ?? "";
 				return { kind: "view-verify", runId };

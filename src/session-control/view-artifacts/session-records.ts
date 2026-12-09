@@ -336,7 +336,7 @@ export class MessagePathArtifactProvider implements ArtifactProvider {
 	async list(): Promise<ViewArtifact[]> {
 		const sessionId = this.deps.sessionMeta?.id;
 		if (!sessionId) return [];
-		// The journal loader reaches run records and dispatch; the /view list loads it only when opened.
+		// The journal loader reaches run records and dispatch; the /views list loads it only when opened.
 		const { loadSessionTelemetrySourceAsync } = await import("../../domains/telemetry/index.js");
 		const source = await loadSessionTelemetrySourceAsync(this.deps.stateDir, sessionId);
 		if (source === null) return [];

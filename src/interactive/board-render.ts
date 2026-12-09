@@ -52,7 +52,7 @@ export function paintBoardRow(row: BoardPanelRow): string {
 	return row.spans.map((span) => theme.fg(span.role, span.text)).join("");
 }
 
-/** A board document painted with the TUI theme at `width`: `/view`'s board preview and text export. */
+/** A board document painted with the TUI theme at `width`: `/views`'s board preview and text export. */
 export function renderBoardDocument(document: BoardViewDocument, width: number): string[] {
 	return layoutBoardDocument(document, width).map(paintBoardRow);
 }

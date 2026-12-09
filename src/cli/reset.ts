@@ -25,7 +25,7 @@ empty roots are recreated so the next run has somewhere to write.
 
 Levels (name at least one; combinable except --all):
   --state       state root only. Holds every session transcript, so a
-                reset is the end of resume, /view, and the telemetry behind them.
+                reset is the end of resume, /views, and the telemetry behind them.
                 Owned background services are stopped and removed first.
   --data        data root only: memory, the project store and vendored tools
                 (durable products)
@@ -46,7 +46,7 @@ Safety:
 `;
 
 const ROOT_NOTES = {
-	state: "State holds every session transcript and telemetry journal; resume and /view lose their history.",
+	state: "State holds every session transcript and telemetry journal; resume and /views lose their history.",
 	data:
 		"Data holds memory, the project store and vendored tools; stored blobs and records are not recoverable, and the tools have to be downloaded again.",
 	settings: "Settings return to their defaults.",

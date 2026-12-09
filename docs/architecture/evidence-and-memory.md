@@ -2,7 +2,7 @@
 
 The [proactive memory guide](../guide/proactive-memory.md) explains when memory is offered and restored.
 
-PanCode treats run claims and agent lessons as structured artifacts to support reproducibility and scientific provenance. A finished run's evidence is its sealed telemetry scope: when a dispatched run settles, the run's journal owner assesses it and journals an `evidence.assessed` record after `run.settled` and before `run.sealed`, so the seal covers the assessment. There is no evidence directory to build and no evidence index; every reader reads the read model's run DTO. Long-term memory records are local and evidence-linked, and only an approved record reaches prompt selection. Approval comes from the operator, either through `memory approve` or by stating the memory in their own words, or from the narrow repository-knowledge gate described below. Proactive task memory is a separate tier that runs by default on session task banks, and its model-tier reminders can propose durable records whose approval remains governed separately. Use the TUI [`/view`](observability.md#view) command for interactive inspection of runs, dispatch output, durable tool output, compaction summaries, and session accountability before citing evidence.
+PanCode treats run claims and agent lessons as structured artifacts to support reproducibility and scientific provenance. A finished run's evidence is its sealed telemetry scope: when a dispatched run settles, the run's journal owner assesses it and journals an `evidence.assessed` record after `run.settled` and before `run.sealed`, so the seal covers the assessment. There is no evidence directory to build and no evidence index; every reader reads the read model's run DTO. Long-term memory records are local and evidence-linked, and only an approved record reaches prompt selection. Approval comes from the operator, either through `memory approve` or by stating the memory in their own words, or from the narrow repository-knowledge gate described below. Proactive task memory is a separate tier that runs by default on session task banks, and its model-tier reminders can propose durable records whose approval remains governed separately. Use the TUI [`/views`](observability.md#view) command for interactive inspection of runs, dispatch output, durable tool output, compaction summaries, and session accountability before citing evidence.
 
 Source of truth: `src/domains/evidence/`, `src/domains/memory/`, `src/domains/claims/`, [evidence.ts](../../src/cli/evidence.ts), [memory.ts](../../src/cli/memory.ts), and [claims.ts](../../src/cli/claims.ts). The journal, seal and bundle format are specified in [Telemetry](telemetry.md#evidence).
 
@@ -103,7 +103,7 @@ A run's evidence is its run scope:
 └── bundle.json       written by the seal
 ```
 
-The sealed scope directory is a self-contained bundle that verifies with only its own files; see [Seals and bundles](telemetry.md#seals-and-bundles). Tool facts are `tool.settled` records and the journal is the transcript of what the run did. `/view` accountability views, `pancode evidence`, ACP's evidence-ready notice and the GUI evidence view all read the read model's run DTO over this directory. A run whose seal verifies is read through its assessment; a run whose scope is unsealed reads as not yet evidence, and a run whose seal fails reads as a `run-seal` warning.
+The sealed scope directory is a self-contained bundle that verifies with only its own files; see [Seals and bundles](telemetry.md#seals-and-bundles). Tool facts are `tool.settled` records and the journal is the transcript of what the run did. `/views` accountability views, `pancode evidence`, ACP's evidence-ready notice and the GUI evidence view all read the read model's run DTO over this directory. A run whose seal verifies is read through its assessment; a run whose scope is unsealed reads as not yet evidence, and a run whose seal fails reads as a `run-seal` warning.
 
 When a run was chained (pipeline), composed with a persona override, or escalated for a permission, `pancode evidence inspect` prints those facts as a `provenance:` block. Pipeline and persona facts come from the sealed assessment and escalation counts from `run.settled`, never from the mutable run ledger. The block is printed only for a run whose seal verifies.
 
@@ -267,7 +267,7 @@ their detailed facts remain in the run's journal and objects.
 status is turned into words. Every operator surface prints from it, so the
 same canonical input renders the same verdict on the dispatch run line, in a
 monitor block, under `pancode evidence inspect`, on the
-Fleet Runs board, in the `/view` run details, and on the ACP wire.
+Fleet Runs board, in the `/views` run details, and on the ACP wire.
 
 The compact human body has five fixed clauses in a fixed order and answers the
 four operator questions without record internals. `evidence inspect` prints it
@@ -277,7 +277,7 @@ after `trust:`, and the dispatch tool quotes it as `trust="..."`:
 sealed; grounded by host-verification; not independently reviewed; context recorded; completion evidenced
 ```
 
-Run-record headers (the `/view` run details and `pancode fleet view`)
+Run-record headers (the `/views` run details and `pancode fleet view`)
 add the verdict tier under one versioned label:
 
 ```text
@@ -300,7 +300,7 @@ review or verifier run whose own conforming verdict was `fail` reads
 it judged, which is its finding. An answer the run's contract rejected, a pass
 the grade lowered, and a verifier `fail` whose failed checks could not run
 still read `recorded validation failed`, as do `evidence inspect`, the monitor
-status and `/view`, which do not pass the verdict. Every
+status and `/views`, which do not pass the verdict. Every
 `unknown` and `absent` state prints as such, so what remains unknown is
 part of the line, never an omission.
 

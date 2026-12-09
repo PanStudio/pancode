@@ -52,7 +52,7 @@ const WELCOME_TAGLINES = [
 	SHOW_AROUND_TAGLINE,
 	"Ask Panos how to use or extend PanCode.",
 	"Ask Panos to explain code before you change it.",
-	"/view shows every tool call and its full output.",
+	"/views shows every tool call and its full output.",
 	"/model switches the chat model.",
 	"/rewind undoes file changes.",
 	"/usage shows activity, accounts and model use.",

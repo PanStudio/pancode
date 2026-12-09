@@ -118,7 +118,7 @@ Then ask for one change with a finish line, such as the test that must pass:
 
 > The test in tests/test_solver.py fails. Make the smallest fix, run the tests, show me the diff, and tell me anything you could not verify.
 
-`/view` shows the evidence for the change, `/usage` what it cost, and `/rewind` restores your files from the snapshot taken before it. The same task runs from a script, which prints the answer and exits with a status your CI can read:
+`/views` shows the evidence for the change, `/usage` what it cost, and `/rewind` restores your files from the snapshot taken before it. The same task runs from a script, which prints the answer and exits with a status your CI can read:
 
 ```sh
 pancode run --read-only "Summarize this repository and how to run its tests."

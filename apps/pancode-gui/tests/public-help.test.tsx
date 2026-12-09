@@ -79,7 +79,7 @@ test("Help prints the terminal's Alt chords and every terminal name the app answ
 	const commands = helpContent("", "guide").sections.find((match) => match.section.id === "commands");
 	assert.ok(commands);
 	const terms = commands.entries.map((entry) => entry.term).join(" ");
-	for (const name of ["/btw [question]", "/draft [request]", "/reload", "/view", "/trust", "/restart"])
+	for (const name of ["/btw [question]", "/draft [request]", "/reload", "/views", "/trust", "/restart"])
 		assert.ok(terms.includes(name), `${name} is missing from the command reference`);
 	const html = renderToStaticMarkup(<HelpEntries match={commands} bundledDocsPath="/installed/pancode/docs" />);
 	assert.match(html, /\/panes/u);

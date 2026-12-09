@@ -415,7 +415,7 @@ function displayEmbeddedPaths(text: string, cwd: string): string {
 	});
 }
 
-/** Invocation intent stays visible in every style; /view retains the complete arguments and output. */
+/** Invocation intent stays visible in every style; /views retains the complete arguments and output. */
 export function renderToolPreview(
 	wire: ToolExecutionStart | ToolExecutionFinished,
 	width: number,
@@ -486,7 +486,7 @@ export function renderToolPreview(
 		settledStatus(finished) === "ok"
 	) {
 		delete args.command;
-		rows.push(...cardRows(toolMeta(`full command${SEP}/view`), width, false));
+		rows.push(...cardRows(toolMeta(`full command${SEP}/views`), width, false));
 	}
 	const expanded = isRecord(args.edits) ? { ...args, ...args.edits, edits: undefined } : args;
 	rows.push(
@@ -614,7 +614,7 @@ export function renderToolPreview(
 		const tailStatesRefusal = refusal !== undefined && blockReasonClause(refusal) === refusal.replace(/\.$/u, "");
 		let text = refusal && tailStatesRefusal ? withoutLeadingLine(told, refusal) : told;
 		if (finished?.outcome !== undefined) {
-			// A person's own denial needs no account back; the tail says it, and /view keeps what the model read.
+			// A person's own denial needs no account back; the tail says it, and /views keeps what the model read.
 			text =
 				refusal !== undefined && DENIED_AT_PROMPT.test(refusal)
 					? ""
@@ -660,7 +660,7 @@ export function renderToolPreview(
 		}
 		// Guidance middleware attached for the model is not the tool's output and asks
 		// nothing of the operator: Detailed states it as one toolMeta row, Standard leaves
-		// it out, and /view keeps the result as the model read it.
+		// it out, and /views keeps the result as the model read it.
 		if (notes.length > 0 && detail.provenance) {
 			const more = notes.length > 1 ? `${SEP}+${notes.length - 1} more` : "";
 			rows.push(
@@ -695,7 +695,7 @@ const JUDGE_MODEL_LINES: ReadonlyArray<string> = [
 
 /**
  * A judge refusal as the operator reads it: the judge's reason, first, without the instructions to the model that
- * pushed it behind `… earlier lines`. /view keeps what the model read.
+ * pushed it behind `… earlier lines`. /views keeps what the model read.
  */
 function judgeRefusalForOperator(text: string, refusal: string | undefined): string {
 	if (refusal === undefined || !JUDGE_REFUSAL_HEAD.test(refusal)) return text;
@@ -709,7 +709,7 @@ function judgeRefusalForOperator(text: string, refusal: string | undefined): str
 /**
  * The operator's view of a model-only note: no ledger entry ids and nothing
  * from the first diagnostic marker on, so a truncated digest never reaches the
- * transcript (flywheel F-Q3). /view keeps the note as the model read it.
+ * transcript (flywheel F-Q3). /views keeps the note as the model read it.
  */
 function operatorNoteText(note: string): string {
 	const bare = note.replace(/\[[a-z]{1,4}-[\w-]+\]\s*/gu, "");

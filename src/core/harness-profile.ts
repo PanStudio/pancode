@@ -31,7 +31,7 @@ export interface HarnessProfile {
 	version: 1;
 	/** Guidance lessons by id: how often each was shown and when last. */
 	lessons: Record<string, HarnessProfileLesson>;
-	/** Features the operator used themselves, such as "/view", "!" or "@". */
+	/** Features the operator used themselves, such as "/views", "!" or "@". */
 	features: Record<string, number>;
 	/** First and last ISO timestamps per recorded feature; absent until a feature is first used. */
 	featureTimes?: Record<string, HarnessFeatureTiming>;

@@ -156,7 +156,7 @@ export interface WorkerEntryRenderOptions {
 	detail?: TranscriptDetailPolicy;
 	terminalRows?: number;
 	/**
-	 * Inspect the card whole, as `/view` and `/export` do: the detailed card with
+	 * Inspect the card whole, as `/views` and `/export` do: the detailed card with
 	 * every budget lifted and the answer exactly as the run returned it.
 	 */
 	unbounded?: boolean;
@@ -244,7 +244,7 @@ function compactCouncilHint(
 		return layout.cells.some((cell) => cell.slot === "ellipsis");
 	});
 	if (!cut) return null;
-	return `${actionKeyLabel("pancode.output.cycle") ?? "/view"} shows the answers`;
+	return `${actionKeyLabel("pancode.output.cycle") ?? "/views"} shows the answers`;
 }
 
 /**
@@ -422,13 +422,13 @@ function attemptLines(entry: WorkerEntryState, width: number): string[] {
 	);
 }
 
-/** The failure's receipt words, for `/view`: the run row already leads with the reason a person acts on. */
+/** The failure's receipt words, for `/views`: the run row already leads with the reason a person acts on. */
 function inspectFailureLines(entry: WorkerEntryState, width: number): string[] {
 	const first = (entry.result?.failureMessage?.split("\n", 1)[0] ?? "").trim();
 	return first.length === 0 ? [] : railLines(`${GLYPH.error} ${first}`, "error", width);
 }
 
-/** `/view` keeps the record's own validation wording and its claimant, which the transcript rows put in plain words. */
+/** `/views` keeps the record's own validation wording and its claimant, which the transcript rows put in plain words. */
 function inspectQualityLines(entry: WorkerEntryState, width: number): string[] {
 	const result = entry.result;
 	if (result === undefined || isPending(entry) || isStopping(result)) return [];
@@ -437,7 +437,7 @@ function inspectQualityLines(entry: WorkerEntryState, width: number): string[] {
 	const checkerCaveat = typeof result.checkerVerdict === "string" ? result.checkerVerdict : undefined;
 	const why =
 		grounding.state === "failed" && (result.validationFailure ?? checkerCaveat) !== undefined
-			? `: ${result.validationFailure ?? checkerCaveat} ${GLYPH.sep} /view dispatch:${entry.runId}`
+			? `: ${result.validationFailure ?? checkerCaveat} ${GLYPH.sep} /views dispatch:${entry.runId}`
 			: "";
 	return railLines(`quality ${validationClause({ validationGrounding: grounding })}${why}`, "body", width);
 }
@@ -850,7 +850,7 @@ function checkWords(entry: WorkerEntryState): string | null {
 }
 
 /**
- * The settled facts row: what changed, whether a check ran, the calls and the tokens. `/view` adds the exit status,
+ * The settled facts row: what changed, whether a check ran, the calls and the tokens. `/views` adds the exit status,
  * the context and the result contract the transcript states by presenting a conforming answer.
  */
 function factsRow(entry: WorkerEntryState, inspect: boolean): string[] {
@@ -923,7 +923,7 @@ function trailRows(entry: WorkerEntryState, limit: number, width: number): strin
 	const rows = shown.map(({ text, count }) => (count > 1 ? `${text} ${GLYPH.times}${count}` : text));
 	if (earlier > 0)
 		rows.push(
-			`${GLYPH.ellipsis} ${earlier} earlier ${earlier === 1 ? "call" : "calls"}${SEPARATOR}/view dispatch:${entry.runId}`,
+			`${GLYPH.ellipsis} ${earlier} earlier ${earlier === 1 ? "call" : "calls"}${SEPARATOR}/views dispatch:${entry.runId}`,
 		);
 	return rows.flatMap((row) => railLines(`${GLYPH.phaseTool} ${row}`, "body", width));
 }
@@ -941,21 +941,21 @@ interface CardContext {
 	identityWidth: number | undefined;
 }
 
-/** Rail line naming each member's `/view dispatch:<runId>` command so the operator can open any answer (#86). */
+/** Rail line naming each member's `/views dispatch:<runId>` command so the operator can open any answer (#86). */
 function councilMemberOpenLines(entry: WorkerEntryState, width: number): string[] {
 	if (!isSynthesis(entry) || isPending(entry)) return [];
 	const report = parseCouncilReport(entry.text);
 	if (report === null) return [];
 	const items = report.members
 		.filter((member) => !isCouncilSeatNotRun(member) && member.runId.length > 0)
-		.map((member) => `${sanitizeCallTargetText(member.label)}: /view dispatch:${member.runId}`);
+		.map((member) => `${sanitizeCallTargetText(member.label)}: /views dispatch:${member.runId}`);
 	if (items.length === 0) return [];
 	return railLines(`members ${items.join(SEPARATOR)}`, "annotation", width);
 }
 
 /**
  * A worker as its run row and the rows its tier adds. Under a dispatch header the row nests two cells in and states
- * the run; the header above it carries the counts. A lone card (`/run`, a helper under another call, `/view`)
+ * the run; the header above it carries the counts. A lone card (`/run`, a helper under another call, `/views`)
  * adds its settled facts row, route row, answer and trail by tier.
  */
 function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
@@ -987,7 +987,7 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 		entry.council !== undefined ? (text: string) => councilLabelText(theme, text, entry.council?.color) : undefined;
 	const budget = (limit: number) => (inspect ? Number.POSITIVE_INFINITY : previewBudget(limit, ctx.terminalRows));
 	const synthesisBody = isSynthesis(entry) && !pending && !outcomes;
-	const reference = detailed || synthesisBody ? `/view dispatch:${entry.runId}` : "/view";
+	const reference = detailed || synthesisBody ? `/views dispatch:${entry.runId}` : "/views";
 	const answerRows =
 		(!pending || inspect) &&
 		(needsInput || synthesisBody || policy.workerRows > 0) &&
@@ -1035,7 +1035,7 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 		...(entry.result?.resultUnavailable ? railLines("result unavailable", "warning", width) : []),
 		...(!outcomes && entry.droppedLines
 			? railLines(
-					`${GLYPH.ellipsis} ${entry.droppedLines} earlier lines unavailable here${SEPARATOR}/view dispatch:${entry.runId}`,
+					`${GLYPH.ellipsis} ${entry.droppedLines} earlier lines unavailable here${SEPARATOR}/views dispatch:${entry.runId}`,
 					"body",
 					width,
 				)

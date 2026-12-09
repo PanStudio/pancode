@@ -119,7 +119,7 @@ export class SafetyAuditArtifactProvider implements ArtifactProvider {
 		if (!sessionId) return [];
 		let source: SessionSource | null;
 		try {
-			// The journal loader reaches run records and dispatch; the /view list loads it only when opened.
+			// The journal loader reaches run records and dispatch; the /views list loads it only when opened.
 			const { loadSessionTelemetrySourceAsync } = await import("../../domains/telemetry/index.js");
 			source = await loadSessionTelemetrySourceAsync(this.deps.stateDir, sessionId);
 		} catch {

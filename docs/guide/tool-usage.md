@@ -19,7 +19,7 @@ the tool:
   [Operator tool allowlists](commands-and-modes.md#operator-tool-allowlists-in-interactive-sessions).
 - A cut result ends with one notice that says how much was shown and how to
   read the next part.
-- `/view` browses what the tools produced: the transcript, tool output, finished
+- `/views` browses what the tools produced: the transcript, tool output, finished
   runs and evidence. A cut result stays readable there in full.
 - What a call may do without asking is in
   [Sandbox and safety](sandbox-and-safety.md).

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { BOARD_VIEW_LIMITS, BOARD_VIEW_SCHEMA, type BoardViewDocument } from "./board-view.js";
 
-/** One view the board can show, so the dock, `/view` and the GUI read every view the same way. */
+/** One view the board can show, so the dock, `/views` and the GUI read every view the same way. */
 export interface BoardViewSource {
 	/** Stable across sessions: the view's word (`data`). */
 	id: string;

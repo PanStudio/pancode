@@ -77,7 +77,7 @@ export function panesModeFinding(
 			return {
 				ok: true,
 				name,
-				detail: `plain; bare \`pancode\` stays in this terminal (${eligibility.reason}); use \`/view\`, or set \`${EDITOR_TERMINAL_PANES_SETTING}: true\` (restart)`,
+				detail: `plain; bare \`pancode\` stays in this terminal (${eligibility.reason}); use \`/views\`, or set \`${EDITOR_TERMINAL_PANES_SETTING}: true\` (restart)`,
 			};
 		}
 		return { ok: true, name, detail: `plain; bare \`pancode\` stays in this terminal (${eligibility.reason})` };

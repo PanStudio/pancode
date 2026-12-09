@@ -361,7 +361,7 @@ export function cloneRunToolBudgetEnvelope(value: unknown): RunToolBudgetEnvelop
 
 /**
  * The run's tool-call limit as a person reads it: how many calls it was planned for and where PanCode stops it. The
- * recipe policy, the request and the reason codes stay in `/view` and `pancode fleet view`, which keep them whole.
+ * recipe policy, the request and the reason codes stay in `/views` and `pancode fleet view`, which keep them whole.
  */
 export function budgetLimitWords(envelope: RunToolBudgetEnvelope): string {
 	if (envelope.enforcement.classification === "external-one-shot") {

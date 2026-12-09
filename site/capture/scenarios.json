@@ -1441,7 +1441,7 @@
 		},
 		{
 			"id": "stills-verify",
-			"summary": "a live turn in a project with the temperature-calibration example under examples/: verify and a table, the check in /view, then an approval card for git push",
+			"summary": "a live turn in a project with the temperature-calibration example under examples/: verify and a table, the check in /views, then an approval card for git push",
 			"title": "Verify, view and approval stills",
 			"live": true,
 			"stillsOnly": true,
@@ -1501,7 +1501,7 @@
 					"pause": 2
 				},
 				{
-					"type": "/view",
+					"type": "/views",
 					"delay": 20
 				},
 				{
@@ -1584,9 +1584,9 @@
 					"caption": "The declared test check through verify, exit 0, then the reference temperatures read from the test file."
 				},
 				"tui-view-result": {
-					"label": "/view",
-					"alt": "Terminal /view with the checked test row selected under Diffs & checks: the preview shows the check allowed by you for the session, check test, cwd examples/temperature-calibration, exit 0 with 20 lines of output, a note that the operator approved this call once and that test runners run without asking for the rest of the session, and the start of the npm test output; the list also holds board views, transcript details, message delivery, accountability and prompt manifests, 1–8 of 33 artifacts.",
-					"caption": "/view: the recorded check, with its working directory, exit status and output."
+					"label": "/views",
+					"alt": "Terminal /views with the checked test row selected under Diffs & checks: the preview shows the check allowed by you for the session, check test, cwd examples/temperature-calibration, exit 0 with 20 lines of output, a note that the operator approved this call once and that test runners run without asking for the rest of the session, and the start of the npm test output; the list also holds board views, transcript details, message delivery, accountability and prompt manifests, 1–8 of 33 artifacts.",
+					"caption": "/views: the recorded check, with its working directory, exit status and output."
 				},
 				"tui-approval-effect": {
 					"label": "Approval",

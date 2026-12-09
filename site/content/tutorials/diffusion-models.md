@@ -32,7 +32,7 @@ The runtime lists `mercury-3`, its default, `mercury-2.5`, `mercury-2`, and `mer
 
 In the terminal, each update from the model carries the whole answer so far. PanCode replaces the visible text on every frame instead of appending to it, and dims the part that is still changing. There is no progress gauge.
 
-Tool calls, permission cards, `/view`, and run records work as they do with any chat model. Headless runs, workers, the desktop app, and editors connected over ACP receive an ordinary stream of text.
+Tool calls, permission cards, `/views`, and run records work as they do with any chat model. Headless runs, workers, the desktop app, and editors connected over ACP receive an ordinary stream of text.
 
 ## Where it fits
 

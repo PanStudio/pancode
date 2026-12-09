@@ -102,7 +102,7 @@ function renderErrorSegmentLines(seg: ErrorSegment, width: number, unbounded: bo
 			for (const wrapped of wrapTextWithAnsi(row, width)) out.push(`${SECONDARY()}${wrapped}${RESET}`);
 		return out;
 	}
-	// The row's ✗ already says it failed; `✗ [error] cannot load…` said it twice in the store's own marker. /view keeps it.
+	// The row's ✗ already says it failed; `✗ [error] cannot load…` said it twice in the store's own marker. /views keeps it.
 	const shown = unbounded
 		? providerErrorEvidence(seg.text)
 		: presentProviderError(seg.text, { remedyStated: seg.route !== undefined && seg.route !== null }).replace(

@@ -280,11 +280,11 @@ function detailSection(
 	if (lastKept !== undefined && nextRow !== undefined && /^\s/u.test(stripPaint(nextRow)) && nextRow.trim().length > 0) {
 		kept[kept.length - 1] = cutRowWithEllipsis(lastKept, width);
 	}
-	// Pointers drop whole from the end rather than cut, so a `/view` never shows a run id it cannot be typed from.
-	// A plan is not a dispatch record; Enter opens its steps, not /view dispatch:<id>.
-	const where = [`${hidden} more rows`, "[Enter] detail", ...(detail.plan ? [] : [`/view dispatch:${detail.runId}`])];
+	// Pointers drop whole from the end rather than cut, so a `/views` never shows a run id it cannot be typed from.
+	// A plan is not a dispatch record; Enter opens its steps, not /views dispatch:<id>.
+	const where = [`${hidden} more rows`, "[Enter] detail", ...(detail.plan ? [] : [`/views dispatch:${detail.runId}`])];
 	const fits = (): boolean => visibleWidth(`${GLYPH.ellipsis} ${where.join(sep)}`) <= width;
-	// The /view handle is the only way to the rows a narrow board cut, so the count shortens and Enter goes first.
+	// The /views handle is the only way to the rows a narrow board cut, so the count shortens and Enter goes first.
 	if (!fits() && where.length > 2) where.splice(1, 1);
 	if (!fits()) where[0] = `${hidden} more`;
 	if (!fits() && where.length > 1) where.shift();

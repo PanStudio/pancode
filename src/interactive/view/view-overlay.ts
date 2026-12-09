@@ -259,7 +259,7 @@ function initialViewSelection(artifacts: ReadonlyArray<ViewArtifact>, initialFil
 	if (!first) return 0;
 	let selected = first;
 	// Unfiltered, the list leads with the board, which most sessions never fill: start on the newest tool call, since
-	// reading a call's output is what `/view` is opened for. Diffs and checks, when a session has them, still lead.
+	// reading a call's output is what `/views` is opened for. Diffs and checks, when a session has them, still lead.
 	if (initialFilter.trim().length === 0 && first.category === "board") {
 		selected = ordered.find((artifact) => artifact.category === "transcript" && artifact.toolName !== undefined) ?? first;
 	}
@@ -542,7 +542,7 @@ export class ViewOverlayView implements Component {
 	}
 
 	private escClearsFilter(): boolean {
-		// E-13: a filter given with /view <text> is a layer too; the first Esc clears it.
+		// E-13: a filter given with /views <text> is a layer too; the first Esc clears it.
 		return this.filterText.length > 0;
 	}
 
@@ -1230,7 +1230,7 @@ export function openViewOverlay(
 		maxHeight: VIEW_OVERLAY_MAX_HEIGHT,
 		margin: VIEW_OVERLAY_MARGIN,
 		markerId: "view",
-		title: "View",
+		title: "Views",
 		footerHint: (innerWidth) => view.getHint(innerWidth),
 	});
 	view.refresh();

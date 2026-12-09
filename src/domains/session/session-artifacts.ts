@@ -47,7 +47,7 @@ interface IndexedArtifact extends SessionArtifact {
 /**
  * Fold durable tool-result facts into the files produced in one active-path
  * session. This function never stats or reads a path; missing files remain
- * visible facts and are handled by the `/view workspace` loader.
+ * visible facts and are handled by the `/views workspace` loader.
  */
 export function foldSessionArtifacts(
 	entries: ReadonlyArray<unknown>,

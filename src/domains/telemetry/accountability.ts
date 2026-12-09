@@ -3,7 +3,7 @@
 /**
  * Accountability read model. A pure fold over runs' journaled assessments (#434) that yields a rolling
  * first-pass-success rate and a failure-cause tag histogram. It recomputes nothing: each run's assessment was judged
- * when the run settled and sealed with it. The `/view` accountability page and `pancode usage` surface it.
+ * when the run settled and sealed with it. The `/views` accountability page and `pancode usage` surface it.
  */
 
 import { FAILURE_CAUSE_TAGS } from "../../core/telemetry/trust-vocabulary.js";

@@ -150,7 +150,7 @@ const adapters = new Set([
 	"src/domains/dispatch/index.ts",
 	// V1 read-only collectives view contract; never imports the AgentLedger writer (spec 8, 13 V3).
 	"src/session-control/collectives-view.ts",
-	// The board's one view list (the dock's and /view's), its document checks and the session's board facts.
+	// The board's one view list (the dock's and /views'), its document checks and the session's board facts.
 	"src/session-control/board-views.ts",
 	"src/core/views/board-view.ts",
 	"src/core/views/board-source.ts",

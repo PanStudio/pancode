@@ -216,7 +216,7 @@ function sanitizeSingleLineLabel(text: string): string {
 
 function openHintText(hasPath: boolean, reason: FallbackReason, env: Env): string {
 	if (reason === "terminal" && vscodeImagesOff(env)) {
-		return hasPath ? `/view (o) ${GLYPH.sep} ${VSCODE_IMAGES_OFF_HINT}` : VSCODE_IMAGES_OFF_HINT;
+		return hasPath ? `/views (o) ${GLYPH.sep} ${VSCODE_IMAGES_OFF_HINT}` : VSCODE_IMAGES_OFF_HINT;
 	}
 	const prefix = reason === "format" ? "format not drawn inline" : "no inline images";
 	if (isSshSession(env)) return `${prefix} over SSH; open locally`;
@@ -477,7 +477,7 @@ function fallbackInfoForCardImage(image: CardImage, cachedDimensions: ImageDimen
 
 /**
  * Rows drawing one image at most `width` columns wide, or one concise text fallback line when the terminal cannot
- * draw the image inline. The `/view` overlay uses it for a screenshot artifact.
+ * draw the image inline. The `/views` overlay uses it for a screenshot artifact.
  */
 export function inlineImageRows(
 	image: ToolResultImage & { key: string; path?: string },

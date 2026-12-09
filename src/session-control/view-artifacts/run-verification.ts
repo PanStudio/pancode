@@ -16,7 +16,7 @@ interface RunRecordVerificationCheck {
 	evidence: string;
 }
 
-/** What `/view verify` reports for a run: its seal verdict, the checks behind it and the trust it supports (#434). */
+/** What `/views verify` reports for a run: its seal verdict, the checks behind it and the trust it supports (#434). */
 export type RunRecordVerificationReport = ({ ok: true } | { ok: false; reason: string }) & {
 	runDirectory: string;
 	/** The run's identity: the digest of its run.settled; null before it settles. */
@@ -46,7 +46,7 @@ function compromisedTrustAxes(status: CanonicalTrustStatus): TrustStatusAxis[] {
 	});
 }
 
-/** Actionable `/view verify` report: the run's sealed scope checked again from its own files (#434). */
+/** Actionable `/views verify` report: the run's sealed scope checked again from its own files (#434). */
 export function verifyRunRecordReport(stateDir: string, runId: string): RunRecordVerificationReport {
 	const runDirectory = telemetryRunDirectory(stateDir, runId);
 	let record: RunTelemetryV1 | null = null;

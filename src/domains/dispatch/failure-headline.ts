@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The one line a person reads about a finished worker. Receipts keep the whole
- * detail for `/view`; these sentences are what notices, board rows and cards
+ * detail for `/views`; these sentences are what notices, board rows and cards
  * lead with, because a spawn failure's detail is a flattened Node stack and a
  * contract failure's is the validator's own vocabulary.
  */
@@ -83,7 +83,7 @@ function stderrHeadline(stderr: string): string {
 
 /**
  * A recorded failure reason in the words a person acts on. Each pattern is a detail the dispatch runtime records
- * verbatim for `/view` and the run's receipt; the row a person reads says what happened to their task instead of
+ * verbatim for `/views` and the run's receipt; the row a person reads says what happened to their task instead of
  * naming the validator, the repair loop or the loop guard that produced it.
  */
 const PLAIN_FAILURES: ReadonlyArray<readonly [RegExp, (match: RegExpExecArray) => string]> = [

@@ -566,7 +566,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		class: "knowledge",
 		verbs: ["compacting", "compacted"],
 		object: () => plain("context"),
-		// The note is the model's own reminder; /view keeps it.
+		// The note is the model's own reminder; /views keeps it.
 		consumes: ["note_to_self"],
 	},
 	[ToolNames.Edit]: {

@@ -23,7 +23,7 @@ export function previewRows(
 	const hidden = tail ? rows.slice(0, rows.length - count) : rows.slice(count);
 	const hint = `${prefix}${pancodeTheme().fg(
 		"toolMetadata",
-		truncateToWidth(`${GLYPH.ellipsis} ${hiddenWords(hidden)} ${GLYPH.sep} /view`, Math.max(1, width - prefixWidth)),
+		truncateToWidth(`${GLYPH.ellipsis} ${hiddenWords(hidden)} ${GLYPH.sep} /views`, Math.max(1, width - prefixWidth)),
 	)}`;
 	return tail ? [hint, ...rows.slice(rows.length - count)] : [...rows.slice(0, count), hint];
 }
@@ -80,7 +80,7 @@ function previewHint(hidden: number, tail: boolean, width: number, prefix: strin
 	const words = hidden === 0 ? "full line" : `${hidden} ${tail ? "earlier" : "more"} ${hidden === 1 ? "line" : "lines"}`;
 	return `${prefix}${pancodeTheme().fg(
 		"toolMetadata",
-		truncateToWidth(`${GLYPH.ellipsis} ${words} ${GLYPH.sep} /view`, Math.max(1, width - prefixWidth)),
+		truncateToWidth(`${GLYPH.ellipsis} ${words} ${GLYPH.sep} /views`, Math.max(1, width - prefixWidth)),
 	)}`;
 }
 
