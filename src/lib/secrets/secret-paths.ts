@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { defaultPancodeConfigDirs, pancodeConfigDir, resolvePancodeDirs } from "../../core/xdg.js";
+import { isSameOrDescendant } from "../../core/path-containment.js";
+import { defaultPancodeConfigDirs, pancodeConfigDir, resolvePancodeDirs, xdgBaseDir } from "../../core/xdg.js";
 import { redactSecretString } from "./redaction.js";
 
 /**
@@ -36,9 +37,27 @@ export function pancodeCredentialStorePaths(home: string = homedir()): string[] 
 export function pancodeControlPaths(): string[] {
 	try {
 		const { state } = resolvePancodeDirs();
-		return [path.join(state, "gui"), path.join(state, "agentives")];
+		return [path.join(state, "gui"), path.join(state, "agentives"), ...backgroundServiceDirs()];
 	} catch {
 		// An unresolvable state root holds no app state to protect.
+		return [];
+	}
+}
+
+/**
+ * Background app directories `gui background install --directory` put outside `<state>/gui`, found through
+ * the systemd user links `enable` made to their units, since each holds its own server.json (#4). One at or
+ * above the home or the working directory stays bound: masking it would hide every command's files.
+ */
+function backgroundServiceDirs(): string[] {
+	const units = path.join(xdgBaseDir(process.env.XDG_CONFIG_HOME, path.join(homedir(), ".config")), "systemd", "user");
+	try {
+		return readdirSync(units)
+			.filter((name) => /^pancode-gui-[a-f0-9]{12}\.service$/u.test(name) && existsSync(path.join(units, name)))
+			.map((name) => path.dirname(realpathSync(path.join(units, name))))
+			.filter((dir) => ![homedir(), process.cwd()].some((root) => isSameOrDescendant(root, dir)));
+	} catch {
+		// No systemd user directory: no linked background app.
 		return [];
 	}
 }
