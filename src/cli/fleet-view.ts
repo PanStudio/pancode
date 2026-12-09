@@ -38,6 +38,14 @@ import { pancodeStateDir } from "../core/xdg.js";
 import type { LedgerSnapshot } from "../domains/dispatch/state.js";
 import { readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
+import {
+	focusPantermTab,
+	isPantermControlAvailable,
+	listPantermTabs,
+	PANTERM_LANE_FLAG,
+	PANTERM_PARENT_TAB_FLAG,
+	PANTERM_TAB_ENV,
+} from "../lib/panterm/control.js";
 import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
 import {
@@ -46,7 +54,7 @@ import {
 	resolveAgentLedgerId,
 	runCollectiveView,
 } from "./fleet-view-collective.js";
-import { DEFAULT_WIDTH, loadRunViewModel, MIN_WIDTH, resolveRunId } from "./fleet-view-model.js";
+import { DEFAULT_WIDTH, loadRunViewModel, MIN_WIDTH, type RunViewModel, resolveRunId } from "./fleet-view-model.js";
 import { renderRunView } from "./fleet-view-render.js";
 import {
 	CODE_STEP_PREFIX,
@@ -92,10 +100,20 @@ one of those run ids back to see that step.
 
 /** Journal poll cadence, matching WAIT_POLL_MS in src/tools/monitor.ts. */
 const POLL_MS = 250;
+/** Grace period after clean completion before an unselected PanTerm lane tab auto-closes. */
+const LANE_AUTO_CLOSE_GRACE_MS = 5_000;
+const MAX_LANE_TITLE_CHARS = 48;
 
 /** Raw-mode Ctrl-C arrives as a byte, not as SIGINT, so the follow loop matches it. */
 const QUIT_CTRL_C = String.fromCharCode(3);
 const QUIT_ESCAPE = String.fromCharCode(27);
+
+type LaneStatus = "running" | "approval" | "succeeded" | "failed";
+
+interface PantermLaneFollowMode {
+	readonly selfTabId: string;
+	readonly parentTabId: string | null;
+}
 
 // ---------------------------------------------------------------------------
 // Command
@@ -115,6 +133,8 @@ interface ParsedViewArgs {
 	all: boolean;
 	json: boolean;
 	help: boolean;
+	pantermLane: boolean;
+	parentTabId?: string;
 }
 
 function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
@@ -124,6 +144,7 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 		all: false,
 		json: false,
 		help: false,
+		pantermLane: false,
 	};
 	for (let i = 0; i < args.length; i += 1) {
 		const arg = args[i];
@@ -147,6 +168,19 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 		}
 		if (arg === "--all") {
 			parsed.all = true;
+			continue;
+		}
+		if (arg === PANTERM_LANE_FLAG) {
+			parsed.pantermLane = true;
+			continue;
+		}
+		if (arg === PANTERM_PARENT_TAB_FLAG) {
+			const next = args[i + 1];
+			if (next === undefined || next.length === 0 || next.startsWith("-")) {
+				return `${PANTERM_PARENT_TAB_FLAG} requires a tab id`;
+			}
+			parsed.parentTabId = next;
+			i += 1;
 			continue;
 		}
 		const dirFlag = parseCliDirFlag(arg, args[i + 1]);
@@ -296,7 +330,81 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		process.stdout.write(`${renderRunView(snapshot, terminalWidth()).join("\n")}\n`);
 		return 0;
 	}
-	return followRun(runId, scope);
+	const laneMode = resolvePantermLaneFollowMode(parsed, process.env);
+	return followRun(runId, scope, laneMode);
+}
+
+function resolvePantermLaneFollowMode(
+	parsed: Pick<ParsedViewArgs, "pantermLane" | "parentTabId">,
+	env: NodeJS.ProcessEnv,
+): PantermLaneFollowMode | null {
+	if (!parsed.pantermLane) return null;
+	if (!isPantermControlAvailable(env)) return null;
+	const selfTabId = env[PANTERM_TAB_ENV]?.trim();
+	if (!selfTabId) return null;
+	const parentTabId = parsed.parentTabId?.trim() ?? "";
+	return {
+		selfTabId,
+		parentTabId: parentTabId.length > 0 ? parentTabId : null,
+	};
+}
+
+function hasPendingApproval(model: RunViewModel): boolean {
+	if (model.terminal) return false;
+	let pending = 0;
+	for (const entry of model.transcript) {
+		if (entry.label === "permission escalated") pending += 1;
+		else if (entry.label === "permission resolved") pending = Math.max(0, pending - 1);
+	}
+	return pending > 0;
+}
+
+function isCleanSuccess(model: RunViewModel): boolean {
+	if (!model.terminal) return false;
+	if (model.outcome !== "succeeded" && model.outcome !== "completed") return false;
+	if (model.gate !== undefined) return false;
+	if (model.evidence.startsWith("RUN SEAL FAILED")) return false;
+	return true;
+}
+
+function laneStatusOf(model: RunViewModel | null): LaneStatus {
+	if (model === null) return "failed";
+	if (!model.terminal) return hasPendingApproval(model) ? "approval" : "running";
+	return isCleanSuccess(model) ? "succeeded" : "failed";
+}
+
+function sanitizeOscTitle(text: string): string {
+	// Strip C0/C1 control characters (including ESC, BEL, NUL, newlines) before emitting OSC 0.
+	let stripped = "";
+	for (const ch of text) {
+		const code = ch.charCodeAt(0);
+		stripped += code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? " " : ch;
+	}
+	const cleaned = stripped.replace(/\s+/g, " ").trim();
+	if (cleaned.length <= MAX_LANE_TITLE_CHARS) return cleaned;
+	return `${cleaned.slice(0, MAX_LANE_TITLE_CHARS - 1).trimEnd()}${GLYPH.ellipsis}`;
+}
+
+function laneTabTitle(model: RunViewModel | null, runId: string, status: LaneStatus): string {
+	const prefix =
+		status === "succeeded" ? `${GLYPH.ok} ` : status === "failed" ? `${GLYPH.error} ` : status === "approval" ? "! " : "";
+	const agent = model?.agentId?.trim() || "worker";
+	const label = model?.task?.trim() || runId.slice(0, 12);
+	return sanitizeOscTitle(`${prefix}${agent}: ${label}`);
+}
+
+function laneFooterHint(status: LaneStatus, parentTabId: string | null): string {
+	const panos = parentTabId !== null ? `p to focus Panos ${GLYPH.sep} ` : "";
+	switch (status) {
+		case "running":
+			return `following${GLYPH.ellipsis} ${panos}q to quit`;
+		case "approval":
+			return `approval needed in Panos. ${panos}q to quit`;
+		case "succeeded":
+			return `run finished. ${panos}q or Enter to close`;
+		case "failed":
+			return `run failed or needs review. ${panos}q to quit`;
+	}
 }
 
 /**
@@ -304,7 +412,11 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
  * component is a plain line source over the same pure renderer the snapshot
  * path uses, so the two surfaces cannot drift.
  */
-async function followRun(runId: string, scope: ReturnType<typeof fleetInspectionScope>): Promise<number> {
+async function followRun(
+	runId: string,
+	scope: ReturnType<typeof fleetInspectionScope>,
+	laneMode: PantermLaneFollowMode | null,
+): Promise<number> {
 	const { PassiveProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
 	const terminal = new PassiveProcessTerminal();
 	const tui = new TuiAltScreen(terminal, undefined, undefined, {
@@ -322,14 +434,21 @@ async function followRun(runId: string, scope: ReturnType<typeof fleetInspection
 		return ledger.runs;
 	};
 	let model = loadRunViewModel(runId, { scope, ledger: rows });
-	let following = true;
+	let following = model?.terminal !== true;
+	let currentLaneStatus: LaneStatus = laneStatusOf(model);
 
 	const view = {
 		render(width: number): string[] {
 			if (model === null) return [`run ${runId} left the ledger.`];
 			const lines = renderRunView(model, width);
 			lines.push("");
-			lines.push(following ? `following${GLYPH.ellipsis} q to quit` : "run finished. q to quit");
+			lines.push(
+				laneMode !== null
+					? laneFooterHint(currentLaneStatus, laneMode.parentTabId)
+					: following
+						? `following${GLYPH.ellipsis} q to quit`
+						: "run finished. q to quit",
+			);
 			return lines;
 		},
 		invalidate(): void {},
@@ -338,19 +457,94 @@ async function followRun(runId: string, scope: ReturnType<typeof fleetInspection
 
 	return await new Promise<number>((resolve) => {
 		let settled = false;
+		let autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
+		let autoCloseScheduled = false;
+		let lastEmittedTitle: string | null = null;
+		let wasAwaitingApproval = false;
+
+		const emitTitle = (status: LaneStatus): void => {
+			if (laneMode === null) return;
+			const nextTitle = laneTabTitle(model, runId, status);
+			if (nextTitle.length === 0 || nextTitle === lastEmittedTitle) return;
+			lastEmittedTitle = nextTitle;
+			terminal.write(`\u001B]0;${nextTitle}\u0007`);
+		};
+
+		const focusParentIfSelected = (): void => {
+			if (laneMode === null || laneMode.parentTabId === null) return;
+			const parentTabId = laneMode.parentTabId;
+			void listPantermTabs()
+				.then((tabs) => {
+					if (settled || tabs === null) return;
+					const selfTab = tabs.find((tab) => tab.id === laneMode.selfTabId);
+					if (selfTab?.selected === true) {
+						return focusPantermTab(parentTabId);
+					}
+					return undefined;
+				})
+				.catch(() => {
+					// Best effort: never interrupt the viewer on control-channel failure.
+				});
+		};
+
+		const scheduleAutoClose = (): void => {
+			if (laneMode === null || autoCloseScheduled || settled) return;
+			autoCloseScheduled = true;
+			autoCloseTimer = setTimeout(() => {
+				autoCloseTimer = null;
+				if (settled) return;
+				void listPantermTabs()
+					.then((tabs) => {
+						if (settled || tabs === null) return;
+						const selfTab = tabs.find((tab) => tab.id === laneMode.selfTabId);
+						// Auto-close only when the operator is not currently viewing this tab.
+						if (selfTab !== undefined && !selfTab.selected) {
+							finish();
+						}
+					})
+					.catch(() => {
+						// Safe fallback: leave the tab open when selection state cannot be confirmed.
+					});
+			}, LANE_AUTO_CLOSE_GRACE_MS);
+			autoCloseTimer.unref?.();
+		};
+
+		const syncLaneState = (): void => {
+			if (laneMode === null) return;
+			const nextStatus = laneStatusOf(model);
+			currentLaneStatus = nextStatus;
+			emitTitle(nextStatus);
+			if (nextStatus === "approval" && !wasAwaitingApproval) {
+				wasAwaitingApproval = true;
+				focusParentIfSelected();
+			} else if (nextStatus !== "approval") {
+				wasAwaitingApproval = false;
+			}
+			if (nextStatus === "succeeded") {
+				scheduleAutoClose();
+			}
+		};
+
 		const timer = setInterval(() => {
 			model = loadRunViewModel(runId, { scope, ledger: rows });
 			if (model?.terminal === true) following = false;
+			syncLaneState();
 			tui.requestRender();
 		}, POLL_MS);
+
 		const finish = (): void => {
 			if (settled) return;
 			settled = true;
 			clearInterval(timer);
+			if (autoCloseTimer !== null) {
+				clearTimeout(autoCloseTimer);
+				autoCloseTimer = null;
+			}
 			removeInput();
 			tui.stop();
 			resolve(0);
 		};
+
 		const removeInput = tui.addInputListener((data: string) => {
 			// The terminal is in raw mode, so Ctrl-C arrives as a byte rather than
 			// as SIGINT and has to be honored here.
@@ -358,9 +552,21 @@ async function followRun(runId: string, scope: ReturnType<typeof fleetInspection
 				finish();
 				return { consume: true };
 			}
+			if (laneMode !== null) {
+				if ((data === "\r" || data === "\n") && currentLaneStatus === "succeeded") {
+					finish();
+					return { consume: true };
+				}
+				if ((data === "p" || data === "P") && laneMode.parentTabId !== null) {
+					void focusPantermTab(laneMode.parentTabId).catch(() => {});
+					return { consume: true };
+				}
+			}
 			return undefined;
 		});
+
 		tui.start();
+		syncLaneState();
 		tui.requestRender();
 	});
 }

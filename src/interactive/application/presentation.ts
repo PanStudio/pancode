@@ -19,6 +19,7 @@ import { createInteractiveDesktopNotifications } from "../footer/notifications.j
 import { createInteractivePresentation } from "../interactive-presentation.js";
 import { focusedComponent, keyboardOwner } from "../keyboard-owner.js";
 import { createPanelRouter } from "../panel-router.js";
+import { createPantermLaneTabs } from "../panterm-lane-tabs.js";
 import { createProgramStatusReport } from "../program-status.js";
 import { createProjectTrustSession } from "../project-trust-session.js";
 import { hydrateResumedSessionPresentation } from "../resumed-session-presentation.js";
@@ -280,6 +281,14 @@ export function createAppPresentation(scope: ApplicationScope) {
 		terminal,
 		sessionName: () => deps.session?.current()?.name,
 	});
+	const pantermLaneTabs = createPantermLaneTabs({
+		bus: deps.bus,
+		agentTraits: (agentId) => deps.agents?.getSpec(agentId)?.traits ?? [],
+		...(deps.getSessionId ? { getSessionId: deps.getSessionId } : {}),
+		stateDir: deps.stateDir,
+		interactiveTty: () => process.stdout.isTTY === true,
+	});
+	getTerminationCoordinator().onDrain(() => pantermLaneTabs.dispose());
 	const terminalColors = followTerminalColors(tui);
 	const terminalRefresh = followTerminalRefresh(tui);
 	// Only the interactive surface asks a diffusion provider for whole-response
@@ -377,6 +386,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		settingActions,
 		agentProgress,
 		programStatus,
+		pantermLaneTabs,
 		terminalColors,
 		terminalRefresh,
 		staleBuildNotice,
