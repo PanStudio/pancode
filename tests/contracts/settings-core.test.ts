@@ -24,7 +24,11 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { installDiagnosticSink } from "../../src/core/diagnostics.js";
 import { applyOverrides, getAtPath } from "../../src/core/session-routing.js";
 import { applyControlValue, orderAreaEntries, SETTING_CONTROLS } from "../../src/core/settings-controls.js";
-import { readLayeredSettings, updateProjectLocalSettings } from "../../src/core/settings-layers.js";
+import {
+	readLayeredSettings,
+	setThreadSettingsSource,
+	updateProjectLocalSettings,
+} from "../../src/core/settings-layers.js";
 import {
 	listUnknownSettingsKeys,
 	removeUnknownProjectSettingsKeys,
@@ -340,6 +344,40 @@ describe("settings authority", () => {
 			(item) => item.origin === "project" && item.path === "fleet.hosts[0].allowUnsandboxed",
 		);
 		match(issue?.message ?? "", /allowUnsandboxed is set only in user settings/u);
+	});
+
+	it("a goal thread's config layers above project local slot by slot, yolo needs acceptance, and none changes nothing", async (t) => {
+		const home = await isolatePancodeEnv("pancode-thread-layer-");
+		t.after(() => {
+			setThreadSettingsSource(null);
+			home.restore();
+		});
+		const workspace = join(home.dir, "workspace");
+		mkdirSync(workspace, { recursive: true });
+		mkdirSync(join(home.dir, "config"), { recursive: true });
+		writeFileSync(
+			join(home.dir, "config", "settings.yaml"),
+			`version: 2\nconnections:\n  - { id: gw, runtime: litellm, url: http://192.0.2.1:4000, defaultModel: m }\npresets:\n  use: p\n  p: { chat: gw/a, memory: gw/b }\nsafety:\n  autonomy: default\n  scratchRoots: [${home.dir}/scratch]\n`,
+		);
+		const before = readLayeredSettings(workspace);
+		setThreadSettingsSource(() => null);
+		deepStrictEqual(readLayeredSettings(workspace), before);
+
+		const thread = { path: join(home.dir, "t_x.json"), config: {}, roots: [join(home.dir, "extra")] };
+		setThreadSettingsSource(() => thread);
+		Object.assign(thread, { config: { routes: { chat: "gw/c:high" }, autonomy: "yolo" } });
+		const layered = readLayeredSettings(workspace);
+		const preset = layered.settings.presets.p as Record<string, string>;
+		deepStrictEqual([preset.chat, preset.memory], ["gw/c:high", "gw/b"]);
+		strictEqual(layered.sources["presets.p.chat"], "thread");
+		strictEqual(layered.settings.safety.autonomy, "default");
+		ok(layered.issues.some((issue) => issue.origin === "thread" && issue.path === "safety.autonomy"));
+		deepStrictEqual(layered.settings.safety.scratchRoots, [join(home.dir, "scratch"), join(home.dir, "extra")]);
+		writeFileSync(
+			join(home.dir, "config", "settings.yaml"),
+			`${readFileSync(join(home.dir, "config", "settings.yaml"), "utf8")}  yoloAccepted: true\n`,
+		);
+		strictEqual(readLayeredSettings(workspace).settings.safety.autonomy, "yolo");
 	});
 
 	it("safety.resources takes positive bounded integers or null, and a project may only set or lower a ceiling", async (t) => {
