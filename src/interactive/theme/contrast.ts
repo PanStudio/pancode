@@ -5,6 +5,7 @@ import {
 	contrastRatio,
 	type PaletteColor,
 	type Rgb,
+	relativeLuminance,
 	TERMINAL_PALETTE,
 	type ThemeBackground,
 	xtermRgb,
@@ -90,15 +91,24 @@ function mix(from: Rgb, to: Rgb, amount: number): Rgb {
 	];
 }
 
-function worstContrast(color: Rgb, surfaces: readonly Rgb[]): number {
-	return Math.min(...surfaces.map((surface) => contrastRatio(color, surface)));
+/** The lowest contrast of one luminance against the luminances of the surfaces it is painted on. */
+function worstContrast(luminance: number, grounds: readonly number[]): number {
+	return Math.min(...grounds.map((ground) => contrastRatio(luminance, ground)));
+}
+
+/** White or black, whichever holds more contrast on every ground. */
+function strongerInk(grounds: readonly number[]): Rgb {
+	return worstContrast(relativeLuminance(WHITE), grounds) >= worstContrast(relativeLuminance(BLACK), grounds)
+		? WHITE
+		: BLACK;
 }
 
 /** Tints retreat along their RGB mix; foregrounds move in OKLCH toward the stronger endpoint. */
-function solveContrast(color: Rgb, surfaces: readonly Rgb[], level: number, tintGround?: Rgb): Rgb {
-	if (worstContrast(color, surfaces) >= level) return color;
-	const end = tintGround ?? (worstContrast(WHITE, surfaces) >= worstContrast(BLACK, surfaces) ? WHITE : BLACK);
-	if (worstContrast(end, surfaces) < level) return end;
+function solveContrast(color: Rgb, grounds: readonly number[], level: number, tintGround?: Rgb): Rgb {
+	const holds = (rgb: Rgb): boolean => worstContrast(relativeLuminance(rgb), grounds) >= level;
+	if (holds(color)) return color;
+	const end = tintGround ?? strongerInk(grounds);
+	if (!holds(end)) return end;
 	const at = tintGround ? (t: number) => mix(color, end, t) : oklchLightnessRamp(color, end === WHITE ? 1 : 0);
 	const steps = tintGround ? 10 : 14;
 	let low = 0;
@@ -107,7 +117,7 @@ function solveContrast(color: Rgb, surfaces: readonly Rgb[], level: number, tint
 	for (let step = 0; step < steps; step += 1) {
 		const middle = (low + high) / 2;
 		const trial = at(middle);
-		if (worstContrast(trial, surfaces) >= level) {
+		if (holds(trial)) {
 			high = middle;
 			best = trial;
 		} else low = middle;
@@ -115,20 +125,23 @@ function solveContrast(color: Rgb, surfaces: readonly Rgb[], level: number, tint
 	return best;
 }
 
-const XTERM = Array.from({ length: 240 }, (_, offset) => ({ index: offset + 16, rgb: xtermRgb(offset + 16) }));
+const XTERM = Array.from({ length: 240 }, (_, offset) => {
+	const rgb = xtermRgb(offset + 16);
+	return { index: offset + 16, rgb, luminance: relativeLuminance(rgb) };
+});
 
 function distance(a: Rgb, b: Rgb): number {
 	return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 }
 
 /** The indexed color nearest `target` that holds `level` on the surfaces; the strongest one when none does. */
-function xtermForContrast(target: Rgb, surfaces: readonly Rgb[], level: number): number {
+function xtermForContrast(target: Rgb, grounds: readonly number[], level: number): number {
 	let nearest: number | null = null;
 	let nearestDistance = Number.POSITIVE_INFINITY;
 	let strongest = XTERM[0]?.index ?? 16;
 	let strongestContrast = 0;
-	for (const { index, rgb } of XTERM) {
-		const contrast = worstContrast(rgb, surfaces);
+	for (const { index, rgb, luminance } of XTERM) {
+		const contrast = worstContrast(luminance, grounds);
 		if (contrast > strongestContrast) {
 			strongest = index;
 			strongestContrast = contrast;
@@ -158,7 +171,7 @@ export function adaptPalette<Color extends ProjectedColor>(
 	const adapted = { ...base } as Record<PaletteColor, ProjectedColor>;
 	// The stronger ink on the actual ground always clears 4.5:1. Keep that same ink viable
 	// on every owned tint, including its independently quantized indexed color.
-	const readingInk = [contrastRatio(WHITE, background) >= contrastRatio(BLACK, background) ? WHITE : BLACK];
+	const readingInk = [relativeLuminance(strongerInk([relativeLuminance(background)]))];
 	for (const [color, tint] of Object.entries(SURFACE_TINT) as [
 		keyof typeof SURFACE_TINT,
 		(typeof SURFACE_TINT)[keyof typeof SURFACE_TINT],
@@ -173,18 +186,18 @@ export function adaptPalette<Color extends ProjectedColor>(
 	for (const color of Object.keys(TERMINAL_PALETTE) as PaletteColor[]) {
 		const rule = RULES.get(color);
 		if (rule === undefined || fixed.has(color)) continue;
-		const painted = (read: (surface: ProjectedColor) => Rgb): Rgb[] =>
-			rule.surfaces.map((surface) => (surface === "application" ? background : read(adapted[surface])));
+		const painted = (read: (surface: ProjectedColor) => Rgb): number[] =>
+			rule.surfaces.map((surface) => relativeLuminance(surface === "application" ? background : read(adapted[surface])));
 		const rgb = solveContrast(
 			base[color].rgb,
 			painted((surface) => surface.rgb),
 			rule.level,
 		);
-		const xtermSurfaces = painted((surface) => xtermRgb(surface.xterm));
+		const xtermGrounds = painted((surface) => xtermRgb(surface.xterm));
 		const xterm =
-			worstContrast(xtermRgb(base[color].xterm), xtermSurfaces) >= rule.level
+			worstContrast(relativeLuminance(xtermRgb(base[color].xterm)), xtermGrounds) >= rule.level
 				? base[color].xterm
-				: xtermForContrast(rgb, xtermSurfaces, rule.level);
+				: xtermForContrast(rgb, xtermGrounds, rule.level);
 		adapted[color] = { rgb, xterm };
 	}
 	return adapted;
