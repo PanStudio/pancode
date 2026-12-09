@@ -5,7 +5,7 @@
  * operator's confirmation on the ask card. Delete moves a project to the Trash only after its name is typed back,
  * never while work is live there, and says what unsaved git work it would put out of reach.
  */
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
@@ -14,14 +14,7 @@ import { shellJoin } from "../core/shell-quote.js";
 import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { FolderMenuItem } from "./folder-rail.js";
-import {
-	createProject,
-	editLinkedFolders,
-	isWithin,
-	moveToTrash,
-	trashRefusal,
-	unsavedGitWork,
-} from "./folder-rail-ops.js";
+import { createProject, editLinkedFolders, moveToTrash, planTrash, TRASH_SUPPORTED } from "./folder-rail-ops.js";
 import { createFolderTree, type FolderNode, type FolderTree } from "./folder-rail-tree.js";
 import { askOne, type GoalNav } from "./sidebar-goals.js";
 import type { SidebarGoalActionResult } from "./sidebar-nav.js";
@@ -99,9 +92,14 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 	const link = async (): Promise<void> => {
 		const answer = await askOne(deps.ask, "Link project", "Absolute path of a folder to show as a rail root", [], true);
 		if (!answer?.text) return;
+		const typed = expandHome(answer.text);
+		if (!path.isAbsolute(typed)) {
+			deps.notify("info", `Type an absolute path or one starting with ~/, not ${answer.text}.`);
+			return;
+		}
 		let folder: string;
 		try {
-			folder = realpathSync(expandHome(answer.text));
+			folder = realpathSync(typed);
 			if (!statSync(folder).isDirectory()) throw new Error("not a folder");
 		} catch (error) {
 			deps.notify("info", `Cannot link ${answer.text}: ${errorText(error)}`);
@@ -128,17 +126,19 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 	};
 
 	const trash = async (node: FolderNode): Promise<void> => {
-		const live = deps.goals()?.liveIn(node.path) ?? null;
-		if (live !== null) {
-			deps.notify("info", live);
+		const roots = tree.roots().map((root) => root.path);
+		const liveIn = (real: string): string | null => deps.goals()?.liveIn(real) ?? null;
+		const plan = await planTrash(node.path, roots, liveIn);
+		if (!plan.ok) {
+			deps.notify("info", plan.reason);
 			return;
 		}
-		const warnings = await unsavedGitWork(node.path);
-		const warning = warnings.length > 0 ? ` It has ${warnings.join(" and ")}.` : "";
+		const shown = plan.real === node.path ? node.path : `${node.path} (${plan.real})`;
+		const warning = plan.warnings.length > 0 ? ` It has ${plan.warnings.join(" and ")}.` : "";
 		const answer = await askOne(
 			deps.ask,
 			"Delete project",
-			`Move ${node.path} to the Trash.${warning} Goals that used it will show it missing. Type ${node.name} to confirm.`,
+			`Move ${shown} to the Trash.${warning} Goals that used it will show it missing. Type ${node.name} to confirm.`,
 			[],
 			true,
 		);
@@ -147,14 +147,14 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 			deps.notify("info", "The name did not match; nothing was moved.");
 			return;
 		}
-		// The ask card can stay open while work starts; check again right before the move.
-		const late = deps.goals()?.liveIn(node.path) ?? null;
-		if (late !== null) {
-			deps.notify("info", late);
+		// The ask card can stay open while work starts or links change; check everything again right before the move.
+		const late = await planTrash(node.path, roots, liveIn);
+		if (!late.ok || late.real !== plan.real) {
+			deps.notify("info", late.ok ? `${node.path} now resolves elsewhere; nothing was moved.` : late.reason);
 			return;
 		}
 		try {
-			const destination = await moveToTrash(node.path);
+			const destination = await moveToTrash(late.real);
 			deps.notify("info", `Moved ${node.name} to the Trash (${destination}).`);
 		} catch (error) {
 			deps.notify("error", `Could not move it to the Trash: ${errorText(error)}`);
@@ -163,7 +163,6 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 	};
 
 	return (node) => {
-		const roots = tree.roots().map((root) => root.path);
 		const isHome = node.root === "home";
 		const current = deps.goals()?.currentEntry();
 		const attached = current
@@ -172,7 +171,6 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 		const run = (work: () => Promise<void> | void) => () => {
 			void Promise.resolve(work()).catch((error: unknown) => deps.notify("error", errorText(error)));
 		};
-		const refusal = trashRefusal(node.path, roots);
 		const items: FolderMenuItem[] = [
 			{
 				key: "n",
@@ -198,18 +196,16 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 			node.root === "linked"
 				? { key: "l", label: "Unlink project", run: run(() => unlink(node.path)) }
 				: { key: "l", label: `Link project${GLYPH.ellipsis}`, run: run(link) },
-			{
-				key: "Del",
-				label: `Delete project${GLYPH.ellipsis}`,
-				...(refusal !== null
-					? { blocked: node.root ? "rail root" : "protected" }
-					: !existsSync(node.path)
-						? { blocked: "gone" }
-						: isWithin(process.cwd(), node.path)
-							? { blocked: "PanCode runs here" }
-							: {}),
-				run: run(() => trash(node)),
-			},
+			...(TRASH_SUPPORTED
+				? [
+						{
+							key: "Del",
+							label: `Delete project${GLYPH.ellipsis}`,
+							...(node.root ? { blocked: "rail root" } : {}),
+							run: run(() => trash(node)),
+						},
+					]
+				: []),
 		];
 		return items;
 	};

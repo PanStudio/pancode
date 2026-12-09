@@ -10,6 +10,7 @@ import type { Dirent } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { gitExecFileAsync } from "../core/internal-git-run.js";
+import { isWithin } from "./folder-rail-ops.js";
 
 /** Children listed per directory; a larger one shows its first entries by name. */
 const MAX_CHILDREN = 400;
@@ -106,11 +107,6 @@ function makeNode(
 	},
 ): FolderNode {
 	return { ...fields, expanded: false, children: null, loading: false, error: null };
-}
-
-function within(folder: string, root: string): boolean {
-	const rel = path.relative(root, folder);
-	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
 export function createFolderTree(options: {
@@ -235,12 +231,12 @@ export function createFolderTree(options: {
 	const reveal = async (folder: string): Promise<FolderNode | null> => {
 		const target = path.resolve(folder);
 		// The most specific root wins, so a linked folder inside the home opens under its own row.
-		const root = [...roots].sort((a, b) => b.path.length - a.path.length).find((node) => within(target, node.path));
+		const root = [...roots].sort((a, b) => b.path.length - a.path.length).find((node) => isWithin(target, node.path));
 		if (!root) return null;
 		let node: FolderNode = root;
 		while (node.path !== target) {
 			await expand(node);
-			const next = node.children?.find((child) => within(target, child.path));
+			const next = node.children?.find((child) => isWithin(target, child.path));
 			if (!next) return node;
 			node = next;
 		}
