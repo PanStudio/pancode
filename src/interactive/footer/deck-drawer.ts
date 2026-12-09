@@ -43,6 +43,7 @@ import {
 	type PancodeToken,
 	padAnsi,
 	paintRaisedSurfaceRow,
+	paintSpectrumRule,
 	paintVerticalSpectrumBar,
 	pancodeTheme,
 	wordmarkName,
@@ -426,7 +427,6 @@ export function renderDeckDrawer(
 					tierRevision(),
 					skinEpoch(),
 					state.factsRevision,
-					state.contextBoardShown ? 1 : 0,
 					extensionFactsKey(state.extensionFacts),
 					timeKey,
 				].join("|")
@@ -677,24 +677,22 @@ export function renderDeckDrawer(
 		rows.push(taggedRow(theme, "STREAM", "wordmark", joinParts(theme, streamParts, innerW - 24), right, innerW));
 	}
 
-	// 7. BUDGET ROW (hidden when the side context board is shown so context lives in one place + footer gauge)
+	// 7. BUDGET ROW (always shown: high-density context + breakdown + cache + perf; the STREAM row owns live speed)
 	const streamOwnsSpeed = streaming && !compacting;
-	if (state.contextBoardShown !== true) {
-		const ctxFacts = contextOccupancyFrom(state);
-		const cacheText =
-			cacheShare !== null
-				? `${theme.fg("wordmark", `${cacheShare} cache`)}${cachedRead ? theme.fg("metadata", ` (${cachedRead})`) : ""}`
-				: cachedRead !== null
-					? theme.fg("wordmark", `cached ${cachedRead}`)
-					: "";
-		const perfText = [
-			...(!streamOwnsSpeed && ttft ? [`${theme.fg("fieldName", "ttft")} ${theme.fg("counter", ttft)}`] : []),
-			...(!streamOwnsSpeed && speed ? [theme.fg("counter", speed)] : []),
-			...(hasMeasuredCost ? [theme.fg("counter", rawCost)] : []),
-		].join(sep);
-		const budgetRow = formatBudgetRow(theme, state, ctxFacts, cacheText, perfText, innerW - TAG_COL_WIDTH);
-		rows.push(taggedRow(theme, "BUDGET", "metricValue", budgetRow.body, budgetRow.right, innerW));
-	}
+	const ctxFacts = contextOccupancyFrom(state);
+	const cacheText =
+		cacheShare !== null
+			? `${theme.fg("wordmark", `${cacheShare} cache`)}${cachedRead ? theme.fg("metadata", ` (${cachedRead})`) : ""}`
+			: cachedRead !== null
+				? theme.fg("wordmark", `cached ${cachedRead}`)
+				: "";
+	const perfText = [
+		...(!streamOwnsSpeed && ttft ? [`${theme.fg("fieldName", "ttft")} ${theme.fg("counter", ttft)}`] : []),
+		...(!streamOwnsSpeed && speed ? [theme.fg("counter", speed)] : []),
+		...(hasMeasuredCost ? [theme.fg("counter", rawCost)] : []),
+	].join(sep);
+	const budgetRow = formatBudgetRow(theme, state, ctxFacts, cacheText, perfText, innerW - TAG_COL_WIDTH);
+	rows.push(taggedRow(theme, "BUDGET", "metricValue", budgetRow.body, budgetRow.right, innerW));
 
 	// 8. STANDING / BOARD / LAST TURN / SESSION / TRACE ROWS — strictly bounded by TierPolicy (one labeled period per row)
 	const workerExpansion = activeWorkers.length > 0 && policy.dockRuns > 0 ? Math.min(2, activeWorkers.length) : 0;
@@ -719,11 +717,10 @@ export function renderDeckDrawer(
 	const toolsLine = buildToolTallyLine(theme, state);
 
 	if (policy.evidence && rows.length < preTraceLimit) {
-		const idleSpeed = state.contextBoardShown === true && !streamOwnsSpeed && speed ? theme.fg("counter", speed) : "";
 		if (busy && activeTaskLine && activeWorkers.length === 0) {
-			rows.push(taggedRow(theme, "BOARD", "sectionHeading", activeTaskLine, idleSpeed, innerW));
+			rows.push(taggedRow(theme, "BOARD", "sectionHeading", activeTaskLine, "", innerW));
 		} else if (!busy && !compacting) {
-			rows.push(taggedRow(theme, "STANDING", "sectionHeading", standingLine, idleSpeed, innerW));
+			rows.push(taggedRow(theme, "STANDING", "sectionHeading", standingLine, "", innerW));
 		}
 	}
 
@@ -816,6 +813,13 @@ export function renderDeckDrawer(
 	}
 
 	const visibleRows = rows.slice(0, maxRows);
+	const live =
+		busy || compacting || activeWorkers.length > 0 || bgCalls.length > 0 || ctxActivityRunning || unresolved.length > 0;
+	const topRail = paintRaisedSurfaceRow(
+		baseTheme,
+		paintSpectrumRule(baseTheme, Math.max(1, w - 2), live ? GLYPH.laneRule : GLYPH.rule),
+		w,
+	);
 	const bodyRows = visibleRows.map((row, index) => {
 		const bar = paintVerticalSpectrumBar(baseTheme, index, visibleRows.length, GLYPH.stripeBar);
 		return paintRaisedSurfaceRow(baseTheme, `${bar} ${padAnsi(row, innerW, GLYPH.ellipsis)}`, w);
@@ -830,9 +834,13 @@ export function renderDeckDrawer(
 				theme: baseTheme,
 			})
 		: [];
-	// The composer bottom rail (or fleet band divider) directly above already draws the top horizontal rule;
-	// omitting a second top rule here eliminates the doubled horizontal rule above the HUD.
-	const lines = [...bodyRows, bottomRail, ...noticeLines, ...renderExtensionsIsland(baseTheme, state.extensionFacts, w)];
+	const lines = [
+		topRail,
+		...bodyRows,
+		bottomRail,
+		...noticeLines,
+		...renderExtensionsIsland(baseTheme, state.extensionFacts, w),
+	];
 	if (memoKey !== null) lastDeckMemo = { key: memoKey, lines };
 	return lines;
 }
