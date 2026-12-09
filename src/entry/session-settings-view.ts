@@ -554,9 +554,15 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			thinkingLevel: currentThinkingLevelInput(),
 		};
 	};
-	/** Create a session on the current route with its initial thinking level folded into the first write. */
-	const createRoutedSession = (): void => {
-		session?.create(routedSessionInput());
+	/**
+	 * Create a session on the current route with its initial thinking level folded into the first write; `threadId`
+	 * joins a published goal (a handoff successor, Continue in new session).
+	 */
+	const createRoutedSession = (input?: { threadId?: string }): void => {
+		session?.create({
+			...routedSessionInput(),
+			...(input?.threadId !== undefined ? { threadId: input.threadId } : {}),
+		});
 	};
 	return {
 		getCurrentSettings,

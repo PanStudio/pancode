@@ -217,7 +217,7 @@ export interface InteractiveDeps {
 	/** Resume a past session id. Called from the /resume overlay. */
 	onResumeSession?: (sessionId: string) => void;
 	/** Start a fresh session synchronously (used by handoff commit). */
-	onNewSession?: () => void;
+	onNewSession?: (input?: { threadId?: string }) => void;
 	/** Current route + thinking level input for off-loop `/new` creation via `session.createAsync`. */
 	routedSessionInput?: () => Parameters<SessionContract["createAsync"]>[0];
 	/**

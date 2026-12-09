@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Shared layout-independent Sidebar C controller: reads Projects/Fleet/Settings
- * state on demand and executes PanCode's run-inspection and Settings actions
+ * Shared layout-independent Sidebar C controller: reads goal, fleet and Settings
+ * state on demand and executes goal, run-inspection and Settings actions
  * without deciding persistent rail vs drawer layout or host pointer menus.
- * Projects is a read-only list of this session's workspace and recent ones.
  */
-import { homedir } from "node:os";
 import path from "node:path";
 import { factRef } from "../core/telemetry/dto-refs.js";
 import type { SessionMeta } from "../domains/session/contract.js";
-import {
-	collectRecentProjects,
-	existingProjectDir,
-	type RecentProjectRecord,
-} from "../domains/session/recent-projects.js";
+import { existingProjectDir } from "../domains/session/recent-projects.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
-import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
+import type { GoalNav } from "./sidebar-goals.js";
 import { buildSidebarNavSnapshot, type SidebarMenuAction, type SidebarNavSnapshot } from "./sidebar-nav-model.js";
 
 /**
@@ -33,8 +27,6 @@ const DEFAULT_SAFE_READONLY_OVERLAYS: ReadonlySet<OverlayState> = new Set<Overla
 	"context-view",
 	"usage",
 ]);
-
-const DEFAULT_PROJECT_LIMIT = 8;
 
 export type SidebarInspectRunResult =
 	| { status: "inspected"; runId: string }
@@ -51,16 +43,25 @@ export type SidebarSettingsActionResult =
 export type SidebarActionResult =
 	| { kind: "run"; outcome: SidebarInspectRunResult }
 	| { kind: "workspace"; outcome: { status: "opened" } | { status: "blocked"; reason: string } }
-	| { kind: "settings"; outcome: SidebarSettingsActionResult };
+	| { kind: "settings"; outcome: SidebarSettingsActionResult }
+	| { kind: "goal"; outcome: SidebarGoalActionResult };
+
+/** A goal action's result: `done` re-reads the rail; `blocked` and `unavailable` carry the reason to show. */
+export type SidebarGoalActionResult =
+	| { status: "done" }
+	| { status: "cancelled" }
+	| { status: "blocked"; reason: string }
+	| { status: "unavailable"; reason: string };
+
+export type SidebarGoalAction = Exclude<
+	SidebarMenuAction,
+	{ kind: "inspect-run" | "resume-thread" | "browse-files" | "open-settings" }
+>;
 
 export interface SidebarNavControllerDeps {
 	getCwd: () => string;
-	getHome?: () => string;
 	getRows: () => ReadonlyArray<DispatchBoardRow>;
 	getCurrentSession: () => SessionMeta | null;
-	listSessions: () => readonly SessionMeta[];
-	getWaitingSessionId: () => string | null;
-	parkedSessions: ReadonlySet<string>;
 	getCurrentUsage: (sessionId: string) => string;
 	openThread: (id: string) => void;
 	browseFiles: () => void;
@@ -95,15 +96,14 @@ export interface SidebarNavControllerDeps {
 	getSelectedRunId?: () => string | null;
 	openSettings: (area?: SettingsSectionId) => void;
 	canOpenSettings: () => boolean;
-	/** Injectable metadata-only recent-projects reader for callers or focused verification. */
-	listRecentProjects?: (options: { home: string; limit: number }) => ReadonlyArray<RecentProjectRecord>;
+	/** Goal navigation and mutations; absent where goals are unavailable. */
+	goals?: Pick<GoalNav, "read" | "scope" | "expanded" | "shownSections" | "run">;
 	requestRender?: () => void;
-	projectLimit?: number;
 	runLimit?: number;
 }
 
 export interface SidebarNavController {
-	/** Read a fresh Projects/Fleet/Settings snapshot on demand (zero work at startup). */
+	/** Read a fresh goals/Fleet/Settings snapshot on demand (zero work at startup). */
 	readSnapshot(refreshHistory?: boolean): Promise<SidebarNavSnapshot>;
 	/** Select and inspect exact `runId` in PanCode's Fleet Runs view, failing closed if exact selection is unavailable. */
 	inspectRun(runId: string): SidebarInspectRunResult;
@@ -133,9 +133,6 @@ export function sidebarThreadUsage(view: TelemetryView | null, id: string): stri
 
 /** Create the shared, layout-independent Sidebar C controller for one interactive session. */
 export function createSidebarNavController(deps: SidebarNavControllerDeps): SidebarNavController {
-	const projectLimit = Math.max(1, Math.floor(deps.projectLimit ?? DEFAULT_PROJECT_LIMIT));
-
-	const currentHome = (): string => canonicalOrResolved(deps.getHome?.() ?? homedir());
 	const currentCwd = (): string => canonicalOrResolved(deps.getCwd());
 
 	const isOverlaySafe = (state: OverlayState): boolean => {
@@ -237,58 +234,30 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 		return { status: "opened", ...(area !== undefined ? { area } : {}) };
 	};
 
-	let history: {
-		cwd: string;
-		currentId: string | null;
-		home: string;
-		activeDir: string;
-		recentProjects: readonly RecentProjectRecord[];
-		sessions: readonly SessionMeta[];
-		liveSessions: Set<string>;
-	} | null = null;
+	let activeDir: { cwd: string; dir: string } | null = null;
 	const readSnapshot = async (refreshHistory = true): Promise<SidebarNavSnapshot> => {
 		const cwd = deps.getCwd();
+		if (activeDir?.cwd !== cwd) activeDir = { cwd, dir: currentCwd() };
 		const currentSession = deps.getCurrentSession();
-		const currentId = currentSession?.id ?? null;
-		if (!history || refreshHistory || history.cwd !== cwd || history.currentId !== currentId) {
-			const home = currentHome();
-			const all = deps.listSessions();
-			const recent = all.slice(0, 6);
-			const sessions = currentSession
-				? [
-						all.find((session) => session.id === currentId) ?? currentSession,
-						...recent.filter((session) => session.id !== currentId).slice(0, 5),
-					]
-				: recent;
-			history = {
-				cwd,
-				currentId,
-				home,
-				activeDir: currentCwd(),
-				sessions,
-				liveSessions: new Set(
-					sessions
-						.filter((session) => session.id !== currentId && sessionLiveOwner(session) !== null)
-						.map((session) => session.id),
-				),
-				recentProjects: deps.listRecentProjects
-					? deps.listRecentProjects({ home, limit: projectLimit })
-					: collectRecentProjects({ home, limit: projectLimit, sessionsPerWorkspace: 0 }),
-			};
-		}
 		const needsInputRunIds = deps.getNeedsInputRunIds?.();
+		const goals = deps.goals;
 		return buildSidebarNavSnapshot({
-			...history,
-			currentCwd: history.activeDir,
+			...(goals
+				? {
+						goals: goals.read(refreshHistory),
+						goalScope: goals.scope,
+						expandedGoals: goals.expanded,
+						shownSections: goals.shownSections,
+						memberUsage: deps.getCurrentUsage,
+					}
+				: {}),
+			currentCwd: activeDir.dir,
 			currentSession,
 			currentUsage: currentSession ? deps.getCurrentUsage(currentSession.id) : "",
-			waitingSessionId: deps.getWaitingSessionId(),
-			parkedSessions: deps.parkedSessions,
 			settingsAvailable: deps.canOpenSettings(),
 			runSelectionAvailable: deps.selectRun !== undefined,
 			rows: deps.getRows(),
 			...(needsInputRunIds !== undefined ? { needsInputRunIds } : {}),
-			projectLimit,
 			...(deps.runLimit !== undefined ? { runLimit: deps.runLimit } : {}),
 		});
 	};
@@ -309,6 +278,14 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 				return { kind: "run", outcome: inspectRun(action.runId) };
 			case "open-settings":
 				return { kind: "settings", outcome: openSettings(action.area) };
+			default: {
+				const blocked = modalInputBlocker("changing goals");
+				if (blocked !== null) return { kind: "goal", outcome: { status: "blocked", reason: blocked } };
+				if (deps.goals === undefined) {
+					return { kind: "goal", outcome: { status: "unavailable", reason: "Goals are unavailable in this session." } };
+				}
+				return { kind: "goal", outcome: await deps.goals.run(action) };
+			}
 		}
 	};
 

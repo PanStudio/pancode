@@ -12,7 +12,7 @@ import type { WorkerRecall } from "../domains/context/worker/recall.js";
 import type { ReadRecallPort } from "../domains/context/working-set/reread.js";
 import type { BudgetEconomicsPort } from "../domains/dispatch/contract.js";
 import type { LoadSkillsInput } from "../domains/hub/index.js";
-import type { SessionContract } from "../domains/session/contract.js";
+import type { SessionContract, SessionMeta } from "../domains/session/contract.js";
 import type { DecisionBoardStore } from "../domains/session/decision-board.js";
 import type { SessionEntry } from "../domains/session/entries.js";
 import { createTaskBoardStore, type TaskBoardStore } from "../domains/session/task-board.js";
@@ -52,12 +52,66 @@ import { createRestartSessionTool, restartSessionWorkspaceRefusal } from "./rest
 import { runScriptToolSurface } from "./run-script-surface.js";
 import { createGitTool } from "./safe-exec.js";
 import { prepareStoreAdmissionArguments, storeToolSurface } from "./store/surface.js";
-import { createTasksTool } from "./tasks.js";
+import { createTasksTool, type TasksThreadPort } from "./tasks.js";
 import { verifyToolSurface } from "./verify/surface.js";
 import { createVisionTool } from "./vision.js";
 import type { VisionSidecar } from "./vision-sidecar.js";
 import { webFetchToolSurface, webReadToolSurface } from "./web-fetch-surface.js";
 import { writeTool } from "./write.js";
+
+const GOAL_EVIDENCE_TIMEOUT_MS = 10_000;
+
+/**
+ * The bound goal of the session's current conversation for `tasks(scope="thread")`. Every module loads on the
+ * call, so a run that never asks about its goal does no goal catalog or evidence work.
+ */
+function sessionGoalPort(session: SessionContract): TasksThreadPort {
+	let store: typeof import("../domains/session/index.js") | null = null;
+	/** Members other than the caller that another process holds open, from the last read. */
+	let openElsewhere = 0;
+	return {
+		async read() {
+			const current = session.current();
+			if (!current) return null;
+			const [goals, { sessionLiveOwner }] = await Promise.all([
+				import("../domains/session/index.js"),
+				import("../lib/heartbeat/live-owner.js"),
+			]);
+			store = goals;
+			const thread = goals.threadForMember(current);
+			const members: SessionMeta[] = [
+				current,
+				...goals.listGoalMembers().filter((meta) => meta.id !== current.id && goals.effectiveThreadId(meta) === thread.id),
+			];
+			const evidence = thread.links
+				? await (await import("../domains/dispatch/thread-evidence.js"))
+						.readThreadEvidence(thread, members, AbortSignal.timeout(GOAL_EVIDENCE_TIMEOUT_MS))
+						.catch(() => null)
+				: null;
+			// Open elsewhere is live work; the caller's own session is `currentId`, which never vetoes a settle.
+			const live = new Set(members.filter((meta) => meta.id !== current.id && sessionLiveOwner(meta)).map((m) => m.id));
+			openElsewhere = live.size;
+			const row = goals.projectThread(thread, members, {
+				currentId: current.id,
+				live,
+				waiting: new Set(),
+				runs: [],
+				evidence: evidence ?? { plan: "unknown", git: "unknown", reasons: [] },
+			});
+			const member = { sessionId: current.id, threadId: thread.id, revision: thread.revision };
+			return { thread, members, row, evidence, member };
+		},
+		busy(row) {
+			if (row.state === "Needs you") return "the operator has an unanswered request on this goal";
+			if (row.activeRuns > 0) return `${row.activeRuns} run(s) of this goal are still live`;
+			return openElsewhere > 0 ? "another session of this goal is open in another process" : null;
+		},
+		settle(expected) {
+			if (!store) throw new Error("read the goal before settling it");
+			return store.editMemberGoal(expected, { kind: "disposition", value: "settled" });
+		},
+	};
+}
 
 export interface CoreToolBootstrapDeps {
 	/** Host override for semantic search; the default ownership-scoped bridge stays lazy behind the live settings gate. */
@@ -510,6 +564,9 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 				board: deps.taskBoard ?? createTaskBoardStore(),
 				...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
 				getSessionId: () => deps.session?.current()?.id ?? null,
+				...(deps.session ? { thread: sessionGoalPort(deps.session) } : {}),
+				...(deps.askUser ? { askUser: deps.askUser } : {}),
+				interactive,
 			}),
 			{
 				path: "src/tools/tasks.ts",

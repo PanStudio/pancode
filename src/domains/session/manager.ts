@@ -55,6 +55,8 @@ export function newTurnId(): string {
 }
 
 interface StartSessionInput {
+	/** A published goal header the new session joins in its first meta.json write. */
+	threadId?: string;
 	cwd: string;
 	model?: string | null;
 	connection?: string | null;
@@ -81,8 +83,14 @@ function engineCreateInput(input: StartSessionInput) {
 		cwd: input.cwd,
 		model: input.model ?? null,
 		connection: input.connection ?? null,
-		...(input.workspace !== undefined || input.fork !== undefined
-			? { metaExtras: { ...input.fork, ...(input.workspace !== undefined ? { workspace: input.workspace } : {}) } }
+		...(input.workspace !== undefined || input.fork !== undefined || input.threadId !== undefined
+			? {
+					metaExtras: {
+						...input.fork,
+						...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
+						...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
+					},
+				}
 			: {}),
 		...(input.initialEntries !== undefined ? { initialEntries: input.initialEntries } : {}),
 		...(input.parentSession !== undefined ? { parentSession: input.parentSession } : {}),
@@ -92,26 +100,44 @@ function engineCreateInput(input: StartSessionInput) {
 
 export function startSession(input: StartSessionInput): SessionManagerState {
 	const { meta, writer } = engineCreateSession(engineCreateInput(input));
-	return { meta: meta as SessionMeta, writer: withHeartbeat(meta, writer) };
+	return owned(meta, writer);
 }
 
 export async function startSessionAsync(input: StartSessionInput): Promise<SessionManagerState> {
 	const { meta, writer } = await engineCreateSessionAsync(engineCreateInput(input));
-	return { meta: meta as SessionMeta, writer: withHeartbeat(meta, writer) };
+	return owned(meta, writer);
+}
+
+/** Sessions this process holds a writer for, until that writer finishes closing. */
+const ownedStates = new Map<string, SessionManagerState>();
+
+/**
+ * This process's live state for `sessionId`, or null. A goal move writes a session it owns through this state, so the
+ * writer's next meta persist carries the move instead of overwriting it.
+ */
+export function ownedSessionState(sessionId: string): SessionManagerState | null {
+	return ownedStates.get(sessionId) ?? null;
 }
 
 /** The live record lives exactly as long as the writer; closing it ends the heartbeat (#439). */
-function withHeartbeat(meta: PancodeSessionMeta, writer: PancodeSessionWriter): PancodeSessionWriter {
+function owned(
+	meta: PancodeSessionMeta,
+	writer: PancodeSessionWriter,
+	entriesIndex?: SessionEntriesIndex,
+): SessionManagerState {
+	const state: SessionManagerState = { meta: meta as SessionMeta, writer, ...(entriesIndex ? { entriesIndex } : {}) };
 	const stop = startSessionHeartbeat({ meta, writer });
 	const close = writer.close;
+	ownedStates.set(meta.id, state);
 	writer.close = async (options) => {
 		try {
 			await close(options);
 		} finally {
 			stop();
+			if (ownedStates.get(meta.id) === state) ownedStates.delete(meta.id);
 		}
 	};
-	return writer;
+	return state;
 }
 
 export function persistSessionMeta(state: SessionManagerState): void {
@@ -147,8 +173,7 @@ export function resumeSessionState(sessionId: string): {
 		const entriesIndex = new SessionEntriesIndex(join(dir, "current.jsonl"));
 		const fileEntries = entriesIndex.load();
 		const { meta, writer, tree } = engineResumeSession(sessionId, { fileEntries });
-		const state: SessionManagerState = { meta: meta as SessionMeta, writer: withHeartbeat(meta, writer), entriesIndex };
-		return { state, nodes: tree };
+		return { state: owned(meta, writer, entriesIndex), nodes: tree };
 	});
 }
 

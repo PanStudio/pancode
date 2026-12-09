@@ -1113,7 +1113,8 @@ describe("gateway prompt", () => {
 				// 22,402: monitor, steer and tasks attach (1,251, 2,897 and 2,061 bytes): behind the gateway 53 of 54 overnight
 				// dispatches blocked on their workers and 13 of 35 sessions opened a board.
 				// 22,430: the tasks description teaches step-grain use of the board (+28 bytes, taskboard).
-				ok(total <= 22_430, `fourteen attached tools must stay within 22,430 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
+				// 22,669: tasks takes scope thread to list the session's goal and propose settling it (+239 bytes, goal threads).
+				ok(total <= 22_669, `fourteen attached tools must stay within 22,669 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
 				const gateway = sizes.find((entry) => entry.name === ToolNames.Gateway);
 				ok(gateway !== undefined && gateway.bytes < 2_048, `the gateway schema stays small: ${gateway?.bytes}`);
 				doesNotMatch(

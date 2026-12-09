@@ -32,6 +32,7 @@ import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
+import { createGoalNav } from "./sidebar-goals.js";
 import { createSidebarNavController, sidebarThreadUsage } from "./sidebar-nav.js";
 import { rowNeedsInput } from "./sidebar-nav-model.js";
 import { createSidebarRail, isSidebarRailEligible, type SidebarRail } from "./sidebar-rail.js";
@@ -86,8 +87,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		if (event.type === "agent_end") agentRunEnded = true;
 		if (event.type === "agent_start") {
 			agentRunEnded = false;
-			const thread = sidebarRail?.snapshot()?.threads[0];
-			if (thread?.current && thread.title === "Untitled thread") sidebarRail?.scheduleRefresh(true);
+			const goal = sidebarRail?.snapshot()?.goals.find((item) => item.row.current);
+			if (goal?.label === "Untitled goal") sidebarRail?.scheduleRefresh(true);
 			visibleEventGeneration += 1;
 			renderTrace?.beginGeneration();
 			return;
@@ -272,6 +273,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get startNewSession() {
 			return startNewSession;
 		},
+		get goalNav() {
+			return goalNav;
+		},
 		get sidebarNav() {
 			return sidebarNav;
 		},
@@ -389,25 +393,33 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const { editorSubmit } = appEditor;
 	const appOverlays = createAppOverlays(scope);
 	const { startNewSession } = appOverlays;
-	const parkedSessions = new Set<string>();
+	const DRAFT_BLOCKER = "Finish or clear the composer draft first.";
+	const leaveBlocker = (): string | null =>
+		editor.getText()
+			? DRAFT_BLOCKER
+			: deps.chat.isStreaming() || deps.chat.queueEntries().length || editorSubmit.hasActiveEditorBash()
+				? "Finish the current work before switching goals."
+				: null;
+	const goalNav = deps.session
+		? createGoalNav({
+				current: () => deps.session?.current() ?? null,
+				waitingSessionId: () => waitingSessionId,
+				rows: () => appPresentation.dispatchBoardStore.liveRows(),
+				leaveBlocker,
+				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+				resumeSession: (id) => scope.overlayLifecycle.openResumeOverlayState(id),
+				startNewSession: (threadId) => startNewSession({ threadId }),
+				refresh: () => sidebarRail?.scheduleRefresh(true),
+			})
+		: null;
 	const sidebarNav = createSidebarNavController({
 		getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
 		getRows: () => appPresentation.dispatchBoardStore.liveRows().filter((row) => !isTerminalStatus(row.status)),
 		getCurrentSession: () => deps.session?.current() ?? null,
-		listSessions: () => deps.session?.history() ?? [],
-		getWaitingSessionId: () => waitingSessionId,
-		parkedSessions,
 		getCurrentUsage: (id) => sidebarThreadUsage(deps.telemetry.read?.live() ?? null, id),
-		workspaceActionBlocker: (action) => {
-			if (editor.getText()) return "Finish or clear the composer draft first.";
-			if (
-				action === "resume-thread" &&
-				(deps.chat.isStreaming() || deps.chat.queueEntries().length || editorSubmit.hasActiveEditorBash())
-			) {
-				return "Finish the current work before switching threads.";
-			}
-			return null;
-		},
+		workspaceActionBlocker: (action) =>
+			action === "resume-thread" ? leaveBlocker() : editor.getText() ? DRAFT_BLOCKER : null,
+		...(goalNav ? { goals: goalNav } : {}),
 		openThread: (id) => scope.overlayLifecycle.openResumeOverlayState(id),
 		browseFiles: () => {
 			tui.setFocus(editor);
@@ -470,16 +482,10 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				if (signal !== runSignal) live();
 				runSignal = signal;
 			}),
-			deps.bus.subscribe("session.parked", ({ sessionId, reason }) => {
-				if (reason !== "close" && reason !== "shutdown") parkedSessions.add(sessionId);
-				history();
-			}),
-			deps.bus.subscribe("session.reattached", ({ sessionId }) => {
-				parkedSessions.delete(sessionId);
-				history();
-			}),
-			...(["session.created", "session.renamed"] as const).map((event) => deps.bus.subscribe(event, history)),
-			deps.bus.subscribe("session.title_changed", live),
+			// A semantic title can name the goal header, which the rail reads only on a member rescan.
+			...(
+				["session.parked", "session.reattached", "session.created", "session.renamed", "session.title_changed"] as const
+			).map((event) => deps.bus.subscribe(event, history)),
 			deps.bus.subscribe("context.snapshotted", live),
 		);
 		const stopCost = deps.telemetry.read?.subscribe("cost", live);
@@ -511,6 +517,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		return await scope.applicationController.run;
 	} finally {
 		sidebarRail?.dispose();
+		goalNav?.dispose();
 		contextBoard?.dispose();
 		workspaceFacts.dispose();
 		clearTimeout(scope.updateTimer);

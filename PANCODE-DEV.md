@@ -106,6 +106,16 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - `.github/workflows/ci.yml` is the one pipeline, and its `ci (22)` and `ci (24)` job names are branch-protection names. No `continue-on-error`, no `--ignore-scripts`, no Dependabot or other PR-opening bot; every job's `GITHUB_TOKEN` is `contents: read`, only the `publish` jobs of `ci.yml` and `hub-index.yml` write, and action pins move by hand.
 - Run the full gate with a short `TMPDIR`: Unix sockets fail past 107 characters. Linux CI is no evidence for macOS or Windows behavior, so name the platform limits of what you checked.
 
+## Review and landing
+<!-- pancode: audience=orchestrator paths=none -->
+- The lead sets each change's review tier in the brief, from the paths its diff will touch. Risk sets the tier, not size, and a long lane or many cycles never raises it.
+- Land on checks: docs and handbook text, copy, a mechanical refactor that changes no behavior, a revert, or a test edit the maintainer approved. Typecheck, the boundary checker, lint and the focused suites pass; the lead reads the diff stat and lands.
+- Lead-verified landing: work from a maintainer-approved spec that stays on one attended surface (`src/interactive/` or `apps/pancode-gui/`) and passed a live smoke on local AI. The lead checks the integrator's results, the diff against the spec's change table and the commit identity, then lands without a separate reviewer.
+- One fresh review: a diff reaching the shared session path or an unattended surface (`src/session-control/`, `src/engine/`, `src/worker/`, `src/acp/`, `src/cli/`), telemetry or any persisted format, provider routing, prompts or tool schemas, or a lane that has no live check. The reviewer wrote none of the code and reads by commit sha.
+- Review and maintainer sign-off: `src/domains/safety/`, credentials and OAuth, anything that deletes operator data, and `scripts/release/` or `scripts/install.sh`. The maintainer sees the findings before the landing.
+- A review blocks landing only for a correctness defect or a regression on a surface the change was not meant to touch; every other finding becomes a note or a follow-up task. The lead reads the fix delta and lands, and a second review happens only when the fix itself reaches a higher tier's paths.
+- The maintainer's tier call for a change overrides this table.
+
 ## Docs and prose
 - No `docs/` edits unless the brief includes docs, except the inventory rows lint demands; `CHANGELOG.md` belongs to release work. Put proposed changelog lines and deferred docs in your report.
 - `docs/README.md`, `docs/guide/` and `docs/architecture/` ship in npm as PanCode's self-knowledge corpus; generated `docs/wiki/` is dev reference only. Lint checks their relative links, anchors and backticked repository paths, and `scripts/ci/check-hygiene.ts` checks the `README.md` install block.

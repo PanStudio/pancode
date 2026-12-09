@@ -50,6 +50,10 @@ export function createAppOverlays(scope: ApplicationScope) {
 	const { editorSubmit, interactiveTickers, resetTranscript, adoptExistingConversation, suspendTerminalAsync } =
 		scope.appEditor;
 	scope.overlayLifecycle = createOverlayLifecycle({
+		goalRows: (sessions) => {
+			if (!scope.goalNav) throw new Error("goals are unavailable without a session");
+			return scope.goalNav.rowsFor(sessions);
+		},
 		// While the game is paused for a card, its phrase is held back from the card.
 		openAskUserOverlay: (host, card) =>
 			openAskUserOverlay(host, {
@@ -201,7 +205,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 	};
 
 	let newSessionInFlight: Promise<boolean> | null = null;
-	const startNewSession = async (): Promise<void> => {
+	const startNewSession = async (input?: { threadId?: string }): Promise<void> => {
 		const session = deps.session;
 		if (!session) {
 			emitCommandNotice(slashRuntime.notice, "error", "new", "session contract unavailable");
@@ -236,7 +240,10 @@ export function createAppOverlays(scope: ApplicationScope) {
 				const settlement = settleChatBeforeSessionSwitch(deps.chat);
 				if (settlement) await settlement;
 				unsent.push(...deps.chat.clearQueuedFollowUps());
-				await session.createAsync(deps.routedSessionInput?.());
+				await session.createAsync({
+					...deps.routedSessionInput?.(),
+					...(input?.threadId !== undefined ? { threadId: input.threadId } : {}),
+				});
 				resetSessionUi();
 				restoreUnsent(true);
 				return true;

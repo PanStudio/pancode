@@ -94,6 +94,29 @@ export { foldRecallTelemetry, formatRecallTelemetry, hasRecallTelemetry } from "
 export { firstTokenStallLimitMs } from "./retry.js";
 export type { TaskBoardSnapshot } from "./task-board.js";
 export { foldTaskBoard, taskBoardCounts } from "./task-board.js";
+export type {
+	Disposition,
+	Evidence,
+	MemberRef,
+	RailSprite,
+	Signals,
+	Thread,
+	ThreadEdit,
+	ThreadLinks,
+	ThreadRow,
+	ThreadRun,
+	ThreadState,
+} from "./thread-contract.js";
+export { projectThread } from "./thread-projection.js";
+export {
+	attachToMemberGoal,
+	editMemberGoal,
+	effectiveThreadId,
+	GoalChangedError,
+	listGoalMembers,
+	moveGoalMember,
+	threadForMember,
+} from "./thread-store.js";
 export { renderTranscriptMarkdown } from "./transcript-export.js";
 export { activePath, extendsSnapshot, filterEntriesToActivePath, findLastEntry } from "./tree/active-path.js";
 export { readTreeBundle } from "./tree/manager.js";

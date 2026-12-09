@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { basename } from "node:path";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
+import type { SessionMeta } from "../domains/session/contract.js";
 import {
 	type TaskBoardMutation,
 	type TaskBoardSnapshot,
@@ -10,8 +12,10 @@ import {
 	taskBoardCounts,
 	unverifiedTaskChecks,
 } from "../domains/session/task-board.js";
+import type { Evidence, MemberRef, Thread, ThreadRow } from "../domains/session/thread-contract.js";
 import { type UserTask, type UserTasksStore, UserTasksStoreError } from "../domains/user-tasks/store.js";
 import { StringEnum } from "../engine/ai.js";
+import type { AskUserHandler, AskUserQuestion, AskUserResult } from "./ask-user.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
@@ -40,10 +44,30 @@ const STATUS_MARK: Record<TaskBoardTask["status"], string> = {
 	cancelled: "[-]",
 };
 
+/** The goal thread the current session belongs to; the host wires it so this tool never imports the store. */
+export interface TasksThreadPort {
+	/** The current session's bound goal, its visible members, its row projected with linked evidence and the caller's MemberRef; null without a session. Rejects on a malformed record. */
+	read(): Promise<{
+		thread: Thread;
+		members: readonly SessionMeta[];
+		row: ThreadRow;
+		evidence: Evidence | null;
+		member: MemberRef;
+	} | null>;
+	/** Why settling now is refused (live work, operator input outstanding, another member busy), or null. */
+	busy(row: ThreadRow): string | null;
+	/** Persist Settled for `expected`; revalidates under the store lock and throws when stale. */
+	settle(expected: MemberRef): Thread;
+}
+
 interface TasksToolDeps {
 	board: TaskBoardStore;
 	userTasks?: UserTasksStore;
 	getSessionId?: () => string | null;
+	thread?: TasksThreadPort;
+	askUser?: AskUserHandler;
+	/** True only when a human operator is attached; headless runs are false even with scripted answers. */
+	interactive?: boolean;
 }
 
 /**
@@ -141,7 +165,7 @@ function boardDetails(action: TasksAction, board: TaskBoardSnapshot | null): Rec
 	};
 }
 
-const TASKS_KEYS: ReadonlySet<string> = new Set(["action", "title", "tasks", "initialStatus", "id", "note"]);
+const TASKS_KEYS: ReadonlySet<string> = new Set(["action", "scope", "title", "tasks", "initialStatus", "id", "note"]);
 
 // Keys small models guessed in place of the real ones (bt-22). Dropping them
 // silently left `done` without its note and `start` without its id, behind
@@ -390,7 +414,7 @@ function unknownKeyError(args: Record<string, unknown>): string | null {
 	const hint = TASKS_KEY_HINTS[unknown];
 	return hint
 		? `tasks: unknown key "${unknown}"; use ${hint}`
-		: `tasks: unknown key "${unknown}"; tasks takes only action, title, tasks, initialStatus, id and note`;
+		: `tasks: unknown key "${unknown}"; tasks takes only action, scope, title, tasks, initialStatus, id and note`;
 }
 
 function stringArg(args: Record<string, unknown>, key: string): string | null {
@@ -476,6 +500,159 @@ async function runForEachId(
 	return last;
 }
 
+const THREAD_KEYS: ReadonlySet<string> = new Set(["action", "scope", "note"]);
+const NO_GOAL = "tasks: no goal is bound to this session";
+const SETTLE_OPTIONS = { settle: "Settle this goal", keep: "Keep it open" } as const;
+
+type ThreadRead = NonNullable<Awaited<ReturnType<TasksThreadPort["read"]>>>;
+
+function threadDetails(action: "list" | "done", thread: Thread, state: string): Record<string, unknown> {
+	return { scope: "thread", action, threadId: thread.id, revision: thread.revision, state };
+}
+
+function linksSummary(thread: Thread): string | null {
+	const { plan, local, forge } = thread.links ?? {};
+	const parts = [
+		...(plan ? [`plan root ${plan.rootId} in session ${plan.sessionId}`] : []),
+		...(local ? [`branch ${local.branch} -> ${local.targetRef}`] : []),
+		...(forge ? [`${forge.host}/${forge.owner}/${forge.repo} ${forge.kind} #${forge.number}`] : []),
+	];
+	return parts.length > 0 ? parts.join("; ") : null;
+}
+
+function evidenceReasons(evidence: Evidence | null): string {
+	return evidence && evidence.reasons.length > 0 ? evidence.reasons.join("; ") : "no recorded evidence";
+}
+
+function renderThreadText({ thread, members, row, evidence, member }: ThreadRead): string {
+	const links = linksSummary(thread);
+	const lines = [
+		`goal ${JSON.stringify(row.title)} revision ${thread.revision}`,
+		...(thread.goal ? [`stated goal: ${thread.goal}`] : []),
+		`disposition: ${thread.disposition}`,
+		`state: ${row.state}${row.reason ? ` (${row.reason})` : ""}`,
+		...(links ? [`links: ${links}`] : []),
+		"members:",
+		...members.map(
+			(meta) =>
+				`  ${meta.id} ${meta.name ?? "unnamed"} ${basename(meta.cwd) || "unknown"}${meta.id === member.sessionId ? " (this session)" : ""}`,
+		),
+		`progress: ${row.activeRuns} active runs, ${row.completedRuns} completed runs` +
+			(row.steps ? `, ${row.steps.done}/${row.steps.total} goal steps` : ""),
+		evidence ? `evidence: plan ${evidence.plan}, git ${evidence.git}; ${evidenceReasons(evidence)}` : "evidence: unknown",
+	];
+	return lines.join("\n");
+}
+
+/** Only the operator's own pick of the settle option confirms; scripted, automatic or timed-out rounds never do. */
+function settleAnswer(result: AskUserResult): "confirmed" | "kept" | { refused: string } {
+	if (result.unavailable || result.unscripted || result.noOperator) return { refused: "no operator could be asked" };
+	if (result.timedOut) return { refused: "nobody answered in time" };
+	if (result.cancelled) return "kept";
+	const answer = result.answers.length === 1 ? result.answers[0] : undefined;
+	if (answer?.auto || answer?.scripted) return { refused: "the answer was not the operator's own" };
+	return answer?.options?.length === 1 && answer.options[0] === SETTLE_OPTIONS.settle ? "confirmed" : "kept";
+}
+
+/**
+ * Goal-thread scope: list reads the bound goal; done proposes settling it. Settling persists only on the attached
+ * operator's one-shot confirmation and a fresh read showing the same goal, revision and member, still not busy.
+ */
+async function runThreadScope(
+	deps: TasksToolDeps,
+	args: Record<string, unknown>,
+	options: ToolInvokeOptions | undefined,
+): Promise<ToolResult> {
+	const action = typeof args.action === "string" ? args.action : "";
+	const extra = Object.keys(args).find((key) => !THREAD_KEYS.has(key));
+	if ((action !== "list" && action !== "done") || extra !== undefined) {
+		const culprit = extra !== undefined ? `key "${extra}"` : `action "${action}"`;
+		return {
+			kind: "error",
+			message: `tasks: scope="thread" takes only action="list" or action="done" with note; ${culprit} is not accepted`,
+		};
+	}
+	const port = deps.thread;
+	if (!port) return { kind: "error", message: NO_GOAL };
+	const note = stringArg(args, "note");
+	if (action === "done" && !note) {
+		return { kind: "error", message: 'tasks: scope="thread" done requires note, the reason the goal is complete' };
+	}
+	let first: ThreadRead | null;
+	try {
+		first = await port.read();
+	} catch (error) {
+		return { kind: "error", message: `tasks: could not read the goal: ${errorMessage(error)}` };
+	}
+	if (!first) return { kind: "error", message: NO_GOAL };
+	if (action === "list") {
+		return { kind: "ok", output: renderThreadText(first), details: threadDetails("list", first.thread, first.row.state) };
+	}
+	const title = JSON.stringify(first.row.title);
+	if (first.row.state === "Settled" || first.row.state === "Archived") {
+		return { kind: "error", message: `tasks: goal ${title} is already ${first.row.state}; nothing changed` };
+	}
+	const refusal = (read: ThreadRead): ToolResult | null => {
+		const busy = port.busy(read.row);
+		return busy ? { kind: "error", message: `tasks: goal ${title} cannot settle now: ${busy}; nothing changed` } : null;
+	};
+	try {
+		const busy = refusal(first);
+		if (busy) return busy;
+	} catch (error) {
+		return { kind: "error", message: `tasks: could not check the goal: ${errorMessage(error)}` };
+	}
+	if (!deps.interactive || !deps.askUser) {
+		return {
+			kind: "error",
+			message:
+				"tasks: settling a goal needs the operator's confirmation, and no operator can confirm here; tell the operator instead",
+		};
+	}
+	const question: AskUserQuestion = {
+		header: "Settle goal",
+		question: [
+			`Settle goal ${title} (revision ${first.thread.revision})?`,
+			`Stated goal: ${first.thread.goal ?? "none"}`,
+			`Evidence: ${evidenceReasons(first.evidence)}`,
+			`Agent's reason: ${note}`,
+		].join("\n"),
+		options: [{ label: SETTLE_OPTIONS.settle }, { label: SETTLE_OPTIONS.keep }],
+		fixedChoices: true,
+	};
+	let answer: ReturnType<typeof settleAnswer>;
+	try {
+		answer = settleAnswer(await deps.askUser([question], options));
+	} catch (error) {
+		return { kind: "error", message: `tasks: the operator could not be asked: ${errorMessage(error)}; nothing changed` };
+	}
+	if (answer === "kept") return { kind: "ok", output: "the operator kept the goal open; nothing changed" };
+	if (answer !== "confirmed") {
+		return { kind: "error", message: `tasks: goal ${title} was not settled: ${answer.refused}; nothing changed` };
+	}
+	try {
+		const fresh = await port.read();
+		const same =
+			fresh !== null &&
+			fresh.thread.id === first.thread.id &&
+			fresh.thread.revision === first.thread.revision &&
+			fresh.member.sessionId === first.member.sessionId &&
+			fresh.member.threadId === first.member.threadId &&
+			fresh.member.revision === first.member.revision;
+		if (!same) return { kind: "error", message: "tasks: goal changed while waiting; nothing changed" };
+		const busy = refusal(fresh);
+		if (busy) return busy;
+		const settled = port.settle(fresh.member);
+		return {
+			kind: "ok",
+			output: `goal ${title} settled on the operator's confirmation; revision ${settled.revision}`,
+			details: threadDetails("done", settled, "Settled"),
+		};
+	} catch (error) {
+		return { kind: "error", message: `tasks: goal ${title} was not settled: ${errorMessage(error)}` };
+	}
+}
+
 export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 	const reconcileUserTasks = (): ReadonlyArray<UserTask> => {
 		if (!deps.userTasks) return [];
@@ -503,9 +680,15 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 			"Confirm the returned row is completed and the operator task done on the same session/board link; report IDs and states. " +
 			"Reconcile failed or partial updates before claiming completion. A self-created plan is not operator authorization. " +
 			"For proposal-only work, plan/add with initialStatus=blocked and a note naming the decision; wait for explicit operator go-ahead. " +
-			"A skill choice is not approval. Continue authorized work, including a requested read-only demo or inspection, without asking again.",
+			"A skill choice is not approval. Continue authorized work, including a requested read-only demo or inspection, without asking again. " +
+			"scope=\"thread\" lists this session's goal, or proposes settling it with done and a note; only the operator's confirmation persists it.",
 		parameters: Type.Object({
 			action: StringEnum(TASKS_ACTIONS, { description: "Board action." }),
+			scope: Type.Optional(
+				StringEnum(["board", "thread"], {
+					description: "board (default), or thread for this session's goal (list, done).",
+				}),
+			),
 			title: Type.Optional(Type.String({ description: "Board title (plan)." })),
 			tasks: Type.Optional(Type.Array(Type.String(), { description: "Task titles (plan, add)." })),
 			initialStatus: Type.Optional(
@@ -526,6 +709,7 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 		executionMode: "sequential",
 		prepareArguments(args) {
 			const prepared = { ...args };
+			if (prepared.scope === "thread") return prepared;
 			// Weak-model shapes: a numeric or bare-number id becomes "tN", and a
 			// JSON-string tasks array is parsed back into a real array.
 			const idPrefix = prepared.action === "pick" ? "u" : "t";
@@ -678,6 +862,12 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 	};
 	return {
 		...spec,
-		run: (args, options) => (args.ids === undefined ? spec.run(args, options) : runForEachId(args, options, spec.run)),
+		run: (args, options) => {
+			if (args.scope === "thread") return runThreadScope(deps, args, options);
+			if (args.scope !== undefined && args.scope !== "board") {
+				return Promise.resolve({ kind: "error", message: 'tasks: scope must be "board" or "thread"' });
+			}
+			return args.ids === undefined ? spec.run(args, options) : runForEachId(args, options, spec.run);
+		},
 	};
 }
