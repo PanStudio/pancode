@@ -61,6 +61,10 @@ export function summaryRoomTokens(reserveTokens: number = DEFAULT_RESERVE_TOKENS
 	return Math.max(1024, Math.floor(reserveTokens * 0.8));
 }
 
+function outputLimitOf(model: Pick<EngineModel, "maxTokens">): number | undefined {
+	return Number.isFinite(model.maxTokens) && model.maxTokens >= 1 ? Math.floor(model.maxTokens) : undefined;
+}
+
 /**
  * An uncapped summary's budget: the room, plus `reasoningShare` when one was observed; a `reasoning` call with none
  * observed gets the whole output limit.
@@ -71,7 +75,7 @@ function uncappedSummaryBudget(
 	reasoning: boolean,
 	reasoningShare: number | undefined,
 ): SummaryOutputBudget {
-	const outputLimit = Number.isFinite(model.maxTokens) && model.maxTokens >= 1 ? Math.floor(model.maxTokens) : undefined;
+	const outputLimit = outputLimitOf(model);
 	const summaryRoom = summaryRoomTokens(reserveTokens);
 	const maxTokens =
 		outputLimit === undefined
@@ -108,7 +112,22 @@ export function summaryOutputBudget(
 ): SummaryOutputBudget {
 	if (outputCap === undefined)
 		return uncappedSummaryBudget(model, reserveTokens, model.reasoning, summaryReasoningShare(model));
-	const outputLimit = Number.isFinite(model.maxTokens) && model.maxTokens >= 1 ? Math.floor(model.maxTokens) : undefined;
+	return summaryBudgetAtThinking(model, reserveTokens, thinking, outputCap);
+}
+
+/**
+ * The budget of a summary call whose reasoning room follows the thinking it runs at: a capped one (A5), or one asked
+ * inside the live prefix (T4), which keeps the turn's thinking with or without a cap. Keyed on the model instead, a live
+ * call on a reasoning route with no observed share would name the whole output limit (128,000 on Haiku), which no
+ * window the live request shares can hold, and the first compaction in every process would go portable.
+ */
+export function summaryBudgetAtThinking(
+	model: SummaryRoute & Pick<EngineModel, "maxTokens">,
+	reserveTokens: number,
+	thinking: SummaryThinking,
+	outputCap = Number.POSITIVE_INFINITY,
+): SummaryOutputBudget {
+	const outputLimit = outputLimitOf(model);
 	const summaryRoom = Math.min(
 		summaryRoomTokens(reserveTokens),
 		summaryRoomTokens(outputCap * cappedTextShare(model, thinking)),

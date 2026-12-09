@@ -32,6 +32,7 @@ export {
 } from "./compaction/exact-facts.js";
 export { noteSummaryUsage } from "./compaction/reasoning-share.js";
 export {
+	summaryBudgetAtThinking,
 	summaryOutputBudget,
 	summaryOutputForRoom,
 	summaryOutputReserve,

@@ -33,6 +33,7 @@ import {
 	serializeConversation,
 	standingOperatorNotes,
 	stripEchoedExactFacts,
+	summaryBudgetAtThinking,
 	summaryOutputBudget,
 	summaryOutputForRoom,
 	summaryOutputReserve,
@@ -355,8 +356,9 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		const port = await input.livePrefix(input.signal);
 		input.signal?.throwIfAborted();
 		if (!port || port.model.id !== input.model.id || port.model.provider !== input.model.provider) return undefined;
-		// The live request keeps the turn's thinking, so its cap and stated room are sized at that level (CTX-3).
-		const budget = sendBudget(port.thinkingLevel);
+		// The live request keeps the turn's thinking, so its cap and stated room are sized at that level (CTX-3). Copilot
+		// SDK takes no per-send cap and fits on its own reserve below, so its advisory cap stays the model's.
+		const budget = sendBudget(port.thinkingLevel, input.model.api !== "copilot-sdk");
 		const retainedFrom = retainedOpening(entries, cut.firstKeptEntryIndex);
 		const tail = buildLivePrefixUserText({
 			...(retainedFrom !== undefined ? { retainedFrom } : {}),
@@ -686,10 +688,13 @@ function buildCutPresentation({
 		);
 	})();
 	// A fixed cap let reasoning consume it and the summary was never saved (pi upstream #9512); summaryOutputBudget
-	// sizes it per route. Under a cap each send is sized at the thinking level it runs at: a capped summary with
-	// thinking off keeps no reasoning room, whatever the model could do (CTX-3). An uncapped one keys on the model.
-	const sendBudget = (thinking: ThinkingLevel | undefined) => {
-		const outputBudget = summaryOutputBudget(input.model, reserveTokens, input.summaryOutputCap, thinking);
+	// sizes it per route. Under a cap, or on the live prefix, each send is sized at the thinking level it runs at: such
+	// a summary with thinking off keeps no reasoning room, whatever the model could do (CTX-3). An uncapped portable
+	// one keys on the model.
+	const sendBudget = (thinking: ThinkingLevel | undefined, livePrefix = false) => {
+		const outputBudget = livePrefix
+			? summaryBudgetAtThinking(input.model, reserveTokens, thinking, input.summaryOutputCap)
+			: summaryOutputBudget(input.model, reserveTokens, input.summaryOutputCap, thinking);
 		const { summaryRoom } = outputBudget;
 		const checkpointRoom =
 			retainedRoom !== undefined && retainedRoom < summaryRoom ? retainedRoom : capped ? summaryRoom : undefined;
