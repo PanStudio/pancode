@@ -181,7 +181,7 @@ models:
       thinking:
         mechanism: effort-levels
         effortByLevel:
-          "off": "off"
+          "off": none
           low: low
           medium: high
           high: high
@@ -196,10 +196,11 @@ models:
               high: high
               xhigh: xhigh
             lmstudio: unsupported
-        guidance: The served template accepts reasoning_effort off, low, high and xhigh, top level or in
+        guidance: The served template accepts reasoning_effort low, high and xhigh, top level or in
           chat_template_kwargs, and rejects medium and max, so medium runs as high and max as xhigh; with no effort it
-          defaults to high. Off sends enable_thinking:false with effort off; enable_thinking:true with off, or false
-          with any other effort, is refused. preserve_thinking defaults to true. Tools use
+          defaults to high. Off sends top-level effort none with enable_thinking:false and effort off in
+          chat_template_kwargs; a top-level off is refused, as is enable_thinking:true with off or false with any other
+          effort. preserve_thinking defaults to true. Tools use
           <tool_call><function=...><parameter=...> XML and <tool_response> replies.
     recommendations:
       sampling:
