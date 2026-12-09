@@ -179,10 +179,20 @@ export function createFolderTree(options: {
 		}
 	};
 
-	const expand = async (node: FolderNode): Promise<void> => {
+	/** Listings in flight, so a second expand (a reveal racing the first paint) waits for the same read. */
+	const pending = new WeakMap<FolderNode, Promise<void>>();
+
+	const expand = (node: FolderNode): Promise<void> => {
 		node.expanded = true;
-		if (node.children === null && !node.loading) await list(node);
-		else options.onChange();
+		const inFlight = pending.get(node);
+		if (inFlight) return inFlight;
+		if (node.children !== null) {
+			options.onChange();
+			return Promise.resolve();
+		}
+		const listing = list(node).finally(() => pending.delete(node));
+		pending.set(node, listing);
+		return listing;
 	};
 
 	const setLinked = (linked: readonly string[]): void => {
