@@ -24,6 +24,7 @@ import { decideBackgroundStep } from "../../src/domains/memory/background-budget
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
 import { createFoldOffers } from "../../src/domains/memory/compaction/offers.js";
 import type { ObservationSource, ObservationSourceUnit } from "../../src/domains/memory/contract.js";
+import { createMemoryGuardian } from "../../src/domains/memory/guardian.js";
 import {
 	type ClaimReceipt,
 	claimDemonstration,
@@ -31,6 +32,7 @@ import {
 	recordClaimSession,
 	recordMemoryObservations,
 } from "../../src/domains/memory/guardian-gate.js";
+import type { HistoryReviewSlice } from "../../src/domains/memory/history-review.js";
 import { completedLessonSource, createHistoryReviewSource } from "../../src/domains/memory/history-review.js";
 import { createMemoryInterventionRegistration } from "../../src/domains/memory/intervention.js";
 import { pruneOrphanedObservations } from "../../src/domains/memory/observation-store.js";
@@ -85,8 +87,9 @@ import { createSessionBundle } from "../../src/domains/session/extension.js";
 import type { SessionEntry } from "../../src/domains/session/index.js";
 import { observationSourceUnits } from "../../src/domains/session/memory-source.js";
 import { filterEntriesToActivePath } from "../../src/domains/session/tree/active-path.js";
-import { cwdHash } from "../../src/engine/session.js";
+import { CURRENT_SESSION_FORMAT_VERSION, cwdHash } from "../../src/engine/session.js";
 import { bindTaskMemoryLifecycle } from "../../src/entry/task-memory-lifecycle.js";
+import { createBackgroundCallTracker } from "../../src/interactive/background-calls.js";
 import { memoryRouteJson, redactForMemoryRoute } from "../../src/lib/secrets/memory-route.js";
 import { createRedactionTally, headForRedaction, redactSecretsText } from "../../src/lib/secrets/redact.js";
 import { RedactedStringProjection } from "../../src/lib/secrets/redaction.js";
@@ -1283,6 +1286,42 @@ describe("memory off marker", () => {
 		}
 	});
 
+	it("history review skips a session another process holds open and reads it once it ends", async () => {
+		const env = await isolatePancodeEnv("pancode-history-live-");
+		try {
+			const cwd = join(env.dir, "project");
+			mkdirSync(join(cwd, ".git"), { recursive: true });
+			const root = realpathSync(cwd);
+			const dir = join(pancodeStateDir(), "sessions", cwdHash(root), "held");
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(
+				join(dir, "current.jsonl"),
+				`${task("held")
+					.map((entry) => JSON.stringify(entry))
+					.join("\n")}\n`,
+			);
+			const meta = {
+				id: "held",
+				sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+				pancodeVersion: "0.0.0",
+				cwd: root,
+				cwdHash: cwdHash(root),
+				createdAt: base.timestamp,
+				endedAt: null as string | null,
+				// Another host cannot be probed, so its owner reads as live.
+				owner: { host: "elsewhere.invalid", pid: 1, birth: null },
+			};
+			writeFileSync(join(dir, "meta.json"), JSON.stringify(meta));
+			const request = { horizonMs: Number.POSITIVE_INFINITY, maxChars: 4000, maxReadBytes: 1 << 20 };
+			const source = createHistoryReviewSource({ stateDir: pancodeStateDir(), cwd: root, currentSessionId: null });
+			strictEqual(source.next(request).slice, null);
+			writeFileSync(join(dir, "meta.json"), JSON.stringify({ ...meta, endedAt: base.timestamp }));
+			strictEqual(source.next(request).slice?.sessionId, "held");
+		} finally {
+			env.restore();
+		}
+	});
+
 	it("a reminder buffered before memory went off is no longer current", () => {
 		const live = { enabled: true };
 		const memory = createMemoryInterventionRegistration({ bank: new TaskMemoryBank(), getSettings: () => live as never });
@@ -2273,4 +2312,95 @@ describe("memory session isolation", () => {
 		assert.ok(value !== undefined && value !== null);
 		return value;
 	}
+});
+
+describe("memory history pacing", () => {
+	it("the guardian runs eight history calls back to back, then backs off until the next turn end", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const settle = async () => {
+			for (let round = 0; round < 50; round++) {
+				t.mock.timers.tick(0);
+				await new Promise((resolve) => setImmediate(resolve));
+			}
+		};
+		const slices = Array.from({ length: 10 }, (_, index) => ({
+			sessionId: `s${index}`,
+			root: "/repo",
+			text: `x${index}`,
+		}));
+		let reviewed = 0;
+		let calls = 0;
+		const guardian = createMemoryGuardian({
+			enabled: () => true,
+			isForegroundActive: () => false,
+			live: { pendingWork: () => false, runIdleStep: async () => "none", stepInFlight: () => false },
+			historyMining: () => true,
+			historySource: () => ({
+				repositoryKey: "repo",
+				next: () => ({
+					slice: (slices[reviewed] ?? null) as HistoryReviewSlice | null,
+					exhausted: reviewed >= slices.length,
+				}),
+				commit: () => {
+					reviewed += 1;
+				},
+			}),
+			client: {
+				getModelClient: () => ({
+					complete: async () => {
+						calls += 1;
+						return { text: "<operations>[]</operations>\n<no_intervention/>" };
+					},
+				}),
+				getFallbackModelClient: () => null,
+				getModelMaxTokens: (configured) => configured,
+				backgroundEndpointBusy: () => false,
+			},
+			settings: () => ({ maxTokens: 512, timeoutMs: 5000 }),
+			workspaceRoot: () => "/repo",
+			getKeptLessons: () => [],
+			onHistoryLessons: () => "filed",
+			onStateChange: () => {},
+			scopeKey: () => "scope",
+		});
+		try {
+			guardian.wake("settings");
+			await settle();
+			strictEqual(calls, 8);
+			guardian.wake("turn-end");
+			t.mock.timers.tick(1_500);
+			await settle();
+			strictEqual(calls, 10);
+		} finally {
+			guardian.dispose();
+		}
+	});
+
+	it("the footer keeps a burst's first start time across short gaps and starts over after a long one", () => {
+		const handlers = new Map<string, (payload: unknown, context?: unknown) => void>();
+		let now = 1_000;
+		const tracker = createBackgroundCallTracker(
+			{
+				subscribe: (kind: string, handler: (payload: unknown, context?: unknown) => void) => {
+					handlers.set(kind, handler);
+					return () => {};
+				},
+			} as never,
+			() => {},
+			() => now,
+		);
+		const start = (callId: string) =>
+			handlers.get("call.started")?.({ callId, connection: { requestedModel: "m" } }, { agent: { role: "memory" } });
+		const settle = (callId: string) => handlers.get("call.settled")?.({ callId });
+		start("a");
+		now += 200;
+		settle("a");
+		now += 40;
+		start("b");
+		strictEqual(tracker.active()[0]?.startedAt, 1_000);
+		settle("b");
+		now += 60_000;
+		start("c");
+		strictEqual(tracker.active()[0]?.startedAt, now);
+	});
 });
