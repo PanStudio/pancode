@@ -115,6 +115,10 @@ export interface InteractiveInputRuntimeDeps {
 		confirmPermissionForSession?(): void;
 		/** The exact scope the live card's session option grants, as its menu row names it. */
 		permissionSessionScopeLabel?(): string;
+		/** A standing-grant review is open over the card (keys spec row A). */
+		isReviewingPermission?(): boolean;
+		/** The review's `y`: allows the reviewed card once its review was drawn. */
+		confirmReviewedPermission?(): void;
 		/** Show the consequence review for raising autonomy (keys spec row Y). */
 		reviewAutonomyRaise?(raise: AutonomyRaise): void;
 		/** The live card opened within the settle window, so Enter does not allow yet. */
@@ -250,8 +254,8 @@ function buildOverlayKeyDeps(
 	return {
 		cancelPermission: () => deps.overlay.cancelPermission?.(),
 		confirmPermission: () => deps.overlay.confirmPermission(),
-		canConfirmPermissionForSession: () => deps.overlay.canConfirmPermissionForSession?.() ?? false,
-		confirmPermissionForSession: () => deps.overlay.confirmPermissionForSession?.(),
+		isReviewingPermission: () => deps.overlay.isReviewingPermission?.() ?? false,
+		confirmReviewedPermission: () => deps.overlay.confirmReviewedPermission?.(),
 		stopTurnFromPermission: () => deps.overlay.stopTurnFromPermission(),
 		isPermissionSettling: () => deps.overlay.isPermissionSettling?.() ?? false,
 		isSteeringApproval: steer.isSteering,
