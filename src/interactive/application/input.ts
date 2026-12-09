@@ -12,6 +12,7 @@ import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { TuiAltScreen } from "../../engine/tui.js";
+import { autonomyRank } from "../../lib/autonomy/autonomy.js";
 import { toggleContextBoard } from "../context-board.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
@@ -191,14 +192,24 @@ export function createAppInput(scope: ApplicationScope) {
 			recordFeature,
 			openQueueNavigator: () => scope.overlayLifecycle.openQueueNavigatorState(),
 			cycleOutputStyle,
-			toggleAutonomy: () => {
-				const settings = deps.getSettings?.();
-				if (!settings || !settingActions.commitSetting) return;
-				const next = structuredClone(settings) as PancodeSettings;
-				next.safety.autonomy = settings.safety.autonomy === "yolo" ? "default" : "yolo";
-				settingActions.commitSetting("safety.autonomy", next, "session", "keybinding");
-				footer.refresh();
-				tui.requestRender();
+			toggleAutonomy: (review) => {
+				const from = deps.getSettings?.()?.safety.autonomy;
+				if (from === undefined || !settingActions.commitSetting) return;
+				const to = from === "yolo" ? "default" : "yolo";
+				const commit = (): void => {
+					const settings = deps.getSettings?.();
+					// A review answered after the level moved some other way changes nothing.
+					if (!settings || settings.safety.autonomy !== from) return;
+					const next = structuredClone(settings) as PancodeSettings;
+					next.safety.autonomy = to;
+					settingActions.commitSetting?.("safety.autonomy", next, "session", "keybinding");
+					footer.refresh();
+					tui.requestRender();
+				};
+				// Lowering is immediate; raising waits for the review's explicit confirmation (keyboard spec row Y).
+				if (autonomyRank(to) < autonomyRank(from)) commit();
+				else if (review) review({ from, to, commit });
+				else notify("info", "Raising autonomy needs its review card, which is unavailable here", "keyboard:autonomy");
 			},
 			availableThinkingLevels: () => availableInteractiveThinkingLevels(deps),
 			onCycleThinking: () => settingActions.onCycleThinking?.(),

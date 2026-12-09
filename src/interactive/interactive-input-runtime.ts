@@ -28,7 +28,7 @@ import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import type { KeyBindingDeps } from "./interactive-key-actions.js";
 import { formatKeyLabel } from "./keybinding-manager.js";
-import { focusedComponent, keyboardOwner } from "./keyboard-owner.js";
+import { type AutonomyRaise, focusedComponent, keyboardOwner } from "./keyboard-owner.js";
 import { scrollTranscriptPage } from "./layout.js";
 import type { LeaderTarget } from "./leader-key.js";
 import { createLeaderKeyController } from "./leader-key.js";
@@ -82,7 +82,8 @@ export interface InteractiveInputRuntimeDeps {
 		suspendProcess?(): void;
 		canExit(): boolean;
 		cycleOutputStyle(): void;
-		toggleAutonomy?(): void;
+		/** Lower at once; a raise goes through `review`, which commits only on its explicit confirmation. */
+		toggleAutonomy?(review?: (raise: AutonomyRaise) => void): void;
 		recordFeature?(feature: string): void;
 		availableThinkingLevels(): ReadonlyArray<string>;
 		onCycleThinking(): void;
@@ -114,6 +115,10 @@ export interface InteractiveInputRuntimeDeps {
 		/** The live card offers its sandbox escape's session option, and choosing it (M-7). */
 		canConfirmPermissionForSession?(): boolean;
 		confirmPermissionForSession?(): void;
+		/** The exact scope the live card's session option grants, as its menu row names it. */
+		permissionSessionScopeLabel?(): string;
+		/** Show the consequence review for raising autonomy (keys spec row Y). */
+		reviewAutonomyRaise?(raise: AutonomyRaise): void;
 		/** The live card opened within the settle window, so Enter does not allow yet. */
 		isPermissionSettling?(): boolean;
 		/** Explicit steer focus state under an open permission card. */
@@ -477,7 +482,14 @@ function buildKeyActionDeps(
 		},
 		dismissNotifications: () => getController().dismissNotifications(),
 		cycleOutputStyle: deps.actions.cycleOutputStyle,
-		...(deps.actions.toggleAutonomy ? { toggleAutonomy: deps.actions.toggleAutonomy } : {}),
+		...(deps.actions.toggleAutonomy
+			? {
+					toggleAutonomy: () =>
+						deps.actions.toggleAutonomy?.(
+							deps.overlay.reviewAutonomyRaise ? (raise) => deps.overlay.reviewAutonomyRaise?.(raise) : undefined,
+						),
+				}
+			: {}),
 		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
 		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
 		...(deps.actions.copyCommand ? { copyCommand: deps.actions.copyCommand } : {}),
@@ -591,7 +603,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					? [
 							{
 								key: "p",
-								label: "Allow for this session",
+								label: deps.overlay.permissionSessionScopeLabel?.() ?? "Allow for this session",
 								...(deps.overlay.isPermissionSettling?.() === true ? { disabledReason: "Read the card first" } : {}),
 								run: () => deps.overlay.confirmPermissionForSession?.(),
 							},
@@ -608,13 +620,21 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					: []),
 			];
 		}
-		if (search() || deps.overlay.getState() !== "closed") return builtins;
+		// A focused owner's own rows (a form's Launch) join after the built-ins and never take a built-in suffix.
+		const ownerRows = search()
+			? []
+			: (owner().menuRows?.() ?? []).map((row): LeaderTarget => {
+					const taken =
+						row.key !== "" && builtins.some((entry) => entry.key === row.key || entry.aliases?.includes(row.key));
+					return { ...row, ...(taken ? { key: "" } : {}) };
+				});
+		if (search() || deps.overlay.getState() !== "closed") return [...builtins, ...ownerRows];
 		// Host entries join only while the composer has the keyboard; a built-in suffix always wins.
-		const taken = new Set(builtins.map((entry) => entry.key).filter(Boolean));
+		const taken = new Set(builtins.flatMap((entry) => [entry.key, ...(entry.aliases ?? [])]).filter(Boolean));
 		const extra = (deps.extraLeaderTargets?.() ?? []).map(
 			(entry): LeaderTarget => (taken.has(entry.key) ? { ...entry, disabledReason: "key taken by PanCode" } : entry),
 		);
-		return [...builtins, ...extra];
+		return [...builtins, ...ownerRows, ...extra];
 	};
 	const quickHelp = deps.tui
 		? createQuickHelp(

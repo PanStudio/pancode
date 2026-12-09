@@ -9,6 +9,28 @@ import {
 	TuiAltScreen,
 	TuiMainScreen,
 } from "../engine/tui.js";
+import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+
+/**
+ * A row the focused owner adds to the actions menu, such as a form's **Launch this form**. It is selected with the
+ * arrows and Enter like a built-in row; `key` may be empty for an unlettered row, and a built-in suffix always wins.
+ */
+export interface OwnerMenuRow {
+	key: string;
+	label: string;
+	disabledReason?: string;
+	run(): void;
+}
+
+/**
+ * Raising session autonomy. The review names both levels and the consequence, starts on keeping the current level,
+ * and only its own explicit confirmation calls `commit`, which revalidates the level before it changes anything.
+ */
+export interface AutonomyRaise {
+	from: AutonomyLevel;
+	to: AutonomyLevel;
+	commit(): void;
+}
 
 /** Internal focus contract for PanCode's existing components and frame wrappers. */
 export interface KeyboardOwner {
@@ -18,6 +40,8 @@ export interface KeyboardOwner {
 	/** Ctrl+C means something of its own here, so it arrives as itself rather than as Esc. */
 	readonly ownsCtrlC?: boolean;
 	undoInput?(): boolean;
+	/** Rows this owner adds to the actions menu while it holds the keyboard. */
+	menuRows?(): ReadonlyArray<OwnerMenuRow>;
 }
 
 export function keyboardOwner(component: object | null): KeyboardOwner {

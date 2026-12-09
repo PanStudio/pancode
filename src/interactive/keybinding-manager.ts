@@ -76,6 +76,8 @@ export interface PlatformKeybindingWarning {
 
 export interface LeaderTarget {
 	key: string;
+	/** More suffixes that select this row, which the menu lists once under `key`. */
+	aliases?: ReadonlyArray<string>;
 	id: Keybinding;
 	label?: string;
 	disabledReason?: string;
@@ -546,7 +548,10 @@ function buildManager(
 		if (inner.getKeys("pancode.leader").length === 0) return [];
 		const app = PANCODE_APP_KEYBINDING_IDS.flatMap((id) => {
 			const descriptor = PANCODE_APP_KEYBINDINGS[id];
-			return "leader" in descriptor ? [{ key: descriptor.leader, id }] : [];
+			if (!("leader" in descriptor)) return [];
+			return [
+				{ key: descriptor.leader, ...("leaderAlias" in descriptor ? { aliases: [descriptor.leaderAlias] } : {}), id },
+			];
 		});
 		return [...app, ...VIEWPORT_LEADER_TARGETS].filter(({ id }) => !isDisabled(id));
 	};
