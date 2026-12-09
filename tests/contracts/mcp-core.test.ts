@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual, throws } from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { getEventListeners } from "node:events";
 import {
 	existsSync,
@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import type { StoreBackend } from "@pancode/store";
 import { readBlobHistory } from "@pancode/store";
 import { mcpCommandOutput } from "../../src/cli/mcp.js";
@@ -1023,18 +1023,7 @@ describe("mcp config trust", () => {
 			);
 			strictEqual(foreign(bare)?.trust, "foreign");
 			deepStrictEqual(resolveMcpServers({ cwd: project }).diagnostics, []);
-			const list = spawnSync(
-				process.execPath,
-				[
-					"--import",
-					import.meta.resolve("tsx"),
-					"--input-type=module",
-					"-e",
-					`import { runMcpCommand } from ${JSON.stringify(resolve("src/cli/mcp.ts"))}; process.exitCode = await runMcpCommand(["list"]);`,
-				],
-				{ cwd: project, env: process.env, encoding: "utf8" },
-			);
-			strictEqual(list.status, 0, list.stdout + list.stderr);
+			strictEqual(mcpCommandOutput(["list"], { cwd: project }).code, 0);
 			strictEqual(foreign(pluginWithServer(env.dir, "zulip-kit", "zulipchat"))?.trust, "foreign");
 			deepStrictEqual(
 				resolveMcpServers({ cwd: project }).diagnostics.map((entry) => entry.message),
@@ -2187,24 +2176,17 @@ describe("mcp stdio client", () => {
 			strictEqual(result.text, "task done");
 			strictEqual(result.structuredContentJson, '{"n":1e400}');
 			await waitFor(() => countOf(c, "tasks/get task-1") === 3);
-		});
 
-		it("reports the installed PanCode version in clientInfo", async () => {
-			const c = client("modern");
-			await c.initialize();
+			// clientInfo carries installed PanCode version
 			const pkg = JSON.parse(readFileSync(resolve("package.json"), "utf8")) as { version: string };
 			deepStrictEqual(JSON.parse((await c.callTool("client-info", {})).text), { name: "pancode", version: pkg.version });
-		});
 
-		it("sends an input_required call again with its requestState and refuses one that asks for input", async () => {
-			const c = client("modern");
+			// input_required requestState retry + elicitation refusal
 			strictEqual((await c.callTool("confirm", {})).text, "confirmed round-1");
 			await waitFor(() => countOf(c, "confirm state=none") === 1 && countOf(c, "confirm state=round-1") === 1);
 			await rejectsWithCode(c.callTool("confirm", { ask: true }), "protocol", /asking for elicitation\/create/);
-		});
 
-		it("reports a failed task as the server's JSON-RPC error", async () => {
-			const c = client("modern");
+			// failed task reports server JSON-RPC error
 			const error = await rejectsWithCode(
 				c.callTool("task", { outcome: "failed" }),
 				"server",
@@ -2212,35 +2194,29 @@ describe("mcp stdio client", () => {
 			);
 			deepStrictEqual(error.data, { code: -32603, message: "upstream exploded" });
 			strictEqual(c.state().status, "ready");
-		});
 
-		it("cancels a task that asks for input this client cannot give", async () => {
-			const c = client("modern");
+			// input_required task cancels
 			await rejectsWithCode(c.callTool("task", { outcome: "input_required" }), "server", /asked for client input/);
-			await waitFor(() => countOf(c, "tasks/cancel task-1") === 1);
+			await waitFor(() => countOf(c, "tasks/cancel task-3") === 1);
 			strictEqual(c.state().status, "ready");
-		});
 
-		it("waits the server's poll interval and cancels the task when the turn aborts", async () => {
-			const c = client("modern");
+			// abort waits server poll interval then cancels task
 			const controller = new AbortController();
 			const call = c.callTool("task", { steps: 1_000, pollIntervalMs: 60_000 }, { signal: controller.signal });
-			await waitFor(() => c.stderrTail().includes("task-1") || c.state().status === "ready");
+			await waitFor(() => c.stderrTail().includes("task-4") || c.state().status === "ready");
 			setTimeout(() => controller.abort(), 50);
 			await rejectsWithCode(call, "aborted");
-			await waitFor(() => countOf(c, "tasks/cancel task-1") === 1);
-			strictEqual(countOf(c, "tasks/get task-1"), 0, "no poll before the 60 s interval elapsed");
+			await waitFor(() => countOf(c, "tasks/cancel task-4") === 1);
+			strictEqual(countOf(c, "tasks/get task-4"), 0, "no poll before the 60 s interval elapsed");
 			strictEqual(c.state().status, "ready");
-		});
 
-		it("cancels the task when the call's timeout passes", async () => {
-			const c = client("modern");
+			// call timeout cancels task
 			await rejectsWithCode(
 				c.callTool("task", { steps: 1_000 }, { timeoutMs: 200 }),
 				"timeout",
 				/tools\/call timed out after 200ms/,
 			);
-			await waitFor(() => countOf(c, "tasks/cancel task-1") === 1);
+			await waitFor(() => countOf(c, "tasks/cancel task-5") === 1);
 			strictEqual(c.state().status, "ready");
 		});
 
@@ -2564,9 +2540,10 @@ describe("mcp store references", () => {
 		let env: IsolatedPancodeEnv;
 		let project: string;
 		let configDir: string;
+		let sharedWritable: Session;
 		const open: McpCapabilitySource[] = [];
 
-		beforeEach(async () => {
+		before(async () => {
 			env = await isolatePancodeEnv("pancode-mcp-store-refs-");
 			project = join(env.dir, "project");
 			configDir = join(env.dir, "config");
@@ -2597,9 +2574,14 @@ describe("mcp store references", () => {
 				const result = await store.run(args);
 				strictEqual(result.kind, "ok", JSON.stringify(result));
 			}
+			sharedWritable = session({ writable: true });
 		});
 
-		afterEach(async () => {
+		beforeEach(() => {
+			rmSync(join(project, "calls.log"), { force: true });
+		});
+
+		after(async () => {
 			await Promise.all(open.splice(0).map((source) => source.close()));
 			provideStoreSettings(null);
 			env.restore();
@@ -2661,8 +2643,7 @@ describe("mcp store references", () => {
 		}
 
 		it("1. hands a read reference to the server as a read-only cache copy of the blob", async () => {
-			const wired = session({ writable: true });
-			const output = okOutput(await invoke(wired, COPY, { input: "store:inputs:a.csv", output: "copied.csv" }));
+			const output = okOutput(await invoke(sharedWritable, COPY, { input: "store:inputs:a.csv", output: "copied.csv" }));
 			const given = /^copied (\S+) to /u.exec(output)?.[1];
 			ok(given, output);
 			ok(given.startsWith(`${join(pancodeCachePath(), "store")}/`), given);
@@ -2674,8 +2655,10 @@ describe("mcp store references", () => {
 		});
 
 		it("2. commits a write reference with one put record naming the server, the ids and the read it used", async () => {
-			const wired = session({ writable: true });
-			const verdict = await invoke(wired, COPY, { input: "store:inputs:a.csv", output: "store:results:copy.csv" });
+			const verdict = await invoke(sharedWritable, COPY, {
+				input: "store:inputs:a.csv",
+				output: "store:results:copy.csv",
+			});
 			const output = okOutput(verdict);
 			match(output, new RegExp(`stored results:copy\\.csv \\(8 bytes, sha256 ${sha256Hex(CSV)}\\)`, "u"));
 			strictEqual(readFileSync(storeBlobPath(project, "results", "copy.csv"), "utf8"), CSV);
@@ -2690,21 +2673,19 @@ describe("mcp store references", () => {
 		});
 
 		it("3. stores nothing when the server writes the file and then answers isError", async () => {
-			const wired = session({ writable: true });
-			failedMessage(await invoke(wired, WRITE, { output: "store:results:broken.txt", text: "x", fail: true }));
+			failedMessage(await invoke(sharedWritable, WRITE, { output: "store:results:broken.txt", text: "x", fail: true }));
 			deepStrictEqual(calls(), ["write_text"]);
 			deepStrictEqual(await history("results", "broken.txt"), []);
-			deepStrictEqual(tagEntries("results"), []);
+			deepStrictEqual(tagEntries("results"), ["copy.csv"]);
 		});
 
 		it("4. stores nothing and names the argument when the server answers success without writing", async () => {
-			const wired = session({ writable: true });
 			const message = failedMessage(
-				await invoke(wired, WRITE, { output: "store:results:none.txt", text: "x", skip: true }),
+				await invoke(sharedWritable, WRITE, { output: "store:results:none.txt", text: "x", skip: true }),
 			);
 			match(message, /write store reference 'output' \(store:results:none\.txt\).*without writing a regular file/u);
 			deepStrictEqual(await history("results", "none.txt"), []);
-			deepStrictEqual(tagEntries("results"), []);
+			deepStrictEqual(tagEntries("results"), ["copy.csv"]);
 		});
 
 		it("5. refuses a write reference before the call in a session with no store access", async () => {
@@ -2725,18 +2706,17 @@ describe("mcp store references", () => {
 		});
 
 		it("7. refuses a missing tag, a missing blob and a malformed reference before the call", async () => {
-			const wired = session({ writable: true });
 			match(
-				failedMessage(await invoke(wired, WRITE, { output: "store:nosuch:x.txt", text: "x" })),
+				failedMessage(await invoke(sharedWritable, WRITE, { output: "store:nosuch:x.txt", text: "x" })),
 				/tag 'nosuch' does not exist; create it/u,
 			);
 			match(
-				failedMessage(await invoke(wired, COPY, { input: "store:inputs:none.csv", output: "out.csv" })),
+				failedMessage(await invoke(sharedWritable, COPY, { input: "store:inputs:none.csv", output: "out.csv" })),
 				/tag 'inputs' has no blob named 'none\.csv'/u,
 			);
 			for (const value of ["store:a", "store::b", "store:results/.records:b"]) {
 				match(
-					failedMessage(await invoke(wired, COPY, { input: value, output: "out.csv" })),
+					failedMessage(await invoke(sharedWritable, COPY, { input: value, output: "out.csv" })),
 					/not (a|a valid) store reference/u,
 					value,
 				);
@@ -2744,9 +2724,9 @@ describe("mcp store references", () => {
 			deepStrictEqual(calls(), []);
 			// A relative path that merely contains the prefix is a file in the project.
 			writeFileSync(join(project, "store:a:b"), CSV);
-			okOutput(await invoke(wired, COPY, { input: "./store:a:b", output: "plain.csv" }));
+			okOutput(await invoke(sharedWritable, COPY, { input: "./store:a:b", output: "plain.csv" }));
 			deepStrictEqual(calls(), ["copy_file"]);
-			const spec = (await wired.source.ensure(COPY)).spec;
+			const spec = (await sharedWritable.source.ensure(COPY)).spec;
 			const effects = spec?.hostEffectCalls?.({ input: "./store:a:b", output: "plain.csv" }) ?? [];
 			deepStrictEqual(
 				effects.map((effect) => effect.call.tool),
@@ -2755,14 +2735,13 @@ describe("mcp store references", () => {
 		});
 
 		it("8. admits a write reference as the store put it stands for", async () => {
-			const main = session({ writable: true });
-			const spec = (await main.source.ensure(WRITE)).spec;
+			const spec = (await sharedWritable.source.ensure(WRITE)).spec;
 			const [put] = spec?.hostEffectCalls?.({ output: "store:results:fresh.txt", text: "x" }) ?? [];
 			strictEqual(put?.call.tool, ToolNames.Store);
 			deepStrictEqual([put?.call.args?.op, put?.call.args?.tag, put?.call.args?.blob], ["put", "results", "fresh.txt"]);
 			strictEqual(put && classify(put.call).actionClass, "write");
 
-			okOutput(await invoke(main, WRITE, { output: "store:results:fresh.txt", text: "x" }));
+			okOutput(await invoke(sharedWritable, WRITE, { output: "store:results:fresh.txt", text: "x" }));
 			const [over] = spec?.hostEffectCalls?.({ output: "store:results:fresh.txt", text: "y" }) ?? [];
 			strictEqual(over && classify(over.call).actionClass, "destructive");
 
