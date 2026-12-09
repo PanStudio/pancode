@@ -6,7 +6,7 @@ import { type BottomRegionManager, type BottomRegionSlot, createBottomRegionMana
 import { afterCanvasImage, isGraphicsRow } from "./canvas-image-boundary.js";
 import type { ChatPanelRegions } from "./chat-panel.js";
 import { keptRows } from "./kept-rows.js";
-import { GLYPH, pancodeTheme } from "./theme/index.js";
+import { GLYPH, padAnsi, pancodeTheme } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import type { TranscriptViewport } from "./transcript-runs.js";
 
@@ -70,6 +70,17 @@ function transcriptRow(transcript: ScrollView, side: TranscriptSide | undefined)
 		invalidate: () => side.invalidate(),
 	};
 	split.addChild(panel, { basis: "auto", grow: 0, shrink: 0, minSize: 0 });
+	// A measuring parent, the PanTerm rail's columns, reads this row's height through render(). HStack's own render
+	// sizes every child at the full width first, a second layout of the whole transcript on every frame.
+	split.render = (width) => {
+		const right = panel.render(width);
+		const leftWidth = Math.max(1, width - Math.max(0, ...right.map((line) => visibleWidth(line))));
+		const left = transcript.render(leftWidth);
+		return [
+			...right.map((line, index) => `${padAnsi(left[index] ?? "", leftWidth)}${line}`),
+			...left.slice(right.length),
+		];
+	};
 	const place = (): void => {
 		row.clear();
 		row.addChild(side.shown() ? split : transcript, FILL);
