@@ -209,7 +209,7 @@ export const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 		score: (turn, context) =>
 			context.promptPath !== null && turn.paths.some((path) => path.endsWith(context.promptPath ?? "")) ? 1 : 0,
 		text: (context) =>
-			`Prefix a path with @, like @${context.promptPath}, to attach the file to your message; /files opens a picker.`,
+			`Prefix a path with @, like @${context.promptPath}, to attach the file to your message; a bare @ opens a picker.`,
 	},
 	{
 		id: "view",
