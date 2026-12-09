@@ -299,8 +299,16 @@ export function createTurnContextAutoCompact(
 		if (pressureEstimate) decision.measure(pressureEstimate.tokens);
 		const aboveFitLine = (tokens: number): boolean =>
 			knownWindow && !requestFits(tokens, resolveFitOutputReserve(agentRuntime, tokens), effectiveWindow);
+		// T4: while this runtime's last request can carry an in-prefix summary, a hold that lets the context grow past
+		// the room that summary needs trades a cached-prefix read for a full portable prefill. From one step (the fit
+		// reserve) short of that room until it is gone, the rearm and below-yield holds keep only their eviction stage.
+		const livePrefixRoom = force || !knownWindow ? null : shared.livePrefixRoom(agentRuntime, settings);
+		const livePrefixDue = (tokens: number): boolean =>
+			livePrefixRoom !== null &&
+			requestFits(tokens, livePrefixRoom, effectiveWindow) &&
+			!requestFits(tokens, resolveFitOutputReserve(agentRuntime, tokens) + livePrefixRoom, effectiveWindow);
 		// Paused or inside the rearm band, the paid summary waits; the free pre-summary stages below still run.
-		// Never hold for rearm_band once the live estimate is already past the local fit line.
+		// Never hold for rearm_band once the live estimate is already past the local fit line, or the T4 line.
 		const summaryHoldReason = (tokens: number): "paused" | "rearm_band" | null =>
 			force
 				? null
@@ -309,6 +317,7 @@ export function createTurnContextAutoCompact(
 					: triggerOverride !== "overflow" &&
 							shared.summaryRearm !== null &&
 							!aboveFitLine(tokens) &&
+							!livePrefixDue(tokens) &&
 							tokens < shared.summaryRearm.tokensAfter + shared.summaryRearm.band
 						? "rearm_band"
 						: null;
@@ -346,13 +355,14 @@ export function createTurnContextAutoCompact(
 		// cold-starts the prefix cache each time. Below the fit line the eviction
 		// band holds the automatic fold, summary included, before an operation
 		// opens so repeated holds do not create rail activity or ledger noise (#422).
+		// On the T4 line it holds only its eviction stage and the summary runs.
+		let bandHeld = false;
 		if (rearmWorkingSet && deps.session?.current()) {
-			let held = false;
 			try {
 				const entries = deps.readSessionEntries() ?? [];
 				const view = foldWorkingSet(entries, state.lastTurnId ?? undefined);
 				resolveWorkingSetPolicy(settings.context.workingSet.policy);
-				held = withinRearmBand({
+				bandHeld = withinRearmBand({
 					projectedTokens: pressureEstimate.tokens,
 					contextWindow: economic.budgetWindow,
 					rearmFraction: settings.context.workingSet.rearmFraction,
@@ -362,11 +372,12 @@ export function createTurnContextAutoCompact(
 				// Safe to ignore here: the eviction stage repeats this read inside the
 				// operation and surfaces the same error with its activity.
 			}
-			if (held) {
+			if (bandHeld && !livePrefixDue(pressureEstimate.tokens)) {
 				decision.stage({ stage: "working_set", outcome: "held", reason: "rearm_band" });
 				return supersededOnly(pressureEstimate);
 			}
 		}
+		const evictionHeld = workingSetHeld || bandHeld;
 		// Empty cuts are reusable only while their source and provider context
 		// remain unchanged. Tools can grow the same user turn into a useful cut.
 		const attemptKey =
@@ -455,12 +466,12 @@ export function createTurnContextAutoCompact(
 		if (ownershipChanged()) throw new Error("Context ownership changed before compaction.");
 
 		if (pressureEstimate && deps.session?.current()) {
-			if (workingSetHeld) decision.stage({ stage: "working_set", outcome: "held", reason: "rearm_band" });
+			if (evictionHeld) decision.stage({ stage: "working_set", outcome: "held", reason: "rearm_band" });
 			const stage = contextFold.runEvictionStage({
 				...foldInput(deps.session, pressureEstimate),
 				...stageRoute,
 				requiredFit,
-				structural: !workingSetHeld,
+				structural: !evictionHeld,
 				superseded: supersededApplies,
 			});
 			if (stage.acted) preSummaryStageActed = true;

@@ -14,7 +14,6 @@ import {
 	snapshotInputTokens,
 } from "../../domains/session/context-accounting.js";
 import { buildContextLedger, type ContextLedger } from "../../domains/session/context-ledger.js";
-import { inPrefixRequestRefusal } from "../../engine/in-prefix-summary.js";
 import { resolveFitOutputReserve } from "../output-reserve.js";
 import type { LiveContextUsage, TurnContext } from "../turn-context.js";
 import { tokenCount } from "./helpers.js";
@@ -56,6 +55,7 @@ export function createTurnContextUsage(
 		| "lastCompactionEvent"
 		| "lastPrewarm"
 		| "lastPromptCache"
+		| "livePrefixRoom"
 		| "liveStreamingOutputTokens"
 		| "pendingUserInputTokens"
 		| "previewCompactionRoute"
@@ -67,7 +67,6 @@ export function createTurnContextUsage(
 		| "sessionPrompt"
 		| "sessionPromptHash"
 		| "state"
-		| "summaryOnChatRoute"
 		| "windowWithoutRuntime"
 	>,
 ) {
@@ -105,14 +104,7 @@ export function createTurnContextUsage(
 								const ratio = shared.routeTokenRatio(live);
 								return ratio === 1 ? tokens : Math.ceil(tokens * ratio);
 							},
-							// The checks the fold's `livePrefix` port runs before rebuilding the transcript (MD9).
-							livePrefixSummary: () =>
-								shared.summaryOnChatRoute(live, shared.deps.getSettings()) &&
-								inPrefixRequestRefusal(
-									live.agent.state.model,
-									shared.state.lastMainRequest?.runtime === live ? shared.state.lastMainRequest.record : undefined,
-									{ free: live.runtimeResolution.pricedBy === "free" },
-								) === null,
+							livePrefixSummary: () => shared.livePrefixRoom(live, shared.deps.getSettings()) !== null,
 						}
 					: {}),
 				...(shared.sessionPrompt

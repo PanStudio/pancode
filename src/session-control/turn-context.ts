@@ -533,6 +533,9 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		get summaryOnChatRoute() {
 			return routing.summaryOnChatRoute;
 		},
+		get livePrefixRoom() {
+			return routing.livePrefixRoom;
+		},
 		get routeCompaction() {
 			return routing.routeCompaction;
 		},

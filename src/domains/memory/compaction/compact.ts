@@ -15,6 +15,7 @@ import type { ThinkingLevel } from "../../../core/defaults.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { ceilChars } from "../../../core/token-split.js";
 import { outputClampMargin } from "../../../engine/ai.js";
+import type { EngineModel } from "../../../engine/types.js";
 import { foldWorkingSet, lazyCodeSkeleton, projectWorkingSet, recallableRefs } from "../../context/index.js";
 import {
 	type CutPointResult,
@@ -375,18 +376,15 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		);
 		const cost = port.inputCost(tail);
 		const window = input.model.contextWindow;
-		// Pi's clamp keeps its margin past the input on every route but copilot-sdk, at any window size, and counts that
-		// input its own way (chars/3.5 past the newest usage), so the fit takes the larger count (A4) and the output the
-		// request names is sent. Left to the cap alone, a 64K route passed this check and the wire refused the request.
-		// On uncapped copilot-sdk routes, size fit by summaryOutputReserve rather than model.maxTokens so 100K windows qualify.
-		const margin = outputClampMargin(input.model.api);
+		// Pi's clamp counts the input its own way (chars/3.5 past the newest usage), so the fit takes the larger count (A4)
+		// and the output the request names is sent. Left to the cap alone, a 64K route passed this check and the wire
+		// refused the request.
 		const inputTokens =
-			capped || margin > 0 ? Math.max(port.inputTokens(tail), port.clampInputTokens(tail)) : port.inputTokens(tail);
-		const fitOutput =
-			!capped && input.model.api === "copilot-sdk"
-				? summaryOutputReserve(input.model, { summaryOnChatRoute: true, reserveTokens })
-				: (budget.maxTokens ?? budget.summaryRoom);
-		const fits = !(window > 0) || inputTokens + fitOutput + margin <= window;
+			capped || outputClampMargin(input.model.api) > 0
+				? Math.max(port.inputTokens(tail), port.clampInputTokens(tail))
+				: port.inputTokens(tail);
+		const fits =
+			!(window > 0) || inputTokens + livePrefixOutputRoom(input.model, budget, capped, reserveTokens) <= window;
 		if (observationTracing())
 			traceObservation("compaction-route", {
 				portable,
@@ -714,6 +712,39 @@ function buildCutPresentation({
 			? checkpointRoom
 			: checkpointRoom - (historyRoom ?? 0);
 	return { trailer, sendBudget, summaryRoom, checkpointRoom, maxTokens, historyRoom, prefixRoom };
+}
+
+/**
+ * The window room a live-prefix summary (T4) keeps past the input it rides: the output it names, and the margin Pi's clamp
+ * keeps past the input on every route but copilot-sdk, at any window size. Uncapped copilot-sdk takes no per-send cap,
+ * so its room is the trigger's reserve rather than model.maxTokens, which lets 100K windows qualify.
+ */
+function livePrefixOutputRoom(
+	model: EngineModel,
+	budget: { maxTokens: number | undefined; summaryRoom: number },
+	capped: boolean,
+	reserveTokens: number,
+): number {
+	const output =
+		!capped && model.api === "copilot-sdk"
+			? summaryOutputReserve(model, { summaryOnChatRoute: true, reserveTokens })
+			: (budget.maxTokens ?? budget.summaryRoom);
+	return output + outputClampMargin(model.api);
+}
+
+/**
+ * The window room a live-prefix summary (T4) needs past the context, read before a fold plans its cut: the send at the
+ * turn's thinking with no checkpoint room stated, the clamp's margin and the bare compaction request. The fold's own
+ * check, on the exact request, still decides whether it rides the prefix.
+ */
+export function livePrefixSummaryRoom(
+	model: EngineModel,
+	thinking: ThinkingLevel | undefined,
+	summaryOutputCap: number | undefined,
+): number {
+	const budget = summaryBudgetAtThinking(model, DEFAULT_RESERVE_TOKENS, thinking, summaryOutputCap);
+	const request = estimateAgentContextTokens({ messages: [buildUserMessage(buildLivePrefixUserText({}))] });
+	return livePrefixOutputRoom(model, budget, summaryOutputCap !== undefined, DEFAULT_RESERVE_TOKENS) + request;
 }
 
 /** How the first retained message opens, as the live transcript shows it, so the summarizer can find the cut. */

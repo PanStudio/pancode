@@ -4,6 +4,7 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { sideRoute } from "../../core/presets.js";
 import { foldTriggerReserve } from "../../domains/context/fold/pressure.js";
+import { livePrefixSummaryRoom } from "../../domains/memory/compaction/compact.js";
 import { compactionBudget } from "../../domains/providers/catalog.js";
 import {
 	type ContextWindowDetails,
@@ -18,8 +19,10 @@ import {
 	shouldCompact,
 } from "../../domains/session/compaction/auto.js";
 import { summaryOutputReserve } from "../../domains/session/compaction/summary-output.js";
+import { inPrefixRequestRefusal } from "../../engine/in-prefix-summary.js";
 import { resolveFitOutputReserve, resolveSummaryOutputCap, resolveTurnOutputReserve } from "../output-reserve.js";
 import type { CompactionRouteView } from "../turn-context.js";
+import type { AgentRuntime } from "../turn-state.js";
 import type { TurnContextScope } from "./scope.js";
 
 export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "state">) {
@@ -82,6 +85,30 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		return (
 			route.source === "chat" ||
 			(route.connection === agentRuntime.connectionId && route.model === agentRuntime.wireModelId)
+		);
+	};
+
+	/**
+	 * T4: the window room an in-prefix summary needs past the context, when this runtime's last request can carry one;
+	 * null when it cannot. These are the checks the fold's `livePrefix` port runs before rebuilding the transcript (MD9).
+	 */
+	const livePrefixRoom = (
+		agentRuntime: AgentRuntime,
+		settings: Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections">>,
+	): number | null => {
+		const model = agentRuntime.agent.state.model;
+		const last = shared.state.lastMainRequest;
+		if (
+			!summaryOnChatRoute(agentRuntime, settings) ||
+			inPrefixRequestRefusal(model, last?.runtime === agentRuntime ? last.record : undefined, {
+				free: agentRuntime.runtimeResolution.pricedBy === "free",
+			}) !== null
+		)
+			return null;
+		return livePrefixSummaryRoom(
+			model,
+			agentRuntime.runtimeResolution.effectiveThinkingLevel,
+			resolveSummaryOutputCap(agentRuntime),
 		);
 	};
 
@@ -173,6 +200,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		windowWithoutRuntime,
 		routeSuperseded,
 		summaryOnChatRoute,
+		livePrefixRoom,
 		routeCompaction,
 		previewCompactionRoute,
 	};
