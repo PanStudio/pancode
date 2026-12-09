@@ -23,7 +23,6 @@ import { approvedWorkers, readDispatchPlan } from "./dispatch-plan-summary.js";
 import { fitHintEntries } from "./overlay-frame.js";
 import {
 	MUTATION_PREVIEW_KEY,
-	PERMISSION_SESSION_SCOPE_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
 	type PermissionChoicesHint,
@@ -32,6 +31,7 @@ import {
 	permissionCopyKeyLabel,
 	permissionHintEntries,
 	permissionKeyLabel,
+	permissionSessionMenuLabel,
 } from "./permission-hint.js";
 import type { PancodeToken } from "./theme/index.js";
 import { type choiceRows, GLYPH, pancodeTheme, toneRole } from "./theme/index.js";
@@ -308,7 +308,7 @@ export function permissionChoices(
 			? []
 			: [
 					{
-						key: permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY),
+						key: permissionSessionMenuLabel(),
 						verb: "allow for this session",
 						consequence: `${escapeScopeWords(view.escapeScope.label)}; reruns of these unchanged files run without asking`,
 					},

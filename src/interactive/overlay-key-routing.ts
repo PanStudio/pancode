@@ -9,7 +9,6 @@ import { pageVerb, SCROLL_PAGE } from "./overlay-frame.js";
 import {
 	MUTATION_PREVIEW_KEY,
 	PERMISSION_COPY_ACTION,
-	PERMISSION_SESSION_SCOPE_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
 	permissionEscapeLayers,
@@ -226,14 +225,6 @@ function routePermissionOverlayKey(
 	}
 	if (matchesKey(data, "enter") && !isKeyRelease(data)) {
 		if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermission();
-		return true;
-	}
-	if (
-		matchesKeyId(data, PERMISSION_SESSION_SCOPE_KEY) &&
-		!isKeyRelease(data) &&
-		(deps.canConfirmPermissionForSession?.() ?? false)
-	) {
-		if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermissionForSession?.();
 		return true;
 	}
 	// Reading the mutation is the one thing this dialog does that is not an

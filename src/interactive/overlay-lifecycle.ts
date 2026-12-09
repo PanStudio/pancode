@@ -235,6 +235,7 @@ export interface OverlayLifecycleController {
 	/** The live card offers its sandbox escape's session option (M-7), and choosing it. */
 	canConfirmPermissionForSession(): boolean;
 	confirmPermissionForSession(): void;
+	permissionSessionScopeLabel(): string;
 	/** The live card opened less than `PERMISSION_SETTLE_MS` ago, so Enter does not allow it yet. */
 	isPermissionSettling(): boolean;
 	/** True while focus is in the explicit steer composer under the open approval card. */
@@ -690,6 +691,9 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			tui.requestRender();
 		},
 		canConfirmPermissionForSession: () => overlayPermission?.canConfirmForSession() ?? false,
+		// The menu row names the exact scope it grants, never a generic "allow" (keys spec row P).
+		permissionSessionScopeLabel: () =>
+			overlayPermission?.cardOnScreen()?.escapeScope?.label ?? "Allow for this session",
 		confirmPermissionForSession: () => {
 			overlayPermission?.confirmForSession();
 			footer.refresh();

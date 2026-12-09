@@ -34,6 +34,7 @@ import {
 	PERMISSION_TERMS_KEY,
 	permissionCopyKeyLabel,
 	permissionKeyLabel,
+	permissionSessionMenuLabel,
 } from "./permission-hint.js";
 import { permissionInspectionLines, permissionTermsRows, windowReadingRows } from "./permission-inspection.js";
 import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "./permission-overlay-model.js";
@@ -251,6 +252,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			this.copyStatus ?? "",
 			permissionKeyLabel(PERMISSION_STOP_KEY),
 			permissionCopyKeyLabel() ?? "",
+			permissionSessionMenuLabel(),
 			skinEpoch(),
 			// A held card redraws at the new tier on the next frame (3.1).
 			tierRevision(),

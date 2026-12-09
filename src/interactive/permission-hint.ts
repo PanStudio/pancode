@@ -4,7 +4,8 @@
 import { GLYPH } from "../core/glyphs.js";
 import type { EscapeLayers } from "./escape-layers.js";
 import { escapeHintEntry } from "./escape-layers.js";
-import { actionKeyLabel, localActionKeyLabel } from "./keybinding-manager.js";
+import { getKeybindings } from "../engine/tui.js";
+import { actionKeyLabel, formatKeyLabel, localActionKeyLabel } from "./keybinding-manager.js";
 import type { HintEntry } from "./overlay-frame.js";
 
 /**
@@ -20,7 +21,7 @@ export type PermissionInspectionHint = "none" | "closed" | "open";
 /**
  * Where the card's choice rows are, for the rail under the card view. `on-card`: every choice and its consequence is
  * on screen, so the stop key may yield to Esc on a narrow rail. `below`: the choices are scrolled out of view, so
- * Enter and the session grant do nothing and the rail says `[↓] read choices` in their place (7.4). Absent for an
+ * Enter and the session option do nothing and the rail says `[↓] read choices` in their place (7.4). Absent for an
  * open view (terms, details) and for the composer rail.
  */
 export type PermissionChoicesHint = "on-card" | "below";
@@ -30,9 +31,6 @@ export const PERMISSION_TERMS_KEY = "alt+t";
 
 /** Alt+S belongs to send-now; this chord is free in the default keybinding registry. */
 export const PERMISSION_STOP_KEY = "alt+x";
-
-/** Approves a parked sandbox escape for the rest of the session over the scope its card shows (M-7). */
-export const PERMISSION_SESSION_SCOPE_KEY = "alt+p";
 
 /** Rebindable action id that copies a command-bearing approval card's shell command to the clipboard (write-only). */
 export const PERMISSION_COPY_ACTION = "pancode.command.copy" as const;
@@ -44,10 +42,18 @@ export const permissionKeyLabel = (
 	key:
 		| typeof MUTATION_PREVIEW_KEY
 		| typeof PERMISSION_TERMS_KEY
-		| typeof PERMISSION_STOP_KEY
-		| typeof PERMISSION_SESSION_SCOPE_KEY,
+		| typeof PERMISSION_STOP_KEY,
 	env?: Readonly<Record<string, string | undefined>>,
 ): string => localActionKeyLabel(key, env);
+
+/**
+ * The menu route to a card's offered session scope (M-7), its only route: no direct chord grants a session exception,
+ * because a legacy `ESC p` can be an Option+Up (keys spec row P). Unbound leader leaves the menu row's suffix alone.
+ */
+export const permissionSessionMenuLabel = (): string => {
+	const leader = getKeybindings().getKeys("pancode.leader")[0];
+	return leader ? `${formatKeyLabel(leader)} p` : "menu p";
+};
 
 /** Whether the terms are open. The composer rail never shows this key, so it defaults closed there. */
 export type PermissionTermsHint = "closed" | "open";
