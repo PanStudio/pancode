@@ -250,16 +250,16 @@ function memberRefOf(row: ThreadRow, sessionId = row.sessionId): MemberRef {
 }
 
 /**
- * True only when the operator explicitly made this session into a goal: named it (goal rename, stated goal, or
- * explicit session rename), continued it in a new session (multi-session thread), linked it to evidence, or
- * explicitly settled/archived it. Automatic semantic titles on a plain singleton session do not promote it.
+ * True only when the operator explicitly made this session into a goal: named it (`titleSource === "user"` or a
+ * non-empty stated `goal`), continued it in a new session (multi-session thread), linked it to evidence, or
+ * explicitly settled/archived it. Automatic semantic titles on a plain singleton session (which also populate
+ * `meta.name`) do not promote it.
  */
 function isMadeGoal(entry: { row: ThreadRow; thread?: Thread; links?: ThreadLinks }): boolean {
 	const { row, thread } = entry;
 	const links = entry.links ?? thread?.links;
 	if (thread?.titleSource === "user") return true;
 	if (thread?.goal !== null && thread?.goal !== undefined && thread.goal.trim().length > 0) return true;
-	if (row.members.some((meta) => Boolean(meta.name?.trim()))) return true;
 	if (row.members.length > 1 || row.members.some((meta) => meta.threadId !== undefined)) return true;
 	if (links?.local || links?.forge || links?.plan) return true;
 	if (

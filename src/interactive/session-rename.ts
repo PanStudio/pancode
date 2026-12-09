@@ -4,7 +4,13 @@
 import { GLYPH } from "../core/glyphs.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NoticeLevel } from "../core/views/notice-words.js";
-import type { SessionContract, SessionEntry } from "../domains/session/index.js";
+import {
+	editMemberGoal,
+	effectiveThreadId,
+	type SessionContract,
+	type SessionEntry,
+	threadForMember,
+} from "../domains/session/index.js";
 import { suggestSessionName } from "../domains/session/names.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -59,6 +65,15 @@ export async function renameCurrentSession(deps: SessionRenameDeps, explicitName
 			name = suggestion;
 		}
 		deps.session.setName(name);
+		try {
+			const thread = threadForMember(current);
+			editMemberGoal(
+				{ sessionId: current.id, threadId: effectiveThreadId(current), revision: thread.revision },
+				{ kind: "rename", title: name },
+			);
+		} catch {
+			// Best-effort goal promotion: a stubbed or read-only store still keeps the session rename.
+		}
 		deps.bus?.emit("session.renamed", { sessionId: current.id, name });
 		deps.notice("success", `[/rename] session named ${sanitizeCallTargetText(name)}`);
 		deps.refresh();

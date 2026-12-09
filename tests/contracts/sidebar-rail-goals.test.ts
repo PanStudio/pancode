@@ -109,7 +109,12 @@ it("groups plain past sessions under one collapsed Sessions (n) row and promotes
 	const plainQuestion = makeGoalEntry("s2", { title: "hi?" });
 	const plainSemantic = makeGoalEntry("s3", {
 		title: "Take a 2-minute tour",
+		members: [makeMeta("s3", { name: "Take a 2-minute tour" })],
 		thread: { title: "Take a 2-minute tour", titleSource: "semantic", revision: 1 },
+	});
+	const plainLegacyAutoTitled = makeGoalEntry("s6", {
+		title: "Remapping arrow keys for UI navigation",
+		members: [makeMeta("s6", { name: "Remapping arrow keys for UI navigation" })],
 	});
 	const namedGoal = makeGoalEntry("s4", {
 		title: "Ship auth fix",
@@ -118,10 +123,6 @@ it("groups plain past sessions under one collapsed Sessions (n) row and promotes
 	const statedGoal = makeGoalEntry("s5", {
 		title: "Refactor parser",
 		thread: { goal: "Refactor parser", revision: 1 },
-	});
-	const renamedSession = makeGoalEntry("s6", {
-		title: "Billing cleanup",
-		members: [makeMeta("s6", { name: "Billing cleanup" })],
 	});
 	const continuedGoal = makeGoalEntry("s7", {
 		title: "Multi-session rollout",
@@ -194,9 +195,9 @@ it("groups plain past sessions under one collapsed Sessions (n) row and promotes
 			plainHi,
 			plainQuestion,
 			plainSemantic,
+			plainLegacyAutoTitled,
 			namedGoal,
 			statedGoal,
-			renamedSession,
 			continuedGoal,
 			linkedGoal,
 			settledGoal,
@@ -205,12 +206,12 @@ it("groups plain past sessions under one collapsed Sessions (n) row and promotes
 	});
 	deepStrictEqual(
 		mixed.goals.map((g) => g.label),
-		["Ship auth fix", "Refactor parser", "Billing cleanup", "Multi-session rollout", "PR review goal"],
+		["Ship auth fix", "Refactor parser", "Multi-session rollout", "PR review goal"],
 	);
 	deepStrictEqual(
 		mixed.goalSections.map((s) => ({ section: s.section, count: s.count, shown: s.shown })),
 		[
-			{ section: "sessions", count: 3, shown: false },
+			{ section: "sessions", count: 4, shown: false },
 			{ section: "settled", count: 1, shown: false },
 			{ section: "archived", count: 1, shown: false },
 		],
