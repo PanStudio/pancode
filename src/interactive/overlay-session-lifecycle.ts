@@ -20,10 +20,13 @@ import {
 	type SessionEntry,
 	type SessionListing,
 	SessionLiveError,
+	type SessionMeta,
 	UnreadableSessionError,
 } from "../domains/session/index.js";
 import { resolveSessionTarget } from "../domains/session/names.js";
+import type { ThreadRow } from "../domains/session/thread-contract.js";
 import type { TelemetryContract } from "../domains/telemetry/index.js";
+import { readSessionMeta } from "../engine/session.js";
 import type { ApplicationInputTui } from "../engine/tui.js";
 import { liveSessionOwner } from "../lib/heartbeat/live-owner.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
@@ -42,10 +45,11 @@ import type { OverlayTransitions } from "./overlay-transitions.js";
 import { openCwdFallbackOverlay } from "./overlays/cwd-fallback.js";
 import { openHandoffReviewOverlay } from "./overlays/handoff-review.js";
 import { openMessagePickerOverlay } from "./overlays/message-picker.js";
-import { openSessionOverlay } from "./overlays/session-selector.js";
+import { type OpenSessionOverlayDeps, openSessionOverlay } from "./overlays/session-selector.js";
 import { openTreeOverlay } from "./overlays/tree-selector.js";
 import { lastTurnSummaryFromLedger, toolCountsFromLedger } from "./session-last-turn.js";
 import { settleChatBeforeSessionSwitch } from "./session-switch-settlement.js";
+import { openElsewhereNotice } from "./sidebar-goals.js";
 import type { TurnSummary } from "./status/index.js";
 
 export interface OverlaySessionLifecycleDeps {
@@ -64,7 +68,7 @@ export interface OverlaySessionLifecycleDeps {
 	 * Mint a fresh session, the same hook `/new` uses. `/handoff` needs the one
 	 * session-creation path the orchestrator owns rather than a second one.
 	 */
-	onNewSession?(): void;
+	onNewSession?(input?: { threadId?: string }): void;
 	/** The session's settled decision board, which wins over extracted decisions. */
 	getDecisionBoard?(): ReadonlyArray<DecisionLedgerEntry>;
 	absorbFlow?: HandoffServiceDeps["absorbFlow"];
@@ -94,6 +98,8 @@ export interface OverlaySessionLifecycleDeps {
 	stderr(text: string): void;
 	notify(level: NotificationLevel, text: string, key?: string): void;
 	openSessionOverlay?: typeof openSessionOverlay;
+	/** The goals owning the `/resume` listing's sessions; absent, the picker lists sessions. */
+	goalRows?: (sessions: readonly SessionMeta[]) => readonly ThreadRow[];
 	openTreeOverlay?: typeof openTreeOverlay;
 	openMessagePickerOverlay?: typeof openMessagePickerOverlay;
 	openCwdFallbackOverlay?: typeof openCwdFallbackOverlay;
@@ -148,6 +154,34 @@ function restorePriorSessionOrReopen(
 	deps.reopen();
 }
 
+/**
+ * Two processes appending to one ledger corrupt it. Refuse only a session whose owner is still running; a crashed
+ * one never ended and must stay resumable (#420).
+ */
+function liveOwnerNotice(meta: SessionMeta): string | null {
+	const owner = liveSessionOwner(meta);
+	if (!owner || owner.pid === process.pid) return null;
+	return `session ${meta.id.slice(0, 13)} is open in another terminal (pid ${owner.pid}${owner.host === hostname() ? "" : ` on ${owner.host}`}); end it there first`;
+}
+
+/** A resume this process refuses: the notice says why, and nothing switches. */
+function refuseResume(deps: OverlaySessionLifecycleDeps, notice: string | null | undefined): boolean {
+	if (!notice) return false;
+	emitCommandNotice(deps.getSlashNotice(), "warn", "resume", notice);
+	deps.requestRender();
+	return true;
+}
+
+/** The session `id` names exactly, wherever it was recorded, or null. */
+function sessionMetaById(id: string): SessionMeta | null {
+	try {
+		const meta = readSessionMeta(id) as SessionMeta;
+		return meta.id === id ? meta : null;
+	} catch {
+		return null;
+	}
+}
+
 function readSessionListing(session: SessionContract): SessionListing {
 	return session.listing ? session.listing() : { sessions: [...session.history()], unreadable: [] };
 }
@@ -180,6 +214,35 @@ function editHandoffDocument(deps: OverlaySessionLifecycleDeps, current: string)
 	if (result.ok) return result.text ?? current;
 	if (result.error) deps.notify("warning", `handoff: ${result.error}`, "handoff:editor-failed");
 	return null;
+}
+
+/**
+ * `/resume` goal rows and the resume callback beside them. A member recorded in another folder is not in this
+ * folder's listing; adding it keeps the live-owner refusal in resumeSession seeing the session it is about to open.
+ */
+function goalResume(
+	goalRows: OverlaySessionLifecycleDeps["goalRows"],
+	listed: SessionListing,
+	resume: (sessionId: string, listing: SessionListing) => void,
+): Pick<OpenSessionOverlayDeps, "goalRows" | "onResume"> {
+	let members: readonly SessionMeta[] = [];
+	return {
+		...(goalRows
+			? {
+					goalRows: (sessions: readonly SessionMeta[]) => {
+						const rows = goalRows(sessions);
+						members = rows.flatMap((row) => row.members);
+						return rows;
+					},
+				}
+			: {}),
+		onResume: (sessionId) => {
+			const member = listed.sessions.some((meta) => meta.id === sessionId)
+				? undefined
+				: members.find((meta) => meta.id === sessionId);
+			resume(sessionId, member ? { ...listed, sessions: [...listed.sessions, member] } : listed);
+		},
+	};
 }
 
 export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps): OverlaySessionLifecycle {
@@ -227,23 +290,11 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			deps.requestRender();
 			return;
 		}
-		// Two processes appending to one ledger corrupt it. Refuse only a session whose
-		// owner is still running; a crashed one never ended and must stay resumable (#420).
 		const target =
 			sessionId === preResumeSessionId
 				? undefined
 				: (listing.sessions.find((meta) => meta.id === sessionId) ?? sessionWithMissingCwd(sessionId) ?? undefined);
-		const owner = target ? liveSessionOwner(target) : null;
-		if (owner && owner.pid !== process.pid) {
-			emitCommandNotice(
-				deps.getSlashNotice(),
-				"warn",
-				"resume",
-				`session ${sessionId.slice(0, 13)} is open in another terminal (pid ${owner.pid}${owner.host === hostname() ? "" : ` on ${owner.host}`}); end it there first`,
-			);
-			deps.requestRender();
-			return;
-		}
+		if (refuseResume(deps, target && (openElsewhereNotice(target) ?? liveOwnerNotice(target)))) return;
 		const settlement = settleChatBeforeSessionSwitch(deps.chat);
 		if (settlement) await settlement;
 		try {
@@ -325,6 +376,8 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 				);
 				return;
 			}
+			// An exact id recorded in another folder, as the rail's goal members are, says where it opens.
+			if (refuseResume(deps, openElsewhereNotice(sessionMetaById(target)))) return;
 			const unreadable = listed.unreadable.find((entry) => entry.id === target);
 			if (unreadable) {
 				emitCommandNotice(
@@ -343,7 +396,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			session,
 			listing: listed,
 			...(target !== undefined ? { initialQuery: target } : {}),
-			onResume: (sessionId) => void resumeSession(session, sessionId, preResumeSessionId, listed),
+			...goalResume(deps.goalRows, listed, (id, l) => void resumeSession(session, id, preResumeSessionId, l)),
 			onClose: () => {
 				deps.transitions.close();
 				queueMicrotask(() => {

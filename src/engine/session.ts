@@ -803,6 +803,13 @@ export function readSessionMetaFile(metaPath: string, fallbackId?: string): Sess
 	if (obj.endedAt !== null && typeof obj.endedAt !== "string") {
 		return unreadableMeta(id, metaPath, "session metadata has an invalid end timestamp", partial);
 	}
+	// The goal pointer names a state file; only a founder-derived id (`t_<session id>`) may reach a path.
+	if (
+		obj.threadId !== undefined &&
+		(typeof obj.threadId !== "string" || !obj.threadId.startsWith("t_") || !isSafeId(obj.threadId.slice(2)))
+	) {
+		return unreadableMeta(id, metaPath, "session metadata has an invalid goal id", partial);
+	}
 	return { ok: true, meta: parsed as PancodeSessionMeta };
 }
 

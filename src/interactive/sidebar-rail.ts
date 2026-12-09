@@ -2,16 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /**
- * PanTerm's Projects/Fleet side rail (Sidebar C).
+ * PanTerm's Goals/Fleet side rail (Sidebar C).
  *
- * Renders Projects (read-only) and Fleet runs drawn by PanCode beside the
- * transcript. Starts collapsed by default unless explicitly overridden by the
- * caller, and
- * expand/collapse works through both a dedicated mouse control and the
- * `pancode.sidebar.toggle` keyboard action.
+ * Renders the operator's goals, their member sessions and Fleet runs beside the transcript from the navigation
+ * snapshot alone; rendering never opens a store. Icons are rail sprites: pixels where Kitty graphics reach the screen,
+ * glyphs elsewhere. Starts collapsed unless the caller says otherwise, and expand/collapse works through a mouse
+ * control and the `pancode.sidebar.toggle` keyboard action.
  */
 
 import { terminalHost } from "../core/terminal-host.js";
+import { asciiOnly } from "../core/terminal-preferences.js";
+import type { RailSprite } from "../domains/session/thread-contract.js";
 import {
 	type Component,
 	MouseRegion,
@@ -22,13 +23,14 @@ import {
 } from "../engine/tui.js";
 import type { SidebarActionResult, SidebarNavController } from "./sidebar-nav.js";
 import type {
+	SidebarGoalItem,
 	SidebarMenuAction,
 	SidebarMenuItem,
 	SidebarNavSnapshot,
-	SidebarProjectItem,
 	SidebarRunItem,
 } from "./sidebar-nav-model.js";
 import { GLYPH, padAnsi, pancodeTheme } from "./theme/index.js";
+import { disposeRailSprites, railSprite } from "./theme/rail-sprites.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 /** Width of the collapsed rail stub (toggle target + vertical border). */
@@ -53,7 +55,9 @@ export function isSidebarRailEligible(
 	return mode === "fullscreen" && terminalHost(env).panterm !== null;
 }
 
-export type SidebarRailMenuTarget = { readonly kind: "run"; readonly id: string } | { readonly kind: "rail" };
+export type SidebarRailMenuTarget =
+	| { readonly kind: "run" | "goal" | "member"; readonly id: string }
+	| { readonly kind: "rail" };
 
 export interface SidebarRailOptions {
 	/** Initial visibility; defaults to collapsed (`false`) when omitted. */
@@ -118,6 +122,9 @@ type RailHitTarget =
 			readonly target: SidebarRailMenuTarget;
 	  };
 
+/** A hit target before the row it lands on is known. */
+type RowHit = { [K in RailHitTarget["kind"]]: Omit<Extract<RailHitTarget, { kind: K }>, "y"> }[RailHitTarget["kind"]];
+
 function sameMenuTarget(a: SidebarRailMenuTarget | null, b: SidebarRailMenuTarget): boolean {
 	if (a === null || a.kind !== b.kind) return false;
 	if (a.kind === "rail" || b.kind === "rail") return true;
@@ -162,12 +169,20 @@ function frameRow(content: string, innerWidth: number, border: string): string {
 	return `${padAnsi(clipped, innerWidth)}${border}`;
 }
 
-function projectGlyph(item: SidebarProjectItem): {
-	glyph: string;
-	tone: "selectedOption" | "annotation";
-} {
-	if (item.current) return { glyph: GLYPH.running, tone: "selectedOption" };
-	return { glyph: GLYPH.sep, tone: "annotation" };
+/** Two cells of `id` for the rail slot `placement`, stable across frames so a pixel sprite is uploaded once. */
+function sprite(id: RailSprite, placement: string): string {
+	return railSprite(id, placement, asciiOnly());
+}
+
+/** `text` clipped to `width` cells, so a row is never cut through a sprite. */
+function clip(text: string, width: number): string {
+	return truncateToWidth(text, Math.max(1, width), GLYPH.ellipsis, false);
+}
+
+/** `left` with `right` flush against the row's end when both fit, else `left` alone. */
+function withRight(left: string, right: string, innerWidth: number): string {
+	const gap = innerWidth - visibleWidth(left) - visibleWidth(right);
+	return gap >= 1 ? `${left}${" ".repeat(gap)}${right}` : left;
 }
 
 function runGlyph(run: SidebarRunItem): {
@@ -198,21 +213,20 @@ function renderInlineMenuRows(
 		if (row >= maxRows) break;
 		const prefix = `  ${GLYPH.subProcess} `;
 		const labelWidth = Math.max(1, innerWidth - visibleWidth(prefix) - 1);
-		const text = truncateToWidth(menuItem.label, labelWidth, GLYPH.ellipsis, false);
-		const styled = menuItem.enabled
-			? `${theme.fg("annotation", prefix)}${theme.fg("commandHint", text)}`
-			: `${theme.fg("annotation", prefix)}${theme.fg("annotation", text)}`;
+		const label = menuItem.enabled ? menuItem.label : `${menuItem.label} (${menuItem.disabledReason ?? "unavailable"})`;
+		const text = truncateToWidth(label, labelWidth, GLYPH.ellipsis, false);
+		const styled = `${theme.fg("annotation", prefix)}${theme.fg(menuItem.enabled ? "commandHint" : "annotation", text)}`;
 		lines.push(frameRow(styled, innerWidth, border));
-		hits.push({
-			kind: "action",
-			y: row,
-			startX: 0,
-			endX: innerWidth,
-			action: menuItem.action,
-		});
+		if (menuItem.enabled) hits.push({ kind: "action", y: row, startX: 0, endX: innerWidth, action: menuItem.action });
 		row += 1;
 	}
 	return row;
+}
+
+/** A four-cell bar for a known denominator. */
+function meter(steps: { readonly done: number; readonly total: number }): string {
+	const filled = Math.max(0, Math.min(4, Math.floor((4 * steps.done) / Math.max(1, steps.total))));
+	return `${GLYPH.meterFull.repeat(filled)}${GLYPH.meterEmpty.repeat(4 - filled)}`;
 }
 
 function renderCollapsedRail(
@@ -224,14 +238,10 @@ function renderCollapsedRail(
 	const border = theme.fg("border", GLYPH.rail);
 	const innerWidth = Math.max(1, width - 1);
 	const lines: string[] = [];
-	const marks = [
-		theme.fg("commandHint", GLYPH.submenu),
-		theme.fg("sectionHeading", "/"),
-		theme.fg("sectionHeading", "#"),
-		attentionCount > 0 ? theme.fg("warning", GLYPH.warn) : theme.fg("sectionHeading", GLYPH.workerAgent),
-	];
+	const marks: readonly RailSprite[] = ["expand", "folder", "goal", attentionCount > 0 ? "input" : "steps"];
 	for (let y = 0; y < height; y += 1) {
-		lines.push(frameRow(` ${marks[y] ?? ""}`, innerWidth, border));
+		const mark = marks[y];
+		lines.push(frameRow(mark === undefined ? "" : sprite(mark, `stub:${y}`), innerWidth, border));
 	}
 	const hits: RailHitTarget[] = [];
 	for (let y = 0; y < height; y += 1) {
@@ -256,17 +266,15 @@ function renderExpandedRail(
 	const hits: RailHitTarget[] = [];
 
 	// Row 0: collapse mouse control + title + discoverable key hint.
-	const togglePrefix = `${GLYPH.left} Home`;
-	const styledToggle = `${theme.fg("commandHint", GLYPH.left)} ${theme.style("sectionHeading", "Home", { bold: true })}`;
-	const keyText = toggleKeyLabel && toggleKeyLabel.trim().length > 0 ? toggleKeyLabel.trim() : null;
-	let headerContent = ` ${styledToggle}`;
-	if (keyText !== null) {
-		const roomForKey = innerWidth - (1 + visibleWidth(togglePrefix)) - visibleWidth(keyText) - 2;
-		if (roomForKey >= 1) {
-			headerContent = ` ${styledToggle}${" ".repeat(roomForKey)}${theme.fg("keyboardHint", keyText)} `;
-		}
-	}
-	lines.push(frameRow(headerContent, innerWidth, border));
+	const keyText = toggleKeyLabel?.trim() ?? "";
+	const title = `${sprite("collapse", "header")}${theme.style("sectionHeading", "Goals", { bold: true })}`;
+	lines.push(
+		frameRow(
+			keyText.length > 0 ? withRight(title, `${theme.fg("keyboardHint", keyText)} `, innerWidth) : title,
+			innerWidth,
+			border,
+		),
+	);
 	hits.push({ kind: "toggle", y: 0, startX: 0, endX: innerWidth });
 
 	if (height <= 1) return { lines, hits };
@@ -290,60 +298,112 @@ function renderExpandedRail(
 		lines.push(frameRow(` ${head}${tail}`, innerWidth, border));
 	};
 
-	const projects = snapshot?.projects ?? [];
 	const runs = snapshot?.runs ?? [];
+	const goalLimit = Math.min(bodyLimit, Math.max(lines.length + 1, bodyLimit - (runs.length ? 4 : 2)));
+	const push = (content: string, ...rowHits: readonly RowHit[]): boolean => {
+		if (lines.length >= goalLimit) return false;
+		for (const hit of rowHits) hits.push({ ...hit, y: lines.length });
+		lines.push(frameRow(content, innerWidth, border));
+		return true;
+	};
+	const whole = { startX: 0, endX: innerWidth } as const;
 
-	// Projects section.
-	pushSectionHeading("/ Workspace");
-	if (snapshot === null && loading) {
-		if (lines.length < bodyLimit) {
-			lines.push(frameRow(`  ${theme.fg("annotation", `Loading${GLYPH.ellipsis}`)}`, innerWidth, border));
-		}
-	} else if (projects.length === 0) {
-		if (lines.length < bodyLimit) {
-			lines.push(frameRow(`  ${theme.fg("annotation", "No recent projects")}`, innerWidth, border));
-		}
-	} else {
-		const projectRowCap = Math.max(1, Math.min(3, bodyLimit - lines.length - 8));
-		for (const item of projects.slice(0, projectRowCap)) {
-			if (lines.length >= bodyLimit) break;
-			const marker = projectGlyph(item);
-			const prefix = ` ${theme.fg(marker.tone, marker.glyph)} `;
-			const clippedLabel = truncateToWidth(item.label, Math.max(1, innerWidth - 4), GLYPH.ellipsis, false);
-			const labelStyled = item.current
-				? theme.style("selectedOption", clippedLabel, { bg: "selectionBackground" })
-				: theme.fg("secondaryDescription", clippedLabel);
-			lines.push(frameRow(`${prefix}${labelStyled}`, innerWidth, border));
-			if (item.current && lines.length < bodyLimit) {
-				hits.push({ kind: "action", y: lines.length, startX: 0, endX: innerWidth, action: { kind: "browse-files" } });
-				lines.push(frameRow(`   ${theme.fg("commandHint", "@ Browse files")}`, innerWidth, border));
-			}
-		}
-	}
-
-	pushSectionHeading("# Threads");
-	const threads = snapshot?.threads ?? [];
-	const threadLimit = Math.min(bodyLimit, Math.max(lines.length + 1, bodyLimit - (runs.length ? 4 : 2)));
-	for (const thread of threads) {
-		if (lines.length >= threadLimit) break;
-		const tone = thread.state === "Needs you" ? "warning" : thread.current ? "selectedOption" : "annotation";
-		const state = theme.fg(tone, thread.state);
-		if (!thread.current) {
-			hits.push({
+	// Folder filter: the current folder or All folders, view-local; then the current folder's files.
+	const filter = snapshot?.goalFilter;
+	if (filter) {
+		const left = `${sprite(filter.scope === "all" ? "filter" : "folder", "folder")}${theme.fg("secondaryDescription", clip(filter.label, innerWidth - 9))}`;
+		const other = theme.fg("commandHint", filter.scope === "all" ? "[folder]" : "[all]");
+		push(withRight(left, `${other} `, innerWidth), { kind: "action", ...whole, action: filter.toggle });
+		if (filter.scope === "current") {
+			push(`  ${theme.fg("commandHint", "@ Browse files")}`, {
 				kind: "action",
-				y: lines.length,
-				startX: 0,
-				endX: innerWidth,
-				action: { kind: "resume-thread", sessionId: thread.id },
+				...whole,
+				action: { kind: "browse-files" },
 			});
 		}
-		lines.push(frameRow(` ${state} ${theme.fg("body", thread.title)}`, innerWidth, border));
-		if (thread.current && snapshot?.currentUsage && lines.length < threadLimit) {
-			lines.push(frameRow(`   ${theme.fg("annotation", snapshot.currentUsage)}`, innerWidth, border));
-		}
 	}
-	if (!threads.length && lines.length < threadLimit)
-		lines.push(frameRow(`  ${theme.fg("annotation", "No threads yet")}`, innerWidth, border));
+
+	const goals = snapshot?.goals ?? [];
+	if (snapshot === null && loading) push(`  ${theme.fg("annotation", `Loading${GLYPH.ellipsis}`)}`);
+	else if (goals.length === 0) push(`  ${theme.fg("annotation", "No goals yet")}`);
+	for (const goal of goals) {
+		if (!renderGoal(goal)) break;
+	}
+	for (const section of snapshot?.goalSections ?? []) {
+		if (section.count === 0) continue;
+		const label = `${section.section === "settled" ? "Settled" : "Archived"} (${section.count})`;
+		const text = theme.fg(section.shown ? "selectedOption" : "annotation", label);
+		push(`${sprite(section.section === "settled" ? "check" : "archive", `section:${section.section}`)}${text}`, {
+			kind: "action",
+			...whole,
+			action: section.action,
+		});
+	}
+
+	function renderGoal(goal: SidebarGoalItem): boolean {
+		const id = goal.row.id;
+		const target: SidebarRailMenuTarget = { kind: "goal", id };
+		const triggerStartX = showMenuAffordance ? Math.max(1, innerWidth - menuTriggerWidth) : innerWidth;
+		const label = clip(goal.label, innerWidth - 2 - menuTriggerWidth - 1);
+		const styledLabel = goal.row.current
+			? theme.style("selectedOption", label, { bg: "selectionBackground" })
+			: theme.fg(goal.row.state === "Settled" || goal.row.state === "Archived" ? "secondaryDescription" : "body", label);
+		const head = `${sprite(goal.sprite, `goal:${id}`)}${styledLabel}`;
+		const placed = push(
+			showMenuAffordance ? withRight(head, theme.fg("annotation", `${GLYPH.ellipsis} `), innerWidth) : head,
+			{ kind: "action", startX: 0, endX: triggerStartX, action: goal.primaryAction },
+			...(showMenuAffordance ? [{ kind: "menu-trigger" as const, startX: triggerStartX, endX: innerWidth, target }] : []),
+			{ kind: "row-context", ...whole, target },
+		);
+		if (!placed) return false;
+		if (sameMenuTarget(openMenu, target))
+			renderInlineMenuRows(goal.menu, innerWidth, border, lines.length, goalLimit, lines, hits);
+		// The detail row is the disclosure: its sprite says whether the members are shown.
+		const tone = goal.row.state === "Needs you" ? "warning" : "annotation";
+		push(
+			`  ${sprite(goal.expanded ? "collapse" : "expand", `toggle:${id}`)}${theme.fg(tone, clip(goal.detail, innerWidth - 4))}`,
+			{
+				kind: "action",
+				...whole,
+				action: goal.toggleAction,
+			},
+		);
+		const facts = [
+			goal.folderCount > 1 ? `${goal.folderCount} folders` : "",
+			goal.row.steps && goal.progress !== null ? meter(goal.row.steps) : "",
+			goal.progress ?? "",
+			goal.row.activeRuns > 0 ? `${goal.row.activeRuns} running` : "",
+			goal.expanded && goal.row.completedRuns > 0 ? `${goal.row.completedRuns} done` : "",
+		].filter((fact) => fact.length > 0);
+		if (facts.length > 0) {
+			push(`  ${sprite("steps", `steps:${id}`)}${theme.fg("attention", clip(facts.join(" "), innerWidth - 4))}`, {
+				kind: "action",
+				...whole,
+				action: goal.toggleAction,
+			});
+		}
+		if (goal.row.current && !goal.expanded && snapshot?.currentUsage) {
+			push(`    ${theme.fg("annotation", clip(snapshot.currentUsage, innerWidth - 4))}`);
+		}
+		for (const member of goal.expanded ? goal.members : []) {
+			const memberTarget: SidebarRailMenuTarget = { kind: "member", id: member.sessionId };
+			const marker = theme.fg(
+				member.current ? "selectedOption" : "annotation",
+				member.current ? GLYPH.running : GLYPH.sep,
+			);
+			const text = clip(member.folder ? `${member.label} ${GLYPH.sep} ${member.folder}` : member.label, innerWidth - 6);
+			push(
+				`    ${marker} ${theme.fg(member.current ? "body" : "secondaryDescription", text)}`,
+				{ kind: "action", ...whole, action: member.action },
+				{ kind: "row-context", ...whole, target: memberTarget },
+			);
+			if (sameMenuTarget(openMenu, memberTarget)) {
+				renderInlineMenuRows(member.menu, innerWidth, border, lines.length, goalLimit, lines, hits);
+			}
+			if (member.usage) push(`      ${theme.fg("annotation", clip(member.usage, innerWidth - 6))}`);
+		}
+		return lines.length < goalLimit;
+	}
 
 	// Fleet section (worker runs only — never process tabs).
 	const attentionCount = snapshot?.needsInputCount ?? runs.filter((run) => run.needsInput).length;
@@ -403,10 +463,7 @@ function renderExpandedRail(
 				renderInlineMenuRows(run.menu, innerWidth, border, lines.length, bodyLimit, lines, hits);
 			}
 			if (lines.length < bodyLimit) {
-				const filled = run.steps ? Math.floor((4 * run.steps.done) / run.steps.total) : 0;
-				const progress = run.steps
-					? `${GLYPH.meterFull.repeat(filled)}${GLYPH.meterEmpty.repeat(4 - filled)} ${run.steps.done}/${run.steps.total} `
-					: "";
+				const progress = run.steps ? `${meter(run.steps)} ${run.steps.done}/${run.steps.total} ` : "";
 				hits.push({ kind: "action", y: lines.length, startX: 0, endX: innerWidth, action: run.primaryAction });
 				hits.push({ kind: "row-context", y: lines.length, startX: 0, endX: innerWidth, target });
 				lines.push(frameRow(`   ${theme.fg(marker.tone, progress + run.detail)}`, innerWidth, border));
@@ -487,7 +544,15 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	const reconcileOpenMenu = (snap: SidebarNavSnapshot): void => {
 		const target = openMenuTarget;
 		if (target === null || target.kind === "rail") return;
-		if (!snap.runs.some((run) => run.runId === target.id)) openMenuTarget = null;
+		const present =
+			target.kind === "run"
+				? snap.runs.some((run) => run.runId === target.id)
+				: snap.goals.some((goal) =>
+						target.kind === "goal"
+							? goal.row.id === target.id
+							: goal.members.some((member) => member.sessionId === target.id),
+					);
+		if (!present) openMenuTarget = null;
 	};
 
 	const refresh = async (history = true): Promise<SidebarNavSnapshot | null> => {
@@ -701,6 +766,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			openMenuTarget = null;
 			cached = null;
 			hitTargets = [];
+			disposeRailSprites();
 		},
 	};
 }

@@ -35,6 +35,7 @@ import {
 	startSession,
 	startSessionAsync,
 } from "./manager.js";
+import { requireJoinableThread } from "./thread-store.js";
 import { type ForkResult, forkFromState, forkSessionAtRest } from "./tree/fork.js";
 import { appendEntryToSessionFile, readTreeBundle, removeSessionDirectory, tombstoneSession } from "./tree/manager.js";
 import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot } from "./tree/navigator.js";
@@ -179,6 +180,8 @@ function buildStartSessionInput(input: SessionCreateInput | undefined) {
 		needsProbe: cachedWorkspace === null,
 		startInput: {
 			cwd,
+			// Refused before the current session is parked: the header must be published before a pointer names it.
+			...(input?.threadId !== undefined ? { threadId: requireJoinableThread(input.threadId) } : {}),
 			...(input?.model !== undefined ? { model: input.model } : {}),
 			...(input?.connection !== undefined ? { connection: input.connection } : {}),
 			workspace: cachedWorkspace ?? emptyWorkspaceSnapshot(cwd),

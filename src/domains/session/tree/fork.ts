@@ -23,6 +23,7 @@ import {
 	STEP_CHAIN_CUSTOM_TYPE,
 } from "../entries.js";
 import { newTurnId, type SessionManagerState, startSession } from "../manager.js";
+import { attachToMemberGoal } from "../thread-store.js";
 import { entryBelongsToPath } from "./active-path.js";
 
 /**
@@ -325,7 +326,9 @@ function startForkChild(
 		undefined,
 	);
 	// The parent pointers ride the child's first meta.json write: no crash leaves a child that does not know its parent.
+	// The child joins its parent's goal, implicit or not, and the header is published before the child names it.
 	const next = startSession({
+		threadId: attachToMemberGoal(parentMeta),
 		cwd: cwd ?? parentMeta.cwd,
 		model: parentMeta.model,
 		connection: parentMeta.connection,
