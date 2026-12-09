@@ -314,12 +314,12 @@ function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "g
 		)
 		.map(({ row, links }): SidebarGoalItem => {
 			const expanded = input.expandedGoals?.has(row.id) === true;
-			const reason = sanitizeCallTargetText(row.reason);
 			return {
 				row,
 				sprite: GOAL_STATE_SPRITE[row.state],
 				label: sanitizeCallTargetText(row.title) || "Untitled goal",
-				detail: reason ? `${row.state}: ${reason}` : row.state,
+				// The projection's reason already leads with its state.
+				detail: sanitizeCallTargetText(row.reason) || row.state,
 				folderCount: row.folders.length,
 				progress: row.steps && row.steps.total > 0 ? `${row.steps.done}/${row.steps.total} goal steps` : null,
 				expanded,

@@ -312,8 +312,7 @@ function goalItem(goal: PickerGoal, now: number, currentCwd?: string): SessionIt
 	const single = members.length === 1 ? members[0] : undefined;
 	const folders = new Set(members.map((meta) => meta.cwd ?? ""));
 	const strip = [
-		row.state,
-		sanitizeCallTargetText(row.reason),
+		sanitizeCallTargetText(row.reason) || row.state,
 		members.length === 1 ? "1 session" : `${members.length} sessions`,
 		folders.size > 1 ? `${folders.size} folders` : "",
 		single ? folderLabel(single, currentCwd) : "",
@@ -707,7 +706,7 @@ export function openSessionOverlay(tui: TUI, deps: OpenSessionOverlayDeps): Over
 		});
 	}
 	const goals = readGoals(deps.goalRows, listed.sessions);
-	const currentCwd = goals ? deps.session.current()?.cwd : undefined;
+	const currentCwd = goals ? (deps.session.current()?.cwd ?? process.cwd()) : undefined;
 	const box = createSessionOverlayBox(
 		entries,
 		(sessionId) => deps.onResume(sessionId),
