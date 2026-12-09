@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { optionAliasInput } from "../core/terminal-keys.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { decodePrintableKey, isKeyRelease, isKeyRepeat, type KeyId, matchesKey } from "../engine/tui.js";
 import type { DispatchTakeoverScroll } from "./dispatch-feed-stream.js";
@@ -177,37 +176,12 @@ function isScrollKey(data: string): boolean {
 	);
 }
 
-function matchesPermissionViewKey(
-	data: string,
-	keyId: KeyId,
-	matchesKeyId: (data: string, keyId: KeyId) => boolean,
-	optionAliases: boolean,
-): boolean {
-	if (matchesKeyId(data, keyId)) return true;
-	if (!optionAliases) return false;
-	const aliased = optionAliasInput(data);
-	return aliased !== null && matchesKeyId(aliased, keyId);
-}
-
-function matchesPermissionAction(
-	data: string,
-	action: PancodeKeybinding,
-	matches: (data: string, id: PancodeKeybinding) => boolean,
-	optionAliases: boolean,
-): boolean {
-	if (matches(data, action)) return true;
-	if (!optionAliases) return false;
-	const aliased = optionAliasInput(data);
-	return aliased !== null && matches(aliased, action);
-}
-
 /** Pure permission overlay key router: returns true when the input was consumed. */
 function routePermissionOverlayKey(
 	data: string,
 	deps: PermissionOverlayKeyDeps,
 	matches: (data: string, id: PancodeKeybinding) => boolean,
 	matchesKeyId: (data: string, keyId: KeyId) => boolean,
-	optionAliases: boolean,
 ): boolean {
 	if (deps.isSteeringApproval?.() === true) {
 		if (isEscapeKey(data)) {
@@ -245,7 +219,7 @@ function routePermissionOverlayKey(
 	// means to go back, not to deny; the card is then as it was and a second Esc
 	// denies. A card with nothing local to inspect leaves the key inert.
 	if (
-		matchesPermissionAction(data, PERMISSION_COPY_ACTION, matches, optionAliases) &&
+		matches(data, PERMISSION_COPY_ACTION) &&
 		!isKeyRelease(data) &&
 		(deps.canCopyPermissionCommand?.() ?? false) &&
 		deps.copyPermissionCommand
@@ -254,7 +228,7 @@ function routePermissionOverlayKey(
 		return true;
 	}
 	if (
-		matchesPermissionViewKey(data, MUTATION_PREVIEW_KEY, matchesKeyId, optionAliases) &&
+		matchesKeyId(data, MUTATION_PREVIEW_KEY) &&
 		!isKeyRelease(data) &&
 		(deps.canInspectMutation?.() ?? false) &&
 		deps.toggleMutationInspection
@@ -263,7 +237,7 @@ function routePermissionOverlayKey(
 		return true;
 	}
 	if (
-		matchesPermissionViewKey(data, PERMISSION_TERMS_KEY, matchesKeyId, optionAliases) &&
+		matchesKeyId(data, PERMISSION_TERMS_KEY) &&
 		deps.togglePermissionTerms &&
 		!(deps.isInspectingMutation?.() ?? false)
 	) {
@@ -384,7 +358,6 @@ export function routeOverlayKey(
 	deps: OverlayKeyDeps,
 	matches: (data: string, id: PancodeKeybinding) => boolean,
 	matchesKeyId: (data: string, keyId: KeyId) => boolean = matchesKey,
-	optionAliases = false,
 ): boolean {
 	if (overlayState === "closed") return false;
 	if (isKeyRelease(data)) return true;
@@ -417,7 +390,7 @@ export function routeOverlayKey(
 		return true;
 	}
 	if (overlayState === "permission-confirm") {
-		routePermissionOverlayKey(data, deps, matches, matchesKeyId, optionAliases);
+		routePermissionOverlayKey(data, deps, matches, matchesKeyId);
 		return true;
 	}
 	// Auth overlays own their Esc: the dialog backs out of a typed field before it cancels the sign-in, so the key goes
