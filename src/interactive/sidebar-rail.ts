@@ -882,6 +882,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		if (rail === null || disposed) return false;
 		setExpanded(true);
 		if (view !== "folders") setView("folders");
+		// Asked to show a folder, the rail takes the keyboard so the selection is drawn and arrows start from it.
+		if (canFocus()) setFocused(true);
 		void rail.reveal(folder).then((found) => {
 			if (found && menu) rail.openMenu();
 		});
