@@ -942,13 +942,25 @@ fetch_panterm() {
 	fi
 }
 
+# WSL opens Windows PanTerm tabs by running panterm.exe, and a drvfs mount with metadata keeps the 0644 a plain
+# write gives it, so the installed or reused binary gets its exec bit here.
+panterm_wsl_exec_bit() {
+	pt_exe="$panterm_install_dir/$panterm_bin_name"
+	[ "$panterm_mode" = wsl ] && [ -f "$pt_exe" ] && [ ! -x "$pt_exe" ] || return 0
+	chmod 0755 "$pt_exe" 2>/dev/null || warn "PanCode cannot open PanTerm tabs until $pt_exe is executable"
+}
+
 # Unpacks the verified PanTerm archive into the contract location and writes pancode-install.json.
 # Runs before offer_gui so desktop/Start Menu setup finds PanTerm.
 install_panterm() {
 	case "$panterm_mode" in
 		none) return 0 ;;
 	esac
-	[ "$panterm_reused" != 1 ] && [ -n "$panterm_archive" ] || return 0
+	if [ "$panterm_reused" = 1 ]; then
+		panterm_wsl_exec_bit
+		return 0
+	fi
+	[ -n "$panterm_archive" ] || return 0
 	pt_data_root="$(default_data_dir)"
 	if "$node_bin" -e '
 const fs = require("node:fs");
@@ -1601,6 +1613,7 @@ if (mode === "linux") {
 		warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $pt_rerun"
 		return 0
 	fi
+	panterm_wsl_exec_bit
 	panterm_changed=1
 }
 

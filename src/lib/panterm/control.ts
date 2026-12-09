@@ -42,6 +42,7 @@ export const MAX_CONTROL_FRAME_BYTES = 1 << 20;
 export const DEFAULT_PANTERM_CONTROL_TIMEOUT_MS = 5_000;
 
 const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
+const CHANNEL_GONE = "PanTerm window for this tab is gone";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 export interface PantermTabInfo {
@@ -209,8 +210,9 @@ function sendOverUnixSocket(
 			}
 		});
 
-		socket.on("error", (error: Error) => {
-			finish({ ok: false, error: error.message || "PanTerm control socket error" });
+		socket.on("error", (error: NodeJS.ErrnoException) => {
+			const gone = error.code === "ENOENT" || error.code === "ECONNREFUSED";
+			finish({ ok: false, error: gone ? CHANNEL_GONE : error.message || "PanTerm control socket error" });
 		});
 
 		socket.on("end", () => {
@@ -416,7 +418,8 @@ function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestResolutio
 	return { present: true, binary: null };
 }
 
-async function resolveNamedPipeClientBinary(
+/** The `panterm.exe` that relays requests to a Windows named pipe, under WSL reached through the drive mount. */
+export async function resolveNamedPipeClientBinary(
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
 	explicitBinary: string | undefined,
@@ -455,6 +458,14 @@ async function resolveNamedPipeClientBinary(
 	cachedWslWindowsPanterm = scanned;
 	// Never fall back to a Linux ELF panterm binary for a Windows named pipe.
 	return scanned;
+}
+
+// A drvfs mount with `metadata` keeps the 0644 a plain copy gives panterm.exe, and WSL then refuses to run it.
+function spawnError(error: unknown, platform: NodeJS.Platform): string {
+	if (platform !== "win32" && (error as NodeJS.ErrnoException | null)?.code === "EACCES") {
+		return "panterm.exe is not executable from WSL; run pancode doctor --fix";
+	}
+	return error instanceof Error ? error.message || "failed to launch panterm.exe --control" : String(error);
 }
 
 async function sendOverPantermCli(
@@ -496,7 +507,7 @@ async function sendOverPantermCli(
 				env: cleanEnv,
 			});
 		} catch (error) {
-			finish({ ok: false, error: error instanceof Error ? error.message : String(error) });
+			finish({ ok: false, error: spawnError(error, options.platform) });
 			return;
 		}
 		const timer = setTimeout(() => {
@@ -531,15 +542,20 @@ async function sendOverPantermCli(
 			stderrChunks.push(take);
 		});
 		child.on("error", (error: Error) => {
-			finish({ ok: false, error: error.message || "failed to launch panterm.exe --control" });
+			finish({ ok: false, error: spawnError(error, options.platform) });
 		});
-		child.on("close", () => {
+		child.on("close", (code) => {
 			if (timedOut || oversized) return;
 			if (stdoutBytes > 0) {
 				finish(parseControlReply(decodeControlFields(Buffer.concat(stdoutChunks, stdoutBytes))));
 				return;
 			}
 			const detail = Buffer.concat(stderrChunks, stderrBytes).toString("utf8").trim();
+			// Exit 2 is an unreachable channel (`0010-control.patch`); Windows error 2 means its pipe no longer exists.
+			if (code === 2 && detail.includes("(os error 2)")) {
+				finish({ ok: false, error: CHANNEL_GONE });
+				return;
+			}
 			finish({ ok: false, error: detail.length > 0 ? detail : "PanTerm control channel unreachable" });
 		});
 	});
@@ -575,22 +591,31 @@ export async function sendPantermControl(
 	}
 }
 
-/** List every open PanTerm tab in tab order across windows, or `null` when unavailable or malformed. */
-export async function listPantermTabs(options: PantermControlOptions = {}): Promise<PantermTabInfo[] | null> {
+/** Every open PanTerm tab in tab order across windows, or why the channel could not list them. */
+export async function readPantermTabs(
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<PantermTabInfo[]>> {
 	const reply = await sendPantermControl(["list"], options);
-	if (!reply.ok) return null;
+	if (!reply.ok) return reply;
 	const { value } = reply;
-	if (value.length % 3 !== 0) return null;
+	const malformed = { ok: false, error: "malformed PanTerm control reply" } as const;
+	if (value.length % 3 !== 0) return malformed;
 	const tabs: PantermTabInfo[] = [];
 	for (let i = 0; i < value.length; i += 3) {
 		const id = value[i];
 		const selectedRaw = value[i + 1];
 		const title = value[i + 2];
-		if (id === undefined || id.length === 0 || title === undefined) return null;
-		if (selectedRaw !== "0" && selectedRaw !== "1") return null;
+		if (id === undefined || id.length === 0 || title === undefined) return malformed;
+		if (selectedRaw !== "0" && selectedRaw !== "1") return malformed;
 		tabs.push({ id, selected: selectedRaw === "1", title });
 	}
-	return tabs;
+	return { ok: true, value: tabs };
+}
+
+/** List every open PanTerm tab in tab order across windows, or `null` when unavailable or malformed. */
+export async function listPantermTabs(options: PantermControlOptions = {}): Promise<PantermTabInfo[] | null> {
+	const reply = await readPantermTabs(options);
+	return reply.ok ? reply.value : null;
 }
 
 /** Open a new tab in the focused PanTerm window and return its tab id. */

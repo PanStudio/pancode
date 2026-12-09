@@ -13,12 +13,12 @@ import {
 	focusPantermTab,
 	isPantermControlAvailable,
 	isWindowsNamedPipeChannel,
-	listPantermTabs,
 	type OpenPantermTabInput,
 	openPantermTab,
 	PANTERM_CONTROL_ENV,
 	PANTERM_TAB_ENV,
 	type PantermTabInfo,
+	readPantermTabs,
 } from "./control.js";
 
 const MAX_TAB_TITLE_CHARS = 44;
@@ -122,12 +122,20 @@ const openedByThread = new Map<string, string>();
 export async function openThreadTab(request: ThreadTabRequest, deps: ThreadTabDeps = {}): Promise<ThreadTabResult> {
 	const host = deps.host ?? processHost();
 	const options = { env: host.env, platform: host.platform };
-	const listTabs = deps.listTabs ?? (() => listPantermTabs(options));
+	let listError = "PanTerm did not answer its control channel.";
+	const listTabs =
+		deps.listTabs ??
+		(async () => {
+			const reply = await readPantermTabs(options);
+			if (reply.ok) return reply.value;
+			listError = reply.error;
+			return null;
+		});
 	const openTab = deps.openTab ?? openPantermTab;
 	const focusTab = deps.focusTab ?? focusPantermTab;
 	const title = pantermTabTitle(request.title);
 	const tabs = await listTabs();
-	if (tabs === null) return { ok: false, error: "PanTerm did not answer its control channel." };
+	if (tabs === null) return { ok: false, error: listError };
 	const self = host.env[PANTERM_TAB_ENV]?.trim();
 	const remembered = request.threadId !== null ? openedByThread.get(request.threadId) : undefined;
 	const existing =
