@@ -6,7 +6,7 @@
  * without deciding persistent rail vs drawer layout or host pointer menus.
  * Projects is a read-only list of this session's workspace and recent ones.
  */
-import { homedir, hostname } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 import { factRef } from "../core/telemetry/dto-refs.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -16,7 +16,7 @@ import {
 	type RecentProjectRecord,
 } from "../domains/session/recent-projects.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
-import { liveSessionOwner } from "../lib/heartbeat/live-owner.js";
+import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
@@ -239,6 +239,7 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 
 	let history: {
 		cwd: string;
+		currentId: string | null;
 		home: string;
 		activeDir: string;
 		recentProjects: readonly RecentProjectRecord[];
@@ -248,25 +249,26 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 	const readSnapshot = async (refreshHistory = true): Promise<SidebarNavSnapshot> => {
 		const cwd = deps.getCwd();
 		const currentSession = deps.getCurrentSession();
-		if (!history || refreshHistory || history.cwd !== cwd) {
+		const currentId = currentSession?.id ?? null;
+		if (!history || refreshHistory || history.cwd !== cwd || history.currentId !== currentId) {
 			const home = currentHome();
 			const all = deps.listSessions();
-			const current = currentSession && all.find((session) => session.id === currentSession.id);
-			const sessions = current
-				? [current, ...all.filter((session) => session.id !== current.id).slice(0, 5)]
-				: all.slice(0, 6);
+			const recent = all.slice(0, 6);
+			const sessions = currentSession
+				? [
+						all.find((session) => session.id === currentId) ?? currentSession,
+						...recent.filter((session) => session.id !== currentId).slice(0, 5),
+					]
+				: recent;
 			history = {
 				cwd,
+				currentId,
 				home,
 				activeDir: currentCwd(),
 				sessions,
-				// The prior writer can still be closing after /resume. Only the current thread owns this process.
 				liveSessions: new Set(
 					sessions
-						.filter((session) => {
-							const owner = liveSessionOwner(session);
-							return owner && (owner.host !== hostname() || owner.pid !== process.pid);
-						})
+						.filter((session) => session.id !== currentId && sessionLiveOwner(session) !== null)
 						.map((session) => session.id),
 				),
 				recentProjects: deps.listRecentProjects

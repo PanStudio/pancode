@@ -459,6 +459,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				history();
 			}),
 			...(["session.created", "session.renamed"] as const).map((event) => deps.bus.subscribe(event, history)),
+			deps.bus.subscribe("session.title_changed", live),
 			deps.bus.subscribe("context.snapshotted", live),
 		);
 		const stopCost = deps.telemetry.read?.subscribe("cost", live);

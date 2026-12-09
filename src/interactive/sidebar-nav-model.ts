@@ -104,7 +104,8 @@ export interface SidebarNavSnapshotInput {
 	/** Live and recent fleet runs from the dispatch board store. */
 	rows: ReadonlyArray<DispatchBoardRow>;
 	currentSession?: SessionMeta | null;
-	sessions?: readonly SessionMeta[];
+	/** Visible sessions in rail order, including the current session when there is one. */
+	sessions: readonly SessionMeta[];
 	waitingSessionId?: string | null;
 	parkedSessions?: ReadonlySet<string>;
 	liveSessions?: ReadonlySet<string>;
@@ -252,14 +253,10 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 
 	classifiedRuns.sort((a, b) => RUN_GROUP_ORDER[a.item.group] - RUN_GROUP_ORDER[b.item.group] || a.index - b.index);
 	const runs = classifiedRuns.slice(0, runLimit).map(({ item }) => item);
-	const history = input.sessions ?? [];
 	const current = input.currentSession;
-	const listed = current ? history.find((session) => session.id === current.id) : undefined;
-	const ordered = current
-		? [{ ...listed, ...current }, ...history.filter((session) => session.id !== current.id)]
-		: history;
-	const threads = ordered.slice(0, 6).map((session): SidebarThread => {
-		const isCurrent = current?.id === session.id;
+	const threads = input.sessions.map((listed): SidebarThread => {
+		const isCurrent = current?.id === listed.id;
+		const session = isCurrent ? { ...listed, ...current } : listed;
 		return {
 			id: session.id,
 			title:
