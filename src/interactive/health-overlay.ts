@@ -195,7 +195,7 @@ function healthSummary(data: HealthData, names: ReadonlyArray<OwnerName>): { tex
 			: slowest > SLOW_TICK_MS
 				? `PanCode is responding slowly: the slowest 1% of its ticks ran ${lag.p99.display} late.`
 				: longest !== null && longest >= STALL_MS
-					? `Responsiveness is normal apart from one pause of ${lag.max.display}.`
+					? `Responsiveness is normal apart from one pause of ${lag.max.display}${lag.longest !== undefined ? `; the longest wait was ${lag.longest.label} at ${lag.longest.ms.display}` : ""}.`
 					: "Responsiveness is normal.";
 	return {
 		text: `${saving}${ownerless} ${responsive}`,
@@ -330,6 +330,7 @@ export function healthLines(data: HealthData, width: number, tier: OutputStyle =
 							unit("typical tick", lag.p50.display),
 							unit("slowest 1% of ticks", lag.p99.display, slow),
 							unit("slowest tick", lag.max.display, stalled),
+							...(lag.longest !== undefined ? [unit(`longest wait, ${lag.longest.label}`, lag.longest.ms.display)] : []),
 						],
 						safe,
 					),

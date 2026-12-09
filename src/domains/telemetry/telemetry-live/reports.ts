@@ -165,6 +165,11 @@ export function buildHealthState(window: EventPayload<"health.sampled">["loopLag
 			unownedRecords: localCount(producer.unownedRecords),
 			sinkFailures: localCount(producer.sinkFailures),
 		},
-		loopLag: { p50: lag(window?.p50Ms), p99: lag(window?.p99Ms), max: lag(window?.maxMs) },
+		loopLag: {
+			p50: lag(window?.p50Ms),
+			p99: lag(window?.p99Ms),
+			max: lag(window?.maxMs),
+			...(window?.longest !== undefined ? { longest: { label: window.longest.label, ms: lag(window.longest.ms) } } : {}),
+		},
 	} satisfies HealthV1;
 }
