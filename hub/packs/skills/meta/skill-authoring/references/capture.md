@@ -40,8 +40,8 @@ No operator: answer each question yourself from the record, mark it
 
 List installed skills (in PanCode, `context(scope="skills")` with no name).
 Judge per step, not per workflow: a step an installed skill covers is
-referenced by name in the new body, never reimplemented, and recorded as a
-dependency in the frontmatter (references/frontmatter.md).
+referenced by name in the new body, never reimplemented, and recorded in
+`metadata.pancode-requires` (references/frontmatter.md).
 
 ## 4. Design gate
 

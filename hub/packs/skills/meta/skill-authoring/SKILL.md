@@ -49,9 +49,11 @@ sources in this repository live under `hub/packs/skills/<category>/<name>/`,
 and the portable package envelope is in `hub/_authoring/templates/skill/`.
 Validate a draft with `pancode hub validate <dir>`.
 
-Before writing or changing frontmatter, read references/frontmatter.md: the
-Agent Skills fields, where PanCode's own keys go, and how `allowed-tools`
-narrows a session.
+Frontmatter carries only Agent Skills fields (`name`, `description`,
+`license`, `compatibility`, `allowed-tools` as one space-separated string,
+`metadata`); PanCode's keys live under `metadata` as `pancode-*` strings, and
+the version lives only in `plugin.json`. Before writing or changing
+frontmatter, read references/frontmatter.md for every key and its rule.
 
 ## Write for every agent
 
@@ -72,7 +74,7 @@ A model-invoked skill's description sits in the agent's context every turn:
 that is context load, paid forever. A hidden skill costs nothing in context
 but the user must remember it exists: cognitive load. Keep a description only
 when the agent must reach the skill on its own or another skill requires it;
-if it only ever fires by hand, hide it from model invocation.
+if it only ever fires by hand, set `pancode-disable-model-invocation: "true"`.
 
 ## Description and triggers
 
@@ -82,9 +84,9 @@ Every word competes with every other skill's for the agent's attention.
   "Not for X; use <other-skill>" clause per real boundary. It is what the
   agent reads in `context(scope="skills")` on every skill-shaped turn, so no
   trigger list and no identity the body already states.
-- Triggers are the phrases a user actually types, one per distinct branch.
-  Synonyms restating one branch ("API key", "credential", "token") are
-  duplication; keep the strongest.
+- Triggers (`metadata.pancode-triggers`, separated by `; `) are the phrases a
+  user actually types, one per distinct branch. Synonyms restating one branch
+  ("API key", "credential", "token") are duplication; keep the strongest.
 
 ## Body: steps and reference
 
