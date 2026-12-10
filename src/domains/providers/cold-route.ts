@@ -39,9 +39,11 @@ import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import { declareRuntimeNoticeProducer } from "../../engine/apis/residency.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
-import { getCatalogModelForRuntime } from "./catalog.js";
+import { mergeCapabilities } from "./capabilities.js";
+import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { acceptsImageInput } from "./image-input.js";
+import { resolveModelCapabilities } from "./model-capabilities.js";
 import { hasLiveModelCatalog, modelResidencyForStatus } from "./model-discovery.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
@@ -156,7 +158,8 @@ export type SideRouteSettingsView = Omit<RouteSettingsView, "connections"> & {
 
 /**
  * Shared `unusable` predicate for side-call route resolution: verifies the connection is configured and available,
- * its runtime implements one of the role's verbs, and for `vision` that image input is not ruled out.
+ * its runtime implements one of the role's verbs, tool support is not ruled out for a `tools` role, and for `vision`
+ * that image input is not ruled out.
  */
 function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: SideRouteSettingsView): RouteUnusable {
 	const statusById = new Map((providers?.list?.() ?? []).map((entry) => [entry.connection.id, entry]));
@@ -184,6 +187,28 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 		if (runtime === null && bootMeta === null) return `runtime ${connection.runtime} is not registered`;
 		if (role.verbs.length > 0 && !role.verbs.some((verb) => runtimeImplementsVerb(runtime, bootMeta, connection, verb))) {
 			return `connection ${target.connection} (${connection.runtime}) does not implement ${role.verbs.join(" or ")}`;
+		}
+		if (role.tools) {
+			const wireModel = target.model ?? connection.defaultModel ?? null;
+			let toolsSupported: boolean;
+			if (status !== undefined) {
+				toolsSupported = resolveModelCapabilities(
+					{ ...status, connection, ...(status.runtime === null && runtime !== null ? { runtime } : {}) },
+					wireModel,
+					null,
+				).tools;
+			} else if (connection.capabilities?.tools === false) {
+				toolsSupported = false;
+			} else if (runtime !== null) {
+				const catalogModel = wireModel !== null ? getCatalogModelForRuntime(runtime.id, wireModel) : undefined;
+				const base = capabilitiesFromCatalogModel(runtime.defaultCapabilities, catalogModel, runtime.id);
+				toolsSupported = mergeCapabilities(base, null, null, connection.capabilities ?? null).tools;
+			} else {
+				toolsSupported = true;
+			}
+			if (!toolsSupported) {
+				return `connection ${target.connection}${wireModel ? `/${wireModel}` : ""} does not support tools`;
+			}
 		}
 		if (role.images) {
 			// The image sidecar speaks llama.cpp's multimodal endpoint and nothing else.

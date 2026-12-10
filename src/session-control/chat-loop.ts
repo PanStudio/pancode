@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SandboxAvailability } from "../core/sandbox/types.js";
+import type { CommsRoundOutcome, CommsRoundRequest } from "../domains/attach/index.js";
 import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
 import { createConversationEggs } from "../domains/session/easter-eggs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
@@ -458,27 +459,7 @@ export type SideQuestionOutcome =
 	| { status: "refused"; reason: string }
 	| { status: "failed"; reason: string };
 
-/** One round of the attach comms manager: its own prompt and tools on the `comms` route, beside the session. */
-export interface CommsRoundRequest {
-	systemPrompt: string;
-	userText: string;
-	/** Declared to the model and never run by the round; a call comes back in the outcome. */
-	tools?: ReadonlyArray<{ name: string; description: string; parameters: object }>;
-	maxTokens?: number;
-	signal?: AbortSignal;
-	/** The reply so far, as the provider streams it. */
-	onDelta?: (partialText: string) => void;
-	/** A tool call began streaming; `text` is the reply's text before it, which is complete. */
-	onToolCallStart?: (text: string) => void;
-}
-
-export type CommsRoundOutcome =
-	| {
-			status: "answered" | "aborted";
-			text: string;
-			toolCalls: ReadonlyArray<{ name: string; arguments: Record<string, unknown> }>;
-	  }
-	| { status: "refused" | "failed"; reason: string };
+export type { CommsRoundOutcome, CommsRoundRequest };
 
 /**
  * `first-output` and `retry-wait` are the two waits a pick can still move: a request out with nothing back, and no

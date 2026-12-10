@@ -409,34 +409,49 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			);
 	};
 
-	const talk = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "talk" }>): void => {
+	const talk = (client: Client, command: Extract<AttachCommand, { type: "talk" }>): void => {
 		const { id } = command;
 		if (deps.session.talk === undefined) {
 			error(client, "refused", "this host has no comms manager; send say", "talk", id);
 			return;
 		}
-		if (client.talking?.id === id) {
-			// No id on this error: the talk it names is still being answered and ends with its own event.
-			refuse(client, "refused", `talk ${id} is still being answered`, "talk");
+		if (client.talking !== null) {
+			if (client.talking.id === id) {
+				// No id on this error: the talk it names is still being answered and ends with its own event.
+				refuse(client, "refused", `talk ${id} is still being answered`, "talk");
+			} else {
+				refuse(client, "refused", "this client's talk is still being answered", "talk", id);
+			}
 			return;
 		}
-		// The operator spoke again: the earlier reply ends as a cancelled one does.
-		client.talking?.abort.abort();
 		const talking = { id, abort: new AbortController() };
 		client.talking = talking;
+		const actor: AttachActor = {
+			clientId: client.id,
+			// Read live at steer time so a demotion or drop while the reply streams cannot still steer.
+			get role(): AttachRole {
+				return client.gone || client.role === null ? "observer" : client.role;
+			},
+			...(client.label !== undefined ? { label: client.label } : {}),
+		};
 		deps.notice("info", `${who(client)} said on ${command.channel}: ${oneLine(command.text)}`);
+		const clear = (): void => {
+			if (client.talking === talking) client.talking = null;
+		};
 		deps.session
 			.talk({ text: command.text, channel: command.channel }, actor, talking.abort.signal, (text) =>
 				send(client, { type: "talk.delta", id, text }),
 			)
 			.then(
-				(outcome) => send(client, { type: "talk.done", id, ...outcome }),
-				(thrown: unknown) =>
-					error(client, "internal", thrown instanceof Error ? thrown.message : String(thrown), "talk", id),
-			)
-			.finally(() => {
-				if (client.talking === talking) client.talking = null;
-			});
+				(outcome) => {
+					clear();
+					send(client, { type: "talk.done", id, ...outcome });
+				},
+				(thrown: unknown) => {
+					clear();
+					error(client, "internal", thrown instanceof Error ? thrown.message : String(thrown), "talk", id);
+				},
+			);
 	};
 
 	const ackPage = (pageId: string): void => {
@@ -511,7 +526,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				reply(client, actor, command);
 				return;
 			case "talk":
-				talk(client, actor, command);
+				talk(client, command);
 				return;
 			case "talk.cancel":
 				// A finished or unknown id is ignored: the cancel raced the reply's own end.

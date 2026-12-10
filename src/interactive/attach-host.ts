@@ -424,9 +424,9 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			refresh();
 			open.host.publish({ type: "status", status: { phase: lastPhase } });
 			if (lastPhase !== "idle" && lastPhase !== "ended") return;
-			// The run settled: the comms prompt is rebuilt from the transcript it left, if it moved, while nothing competes.
+			// The run settled: rebuild the comms prompt if this attach has actually talked and nothing competes.
 			// A turn being admitted passes through idle too, and its first request is not what the warm should race.
-			if (open.host.canTalk() && (lastPhase === "ended" || !running())) comms?.warm();
+			if (open.host.canTalk() && comms?.hasTalked() && (lastPhase === "ended" || !running())) comms.warm();
 			// A run that ended took its parked calls with it; a card or question it left behind is gone.
 			const onScreen = deps.cards().cardOnScreen()?.requestId;
 			for (const requestId of [...openCards]) {

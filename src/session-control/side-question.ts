@@ -532,7 +532,7 @@ async function runRound(
 				continue;
 			}
 			if (event.type === "toolcall_start") {
-				input.onToolCallStart?.(text);
+				input.onToolCallStart?.(stripDeadToolCallMarkup(text));
 				continue;
 			}
 			if (event.type === "done") {

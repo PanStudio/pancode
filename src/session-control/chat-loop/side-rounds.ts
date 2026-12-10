@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { stripDeadToolCallMarkup } from "../../core/tool-call-markup.js";
 import { modelEndpointKey, resolveSideRoute, walkSideRouteChain } from "../../domains/providers/index.js";
 import { engineLiveTurnRequest } from "../../engine/agent.js";
 import type {
@@ -138,7 +139,11 @@ export function createChatLoopSideRounds(
 						);
 					},
 				});
-				return { status: result.aborted ? "aborted" : "answered", text: result.text, toolCalls: result.toolCalls ?? [] };
+				return {
+					status: result.aborted ? "aborted" : "answered",
+					text: stripDeadToolCallMarkup(result.text),
+					toolCalls: result.toolCalls ?? [],
+				};
 			} catch (err) {
 				return { status: "failed", reason: err instanceof Error ? err.message : String(err) };
 			}

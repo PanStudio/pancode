@@ -131,17 +131,21 @@ function clauseSplitter(emit: (clause: string) => void) {
 	};
 }
 
-interface CommsRoundRequest {
+/** One round of the attach comms manager: its own prompt and tools on the `comms` route, beside the session. */
+export interface CommsRoundRequest {
 	systemPrompt: string;
 	userText: string;
+	/** Declared to the model and never run by the round; a call comes back in the outcome. */
 	tools?: ReadonlyArray<{ name: string; description: string; parameters: object }>;
 	maxTokens?: number;
 	signal?: AbortSignal;
+	/** The reply so far, as the provider streams it. */
 	onDelta?: (partialText: string) => void;
+	/** A tool call began streaming; `text` is the reply's text before it, which is complete. */
 	onToolCallStart?: (text: string) => void;
 }
 
-type CommsRoundOutcome =
+export type CommsRoundOutcome =
 	| {
 			status: "answered" | "aborted";
 			text: string;
@@ -165,9 +169,11 @@ export interface CommsManagerDeps {
 export interface CommsManager {
 	/** Build the pack from the transcript as it stands and send it once, so the route has the prompt cached. */
 	warm(): void;
+	/** Whether this attach has received a `talk` since creation or the last `reset`. */
+	hasTalked(): boolean;
 	/**
-	 * Answer the operator's words. `delta` takes each completed clause; after `signal` aborts none is emitted and the
-	 * outcome is what was streamed. A round that fails rejects.
+	 * Answer the operator's words. `delta` takes each completed clause; after `signal` aborts none is emitted. Once the
+	 * steer announcement has been spoken, a cancel lets the steer finish and reports `steered`. A round that fails rejects.
 	 */
 	talk(
 		request: { text: string; channel: AttachTalkChannel },
@@ -183,7 +189,8 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 	/** The transcript the cached prompt was built from, and how many blocks it had then. */
 	let pack: { text: string; blocks: number } | null = null;
 	let warming: AbortController | null = null;
-	const call: string[] = [];
+	let call: string[] = [];
+	let talked = false;
 
 	const snapshot = (): { text: string; blocks: number } => {
 		const blocks = deps.blocks();
@@ -209,7 +216,13 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 				.catch(() => undefined);
 		},
 
+		hasTalked() {
+			return talked;
+		},
+
 		async talk(request, by, signal, delta) {
+			talked = true;
+			const memory = call;
 			pack ??= snapshot();
 			const emitted: string[] = [];
 			const say = (clause: string): void => {
@@ -230,34 +243,52 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 					: []),
 				...(since.length > 0 ? [`Since the session context was written:\n${since}`] : []),
 				...(recall !== null ? [`Memory that may bear on this:\n${flat(recall, RECALL_MAX_CHARS)}`] : []),
-				...(call.length > 0 ? [`Earlier on this call:\n${call.join("\n")}`] : []),
+				...(memory.length > 0 ? [`Earlier on this call:\n${memory.join("\n")}`] : []),
 				request.channel === "voice"
 					? `The operator said, on the voice channel: ${request.text}`
 					: `The operator typed, on the text channel: ${request.text}`,
 			].join("\n\n");
+			let announced = false;
+			const roundAbort = new AbortController();
+			const abortRound = (): void => {
+				// Once the steer announcement has been spoken, a barge-in stops further deltas but lets the steer finish.
+				if (!announced) roundAbort.abort();
+			};
+			if (signal.aborted) roundAbort.abort();
+			else signal.addEventListener("abort", abortRound, { once: true });
 			const clauses = clauseSplitter(say);
 			/** The words before a steer call, or an acknowledgement when the model went straight to the call. */
 			const announce = (text: string): void => {
+				if (signal.aborted) return;
+				announced = true;
 				clauses.finish(text);
 				if (emitted.length === 0) say("On it.");
 			};
-			const outcome = await deps.round({
-				systemPrompt: systemPrompt(pack.text),
-				userText: request.channel === "voice" ? withVoiceRegister(turn) : turn,
-				tools: [STEER_TOOL],
-				maxTokens: REPLY_MAX_TOKENS,
-				signal,
-				onDelta: clauses.push,
-				// The operator hears that the work is taken while the call's instruction is still streaming.
-				onToolCallStart: announce,
-			});
+			let outcome: CommsRoundOutcome;
+			try {
+				outcome = await deps.round({
+					systemPrompt: systemPrompt(pack.text),
+					userText: request.channel === "voice" ? withVoiceRegister(turn) : turn,
+					tools: [STEER_TOOL],
+					maxTokens: REPLY_MAX_TOKENS,
+					signal: roundAbort.signal,
+					onDelta: clauses.push,
+					// The operator hears that the work is taken while the call's instruction is still streaming.
+					onToolCallStart: announce,
+				});
+			} finally {
+				signal.removeEventListener("abort", abortRound);
+			}
 			let turnId: string | undefined;
 			let instruction = "";
-			if (!signal.aborted) {
+			let handoverNote = "";
+			if (!signal.aborted || announced) {
 				if ("reason" in outcome) throw new Error(outcome.reason);
 				const steer = outcome.toolCalls.find((entry) => entry.name === STEER_TOOL.name);
-				if (steer === undefined) clauses.finish(outcome.text);
-				else {
+				if (steer === undefined) {
+					clauses.finish(outcome.text);
+					if (signal.aborted && announced) handoverNote = " (cancelled before handover)";
+				} else {
 					announce(outcome.text);
 					const asked = steer.arguments.instruction;
 					instruction = typeof asked === "string" ? asked.trim() : "";
@@ -266,15 +297,18 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 						instruction.length > 0
 							? await deps.steer(instruction, by, request.channel)
 							: { status: "refused", detail: "the instruction came out empty" };
-					if (handed.status === "accepted") turnId = handed.turnId;
-					else say(`I couldn't pass that on: ${flat(handed.detail, 200)}.`);
+					if (handed.status === "accepted") {
+						turnId = handed.turnId;
+						handoverNote = ` (handed to the session: ${flat(instruction, 200)})`;
+					} else {
+						say(`I couldn't pass that on: ${flat(handed.detail, 200)}.`);
+						if (signal.aborted) handoverNote = ` (not handed over: ${flat(handed.detail, 200)})`;
+					}
 				}
 			}
 			const text = emitted.join(" ");
-			call.push(
-				`Operator: ${flat(request.text, 300)}\nYou: ${flat(text, 400)}${turnId !== undefined ? ` (handed to the session: ${flat(instruction, 200)})` : ""}`,
-			);
-			if (call.length > CALL_MEMORY) call.shift();
+			memory.push(`Operator: ${flat(request.text, 300)}\nYou: ${flat(text, 400)}${handoverNote}`);
+			if (memory.length > CALL_MEMORY) memory.shift();
 			return turnId !== undefined ? { text, action: "steered", turnId } : { text, action: "answered" };
 		},
 
@@ -282,7 +316,8 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 			warming?.abort();
 			warming = null;
 			pack = null;
-			call.length = 0;
+			call = [];
+			talked = false;
 		},
 	};
 }
