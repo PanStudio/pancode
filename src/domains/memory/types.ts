@@ -43,9 +43,34 @@ export interface MemoryPromotionRedaction {
 export const OPERATOR_STATED_KINDS = ["fact", "preference", "rule", "command"] as const;
 export type OperatorStatedKind = (typeof OPERATOR_STATED_KINDS)[number];
 
+/** Maximum number of source records captured in `distilledFrom` or `supersedes`. */
+export const MEMORY_DISTILLED_FROM_MAX = 16;
+
+export type MemoryProvenanceSourceKind =
+	| "evidence"
+	| "task-bank-entry"
+	| "handoff-snapshot"
+	| "operator-stated"
+	| "distilled";
+
+export interface MemoryDistilledSource {
+	id: string;
+	revision: string;
+	key: string;
+	sourceKind?: MemoryProvenanceSourceKind;
+	approvedBy?: MemoryApproval["by"];
+	held: number;
+	contradicted: number;
+}
+
+export interface MemorySupersedesRef {
+	id: string;
+	revision: string;
+}
+
 export interface MemoryRecordProvenance {
 	/** `operator-stated`: the operator told PanCode to remember it in a submitted prompt; their words are the approval. */
-	sourceKind: "evidence" | "task-bank-entry" | "handoff-snapshot" | "operator-stated";
+	sourceKind: MemoryProvenanceSourceKind;
 	/** Only on `operator-stated` records. */
 	statedKind?: OperatorStatedKind;
 	evidenceId?: string;
@@ -55,6 +80,10 @@ export interface MemoryRecordProvenance {
 	sourceEntryCreatedAt?: string;
 	sourceEntryLastTouchedAt?: string;
 	redaction?: MemoryPromotionRedaction;
+	/** Only on `distilled` records: summary provenance of the superseded source records. */
+	distilledFrom?: MemoryDistilledSource[];
+	/** Only on `distilled` records: `"operator"` or the route id that wrote the distilled text. */
+	distilledBy?: string;
 }
 
 /**
@@ -135,6 +164,8 @@ export interface MemoryRecord {
 	confidence: number;
 	createdAt: string;
 	lastVerifiedAt?: string;
+	/** ISO timestamp after which the record is ineligible and eligible for hygiene removal. */
+	expiresAt?: string;
 	regressions?: string[];
 	approved: boolean;
 	rejectedAt?: string;
@@ -152,6 +183,8 @@ export interface MemoryRecord {
 	claim?: MemoryClaim;
 	/** Present once a second wording arrived. */
 	revisions?: MemoryRevision[];
+	/** Present while a distilled record is an unapproved proposal naming the source records it replaces. */
+	supersedes?: MemorySupersedesRef[];
 	/** How many times delivery loaded the record into a session. */
 	deliveredCount?: number;
 	lastDeliveredAt?: string;

@@ -5,6 +5,31 @@ export { compactionFailureOf } from "./compaction/checkpoint-validation.js";
 export { checkoutWithholding, consolidateMemory, type MemoryConsolidation } from "./consolidate.js";
 export type { MemoryPromptSelection, ObservationSourceUnit } from "./contract.js";
 export { buildDispatchMemorySection } from "./dispatch-section.js";
+export {
+	distillClusterKey,
+	type ForgetActor,
+	type ForgetConsolidateTarget,
+	type ForgetMode,
+	type ForgetOutcome,
+	type ForgetRefusal,
+	type ForgetRequest,
+	forgetKey,
+	forgetMemory,
+	forgetTextKey,
+	forgottenAt,
+	MEMORY_DECISION_OPS,
+	MEMORY_DECISIONS_VERSION,
+	type MemoryDecision,
+	type MemoryDecisionBy,
+	type MemoryDecisionFilter,
+	type MemoryDecisionItem,
+	type MemoryDecisionOp,
+	type MemoryTombstone,
+	memoryDecisionsPath,
+	readMemoryDecisions,
+	readMemoryTombstones,
+	undoForget,
+} from "./forget.js";
 export { completedLessonSource } from "./history-review.js";
 export { lessonSubject } from "./lesson-evidence.js";
 export { MemoryManifest } from "./manifest.js";
@@ -91,11 +116,15 @@ export {
 	taskMemoryBankSize,
 } from "./task-memory-status.js";
 export { createTaskMemoryTrace } from "./task-memory-trace.js";
-export type {
-	MemoryAgentIdentity,
-	MemoryProposalResult,
-	MemoryRecord,
-	MemoryRepositoryIdentity,
-	MemoryRuntimeIdentity,
-	OperatorStatedKind,
+export {
+	MEMORY_DISTILLED_FROM_MAX,
+	type MemoryAgentIdentity,
+	type MemoryDistilledSource,
+	type MemoryProposalResult,
+	type MemoryProvenanceSourceKind,
+	type MemoryRecord,
+	type MemoryRepositoryIdentity,
+	type MemoryRuntimeIdentity,
+	type MemorySupersedesRef,
+	type OperatorStatedKind,
 } from "./types.js";

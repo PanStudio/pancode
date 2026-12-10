@@ -141,6 +141,7 @@ export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
 		approved: record.approved,
 	};
 	if (record.lastVerifiedAt !== undefined) next.lastVerifiedAt = record.lastVerifiedAt;
+	if (record.expiresAt !== undefined) next.expiresAt = record.expiresAt;
 	if (record.regressions !== undefined) next.regressions = [...record.regressions];
 	if (record.rejectedAt !== undefined) next.rejectedAt = record.rejectedAt;
 	if (record.repository !== undefined) next.repository = { ...record.repository };
@@ -157,12 +158,16 @@ export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
 							sourceFields: [...record.provenance.redaction.sourceFields],
 						},
 					}),
+			...(record.provenance.distilledFrom === undefined
+				? {}
+				: { distilledFrom: record.provenance.distilledFrom.map((item) => ({ ...item })) }),
 		};
 	}
 	if (record.approval !== undefined) next.approval = { ...record.approval };
 	if (record.observations !== undefined) next.observations = record.observations.map((item) => ({ ...item }));
 	if (record.claim !== undefined) next.claim = cloneClaim(record.claim);
 	if (record.revisions !== undefined) next.revisions = record.revisions.map((item) => ({ ...item }));
+	if (record.supersedes !== undefined) next.supersedes = record.supersedes.map((item) => ({ ...item }));
 	if (record.deliveredCount !== undefined) next.deliveredCount = record.deliveredCount;
 	if (record.lastDeliveredAt !== undefined) next.lastDeliveredAt = record.lastDeliveredAt;
 	return next;
