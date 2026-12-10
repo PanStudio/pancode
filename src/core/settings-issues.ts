@@ -66,7 +66,7 @@ function formatSchemaIssue(issue: SettingsIssue, fallbackFile: string): string {
 function hasLegacyRoutingUnknownKey(issues: ReadonlyArray<SettingsIssue>): boolean {
 	return issues.some(
 		(issue) =>
-			issue.unknownKey === true &&
+			(issue.unknownKey === true || issue.message.startsWith("unknown key")) &&
 			(issue.path === "chat.connection" ||
 				issue.path === "presets" ||
 				issue.path.startsWith("presets.") ||

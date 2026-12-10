@@ -234,15 +234,15 @@ function formatTable(rows: ReadonlyArray<RouteRow>, activeSet: string | null): s
 	const roleW = Math.max(8, ...rows.map((row) => row.role.length)) + 2;
 	const stateW = 12;
 	const remaining = Math.max(30, width - roleW - stateW);
-	const targetW = Math.max(18, Math.floor(remaining * 0.48));
-	const originW = Math.max(12, remaining - targetW);
-	lines.push(`${column("ROLE", roleW)}${column("TARGET", targetW)}${column("SOURCE", originW)}STATE`);
+	const targetW = Math.max(20, Math.floor(remaining * 0.52));
+	const originW = Math.max(14, remaining - targetW);
+	lines.push(`${column("ROLE", roleW - 2)}  ${column("TARGET", targetW - 2)}  ${column("SOURCE", originW - 2)}  STATE`);
 	for (const row of rows) {
 		const target = row.fallbacks.length > 0 ? `${row.targetText} (+${row.fallbacks.length})` : row.targetText;
 		const hostNote = row.hosts.length > 0 ? ` [${row.hosts.join(",")}]` : "";
 		const origin = `${row.originText}${hostNote}`;
 		lines.push(
-			`${column(row.role, roleW)}${column(target, targetW)}${column(origin, originW)}${row.state ?? ""}`.trimEnd(),
+			`${column(row.role, roleW - 2)}  ${column(target, targetW - 2)}  ${column(origin, originW - 2)}  ${row.state ?? ""}`.trimEnd(),
 		);
 	}
 	return `${lines.join("\n")}\n`;
