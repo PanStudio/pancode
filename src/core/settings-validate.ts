@@ -23,7 +23,6 @@ import {
 	normalizeOutputStyle,
 	SEMANTIC_MODALITIES,
 	THEME_NAMED_COLORS,
-	THINKING_LEVELS,
 	WORKER_PERMISSION_MODES,
 	WORKING_SET_PROFILE_IDS,
 	WORKSPACE_SNAPSHOT_MODES,
@@ -31,6 +30,7 @@ import {
 import { MAX_FRAME_RATE, MIN_FRAME_RATE } from "./frame-clock.js";
 import { FUNDING_ID_PATTERN } from "./funding-config.js";
 import { parseReplyLanguage } from "./reply-language.js";
+import { parseRouteTable } from "./routes.js";
 import { LIVE_CHECK_LOGIN_RUNTIMES } from "./sandbox/env-scrub.js";
 import { confineEntryProblem } from "./sandbox/host-launch.js";
 import {
@@ -60,7 +60,6 @@ import {
 } from "./settings-validate-connection.js";
 import type { ExternalAgent, FleetHostConfig } from "./settings-validate-sections.js";
 import {
-	dropConflictingDelegationRoles,
 	normalizeCycleSet,
 	normalizeModelRefs,
 	validateEgress,
@@ -250,12 +249,12 @@ export function validateSettings(raw: unknown, options: ValidateSettingsOptions 
 	}
 
 	if ("chat" in raw) validateChat(issues, raw.chat, settings);
+	if ("integrations" in raw) validateIntegrations(issues, raw.integrations, settings);
 	if ("fleet" in raw) validateFleet(issues, raw.fleet, settings);
 	if ("context" in raw) validateContext(issues, raw.context, settings);
 	if ("systemOne" in raw) validateSystemOne(issues, raw.systemOne, settings);
 	if ("safety" in raw) validateSafety(issues, raw.safety, settings);
 	if ("interface" in raw) validateInterface(issues, raw.interface, settings);
-	if ("integrations" in raw) validateIntegrations(issues, raw.integrations, settings);
 	if ("routeSets" in raw) validateRouteSets(issues, raw.routeSets, settings, options.knownAgents);
 	if ("routes" in raw) validateRoutes(issues, raw.routes, settings, options.knownAgents);
 	if ("telemetry" in raw) validateTelemetry(issues, raw.telemetry, settings);
@@ -439,21 +438,46 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 							issues.add(memberPath, `expected a map, got ${describe(rawMember)}`);
 							continue;
 						}
-						issues.unknownKeys(memberPath, rawMember, ["label", "connection", "model", "thinkingLevel", "color", "agent"]);
+						issues.unknownKeys(memberPath, rawMember, ["label", "route", "color", "agent"]);
 						const label = expectString(issues, `${memberPath}.label`, rawMember.label);
-						const connection = expectString(issues, `${memberPath}.connection`, rawMember.connection);
 						if (label !== undefined && !COUNCIL_MEMBER_LABEL_PATTERN.test(label))
 							issues.add(`${memberPath}.label`, "expected [a-z][a-z0-9_-]{0,31}");
 						if (label !== undefined && labels.has(label)) issues.add(`${memberPath}.label`, "duplicate label");
 						if (label !== undefined) labels.add(label);
-						if (connection !== undefined && !settings.connections.some((entry) => entry.id === connection))
-							issues.add(`${memberPath}.connection`, `unknown connection '${connection}'`);
-						const model =
-							rawMember.model === undefined ? undefined : expectString(issues, `${memberPath}.model`, rawMember.model);
-						const thinkingLevel =
-							rawMember.thinkingLevel === undefined
-								? undefined
-								: expectEnum(issues, `${memberPath}.thinkingLevel`, rawMember.thinkingLevel, THINKING_LEVELS);
+						const rawRoute = rawMember.route;
+						let route: string | string[] | undefined;
+						if (typeof rawRoute === "string") {
+							const parsedRoute = parseRouteTable({ seat: rawRoute });
+							if (parsedRoute.issues.length > 0 || (parsedRoute.table.routes.seat?.to.length ?? 0) === 0) {
+								issues.add(`${memberPath}.route`, parsedRoute.issues[0]?.message ?? "expected a route target");
+							} else {
+								route = rawRoute.trim();
+							}
+						} else if (Array.isArray(rawRoute) && rawRoute.every((item) => typeof item === "string")) {
+							const parsedRoute = parseRouteTable({ seat: rawRoute });
+							if (parsedRoute.issues.length > 0 || (parsedRoute.table.routes.seat?.to.length ?? 0) === 0) {
+								issues.add(`${memberPath}.route`, parsedRoute.issues[0]?.message ?? "expected route targets");
+							} else {
+								route = rawRoute.map((item) => item.trim());
+							}
+						} else {
+							issues.add(`${memberPath}.route`, `expected a route target or list of targets, got ${describe(rawRoute)}`);
+						}
+						if (route !== undefined) {
+							const externalIds = new Set(settings.integrations.externalAgents.entries.map((entry) => entry.id));
+							const parsedTargets = parseRouteTable({ seat: route }).table.routes.seat?.to ?? [];
+							for (const target of parsedTargets) {
+								if (target === "main") continue;
+								if (target.connection.startsWith("acp:")) {
+									const peerId = target.connection.slice("acp:".length);
+									if (!peerId || !externalIds.has(peerId)) {
+										issues.add(`${memberPath}.route`, `unknown external agent '${peerId}'`);
+									}
+								} else if (!settings.connections.some((entry) => entry.id === target.connection)) {
+									issues.add(`${memberPath}.route`, `unknown connection '${target.connection}'`);
+								}
+							}
+						}
 						const color =
 							rawMember.color === undefined ? undefined : expectString(issues, `${memberPath}.color`, rawMember.color);
 						if (color !== undefined && !THEME_NAMED_COLORS.includes(color as never) && !/^#[0-9a-fA-F]{6}$/u.test(color)) {
@@ -462,12 +486,10 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 						const agent =
 							rawMember.agent === undefined ? undefined : expectString(issues, `${memberPath}.agent`, rawMember.agent);
 						if (agent === "auto") issues.add(`${memberPath}.agent`, "'auto' is not a council member agent");
-						if (label === undefined || connection === undefined) continue;
+						if (label === undefined || route === undefined) continue;
 						members.push({
 							label,
-							connection: connection,
-							...(model ? { model } : {}),
-							...(thinkingLevel ? { thinkingLevel } : {}),
+							route,
 							...(color ? { color } : {}),
 							...(agent && agent !== "auto" ? { agent } : {}),
 						});
@@ -1261,7 +1283,6 @@ function validateIntegrations(issues: Issues, value: unknown, settings: PancodeS
 								),
 							)
 							.filter((entry): entry is ExternalAgent => entry !== null);
-						dropConflictingDelegationRoles(issues, settings.integrations.externalAgents.entries);
 					}
 				}
 			}

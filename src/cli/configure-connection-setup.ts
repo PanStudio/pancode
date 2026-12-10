@@ -952,7 +952,22 @@ export function runConnectionRename(oldId: string, newId: string): number {
 		renameTable(settings.routes);
 		for (const body of Object.values(settings.routeSets)) renameTable(body);
 		for (const roster of Object.values(settings.fleet.rosters)) {
-			for (const member of roster.members) if (member.connection === oldId) member.connection = newId;
+			for (const member of roster.members) {
+				const entry = parseRouteTable({ seat: member.route }).table.routes.seat;
+				if (!entry) continue;
+				let changed = false;
+				const nextTo = entry.to.map((target) => {
+					if (target !== "main" && target.connection === oldId) {
+						changed = true;
+						return { ...target, connection: newId };
+					}
+					return target;
+				});
+				if (changed) {
+					const formatted = formatRouteEntry({ ...entry, to: nextTo });
+					if (typeof formatted === "string" || Array.isArray(formatted)) member.route = formatted;
+				}
+			}
 		}
 		const renameRef = (entry: string): string => {
 			const [head, ...rest] = entry.split("/");

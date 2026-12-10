@@ -128,8 +128,12 @@ export interface DispatchPlanTaskView {
 	limits?: string;
 	/** Where the run writes, from its envelope (M7). */
 	writes?: string;
-	/** Which setting chose the route (`fleet default`, a preset slot, a connection named in the call). */
+	/** First `explainRoute` line naming the route and where it came from. */
 	route?: string;
+	/** `<scope>:<key>` origin of the winning route (for example `user:agents`). */
+	routeFrom?: string;
+	/** Targets skipped during route resolution before the winning target was taken. */
+	routeSkipped?: ReadonlyArray<{ target: string; reason: string }>;
 	/** Capabilities the run's envelope withheld, one line each (M7). */
 	withheld?: ReadonlyArray<string>;
 	/** Each candidate route's forecast beside the choice, one line each, the route that runs first (R4). */
@@ -201,6 +205,8 @@ export interface ResolvedDispatchPlanArtifact {
 				| "limits"
 				| "writes"
 				| "route"
+				| "routeFrom"
+				| "routeSkipped"
 				| "withheld"
 				| "forecasts"
 			> &
@@ -231,15 +237,16 @@ export interface ResolvedDispatchPlanArtifact {
  */
 export function withCompeteCandidateRoute(
 	request: DispatchRequest,
-	routes: ReadonlyArray<{ connection?: string; model?: string }> | undefined,
+	routes: ReadonlyArray<{ route?: string | ReadonlyArray<string>; host?: string; hosts?: ReadonlyArray<string> }> | undefined,
 	index: number,
 ): DispatchRequest {
-	const route = routes?.[index - 1];
-	if (route === undefined) return request;
+	const entry = routes?.[index - 1];
+	if (entry === undefined) return request;
 	return {
 		...request,
-		...(route.connection !== undefined ? { connection: route.connection } : {}),
-		...(route.model !== undefined ? { model: route.model } : {}),
+		...(entry.route !== undefined ? { route: Array.isArray(entry.route) ? [...entry.route] : entry.route } : {}),
+		...(entry.host !== undefined ? { host: entry.host } : {}),
+		...(entry.hosts !== undefined ? { hosts: [...entry.hosts] } : {}),
 	};
 }
 
@@ -309,6 +316,10 @@ export function withResolvedPlanTaskPin(
 			: {}),
 		connection: task.connection,
 		model: task.model,
+		...(task.routeFrom !== undefined ? { routeFrom: task.routeFrom } : {}),
+		...(task.routeSkipped !== undefined && task.routeSkipped.length > 0
+			? { routeSkipped: task.routeSkipped.map((entry) => ({ ...entry })) }
+			: {}),
 		host: task.host,
 		plannedHost: {
 			id: task.host,
@@ -408,12 +419,17 @@ function renderInferredPathScope(task: DispatchPlanTaskView, cwd: string | undef
 	return lines;
 }
 
+function firstString(value: unknown): string | undefined {
+	if (typeof value === "string" && value.trim().length > 0) return value.trim();
+	if (Array.isArray(value) && typeof value[0] === "string" && value[0].trim().length > 0) return value[0].trim();
+	return undefined;
+}
+
 function taskViews(args: Record<string, unknown>): DispatchPlanTaskView[] {
 	const tasks = Array.isArray(args.tasks) ? args.tasks : [];
 	const sharedAgent = str(args.agent) ?? "coder";
-	const sharedModel = str(args.model);
-	const sharedHost = str(args.host);
-	const sharedConnection = str(args.connection);
+	const sharedHost = firstString(args.host);
+	const sharedRoute = firstString(args.route);
 	return tasks.map((item) => {
 		const record = isRecord(item) ? item : {};
 		const view: DispatchPlanTaskView = {
@@ -439,12 +455,10 @@ function taskViews(args: Record<string, unknown>): DispatchPlanTaskView[] {
 			const apply = "apply" in record ? record.apply : args.apply;
 			view.apply = apply === "preserve" ? "preserve" : "merge";
 		}
-		const model = str(record.model) ?? sharedModel;
-		if (model !== undefined) view.model = model;
-		const host = str(record.host) ?? sharedHost;
+		const host = firstString(record.host) ?? sharedHost;
 		if (host !== undefined) view.host = host;
-		const connection = str(record.connection) ?? sharedConnection;
-		if (connection !== undefined) view.connection = connection;
+		const route = firstString(record.route) ?? sharedRoute;
+		if (route !== undefined) view.route = route;
 		const failover = failoverModeOf(record.failover) ?? failoverModeOf(args.failover);
 		if (failover !== undefined) view.failover = failover;
 		const rawCandidates = "allowedCandidates" in record ? record.allowedCandidates : args.allowedCandidates;
@@ -691,6 +705,8 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		"limits",
 		"writes",
 		"route",
+		"routeFrom",
+		"routeSkipped",
 		"withheld",
 		"forecasts",
 	]);
@@ -1056,6 +1072,10 @@ export function resolvedDispatchPlanFromArgs(args: Record<string, unknown>): Res
 			...(typeof task.limits === "string" ? { limits: task.limits } : {}),
 			...(typeof task.writes === "string" ? { writes: task.writes } : {}),
 			...(typeof task.route === "string" ? { route: task.route } : {}),
+			...(typeof task.routeFrom === "string" ? { routeFrom: task.routeFrom } : {}),
+			...(Array.isArray(task.routeSkipped) && task.routeSkipped.length > 0
+				? { routeSkipped: task.routeSkipped.map((entry) => ({ target: entry.target, reason: entry.reason })) }
+				: {}),
 			...(task.withheld !== undefined ? { withheld: [...task.withheld] } : {}),
 			...(task.forecasts !== undefined ? { forecasts: [...task.forecasts] } : {}),
 			...(task.context !== undefined ? { context: parseWorkerContextPolicy(task.context) } : {}),

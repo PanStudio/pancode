@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { WorkerRosters } from "../core/defaults.js";
+import { routeLayersOf } from "../core/route-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../core/termination.js";
 import { ToolNames } from "../core/tool-names.js";
@@ -156,7 +157,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 								(selected === "local" || known) &&
 								question.options?.some((option) => option.label === selected)
 							)
-								rememberSessionFleetHost(sessionId, selected);
+								rememberSessionFleetHost(sessionId, selected, deps.getSettings?.());
 						}
 						return result;
 					},
@@ -252,6 +253,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			...(deps.getSandboxIsolation ? { getSandboxIsolation: deps.getSandboxIsolation } : {}),
 			...(deps.getCostCeilingUsd ? { getCostCeilingUsd: deps.getCostCeilingUsd } : {}),
 			...(deps.getWorkerRosters ? { getWorkerRosters: deps.getWorkerRosters } : {}),
+			...(deps.getSettings ? { getRouteLayers: () => routeLayersOf(deps.getSettings!()) } : {}),
 			...(deps.getDispatchSchemaComposition ? { getSchemaComposition: deps.getDispatchSchemaComposition } : {}),
 			...(deps.dispatchBackground ? { background: deps.dispatchBackground } : {}),
 			...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),

@@ -46,10 +46,15 @@ export function retryDecisionWithinFailover(decision: RetryDecision, failover: D
 export function effectiveFailoverMode(req: {
 	failover?: DispatchFailoverMode;
 	host?: string;
+	hosts?: ReadonlyArray<string>;
 	connection?: string;
+	route?: string | ReadonlyArray<string>;
 }): DispatchFailoverMode {
 	if (req.failover !== undefined) return req.failover;
-	return req.host !== undefined || req.connection !== undefined ? "none" : "automatic";
+	if ((Array.isArray(req.route) && req.route.length > 1) || (req.hosts !== undefined && req.hosts.length > 1)) {
+		return "automatic";
+	}
+	return req.host !== undefined || req.connection !== undefined || req.route !== undefined ? "none" : "automatic";
 }
 
 export function approvedEnvelopeRejection(approval: ApprovedAssignmentRoute, candidate: RouteCandidate): string | null {

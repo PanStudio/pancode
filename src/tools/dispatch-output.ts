@@ -530,7 +530,20 @@ export function formatDispatchOutput(
 		const perRunOutputBytes = form === "compact" ? runAnswerBudgetBytes(view) : shareBytes;
 		const helperLines = compactHelperResultLines(view, PRODUCER_INTEGRITY, perRunOutputBytes);
 		const outcome = receipt.outcome ?? (receipt.exitCode === 0 ? "succeeded" : "failed");
-		if (helperLines !== null) return { runId: receipt.runId, outcome, answered: true, lines: helperLines };
+		const routeFromSuffix = receipt.routeFrom ? ` route_from=${receipt.routeFrom}` : "";
+		const skippedParts: string[] = [];
+		for (const skip of receipt.routeSkipped ?? []) {
+			skippedParts.push(`${skip.target}(${skip.reason})`);
+		}
+		if (receipt.routeMove !== undefined) {
+			skippedParts.push(`${receipt.routeMove.fromConnectionId}/${receipt.routeMove.fromModelId}(${receipt.routeMove.reason})`);
+		}
+		const routeSkippedSuffix = skippedParts.length > 0 ? ` skipped=${JSON.stringify(skippedParts.join("; "))}` : "";
+		if (helperLines !== null) {
+			const [first, ...rest] = helperLines;
+			const tagged = first !== undefined ? [`${first}${routeFromSuffix}${routeSkippedSuffix}`, ...rest] : helperLines;
+			return { runId: receipt.runId, outcome, answered: true, lines: tagged };
+		}
 		const note = successNote(receipt);
 		const noteSuffix = note !== null ? ` note=${note}` : "";
 		// A non-success outcome is load-bearing evidence (a timeout has no
@@ -609,7 +622,7 @@ export function formatDispatchOutput(
 			outcome,
 			answered: answerText.length > 0,
 			lines: [
-				`- ${stepLabel}${receipt.runId} agent=${receipt.agentId} exit=${receipt.exitCode} connection=${receipt.connectionId} model=${receipt.wireModelId}${hostSuffix} tokens=${renderFactField(receipt.spend.totalTokens)}${evidenceSuffix}${outcomeSuffix}${noteSuffix}${failure}${provenance}${routingSuffix}${placementSuffix}${uncommittedSuffix}${run.recording ? ` recording_manifest=${JSON.stringify(run.recording.manifestPath)}` : ""}`,
+				`- ${stepLabel}${receipt.runId} agent=${receipt.agentId} exit=${receipt.exitCode} connection=${receipt.connectionId} model=${receipt.wireModelId}${routeFromSuffix}${routeSkippedSuffix}${hostSuffix} tokens=${renderFactField(receipt.spend.totalTokens)}${evidenceSuffix}${outcomeSuffix}${noteSuffix}${failure}${provenance}${routingSuffix}${placementSuffix}${uncommittedSuffix}${run.recording ? ` recording_manifest=${JSON.stringify(run.recording.manifestPath)}` : ""}`,
 				`  ${workerTextLabel(trustStatus, view)}`,
 				...output.split("\n").map((line) => `  ${line}`),
 				...workerTextNonEvidenceNotices(view, trustStatus, answerText).map((notice) => `  ${notice}`),

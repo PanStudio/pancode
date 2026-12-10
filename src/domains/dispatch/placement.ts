@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Deterministic placement: explicit host, session choice, standing preference, then local. Registration alone never moves work. Durable leases own capacity admission. */
+/**
+ * Deterministic placement through the shared route table: call `host` / `hosts`, session `routes.agents.host`,
+ * `routes.<agent>.host`, `routes.agents.<want>.host`, `routes.agents.host`, then local. Registration alone never moves
+ * work. Failover walks the resolved `hosts` list in order, skipping hosts recorded as failed in `req.reroutes`.
+ */
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
-import { agentsRoute } from "../../core/route-layers.js";
+import { agentRole, type RoleWant, resolveRoute } from "../../core/routes.js";
 import type { FleetRegistry } from "../scheduling/cluster.js";
 import type { DispatchHostPlacement } from "./bundle-types.js";
+import { dispatchRouteLayers } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import { sessionFleetHost } from "./fleet-placement-preference.js";
 import type { FleetHostSandbox } from "./fleet-preflight.js";
@@ -19,6 +24,8 @@ interface FleetPlacementDeps {
 	getSettings: () => Readonly<PancodeSettings> | undefined;
 	/** Session identity is also available during plan preview, before requests are stamped. */
 	getSessionId?: (() => string | null) | undefined;
+	/** Agent latency class for `agents.<want>` placement inheritance; defaults to `"balanced"`. */
+	getAgentLatency?: ((agentId: string) => RoleWant) | undefined;
 	fleet: FleetRegistry | undefined;
 	/** Transport seam; contract tests substitute a fake ssh channel. */
 	transportForHost?: (host: FleetHostSettings) => WorkerTransport;
@@ -43,7 +50,7 @@ function unknownHostError(requested: string, settings: Readonly<PancodeSettings>
 	if (settings?.connections.some((entry) => entry.id === requested)) {
 		return admissionError(
 			`unknown fleet host '${requested}'; '${requested}' is a connection id. ` +
-				`The dispatch host field takes 'local' or a fleet.hosts id. Put '${requested}' in connection and omit host.`,
+				`The dispatch host field takes 'local' or a fleet.hosts id. Put '${requested}' in route and omit host.`,
 		);
 	}
 	return admissionError(`unknown fleet host '${requested}'`);
@@ -61,32 +68,57 @@ function completedReroutes(
 	return reroutes.map((hop) => (hop.toHost.length === 0 ? { ...hop, toHost } : hop));
 }
 
-function requestedHostId(
-	req: DispatchRequest,
+/**
+ * Ordered candidate host list for `req`:
+ * 1. Explicit call `req.host` (single pin) or `req.hosts` (ordered list),
+ * 2. Otherwise the route table (`routes.<agent>.host`, `routes.agents.<want>.host`, `routes.agents.host`) across
+ *    scopes (session, thread, project.local, project, user, default),
+ * 3. Plus legacy in-memory session fallback when no session route writer was registered.
+ */
+export function resolveDispatchHosts(
+	req: Pick<DispatchRequest, "agentId" | "host" | "hosts" | "ownerSessionId">,
 	settings: Readonly<PancodeSettings> | undefined,
 	sessionId: string | null | undefined,
-): string | null {
-	if (req.host !== undefined && req.host.trim().length > 0) return req.host.trim();
-	const workers = settings?.fleet;
-	if (!workers || !settings) return null;
-	return sessionFleetHost(req.ownerSessionId ?? sessionId) ?? agentsRoute(settings).hosts[0] ?? null;
+	wants: RoleWant = "balanced",
+): string[] {
+	if (req.host !== undefined && req.host.trim().length > 0) return [req.host.trim()];
+	if (req.hosts !== undefined && req.hosts.length > 0) {
+		return req.hosts.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+	}
+	if (settings) {
+		const layers = dispatchRouteLayers(
+			{ agentId: req.agentId },
+			settings,
+		);
+		const resolution = resolveRoute(agentRole(req.agentId, wants), {
+			layers,
+			unusable: () => null,
+		});
+		if (resolution.hosts.length > 0) return [...resolution.hosts];
+	}
+	const fallbackSession = sessionFleetHost(req.ownerSessionId ?? sessionId, settings);
+	return fallbackSession !== null ? [fallbackSession] : [];
 }
 
 /**
- * Resolve which host (local or a preflighted online SSH entry) a request maps to, applying `req.reroutes` host
- * exclusions identically for both preview and launch so failover never seals the failed host's sandbox or refuses
- * failover to local.
+ * Resolve which host (local or a preflighted online SSH entry) a request maps to, walking the candidate host list and
+ * skipping every host in `excludedHostIds` so host failover moves to the next declared host rather than local-only.
  */
 function selectFleetHost(
 	settings: Readonly<PancodeSettings> | undefined,
 	deps: FleetPlacementDeps,
 	projectRoot: string,
-	requested: string | null,
+	candidates: ReadonlyArray<string>,
 	excludedHostIds: ReadonlySet<string>,
 ): { config: FleetHostSettings; sandbox: FleetHostSandbox | null } | null {
 	const hosts = settings?.fleet?.hosts ?? [];
 	const fleet = deps.fleet;
-	if (requested !== null) {
+	const remaining = candidates.filter((id) => !excludedHostIds.has(id));
+	if (candidates.length > 0 && remaining.length === 0) {
+		throw admissionError(`no eligible fleet host remains after excluding ${[...excludedHostIds].join(", ")}`);
+	}
+	if (remaining.length > 0) {
+		const requested = remaining[0] as string;
 		if (requested === LOCAL_HOST_ID) return null;
 		const host = hosts.find((entry) => entry.id === requested);
 		if (!host) throw unknownHostError(requested, settings);
@@ -120,20 +152,17 @@ export function createFleetPlacementResolver(
 		const settings = deps.getSettings();
 		const hosts = settings?.fleet?.hosts ?? [];
 		// Failover retries record each failed host as a reroute `fromHost`. Those
-		// hosts are excluded from re-selection so a host-scoped failure moves to a
-		// different eligible host instead of landing back on the failed one.
+		// hosts are excluded from re-selection so a host-scoped failure moves to the
+		// next eligible host in the resolved `hosts` list.
 		const excludedHostIds = new Set((req.reroutes ?? []).map((hop) => hop.fromHost).filter((id) => id.length > 0));
-		// A session or standing host preference that names an excluded host is overridden by
-		// the exclusion (an explicit req.host pin is dropped by the retry path
-		// before this runs, so any surviving request is a soft pin).
-		let requested = requestedHostId(req, settings, deps.getSessionId?.());
-		if (requested !== null && excludedHostIds.has(requested)) requested = null;
+		const wants = deps.getAgentLatency?.(req.agentId) ?? "balanced";
+		const candidates = resolveDispatchHosts(req, settings, deps.getSessionId?.(), wants);
 		// No fleet configured and nothing requested: stay on the pre-fleet
 		// local path with no host identity recorded at all.
-		if (hosts.length === 0 && requested === null && !req.reroutes?.length) return null;
+		if (hosts.length === 0 && candidates.length === 0 && !req.reroutes?.length) return null;
 
 		const projectRoot = req.taskWorktree?.root ?? req.cwd ?? process.cwd();
-		const selected = selectFleetHost(settings, deps, projectRoot, requested, excludedHostIds);
+		const selected = selectFleetHost(settings, deps, projectRoot, candidates, excludedHostIds);
 		if (selected === null) {
 			const reroutes = completedReroutes(req.reroutes, LOCAL_HOST_ID);
 			return { host: localHostIdentity(), ...(reroutes !== undefined ? { reroutes } : {}) };
@@ -161,10 +190,10 @@ export function createFleetPlacementPreviewResolver(
 	return (req: DispatchRequest): FleetPlacementPreview => {
 		const settings = deps.getSettings();
 		const excludedHostIds = new Set((req.reroutes ?? []).map((hop) => hop.fromHost).filter((id) => id.length > 0));
-		let requested = requestedHostId(req, settings, deps.getSessionId?.());
-		if (requested !== null && excludedHostIds.has(requested)) requested = null;
+		const wants = deps.getAgentLatency?.(req.agentId) ?? "balanced";
+		const candidates = resolveDispatchHosts(req, settings, deps.getSessionId?.(), wants);
 		const projectRoot = req.taskWorktree?.root ?? req.cwd ?? process.cwd();
-		const selected = selectFleetHost(settings, deps, projectRoot, requested, excludedHostIds);
+		const selected = selectFleetHost(settings, deps, projectRoot, candidates, excludedHostIds);
 		if (selected === null) return { host: localHostIdentity() };
 		return {
 			host: { id: selected.config.id, kind: "ssh", host: selected.config.host },

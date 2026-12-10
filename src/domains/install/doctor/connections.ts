@@ -20,6 +20,7 @@ import {
 	explainRoute,
 	formatRouteTarget,
 	MAIN_ROLE,
+	parseRouteTable,
 	RESERVED_ROUTE_NAMES,
 	ROLE_WANTS,
 	type RoleSpec,
@@ -119,12 +120,16 @@ function configuredModelRoles(settings: PancodeSettings, connection: ConnectionD
 	}
 	for (const [name, roster] of Object.entries(settings.fleet.rosters)) {
 		for (const [index, member] of roster.members.entries()) {
-			if (member.connection === connection.id && member.model)
-				roles.push({
-					role: `fleet.rosters.${name}.${member.label}.model`,
-					model: member.model,
-					path: `fleet.rosters.${name}.members[${index}].model`,
-				});
+			const entry = parseRouteTable({ seat: member.route }).table.routes.seat;
+			for (const target of entry?.to ?? []) {
+				if (target !== "main" && target.connection === connection.id && target.model)
+					roles.push({
+						role: `fleet.rosters.${name}.${member.label}.route`,
+						model: target.model,
+						path: `fleet.rosters.${name}.members[${index}].route`,
+						route: formatRouteTarget(target),
+					});
+			}
 		}
 	}
 	return roles;
@@ -305,7 +310,10 @@ export function connectionIsActive(settings: PancodeSettings, id: string): boole
 		}
 	}
 	return Object.values(settings.fleet.rosters).some((roster) =>
-		roster.members.some((member) => member.connection === id),
+		roster.members.some((member) => {
+			const entry = parseRouteTable({ seat: member.route }).table.routes.seat;
+			return entry?.to.some((target) => target !== "main" && target.connection === id) ?? false;
+		}),
 	);
 }
 

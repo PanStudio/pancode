@@ -94,9 +94,8 @@ interface ModelWikiGenerateOptions {
  * and every page writer are pinned identically, so a wiki never silently mixes
  * models across its own pages.
  */
-function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model" | "thinkingLevel" | "slot"> {
+function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model" | "thinkingLevel"> {
 	return {
-		...(route.slot !== undefined ? { slot: route.slot } : {}),
 		...(route.connection !== undefined ? { connection: route.connection } : {}),
 		...(route.model !== undefined ? { model: route.model } : {}),
 		...(route.thinkingLevel !== undefined ? { thinkingLevel: route.thinkingLevel } : {}),

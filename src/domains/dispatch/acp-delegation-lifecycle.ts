@@ -10,7 +10,7 @@
 import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../core/antigravity-profile.js";
 import { delegationAgentFor, isAntigravityConnection } from "../../core/delegation-agents.js";
 import { sha256Hex } from "../../core/hash.js";
-import { routeOf } from "../../core/route-layers.js";
+import { agentRole, type RoleWant, resolveRoute } from "../../core/routes.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { WorkerPromptMessage } from "../../lib/worker-wire/spec-contract.js";
 import type { AgentsContract } from "../agents/contract.js";
@@ -20,6 +20,7 @@ import type { ContextContract } from "../context/contract.js";
 import type { SafetyContract } from "../safety/contract.js";
 import { type DispatchAdmissionStage, requestOriginFor, resolveDelegationAdmissionStage } from "./admission-scope.js";
 import type { LedgerAssignment } from "./agent-ledger.js";
+import { dispatchRouteLayers } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";
@@ -84,90 +85,107 @@ interface AcpDelegationLifecycleScope {
 	ledgerAssignmentsFor: (req: DispatchRequest, scope: DispatchPathScope) => ReadonlyArray<LedgerAssignment>;
 }
 
-type DelegationRoute = Pick<DispatchRequest, "delegationAgentId" | "model" | "thinkingLevel">;
+type DelegationRoute = Pick<DispatchRequest, "delegationAgentId" | "model" | "thinkingLevel" | "routeFrom" | "routeSkipped">;
 
 /**
- * The Antigravity connection a native-looking request lands on, found in the native resolver's order (the connection
- * the call names, the slot it names, then its agent's slot in the active preset) and returned as that connection's
- * delegation, or null when the route is not an Antigravity connection. The fleet default never routes to agy: it would
- * take every unrouted agent, and the native resolver refuses an ACP connection there. Thinking `off` leaves agy its
- * own default.
- */
-function antigravityConnectionRoute(req: DispatchRequest, settings: EffectiveSettings): DelegationRoute | null {
-	if (!settings || req.workerRuntime !== undefined) return null;
-	const named = routeOf(settings, req.slot ?? req.agentId).targets[0] ?? null;
-	let connection: string | null | undefined;
-	let route: { model?: string | null; thinkingLevel?: string | null } | undefined;
-	if (req.connection !== undefined) {
-		// A dispatch plan pins the preview's `delegation:<id>` connection.
-		connection = req.connection.startsWith("delegation:") ? req.connection.slice("delegation:".length) : req.connection;
-		route = named?.connection === connection ? named : undefined;
-	} else if (named !== null) {
-		connection = named.connection;
-		route = named;
-	}
-	if (connection == null || !isAntigravityConnection(settings, connection)) return null;
-	const model = req.model ?? route?.model ?? settings.connections.find((entry) => entry.id === connection)?.defaultModel;
-	const thinkingLevel = req.thinkingLevel ?? (route?.thinkingLevel !== "off" ? route?.thinkingLevel : undefined);
-	return {
-		delegationAgentId: connection,
-		...(model != null ? { model } : {}),
-		...(thinkingLevel != null ? { thinkingLevel: thinkingLevel as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
-	};
-}
-
-/**
- * The ACP peer a request runs on, settled before admission branches, or null for a native route. A request naming a
- * peer entry as its agent runs on that peer. A request whose native route is an Antigravity connection runs on that
- * connection's agy. A role an external agent entry lists under `roles` runs on that entry, taking the role's model and
- * thinking level where the request names none, unless the request names a native route (a connection, slot or
- * runtime) or the active preset pins the agent to a slot: the operator's native choice wins, except when the entry is
- * Antigravity or the slot routes to an Antigravity connection, where the two bindings disagree and the request is refused
- * before anything starts. The dispatch plan pins the
- * preview's `delegation:<id>` connection, which keeps a planned role on the same peer.
+ * The ACP peer a request runs on, settled before admission branches, or null for a native route.
+ * A request naming a peer entry as its agent runs on that peer. Otherwise the agent's route resolves through the
+ * shared route table: a target whose connection is `acp:<entry id>` (or a plan-pinned `delegation:<entry id>`, or an
+ * Antigravity connection) routes the agent to that peer with the target's model and thinking level.
  */
 function acpDelegationRoute(
 	req: DispatchRequest,
 	settings: EffectiveSettings,
+	wants: RoleWant = "balanced",
 ): (DelegationRoute & { nativeRouteDropped?: true }) | null {
 	if (req.delegationAgentId) return null;
-	const entries = settings?.integrations.externalAgents?.entries ?? [];
+	if (!settings) return null;
+	const entries = settings.integrations.externalAgents?.entries ?? [];
 	if (entries.some((entry) => entry.id === req.agentId)) return { delegationAgentId: req.agentId };
-	const nativeNamed = req.slot !== undefined || req.workerRuntime !== undefined;
-	const entry = nativeNamed ? undefined : entries.find((candidate) => candidate.roles?.[req.agentId] !== undefined);
-	const role = entry?.roles?.[req.agentId];
-	const resolvedAgent = settings ? routeOf(settings, req.agentId) : null;
-	const bound = resolvedAgent?.steps.find((step) => step.skipped === null && step.key === req.agentId)?.key;
-	const connectionRoute = antigravityConnectionRoute(req, settings);
-	// Two bindings for one agent, either of them Antigravity, name different routes; neither is chosen silently.
-	if (
-		entry !== undefined &&
-		bound !== undefined &&
-		req.connection === undefined &&
-		(isAntigravityAcp(entry) || connectionRoute !== null)
-	) {
-		throw new Error(
-			`dispatch: '${req.agentId}' is routed to ${isAntigravityAcp(entry) ? "Antigravity" : "an ACP peer"} by integrations.externalAgents entry '${entry.id}' roles and pinned by routes.${bound}${connectionRoute !== null ? ` (Antigravity connection '${connectionRoute.delegationAgentId}')` : ""}; remove one binding so the route is not chosen silently`,
-		);
-	}
-	if (connectionRoute !== null) return { ...connectionRoute, nativeRouteDropped: true };
-	if (nativeNamed || entry === undefined || role === undefined) return null;
-	if (bound !== undefined) return null;
-	if (req.connection !== undefined && req.connection !== `delegation:${entry.id}`) return null;
-	return {
-		delegationAgentId: entry.id,
-		...(req.model === undefined && role.model !== undefined ? { model: role.model } : {}),
-		...(req.thinkingLevel === undefined && role.thinkingLevel !== undefined ? { thinkingLevel: role.thinkingLevel } : {}),
+	if (req.workerRuntime !== undefined) return null;
+	const layers = dispatchRouteLayers(req, settings);
+	const connectionIds = new Set(settings.connections.map((entry) => entry.id));
+	const resolution = resolveRoute(agentRole(req.agentId, wants), {
+		layers,
+		unusable(target) {
+			if (target.connection.startsWith("acp:")) {
+				const peerId = target.connection.slice("acp:".length);
+				return peerId && delegationAgentFor(settings, peerId) !== null
+					? null
+					: `ACP delegation agent '${peerId}' not configured`;
+			}
+			if (target.connection.startsWith("delegation:")) {
+				const peerId = target.connection.slice("delegation:".length);
+				return peerId && delegationAgentFor(settings, peerId) !== null
+					? null
+					: `ACP delegation agent '${peerId}' not configured`;
+			}
+			return connectionIds.has(target.connection) ? null : `connection '${target.connection}' not found`;
+		},
+	});
+	const first = resolution.targets[0];
+	if (first === undefined) return null;
+	const head = resolution.steps.find((step) => step.skipped === null);
+	const routeFrom = req.routeFrom ?? (head !== undefined ? `${head.scope}:${head.key}` : undefined);
+	const routeSkipped = resolution.steps
+		.filter((step) => step.skipped !== null)
+		.map((step) => ({ target: step.target, reason: step.skipped as string }));
+	const originFields = {
+		...(routeFrom !== undefined ? { routeFrom } : {}),
+		...(routeSkipped.length > 0 ? { routeSkipped } : {}),
 	};
+	if (first.connection.startsWith("acp:") || first.connection.startsWith("delegation:")) {
+		const peerId = first.connection.startsWith("acp:")
+			? first.connection.slice("acp:".length)
+			: first.connection.slice("delegation:".length);
+		const model = first.model ?? (req.route === undefined ? req.model : undefined);
+		const thinkingLevel =
+			first.thinkingLevel !== null && first.thinkingLevel !== "off"
+				? first.thinkingLevel
+				: req.route === undefined
+					? req.thinkingLevel
+					: undefined;
+		return {
+			delegationAgentId: peerId,
+			...(model != null ? { model } : {}),
+			...(thinkingLevel != null ? { thinkingLevel } : {}),
+			...originFields,
+			nativeRouteDropped: true,
+		};
+	}
+	if (isAntigravityConnection(settings, first.connection)) {
+		const model =
+			first.model ??
+			(req.route === undefined ? req.model : undefined) ??
+			settings.connections.find((entry) => entry.id === first.connection)?.defaultModel;
+		const thinkingLevel =
+			first.thinkingLevel !== null && first.thinkingLevel !== "off"
+				? first.thinkingLevel
+				: req.route === undefined
+					? req.thinkingLevel
+					: undefined;
+		return {
+			delegationAgentId: first.connection,
+			...(model != null ? { model } : {}),
+			...(thinkingLevel != null ? { thinkingLevel } : {}),
+			...originFields,
+			nativeRouteDropped: true,
+		};
+	}
+	return null;
 }
 
-/** `req` with an ACP route applied; a route found through a preset slot or connection carries neither on. */
-export function withAcpDelegationRoute(req: DispatchRequest, settings: EffectiveSettings): DispatchRequest {
-	const route = acpDelegationRoute(req, settings);
+/** `req` with an ACP route applied; a route found through `route` or `connection` carries neither on. */
+export function withAcpDelegationRoute(
+	req: DispatchRequest,
+	settings: EffectiveSettings,
+	wants?: RoleWant,
+): DispatchRequest {
+	const route = acpDelegationRoute(req, settings, wants);
 	if (route === null) return req;
 	const { nativeRouteDropped, ...fields } = route;
 	if (nativeRouteDropped !== true) return { ...req, ...fields };
-	const { slot: _slot, connection: _connection, model: _model, thinkingLevel: _thinking, ...rest } = req;
+	const { route: _route, connection: _connection, model: _model, thinkingLevel: _thinking, ...rest } = req;
 	return { ...rest, ...fields };
 }
 
@@ -181,14 +199,9 @@ export function resolveAcpDelegationLifecycle(
 	if (hasCallerPersonaOverride(req)) {
 		throw new Error(`dispatch: persona overrides are not allowed for ACP delegation agent '${agentId}'`);
 	}
-	// Preset slots and worker runtimes route native workers; a peer runs its own route, so either would be dropped.
-	const nativeRouting = [
-		...(req.slot !== undefined ? [`slot '${req.slot}'`] : []),
-		...(req.workerRuntime !== undefined ? [`agent runtime '${req.workerRuntime}'`] : []),
-	];
-	if (nativeRouting.length > 0) {
+	if (req.workerRuntime !== undefined) {
 		throw new Error(
-			`dispatch: delegation admission refused: ACP delegation agent '${agentId}' runs its own route and cannot honour ${nativeRouting.join(" or ")}; drop the flag or dispatch a native agent`,
+			`dispatch: delegation admission refused: ACP delegation agent '${agentId}' runs its own route and cannot honour runtime '${req.workerRuntime}'; drop the flag or dispatch a native agent`,
 		);
 	}
 	const spec = req.agentId ? agents.getSpec(req.agentId) : null;
