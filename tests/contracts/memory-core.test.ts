@@ -9,6 +9,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,10 +18,12 @@ import { afterEach, describe, it, type TestContext } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { createTelemetryHub, telemetryHub } from "../../src/core/telemetry/hub.js";
+import type { RuntimeNoticePayload } from "../../src/core/telemetry/live-events.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { foldProjection } from "../../src/domains/context/fold/pressure.js";
 import type { BackgroundStepDecision, BackgroundStepFacts } from "../../src/domains/memory/background-budget.js";
 import { decideBackgroundStep } from "../../src/domains/memory/background-budget.js";
+import { createBackgroundMemoryRouting } from "../../src/domains/memory/background-route.js";
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
 import { createFoldOffers } from "../../src/domains/memory/compaction/offers.js";
 import type { ObservationSource, ObservationSourceUnit } from "../../src/domains/memory/contract.js";
@@ -81,13 +84,17 @@ import { runTaskMemoryPolicy } from "../../src/domains/memory/task-memory-policy
 import type { MemoryClaim, MemoryRecord } from "../../src/domains/memory/types.js";
 import { validateMemoryRecord } from "../../src/domains/memory/validate.js";
 import { resolveEffectivePricing } from "../../src/domains/providers/catalog.js";
+import { releaseResidentColdRoutes } from "../../src/domains/providers/cold-route.js";
+import { EMPTY_CAPABILITIES } from "../../src/domains/providers/index.js";
 import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
+import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import { quotaProviderIdForRuntime } from "../../src/domains/quota/registry.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
 import type { SessionEntry } from "../../src/domains/session/index.js";
 import { observationSourceUnits } from "../../src/domains/session/memory-source.js";
 import { filterEntriesToActivePath } from "../../src/domains/session/tree/active-path.js";
-import { CURRENT_SESSION_FORMAT_VERSION, cwdHash } from "../../src/engine/session.js";
+import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
+import { cwdHash } from "../../src/engine/session.js";
 import { bindTaskMemoryLifecycle } from "../../src/entry/task-memory-lifecycle.js";
 import { createBackgroundCallTracker } from "../../src/interactive/background-calls.js";
 import { memoryRouteJson, redactForMemoryRoute } from "../../src/lib/secrets/memory-route.js";
@@ -1286,7 +1293,7 @@ describe("memory off marker", () => {
 		}
 	});
 
-	it("history review skips a session another process holds open and reads it once it ends", async () => {
+	it("history review skips a session with a fresh heartbeat and reads it once the beat goes stale", async () => {
 		const env = await isolatePancodeEnv("pancode-history-live-");
 		try {
 			const cwd = join(env.dir, "project");
@@ -1300,22 +1307,31 @@ describe("memory off marker", () => {
 					.map((entry) => JSON.stringify(entry))
 					.join("\n")}\n`,
 			);
-			const meta = {
+			const liveDir = join(pancodeStateDir(), "live");
+			mkdirSync(liveDir, { recursive: true });
+			const livePath = join(liveDir, "held.json");
+			const freshNow = new Date().toISOString();
+			const record = {
+				schema: 1,
 				id: "held",
-				sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
-				pancodeVersion: "0.0.0",
 				cwd: root,
 				cwdHash: cwdHash(root),
-				createdAt: base.timestamp,
-				endedAt: null as string | null,
-				// Another host cannot be probed, so its owner reads as live.
-				owner: { host: "elsewhere.invalid", pid: 1, birth: null },
+				host: "elsewhere.invalid",
+				pid: 1,
+				birth: null,
+				startedAt: freshNow,
+				at: freshNow,
+				surface: "tui",
+				version: "0.0.0",
+				user: "test",
 			};
-			writeFileSync(join(dir, "meta.json"), JSON.stringify(meta));
+			writeFileSync(livePath, JSON.stringify(record));
 			const request = { horizonMs: Number.POSITIVE_INFINITY, maxChars: 4000, maxReadBytes: 1 << 20 };
 			const source = createHistoryReviewSource({ stateDir: pancodeStateDir(), cwd: root, currentSessionId: null });
 			strictEqual(source.next(request).slice, null);
-			writeFileSync(join(dir, "meta.json"), JSON.stringify({ ...meta, endedAt: base.timestamp }));
+			const staleAt = new Date(Date.now() - 181_000);
+			writeFileSync(livePath, JSON.stringify({ ...record, at: staleAt.toISOString() }));
+			utimesSync(livePath, staleAt, staleAt);
 			strictEqual(source.next(request).slice?.sessionId, "held");
 		} finally {
 			env.restore();
@@ -2405,5 +2421,136 @@ describe("memory history pacing", () => {
 		now += 60_000;
 		start("c");
 		strictEqual(tracker.active()[0]?.startedAt, now);
+	});
+
+	it("a 409 stops memory with one route-stopped notice, no chat fallback, and resumes on a resident probe", async () => {
+		const SLOT = "dynamo/cold-memory-test";
+		const CHAT = "mini/chat-memory-test";
+		const COLD = `409 model_not_resident: ${SLOT} is not loaded`;
+		const ZERO = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+		const notices: RuntimeNoticePayload[] = [];
+		const unsubscribe = telemetryHub().subscribe("runtime.notice_raised", (payload) => {
+			if (payload.connectionId === "cold-memory-lab") notices.push(payload);
+		});
+		const faux = registerEngineFauxProvider({
+			api: "memory-cold-route-test",
+			models: [SLOT, CHAT].map((id) => ({ id, contextWindow: 100_000, maxTokens: 2048 })),
+			tokensPerSecond: 0,
+		});
+		const sent: string[] = [];
+		let slotResident = false;
+		faux.setResponses(
+			Array.from(
+				{ length: 8 },
+				() => (_c: unknown, _o: unknown, _s: unknown, model: { api: string; provider: string; id: string }) => {
+					sent.push(model.id);
+					const cold = model.id === SLOT && !slotResident;
+					return {
+						role: "assistant" as const,
+						content: cold ? [] : [{ type: "text" as const, text: "<operations>[]</operations>\n<no_intervention/>" }],
+						api: model.api,
+						provider: model.provider,
+						model: model.id,
+						stopReason: cold ? ("error" as const) : ("stop" as const),
+						...(cold ? { errorMessage: COLD } : {}),
+						timestamp: Date.now(),
+						usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: ZERO },
+					};
+				},
+			),
+		);
+		const caps = {
+			...EMPTY_CAPABILITIES,
+			chat: true,
+			tools: true,
+			streaming: true,
+			contextWindow: 100_000,
+			maxTokens: 2048,
+		};
+		const runtime = {
+			...litellm,
+			id: "litellm",
+			auth: "none" as const,
+			defaultCapabilities: caps,
+			synthesizeModel: (_c: unknown, id: string) => ({ ...faux.getModel(id) }),
+		};
+		const status: {
+			connection: { id: string; runtime: string; url: string; defaultModel: string; wireModels: string[] };
+			runtime: typeof runtime;
+			available: boolean;
+			capabilities: typeof caps;
+			probeModelCapabilities: Record<string, typeof caps>;
+			discoveredModels: string[];
+			discoveredModelStates?: Record<string, { state: "loaded" | "unloaded"; detail: string }>;
+			discoveredModelsSource: "probe";
+			health: { status: "healthy"; lastCheckAt: string; lastError: null; latencyMs: number };
+		} = {
+			connection: {
+				id: "cold-memory-lab",
+				runtime: "litellm",
+				url: "http://127.0.0.1:0",
+				defaultModel: CHAT,
+				wireModels: [SLOT, CHAT],
+			},
+			runtime,
+			available: true,
+			capabilities: caps,
+			probeModelCapabilities: { [SLOT]: caps, [CHAT]: caps },
+			discoveredModels: [SLOT, CHAT],
+			discoveredModelsSource: "probe",
+			health: { status: "healthy", lastCheckAt: new Date().toISOString(), lastError: null, latencyMs: 1 },
+		};
+		const providers = {
+			list: () => [status],
+			getConnection: (id: string) => (id === "cold-memory-lab" ? status.connection : null),
+			getRuntime: (id: string) => (id === "litellm" ? runtime : null),
+			probeConnection: async () => status,
+			getDetectedReasoning: () => null,
+			knowledgeBase: null,
+		} as never;
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.connections = [status.connection];
+		settings.chat.connection = "cold-memory-lab";
+		settings.chat.model = CHAT;
+		settings.presets = { use: "local", local: { chat: `cold-memory-lab/${CHAT}`, memory: `cold-memory-lab/${SLOT}` } };
+		const request = (): TaskMemoryModelRequest => ({
+			purpose: "memory.history",
+			systemPrompt: "stub",
+			userPrompt: redactForMemoryRoute("stub"),
+			maxTokens: 128,
+			signal: new AbortController().signal,
+		});
+		try {
+			const routing = createBackgroundMemoryRouting(providers, () => settings, telemetryHub(), undefined, true);
+			const client = routing.getModelClient();
+			ok(client);
+			await rejects(client.complete(request()), /model_not_resident/);
+			strictEqual(routing.getFallbackModelClient(), null);
+			strictEqual(routing.getModelClient(), null);
+			deepStrictEqual(sent, [SLOT]);
+			const stoppedNotices = notices.filter((n) => n.kind === "route-stopped");
+			strictEqual(stoppedNotices.length, 1);
+			strictEqual(stoppedNotices[0]?.level, "error");
+			match(stoppedNotices[0]?.message ?? "", /Memory stopped on cold-memory-lab\/dynamo\/cold-memory-test/);
+			match(stoppedNotices[0]?.message ?? "", /model_not_resident/);
+
+			slotResident = true;
+			status.discoveredModelStates = { [SLOT]: { state: "loaded", detail: "loaded" } };
+			releaseResidentColdRoutes(status);
+			releaseResidentColdRoutes(status);
+			const resumedNotices = notices.filter((n) => n.kind === "route-resumed");
+			strictEqual(resumedNotices.length, 1);
+			strictEqual(resumedNotices[0]?.level, "info");
+			const resumed = routing.getModelClient();
+			ok(resumed);
+			const answer = await resumed.complete(request());
+			ok(answer.text.length > 0);
+			deepStrictEqual(sent, [SLOT, SLOT]);
+		} finally {
+			status.discoveredModelStates = { [SLOT]: { state: "loaded", detail: "loaded" } };
+			releaseResidentColdRoutes(status);
+			unsubscribe();
+			faux.unregister();
+		}
 	});
 });

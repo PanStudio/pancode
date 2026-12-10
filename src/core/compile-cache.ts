@@ -3,7 +3,9 @@
 /**
  * V8 compile cache for the dynamically imported command graphs: about 227 ms of compile per cold interactive boot,
  * about 70 ms cached. Enabling is optional and never fails a command. Operator controls win: NODE_DISABLE_COMPILE_CACHE
- * turns it off and NODE_COMPILE_CACHE names the directory. Native workers get the cache only through an injected
+ * turns it off and a non-empty NODE_COMPILE_CACHE names the directory. An empty one names none and reads as unset, as
+ * Node's own bootstrap reads it; `enableCompileCache()` would otherwise fall back to Node's shared
+ * `os.tmpdir()/node-compile-cache`, outside PanCode's directories. Native workers get the cache only through an injected
  * NODE_COMPILE_CACHE, which the worker entry deletes from its own env so no descendant writes into PanCode's cache.
  */
 
@@ -31,8 +33,8 @@ export function enablePancodeCompileCache(): string | null {
 		return settled;
 	}
 	try {
-		if (env.NODE_COMPILE_CACHE !== undefined) {
-			// Presence, even as an empty string, is the operator speaking; with no argument Node reads it itself.
+		if (env.NODE_COMPILE_CACHE) {
+			// The operator named the directory; with no argument Node reads it itself.
 			settled = enableCompileCache().directory ?? null;
 			return settled;
 		}
@@ -55,7 +57,7 @@ export function enablePancodeCompileCache(): string | null {
  * equal to the operator's NODE_COMPILE_CACHE would make the worker-entry scrub delete that operator setting.
  */
 export function workerCompileCacheEnvironment(env: NodeJS.ProcessEnv, directory: string | null): NodeJS.ProcessEnv {
-	const operatorControlled = env.NODE_COMPILE_CACHE !== undefined || env.NODE_DISABLE_COMPILE_CACHE !== undefined;
+	const operatorControlled = Boolean(env.NODE_COMPILE_CACHE) || env.NODE_DISABLE_COMPILE_CACHE !== undefined;
 	if (operatorControlled || directory === null) {
 		if (env[INJECTED_COMPILE_CACHE_ENV] === undefined) return env;
 		const cleaned = { ...env };

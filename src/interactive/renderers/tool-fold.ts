@@ -9,7 +9,7 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { CLASS_NOUNS, type ToolClass } from "../../tools/presentation.js";
 /** Compact transcript grouping: which settled calls fold together, the folded group row, and the body test. */
 import { cardHead, cardRows } from "../card.js";
-import { GLYPH, joinFacts, releaseSpaces } from "../theme/index.js";
+import { classCategory, GLYPH, joinFacts, releaseSpaces, verbText } from "../theme/index.js";
 import { previewRows } from "./preview.js";
 import { fitMetricRow } from "./row-rail.js";
 import {
@@ -31,7 +31,7 @@ import {
 } from "./tool-call-model.js";
 import { boardCountFact, isTruncatedResult, ledgerTail, offloadPathOf, skillLoadFacts } from "./tool-facts.js";
 import { changeStat } from "./tool-result-text.js";
-import { classMark, objectDisplay, resolveRow, rowObject, styledVerb } from "./tool-subline.js";
+import { classMark, objectDisplay, resolveRow, rowCategory, rowObject } from "./tool-subline.js";
 
 /**
  * Whether rendered action rows include a nested body (arguments, output, a
@@ -115,7 +115,8 @@ function renderTaskRun(calls: readonly ToolExecutionFinished[], width: number): 
 		boardCountFact(detailsOf(presentedCall(last).result)),
 	].filter((fact): fact is string => fact !== null);
 	const summary = theme.fg("toolSummary", joinFacts(facts, toolMeta));
-	const head = `${classMark(first.spec.class)}${styledVerb(verb)} ${summary} ${green(STATUS_OK_GLYPH)}`;
+	const category = rowCategory(first);
+	const head = `${classMark(first.spec.class, false, category)}${verbText(theme, category, verb)} ${summary} ${green(STATUS_OK_GLYPH)}`;
 	return cardHead(head, "", width);
 }
 
@@ -213,14 +214,14 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 	const call = presentedCall(wire);
 	const row = resolveRow(call);
 	const verb = (row.spec.verbsFor?.(row.args, detailsOf(call.result) ?? null) ?? row.spec.verbs)[1];
-	const verbText = styledVerb(verb, row);
+	const verbWords = verbText(theme, rowCategory(row), verb);
 	const scope = row.spec.scope?.(row.args, row.context) ?? null;
 	const cleanScope = scope === null ? null : sanitizeCallTargetText(scope);
 	const fullScopeText = cleanScope === null ? "" : ` in ${cleanScope}`;
 	const shortScopeText =
 		cleanScope === null ? "" : ` in ${truncateToWidth(cleanScope, ARG_PREVIEW_LIMIT, GLYPH.ellipsis)}`;
 	const wordsFor = (object: string, scopeText: string): string =>
-		releaseSpaces(`${verbText}${object.length > 0 ? ` ${object}` : ""}${scopeText}`);
+		releaseSpaces(`${verbWords}${object.length > 0 ? ` ${object}` : ""}${scopeText}`);
 	const ok = green(STATUS_OK_GLYPH);
 	const facts = railFacts(ledgerTail(call, row, false).facts);
 	const fullRail = releaseSpaces(`${facts}${facts.length > 0 ? " " : ""}${ok}`);
@@ -230,7 +231,7 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 	const sepGap = wholeObject.length > 0 ? 1 : 0;
 	// Fit any decorated/grapheme object to the exact visible cell budget remaining beside `rail` and `scopeText`.
 	const fitObjectFor = (rail: string, scopeText: string): { row: string; obj: string } | null => {
-		const objRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbText) - sepGap - visibleWidth(scopeText);
+		const objRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbWords) - sepGap - visibleWidth(scopeText);
 		const obj = fitBurstObject(row, wholeObject, objRoom);
 		if (obj === null) return null;
 		const words = wordsFor(obj, scopeText);
@@ -240,7 +241,7 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 	const display = objectDisplay(row, undefined, Number.MAX_SAFE_INTEGER);
 	const fitCutScope = (rail: string): { row: string; obj: string } | null => {
 		if (cleanScope === null) return null;
-		const scopeRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbText) - sepGap - visibleWidth(wholeObject) - 4;
+		const scopeRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbWords) - sepGap - visibleWidth(wholeObject) - 4;
 		if (scopeRoom < visibleWidth(GLYPH.ellipsis) + 1) return null;
 		return fitObjectFor(rail, ` in ${truncateToWidth(cleanScope, scopeRoom, GLYPH.ellipsis)}`);
 	};
@@ -251,7 +252,7 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 		const minObj = display?.style === "code" ? 2 + ellipsisWidth + 1 : ellipsisWidth + 1;
 		const scopeFullWidth = visibleWidth(cleanScope);
 		const minScope = Math.min(scopeFullWidth, ellipsisWidth + 1);
-		const jointRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbText) - sepGap - 4;
+		const jointRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbWords) - sepGap - 4;
 		if (jointRoom < minObj + minScope) return null;
 		const scopeShare = Math.min(scopeFullWidth, jointRoom - minObj, Math.max(minScope, Math.floor(jointRoom / 3)));
 		const cutScope = scopeShare >= scopeFullWidth ? cleanScope : truncateToWidth(cleanScope, scopeShare, GLYPH.ellipsis);
@@ -304,7 +305,7 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 function renderExploreBurst(calls: readonly ToolExecutionFinished[], width: number, burstRows: number): string[] {
 	const ok = green(STATUS_OK_GLYPH);
 	const lead = releaseSpaces(
-		`${classMark("observe")}${styledVerb(burstRows === 0 ? "explored" : "inspected")} ${theme.fg("toolSummary", countNouns(calls))}`,
+		`${classMark("observe")}${verbText(theme, "observe", burstRows === 0 ? "explored" : "inspected")} ${theme.fg("toolSummary", countNouns(calls))}`,
 	);
 	// The head is always one row, even where the rail does not fit: a cut lead keeps `✓` when there is room for it.
 	const head = [theme.base("toolSummary", fitMetricRow(lead, ok, width) ?? packWithStatus(lead, ok, width))];
@@ -366,7 +367,7 @@ export function renderFoldedGroup(
 	const toolClass: ToolClass = family === "explore" ? "observe" : family;
 	const verb = family === "explore" ? "explored" : family === "knowledge" ? "consulted" : "edited";
 	const totals = family === "mutate" && complete ? `${toolMeta(SEP)}${green(`+${added}`)} ${red(`-${removed}`)}` : "";
-	const head = `${classMark(toolClass)}${styledVerb(verb)} ${theme.fg("toolSummary", countNouns(calls))}${totals} ${green(STATUS_OK_GLYPH)}`;
+	const head = `${classMark(toolClass)}${verbText(theme, classCategory(toolClass), verb)} ${theme.fg("toolSummary", countNouns(calls))}${totals} ${green(STATUS_OK_GLYPH)}`;
 	const body = cardRows(joinFacts(targets, toolMeta), width, false);
 	return [
 		...cardHead(head, "", width),

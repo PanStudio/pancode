@@ -65,6 +65,7 @@ import {
 	type SidebarNavSnapshot,
 } from "../../src/interactive/sidebar-nav-model.js";
 import { createSidebarRail } from "../../src/interactive/sidebar-rail.js";
+import { createThreadHeader } from "../../src/interactive/thread-header.js";
 import type { OperatorMemoryStorePort } from "../../src/session-control/operator-memory.js";
 import { createSemanticSessionTitleController } from "../../src/session-control/semantic-session-title.js";
 import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
@@ -901,6 +902,60 @@ describe("sidebar-rail-goals", () => {
 			ok(popupLines.some((line) => line.includes("Close (not yet)")));
 		} finally {
 			rail.dispose();
+		}
+	});
+
+	it("navigates thread header items by keyboard, opens the folder menu, moves on detach and blurs on Esc", async () => {
+		let folders = [CWD];
+		const asked: string[] = [];
+		const currentMeta = makeMeta("hdr", { endedAt: null });
+		const header = createThreadHeader({
+			read: () =>
+				makeGoalEntry("hdr", {
+					title: "Ship header",
+					state: "Active",
+					current: true,
+					members: [currentMeta],
+					folders,
+					thread: { title: "Ship header", titleSource: "user", revision: 1, resources: { folders } },
+				}),
+			current: () => currentMeta,
+			settings: () => ({ model: "local/qwen4", autonomy: "default", yoloAccepted: false }),
+			ask: async (questions) => {
+				const first = questions[0];
+				asked.push(first?.header ?? "");
+				const label = first?.options?.[0]?.label;
+				folders = [];
+				return {
+					answers: label ? [{ question: first?.question ?? "", answer: label, options: [label] }] : [],
+				};
+			},
+			resume: async () => null,
+			canInteract: () => true,
+			turnState: () => "idle",
+			notify: () => {},
+			requestRender: () => {},
+			subscribe: () => () => {},
+		});
+		try {
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			header.component.render(100);
+			ok(header.focus());
+			ok(header.isFocused());
+			// state -> goal -> config -> folder
+			for (let step = 0; step < 3; step += 1) ok(header.handleFocusKey("\x1b[C"));
+			strictEqual(header.focusHint().enter, "open");
+			ok(header.handleFocusKey("\r"));
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			deepStrictEqual(asked, ["Folder"]);
+			// Detaching removes the folder stop; the same render moves the band onto its neighbour (+ attach).
+			const afterDetach = header.component.render(100);
+			strictEqual(header.focusHint().enter, "attach");
+			ok(afterDetach[1]?.includes("+ attach"));
+			ok(header.handleFocusKey("\x1b"));
+			strictEqual(header.isFocused(), false);
+		} finally {
+			header.dispose();
 		}
 	});
 });

@@ -8,7 +8,7 @@ import { isRecord } from "../../core/type-guards.js";
 import { displayToolCall, isGatewayChain } from "../../tools/gateway-display.js";
 /** The tool-call wire shapes, the card ink, and the field readers every tool row renderer shares. */
 import { cardRail } from "../card.js";
-import { functionText, GLYPH, pancodeTheme } from "../theme/index.js";
+import { GLYPH, pancodeTheme, verbText } from "../theme/index.js";
 import type { TranscriptDetailPolicy } from "../transcript-detail.js";
 
 export const theme = pancodeTheme();
@@ -18,7 +18,7 @@ export const green = (text: string): string => theme.fg("success", text);
 export const yellow = (text: string): string => theme.fg("warning", text);
 export const informational = (text: string): string => theme.fg("info", text);
 export const guidance = (text: string): string => theme.fg("guidance", text);
-export const shellMark = (text: string): string => functionText(theme, "shell", text);
+export const shellMark = (text: string): string => verbText(theme, "shell", text);
 
 // The transcript is a two-cell gutter plus a content column. The action row
 // puts `▸` in the gutter; its body nests under it with the rail in the content

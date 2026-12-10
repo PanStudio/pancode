@@ -29,8 +29,10 @@ interface AcpRuntimeNotice {
 const MAX_HELD_NOTICES = 32;
 
 const LEVELS: ReadonlySet<string> = new Set(["info", "warning", "error"]);
+/** Cold-route lifecycle notices are already deduplicated per role, slot and cycle by their producers. */
+const UNDEDUPED_RUNTIME_KINDS: ReadonlySet<string> = new Set(["route-stopped", "route-resumed", "route-fallback"]);
 
-function readRuntimeNotice(payload: unknown): AcpRuntimeNotice | null {
+function readRuntimeNotice(payload: unknown): { notice: AcpRuntimeNotice; dedupe: boolean } | null {
 	if (payload === null || typeof payload !== "object") return null;
 	const notice = payload as Partial<Record<keyof RuntimeNoticePayload, unknown>>;
 	if (typeof notice.kind !== "string" || typeof notice.message !== "string" || notice.message.trim().length === 0) {
@@ -39,9 +41,12 @@ function readRuntimeNotice(payload: unknown): AcpRuntimeNotice | null {
 	const level = typeof notice.level === "string" && LEVELS.has(notice.level) ? notice.level : "info";
 	const connectionId = typeof notice.connectionId === "string" ? notice.connectionId : "";
 	return {
-		level: level as AcpRuntimeNotice["level"],
-		text: notice.message,
-		key: `runtime-notice:${notice.kind}:${connectionId}`,
+		notice: {
+			level: level as AcpRuntimeNotice["level"],
+			text: notice.message,
+			key: `runtime-notice:${notice.kind}:${connectionId}`,
+		},
+		dedupe: !UNDEDUPED_RUNTIME_KINDS.has(notice.kind),
 	};
 }
 
@@ -67,10 +72,16 @@ export function createAcpRuntimeNoticeRelay(
 	};
 	return {
 		raise(payload, sessionId) {
-			const notice = readRuntimeNotice(payload);
-			if (notice === null) return;
-			if (sessionId !== null) deliver(sessionId, notice);
-			else if (!held.has(notice.key) && held.size < MAX_HELD_NOTICES) held.set(notice.key, { notice, dedupe: true });
+			const parsed = readRuntimeNotice(payload);
+			if (parsed === null) return;
+			const { notice, dedupe } = parsed;
+			if (sessionId !== null) {
+				if (dedupe) deliver(sessionId, notice);
+				else send(sessionId, notice);
+				return;
+			}
+			const heldKey = dedupe ? notice.key : `${notice.key}\u0000${notice.text}`;
+			if (!held.has(heldKey) && held.size < MAX_HELD_NOTICES) held.set(heldKey, { notice, dedupe });
 		},
 		session(notice, sessionId) {
 			const relayed: AcpRuntimeNotice = {

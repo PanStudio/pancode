@@ -70,15 +70,16 @@ function failureText(error: unknown): string {
 
 const coldRouteFailures = new WeakSet<object>();
 
-/** Mark a refusal to send to a route whose model is not resident. Returns the error. */
+/** Mark PanCode's own refusal to send to a side role's slot, so the role's cold-route decision applies. Returns the error. */
 export function markColdRouteFailure<T>(error: T): T {
 	if (typeof error === "object" && error !== null) coldRouteFailures.add(error);
 	return error;
 }
 
 /**
- * A background role's route is cold: PanCode refused it at preparation, or a residency guard answered 409
- * `model_not_resident:` or 503 `residency_unknown`. The role then runs once on the chat route, with no retry here.
+ * A side role's route is cold: PanCode refused a slot a role stopped on, or a residency guard answered 409
+ * `model_not_resident:` or 503 `residency_unknown` because it could not load the model. What the role does then is
+ * `coldRouteDecision`'s (src/domains/providers/cold-route.ts), with no retry here.
  */
 export function isColdRouteFailure(error: unknown): boolean {
 	if (typeof error === "object" && error !== null && coldRouteFailures.has(error)) return true;

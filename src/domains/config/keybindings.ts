@@ -28,6 +28,7 @@ export interface PancodeAppKeybindings {
 	"pancode.status.toggle": true;
 	"pancode.sidebar.toggle": true;
 	"pancode.context.board": true;
+	"pancode.header.focus": true;
 	"pancode.session.tree": true;
 	"pancode.decisions.open": true;
 	"pancode.dispatch.background": true;
@@ -142,6 +143,16 @@ export const PANCODE_APP_KEYBINDINGS = {
 		kind: "toggle",
 		repeat: false,
 		leader: "k",
+	},
+	// A menu letter with no direct key, so no global key is added (product spec §9); `h` is the side rail's.
+	"pancode.header.focus": {
+		defaultKeys: [],
+		label: "Thread header",
+		description: "Focus the thread header: Left and Right move, Enter does what a click does, Esc returns",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "e",
 	},
 	"pancode.status.toggle": {
 		defaultKeys: "alt+u",

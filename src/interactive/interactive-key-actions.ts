@@ -21,6 +21,8 @@ export interface KeyBindingDeps {
 	/** Managed-window Projects/Fleet side rail: expand or collapse on demand. */
 	toggleSidebar?: () => boolean;
 	toggleContextBoard: () => void;
+	/** Give the keyboard to the thread header; false when it is not on screen. */
+	focusHeader?: () => boolean;
 	openDecisions: () => void;
 	backgroundDispatch: () => void;
 	openModelSelector: () => void;
@@ -101,6 +103,8 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 		case "pancode.context.board":
 			deps.toggleContextBoard();
 			return true;
+		case "pancode.header.focus":
+			return deps.focusHeader?.() ?? false;
 		case "pancode.thinking.cycle":
 			deps.cycleThinking();
 			return true;

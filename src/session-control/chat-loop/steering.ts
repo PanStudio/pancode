@@ -9,9 +9,11 @@ import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import {
+	coldRouteDecision,
 	modelEndpointKey,
+	modelLoadAllowanceMs,
 	refineRuntimeConnectionWithModelHints,
-	refuseColdModel,
+	refuseStoppedSlot,
 	resolveRuntimeConnection,
 } from "../../domains/providers/index.js";
 import { resolveSideCallAuth } from "../../domains/providers/side-call-auth.js";
@@ -161,27 +163,31 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			.effectiveThinkingLevel;
 	};
 
-	const noteTriageFallback = (route: string): void =>
-		emitNotice(`[PanCode] triage: ${route} is not resident; this round runs on the chat route.`, "info");
-
 	/**
-	 * The active preset's triage slot, or the session's active runtime when the slot is unset, when `onChat` asks for
-	 * it, or when the slot's model is not resident.
+	 * Triage runs beside the main turn, so a cold slot stops it there without moving it to the chat route; the stop is
+	 * raised once and lifts when a residency probe sees the model loaded (cold-route.ts).
 	 */
-	const resolveTriageModel = async (signal: AbortSignal, onChat = false): Promise<TriageModel | null> => {
+	const stopsOnColdSlot = (connectionId: string, modelId: string, error: unknown): boolean =>
+		isColdRouteFailure(error) &&
+		coldRouteDecision({ providers: deps.providers, role: "triage", connectionId, modelId, error }) === "stop";
+
+	/** The active preset's triage slot, or the session's active runtime when the slot is unset; null when none can run. */
+	const resolveTriageModel = async (signal: AbortSignal): Promise<TriageModel | null> => {
 		const slot = sideRoute(deps.getSettings(), "triage");
 		const level = slot.thinkingLevel ?? "off";
 		const runtime = state.runtime;
 		if (!runtime) return null;
-		if (slot.source === "slot" && !onChat && slot.model !== null) {
+		const targetConnection = slot.source === "slot" ? slot.connection : runtime.connectionId;
+		const targetModel = slot.source === "slot" ? slot.model : runtime.wireModelId;
+		if (targetModel !== null) {
 			try {
-				refuseColdModel(deps.providers, slot.connection, slot.model);
-			} catch {
-				noteTriageFallback(`${slot.connection}/${slot.model}`);
-				return resolveTriageModel(signal, true);
+				refuseStoppedSlot(deps.providers, targetConnection, targetModel);
+			} catch (error) {
+				if (stopsOnColdSlot(targetConnection, targetModel, error)) return null;
+				throw error;
 			}
 		}
-		if (slot.source === "chat" || onChat) {
+		if (slot.source === "chat") {
 			const resolution = runtime.runtimeResolution;
 			const sideAuth = await resolveSideCallAuth(
 				deps.providers.auth,
@@ -277,11 +283,14 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 	const runSideTriage = async (asked: ReadonlyArray<TriageEntry>): Promise<void> => {
 		if (!state.runtime) return;
 		const triage = deps.getSettings().chat.steering.triage;
+		const slot = sideRoute(deps.getSettings(), "triage");
+		const targetConnection = slot.source === "slot" ? slot.connection : state.runtime.connectionId;
+		const targetModel = slot.source === "slot" ? slot.model : state.runtime.wireModelId;
+		// A model the gateway may load for this round gets that time on top of the round's own budget.
+		const timeoutMs =
+			triage.timeoutMs + (targetModel !== null ? modelLoadAllowanceMs(deps.providers, targetConnection, targetModel) : 0);
 		const controller = new AbortController();
-		const deadline = setTimeout(
-			() => controller.abort(timeoutAbortReason("steering triage", triage.timeoutMs)),
-			triage.timeoutMs,
-		);
+		const deadline = setTimeout(() => controller.abort(timeoutAbortReason("steering triage", timeoutMs)), timeoutMs);
 		deadline.unref?.();
 		const origin = deps.session?.current() ?? null;
 		const ask = async (resolved: TriageModel): Promise<SideQuestionResult | null> => {
@@ -329,13 +338,8 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			try {
 				result = await ask(resolved);
 			} catch (error) {
-				// The residency guard refused the slot: the round runs once on the chat route, never twice on the slot.
-				if (!isColdRouteFailure(error) || controller.signal.aborted) throw error;
-				const chat = await resolveTriageModel(controller.signal, true);
-				if (chat === null || (chat.connectionId === resolved.connectionId && chat.wireModelId === resolved.wireModelId))
-					throw error;
-				noteTriageFallback(`${resolved.connectionId}/${resolved.wireModelId}`);
-				result = await ask(chat);
+				if (!controller.signal.aborted && stopsOnColdSlot(resolved.connectionId, resolved.wireModelId, error)) return;
+				throw error;
 			}
 			if (result === null || result.aborted) return;
 			const verdicts = parseTriageAnswer(

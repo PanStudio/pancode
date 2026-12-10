@@ -329,9 +329,9 @@ export function isUserVisibleAgent(spec: AgentSpec): boolean {
 }
 
 /**
- * Every shipped shadow recipe is read-only and no user-facing recipe is, so an
- * operator reaches that work through `coder` narrowed by `--read-only`. PanCode
- * once recommended `run --agent scout`, which the audience gate refuses (DF-3).
+ * No user-facing recipe is read-only, so an operator reaches read-only shadow
+ * work through `coder` narrowed by `--read-only`. PanCode once recommended
+ * `run --agent scout`, which the audience gate refuses (DF-3).
  */
 export const SHADOW_AGENT_OPERATOR_STAND_IN = "coder";
 
@@ -340,14 +340,15 @@ function audienceRefusalHead(spec: Pick<AgentSpec, "id" | "audience">): string {
 }
 
 /**
- * The refusal a user-origin request for a non-visible agent gets. A shadow
- * one names `standIn` only when the caller's own admission check found that
- * recipe admissible read-only on the same route; null names nothing, so the
- * refusal never sends the operator to a command that is refused in turn.
+ * The refusal a user-origin request for a non-visible agent gets. A read-only
+ * shadow names `standIn` only when the caller's own admission check found that
+ * recipe admissible read-only on the same route; non-read-only shadows and
+ * null name nothing, so the refusal never sends the operator to a mismatched
+ * or refused command.
  */
 export function userOriginAudienceRefusal(spec: AgentSpec, standIn: string | null): string {
 	const refusal = audienceRefusalHead(spec);
-	if (spec.audience !== "shadow" || standIn === null) return refusal;
+	if (!isReadOnlyShadow(spec) || standIn === null) return refusal;
 	return `${refusal}; for the same read-only work use the user-facing agent '${standIn}' with --read-only`;
 }
 

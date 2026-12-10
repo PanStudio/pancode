@@ -113,16 +113,18 @@ export function createAppInput(scope: ApplicationScope) {
 			.queueEntries()
 			.filter((entry) => entry.origin === undefined)
 			.map((entry) => entry.display?.text ?? entry.text);
-	// One rail holds the keyboard at a time: focusing one gives the other's focus back first (keys spec row F).
+	// One rail or the thread header holds the keyboard at a time: focusing one gives the others' focus back first
+	// (keys spec row F).
 	const railAt = (side: "left" | "right"): RailFocusOwner | null =>
 		side === "left" ? scope.sidebarRail : scope.contextBoard;
-	const rails = (): RailFocusOwner[] => [scope.sidebarRail, scope.contextBoard].filter((rail) => rail !== null);
-	const focusRail = (side: "left" | "right"): boolean => {
-		const target = railAt(side);
+	const rails = (): RailFocusOwner[] =>
+		[scope.sidebarRail, scope.contextBoard, scope.appPresentation.threadHeader].filter((rail) => rail !== null);
+	const focusOwner = (target: RailFocusOwner | null): boolean => {
 		if (!target?.canFocus()) return false;
 		for (const rail of rails()) if (rail !== target) rail.blur();
 		return target.focus();
 	};
+	const focusRail = (side: "left" | "right"): boolean => focusOwner(railAt(side));
 	const suspendProcess = (): void => {
 		if (process.platform === "win32") {
 			notify("info", "Suspend is not supported on Windows.", "keyboard:suspend");
@@ -242,6 +244,10 @@ export function createAppInput(scope: ApplicationScope) {
 				focused: () => rails().find((rail) => rail.isFocused()) ?? null,
 				canFocus: (side) => railAt(side)?.canFocus() === true,
 				focus: focusRail,
+			},
+			headerFocus: {
+				canFocus: () => scope.appPresentation.threadHeader?.canFocus() === true,
+				focus: () => focusOwner(scope.appPresentation.threadHeader),
 			},
 			toggleContextBoard: () => {
 				const refusal = toggleContextBoard(scope.contextBoard);

@@ -137,13 +137,9 @@ export function runStatusCell(
 	// A table has room for the whole word; only `completed` shortens, to the word the island uses.
 	const presentation = row.status === "completed" ? { ...full, label: "done" } : full;
 	if (recovered) return theme.fg("annotation", `${presentation.glyph} ${presentation.label}`);
-	const token =
-		row.status === "running" && (row.agentAudience === "shadow" || row.agentAudience === "internal")
-			? "shadowDispatchAction"
-			: presentation.token;
 	const glyph = theme.fg(presentation.glyphToken ?? presentation.token, presentation.glyph);
 	if (glyphOnly && (row.status === "running" || row.status === "enqueued" || row.status === "completed")) return glyph;
-	return `${glyph} ${theme.fg(token, presentation.label)}`;
+	return `${glyph} ${theme.fg(presentation.token, presentation.label)}`;
 }
 
 /** Share of the worker's window its last reply occupied; warning tone from this share up (CLI-H3). */
@@ -180,7 +176,7 @@ export function liveActivityCell(
 				: "";
 		// A worker writing its JSON report says it is writing; the report's first line is not prose.
 		const tail = isStructuredAnswerText(line) ? "" : line;
-		return { text: `${theme.fg("dispatchAction", words)}${tail ? ` ${theme.fg("assistantProse", tail)}` : ""}` };
+		return { text: `${theme.fg("verbDispatch", words)}${tail ? ` ${theme.fg("assistantProse", tail)}` : ""}` };
 	}
 	if (row.currentTool) return { text: `${sanitizeCallTargetText(row.currentTool)} running` };
 	return { text: task ?? "" };
@@ -361,7 +357,7 @@ function itemCells(theme: PancodeTheme, item: DispatchBoardItem, context: BoardC
 		const name = councilName(group);
 		return {
 			state: `${cursorLead(theme, context, selected)}${theme.fg(group.status.glyphToken ?? group.status.token, group.status.glyph)} ${theme.fg(group.status.token, group.status.label)}`,
-			agent: selected ? theme.style("selectedOption", name, { bold: true }) : theme.fg("dispatchAction", name),
+			agent: selected ? theme.style("selectedOption", name, { bold: true }) : theme.fg("verbDispatch", name),
 			time: group.elapsed,
 			text: {
 				// A one-round council has no round worth naming; a synthesis is the council's own answer, so it says so.

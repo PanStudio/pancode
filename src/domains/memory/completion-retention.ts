@@ -113,7 +113,7 @@ export async function retainCompletedTask(input: {
 }): Promise<RetentionStatus> {
 	// One deadline covers inference and durable store waits. Returning on a raced promise alone
 	// would leave a writer alive after headless shutdown or scope cancellation.
-	const deadline = AbortSignal.timeout(Math.max(1, input.timeoutMs));
+	const deadline = AbortSignal.timeout(Math.max(1, input.timeoutMs) + (input.client.loadAllowanceMs?.() ?? 0));
 	const signal = AbortSignal.any([input.signal, deadline]);
 	const current = input.isCurrent;
 	return retainWithinDeadline({

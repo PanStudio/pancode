@@ -4,7 +4,9 @@
  * The thread header (product spec §4): two rows above the transcript, the only place the current thread's goal
  * appears. Row 1 is the state, the goal and the `⚙` config chip; row 2 is the thread's folders (home first),
  * `+ attach`, and its sessions. The thread is read off the render path on bus events; the frame only lays it out.
- * Mouse clicks act where the fullscreen screen routes them; every action goes through the operator's card.
+ * Mouse clicks act where the fullscreen screen routes them; every action goes through the operator's card. The
+ * keyboard reaches the same items through the actions menu: Left and Right move between them, Enter does what a
+ * click does and Esc returns to the composer.
  */
 
 import { homedir } from "node:os";
@@ -18,6 +20,7 @@ import type { ThreadEdit } from "../domains/session/thread-contract.js";
 import {
 	type Component,
 	MouseRegion,
+	matchesKey,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 	truncateToWidth,
@@ -27,8 +30,10 @@ import { AUTONOMY_LEVELS } from "../lib/autonomy/autonomy.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
+import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
 import { type GoalEntry, openElsewhereNotice } from "./sidebar-goals.js";
 import { goalMark } from "./sidebar-nav-model.js";
+import { railBand } from "./sidebar-popup.js";
 import { pancodeTheme, RAIL_MARKS } from "./theme/index.js";
 import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
 
@@ -52,6 +57,8 @@ export interface ThreadHeaderDeps {
 	notify(text: string): void;
 	requestRender(): void;
 	subscribe(listener: () => void): () => void;
+	/** The header took or gave back the keyboard, or its selection moved: what the footer names has changed. */
+	onFocusChange?: () => void;
 }
 
 type HeaderAction =
@@ -60,14 +67,24 @@ type HeaderAction =
 	| { kind: "attach" }
 	| { kind: "session"; sessionId: string };
 
-interface Hit {
+/**
+ * One item the keyboard stops on, keyed by what it is so a refresh keeps the selection. The state and the goal carry
+ * no action, as a click on them does nothing; every other stop is also where a click lands.
+ */
+interface Stop {
+	key: string;
 	y: number;
 	start: number;
 	end: number;
-	action: HeaderAction;
+	action?: HeaderAction;
 }
 
-export interface ThreadHeader {
+interface Segment {
+	text: string;
+	stop?: { key: string; action?: HeaderAction };
+}
+
+export interface ThreadHeader extends RailFocusOwner {
 	readonly component: Component;
 	/** The current thread's title as last read, the terminal title PanTerm's thread tabs are found by. */
 	title(): string | null;
@@ -94,18 +111,33 @@ function expandFolder(text: string, cwd: string): string {
 	return isAbsolute(trimmed) ? trimmed : resolve(cwd, trimmed);
 }
 
-/** Lays segments left to right, recording each one's columns, until `room` runs out. */
-function lay(segments: ReadonlyArray<{ text: string; action?: HeaderAction }>, room: number, y: number, hits: Hit[]) {
+/** Lays segments from column `from`, recording each stop's columns, until `room` runs out. */
+function lay(segments: readonly Segment[], room: number, y: number, stops: Stop[], from = 0) {
 	let line = "";
 	let used = 0;
 	for (const segment of segments) {
 		const width = visibleWidth(segment.text);
 		if (used + width > room) break;
-		if (segment.action) hits.push({ y, start: used, end: used + width, action: segment.action });
+		if (segment.stop) stops.push({ ...segment.stop, y, start: from + used, end: from + used + width });
 		line += segment.text;
 		used += width;
 	}
 	return { line, used };
+}
+
+/** What Enter does on a stop, in the footer's words; null where a click does nothing. */
+function enterWord(action: HeaderAction | undefined, currentId: string | undefined): string | null {
+	if (action === undefined) return null;
+	switch (action.kind) {
+		case "config":
+			return "config";
+		case "folder":
+			return "open";
+		case "attach":
+			return "attach";
+		case "session":
+			return action.sessionId === currentId ? null : "resume";
+	}
 }
 
 export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
@@ -114,10 +146,29 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	let readFor: string | null | undefined;
 	/** Members open in some process, read with the thread so a frame never touches the live registry. */
 	let live: ReadonlySet<string> = new Set();
-	let hits: Hit[] = [];
+	/** The last frame's stops, left to right and row by row: the keyboard's order and the pointer's targets. */
+	let stops: Stop[] = [];
 	let pending: NodeJS.Immediate | undefined;
 	let busy = false;
 	let disposed = false;
+	let focused = false;
+	let selectedKey: string | null = null;
+	/** Where the selection was, so a stop that leaves on a refresh hands it to its neighbour. */
+	let selectedIndex = 0;
+	let focusNoticeQueued = false;
+	const focusChanged = (): void => {
+		deps.onFocusChange?.();
+		deps.requestRender();
+	};
+	/** A frame changed the focus or the selection; the footer hears it after the frame, never inside one. */
+	const focusChangedAfterFrame = (): void => {
+		if (focusNoticeQueued) return;
+		focusNoticeQueued = true;
+		queueMicrotask(() => {
+			focusNoticeQueued = false;
+			if (!disposed) focusChanged();
+		});
+	};
 
 	const reload = (rescan: boolean): void => {
 		if (disposed) return;
@@ -253,7 +304,8 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 				case "config":
 					return await editConfig(thread);
 				case "folder":
-					if (button === "left" && deps.revealFolder?.(action.path)) return;
+					// The rail takes the keyboard to show the folder, so the header lets go of it.
+					if (button === "left" && deps.revealFolder?.(action.path)) return blur();
 					return await folderMenu(action.path);
 				case "attach": {
 					const answer = await ask("Attach folder", "Folder to attach to this thread (absolute or ~/path)", [], true);
@@ -269,11 +321,42 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	};
 
 	const render = (width: number): string[] => {
-		hits = [];
+		const drawn = layout(width);
+		return reconcileSelection() ? layout(width) : drawn;
+	};
+
+	/**
+	 * The selection follows its stop by key; a stop that left hands it to the one now in its place, and a header that
+	 * stopped drawing gives the keyboard back to the composer. Returns true when the band moved and the frame must
+	 * redraw with the new selection.
+	 */
+	const reconcileSelection = (): boolean => {
+		if (!focused) return false;
+		if (stops.length === 0) {
+			focused = false;
+			selectedKey = null;
+			focusChangedAfterFrame();
+			return false;
+		}
+		const at = stops.findIndex((stop) => stop.key === selectedKey);
+		if (at >= 0) {
+			selectedIndex = at;
+			return false;
+		}
+		selectedIndex = Math.min(selectedIndex, stops.length - 1);
+		selectedKey = stops[selectedIndex]?.key ?? null;
+		focusChangedAfterFrame();
+		return true;
+	};
+
+	const layout = (width: number): string[] => {
+		stops = [];
 		if ((deps.current()?.id ?? null) !== readFor) schedule();
 		const thread = entry;
 		if (!thread || width < 20) return [];
 		const theme = pancodeTheme();
+		const banded = (key: string, text: string): string =>
+			focused && key === selectedKey ? railBand(text, visibleWidth(text)) : text;
 		const { row } = thread;
 		const config = thread.thread.config;
 		const effective = deps.settings();
@@ -284,58 +367,73 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			config?.autonomy ?? effective?.autonomy ?? "default",
 			...(agents > 0 ? [`${agents} agent${agents === 1 ? "" : "s"}`] : []),
 		].join(` ${GLYPH.sep} `);
-		const chip = theme.fg(configured ? "accent" : "metadata", chipText);
+		const chip = banded("config", theme.fg(configured ? "accent" : "metadata", chipText));
 		const chipWidth = visibleWidth(chipText);
 		const mark = RAIL_MARKS[goalMark(row, deps.turnState())];
-		const glyph = `${theme.fg(mark.tone, mark.glyph)} `;
-		const goalRoom = Math.max(1, width - visibleWidth(glyph) - chipWidth - 2);
-		const goal = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom);
-		const left1 = `${glyph}${goal}`;
-		const gap1 = Math.max(1, width - visibleWidth(left1) - chipWidth);
-		hits.push({ y: 0, start: width - chipWidth, end: width, action: { kind: "config" } });
+		const glyphWidth = visibleWidth(mark.glyph);
+		const glyph = `${banded("state", theme.fg(mark.tone, mark.glyph))} `;
+		const goalRoom = Math.max(1, width - glyphWidth - 1 - chipWidth - 2);
+		const goalText = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom);
+		const goalWidth = visibleWidth(goalText);
+		const left1 = `${glyph}${banded("goal", goalText)}`;
+		const left1Width = visibleWidth(left1);
+		const gap1 = Math.max(1, width - left1Width - chipWidth);
+		const chipStart = left1Width + gap1;
+		stops.push({ key: "state", y: 0, start: 0, end: glyphWidth });
+		stops.push({ key: "goal", y: 0, start: glyphWidth + 1, end: glyphWidth + 1 + goalWidth });
+		if (chipStart < width) {
+			stops.push({
+				key: "config",
+				y: 0,
+				start: chipStart,
+				end: Math.min(width, chipStart + chipWidth),
+				action: { kind: "config" },
+			});
+		}
 		const row1 = truncateToWidth(`${left1}${" ".repeat(gap1)}${chip}`, width);
 
 		const folders = thread.thread.resources?.folders ?? [];
 		const members = [...row.members].sort((a, b) => activity(b).localeCompare(activity(a)));
 		const currentId = deps.current()?.id;
-		const sessionSegments: Array<{ text: string; action?: HeaderAction }> = [
-			{ text: theme.fg("metadata", `${GLYPH.threadSessions} `) },
-		];
+		const sessionSegments: Segment[] = [{ text: theme.fg("metadata", `${GLYPH.threadSessions} `) }];
 		for (const [index, meta] of members.slice(0, SESSION_CHIPS).entries()) {
 			const word = `${short(meta.id)}${live.has(meta.id) ? " live" : ""}`;
+			const key = `session:${meta.id}`;
 			if (index > 0) sessionSegments.push({ text: theme.fg("separator", ` ${GLYPH.sep} `) });
 			sessionSegments.push({
-				text: theme.fg(meta.id === currentId ? "selectedOption" : "metadata", word),
-				action: { kind: "session", sessionId: meta.id },
+				text: banded(key, theme.fg(meta.id === currentId ? "selectedOption" : "metadata", word)),
+				stop: { key, action: { kind: "session", sessionId: meta.id } },
 			});
 		}
 		const runs = row.activeRuns + row.completedRuns;
 		if (runs > 0)
 			sessionSegments.push({ text: theme.fg("metadata", ` ${GLYPH.sep} ${runs} run${runs === 1 ? "" : "s"}`) });
-		const sessionsText = sessionSegments.map((segment) => segment.text).join("");
-		const sessionsWidth = visibleWidth(sessionsText);
+		const sessionsWidth = sessionSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
 		const folderRoom = Math.max(0, width - sessionsWidth - 2);
-		const folderSegments: Array<{ text: string; action?: HeaderAction }> = [];
+		const folderSegments: Segment[] = [];
 		const chipRoom = Math.max(12, Math.floor(folderRoom / Math.max(1, Math.min(folders.length, 3))) - 4);
 		for (const [index, folder] of folders.entries()) {
 			const label = fitPathLabel(collapseHomePath(folder), chipRoom);
+			const key = `folder:${folder}`;
 			folderSegments.push({
-				text: `${theme.fg("workspacePath", `${GLYPH.threadFolder} ${label}`)}${index === 0 ? theme.fg("annotation", " (home)") : ""}  `,
-				action: { kind: "folder", path: folder },
+				text: banded(
+					key,
+					`${theme.fg("workspacePath", `${GLYPH.threadFolder} ${label}`)}${index === 0 ? theme.fg("annotation", " (home)") : ""}`,
+				),
+				stop: { key, action: { kind: "folder", path: folder } },
 			});
+			folderSegments.push({ text: "  " });
 		}
 		if (folders.length === 0) folderSegments.push({ text: theme.fg("annotation", "no folder  ") });
-		folderSegments.push({ text: theme.fg("commandHint", "+ attach"), action: { kind: "attach" } });
-		const left2 = lay(folderSegments, folderRoom, 1, hits);
-		const sessionStart = width - sessionsWidth;
-		let offset = sessionStart;
-		for (const segment of sessionSegments) {
-			const segmentWidth = visibleWidth(segment.text);
-			if (segment.action) hits.push({ y: 1, start: offset, end: offset + segmentWidth, action: segment.action });
-			offset += segmentWidth;
-		}
+		folderSegments.push({
+			text: banded("attach", theme.fg("commandHint", "+ attach")),
+			stop: { key: "attach", action: { kind: "attach" } },
+		});
+		const left2 = lay(folderSegments, folderRoom, 1, stops);
+		const sessionStart = Math.max(left2.used + 1, width - sessionsWidth);
+		const right2 = lay(sessionSegments, Math.max(0, width - sessionStart), 1, stops, sessionStart);
 		const row2 = truncateToWidth(
-			`${left2.line}${" ".repeat(Math.max(1, sessionStart - left2.used))}${sessionsText}`,
+			`${left2.line}${" ".repeat(Math.max(1, sessionStart - left2.used))}${right2.line}`,
 			width,
 		);
 		return [row1, row2];
@@ -344,19 +442,73 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	const handleMouse = (event: TuiMouseEvent): TuiMouseEventResult | undefined => {
 		if (event.shift || event.ctrl || event.alt) return undefined;
 		if (event.button !== "left" && event.button !== "right") return undefined;
-		const hit = hits.find((h) => h.y === event.y && event.x >= h.start && event.x < h.end);
-		if (!hit) return undefined;
+		const hit = stops.find((stop) => stop.action && stop.y === event.y && event.x >= stop.start && event.x < stop.end);
+		if (!hit?.action) return undefined;
 		if (event.type !== "press") return { handled: true, render: false };
 		if (!deps.canInteract()) return { handled: true, render: false };
 		void run(hit.action, event.button);
 		return { handled: true, render: true };
 	};
 
+	const blur = (): void => {
+		if (!focused) return;
+		focused = false;
+		focusChanged();
+	};
+
+	const canFocus = (): boolean => !disposed && entry !== null && stops.length > 0;
+
+	const handleFocusKey = (data: string): boolean => {
+		if (!focused) return false;
+		if (matchesKey(data, "escape")) {
+			blur();
+			return true;
+		}
+		if (matchesKey(data, "left") || matchesKey(data, "right")) {
+			const at = stops.findIndex((stop) => stop.key === selectedKey);
+			const next = Math.max(0, Math.min(stops.length - 1, (at < 0 ? 0 : at) + (matchesKey(data, "left") ? -1 : 1)));
+			selectedIndex = next;
+			selectedKey = stops[next]?.key ?? null;
+			focusChanged();
+			return true;
+		}
+		if (matchesKey(data, "enter")) {
+			// The stop drawn on the band last frame, never a replacement that took its place since.
+			const action = stops.find((stop) => stop.key === selectedKey)?.action;
+			if (action && deps.canInteract()) void run(action, "left");
+			return true;
+		}
+		return false;
+	};
+
+	const focusHint = (): RailFocusHint => ({
+		owner: "Thread header",
+		moves: `${GLYPH.left}${GLYPH.right}`,
+		enter: enterWord(stops.find((stop) => stop.key === selectedKey)?.action, deps.current()?.id),
+		escBack: false,
+	});
+
 	return {
 		component: new MouseRegion({ render, invalidate: () => undefined }, handleMouse),
 		title: () => entry?.row.title ?? null,
+		isFocused: () => focused,
+		canFocus,
+		focus(): boolean {
+			if (!canFocus()) return false;
+			if (!focused) {
+				focused = true;
+				selectedIndex = 0;
+				selectedKey = stops[0]?.key ?? null;
+			}
+			focusChanged();
+			return true;
+		},
+		blur,
+		handleFocusKey,
+		focusHint,
 		dispose(): void {
 			disposed = true;
+			focused = false;
 			unsubscribe();
 			if (pending !== undefined) clearImmediate(pending);
 		},
