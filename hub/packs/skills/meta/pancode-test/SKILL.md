@@ -1,19 +1,14 @@
 ---
 name: pancode-test
 description: Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.
-triggers:
-  - verify my PanCode fix
-  - smoke the candidate build
-  - check the live smoke route
-  - choose a focused PanCode test
-version: 0.6.2
 license: LicenseRef-PanCode-1.0
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-test
-  audit: pass
-  model-size: any
-  verified-at: "2026-12-05"
+metadata:
+  pancode-triggers: "verify my PanCode fix; smoke the candidate build; check the live smoke route; choose a focused PanCode test"
+  pancode-model-size: "any"
+  pancode-verified-at: "2026-12-05"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-test"
+  pancode-audit: "pass"
 ---
 
 # Prove the behavior

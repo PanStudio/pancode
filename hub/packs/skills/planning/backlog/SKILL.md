@@ -1,29 +1,15 @@
 ---
 name: backlog
 description: Turns a finished PRD or architecture doc into a ticket backlog of small stories with verifiable acceptance criteria, confirmed, then created as GitHub issues or in another configured tracker. Not for local sprint slicing into a SPRINT.md; use sprint-plan.
-triggers:
-  - create the stories
-  - turn this PRD into issues
-  - build the backlog
-  - decompose this plan into tickets
-  - create GitHub issues from this architecture
-version: 0.4.6
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - git
-  - bash
-  - tasks
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/backlog
-  audit: pass
-  model-size: any
-  agents:
-    - main
+allowed-tools: read grep ls git bash tasks ask_user
+metadata:
+  pancode-triggers: "create the stories; turn this PRD into issues; build the backlog; decompose this plan into tickets; create GitHub issues from this architecture"
+  pancode-model-size: "any"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/backlog"
+  pancode-audit: "pass"
 ---
 
 # Backlog

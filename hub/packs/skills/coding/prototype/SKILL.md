@@ -1,30 +1,15 @@
 ---
 name: prototype
 description: "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for pre-registered performance experiments; use experiment-protocol. Not for production implementation."
-triggers:
-  - throwaway prototype
-  - mock up this UI
-  - prototype this state model
-  - sanity-check this logic
-  - what should this UI look like
-version: 0.4.4
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - git
-  - bash
-  - write
-  - edit
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/prototype
-  audit: pass
-  model-size: any
-  agents:
-    - main
+allowed-tools: read grep find ls git bash write edit
+metadata:
+  pancode-triggers: "throwaway prototype; mock up this UI; prototype this state model; sanity-check this logic; what should this UI look like"
+  pancode-model-size: "any"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/prototype"
+  pancode-audit: "pass"
 ---
 
 # Prototype

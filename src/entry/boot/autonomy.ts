@@ -234,9 +234,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 				candidates: getReadySkillSnapshot().skills.map((skill) => ({
 					id: skill.name,
 					description: skill.description,
-					triggers: Array.isArray(skill.metadata.triggers)
-						? skill.metadata.triggers.filter((value): value is string => typeof value === "string")
-						: [],
+					...(skill.triggers ? { triggers: skill.triggers } : {}),
 				})),
 			});
 		middlewareRegistrar.registerHook(

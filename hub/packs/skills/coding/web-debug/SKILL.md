@@ -1,33 +1,15 @@
 ---
 name: web-debug
 description: "Debugs a web front end in a headless browser: starts the dev server and a page check in one command, reads console errors, uncaught exceptions and failed requests as JSON, runs Playwright step files, and takes screenshots only for layout. Not for fetching documentation pages; use web_fetch."
-triggers:
-  - page throws on load
-  - console error in the browser
-  - failing request in the web app
-  - layout broken at mobile width
-  - check the page in a browser
-  - playwright step file
-  - screenshot the web app
-version: 0.1.1
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - bash
-  - run_script
-  - read
-  - write
-  - edit
-  - grep
-  - find
-  - ls
-  - vision
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/web-debug
-  audit: pass
-  model-size: any
-  agents:
-    - main
+allowed-tools: bash run_script read write edit grep find ls vision
+metadata:
+  pancode-triggers: "page throws on load; console error in the browser; failing request in the web app; layout broken at mobile width; check the page in a browser; playwright step file; screenshot the web app"
+  pancode-model-size: "any"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/web-debug"
+  pancode-audit: "pass"
 ---
 
 # Web Debug

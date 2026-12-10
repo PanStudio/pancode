@@ -1,32 +1,16 @@
 ---
 name: worktree-create
 description: Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use worktree-merge. Not for closeout; use branch-closeout.
-triggers:
-  - create a git worktree
-  - set up worktrees for these branches
-  - spin up parallel branches
-  - prepare parallel worktrees
-version: 0.6.3
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, POSIX-compatible shell
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - git
-  - bash
-  - write
-  - tasks
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/worktree-create
-  audit: pass
-  model-size: any
-  agents:
-    - main
-    - git-master
+allowed-tools: read grep find ls git bash write tasks ask_user
+metadata:
+  pancode-triggers: "create a git worktree; set up worktrees for these branches; spin up parallel branches; prepare parallel worktrees"
+  pancode-model-size: "any"
+  pancode-agents: "main git-master"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/worktree-create"
+  pancode-audit: "pass"
 ---
 
 # Worktree Create

@@ -1,29 +1,15 @@
 ---
 name: workflow-capture
 description: "Packages a workflow that just happened into a reusable SKILL.md: reconstructs it from the session record, checks overlap with installed skills, gates on approval, then writes it following skill-authoring. Not for authoring a skill with no prior workflow; use skill-authoring."
-triggers:
-  - make this workflow a skill
-  - package what we just did
-  - turn this into a reusable workflow
-  - distill this repeated process
-  - create a skill from this session
-version: 0.4.9
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - context
-  - write
-  - ask_user
-requires:
-  - skill:skill-authoring
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/workflow-capture
-  audit: pass
-  model-size: large
+allowed-tools: read grep find ls context write ask_user
+metadata:
+  pancode-triggers: "make this workflow a skill; package what we just did; turn this into a reusable workflow; distill this repeated process; create a skill from this session"
+  pancode-requires: "skill:skill-authoring"
+  pancode-model-size: "large"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/workflow-capture"
+  pancode-audit: "pass"
 ---
 
 # Workflow Capture

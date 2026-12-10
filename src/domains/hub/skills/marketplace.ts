@@ -228,10 +228,20 @@ function catalogCategory(catalogDir: string, baseDir: string): string | undefine
 	return category;
 }
 
+/** A skill package's version lives only in its `plugin.json`; a bare skill directory has none. */
+function packageVersion(baseDir: string): string | undefined {
+	try {
+		const manifest = JSON.parse(readFileSync(path.join(baseDir, "plugin.json"), "utf8")) as { version?: unknown };
+		return optionalString(manifest.version);
+	} catch {
+		// No manifest beside the SKILL.md: a bare skill, which has no version.
+		return undefined;
+	}
+}
+
 function catalogEntry(skill: Skill, catalogDir: string): MarketplaceSkill {
-	const version = typeof skill.metadata.version === "string" ? skill.metadata.version : undefined;
+	const version = packageVersion(skill.baseDir);
 	const category = catalogCategory(catalogDir, skill.baseDir);
-	const triggers = optionalTriggerList(skill.metadata.triggers);
 	return {
 		name: skill.name,
 		description: skill.description,
@@ -239,7 +249,7 @@ function catalogEntry(skill: Skill, catalogDir: string): MarketplaceSkill {
 		...(version ? { version } : {}),
 		...(skill.provenance?.audit ? { audit: skill.provenance.audit } : {}),
 		...(category ? { category } : {}),
-		...(triggers ? { triggers } : {}),
+		...(skill.triggers ? { triggers: skill.triggers } : {}),
 		origin: "catalog",
 		kind: "skill",
 	};

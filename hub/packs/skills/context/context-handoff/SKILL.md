@@ -1,29 +1,14 @@
 ---
 name: context-handoff
 description: Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime.
-triggers:
-  - session handoff
-  - notes for the next session
-  - handoff to another agent
-  - context is about to be lost
-  - write a continuation brief
-version: 0.5.8
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - git
-  - context
-  - write
-  - bash
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/context/context-handoff
-  audit: pass
-  model-size: any
+allowed-tools: read grep find ls git context write bash ask_user
+metadata:
+  pancode-triggers: "session handoff; notes for the next session; handoff to another agent; context is about to be lost; write a continuation brief"
+  pancode-model-size: "any"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/context/context-handoff"
+  pancode-audit: "pass"
 ---
 
 # Context Handoff

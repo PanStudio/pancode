@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { ResourceDiagnostic } from "../collision.js";
+import { splitYamlFrontmatter } from "../common-loader.js";
 import type { Skill } from "./loader.js";
+import { AGENT_SKILL_FIELDS, metadataField, PANCODE_SKILL_METADATA_KEYS } from "./skill-metadata.js";
 
 /**
  * Checks an author wants from `hub validate` and the loader must not run.
@@ -14,7 +16,7 @@ import type { Skill } from "./loader.js";
 
 /** skill-authoring's sprawl rule, as the number the catalog gate enforces. */
 export const SKILL_BODY_LINE_BUDGET = 120;
-/** How long a recorded `verified-at` stands before a skill's facts are presumed stale. */
+/** How long a recorded `pancode-verified-at` stands before a skill's facts are presumed stale. */
 const SKILL_VERIFICATION_MAX_AGE_DAYS = 180;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -65,20 +67,30 @@ function routedSkills(description: string): string[] {
 	return [...names];
 }
 
+/** Frontmatter fields outside the Agent Skills specification, which skills-ref and stricter agents refuse. */
+function nonSpecFields(filePath: string): string[] {
+	let raw: string;
+	try {
+		raw = readFileSync(filePath, "utf8");
+	} catch {
+		// The loader already reported a file it could not read.
+		return [];
+	}
+	const split = splitYamlFrontmatter(raw);
+	return split.ok ? Object.keys(split.frontmatter).filter((key) => !AGENT_SKILL_FIELDS.has(key)) : [];
+}
+
 type SkillVerification =
 	| { status: "valid"; date: string; ageDays: number; stale: boolean }
 	| { status: "invalid"; value: string };
 
-/** The skill's `pancode.verified-at`, read against the clock. Absent means it never claimed one. */
+/** The skill's `metadata.pancode-verified-at`, read against the clock. Absent means it never claimed one. */
 export function skillVerification(
 	skill: Pick<Skill, "metadata">,
 	now: number = Date.now(),
 ): SkillVerification | undefined {
-	const block = skill.metadata.pancode;
-	if (block === null || typeof block !== "object" || Array.isArray(block)) return undefined;
-	const raw = (block as Record<string, unknown>)["verified-at"];
-	if (raw === undefined) return undefined;
-	const value = typeof raw === "string" ? raw.trim() : String(raw);
+	const value = metadataField(skill.metadata, "pancode-verified-at");
+	if (value === undefined) return undefined;
 	const parsed = /^\d{4}-\d{2}-\d{2}$/u.test(value) ? Date.parse(`${value}T00:00:00Z`) : Number.NaN;
 	// Date.parse rolls 2026-02-30 over to March, so the date has to read back as itself.
 	if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== value)
@@ -121,14 +133,23 @@ export function skillAuthoringDiagnostics(
 		);
 	const verification = skillVerification(skill, options.now);
 	if (verification?.status === "invalid")
-		push("warning", `pancode.verified-at must be a date like 2026-11-02, found "${verification.value}"`);
+		push("warning", `pancode-verified-at must be a date like 2026-11-02, found "${verification.value}"`);
 	else if (verification?.status === "valid") {
-		if (verification.ageDays < 0) push("warning", `pancode.verified-at ${verification.date} is in the future`);
+		if (verification.ageDays < 0) push("warning", `pancode-verified-at ${verification.date} is in the future`);
 		else if (verification.stale)
 			push(
 				"warning",
-				`pancode.verified-at ${verification.date} is ${verification.ageDays} days old; recheck the skill's facts against a live source and update the date`,
+				`pancode-verified-at ${verification.date} is ${verification.ageDays} days old; recheck the skill's facts against a live source and update the date`,
 			);
 	}
+	const extra = nonSpecFields(skill.filePath);
+	if (extra.length > 0)
+		push(
+			"warning",
+			`frontmatter ${extra.join(", ")} ${extra.length === 1 ? "is not an Agent Skills field" : "are not Agent Skills fields"}; PanCode reads its own fields only under metadata, as pancode-<field> strings`,
+		);
+	for (const key of Object.keys(skill.metadata))
+		if (key.startsWith("pancode-") && !PANCODE_SKILL_METADATA_KEYS.has(key))
+			push("warning", `metadata key ${key} is not one PanCode reads, so it does nothing; check its spelling`);
 	return diagnostics;
 }

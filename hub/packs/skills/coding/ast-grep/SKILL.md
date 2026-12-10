@@ -1,28 +1,15 @@
 ---
 name: ast-grep
 description: "Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find."
-triggers:
-  - structural code search
-  - ast-grep rule
-  - find calls with this argument shape
-  - find code inside a function
-  - grep returns too much noise
-version: 0.3.5
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - bash
-  - read
-  - write
-  - edit
-  - grep
-  - ls
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/ast-grep
-  audit: pass
-  model-size: any
-  agents:
-    - main
+allowed-tools: bash read write edit grep ls
+metadata:
+  pancode-triggers: "structural code search; ast-grep rule; find calls with this argument shape; find code inside a function; grep returns too much noise"
+  pancode-model-size: "any"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/ast-grep"
+  pancode-audit: "pass"
 ---
 
 # ast-grep Structural Search

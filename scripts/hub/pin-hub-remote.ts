@@ -18,6 +18,7 @@ import { parse } from "yaml";
 import { loadManifestFromRoot } from "../../src/domains/extensions/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "../../src/domains/hub/hub-digests.js";
 import { type HubPackValidationResult, validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { skillMetadata, skillTriggers } from "../../src/domains/hub/skills/skill-metadata.js";
 import { fetchPluginCommit, type PluginSource, parseHubIndexRows } from "../../src/domains/plugins/catalog.js";
 import {
 	clipAtWord,
@@ -84,10 +85,7 @@ export function buildRegistryRow(
 	const frontmatter = existsSync(skillFile)
 		? /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(skillFile, "utf8"))?.[1]
 		: undefined;
-	const metadata = frontmatter ? (parse(frontmatter) as Record<string, unknown>) : {};
-	const triggers = Array.isArray(metadata.triggers)
-		? metadata.triggers.filter((item): item is string => typeof item === "string")
-		: [];
+	const triggers = frontmatter ? skillTriggers(skillMetadata(parse(frontmatter) as Record<string, unknown>)) : [];
 	// Hints are the validator's actual parsed runtime names, never component
 	// ids or display titles. Ancillary scripts/resources stay manifest metadata.
 	const provides: HubProvidedResource[] = result.validation.resources

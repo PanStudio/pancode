@@ -1,24 +1,14 @@
 ---
 name: extension-authoring
 description: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.
-triggers:
-  - build a PanCode extension
-  - add an extension hook
-  - create an extension workspace
-  - debug extension reload
-version: 0.1.11
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - write
-  - edit
-  - bash
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/extension-authoring
-  audit: pass
-  model-size: large
+allowed-tools: read grep write edit bash
+metadata:
+  pancode-triggers: "build a PanCode extension; add an extension hook; create an extension workspace; debug extension reload"
+  pancode-model-size: "large"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/extension-authoring"
+  pancode-audit: "pass"
 ---
 
 # Extension Authoring

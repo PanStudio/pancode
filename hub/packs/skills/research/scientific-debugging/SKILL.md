@@ -1,29 +1,14 @@
 ---
 name: scientific-debugging
 description: Diagnoses stalled or cross-system failures and wrong, NaN, nondeterministic, or unexpectedly slow scientific results through falsifiable hypotheses across distinct fault classes, with evidence-cited verdicts before any fix. Not for designing benchmarks or pre-registered experiments; use experiment-protocol. Not for open decision research without a failing result; use deep-research. Not for writing a postmortem or report from settled findings; use report-writing.
-triggers:
-  - wrong scientific results
-  - nondeterministic HPC code
-  - unexplained performance regression
-  - diagnose NaNs
-  - debug with falsifiable hypotheses
-  - scientific root cause
-version: 0.3.6
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - find
-  - git
-  - context
-  - code_nav
-  - bash
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/scientific-debugging
-  audit: pass
-  model-size: any
+allowed-tools: read grep ls find git context code_nav bash
+metadata:
+  pancode-triggers: "wrong scientific results; nondeterministic HPC code; unexplained performance regression; diagnose NaNs; debug with falsifiable hypotheses; scientific root cause"
+  pancode-model-size: "any"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/scientific-debugging"
+  pancode-audit: "pass"
 ---
 
 # Scientific Debugging

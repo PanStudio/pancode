@@ -1,39 +1,15 @@
 ---
 name: deep-research
 description: "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for benchmarks or measurements; use experiment-protocol. Not for diagnosing a failing result; use scientific-debugging. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing."
-triggers:
-  - run deep research on
-  - investigate this question thoroughly
-  - evaluate these sources and tradeoffs
-  - test alternative explanations for
-  - find the switching value for this decision
-version: 0.1.0
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - code_nav
-  - git
-  - data
-  - web_read
-  - web_fetch
-  - gateway
-  - context
-  - decide
-  - limitation
-  - dispatch
-  - monitor
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/deep-research
-  audit: pass
-  model-size: large
-  agents:
-    - researcher
-    - oracle
+allowed-tools: read grep find ls code_nav git data web_read web_fetch gateway context decide limitation dispatch monitor ask_user
+metadata:
+  pancode-triggers: "run deep research on; investigate this question thoroughly; evaluate these sources and tradeoffs; test alternative explanations for; find the switching value for this decision"
+  pancode-model-size: "large"
+  pancode-agents: "researcher oracle"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/deep-research"
+  pancode-audit: "pass"
 ---
 
 # Deep Research

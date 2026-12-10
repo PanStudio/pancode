@@ -1,28 +1,14 @@
 ---
 name: context-prime
 description: Orients a fresh session in a repository by loading the last handoff, git state, the project constitution, and active-work signals before acting. Not for writing the handoff; use context-handoff.
-triggers:
-  - prime this repository
-  - catch me up
-  - where were we
-  - get up to speed
-  - resume repository work after a break
-version: 0.4.5
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - find
-  - git
-  - context
-  - code_nav
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/context/context-prime
-  audit: pass
-  model-size: any
+allowed-tools: read grep ls find git context code_nav ask_user
+metadata:
+  pancode-triggers: "prime this repository; catch me up; where were we; get up to speed; resume repository work after a break"
+  pancode-model-size: "any"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/context/context-prime"
+  pancode-audit: "pass"
 ---
 
 # Context Prime

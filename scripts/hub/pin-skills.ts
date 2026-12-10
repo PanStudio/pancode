@@ -15,9 +15,9 @@
  *
  * Malformed frontmatter is a hard failure in both modes: a skill file whose
  * YAML cannot be parsed must never be silently pinned under its folder name.
- * The catalog publishing contract (hub/packs/skills/README.md) is enforced here too:
- * every catalog skill must carry the required publication frontmatter with
- * `audit: pass`.
+ * The catalog publishing contract (hub/_authoring/templates/skill/README.md) is
+ * enforced here too: every catalog skill must carry the required publication
+ * metadata with `pancode-audit: "pass"`.
  */
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -28,13 +28,12 @@ import { ALL_TOOL_NAMES, isMcpToolName } from "../../src/core/tool-names.js";
 import { splitToolList } from "../../src/domains/hub/common-loader.js";
 import { SKILL_BODY_LINE_BUDGET } from "../../src/domains/hub/skills/authoring-check.js";
 import { normalizedSkillHash } from "../../src/domains/hub/skills/content-hash.js";
+import { metadataField, skillMetadata, skillTriggers } from "../../src/domains/hub/skills/skill-metadata.js";
 
-/** Top-level frontmatter every published catalog skill must carry (hub/packs/skills/README.md). */
-const REQUIRED_CORE_KEYS = ["name", "description", "version", "license"] as const;
-/** Keys required inside the reserved nested `pancode:` block (hub/packs/skills/README.md). */
-const REQUIRED_PANCODE_KEYS = ["registry-id", "source-url"] as const;
-/** Tool-surface keys whose values must name PanCode tools in canonical spelling. */
-const TOOL_SURFACE_KEYS = ["allowed-tools", "disallowed-tools"] as const;
+/** Top-level frontmatter every published catalog skill must carry (hub/_authoring/templates/skill/README.md). */
+const REQUIRED_CORE_KEYS = ["name", "description", "license"] as const;
+/** `metadata` keys every published catalog skill must carry. */
+const REQUIRED_METADATA_KEYS = ["pancode-registry-id", "pancode-source-url"] as const;
 const PANCODE_TOOL_NAMES = new Set<string>(ALL_TOOL_NAMES);
 
 interface PinSkillsOptions {
@@ -63,12 +62,12 @@ interface PinEntry {
 /** A pin entry plus the fields the published marketplace index carries. */
 interface CatalogEntry extends PinEntry {
 	description: string;
-	/** `pancode.source-url`: the maintained source for this skill's publication record. */
+	/** `metadata.pancode-source-url`: the maintained source for this skill's publication record. */
 	sourceUrl: string;
 	audit: string;
 	/** Catalog category folder, or null in a flat catalog. */
 	category: string | null;
-	/** Trigger phrases from frontmatter `triggers`, published for promotion matching. */
+	/** Trigger phrases from `metadata.pancode-triggers`, published for promotion matching. */
 	triggers: string[] | null;
 }
 
@@ -91,21 +90,6 @@ function collectPackageDirs(dir: string, rel: string): string[] {
 }
 
 /**
- * Frontmatter tool-surface entries, in either spelling the loader accepts.
- * Returns null when the key is absent, so "declared nothing" and "declared an
- * empty list" stay distinguishable.
- */
-function toolSurfaceEntries(value: unknown): string[] | null {
-	if (typeof value === "string") {
-		return splitToolList(value);
-	}
-	if (Array.isArray(value)) {
-		return value.map((entry) => (typeof entry === "string" ? entry.trim() : String(entry)));
-	}
-	return null;
-}
-
-/**
  * Catalog `allowed-tools` must name PanCode tools in canonical lowercase spelling.
  *
  * Not style enforcement. Claude Code reads the same key with the opposite
@@ -117,12 +101,19 @@ function toolSurfaceEntries(value: unknown): string[] | null {
  * auto-approve Bash in Claude Code for anyone who installed the skill. See
  * hub/packs/skills/README.md, "Claude Code interop".
  */
-function toolSurfaceErrors(skillPath: string, fm: Record<string, unknown>): string[] {
+function toolSurfaceErrors(skillPath: string, fm: Record<string, unknown>, metadata: Record<string, string>): string[] {
 	const errors: string[] = [];
-	for (const key of TOOL_SURFACE_KEYS) {
-		const declared = toolSurfaceEntries(fm[key]);
-		if (declared === null) continue;
-		for (const entry of declared) {
+	const surfaces: Array<[string, unknown]> = [
+		["allowed-tools", fm["allowed-tools"]],
+		["pancode-disallowed-tools", metadata["pancode-disallowed-tools"]],
+	];
+	for (const [key, value] of surfaces) {
+		if (value === undefined) continue;
+		if (typeof value !== "string") {
+			errors.push(`${skillPath}: ${key} must be one space-separated string`);
+			continue;
+		}
+		for (const entry of splitToolList(value)) {
 			// A full MCP capability name (`mcp_<id>__<tool>`) is PanCode's own spelling;
 			// Claude Code names MCP tools `mcp__<server>__<tool>`, so it stays inert there.
 			if (PANCODE_TOOL_NAMES.has(entry) || isMcpToolName(entry)) continue;
@@ -161,13 +152,8 @@ function collectEntries(catalogDir: string): { entries: CatalogEntry[]; errors: 
 			continue;
 		}
 		let name = path.basename(relPath);
-		let version: string | null = null;
 		if (typeof fm.name === "string" && fm.name.trim().length > 0) {
 			name = fm.name.trim();
-		}
-		const fmVersion = fm.version ?? (fm.metadata as Record<string, unknown> | undefined)?.version;
-		if (typeof fmVersion === "string" && fmVersion.trim().length > 0) {
-			version = fmVersion.trim();
 		}
 		for (const key of REQUIRED_CORE_KEYS) {
 			const value = fm[key];
@@ -175,35 +161,25 @@ function collectEntries(catalogDir: string): { entries: CatalogEntry[]; errors: 
 				errors.push(`${skillPath}: missing required catalog frontmatter "${key}"`);
 			}
 		}
-		const pancode =
-			fm.pancode !== null && typeof fm.pancode === "object" && !Array.isArray(fm.pancode)
-				? (fm.pancode as Record<string, unknown>)
-				: null;
-		let sourceUrl = "";
-		if (!pancode) {
-			errors.push(`${skillPath}: missing the required nested "pancode:" frontmatter block`);
-		} else {
-			for (const key of REQUIRED_PANCODE_KEYS) {
-				const value = pancode[key];
-				if (typeof value !== "string" || value.trim().length === 0) {
-					errors.push(`${skillPath}: missing required catalog frontmatter "pancode.${key}"`);
-				}
+		const metadata = skillMetadata(fm);
+		for (const key of REQUIRED_METADATA_KEYS) {
+			if (metadataField(metadata, key) === undefined) {
+				errors.push(`${skillPath}: missing required catalog metadata "${key}"`);
 			}
-			if (pancode.audit !== "pass") {
-				errors.push(
-					`${skillPath}: catalog skills must carry "audit: pass" under pancode: (found ${JSON.stringify(pancode.audit ?? null)})`,
-				);
-			}
-			if (typeof pancode["source-url"] === "string") {
-				sourceUrl = pancode["source-url"].trim();
-			}
-			// The published index installs from this URL, so a skill that moved
-			// between categories without its source-url following would publish a
-			// pointer at its old location: `pancode skills install <name>` would then
-			// fetch a path the repository no longer has.
-			if (sourceUrl.length > 0 && !sourceUrl.replace(/\/+$/, "").endsWith(`/${relPath}`)) {
-				errors.push(`${skillPath}: pancode.source-url does not end with the catalog path "${relPath}": ${sourceUrl}`);
-			}
+		}
+		const audit = metadataField(metadata, "pancode-audit");
+		if (audit !== "pass") {
+			errors.push(
+				`${skillPath}: catalog skills must carry metadata pancode-audit: "pass" (found ${JSON.stringify(audit ?? null)})`,
+			);
+		}
+		const sourceUrl = metadataField(metadata, "pancode-source-url") ?? "";
+		// The published index installs from this URL, so a skill that moved
+		// between categories without its source-url following would publish a
+		// pointer at its old location: `pancode skills install <name>` would then
+		// fetch a path the repository no longer has.
+		if (sourceUrl.length > 0 && !sourceUrl.replace(/\/+$/, "").endsWith(`/${relPath}`)) {
+			errors.push(`${skillPath}: pancode-source-url does not end with the catalog path "${relPath}": ${sourceUrl}`);
 		}
 		// An unquoted description containing " #" is silently cut at the # by the
 		// YAML parser (a plain-scalar comment), so the published index and the
@@ -214,29 +190,20 @@ function collectEntries(catalogDir: string): { entries: CatalogEntry[]; errors: 
 			errors.push(`${skillPath}: unquoted description contains " #", which YAML truncates as a comment; quote it`);
 		}
 		let triggers: string[] | null = null;
-		if (fm.triggers !== undefined) {
-			if (
-				!Array.isArray(fm.triggers) ||
-				fm.triggers.length === 0 ||
-				fm.triggers.some((trigger) => typeof trigger !== "string" || trigger.trim().length === 0)
-			) {
-				errors.push(`${skillPath}: optional frontmatter "triggers" must be a non-empty list of non-empty strings`);
-			} else {
-				triggers = fm.triggers.map((trigger) => (trigger as string).trim());
+		if (metadata["pancode-triggers"] !== undefined) {
+			triggers = skillTriggers(metadata);
+			if (triggers.length === 0) {
+				errors.push(`${skillPath}: metadata "pancode-triggers" must hold at least one phrase`);
+				triggers = null;
 			}
 		}
-		errors.push(...toolSurfaceErrors(skillPath, fm));
-		// The manifest version is what an installed copy compares; a SKILL.md that
-		// disagrees would tell the model and the published index something else.
+		errors.push(...toolSurfaceErrors(skillPath, fm, metadata));
+		// The package version lives only in plugin.json; it is what an installed copy compares.
 		const manifestPath = path.join(catalogDir, relPath, "plugin.json");
-		if (existsSync(manifestPath)) {
-			const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: unknown };
-			if (manifest.version !== version) {
-				errors.push(
-					`${skillPath}: frontmatter version ${JSON.stringify(version)} differs from plugin.json version ${JSON.stringify(manifest.version)}`,
-				);
-			}
-		}
+		const manifestVersion = existsSync(manifestPath)
+			? (JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: unknown }).version
+			: undefined;
+		const version = typeof manifestVersion === "string" ? manifestVersion : null;
 		// skill-authoring's sprawl rule, held here because a rule the catalog only
 		// states is one 13 of its 34 skills had quietly outgrown.
 		const bodyLines = raw.slice(fmMatch[0].length).trim().split(/\r?\n/).length;
@@ -253,7 +220,7 @@ function collectEntries(catalogDir: string): { entries: CatalogEntry[]; errors: 
 			sha256: normalizedSkillHash(raw),
 			description: typeof fm.description === "string" ? fm.description.trim() : "",
 			sourceUrl,
-			audit: typeof pancode?.audit === "string" ? pancode.audit : "unknown",
+			audit: audit ?? "unknown",
 			category: category === "." ? null : category,
 			triggers,
 		});
