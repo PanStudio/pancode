@@ -113,9 +113,13 @@ export function agentRole(id: string, wants: RoleWant): RoleSpec {
 	return role(id, "agents", wants, ["chat"], { tools: true });
 }
 
-/** The table keys that can route a role, most specific first. */
+/**
+ * The table keys that can route a role, most specific first. `embed` and `decide` answer only to their own name: `side`
+ * names a chat model, which cannot embed and would make every typed decision a model call.
+ */
 export function routeKeys(spec: RoleSpec): string[] {
 	if (spec.group === "main") return ["main"];
+	if (spec.id === "embed" || spec.id === "decide") return [spec.id];
 	if (spec.group === "side") return [spec.id, "side"];
 	return [spec.id, `agents.${spec.wants}`, "agents"];
 }

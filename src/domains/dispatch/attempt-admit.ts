@@ -108,6 +108,8 @@ export function routeValidationProjection(
 		// Set by the argument parser from the caller's own pins; a model must
 		// not be able to free a sealed route.
 		routeFree,
+		// Written by the retry path from the attempts that ran.
+		routeTried,
 		...raw
 	} = request;
 	const awaitingEnvelope =
@@ -170,6 +172,7 @@ export function routeValidationProjection(
 			...(inheritedPermitAllowance !== undefined ? { inheritedPermitAllowance: { ...inheritedPermitAllowance } } : {}),
 			...(mainGrantRoute !== undefined ? { mainGrantRoute: { ...mainGrantRoute } } : {}),
 			...(routeFree !== undefined ? { routeFree } : {}),
+			...(routeTried !== undefined ? { routeTried } : {}),
 			...(awaitingEnvelope ? { failover: "approved" as const } : {}),
 		}),
 	};
@@ -198,13 +201,13 @@ export function openAttemptAdmission(
 	preparation?: DispatchPreparationOptions,
 	settlement?: BatchVerificationGate,
 ) {
-	const { agents, getEffectiveSettings, getProtectedArtifactState, now } = rt.core;
+	const { agents, getEffectiveSettings, getProtectedArtifactState, now, providers } = rt.core;
 
 	const hostRun = preparation?.hostRun;
 	const requestedAt = new Date(now()).toISOString();
 	const timing: RunPhaseMarks = { requestedAt };
 	const settings = getEffectiveSettings();
-	req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass, {
+	req = withAcpDelegationRoute(req, settings, providers, agents.get(req.agentId)?.latencyClass, {
 		hostId: req.host ?? "local",
 		samplesFor: rt.core.routeObserver.snapshot().samplesFor,
 	});

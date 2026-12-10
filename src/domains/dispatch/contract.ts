@@ -244,6 +244,8 @@ export interface DispatchRequest extends JobSpec {
 	 * by the argument parser and dropped under an authenticated approval; absent means pinned.
 	 */
 	routeFree?: true;
+	/** The targets this request's earlier attempts ran on, so a retry never returns to one. Set only by the retry path. */
+	routeTried?: ReadonlyArray<{ connection: string; model: string }>;
 }
 
 /**
