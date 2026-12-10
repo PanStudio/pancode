@@ -20,6 +20,7 @@ import {
 	routeKeys,
 	SIDE_ROLES,
 } from "../../src/core/routes.js";
+import { resolveSideRoute } from "../../src/domains/providers/cold-route.js";
 
 function side(id: string): RoleSpec {
 	const spec = SIDE_ROLES.find((entry) => entry.id === id);
@@ -262,5 +263,43 @@ describe("routes", () => {
 			rows.filter((row) => row.group === "agents").map((row) => row.role),
 			["scout", "reviewer", "architect"],
 		);
+	});
+
+	it("resolveSideRoute skips a side target with tools:false for comms and walks to main", () => {
+		const mainConn = { id: "mainc", runtime: "openai-compat", url: "http://127.0.0.1:1", defaultModel: "big" };
+		const sideConn = { id: "sidec", runtime: "openai-compat", url: "http://127.0.0.1:2", defaultModel: "tiny" };
+		const caps = { chat: true, tools: true, vision: false, reasoning: false, fim: false, structuredOutputs: "none" };
+		const rt = { id: "openai-compat", defaultCapabilities: caps };
+		const providers = {
+			list: () => [
+				{
+					connection: mainConn,
+					runtime: rt,
+					available: true,
+					health: { status: "up" },
+					capabilities: caps,
+					probeModelCapabilities: { big: { tools: true } },
+				},
+				{
+					connection: sideConn,
+					runtime: rt,
+					available: true,
+					health: { status: "up" },
+					capabilities: { ...caps, tools: false },
+					probeModelCapabilities: { tiny: { tools: false } },
+				},
+			],
+			getConnection: (id: string) => (id === "mainc" ? mainConn : id === "sidec" ? sideConn : null),
+			getRuntime: () => rt,
+		};
+		const settings = { connections: [mainConn, sideConn], routes: { main: "mainc/big", side: "sidec/tiny" } };
+		attachRouteLayers(settings, [buildRouteLayer("user", settings.routes), layer("default", { comms: "main" })]);
+		const res = resolveSideRoute(providers as never, settings as never, "comms", { announce: false });
+		strictEqual(res.status, "routed");
+		deepStrictEqual(
+			res.targets.map((t) => `${t.target.connection}/${t.model}`),
+			["mainc/big"],
+		);
+		ok(res.resolution.steps.some((s) => s.target === "sidec/tiny" && s.skipped?.includes("does not support tools")));
 	});
 });

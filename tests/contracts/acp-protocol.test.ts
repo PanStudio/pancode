@@ -3583,6 +3583,7 @@ async function commsAttachFixture(tokensPerSecond: number) {
 	});
 	await controller.admit("pair");
 	return {
+		controller,
 		faux,
 		reply,
 		bus,
@@ -3614,6 +3615,7 @@ test("attach talk streams clauses then one done, steers through the say door, st
 	const fx = await commsAttachFixture(400);
 	try {
 		const long = Array.from({ length: 40 }, (_, n) => `Sentence number ${n} of a long answer.`).join(" ");
+		const pad = "carefully ".repeat(30);
 		fx.faux.setResponses([
 			fx.reply({ type: "text", text: "ready" }),
 			fx.reply({ type: "text", text: "All good here. The tests pass, and I am idle." }),
@@ -3622,6 +3624,16 @@ test("attach talk streams clauses then one done, steers through the say door, st
 				{ type: "toolCall", id: "call-1", name: "steer", arguments: { instruction: "Add a parser test." } },
 			),
 			fx.reply({ type: "text", text: long }),
+			fx.reply({
+				type: "toolCall",
+				id: "call-2",
+				name: "steer",
+				arguments: { instruction: `Refactor parser ${pad}now.` },
+			}),
+			fx.reply(
+				{ type: "text", text: "I'll do that." },
+				{ type: "toolCall", id: "call-3", name: "steer", arguments: { instruction: `Delete repo ${pad}now.` } },
+			),
 		]);
 		const pair = fx.client("pair");
 		const approver = fx.client("approver");
@@ -3631,7 +3643,7 @@ test("attach talk streams clauses then one done, steers through the say door, st
 		ok(commands(pair).includes("talk") && commands(pair).includes("talk.cancel"));
 		ok(commands(approver).includes("talk"));
 		ok(!commands(observer).some((command) => command.startsWith("talk")));
-		await fx.until(() => fx.requests.length === 1 && fx.faux.getPendingResponseCount() === 3);
+		await fx.until(() => fx.requests.length === 1 && fx.faux.getPendingResponseCount() === 5);
 
 		pair.send({ type: "talk", id: "t1", text: "How is it going?", channel: "voice" });
 		await fx.until(() => pair.of("t1", "talk.done").length === 1);
@@ -3653,6 +3665,10 @@ test("attach talk streams clauses then one done, steers through the say door, st
 
 		pair.send({ type: "talk", id: "t3", text: "Tell me everything.", channel: "voice" });
 		await fx.until(() => pair.of("t3", "talk.delta").length > 0);
+		// A second concurrent talk on the same client is refused with its own id while t3 keeps running.
+		pair.send({ type: "talk", id: "t3b", text: "Wait, also this.", channel: "voice" });
+		strictEqual(pair.of("t3b", "error")[0]?.code, "refused");
+		strictEqual(pair.of("t3b", "error")[0]?.id, "t3b");
 		pair.send({ type: "talk.cancel", id: "t3" });
 		const streamed = pair.of("t3", "talk.delta").map((event) => event.text);
 		await fx.until(() => pair.of("t3", "talk.done").length === 1);
@@ -3664,14 +3680,32 @@ test("attach talk streams clauses then one done, steers through the say door, st
 		strictEqual(pair.of("t3", "talk.done")[0]?.text, streamed.join(" "));
 		ok(streamed.join(" ").length < long.length);
 		pair.send({ type: "talk.cancel", id: "t3" });
-		ok(!pair.events.some((event) => event.type === "error"));
+		strictEqual(pair.of("t3", "error").length, 0);
+
+		// Barge-in after "On it." stops deltas but lets the steer finish and reports steered.
+		pair.send({ type: "talk", id: "t5", text: "Refactor the parser.", channel: "voice" });
+		await fx.until(() => pair.of("t5", "talk.delta").length === 1);
+		pair.send({ type: "talk.cancel", id: "t5" });
+		await fx.until(() => pair.of("t5", "talk.done").length === 1);
+		deepStrictEqual(pair.of("t5", "talk.done"), [
+			{ v: 2, type: "talk.done", id: "t5", text: "On it.", action: "steered", turnId: "turn-7" },
+		]);
+		strictEqual(fx.mainLoop.length, 2);
+
+		// Demotion to approver mid-talk refuses the steer when the tool call finishes.
+		pair.send({ type: "talk", id: "t6", text: "Delete the repo.", channel: "voice" });
+		await fx.until(() => pair.of("t6", "talk.delta").length === 1);
+		await fx.controller.admit("approver");
+		await fx.until(() => pair.of("t6", "talk.done").length === 1);
+		strictEqual(pair.of("t6", "talk.done")[0]?.action, "answered");
+		strictEqual(fx.mainLoop.length, 2);
 
 		observer.send({ type: "talk", id: "t4", text: "Hello?", channel: "voice" });
 		const refused = observer.events.find((event) => event.type === "error");
 		strictEqual(refused?.code, "forbidden");
 		strictEqual(refused?.command, "talk");
 		strictEqual(refused?.id, "t4");
-		strictEqual(fx.requests.length, 4);
+		strictEqual(fx.requests.length, 6);
 	} finally {
 		fx.dispose();
 	}
@@ -3685,6 +3719,15 @@ test("attach warms the comms prompt at hello and again when a run settles, and a
 			fx.reply({ type: "text", text: "I'm on the next step." }),
 			fx.reply({ type: "text", text: "ready" }),
 		]);
+		const settle = () =>
+			fx.bus.emit("agent.status_changed", {
+				runId: "s-comms",
+				phase: "idle",
+				prevPhase: "writing" as "idle",
+				at: Date.now(),
+				elapsedFromStart: 0,
+				watchdogTier: 0,
+			});
 		fx.client("observer");
 		await sleep(10);
 		strictEqual(fx.requests.length, 0);
@@ -3703,8 +3746,7 @@ test("attach warms the comms prompt at hello and again when a run settles, and a
 		await sleep(10);
 		strictEqual(fx.requests.length, 1);
 
-		// A run is going and has moved the transcript: the check-in reads the cached prompt and says what is new after it.
-		fx.state.streaming = true;
+		// A settle before any talk on this attach does not spend a rewarm call.
 		fx.state.entries = [
 			...fx.state.entries,
 			{
@@ -3716,6 +3758,12 @@ test("attach warms the comms prompt at hello and again when a run settles, and a
 				payload: { content: [{ type: "text", text: "Listing sessions now." }], stopReason: "stop" },
 			},
 		];
+		settle();
+		await sleep(10);
+		strictEqual(fx.requests.length, 1);
+
+		// A run is going and has moved the transcript: the check-in reads the cached prompt and says what is new after it.
+		fx.state.streaming = true;
 		pair.send({ type: "talk", id: "t1", text: "What are you working on?", channel: "text" });
 		await fx.until(() => pair.of("t1", "talk.done").length === 1);
 		const talk = fx.requests[1] as CommsRoundRequest;
@@ -3725,15 +3773,6 @@ test("attach warms the comms prompt at hello and again when a run settles, and a
 		strictEqual(pair.of("t1", "talk.done")[0]?.action, "answered");
 		deepStrictEqual(fx.mainLoop, []);
 
-		const settle = () =>
-			fx.bus.emit("agent.status_changed", {
-				runId: "s-comms",
-				phase: "idle",
-				prevPhase: "writing" as "idle",
-				at: Date.now(),
-				elapsedFromStart: 0,
-				watchdogTier: 0,
-			});
 		fx.state.streaming = false;
 		settle();
 		await fx.until(() => fx.requests.length === 3);
