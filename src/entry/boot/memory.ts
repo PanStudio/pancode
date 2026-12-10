@@ -207,19 +207,6 @@ export function wireBootMemory(input: BootMemoryInput) {
 				cwd: memoryWorkspaceRoot(),
 				currentSessionId: session?.current()?.id ?? null,
 			}),
-		client: createBackgroundMemoryRouting(
-			providers,
-			() => cells.effectiveSettingsForDispatch?.(),
-			bus,
-			admitMemoryFlow,
-			false,
-			backgroundSessionSpendUsd,
-			backgroundCallJournal,
-		),
-		settings: () => {
-			const memory = cells.effectiveSettingsForDispatch?.().context.memory ?? memorySettings;
-			return { maxTokens: memory.maxOutputTokens, timeoutMs: memory.timeoutMs };
-		},
 		workspaceRoot: memoryWorkspaceRoot,
 		telemetry: historyReviews.telemetry,
 		onStateChange: guardianState.publish,

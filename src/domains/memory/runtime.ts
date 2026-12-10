@@ -33,7 +33,8 @@ import type {
 } from "./contract.js";
 import type { MemoryGuardian, MemoryGuardianDeps } from "./guardian.js";
 import { createMemoryGuardian } from "./guardian.js";
-import { type CompletedLessonSource, recordReviewedHistoryCalls } from "./history-review.js";
+import { createHistoryMiner, type HistoryMinerClient, type MemoryGuardianHistoryTask } from "./history-miner.js";
+import { type CompletedLessonSource, type HistoryReviewSource, recordReviewedHistoryCalls } from "./history-review.js";
 import type {
 	MemoryInterventionDeps,
 	MemoryInterventionRegistration,
@@ -42,6 +43,7 @@ import type {
 import { createMemoryInterventionRegistration } from "./intervention.js";
 import { type HistoryFiling, type HistoryLessons, MemoryLessonFeedback } from "./lesson-feedback.js";
 import { createKeptLessonSource, type KeptLesson, MemoryDeliveryGate, projectKeptLesson } from "./lesson-projection.js";
+import type { TaskMemoryTelemetrySink } from "./memory-events.js";
 import { fileFixNote, type MemoryNoteArgs, type MemoryNoteWritten, writeAgentNote } from "./notes.js";
 import type { MemoryObservationEvent } from "./observation-events.js";
 import { observationEvent, observationTracing, traceObservation } from "./observation-events.js";
@@ -121,6 +123,7 @@ interface MemoryRuntimeInfrastructure {
 	client: {
 		getModelClient(): TaskMemoryModelClient | null;
 		getDedicatedModelClient?(): TaskMemoryModelClient | null;
+		getFallbackModelClient?(): TaskMemoryModelClient | null;
 		getModelMaxTokens(max: number): number;
 		backgroundEndpointBusy(): boolean;
 	};
@@ -132,12 +135,13 @@ interface MemoryRuntimeInfrastructure {
 	diagnostic?(line: string): void;
 }
 
-/** Composition supplies scheduling infrastructure; memory supplies its own lesson queries and filing. */
-type MemoryGuardianInfrastructure = Omit<
-	MemoryGuardianDeps,
-	"observations" | "getKeptLessons" | "onHistoryLessons" | "historyMining"
-> &
-	Partial<Pick<MemoryGuardianDeps, "getKeptLessons" | "onHistoryLessons">>;
+/** Composition supplies scheduling infrastructure; memory owns its history miner, lesson queries and filing. */
+type MemoryGuardianInfrastructure = Omit<MemoryGuardianDeps, "observations" | "history"> & {
+	historySource(): HistoryReviewSource | null;
+	workspaceRoot(): string;
+	telemetry?: TaskMemoryTelemetrySink;
+	onHistoryLessons?: (input: HistoryLessons) => Promise<HistoryFiling | undefined> | HistoryFiling | undefined;
+};
 
 /** Composition supplies routing and delivery infrastructure; memory owns its lesson queries and outcome handlers. */
 type MemoryInterventionInfrastructure = Omit<
@@ -226,6 +230,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	};
 	#registration: MemoryInterventionRegistration | null = null;
 	#guardian: MemoryGuardian | null = null;
+	#historyMiner: MemoryGuardianHistoryTask | null = null;
+	#activeClassifyCalls = 0;
 	#infrastructure: MemoryRuntimeInfrastructure | null = null;
 	#batches: SessionObservation[] = [];
 	#loadedScope: string | null = null;
@@ -346,15 +352,39 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		cwd: (): string => this.#cwd(),
 		modelClient: (): TaskMemoryModelClient | null => {
 			const client = this.#infrastructure?.client;
-			if (!client || client.backgroundEndpointBusy()) return null;
-			return client.getModelClient();
+			if (!client) return null;
+			this.#historyMiner?.preempt();
+			if (client.backgroundEndpointBusy()) return null;
+			return this.#guardInteractiveSideClient(client.getModelClient());
 		},
 		dedicatedModelClient: (): TaskMemoryModelClient | null => {
 			const client = this.#infrastructure?.client;
 			if (!client) return null;
-			return client.getDedicatedModelClient?.() ?? null;
+			this.#historyMiner?.preempt();
+			return this.#guardInteractiveSideClient(client.getDedicatedModelClient?.() ?? null);
 		},
 	};
+
+	/**
+	 * Track active interactive classification calls (`memory.classify`: session
+	 * titles and operator statement classification) and preempt any lower-priority
+	 * history mining so single-slot endpoints stay uncontended.
+	 */
+	#guardInteractiveSideClient(client: TaskMemoryModelClient | null): TaskMemoryModelClient | null {
+		if (client === null) return null;
+		return {
+			...client,
+			complete: async (request) => {
+				this.#activeClassifyCalls += 1;
+				this.#historyMiner?.preempt();
+				try {
+					return await client.complete(request);
+				} finally {
+					this.#activeClassifyCalls = Math.max(0, this.#activeClassifyCalls - 1);
+				}
+			},
+		};
+	}
 
 	#requireDataDir(): string {
 		const dataDir = this.#infrastructure?.dataDir?.();
@@ -615,13 +645,34 @@ export class MemoryRuntime implements MemoryObservationCommands {
 
 	startGuardian(deps: MemoryGuardianInfrastructure): MemoryGuardian {
 		if (this.#guardian) throw new Error("memory guardian already bound");
-		this.#guardian = createMemoryGuardian({
+		const { historySource, workspaceRoot, telemetry, onHistoryLessons, ...guardianDeps } = deps;
+		const sharedClient: HistoryMinerClient = {
+			getModelClient: () => this.#infrastructure?.client.getModelClient() ?? null,
+			getFallbackModelClient: () => this.#infrastructure?.client.getFallbackModelClient?.() ?? null,
+			getModelMaxTokens: (configured) => this.#infrastructure?.client.getModelMaxTokens(configured) ?? configured,
+			backgroundEndpointBusy: () => this.#infrastructure?.client.backgroundEndpointBusy() ?? false,
+		};
+		this.#historyMiner = createHistoryMiner({
+			enabled: () =>
+				this.#infrastructure?.settings().enabled === true && this.#infrastructure.settings().surfaces.history === "on",
+			dataDir: () => this.#infrastructure?.dataDir?.() ?? null,
+			workspaceRoot,
+			historySource,
+			client: sharedClient,
+			settings: () => {
+				const live = this.#infrastructure?.settings();
+				return { maxTokens: live?.maxOutputTokens ?? 2000, timeoutMs: live?.timeoutMs ?? 60_000 };
+			},
 			getKeptLessons: () => this.keptLessons(),
-			onHistoryLessons: (input) => this.#fileHistory(input),
-			// Read on every step: a settings change wakes the guardian, which then mines or parks.
-			historyMining: () => this.#infrastructure?.settings().surfaces.history === "on",
-			...deps,
+			sideRoleBusy: () => this.#activeClassifyCalls > 0 || this.#controller !== null,
+			onHistoryLessons: onHistoryLessons ?? ((input) => this.#fileHistory(input)),
+			onHistoryObservations: (inputs) => this.#feedback.observeHistoryHeld(inputs),
+			...(telemetry === undefined ? {} : { telemetry }),
+		});
+		this.#guardian = createMemoryGuardian({
+			...guardianDeps,
 			observations: this,
+			history: this.#historyMiner,
 		});
 		return this.#guardian;
 	}

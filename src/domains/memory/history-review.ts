@@ -30,8 +30,16 @@ import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import type { SessionEntry } from "../session/index.js";
 import type { SessionLedgerStat } from "../session/related-ledgers.js";
 import { sessionLedgersForRoots } from "../session/related-ledgers.js";
-import { atWorkspaceRoot, commandSegments, successfulShellReceipt } from "./command-evidence.js";
+import {
+	atWorkspaceRoot,
+	commandSegment,
+	commandSegments,
+	successfulShellReceipt,
+	verifyReceiptCommand,
+	verifyRunPassed,
+} from "./command-evidence.js";
 import { recordObservedRead, repositoryRelativePath } from "./lesson-evidence.js";
+import { exercisesWork } from "./notes.js";
 import { observationDigest } from "./observations.js";
 import { relatedRepositoryRoots } from "./operations.js";
 import { entriesBeforeMemoryOff, isMemoryOffEntry } from "./recording-marker.js";
@@ -54,6 +62,8 @@ export interface CommandRun {
 	readonly ok: boolean;
 	/** First diagnostic line of a failed run; empty for a success. */
 	readonly diagnostic: string;
+	/** Monotonic workspace-mutation epoch when this command ran, used for sound option-fix pairing. */
+	readonly workspaceEpoch?: number;
 }
 
 /** Reuse history's evidence renderer for one completed task, including process-to-process resume. */
@@ -110,6 +120,7 @@ function renderCompletedLessonSource(entries: readonly SessionEntry[], root: str
 	let worthwhile = false;
 	let sourceReads = 0;
 	let chars = 0;
+	let workspaceEpoch = 0;
 	for (let index = 0; index < entries.length; index++) {
 		const entry = entries[index];
 		if (!entry) continue;
@@ -118,8 +129,10 @@ function renderCompletedLessonSource(entries: readonly SessionEntry[], root: str
 		if (rendered.resolves !== null) calls.delete(rendered.resolves);
 		let full = false;
 		for (const item of rendered.items) {
+			if (item.mutatedWorkspace && item.runs.length === 0) workspaceEpoch += 1;
 			// Receipts are evidence whether or not their line fits the model's excerpt.
-			commandRuns.push(...item.runs);
+			for (const run of item.runs) commandRuns.push({ ...run, workspaceEpoch });
+			if (item.mutatedWorkspace && item.runs.length > 0) workspaceEpoch += 1;
 			for (const form of item.succeeded) succeededCommands.add(form);
 			full ||= chars + item.line.length > 4000;
 			if (full) continue;
@@ -128,7 +141,7 @@ function renderCompletedLessonSource(entries: readonly SessionEntry[], root: str
 			refs.push(entry.turnId);
 			if (item.callId !== null) callIds.push(item.callId);
 			if (item.read !== null) recordObservedRead(observedReads, item.read.path, item.read.excerpt);
-			if (item.worthReview === "command") worthwhile = true;
+			if (item.worthReview === "command" || item.nonTrivialCommand) worthwhile = true;
 			if (item.worthReview === "source") sourceReads++;
 		}
 	}
@@ -154,24 +167,38 @@ function renderCompletedLessonSource(entries: readonly SessionEntry[], root: str
 export function recordReviewedHistoryCalls(stateDir: string, cwd: string, callIds: readonly string[]): void {
 	const repositoryKey = relatedRepositoryRoots(cwd)?.repository.key ?? null;
 	if (repositoryKey === null || callIds.length === 0) return;
-	const path = historyReviewCursorPath(stateDir);
+	updateRepositoryCursors(historyReviewCursorPath(stateDir), repositoryKey, (current) => {
+		const known = new Set(current.seenCalls);
+		return {
+			sessions: current.sessions,
+			seenCalls: [...current.seenCalls, ...callIds.filter((id) => !known.has(id))],
+		};
+	});
+}
+
+function updateRepositoryCursors(
+	path: string,
+	repositoryKey: string,
+	mutate: (current: RepositoryCursors) => RepositoryCursors | null,
+): RepositoryCursors | null {
 	try {
-		withStateFileLockSync(
+		return withStateFileLockSync(
 			path,
 			() => {
 				const file = readCursorFile(path) ?? { version: CURSOR_FILE_VERSION, repositories: {} };
 				const current = readRepositoryCursors(path, repositoryKey) ?? { sessions: {}, seenCalls: [] };
-				const known = new Set(current.seenCalls);
-				file.repositories[repositoryKey] = boundCursors({
-					sessions: current.sessions,
-					seenCalls: [...current.seenCalls, ...callIds.filter((id) => !known.has(id))],
-				});
+				const next = mutate(current);
+				if (next === null) return null;
+				const bounded = boundCursors(next);
+				file.repositories[repositoryKey] = bounded;
 				safeResourceWrite(path, `${JSON.stringify(file)}\n`);
+				return bounded;
 			},
 			{ timeoutMs: 100 },
 		);
 	} catch {
-		// An optimization only: a lost write costs one repeated review.
+		// Cursors are an optimization: a lost write costs one repeated review, never correctness.
+		return null;
 	}
 }
 
@@ -235,6 +262,10 @@ export interface HistoryReviewSlice {
 	observedReads: ReadonlyMap<string, ReadonlyArray<string>>;
 	/** Exact shell commands the excerpt ran, in order, with their receipts. */
 	commandRuns?: ReadonlyArray<CommandRun>;
+	/** Whether any shell or verify call in the excerpt failed (discovery / trap signal). */
+	hasFailure?: boolean;
+	/** Whether the excerpt saw a verify call that reported a gap or verdict. */
+	hadVerify?: boolean;
 	/** Applied by `commit` once the excerpt was actually reviewed. */
 	readonly advance: { key: string; cursor: SessionCursor; seenCalls: string[] };
 }
@@ -298,23 +329,9 @@ export function createHistoryReviewSource(input: {
 	};
 	const persist = (): void => {
 		if (repositoryKey === null || cursors === null) return;
-		try {
-			withStateFileLockSync(
-				path,
-				() => {
-					const file = readCursorFile(path) ?? { version: CURSOR_FILE_VERSION, repositories: {} };
-					const disk = readRepositoryCursors(path, repositoryKey);
-					const merged = disk === null || cursors === null ? cursors : mergeCursors(disk, cursors, ledgerIdentity);
-					if (merged === null) return;
-					cursors = merged;
-					file.repositories[repositoryKey] = boundCursors(merged);
-					safeResourceWrite(path, `${JSON.stringify(file)}\n`);
-				},
-				{ timeoutMs: 100 },
-			);
-		} catch {
-			// Cursors are an optimization: a lost write costs one repeated review, never correctness.
-		}
+		const local = cursors;
+		const merged = updateRepositoryCursors(path, repositoryKey, (disk) => mergeCursors(disk, local, ledgerIdentity));
+		if (merged !== null) cursors = merged;
 	};
 	// The bytes of the last window read, so consecutive slices of one ledger read
 	// only what they have not seen and are charged only for that.
@@ -421,6 +438,8 @@ export function createHistoryReviewSource(input: {
 								succeededCommands: read.succeededCommands,
 								observedReads: read.observedReads,
 								commandRuns: read.commandRuns,
+								hasFailure: read.hasFailure,
+								hadVerify: read.hadVerify,
 								advance: {
 									key: ledger.key,
 									cursor: {
@@ -524,6 +543,8 @@ interface SliceRead {
 	text: string;
 	useful: boolean;
 	restricted: boolean;
+	hasFailure: boolean;
+	hadVerify: boolean;
 	callIds: string[];
 	succeededCommands: Set<string>;
 	observedReads: Map<string, string[]>;
@@ -550,6 +571,8 @@ function readSlice(
 		text: "",
 		useful: false,
 		restricted: false,
+		hasFailure: false,
+		hadVerify: false,
 		callIds: [],
 		succeededCommands: new Set(),
 		observedReads: new Map(),
@@ -593,6 +616,9 @@ function readSlice(
 	let step = 0;
 	let commandWorth = false;
 	let sourceReads = 0;
+	let hasFailure = false;
+	let hadVerify = false;
+	let workspaceEpoch = 0;
 	let endOffset = offset;
 	let stoppedByChars = false;
 	let needsWider = false;
@@ -609,6 +635,8 @@ function readSlice(
 				text: rendered.join("\n"),
 				useful: commandWorth || sourceReads >= SOURCE_READS_WORTH_REVIEW,
 				restricted: true,
+				hasFailure,
+				hadVerify,
 				callIds,
 				succeededCommands,
 				observedReads,
@@ -632,14 +660,21 @@ function readSlice(
 			}
 			for (const item of rendering.items) {
 				if (item.callId !== null) callIds.push(item.callId);
+				if (item.mutatedWorkspace && item.runs.length === 0) workspaceEpoch += 1;
 				if (item.line.length > 0) {
 					step += item.counted ? 1 : 0;
 					rendered.push(item.counted ? `${step}. ${item.line}` : item.line);
 					chars += item.line.length + 1;
 				}
 				for (const form of item.succeeded) succeededCommands.add(form);
-				commandRuns.push(...item.runs);
+				for (const run of item.runs) {
+					commandRuns.push({ ...run, workspaceEpoch });
+					if (!run.ok) hasFailure = true;
+				}
+				if (item.mutatedWorkspace && item.runs.length > 0) workspaceEpoch += 1;
 				if (item.read !== null) recordObservedRead(observedReads, item.read.path, item.read.excerpt);
+				if (item.hadFailure) hasFailure = true;
+				if (item.hadVerify) hadVerify = true;
 				if (item.worthReview === "command") commandWorth = true;
 				else if (item.worthReview === "source") sourceReads += 1;
 			}
@@ -672,6 +707,8 @@ function readSlice(
 		text: rendered.join("\n"),
 		useful: commandWorth || sourceReads >= SOURCE_READS_WORTH_REVIEW,
 		restricted: false,
+		hasFailure,
+		hadVerify,
 		needsWider,
 		callIds,
 		succeededCommands,
@@ -704,14 +741,65 @@ interface RenderedItem {
 	succeeded: readonly string[];
 	/** A successful read's repository-relative path and the excerpt shown for it, for source evidence. */
 	read: { path: string; excerpt: string } | null;
-	/** `command` for a non-trivial shell command, `source` for a successful source read, else null. */
+	/** `command` for a groundable succeeded command, `source` for a substantive Read excerpt, else null. */
 	worthReview: "command" | "source" | null;
+	/** Any non-trivial shell/verify command (including redacted ones); kept for completedLessonSource compatibility. */
+	nonTrivialCommand?: boolean;
+	/** Whether this settled call could have changed workspace files between a failed and fixed command. */
+	mutatedWorkspace?: boolean;
+	hadFailure?: boolean;
+	hadVerify?: boolean;
 	/** Exact shell commands and their receipts; empty for anything else or a command shown inexactly. */
 	runs: readonly CommandRun[];
 }
 
 /** Source reads that make a stretch worth review on their own, without a shell command. */
 const SOURCE_READS_WORTH_REVIEW = 2;
+/** Shortest Read excerpt worth treating as source evidence (matches `LESSON_QUOTE_MIN_CHARS`). */
+const READ_EVIDENCE_MIN_CHARS = 12;
+const WORKSPACE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
+	ToolNames.Write,
+	ToolNames.Edit,
+	ToolNames.Dispatch,
+	ToolNames.FleetTransfer,
+	ToolNames.RunScript,
+]);
+const READONLY_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
+	"status",
+	"diff",
+	"log",
+	"show",
+	"branch",
+	"rev-parse",
+	"remote",
+	"describe",
+	"tag",
+]);
+const MUTATING_SHELL_PATTERN =
+	/(?:^|[;&|]\s*)(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|patch|tee|truncate|install)\b|(?:^|[^0-9&])>(?!&|\s*\/dev\/null)|\bsed\s+(?:-[a-zA-Z]*i|--in-place)\b|\bgit\s+(?:checkout|switch|restore|reset|clean|apply|am|cherry-pick|merge|rebase|pull|stash|revert)\b/u;
+
+function mutatesWorkspace(
+	name: string,
+	args: Record<string, unknown>,
+	command: string | null,
+	failed: boolean,
+): boolean {
+	if (failed) return false;
+	if (WORKSPACE_MUTATING_TOOLS.has(name)) return true;
+	if (name === ToolNames.Git) {
+		const sub =
+			typeof args.subcommand === "string" ? args.subcommand : typeof args.action === "string" ? args.action : "";
+		return !READONLY_GIT_SUBCOMMANDS.has(sub.trim());
+	}
+	return command !== null && MUTATING_SHELL_PATTERN.test(command);
+}
+
+function hasGroundableCommand(forms: readonly string[], root: string): boolean {
+	return forms.some((form) => {
+		const segment = commandSegment(form, root);
+		return segment !== null && exercisesWork(segment);
+	});
+}
 
 function renderEntry(
 	entry: Record<string, unknown>,
@@ -790,7 +878,9 @@ function renderOutcome(
 	root: string,
 ): RenderedItem {
 	const details = record(result.details);
-	const command = name === ToolNames.Bash && typeof args.command === "string" ? args.command : null;
+	const bashCommand = name === ToolNames.Bash && typeof args.command === "string" ? args.command : null;
+	const verifyCommand = name === ToolNames.Verify ? verifyReceiptCommand(details, root) : null;
+	const command = bashCommand ?? verifyCommand;
 	if (command === null) {
 		const detail = typeof args.path === "string" ? args.path : typeof args.pattern === "string" ? args.pattern : "";
 		// Repository-relative, as the lesson prompt asks: an absolute checkout path is
@@ -808,13 +898,18 @@ function renderOutcome(
 				? shortText(redactForMemoryRoute(resultText(result).split("\n")[0] ?? ""), DIAGNOSTIC_MAX_CHARS)
 				: "";
 		const excerpt = path === null ? verdict : shortText(redactForMemoryRoute(resultText(result)), READ_EXCERPT_MAX_CHARS);
+		const read = path === null || excerpt.length === 0 ? null : { path, excerpt };
 		return {
 			line: `${label}${failed ? " FAILED" : ""}${excerpt ? ` => ${excerpt}` : ""}`,
 			counted: true,
 			callId: id,
 			succeeded: [],
-			read: path === null || excerpt.length === 0 ? null : { path, excerpt },
-			worthReview: !failed && detail.length > 0 ? "source" : null,
+			read,
+			// Only genuine Read excerpts long enough to hold a verifiable quote count as source evidence.
+			worthReview: read !== null && read.excerpt.trim().length >= READ_EVIDENCE_MIN_CHARS ? "source" : null,
+			mutatedWorkspace: mutatesWorkspace(name, args, null, failed),
+			hadFailure: failed && name === ToolNames.Verify,
+			hadVerify: name === ToolNames.Verify,
 			runs: [],
 		};
 	}
@@ -824,16 +919,17 @@ function renderOutcome(
 	// else proves no form: redacted text is not what ran and grounds no lesson.
 	const exact = redacted === command && !/[\r\n]/u.test(command) && command.length <= COMMAND_MAX_CHARS;
 	const shown = exact ? command : shortText(redacted, COMMAND_MAX_CHARS);
-	// The same receipt the live guardian accepts: the shell tool's own success
-	// outcome and a zero exit it reported.
-	const succeeded = successfulShellReceipt(!failed, details);
-	const worthReview = TRIVIAL_COMMAND.test(command.trim()) ? null : "command";
+	// Parity with live intervention: verify receipts use `verifyRunPassed`, bash uses `successfulShellReceipt`.
+	const succeeded =
+		verifyCommand !== null ? verifyRunPassed(!failed, details) : successfulShellReceipt(!failed, details);
+	const nonTrivialCommand = !TRIVIAL_COMMAND.test(command.trim());
+	const mutated = mutatesWorkspace(name, args, command, !succeeded);
 	if (succeeded) {
 		// The exact command and each segment it vouches for, as the shell ran
 		// them: exit 0 from a pure `&&` chain run from the root proves every
 		// segment finished with exit 0. A call whose own cwd is not the root
 		// proves no form; evidence identity is read from these texts again.
-		const cwd = typeof args.cwd === "string" ? args.cwd : undefined;
+		const cwd = verifyCommand !== null ? undefined : typeof args.cwd === "string" ? args.cwd : undefined;
 		const forms =
 			exact && atWorkspaceRoot(root, cwd)
 				? [...new Set([command, ...commandSegments(command, root, cwd).map((segment) => segment.text)])]
@@ -844,19 +940,27 @@ function renderOutcome(
 			callId: id,
 			succeeded: forms,
 			read: null,
-			worthReview,
+			worthReview: nonTrivialCommand && hasGroundableCommand(forms, root) ? "command" : null,
+			nonTrivialCommand,
+			mutatedWorkspace: mutated,
+			hadVerify: verifyCommand !== null,
 			runs: forms.map((form) => ({ command: form, ok: true, diagnostic: "" })),
 		};
 	}
 	const failure = shortText(redactForMemoryRoute(diagnostic(result)), DIAGNOSTIC_MAX_CHARS);
+	const launched = verifyCommand === null || details.launched !== false;
 	return {
 		line: `FAILED: ${shown} => ${failure}`,
 		counted: true,
 		callId: id,
 		succeeded: [],
 		read: null,
-		worthReview,
-		runs: exact ? [{ command, ok: false, diagnostic: failure }] : [],
+		// A lone failure with no succeeded receipt cannot ground a lesson on its own.
+		worthReview: null,
+		nonTrivialCommand,
+		hadFailure: launched,
+		hadVerify: verifyCommand !== null,
+		runs: exact && launched ? [{ command, ok: false, diagnostic: failure }] : [],
 	};
 }
 
