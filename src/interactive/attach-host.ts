@@ -4,9 +4,12 @@
  * `/attach` in the terminal: the host end of an attached second terminal.
  *
  * Nothing listens until the operator runs `/attach observe|approve|pair`; the
- * word sets the highest role this session admits, and `/attach off` closes the
- * socket and drops every client. The ceiling lives in this process only: it is
- * not a setting and does not survive a session change, which closes attach.
+ * word sets the highest role this terminal admits, and `/attach off` closes the
+ * socket and drops every client. The ceiling lives in this process only and is
+ * not a setting. It is the terminal's, not one session's: a session change
+ * (`/resume`, `/new`, a fork) drops the clients of the session left and opens
+ * the socket again for the next session once it has an id, so a phone inbox
+ * keeps every terminal its operator opened.
  *
  * What each role reaches here is what the operator at this terminal already
  * has, through the same doors:
@@ -226,9 +229,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				plan: board.plan,
 				operatorTasks: board.operatorTasks,
 				workers: deps.dispatch?.snapshot().running ?? [],
-				jobs: (deps.jobs?.list() ?? [])
-					.filter((job) => job.owner.sessionId === id)
-					.map((job) => ({ state: job.state, running: job.active !== null })),
+				jobs: (deps.jobs?.list() ?? []).filter((job) => job.owner.sessionId === id).map((job) => ({ state: job.state })),
 				approval: card === null ? null : attachApprovalView(card),
 			});
 		},
@@ -249,7 +250,11 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	const unsubscribers = [
 		deps.bus.subscribe("agent.status_changed", (payload) => {
 			lastPhase = payload.phase;
-			if (open === null) return;
+			if (open === null) {
+				// A session that had no id when the terminal moved to it has one once its first turn runs.
+				follow();
+				return;
+			}
 			refresh();
 			open.host.publish({ type: "status", status: { phase: lastPhase } });
 			if (lastPhase !== "idle" && lastPhase !== "ended") return;
@@ -289,11 +294,20 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			if (payload !== null) open.host.publish({ type: "event", kind: "job.changed", payload: { ...payload } });
 		}),
 	);
+	/** The session the socket last served; the ceiling follows the terminal to the next one. */
+	let left: string | null = null;
 	const sessionLeft = (): void => {
 		if (open === null) return;
-		ceiling = null;
-		stop("the host left this session");
-		deps.notice("info", "attach closed: this terminal left the session it was open for; run /attach again to reopen");
+		left = open.sessionId;
+		stop("the host moved to another session; attach to that one");
+		follow();
+	};
+	const follow = (): void => {
+		const id = sessionId();
+		if (ceiling === null || open !== null || opening || disposed || id === null || id === left) return;
+		void controller
+			.admit(ceiling)
+			.then((outcome) => deps.notice(outcome.level === "error" ? "warn" : "info", outcome.text));
 	};
 	unsubscribers.push(deps.bus.subscribe("session.parked", sessionLeft));
 	unsubscribers.push(deps.bus.subscribe("session.reattached", sessionLeft));
@@ -303,7 +317,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	const command = (id: string, role: AttachRole): string =>
 		`pancode session attach ${id}${role === "observer" ? "" : ` --role ${role}`}`;
 
-	return {
+	const controller: AttachController = {
 		async admit(role) {
 			if (disposed) return { level: "error", text: "attach is unavailable while the terminal shuts down" };
 			if (role === null) {
@@ -370,8 +384,10 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			}
 		},
 		status() {
+			if (ceiling !== null && open === null)
+				return `attach admits up to ${ceiling} and opens once this session has an id (after its first message). /attach off stops it`;
 			if (open === null || ceiling === null)
-				return "attach is off. /attach observe, /attach approve or /attach pair opens it for this session";
+				return "attach is off. /attach observe, /attach approve or /attach pair opens it for this terminal";
 			const clients = open.host.presence();
 			const listing =
 				clients.length === 0
@@ -389,4 +405,5 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			consentListeners.clear();
 		},
 	};
+	return controller;
 }

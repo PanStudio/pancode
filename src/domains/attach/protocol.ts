@@ -322,13 +322,17 @@ function clip(text: string): string {
 		: `${text.slice(0, ATTACH_BLOCK_TEXT_MAX)}\n… ${text.length - ATTACH_BLOCK_TEXT_MAX} more characters`;
 }
 
+/** The host reminders a request opens with; the model reads them, an attached client reads the operator's words. */
+const LEADING_REMINDERS = /^(?:<system-reminder>\n[\s\S]*?\n<\/system-reminder>(?:\n\n|$))+/u;
+
 /** A transcript block bounded for the wire. */
 export function attachBlock(block: AttachBlock): AttachBlock {
 	switch (block.kind) {
 		case "tool":
 			return { ...block, args: clip(block.args) };
-		case "note":
 		case "request":
+			return { ...block, text: clip(block.text.replace(LEADING_REMINDERS, "")) };
+		case "note":
 		case "response":
 		case "result":
 			return { ...block, text: clip(block.text) };

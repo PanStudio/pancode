@@ -7,7 +7,8 @@
  * The client renders plain text, one event at a time, and needs no TUI. Lines
  * the person types are messages for the session (sent only by a pair client);
  * a line that starts with `:` is a client command: `:approve [id]`, `:deny
- * [id]`, `:quit`. With exactly one card open the id may be left out.
+ * [id]`, `:brief`, `:ask <question>`, `:interrupt`, `:quit`. With exactly one
+ * card open the id may be left out. The host refuses what the role may not send.
  */
 
 import {
@@ -94,10 +95,10 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 		case "hello": {
 			const hint =
 				event.role === "observer"
-					? "watching; :quit leaves"
+					? "watching; :brief for a status; :quit leaves"
 					: event.role === "approver"
-						? ":approve / :deny answer a card; :quit leaves"
-						: "type to message the session; :approve / :deny answer a card; :quit leaves";
+						? ":approve / :deny answer a card; :brief, :ask <question>; :quit leaves"
+						: "type to message the session; :approve / :deny answer a card; :brief, :ask, :interrupt; :quit leaves";
 			return [`attached to session ${event.sessionId ?? "(none yet)"} as ${event.clientId}, ${event.role}: ${hint}`];
 		}
 		case "role":
@@ -163,7 +164,13 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	}
 	const [verb = "", id, ...rest] = text.slice(1).trim().split(/\s+/u);
 	if (verb === "quit" || verb === "q") return { quit: true };
-	if (verb !== "approve" && verb !== "deny") return { problem: "client commands are :approve [id], :deny [id], :quit" };
+	if (verb === "brief" || verb === "interrupt") return { command: { type: verb } };
+	if (verb === "ask") {
+		const question = text.slice(1).trim().slice(verb.length).trim();
+		return question.length > 0 ? { command: { type: "ask", question } } : { problem: ":ask takes a question" };
+	}
+	if (verb !== "approve" && verb !== "deny")
+		return { problem: "client commands are :approve [id], :deny [id], :brief, :ask <question>, :interrupt, :quit" };
 	if (rest.length > 0) return { problem: `:${verb} takes one request id` };
 	if (view.role !== "approver" && view.role !== "pair")
 		return { problem: `${view.role ?? "a client not yet attached"} cannot answer a card` };
