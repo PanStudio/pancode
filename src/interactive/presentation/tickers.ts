@@ -4,6 +4,7 @@
 /** The presentation's tickers stage: the footer and workspace refresh tickers, the silence row, and teardown. */
 
 import { performance } from "node:perf_hooks";
+import { mainRoute } from "../../core/route-layers.js";
 import { dockTop } from "../dock.js";
 import type { PresentationTickerHandle } from "../interactive-presentation.js";
 import { continuousMotionAllowed, continuousStepMs, motionClockFor } from "../motion.js";
@@ -101,7 +102,10 @@ export function createPresentationTickers(
 	// A minute of silence on a model call earns a transcript row that outlives the rail's escalation (F8).
 	const silenceRow = createSilenceTranscriptRow({
 		append: (render, isLive) => chatPanel.appendReplayBlock((width) => render(width), isLive),
-		modelName: (status) => modelNickname(status.modelRequest?.modelId ?? deps.getSettings?.().chat?.model),
+		modelName: (status) => {
+			const settings = deps.getSettings?.();
+			return modelNickname(status.modelRequest?.modelId ?? (settings ? mainRoute(settings)?.model : null));
+		},
 	});
 	let lastActivitySecond = -1;
 	// The loop chip repaints when its painted form would change: a coarse wait moves in 20% steps, not every second.

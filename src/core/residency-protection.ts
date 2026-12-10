@@ -7,13 +7,14 @@
  */
 
 import type { PancodeSettings } from "./config.js";
-import { presetRoute, sideRoute, WORKER_SLOTS } from "./presets.js";
+import { agentsRoute, mainRoute, routeLayersOf, routeOf } from "./route-layers.js";
+import { SIDE_ROLES } from "./routes.js";
 
 /**
  * Which plane of the operator's configuration references a model:
  *   - `chat`: the orchestrator model, the one the interactive session talks to.
  *   - `memory`: the background plane for proactive task memory.
- *   - `worker`: the worker default or a worker slot of the active preset.
+ *   - `worker`: the worker default or any configured agent route.
  *   - `connection-default`: a connection's `defaultModel`, the fallback any session picks up.
  */
 export type ResidencyRole = "chat" | "memory" | "worker" | "connection-default";
@@ -35,10 +36,21 @@ export function protectedResidencyModels(settings: PancodeSettings): ProtectedMo
 		if (!trimmed || byId.has(trimmed)) return;
 		byId.set(trimmed, role);
 	};
-	add(settings.chat.model, "chat");
-	add(sideRoute(settings, "memory").model, "memory");
-	add(settings.fleet.default.model, "worker");
-	for (const slot of WORKER_SLOTS) add(presetRoute(settings, slot)?.model, "worker");
+	add(mainRoute(settings)?.model, "chat");
+	add(routeOf(settings, "memory").targets[0]?.model, "memory");
+	add(agentsRoute(settings).target?.model, "worker");
+	const sideIds = new Set(SIDE_ROLES.map((spec) => spec.id));
+	for (const layer of routeLayersOf(settings)) {
+		const tables = layer.set ? [layer.table, layer.set.table] : [layer.table];
+		for (const table of tables) {
+			for (const [key, entry] of Object.entries(table.routes)) {
+				if (key === "main" || key === "side" || sideIds.has(key)) continue;
+				for (const target of entry.to) {
+					if (target !== "main") add(target.model, "worker");
+				}
+			}
+		}
+	}
 	for (const connection of settings.connections) add(connection.defaultModel, "connection-default");
 	return [...byId].map(([modelId, role]) => ({ modelId, role }));
 }

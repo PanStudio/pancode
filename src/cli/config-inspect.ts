@@ -16,7 +16,6 @@
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { cwdHash } from "../core/cwd-hash.js";
-import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { pancodeProjectRoot, shadowedProjectRoots } from "../core/project-root.js";
 import { formatSettingsLayerIssue } from "../core/settings-layer-diagnostics.js";
@@ -148,13 +147,8 @@ function inspectSettings(cwd: string, graph: CustomizationGraph): void {
  * such as copilot-sdk, runs workers at another level (bt-20). Setup seeds only `version`, so the row lists only
  * when a layer really holds the key.
  */
-function settingNote(key: string, value: unknown): string | undefined {
-	if (key !== "fleet.default.thinkingLevel" || value !== "off") return undefined;
-	const builtIn =
-		value === DEFAULT_SETTINGS.fleet.default.thinkingLevel
-			? " off is also the built-in default, so removing the key keeps it."
-			: "";
-	return `workers run without thinking where their route allows it; a route that cannot turn thinking off runs at its default or lowest level, and the dispatch result names it in a route_warning.${builtIn}`;
+function settingNote(_key: string, _value: unknown): string | undefined {
+	return undefined;
 }
 
 function inspectPancodeMd(cwd: string, graph: CustomizationGraph): void {

@@ -336,7 +336,7 @@ export async function runHeadlessSurface(
 					}
 				: {}),
 			...(runCostCap !== null ? { costCap: { maxUsd: runCostCap.maxUsd, unpricedRoutes } } : {}),
-			getSessionHeader: () => printJsonSessionHeader(session?.current() ?? null, getCurrentSettings().chat),
+			getSessionHeader: () => printJsonSessionHeader(session?.current() ?? null, getCurrentSettings()),
 		});
 		unsubscribeInternalFault();
 		if (internalFault) {

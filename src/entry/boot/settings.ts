@@ -107,7 +107,6 @@ export function buildBootSettings(input: BootSettingsInput) {
 		getCurrentSettings,
 		bump: bumpSessionState,
 		persistCurrentThinkingLevel,
-		routeProvenance,
 		settingOrigin,
 		persistSavedMutation,
 		selectAtScope,
@@ -129,8 +128,11 @@ export function buildBootSettings(input: BootSettingsInput) {
 		startupOverrides,
 		sessionRouting,
 		routePins: {
-			route: [routeRequest?.connection, routeRequest?.model, routeRequest?.preset].some((pin) => pin !== undefined),
-			thinking: options.headless?.thinking !== undefined,
+			route:
+				routeRequest?.routes?.main !== undefined ||
+				routeRequest?.model !== undefined ||
+				routeRequest?.routeSet !== undefined,
+			thinking: routeRequest?.thinking !== undefined,
 		},
 		selectModel,
 		clampThinkingLevel,
@@ -148,7 +150,6 @@ export function buildBootSettings(input: BootSettingsInput) {
 		persistSavedMutation,
 		readAcpSafeSettings,
 		restoreResumedRoute,
-		routeProvenance,
 		routingGestures,
 		selectAtScope,
 		settingOrigin,

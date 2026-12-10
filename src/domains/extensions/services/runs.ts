@@ -20,8 +20,16 @@ import type {
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { canonicalizeRawPath } from "../../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
-import { isValidPresetName } from "../../../core/presets.js";
 import { runAnswersRefusal } from "../../../core/run-answers-file.js";
+
+const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
+const isValidRouteSetName = (name: string): boolean =>
+	ROUTE_SET_NAME_PATTERN.test(name) &&
+	name !== "use" &&
+	name !== "__proto__" &&
+	name !== "constructor" &&
+	name !== "prototype";
+
 import { runCommandVector, type SafeCommandResult } from "../../../core/safe-exec.js";
 import {
 	EXTENSION_RUN_DEPTH_ENV,
@@ -209,8 +217,11 @@ function clampRequest(request: ExtensionRunRequest, ceilings: ExtensionRunCeilin
 	const model = routed ? routeWord("model", request.model) : null;
 	let preset: string | null = null;
 	if (request.preset !== undefined) {
-		if (typeof request.preset !== "string" || !isValidPresetName(request.preset))
-			throw new ExtensionRunError("invalid", `runs.start: preset '${String(request.preset)}' is not a valid preset name`);
+		if (typeof request.preset !== "string" || !isValidRouteSetName(request.preset))
+			throw new ExtensionRunError(
+				"invalid",
+				`runs.start: preset '${String(request.preset)}' is not a valid route set name`,
+			);
 		preset = request.preset;
 	}
 	if (request.delegate !== undefined && request.delegate !== false)
@@ -461,8 +472,8 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 				"--cwd",
 				place.cwd,
 				...(run.delegate ? [] : ["--no-delegate"]),
-				...(run.preset !== null ? ["--preset", run.preset] : []),
-				...(run.connection !== null && run.model !== null ? ["--connection", run.connection, "--model", run.model] : []),
+				...(run.preset !== null ? ["--routes", run.preset] : []),
+				...(run.connection !== null && run.model !== null ? ["--route", `main=${run.connection}/${run.model}`] : []),
 				...(run.thinking !== null ? ["--thinking", run.thinking] : []),
 				...(answersPath !== null ? ["--answers", answersPath] : []),
 				"--timeout",

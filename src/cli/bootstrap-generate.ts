@@ -2,9 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
-import { agentRoute } from "../core/presets.js";
 import { isResponseSchemaRejection, UnsupportedResponseSchemaError } from "../core/response-schema.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { agentsRoute, mainRoute, routeOf, targetWithDefaultModel } from "../core/route-layers.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ConfigContract } from "../domains/config/contract.js";
 import { BOOTSTRAP_DEPTH_POLICY } from "../domains/context/bootstrap-evidence.js";
@@ -68,15 +67,14 @@ interface BootstrapRoute {
  * leaves the slot unset writes its handbook with it instead of a worker default nobody picked for the job.
  */
 export function resolveBootstrapRoute(settings: Readonly<PancodeSettings>): BootstrapRoute {
-	const slotted = agentRoute(settings, CONTEXT_BOOTSTRAP_AGENT_ID);
-	const routed = presetLeaves(settings);
-	const route = slotted.route
-		? { ...slotted.route, thinkingLevel: slotted.route.thinkingLevel ?? undefined }
-		: [routed.chat, routed.fleet.default].find((candidate) => Boolean(candidate?.connection));
+	const agentRes = routeOf(settings, CONTEXT_BOOTSTRAP_AGENT_ID);
+	const agentHead = agentRes.steps.find((step) => step.skipped === null);
+	const specific = agentHead && agentHead.key !== "agents" ? agentRes.targets[0] : undefined;
+	const resolvedSpecific = specific ? targetWithDefaultModel(settings, specific) : null;
+	const route = resolvedSpecific ?? mainRoute(settings) ?? agentsRoute(settings).target;
 	if (!route?.connection) {
 		throw new Error(
-			`bootstrap has no route: the active preset leaves slot ${slotted.slot} unset, chat has no connection and ` +
-				"fleet.default has no connection; set that slot in a preset or set fleet.default.connection or chat.connection",
+			"bootstrap has no route: neither context-bootstrap, main, nor agents has a configured connection; set routes.main or routes.agents",
 		);
 	}
 	return {

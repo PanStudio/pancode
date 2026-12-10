@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { PancodeSettings } from "../core/config.js";
 import { readSettings, updateSavedSettingsDocument } from "../core/config.js";
-import { type PresetBody, presetRoute, setActivePresetSlot } from "../core/presets.js";
+import { agentsRoute, mainRoute, routeOf, targetWithDefaultModel } from "../core/route-layers.js";
+import { formatRouteTarget } from "../core/routes.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
@@ -19,26 +19,16 @@ interface RouteSelectionIo {
 	warn: (text: string) => void;
 }
 
-// Effective settings resolve null to the connection default. Patch the saved
-// document directly so selecting inheritance stays null even after validation.
+// Patch user settings.yaml routes directly so choosing inheritance keeps only the connection id.
 function saveRoute(role: "chat" | "fleet" | "memory", connection: string | null, model: string | null): void {
+	const key = role === "chat" ? "main" : role === "fleet" ? "agents" : "memory";
 	updateSavedSettingsDocument((saved) => {
-		const document = saved as {
-			chat?: Record<string, unknown>;
-			fleet?: Record<string, unknown> & { default?: Record<string, unknown> };
-			presets?: PancodeSettings["presets"];
-		};
-		if (role === "chat") document.chat = { ...document.chat, connection, model };
-		else if (role === "fleet")
-			document.fleet = { ...document.fleet, default: { ...document.fleet?.default, connection, model } };
-		else {
-			// Memory's route is the active preset's memory slot; choosing the chat route unsets it.
-			const presets: PancodeSettings["presets"] = { use: null, ...document.presets };
-			const active = presets.use === null ? undefined : presets[presets.use];
-			if (connection !== null) setActivePresetSlot({ presets }, "memory", connection, model);
-			else if (isRecord(active)) delete (active as PresetBody).memory;
-			document.presets = presets;
-		}
+		const document: Record<string, unknown> = isRecord(saved) ? { ...saved } : {};
+		const routes: Record<string, unknown> = isRecord(document.routes) ? { ...document.routes } : {};
+		if (connection === null) delete routes[key];
+		else routes[key] = formatRouteTarget({ connection, model, thinkingLevel: null });
+		if (Object.keys(routes).length === 0) delete document.routes;
+		else document.routes = routes;
 		const validation = validateSettings(document);
 		if (validation.issues.length) throw new SettingsValidationError(validation.issues);
 		return document;
@@ -59,12 +49,15 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		io.warn("No eligible connections yet. Open Connections and add one first.");
 		return;
 	}
-	const memorySlot = presetRoute(settings, "memory");
+	const main = mainRoute(settings);
+	const agents = agentsRoute(settings).target;
+	const memFirst = routeOf(settings, "memory").targets[0];
+	const memorySlot = memFirst ? targetWithDefaultModel(settings, memFirst) : null;
 	const currentRoute =
 		role === "chat"
-			? settings.chat
+			? { connection: main?.connection ?? null, model: main?.model ?? null }
 			: role === "fleet"
-				? settings.fleet.default
+				? { connection: agents?.connection ?? null, model: agents?.model ?? null }
 				: { connection: memorySlot?.connection ?? null, model: memorySlot?.model ?? null };
 	const label = role === "chat" ? "Chat" : role === "fleet" ? "Fleet" : "Proactive memory";
 	const connectionOptions = connections.map((connection) => ({

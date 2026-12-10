@@ -3,7 +3,7 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import { settingsValuesEqual } from "../../core/config.js";
-import type { PresetBody, PresetSettings, PresetSlot } from "../../core/presets.js";
+import type { RouteSetRaw, RouteSetsRaw, RouteTableRaw } from "../../core/route-layers.js";
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import { formatControlValue } from "../../core/settings-controls.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -508,8 +508,8 @@ export interface PanCodeRoleDefinition {
 	readonly desiredClass: ModelClass;
 	/** Chat, memory, and compaction require an orchestrator-eligible HTTP runtime. */
 	readonly requiresChatRuntime: boolean;
-	/** The preset slot onboarding writes this role's route to. */
-	readonly slot: PresetSlot;
+	/** The route key onboarding writes this role's route to. */
+	readonly slot: string;
 }
 
 function roleDef(
@@ -517,25 +517,25 @@ function roleDef(
 	label: string,
 	desiredClass: ModelClass,
 	requiresChatRuntime: boolean,
-	slot: PresetSlot,
+	slot: string,
 ): PanCodeRoleDefinition {
 	return { id, label, desiredClass, requiresChatRuntime, slot };
 }
 
-/** Role mapping across PanCode's chat loop, side surfaces, and the built-in agents (their slots are `AGENT_SLOTS`). */
+/** Role mapping across PanCode's chat loop, side surfaces, and agents. */
 export const PANCODE_ROLE_DEFINITIONS: ReadonlyArray<PanCodeRoleDefinition> = [
-	roleDef("panos-chat", "Panos main chat", "opus-class", true, "chat"),
-	roleDef("critical-verdicts", "Critical safety and release verdicts", "opus-class", false, "critical"),
+	roleDef("panos-chat", "Panos main chat", "opus-class", true, "main"),
+	roleDef("critical-verdicts", "Critical safety and release verdicts", "opus-class", false, "agents.deep"),
 	roleDef(
 		"harness-mechanics",
 		"Shadow agents, context bootstrap, and harness mechanics",
 		"haiku-class",
 		false,
-		"harness",
+		"agents.fast",
 	),
 	roleDef("memory", "Proactive memory", "haiku-class", true, "memory"),
 	roleDef("portable-compaction", "Portable compaction", "haiku-class", true, "compaction"),
-	roleDef("workers", "Verifiers, testers, reviewers, and token-heavy workers", "sonnet-class", false, "workers"),
+	roleDef("workers", "Verifiers, testers, reviewers, and token-heavy workers", "sonnet-class", false, "agents"),
 	roleDef("architect", "Architect and serious work", "fable-class", false, "architect"),
 ];
 
@@ -824,10 +824,10 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 	return { ...base, roles };
 }
 
-/** Onboarding writes one leaf: the whole `presets` map, with the new preset named in `use`. */
-type RoleMapSettingsLeafPath = "presets";
+/** Onboarding writes `routeSets` (the new route set) and `routes` (activating it via `use`). */
+type RoleMapSettingsLeafPath = "routeSets" | "routes";
 
-type RoleMapSettingsSnapshot = Pick<PancodeSettings, "presets">;
+type RoleMapSettingsSnapshot = Pick<PancodeSettings, "routeSets" | "routes">;
 
 export interface SettingsLeafChange {
 	readonly path: RoleMapSettingsLeafPath;
@@ -846,13 +846,13 @@ interface CrossSubscriptionDiffProposal {
 }
 
 interface RoleMapSettingsDiff {
-	/** The preset edit, safe for one approval and apply. */
+	/** The route set edit, safe for one approval and apply. */
 	readonly changes: ReadonlyArray<SettingsLeafChange>;
 	/** Unapproved cross-subscription proposals kept out of `changes` so no cross-account route applies silently. */
 	readonly proposals: ReadonlyArray<CrossSubscriptionDiffProposal>;
 	/** Roles that remained unassigned with no eligible route. */
 	readonly unassigned: ReadonlyArray<{ readonly role: PanCodeRoleId; readonly reason: string }>;
-	readonly patch: { presets?: PresetSettings };
+	readonly patch: { routeSets?: RouteSetsRaw; routes?: RouteTableRaw };
 }
 
 interface BuildRoleMapDiffOptions {
@@ -867,33 +867,44 @@ export function servesFleetWorkersOnly(vendor: SubscriptionVendor): boolean {
 	return SUBSCRIPTION_MODEL_INDEX[vendor].eligibility === "fleet-workers";
 }
 
-/** The preset named for the primary seat, its slots replaced by the routes and every other slot and pin kept. */
+/** The route set named for the primary seat, its roles updated and activated via `routes.use`. */
 function buildChangesForRoutes(
-	presetName: string,
+	setName: string,
 	routes: Readonly<Partial<Record<PanCodeRoleId, RoleRoute>>>,
 	current: RoleMapSettingsSnapshot,
 ): { changes: SettingsLeafChange[]; patch: RoleMapSettingsDiff["patch"] } {
 	if (Object.keys(routes).length === 0) return { changes: [], patch: {} };
-	const existing = current.presets[presetName];
-	const preset: PresetBody = isRecord(existing) ? structuredClone(existing as PresetBody) : {};
+	const existing = current.routeSets[setName];
+	const body: RouteSetRaw = isRecord(existing) ? structuredClone(existing) : {};
 	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
 		const route = routes[roleDef.id];
-		if (route) preset[roleDef.slot] = `${route.connectionId}/${route.modelId}`;
+		if (route) body[roleDef.slot] = `${route.connectionId}/${route.modelId}`;
 	}
-	const next: PresetSettings = { ...structuredClone(current.presets), [presetName]: preset, use: presetName };
-	if (settingsValuesEqual(next, current.presets)) return { changes: [], patch: {} };
-	return {
-		changes: [
-			{
-				path: "presets",
-				value: JSON.stringify(next),
-				before: current.presets,
-				after: next,
-				preview: `presets: ${formatControlValue(current.presets)} -> ${formatControlValue(next)}`,
-			},
-		],
-		patch: { presets: next },
-	};
+	const nextSets: RouteSetsRaw = { ...structuredClone(current.routeSets), [setName]: body };
+	const nextRoutes: RouteTableRaw = { ...structuredClone(current.routes), use: setName };
+	const changes: SettingsLeafChange[] = [];
+	const patch: { routeSets?: RouteSetsRaw; routes?: RouteTableRaw } = {};
+	if (!settingsValuesEqual(nextSets, current.routeSets)) {
+		changes.push({
+			path: "routeSets",
+			value: JSON.stringify(nextSets),
+			before: current.routeSets,
+			after: nextSets,
+			preview: `routeSets: ${formatControlValue(current.routeSets)} -> ${formatControlValue(nextSets)}`,
+		});
+		patch.routeSets = nextSets;
+	}
+	if (!settingsValuesEqual(nextRoutes, current.routes)) {
+		changes.push({
+			path: "routes",
+			value: JSON.stringify(nextRoutes),
+			before: current.routes,
+			after: nextRoutes,
+			preview: `routes: ${formatControlValue(current.routes)} -> ${formatControlValue(nextRoutes)}`,
+		});
+		patch.routes = nextRoutes;
+	}
+	return { changes, patch };
 }
 
 /**
@@ -934,7 +945,10 @@ export function buildRoleMapSettingsDiff(
 	// `use` names the active preset, so a connection with that id gets a preset name of its own.
 	const presetName = plan.primaryConnectionId === "use" ? "use-preset" : plan.primaryConnectionId;
 	const { changes, patch } = buildChangesForRoutes(presetName, activeRoutes, currentSettings);
-	const afterActive = patch.presets ? { presets: patch.presets } : currentSettings;
+	const afterActive = {
+		routeSets: patch.routeSets ?? currentSettings.routeSets,
+		routes: patch.routes ?? currentSettings.routes,
+	};
 	const proposals: CrossSubscriptionDiffProposal[] = pendingProposals.map(({ role, proposal }) => ({
 		role,
 		proposal,

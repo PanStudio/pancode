@@ -8,8 +8,8 @@ import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { agentRoute, presetRoute, WORKER_SLOTS } from "../core/presets.js";
 import { keepConnectionOrigins } from "../core/project-connection-urls.js";
+import { agentsRoute, applyCallRoutes, mainRoute, routeOf } from "../core/route-layers.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
@@ -28,7 +28,6 @@ import { runtimeNotRegistered } from "../domains/providers/runtime-not-registere
 import { SessionCostCeilingError } from "../domains/scheduling/budget.js";
 import type { ImageContent } from "../engine/types.js";
 import type { HeadlessRunDeadline } from "../entry/boot-options.js";
-import { applyRouteOverlay } from "../entry/route-overlay.js";
 import { redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { FileReferenceError, readFileArgsAsync } from "../tools/file-references.js";
 import { isToolProfileName } from "../tools/profiles.js";
@@ -39,7 +38,7 @@ import { writeFrame } from "./modes/jsonl.js";
 import type { RunJsonAdmissionRefusedFrame, RunJsonAgentFrame } from "./modes/run-json-schema.js";
 import { RUN_JSON_SCHEMA_VERSION } from "./modes/run-json-schema.js";
 import { flushRawStdout, handleRunStdoutErrors, restoreStdout, takeOverStdout } from "./output-guard.js";
-import { explicitConnectionMissing, unknownPresetError } from "./route-validators.js";
+import { missingRouteConnectionError, unknownRouteSetError } from "./route-validators.js";
 import { loadScriptedAnswers } from "./run-answers.js";
 import {
 	completionExitCode,
@@ -133,8 +132,8 @@ export async function borrowHeadlessRoute(
 	let projectConnections: boolean;
 	try {
 		const layered = preloadedLayered ?? readStrictLayeredSettings(process.cwd());
-		// The routes the run will take: the active preset (`--preset`, else `presets.use`) over the saved leaves.
-		settings = applyRouteOverlay(layered.settings, preset !== undefined ? { preset } : undefined);
+		// The routes the run will take: the call-scope route set (`--routes`) over the saved layers.
+		settings = applyCallRoutes(layered.settings, preset !== undefined ? { routeSet: preset } : undefined);
 		// `connections` replaces wholesale across layers, so a project origin means every saved connection is the project's.
 		projectConnections = settingsSourceFor(layered.sources, "connections").startsWith("project");
 	} catch {
@@ -609,9 +608,14 @@ async function executeRunCommand(
 
 				const assembled = await assemblePrompt(parsed);
 				if (typeof assembled === "number") return assembled;
-				const presetError = parsed.preset === undefined ? null : unknownPresetError(parsed.preset);
-				if (presetError !== null) {
-					writeRunDiagnostic(`pancode run: ${presetError}\n`);
+				const setError = parsed.routeSet === undefined ? null : unknownRouteSetError(parsed.routeSet);
+				if (setError !== null) {
+					writeRunDiagnostic(`pancode run: ${setError}\n`);
+					return 2;
+				}
+				const routeConnError = parsed.routes === undefined ? null : missingRouteConnectionError(parsed.routes);
+				if (routeConnError !== null) {
+					writeRunDiagnostic(`pancode run: ${routeConnError}\n`);
 					return 2;
 				}
 
@@ -630,27 +634,30 @@ async function executeRunCommand(
 						writeLocalAnswer(preflight.display, parsed.json === true);
 						return 0;
 					}
-					// An explicit --connection override is a one-run connection; a missing id is an
-					// operator config error, not an assistant response. Reject it before the
-					// headless turn so the resolver diagnostic never streams to stdout as a
-					// message_end/agent_end assistant turn.
 					let startupLayered: LayeredSettings | undefined;
 					try {
 						startupLayered = readStrictLayeredSettings(process.cwd());
 					} catch {
 						// Unreadable or invalid settings keep the boot path's own diagnostic.
 					}
-					const borrowed = await borrowHeadlessRoute(parsed.connection, parsed.model, parsed.preset, startupLayered);
-					const presetRouted = (settings: PancodeSettings): PancodeSettings =>
-						applyRouteOverlay(settings, parsed.preset !== undefined ? { preset: parsed.preset } : undefined);
+					const callFlags = {
+						...(parsed.routes !== undefined ? { routes: parsed.routes } : {}),
+						...(parsed.routeSet !== undefined ? { routeSet: parsed.routeSet } : {}),
+						...(parsed.model !== undefined ? { model: parsed.model } : {}),
+						...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
+					};
+					const mainFlagTarget = parsed.routes?.main;
+					const mainFlagConn = mainFlagTarget ? mainFlagTarget.split("/")[0]?.split(":")[0] : undefined;
+					const borrowed = await borrowHeadlessRoute(mainFlagConn, parsed.model, parsed.routeSet, startupLayered);
+					const callRouted = (settings: PancodeSettings): PancodeSettings => applyCallRoutes(settings, callFlags);
 					if (typeof borrowed === "number") return borrowed;
 					if (borrowed !== null) process.stderr.write(`pancode run: ${borrowed.notice}\n`);
 					// --dry-run (CLI-L4): resolve and print, before any session, model call or --verify command.
 					if (parsed.dryRun === true) {
 						const { buildRunPlan, dryRunPricingRefusal, writeRunPlan } = await import("./run-plan.js");
-						// The same layered stack the real run boots from, so a trusted project's chat route is the one previewed.
+						// The same layered stack the real run boots from, so a trusted project's main route is the one previewed.
 						const settings =
-							borrowed?.settings ?? presetRouted((startupLayered ?? readStrictLayeredSettings(process.cwd())).settings);
+							borrowed?.settings ?? callRouted((startupLayered ?? readStrictLayeredSettings(process.cwd())).settings);
 						// CLI-P16: a run the require-priced preflight would refuse is refused here too, not previewed.
 						const pricing = await dryRunPricingRefusal(parsed, settings);
 						if (pricing !== undefined) {
@@ -664,24 +671,14 @@ async function executeRunCommand(
 						return writeRunPlan(parsed, shown);
 					}
 					// No route at all is a configuration refusal before any work: exit 2 under every output format.
-					if (borrowed === null && parsed.connection === undefined && startupLayered !== undefined) {
-						if (classifyDefaultConnection(presetRouted(startupLayered.settings)).kind === "no-connection") {
+					if (borrowed === null && startupLayered !== undefined) {
+						if (classifyDefaultConnection(callRouted(startupLayered.settings)).kind === "no-connection") {
 							writeRunDiagnostic(
-								"pancode run: not configured: no model connection is saved; run `pancode configure` or pass --connection <id>\n",
+								"pancode run: not configured: no model connection is saved; run `pancode configure` or pass --route main=<connection/model>\n",
 								"not_configured",
 							);
 							return 2;
 						}
-					}
-					if (
-						borrowed === null &&
-						parsed.connection !== undefined &&
-						(startupLayered !== undefined
-							? !startupLayered.settings.connections.some((connection) => connection.id === parsed.connection)
-							: explicitConnectionMissing(parsed.connection))
-					) {
-						writeRunDiagnostic(`pancode run: connection '${parsed.connection}' not found in settings.connections\n`);
-						return 2;
 					}
 					// The boot path's graph loads here, after every pre-boot refusal above has had its say.
 					const { runPancodeCommand } = await import("./pancode.js");
@@ -724,9 +721,9 @@ async function executeRunCommand(
 								...(assembled.workingContextPaths && assembled.workingContextPaths.length > 0
 									? { workingContextPaths: assembled.workingContextPaths }
 									: {}),
-								...(parsed.connection !== undefined ? { connection: parsed.connection } : {}),
+								...(parsed.routes !== undefined ? { routes: parsed.routes } : {}),
+								...(parsed.routeSet !== undefined ? { routeSet: parsed.routeSet } : {}),
 								...(parsed.model !== undefined ? { model: parsed.model } : {}),
-								...(parsed.preset !== undefined ? { preset: parsed.preset } : {}),
 								...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
 								...(parsed.autonomy !== undefined ? { autonomy: parsed.autonomy } : {}),
 								...(parsed.systemOne !== undefined ? { systemOne: parsed.systemOne } : {}),
@@ -881,15 +878,6 @@ async function runDispatch(
 		process.stderr.write(USAGE);
 		return 2;
 	}
-	for (const [flag, value] of [
-		["--slot", parsed.slot],
-		["--agent-runtime", parsed.agentRuntime],
-	] as const) {
-		if (parsed.connection && value)
-			process.stderr.write(
-				`pancode run: --connection ${parsed.connection} takes precedence; ${flag} ${value} will be ignored\n`,
-			);
-	}
 
 	// The dispatch graph loads after the usage checks above, in the order these were once static imports.
 	const { readDispatchScopeNotice } = await import("../core/dispatch-scope-notice.js");
@@ -933,15 +921,18 @@ async function runDispatch(
 		await host.stop({ exitCode: code });
 		return code;
 	};
-	effectiveSettings = applyRouteOverlay(
-		baseSettings,
-		parsed.preset !== undefined ? { preset: parsed.preset } : undefined,
-	);
-	keepConnectionOrigins(baseSettings.connections, effectiveSettings.connections);
+	const resolvedSettings = applyCallRoutes(baseSettings, {
+		...(parsed.routes !== undefined ? { routes: parsed.routes } : {}),
+		...(parsed.routeSet !== undefined ? { routeSet: parsed.routeSet } : {}),
+		...(parsed.model !== undefined ? { model: parsed.model } : {}),
+		...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
+	});
+	keepConnectionOrigins(baseSettings.connections, resolvedSettings.connections);
 	// D1: headless takes yolo only from --autonomy on the command line, and the
 	// parser rejects --autonomy with --agent, so this path never takes it. Pin
 	// the clone to default so a settings-file yolo cannot reach it either.
-	effectiveSettings.safety.autonomy = "default";
+	resolvedSettings.safety.autonomy = "default";
+	effectiveSettings = resolvedSettings;
 	if (!dispatch) {
 		writeRunDiagnostic("dispatch domain unavailable\n");
 		return await stopDomains(1);
@@ -953,22 +944,20 @@ async function runDispatch(
 			writeRunDiagnostic("pancode run: --api-key supplied but providers domain unavailable\n");
 			return await stopDomains(1);
 		}
-		const settings = effectiveSettings;
-		const slotConnectionId = agentRoute(settings, parsed.agentId, parsed.slot).route?.connection;
-		const runtimeByConnection = new Map(settings.connections.map(({ id, runtime }) => [id, runtime] as const));
+		const settings = resolvedSettings;
+		const agentTarget = routeOf(settings, parsed.agentId).targets[0];
 		const runtimeConnectionId = parsed.agentRuntime
-			? [settings.fleet?.default, ...WORKER_SLOTS.map((slot) => presetRoute(settings, slot))].find(
-					(profile) => profile?.connection && runtimeByConnection.get(profile.connection) === parsed.agentRuntime,
-				)?.connection
+			? settings.connections.find((entry) => entry.runtime === parsed.agentRuntime)?.id
 			: undefined;
 		const connectionId =
-			parsed.connection ??
-			slotConnectionId ??
+			agentTarget?.connection ??
 			runtimeConnectionId ??
-			settings.fleet?.default?.connection ??
-			settings.chat?.connection;
+			agentsRoute(settings).target?.connection ??
+			mainRoute(settings)?.connection;
 		if (!connectionId) {
-			writeRunDiagnostic("pancode run: --api-key supplied but no connection resolved; pass --connection <id>\n");
+			writeRunDiagnostic(
+				"pancode run: --api-key supplied but no connection resolved; pass --route <agent>=<conn/model>\n",
+			);
 			return await stopDomains(2);
 		}
 		const connection = providers.getConnection(connectionId);
@@ -1025,9 +1014,7 @@ async function runDispatch(
 		runAgents ? agentRoleFactsResolver((id: string) => runAgents.getSpec(id)) : undefined,
 	);
 	if (parsed.record === true) dispatchReq.record = true;
-	if (parsed.slot) dispatchReq.slot = parsed.slot;
 	if (parsed.agentRuntime) dispatchReq.workerRuntime = parsed.agentRuntime;
-	if (parsed.connection) dispatchReq.connection = parsed.connection;
 	if (parsed.model) dispatchReq.model = parsed.model;
 	if (parsed.thinking) dispatchReq.thinkingLevel = parsed.thinking;
 	if (parsed.continueRunId !== undefined) dispatchReq.continueRunId = parsed.continueRunId;
@@ -1041,8 +1028,7 @@ async function runDispatch(
 	if (parsed.maxCostUsd !== undefined)
 		dispatchReq.routingIntent = { ...defaultRoutingIntent(dispatchReq), maxCostUsd: parsed.maxCostUsd };
 	try {
-		const settings = effectiveSettings;
-		if (settings.integrations.hub?.trustProjectImports) {
+		if (resolvedSettings.integrations.hub?.trustProjectImports) {
 			dispatchReq.trustProjectCompatRoots = true;
 		}
 	} catch {
@@ -1054,11 +1040,9 @@ async function runDispatch(
 		memorySection = buildDispatchMemorySection({
 			dataDir: pancodeDataDir(),
 			cwd: process.cwd(),
-			settings: effectiveSettings,
+			settings: resolvedSettings,
 			route: {
 				agentId: parsed.agentId,
-				...(parsed.connection !== undefined ? { connection: parsed.connection } : {}),
-				...(parsed.slot !== undefined ? { slot: parsed.slot } : {}),
 				...(parsed.agentRuntime !== undefined ? { workerRuntime: parsed.agentRuntime } : {}),
 			},
 		});
@@ -1346,7 +1330,8 @@ function shadowStandInCommand(parsed: RunCliArgs, standIn: string): string {
 	const parts = ["pancode run", "--agent", standIn, "--read-only"];
 	if (parsed.cwd !== undefined) parts.push("--cwd", quote(parsed.cwd));
 	if (parsed.review !== undefined) parts.push("--review", quote(parsed.review));
-	if (parsed.connection !== undefined) parts.push("--connection", quote(parsed.connection));
+	for (const [role, target] of Object.entries(parsed.routes ?? {})) parts.push("--route", quote(`${role}=${target}`));
+	if (parsed.routeSet !== undefined) parts.push("--routes", quote(parsed.routeSet));
 	if (parsed.model !== undefined) parts.push("--model", quote(parsed.model));
 	if (parsed.thinking !== undefined) parts.push("--thinking", parsed.thinking);
 	parts.push('"<task>"');

@@ -13,7 +13,7 @@ import { codexAccountScope } from "../../core/codex-account.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
-import { sideRoute } from "../../core/presets.js";
+import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import type { MemorySurfaceId } from "../../core/side-surfaces.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
@@ -276,7 +276,22 @@ export function createBackgroundMemoryModelClient(
 		...(sessionSpendUsd === undefined ? {} : { sessionSpendUsd }),
 		...(sideShare === undefined ? {} : { sideShare }),
 	};
-	const memoryRoute = sideRoute(settings, "memory");
+	const memFirst = routeOf(settings, "memory").targets[0];
+	const memTarget = memFirst ? targetWithDefaultModel(settings, memFirst) : null;
+	const main = mainRoute(settings);
+	const memoryRoute = memTarget
+		? {
+				connection: memTarget.connection,
+				model: memTarget.model,
+				thinkingLevel: memTarget.thinkingLevel,
+				source: "slot" as const,
+			}
+		: {
+				connection: main?.connection ?? null,
+				model: main?.model ?? null,
+				thinkingLevel: null,
+				source: "chat" as const,
+			};
 	const configuredConnection = memoryRoute.connection?.trim();
 	const configuredModel = memoryRoute.model?.trim();
 	if (!configuredConnection || !configuredModel) return null;
@@ -301,8 +316,8 @@ export function createBackgroundMemoryModelClient(
 			throw error;
 		}
 	}
-	const chatConnection = settings.chat.connection?.trim();
-	const chatModel = settings.chat.model?.trim();
+	const chatConnection = main?.connection?.trim();
+	const chatModel = main?.model?.trim();
 	const sameRoute = configuredConnection === chatConnection && configuredModel === chatModel;
 	if (fallbackOnly && sameRoute) return null;
 	let fallbackReason: string | undefined;
@@ -407,10 +422,11 @@ function leastThinkingLevel(refined: ResolvedRuntimeConnection): ThinkingLevel {
 
 /** A bounded preparation capacity when no foreground actor budget exists. Never activates actor context. */
 export function memoryObservationCapacity(providers: ProvidersContract, settings: Readonly<PancodeSettings>): number {
-	const route = sideRoute(settings, "memory");
-	if (!route.connection || !route.model) return 0;
+	const first = routeOf(settings, "memory").targets[0];
+	const target = first ? targetWithDefaultModel(settings, first) : mainRoute(settings);
+	if (!target?.connection || !target.model) return 0;
 	try {
-		const { model } = prepareBackgroundMemoryModel(providers, route.connection, route.model);
+		const { model } = prepareBackgroundMemoryModel(providers, target.connection, target.model);
 		return Math.max(
 			0,
 			model.contextWindow -
@@ -964,16 +980,16 @@ export function createBackgroundMemoryRouting(
 		getDedicatedModelClient: (): TaskMemoryModelClient | null => {
 			const current = getSettings();
 			if (current === undefined || !current.context.memory.enabled) return null;
-			const memoryRoute = sideRoute(current, "memory");
-			if (memoryRoute.source !== "slot") return null;
-			const configuredConnection = memoryRoute.connection?.trim();
+			const first = routeOf(current, "memory").targets[0];
+			const memoryRoute = first ? targetWithDefaultModel(current, first) : null;
+			if (!memoryRoute) return null;
+			const configuredConnection = memoryRoute.connection.trim();
 			const configuredModel = memoryRoute.model?.trim();
 			if (!configuredConnection || !configuredModel) return null;
-			const chatConnection = current.chat.connection?.trim() || current.connections[0]?.id || "";
+			const main = mainRoute(current);
+			const chatConnection = main?.connection?.trim() || current.connections[0]?.id || "";
 			const chatModel =
-				current.chat.model?.trim() ||
-				current.connections.find((entry) => entry.id === chatConnection)?.defaultModel?.trim() ||
-				"";
+				main?.model?.trim() || current.connections.find((entry) => entry.id === chatConnection)?.defaultModel?.trim() || "";
 			if (configuredConnection === chatConnection && configuredModel === chatModel) return null;
 			const budget: BackgroundBudgetInputs = {
 				settings: current,
@@ -1032,6 +1048,7 @@ export function createBackgroundMemoryRouting(
 
 /** Memory is on and its route names both a connection and a model. */
 export function memoryRouteConfigured(settings: Readonly<PancodeSettings>): boolean {
-	const route = sideRoute(settings, "memory");
-	return settings.context.memory.enabled && Boolean(route.connection?.trim()) && Boolean(route.model?.trim());
+	const first = routeOf(settings, "memory").targets[0];
+	const route = first ? targetWithDefaultModel(settings, first) : mainRoute(settings);
+	return settings.context.memory.enabled && Boolean(route?.connection?.trim()) && Boolean(route?.model?.trim());
 }

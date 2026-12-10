@@ -3,7 +3,7 @@
 import { isColdRouteFailure } from "../../core/call-failure.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import type { SideCallAuth } from "../../core/oauth-retry.js";
-import { sideRoute } from "../../core/presets.js";
+import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import { pricingBasisFields } from "../../core/telemetry/pricing.js";
 import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
@@ -173,7 +173,23 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 
 	/** The active preset's triage slot, or the session's active runtime when the slot is unset; null when none can run. */
 	const resolveTriageModel = async (signal: AbortSignal): Promise<TriageModel | null> => {
-		const slot = sideRoute(deps.getSettings(), "triage");
+		const settings = deps.getSettings();
+		const triageFirst = routeOf(settings, "triage").targets[0];
+		const triageTarget = triageFirst ? targetWithDefaultModel(settings, triageFirst) : null;
+		const main = mainRoute(settings);
+		const slot = triageTarget
+			? {
+					connection: triageTarget.connection,
+					model: triageTarget.model,
+					thinkingLevel: triageTarget.thinkingLevel,
+					source: "slot" as const,
+				}
+			: {
+					connection: main?.connection ?? null,
+					model: main?.model ?? null,
+					thinkingLevel: null,
+					source: "chat" as const,
+				};
 		const level = slot.thinkingLevel ?? "off";
 		const runtime = state.runtime;
 		if (!runtime) return null;
@@ -282,10 +298,12 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 	/** The side-model round. It has its own deadline, so an ask that spent its bound before falling back does not end it. */
 	const runSideTriage = async (asked: ReadonlyArray<TriageEntry>): Promise<void> => {
 		if (!state.runtime) return;
-		const triage = deps.getSettings().chat.steering.triage;
-		const slot = sideRoute(deps.getSettings(), "triage");
-		const targetConnection = slot.source === "slot" ? slot.connection : state.runtime.connectionId;
-		const targetModel = slot.source === "slot" ? slot.model : state.runtime.wireModelId;
+		const settings = deps.getSettings();
+		const triage = settings.chat.steering.triage;
+		const triageFirst = routeOf(settings, "triage").targets[0];
+		const triageTarget = triageFirst ? targetWithDefaultModel(settings, triageFirst) : null;
+		const targetConnection = triageTarget ? triageTarget.connection : state.runtime.connectionId;
+		const targetModel = triageTarget ? triageTarget.model : state.runtime.wireModelId;
 		// A model the gateway may load for this round gets that time on top of the round's own budget.
 		const timeoutMs =
 			triage.timeoutMs + (targetModel !== null ? modelLoadAllowanceMs(deps.providers, targetConnection, targetModel) : 0);

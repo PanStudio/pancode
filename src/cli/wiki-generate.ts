@@ -7,7 +7,7 @@ import { loadDomains } from "../core/domain-loader.js";
 import { formatElapsed } from "../core/format-time.js";
 import { sha256Hex } from "../core/hash.js";
 import { asDirectoryPathBoundary } from "../core/path-boundary.js";
-import { agentRoute, isPresetSlot } from "../core/presets.js";
+import { agentsRoute, routeOf, targetWithDefaultModel } from "../core/route-layers.js";
 import { cloneRunToolBudgetEnvelope, formatEffectiveBudget } from "../core/run-budget-envelope.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import type { Fact, FactSum } from "../core/telemetry/fact.js";
@@ -1084,19 +1084,14 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		const providers = loaded.getContract("providers");
 		if (!config || !providers) return UNRESOLVED_DOCUMENTER_MODEL;
 		const settings = config.get();
-		const workers = settings.fleet;
-		// Keyed on the dispatched agent id and nothing else, because that is what dispatch
-		// reads. Another agent's slot here would record a model no dispatch ever ran.
-		const profile = agentRoute(
-			settings,
-			WIKI_AGENT_ID,
-			route.slot !== undefined && isPresetSlot(route.slot) ? route.slot : undefined,
-		).route;
+		const profileFirst = routeOf(settings, route.slot ?? WIKI_AGENT_ID).targets[0];
+		const profile = profileFirst ? targetWithDefaultModel(settings, profileFirst) : null;
+		const agentsDefault = agentsRoute(settings).target;
 		const connectionId =
-			route.connection ?? profile?.connection ?? workers?.default?.connection ?? settings.connections?.[0]?.id ?? null;
+			route.connection ?? profile?.connection ?? agentsDefault?.connection ?? settings.connections?.[0]?.id ?? null;
 		if (!connectionId) return UNRESOLVED_DOCUMENTER_MODEL;
 		const connection = providers.getConnection(connectionId);
-		const requestedModel = route.model ?? profile?.model ?? workers?.default?.model ?? connection?.defaultModel ?? null;
+		const requestedModel = route.model ?? profile?.model ?? agentsDefault?.model ?? connection?.defaultModel ?? null;
 		if (!requestedModel) return UNRESOLVED_DOCUMENTER_MODEL;
 		const status = providers.list().find((entry) => entry.connection.id === connectionId);
 		return status ? canonicalizeWireModelId(status, requestedModel) : requestedModel;

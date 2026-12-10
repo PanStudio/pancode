@@ -146,7 +146,7 @@ A session-only route, such as a model chosen for one session, lives in process m
 Routes: chat session, memory user, compaction =chat, fleet project.
 ```
 
-The four routes are `chat`, `memory`, `compaction` and `fleet`. Each source is `session` (applied to this session only and not saved), `user` (saved user settings), `project` (this workspace's `.pancode` settings), `built-in` (default), or `=chat` (unset, follows the chat route). A memory route that follows the chat route reads `memory =chat (no memory model set)`. `context(scope="settings")` reports the same `source` on `routing.chat`, `routing.memory`, `routing.compaction` and `routing.fleetDefault`, plus a `saved` block with the saved route whenever a session override hides one. `fleetDefault` is the worker route and is never the saved chat route. Headless runs carry no route line. Source: `src/core/route-provenance.ts`.
+The four routes are `chat`, `memory`, `compaction` and `fleet`. Each source is `session` (applied to this session only and not saved), `user` (saved user settings), `project` (this workspace's `.pancode` settings), `built-in` (default), or `=chat` (unset, follows the chat route). A memory route that follows the chat route reads `memory =chat (no memory model set)`. `context(scope="settings")` reports the same `source` on `routing.chat`, `routing.memory`, `routing.compaction` and `routing.fleetDefault`, plus a `saved` block with the saved route whenever a session override hides one. `fleetDefault` is the worker route and is never the saved chat route. Headless runs carry no route line. Source: `src/core/route-layers.ts`.
 
 ## What the receipt means
 

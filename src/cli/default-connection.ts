@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings } from "../core/config.js";
 import { projectChosenConnectionUrl, projectConnectionKeyVariable } from "../core/project-connection-urls.js";
+import { applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { readSettingsDocument } from "../core/settings-document.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
@@ -66,12 +67,9 @@ function setupFactsFor(
 	settings: Readonly<PancodeSettings>,
 	inspectComponent: RuntimeComponentInspector = inspectRuntimeComponent,
 ): SetupFacts {
-	// The route as given: callers project the active preset first (`presetLeaves`, `applyRouteOverlay`), so an explicit
-	// override such as `--connection` or a named connection is classified as itself.
-	const chat = settings.chat;
+	const main = mainRoute(settings);
+	const chat = { connection: main?.connection ?? null, model: main?.model ?? null };
 	const connectionId = chat.connection;
-	// A chat connection naming an id that is not in `connections` cannot arrive here: the schema normalizes dangling
-	// routing references to null, so deleting a connection reaches `setupStatus` as an unchosen route.
 	const connection = connectionId ? settings.connections.find((entry) => entry.id === connectionId) : undefined;
 	if (!connection) return { chat };
 	const runtime = findBuiltinRuntimeBootMetadata(connection.runtime);
@@ -153,7 +151,7 @@ export function firstMissing(
 
 /** The key or sign-in a saved connection still needs from this shell, or null when it has what it needs. */
 export function credentialMissing(settings: Readonly<PancodeSettings>, connectionId: string): Missing | null {
-	const status = setupStatus(setupFactsFor({ ...settings, chat: { ...settings.chat, connection: connectionId } }));
+	const status = setupStatus(setupFactsFor(applyCallRoutes(settings, { routes: { main: connectionId } })));
 	if (status.stage !== "needs") return null;
 	return status.missing.find((missing) => missing.kind === "credential" || missing.kind === "env") ?? null;
 }
@@ -193,7 +191,7 @@ export function describeKeptChatRoute(
 	verdict: Extract<DefaultConnectionVerdict, { kind: "missing-credential" }>,
 ): string {
 	const connection = settings.connections.find((entry) => entry.id === verdict.connectionId);
-	const model = settings.chat.model ?? connection?.defaultModel;
+	const model = mainRoute(settings)?.model ?? connection?.defaultModel;
 	const missing = firstMissing(settings) ?? {
 		kind: "credential",
 		connection: verdict.connectionId,

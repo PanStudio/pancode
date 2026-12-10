@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
+import { registerKnownAgentsSource } from "../../core/settings-validate-sections.js";
 import { assertAgentIdNamespace } from "../config/agent-namespace.js";
 import { pluginSnapshotFor, withPluginDiscoveryPass } from "../plugins/index.js";
 import type { AgentsContract } from "./contract.js";
@@ -73,6 +74,7 @@ export function createAgentsBundle(
 	const extension: DomainExtension = {
 		async start() {
 			discover();
+			registerKnownAgentsSource(() => new Set(recipes.map((recipe) => recipe.id)));
 			unsubscribeConfigChange =
 				_context.getContract("config")?.onChange("nextTurn", ({ diff }) => {
 					if (
@@ -132,6 +134,7 @@ export function createAgentsBundle(
 			};
 		},
 		async stop() {
+			registerKnownAgentsSource(null);
 			unsubscribePluginsReload?.();
 			unsubscribePluginsReload = null;
 			unsubscribeConfigChange?.();

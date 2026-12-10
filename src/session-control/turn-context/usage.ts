@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { mainRoute } from "../../core/route-layers.js";
 import { mainAgent } from "../../core/telemetry/context.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import type { BudgetInspection } from "../../domains/context/budget/inspection.js";
@@ -77,7 +78,7 @@ export function createTurnContextUsage(
 		>
 	> = {
 		inspectLiveBudget(): BudgetInspection {
-			const connectionId = shared.deps.getSettings().chat?.connection;
+			const connectionId = mainRoute(shared.deps.getSettings())?.connection ?? null;
 			const connection = !shared.state.runtime && connectionId ? shared.deps.providers.getConnection(connectionId) : null;
 			const runtime =
 				shared.state.runtime?.runtimeResolution.runtime ??
@@ -186,9 +187,9 @@ export function createTurnContextUsage(
 					settings.context.compaction.maxTokens,
 					getCatalogModelForRuntime(
 						(shared.state.runtime ? undefined : shared.currentContextSnapshot?.runtimeId) ??
-							settings.connections.find((connection) => connection.id === settings.chat.connection)?.runtime ??
+							settings.connections.find((connection) => connection.id === mainRoute(settings)?.connection)?.runtime ??
 							"",
-						settings.chat.model ?? "",
+						mainRoute(settings)?.model ?? "",
 					),
 				);
 			const compactionCeilingTokens = economic.ceilingTokens;
@@ -204,8 +205,9 @@ export function createTurnContextUsage(
 								route.triggerReserve(economic.threshold * economic.triggerWindow),
 							)
 						: economic.threshold;
-			const provider = routed?.connectionId ?? settings.chat?.connection ?? null;
-			const model = routed?.wireModelId ?? settings.chat?.model ?? null;
+			const main = mainRoute(settings);
+			const provider = routed?.connectionId ?? main?.connection ?? null;
+			const model = routed?.wireModelId ?? main?.model ?? null;
 			const liveToolCount = shared.state.runtime?.agent.state.tools.length ?? 0;
 			const measured = view.historical
 				? shared.currentContextSnapshot?.sources.total === "reconciled"

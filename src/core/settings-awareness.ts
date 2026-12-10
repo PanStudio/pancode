@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "./config.js";
-import { type RouteName, type RouteProvenance, routeFields } from "./route-provenance.js";
+import { agentsRoute, mainRoute, routeOf, targetWithDefaultModel } from "./route-layers.js";
+import { explainRoute, type RouteResolution } from "./routes.js";
 import { getAtPath } from "./session-routing.js";
 import { resolveSharedSettingsArea, settingsAreaForPath } from "./settings-areas.js";
 import { SETTING_CONTROLS } from "./settings-controls.js";
@@ -32,22 +33,24 @@ function describeSettingsPosture(settings: Readonly<PancodeSettings>): string {
 	return `${AUTONOMY_HELP[settings.safety.autonomy]} ${worker} ${budget}`;
 }
 
-const SAFE_STRING_VALUES = new Set([
-	"chat.connection",
-	"chat.model",
-	"fleet.default.connection",
-	"fleet.default.model",
-	"fleet.concurrency",
-]);
+const SAFE_STRING_VALUES = new Set(["fleet.concurrency"]);
+
+function summarizeResolution(settings: Readonly<PancodeSettings>, resolution: RouteResolution) {
+	const first = resolution.targets[0];
+	const target = first ? targetWithDefaultModel(settings, first) : null;
+	const head = resolution.steps.find((step) => step.skipped === null);
+	return {
+		status: resolution.status,
+		connection: target?.connection ?? null,
+		model: target?.model ?? null,
+		thinkingLevel: target?.thinkingLevel ?? null,
+		source: head?.scope ?? null,
+		explain: explainRoute(resolution),
+	};
+}
 
 /** An allowlisted projection: never serialize connection entries, auth, URLs, external-agent commands, or arbitrary JSON. */
-export function settingsAwareness(
-	settings: Readonly<PancodeSettings>,
-	query = "",
-	offset = 0,
-	limit = 12,
-	provenance?: RouteProvenance,
-) {
+export function settingsAwareness(settings: Readonly<PancodeSettings>, query = "", offset = 0, limit = 12) {
 	const area = resolveSharedSettingsArea(query);
 	const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
 
@@ -59,21 +62,6 @@ export function settingsAwareness(
 		.filter(({ control, score }) => (area ? settingsAreaForPath(control.path) === area : terms.length === 0 || score > 0))
 		.sort((a, b) => (area ? a.index - b.index : b.score - a.score || a.index - b.index))
 		.map(({ control }) => control);
-	const route = (value: PancodeSettings["fleet"]["default"]) => ({
-		connection: value.connection ?? null,
-		model: value.model ?? null,
-		thinkingLevel: value.thinkingLevel,
-	});
-	// Active value, its source, and the saved route a session override hides (DF-7).
-	const sourced = (route: RouteName, value: Record<string, unknown>) => {
-		if (!provenance) return value;
-		const saved = provenance.savedRoutes[route];
-		return {
-			...value,
-			source: provenance.active[route],
-			...(saved ? { saved: { ...saved, source: provenance.saved[route] } } : {}),
-		};
-	};
 
 	const rows = controls.slice(offset, offset + limit).map((control) => {
 		const disclose =
@@ -95,24 +83,37 @@ export function settingsAwareness(
 			cli: `pancode configure --section ${settingsAreaForPath(control.path)}`,
 		};
 	});
+	const main = mainRoute(settings);
+	const agents = agentsRoute(settings);
 	return {
 		scope: "effective settings for the running session; includes its overrides",
 		routing: {
-			chat: sourced("chat", route(settings.chat)),
-			memory: sourced("memory", routeFields("memory", settings)),
-			compaction: sourced("compaction", routeFields("compaction", settings)),
-			fleetDefault: sourced("fleet", route(settings.fleet.default)),
-			presets: structuredClone(settings.presets),
+			main: summarizeResolution(settings, routeOf(settings, "main")),
+			chat: {
+				connection: main?.connection ?? null,
+				model: main?.model ?? null,
+				thinkingLevel: main?.thinkingLevel ?? null,
+			},
+			memory: summarizeResolution(settings, routeOf(settings, "memory")),
+			compaction: summarizeResolution(settings, routeOf(settings, "compaction")),
+			judge: summarizeResolution(settings, routeOf(settings, "judge")),
+			triage: summarizeResolution(settings, routeOf(settings, "triage")),
+			agents: summarizeResolution(settings, agents.resolution),
+			fleetDefault: {
+				connection: agents.target?.connection ?? null,
+				model: agents.target?.model ?? null,
+				thinkingLevel: agents.target?.thinkingLevel ?? null,
+				hosts: [...agents.hosts],
+			},
+			routes: structuredClone(settings.routes),
+			routeSets: structuredClone(settings.routeSets),
 			connections: settings.connections.map((connection) => ({
 				id: connection.id,
 				runtime: connection.runtime,
 				defaultModel: connection.defaultModel ?? null,
 			})),
 			note:
-				"These are configured routes, not backend health or a guarantee of a particular dispatch. Shadow helpers use fleet routing; do not substitute the chat model for the fleet default. The active preset's slots, agent pins, explicit requests, recipe requirements and admission can affect a run. Null means not explicitly configured. Memory, compaction, the safety judge and steering triage run on the active preset's slot of the same name, or on the chat route when the slot is unset or its model is not loaded. context.memory.enabled: false turns proactive memory off." +
-				(provenance
-					? " source says where each active route comes from: session = applied for this session only and not saved; user = saved user settings; project = this workspace's .pancode settings; built-in = default; chat = follows the chat route. saved is the saved route a session override hides; when absent, the active route is the saved one. fleetDefault is the worker route, never the saved chat route."
-					: ""),
+				"These are configured routes resolved narrowest scope first (call, session, thread, project.local, project, user, default), not backend health or a guarantee of a particular dispatch. context.memory.enabled: false turns proactive memory off.",
 		},
 		posture: describeSettingsPosture(settings),
 		limits: {

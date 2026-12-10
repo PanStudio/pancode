@@ -5,7 +5,6 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import type { CatalogRanker, PrecomputedRanking } from "../../core/precomputed-rank.js";
-import type { RouteProvenance } from "../../core/route-provenance.js";
 import { settingsAwareness } from "../../core/settings-awareness.js";
 import { SKILL_SUGGESTION_ANCHOR, type SkillLoadRefusal, type SkillRefusalKind } from "../../core/skill-activation.js";
 import type { ContextRecalledPayload } from "../../core/telemetry/live-events.js";
@@ -108,8 +107,6 @@ interface ContextToolDeps {
 	getBudgetEconomics?: BudgetEconomicsPort;
 	/** Live session view, including overrides. Omit when no authoritative settings snapshot exists. */
 	getSettings?: () => Readonly<PancodeSettings>;
-	/** Source of each active and saved route, recomputed per read (DF-7). */
-	getRouteProvenance?: () => RouteProvenance;
 	/** Run-scoped evidence port; never reads or appends the parent session. */
 	workerRecall?: WorkerRecall;
 	getCwd?: () => string;
@@ -1211,13 +1208,7 @@ export function createContextTool(
 				return runSemanticScope(deps.semantic, args, cwdFromDeps(deps), reservation, options);
 			}
 			if (scope === "settings" && getSettings && typeof offset === "number" && typeof limit === "number") {
-				const snapshot = settingsAwareness(
-					getSettings(),
-					typeof args.query === "string" ? args.query : "",
-					offset,
-					limit,
-					deps.getRouteProvenance?.(),
-				);
+				const snapshot = settingsAwareness(getSettings(), typeof args.query === "string" ? args.query : "", offset, limit);
 				return finalizeObservation({
 					tool: ToolNames.Context,
 					unit: "entries",

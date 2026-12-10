@@ -4,6 +4,7 @@ import type { PancodeSettings } from "../core/config.js";
 import type { ThinkingLevel } from "../core/defaults.js";
 import { formatCount } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
+import { mainRoute } from "../core/route-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { RouteBreakerView } from "../domains/dispatch/contract.js";
@@ -165,11 +166,12 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 					: `active this session: ${swap}${timing}`;
 		const down =
 			deps.providers.list().find((status) => status.connection.id === ref.connection)?.health.status === "down";
+		const liveSettings = deps.getSettings?.();
 		const runtime = resolveModelRuntimeCapabilitiesForProviders(
 			deps.providers,
 			ref.connection,
 			ref.model,
-			deps.getSettings?.().chat?.thinkingLevel ?? "off",
+			(liveSettings ? mainRoute(liveSettings)?.thinkingLevel : null) ?? "off",
 		);
 		const thinking = runtime?.thinking;
 		// The rail's words for the same fact: `thinking on (medium runs as on)` made the reader decode a mapping (TY05).
@@ -251,8 +253,9 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		const residency = status
 			? modelResidencySentence(modelResidencyWord(status, ref.model), ref.model, ref.connection)
 			: null;
-		const live = deps.getSettings?.()?.chat;
-		const liveConnection = live?.connection?.trim() ?? "";
+		const liveSettings = deps.getSettings?.();
+		const live = liveSettings ? mainRoute(liveSettings) : null;
+		const liveConnection = live?.connection.trim() ?? "";
 		const liveModel = live?.model?.trim() ?? "";
 		const current =
 			liveConnection.length === 0

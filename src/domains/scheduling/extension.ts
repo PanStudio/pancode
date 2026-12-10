@@ -9,7 +9,7 @@
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../../core/config.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
-import { sideRoute } from "../../core/presets.js";
+import { mainRoute, routeOf } from "../../core/route-layers.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
@@ -128,9 +128,11 @@ export function createSchedulingBundle(
 	): RouteCostFunding | undefined {
 		if (explicit !== undefined) return explicit;
 		const role = callTelemetry?.agent.role;
-		if (role === "main") return routeFundingForConnection(current, current.chat.connection);
-		if (role === "compaction") return routeFundingForConnection(current, sideRoute(current, "compaction").connection);
-		if (role === "memory") return routeFundingForConnection(current, sideRoute(current, "memory").connection);
+		if (role === "main") return routeFundingForConnection(current, mainRoute(current)?.connection ?? null);
+		if (role === "compaction")
+			return routeFundingForConnection(current, routeOf(current, "compaction").targets[0]?.connection ?? null);
+		if (role === "memory")
+			return routeFundingForConnection(current, routeOf(current, "memory").targets[0]?.connection ?? null);
 		return undefined;
 	}
 

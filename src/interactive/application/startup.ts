@@ -9,6 +9,7 @@
 
 import { hydrateHarnessProfile } from "../../core/harness-profile.js";
 import { readPancodeVersion } from "../../core/package-root.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { immediateSequence } from "../../core/timers.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
@@ -171,8 +172,9 @@ export function createAppStartup(scope: ApplicationScope) {
 				.then(([{ newerModelNotice }, { readConnectionModelSnapshot }]) => {
 					if (startupAbort.signal.aborted) return;
 					const settings = deps.getSettings?.();
-					const model = settings?.chat.model;
-					const connection = settings?.connections.find((entry) => entry.id === settings.chat.connection);
+					const main = settings ? mainRoute(settings) : null;
+					const model = main?.model ?? null;
+					const connection = settings?.connections.find((entry) => entry.id === main?.connection);
 					if (!model || !connection) return;
 					const snapshot = readConnectionModelSnapshot(connection);
 					if (!snapshot) return;

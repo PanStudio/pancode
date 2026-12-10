@@ -8,8 +8,8 @@ import {
 	updateSettings,
 } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
-import type { PresetBody } from "../core/presets.js";
-import { PRESET_SLOTS, parseSlotRoute, presetNames, presetRoute } from "../core/presets.js";
+import { agentsRoute, formatRouteEntry, mainRoute, routeOf } from "../core/route-layers.js";
+import { parseRouteTable } from "../core/routes.js";
 import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";
 import {
 	applyConnectionCredentialPlan,
@@ -118,10 +118,10 @@ function printSummary(settings: PancodeSettings, descriptor: ConnectionDescripto
 		for (const line of probeLines(descriptor, probe)) process.stdout.write(`  ${line}\n`);
 	}
 	warnUndiscoveredContextWindow(descriptor, probe);
-	if (settings.chat.connection === descriptor.id) process.stdout.write("  orchestrator connection\n");
-	if (presetRoute(settings, "memory")?.connection === descriptor.id)
+	if (mainRoute(settings)?.connection === descriptor.id) process.stdout.write("  orchestrator connection\n");
+	if (routeOf(settings, "memory").targets[0]?.connection === descriptor.id)
 		process.stdout.write("  background memory connection\n");
-	if (settings.fleet.default.connection === descriptor.id) process.stdout.write("  fleet default\n");
+	if (agentsRoute(settings).target?.connection === descriptor.id) process.stdout.write("  fleet default\n");
 	process.stdout.write(`\nsettings written to ${settingsPath()}\n`);
 }
 
@@ -822,12 +822,12 @@ export async function runConnectionSetupInteractive(
 		? false
 		: defaults.setOrchestrator
 			? true
-			: await askYesNo(rl, "use as orchestrator (chat) connection?", !settings.chat.connection);
+			: await askYesNo(rl, "use as orchestrator (chat) connection?", !mainRoute(settings));
 	const setWorkerDefault = !isFleetDefaultEligibleRuntime(runtime)
 		? false
 		: defaults.setWorkerDefault
 			? true
-			: await askYesNo(rl, "use as fleet default?", !settings.fleet.default.connection);
+			: await askYesNo(rl, "use as fleet default?", !agentsRoute(settings).target);
 	const setBackground = !isOrchestratorEligibleRuntime(runtime)
 		? false
 		: defaults.setBackground
@@ -839,7 +839,7 @@ export async function runConnectionSetupInteractive(
 				rl,
 				"Orchestrator model",
 				wireModels,
-				settings.chat.connection === connectionId ? (settings.chat.model ?? model) : model,
+				mainRoute(settings)?.connection === connectionId ? (mainRoute(settings)?.model ?? model) : model,
 			)))
 		: undefined;
 	if (orchestratorModel === null) return 0;
@@ -849,7 +849,7 @@ export async function runConnectionSetupInteractive(
 				rl,
 				"Fleet model",
 				wireModels,
-				settings.fleet.default.connection === connectionId ? (settings.fleet.default.model ?? model) : model,
+				agentsRoute(settings).target?.connection === connectionId ? (agentsRoute(settings).target?.model ?? model) : model,
 			)))
 		: undefined;
 	if (workerModel === null) return 0;
@@ -859,8 +859,8 @@ export async function runConnectionSetupInteractive(
 				rl,
 				"Background memory model",
 				wireModels,
-				presetRoute(settings, "memory")?.connection === connectionId
-					? (presetRoute(settings, "memory")?.model ?? model)
+				routeOf(settings, "memory").targets[0]?.connection === connectionId
+					? (routeOf(settings, "memory").targets[0]?.model ?? model)
 					: model,
 			)))
 		: undefined;
@@ -934,16 +934,23 @@ export function runConnectionRename(oldId: string, newId: string): number {
 		const connection = settings.connections.find((e) => e.id === oldId);
 		if (!connection) return;
 		connection.id = newId;
-		if (settings.chat.connection === oldId) settings.chat.connection = newId;
-		if (settings.fleet.default.connection === oldId) settings.fleet.default.connection = newId;
-		for (const name of presetNames(settings)) {
-			const preset = settings.presets[name] as PresetBody;
-			for (const slot of PRESET_SLOTS) {
-				const text = preset[slot];
-				if (text !== undefined && parseSlotRoute(text)?.connection === oldId)
-					preset[slot] = `${newId}${text.slice(oldId.length)}`;
+		const renameTable = (table: Record<string, unknown>) => {
+			const parsed = parseRouteTable(table);
+			for (const [key, entry] of Object.entries(parsed.table.routes)) {
+				if (entry.off) continue;
+				let changed = false;
+				const nextTo = entry.to.map((target) => {
+					if (target !== "main" && target.connection === oldId) {
+						changed = true;
+						return { ...target, connection: newId };
+					}
+					return target;
+				});
+				if (changed) table[key] = formatRouteEntry({ ...entry, to: nextTo });
 			}
-		}
+		};
+		renameTable(settings.routes);
+		for (const body of Object.values(settings.routeSets)) renameTable(body);
 		for (const roster of Object.values(settings.fleet.rosters)) {
 			for (const member of roster.members) if (member.connection === oldId) member.connection = newId;
 		}

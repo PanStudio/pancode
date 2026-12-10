@@ -9,11 +9,13 @@
  * `setRoute` is the one write path across writable scopes.
  */
 
+import { keepConnectionOrigins } from "./project-connection-urls.js";
 import {
 	agentRole,
 	formatRouteTarget,
 	MAIN_ROLE,
 	parseRouteTable,
+	parseRouteTarget,
 	ROUTE_SCOPES,
 	type RoleSpec,
 	type RouteEntry,
@@ -27,6 +29,7 @@ import {
 	SIDE_ROLES,
 } from "./routes.js";
 import { isRecord } from "./type-guards.js";
+import type { ThinkingLevel } from "./views/thinking-levels.js";
 
 /** One route entry as settings YAML, a thread config or a CLI/API call writes it. */
 export type RouteEntryValue =
@@ -50,8 +53,8 @@ export type RouteSetsRaw = Record<string, RouteSetRaw>;
 /** Minimal settings shape needed for route resolution. `Readonly<PancodeSettings>` satisfies it. */
 export interface RouteSettingsView {
 	readonly connections: ReadonlyArray<{ readonly id: string; readonly defaultModel?: string | null }>;
-	readonly routes?: RouteTableRaw;
-	readonly routeSets?: RouteSetsRaw;
+	readonly routes?: RouteTableRaw | undefined;
+	readonly routeSets?: RouteSetsRaw | undefined;
 }
 
 /** Why `target` cannot serve `role` here, or null when it can. */
@@ -147,17 +150,22 @@ export function overlayRouteLayer(layers: ReadonlyArray<RouteLayer>, layer: Rout
 }
 
 /** Attach per-origin route layers (narrowest first) to a settings view. */
-export function attachRouteLayers(settings: object, layers: ReadonlyArray<RouteLayer>): void {
+export function attachRouteLayers(settings: RouteSettingsView, layers: ReadonlyArray<RouteLayer>): void {
 	const sorted = [...layers]
 		.filter((layer) => !isEmptyTable(layer.table) || layer.set !== undefined)
 		.sort((a, b) => SCOPE_RANK[a.scope] - SCOPE_RANK[b.scope]);
 	attachedRouteLayers.set(settings, sorted);
+	if (settings.routes !== undefined) attachedRouteLayers.set(settings.routes, sorted);
 }
 
 /** Copy attached route layers from `from` onto a cloned or derived settings view `to`. */
-export function keepRouteLayers(from: object, to: object): void {
-	const layers = attachedRouteLayers.get(from);
-	if (layers !== undefined) attachedRouteLayers.set(to, layers);
+export function keepRouteLayers(from: RouteSettingsView, to: RouteSettingsView): void {
+	const layers =
+		attachedRouteLayers.get(from) ?? (from.routes !== undefined ? attachedRouteLayers.get(from.routes) : undefined);
+	if (layers !== undefined) {
+		attachedRouteLayers.set(to, layers);
+		if (to.routes !== undefined) attachedRouteLayers.set(to.routes, layers);
+	}
 }
 
 /**
@@ -174,7 +182,9 @@ export function setDefaultRouteLayer(table: RouteTable | null): void {
  * when the view was constructed directly without `readLayeredSettings`.
  */
 export function routeLayersOf(settings: RouteSettingsView, options: { includeDefault?: boolean } = {}): RouteLayer[] {
-	const attached = attachedRouteLayers.get(settings);
+	const attached =
+		attachedRouteLayers.get(settings) ??
+		(settings.routes !== undefined ? attachedRouteLayers.get(settings.routes) : undefined);
 	let layers: RouteLayer[];
 	if (attached !== undefined) {
 		layers = [...attached];
@@ -194,8 +204,15 @@ function defaultUnusable(settings: Pick<RouteSettingsView, "connections">): Rout
 	return (target) => (ids.has(target.connection) ? null : `connection ${target.connection} is not configured`);
 }
 
+/** Core roles listed by `/routes` and `pancode doctor`: `main`, every side role, and the default `agents` role. */
+export const STANDARD_ROUTE_ROLES: ReadonlyArray<RoleSpec> = [
+	MAIN_ROLE,
+	...SIDE_ROLES,
+	agentRole("agents", "balanced"),
+];
+
 /** Resolve a role name or `RoleSpec` to its `RoleSpec`. */
-export function roleSpecFor(role: RoleSpec | string): RoleSpec {
+function roleSpecFor(role: RoleSpec | string): RoleSpec {
 	if (typeof role !== "string") return role;
 	if (role === "main") return MAIN_ROLE;
 	const side = SIDE_ROLES.find((spec) => spec.id === role);
@@ -321,10 +338,85 @@ export function setRoute(
 		return;
 	}
 	const cwd = options.cwd ?? process.cwd();
-	const writer =
-		scope === "project"
-			? (activeWriter("project", options.writers) ?? activeWriter("project.local", options.writers))
-			: activeWriter("project.local", options.writers);
+	const writer = activeWriter(scope, options.writers);
 	if (writer === undefined) throw new Error(`no ${scope} route writer is registered`);
 	writer(trimmedKey, value, cwd);
+}
+
+/** Call-scope route flags (`--route role=target`, `--routes <set>`, `--model`, `--thinking`). */
+export interface CallRouteFlags {
+	/** Repeatable `--route role=target` entries (`role` -> raw target string). */
+	routes?: Record<string, string>;
+	/** `--routes <set>`: route set activated at call scope. */
+	routeSet?: string;
+	/** `--model <ref>`: short form for `main` (`connection/model[:thinking]` or wire model on current `main` connection). */
+	model?: string;
+	/** `--thinking <level>`: short form for `main`'s thinking level. */
+	thinking?: ThinkingLevel;
+}
+
+/** Parse one `--route role=target` flag value; returns an error string when invalid. */
+export function parseRouteFlag(spec: string): { role: string; target: string } | string {
+	const eq = spec.indexOf("=");
+	if (eq <= 0 || eq === spec.length - 1) return "expected role=target (for example main=litellm/model)";
+	const role = spec.slice(0, eq).trim();
+	const target = spec.slice(eq + 1).trim();
+	if (!role || !target) return "expected role=target (for example main=litellm/model)";
+	if (role === "use" || role === "__proto__" || role === "constructor" || role === "prototype")
+		return `invalid route role '${role}'`;
+	const parsed = parseRouteTable({ [role]: target });
+	if (parsed.issues.length > 0) return parsed.issues[0]?.message ?? `invalid route '${spec}'`;
+	return { role, target };
+}
+
+/**
+ * Overlay call-scope route flags (`--route`, `--routes`, `--model`, `--thinking`) onto a settings view without
+ * mutating the caller's view or saved files. Preserves per-origin route layers and connection origins.
+ */
+export function applyCallRoutes<T extends RouteSettingsView>(
+	settings: Readonly<T>,
+	flags: CallRouteFlags | undefined,
+): T {
+	const hasRoutes = flags?.routes !== undefined && Object.keys(flags.routes).length > 0;
+	const hasSet = flags?.routeSet !== undefined;
+	const hasModel = flags?.model !== undefined;
+	const hasThinking = flags?.thinking !== undefined;
+	const next = structuredClone(settings) as T;
+	keepConnectionOrigins(settings.connections, next.connections);
+	const baseLayers = routeLayersOf(settings, { includeDefault: false });
+	if (!hasRoutes && !hasSet && !hasModel && !hasThinking) {
+		attachRouteLayers(next, baseLayers);
+		return next;
+	}
+	const callRaw: RouteTableRaw = { ...(flags?.routes ?? {}) };
+	if (flags?.routeSet !== undefined) callRaw.use = flags.routeSet;
+	if (hasModel || hasThinking) {
+		const preliminaryLayer = buildRouteLayer("call", callRaw, next.routeSets);
+		const preliminaryLayers = overlayRouteLayer(baseLayers, preliminaryLayer);
+		const preliminaryMain =
+			resolveRoute(MAIN_ROLE, { layers: preliminaryLayers, unusable: defaultUnusable(next) }).targets[0] ?? null;
+		const baseMain = preliminaryMain ? targetWithDefaultModel(next, preliminaryMain) : null;
+		let connection = baseMain?.connection ?? null;
+		let model = baseMain?.model ?? null;
+		let thinkingLevel = baseMain?.thinkingLevel ?? null;
+		if (flags?.model !== undefined) {
+			const trimmed = flags.model.trim();
+			const slash = trimmed.indexOf("/");
+			const parsedTarget = slash > 0 ? parseRouteTarget(trimmed) : null;
+			if (parsedTarget !== null && next.connections.some((entry) => entry.id === parsedTarget.connection)) {
+				connection = parsedTarget.connection;
+				model = parsedTarget.model;
+				if (parsedTarget.thinkingLevel !== null) thinkingLevel = parsedTarget.thinkingLevel;
+			} else {
+				model = trimmed;
+			}
+		}
+		if (flags?.thinking !== undefined) thinkingLevel = flags.thinking;
+		if (connection !== null) {
+			callRaw.main = formatRouteTarget({ connection, model, thinkingLevel });
+		}
+	}
+	const callLayer = buildRouteLayer("call", callRaw, next.routeSets);
+	attachRouteLayers(next, overlayRouteLayer(baseLayers, callLayer));
+	return next;
 }

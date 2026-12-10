@@ -15,7 +15,6 @@ import { validateSettings } from "../../core/settings-validate.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { InteropAgentId } from "../../domains/interop/index.js";
 import { delegationEntryForKind, interopAgentKind } from "../../domains/interop/index.js";
-import { thinkingLevelFromChoiceLabel } from "../../domains/providers/index.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "../theme/index.js";
@@ -92,14 +91,8 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "integrations.git.commitAuthor":
 			if (value === "auto" || value === "human") settings.integrations.git.commitAuthor = value;
 			return;
-		case "chat.thinkingLevel":
-			settings.chat.thinkingLevel = thinkingLevelFromChoiceLabel(value) ?? settings.chat.thinkingLevel;
-			return;
 		case "context.memory.enabled":
 			if (value === "true" || value === "false") settings.context.memory.enabled = value === "true";
-			return;
-		case "fleet.default.thinkingLevel":
-			settings.fleet.default.thinkingLevel = thinkingLevelFromChoiceLabel(value) ?? settings.fleet.default.thinkingLevel;
 			return;
 		case "fleet.staggerSharedPrefix":
 			if (value === "true" || value === "false") settings.fleet.staggerSharedPrefix = value === "true";
@@ -156,33 +149,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 				.split(",")
 				.map((entry) => entry.trim())
 				.filter(Boolean);
-			return;
-		case "chat.connection": {
-			const connection = value === "(unset)" || value === "" ? null : value;
-			// Switching connections re-bases the model on the new connection default.
-			if (connection !== settings.chat.connection) {
-				settings.chat.model = connection
-					? (settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null)
-					: null;
-			}
-			settings.chat.connection = connection;
-			return;
-		}
-		case "chat.model":
-			settings.chat.model = value === "(unset)" || value === "" ? null : value;
-			return;
-		case "fleet.default.connection": {
-			const connection = value === "(unset)" || value === "" ? null : value;
-			if (connection !== settings.fleet.default.connection) {
-				settings.fleet.default.model = connection
-					? (settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null)
-					: null;
-			}
-			settings.fleet.default.connection = connection;
-			return;
-		}
-		case "fleet.default.model":
-			settings.fleet.default.model = value === "(unset)" || value === "" ? null : value;
 			return;
 		case "chat.modelPicker.cycleSet":
 			settings.chat.modelPicker.cycleSet =

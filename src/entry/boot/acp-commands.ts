@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { AcpHostReport, acpCommandControl } from "../../acp/commands.js";
+import { mainRoute, setRoute } from "../../core/route-layers.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import { runOperatorRecall } from "../../domains/context/working-set/operator-recall.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
@@ -60,7 +61,6 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 		bus,
 		captureRunIo,
 		chat,
-		commitSetting,
 		config,
 		contextDomain,
 		decisionBoard,
@@ -174,14 +174,12 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 		),
 		// `/report` previews as text and sends only on a second `/report send <id>`.
 		reportHost: lazyReportTextHost(reportSession),
-		getChatConnection: () => getCurrentSettings().chat.connection,
-		getChatModel: () => getCurrentSettings().chat.model,
+		getChatConnection: () => mainRoute(getCurrentSettings())?.connection ?? null,
+		getChatModel: () => mainRoute(getCurrentSettings())?.model ?? null,
 		getRouting: () => getCurrentSettings(),
 		applyPreset: (name) => {
-			const next = structuredClone(getCurrentSettings());
-			next.presets.use = name;
 			// Session scope, as in the terminal: the client's session switches and settings.yaml stays as saved.
-			commitSetting("presets.use", next, "session", "acp");
+			setRoute("session", "use", name);
 			return true;
 		},
 		getAutonomy: resolveEffectiveAutonomy,

@@ -6,6 +6,7 @@ import { modelBootstrapGenerate, resolveBootstrapRoute } from "../../cli/bootstr
 import { killLiveCommandGroups } from "../../core/bash-exec.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { hostFramedTexts } from "../../core/reminder-framing.js";
+import { mainRoute, routeOf } from "../../core/route-layers.js";
 import {
 	SAFE_EXEC_DEFAULT_KILL_GRACE_MS,
 	SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS,
@@ -144,7 +145,6 @@ interface BootChatInput {
 	replayCurrentSession: typeof replayCurrentSession;
 	resolveEffectiveAutonomy: () => AutonomyLevel;
 	resumedSessionAtBoot: boolean;
-	routeProvenance: SessionSettingsView["routeProvenance"];
 	runtimeHooks: ExtensionRuntimeHookBridge;
 	safety: SafetyContract;
 	seedOutcomeFromSession: () => void;
@@ -214,7 +214,6 @@ export function startBootChat(input: BootChatInput) {
 		replayCurrentSession,
 		resolveEffectiveAutonomy,
 		resumedSessionAtBoot,
-		routeProvenance,
 		runtimeHooks,
 		safety,
 		seedOutcomeFromSession,
@@ -247,7 +246,25 @@ export function startBootChat(input: BootChatInput) {
 		getReadySkillCount,
 		isSkillStillAvailable,
 		pinnedContext: () => runtimeHooks.pinned(),
-		...(options.headless === undefined ? { getRouteSources: () => routeProvenance().active } : {}),
+		...(options.headless === undefined
+			? {
+					getRouteSources: () => {
+						const settings = getCurrentSettings();
+						const scopeOf = (role: string): string => {
+							const res = routeOf(settings, role);
+							if (res.status === "off") return "off";
+							const head = res.steps.find((step) => step.skipped === null);
+							return head?.scope ?? "unrouted";
+						};
+						return {
+							main: scopeOf("main"),
+							memory: scopeOf("memory"),
+							compaction: scopeOf("compaction"),
+							agents: scopeOf("agents"),
+						};
+					},
+				}
+			: {}),
 		interactiveGuidance: !options.headless && !options.acp,
 		// Headless binds its single task's ceiling after template expansion (#423).
 		...(options.headless === undefined && options.toolLimits !== undefined
@@ -362,7 +379,7 @@ export function startBootChat(input: BootChatInput) {
 			const meta = session?.current();
 			if (!meta) throw new Error("task memory handoff requires an active session");
 			const settings = getCurrentSettings();
-			const connectionId = meta.connection ?? settings.chat?.connection;
+			const connectionId = meta.connection ?? mainRoute(settings)?.connection ?? null;
 			const runtimeId = connectionId ? providers.getConnection(connectionId)?.runtime : undefined;
 			return renderTaskMemoryHandoffSource(taskMemoryBank.snapshot(), {
 				sessionId: meta.id,
@@ -608,7 +625,7 @@ export function startBootChat(input: BootChatInput) {
 			bus,
 			chat,
 			sessionId: () => session?.current()?.id ?? null,
-			connectionId: () => options.headless?.connection ?? getCurrentSettings().chat.connection ?? "",
+			connectionId: () => mainRoute(getCurrentSettings())?.connection ?? "",
 			frozenTools: toolRegistry.listAll().flatMap((tool) => tool.sourceInfo?.extension || []),
 			services: { providers, telemetry, session },
 			sandboxUnixSockets: () => getCurrentSettings().safety.sandboxUnixSockets,

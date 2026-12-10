@@ -149,7 +149,10 @@ export interface BootSurfaceInput {
 	memoryOwner: MemoryRuntime;
 	options: BootOptions;
 	persistCurrentThinkingLevel: SessionSettingsView["persistCurrentThinkingLevel"];
-	printJsonSessionHeader: (meta: SessionMeta | null, active: PancodeSettings["chat"]) => RunJsonMainSessionFrame | null;
+	printJsonSessionHeader: (
+		meta: SessionMeta | null,
+		settings: Readonly<PancodeSettings>,
+	) => RunJsonMainSessionFrame | null;
 	providers: ProvidersContract;
 	readAcpSafeSettings: SessionSettingsView["readAcpSafeSettings"];
 	readCurrentSessionEntries: () => ReadonlyArray<SessionEntry>;

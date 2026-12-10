@@ -26,7 +26,7 @@
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { formatRouteTarget } from "../core/routes.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
@@ -154,8 +154,11 @@ function applyAnswers(
 	if (answers.mode === "first" && runtime !== undefined && isFleetDefaultEligibleRuntime(runtime))
 		setWorkerDefaultPointer(settings, descriptor, answers.model ?? null);
 	if (answers.mode === "first" && answers.thinking !== undefined) {
-		settings.chat.thinkingLevel = answers.thinking;
-		settings.fleet.default.thinkingLevel = answers.thinking;
+		const model = answers.model ?? descriptor.defaultModel ?? null;
+		settings.routes.main = formatRouteTarget({ connection: descriptor.id, model, thinkingLevel: answers.thinking });
+		if (runtime !== undefined && isFleetDefaultEligibleRuntime(runtime)) {
+			settings.routes.agents = formatRouteTarget({ connection: descriptor.id, model, thinkingLevel: answers.thinking });
+		}
 	}
 }
 
@@ -237,7 +240,7 @@ export async function runOnboardingWizard(
 		const settings = readSettings();
 		const { classifyDefaultConnection } = await import("./default-connection.js");
 		// Readiness reads the projected route; discovery below gets the saved settings, so nothing projected is persisted.
-		if (classifyDefaultConnection(presetLeaves(settings)).kind !== "usable") {
+		if (classifyDefaultConnection(settings).kind !== "usable") {
 			const { collectOnboardingRoutes } = await import("./detect-chat-routes.js");
 			offered.push(...(await collectOnboardingRoutes(settings)));
 		}

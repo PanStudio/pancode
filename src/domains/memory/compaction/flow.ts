@@ -12,9 +12,9 @@ import { isColdRouteFailure, markColdRouteFailure } from "../../../core/call-fai
 import type { PancodeSettings } from "../../../core/config.js";
 import type { ThinkingLevel } from "../../../core/defaults.js";
 import type { SideCallAuth } from "../../../core/oauth-retry.js";
-import { sideRoute } from "../../../core/presets.js";
 import { pruneProviderCheckpoints } from "../../../core/provider-checkpoint.js";
 import { providerCheckpointFromMessage } from "../../../core/provider-checkpoint-handle.js";
+import { mainRoute, routeOf, targetWithDefaultModel } from "../../../core/route-layers.js";
 import type { EventPayload } from "../../../core/telemetry/events.js";
 import { telemetryHub } from "../../../core/telemetry/hub.js";
 import { pricingBasisFields } from "../../../core/telemetry/pricing.js";
@@ -138,15 +138,16 @@ async function resolveCompactionModel(
 	signal?: AbortSignal,
 	ignoreOverride = false,
 ): Promise<CompactionResolution | null> {
-	// The preset's compaction slot, or the chat route when it is unset or the slot's attempt is being retried on chat.
-	const slot = ignoreOverride ? null : sideRoute(settings, "compaction");
-	const connectionId = slot?.connection ?? settings.chat.connection;
-	const wireModelId = slot?.model ?? settings.chat.model;
+	const main = mainRoute(settings);
+	const compFirst = ignoreOverride ? undefined : routeOf(settings, "compaction").targets[0];
+	const slot = compFirst ? targetWithDefaultModel(settings, compFirst) : null;
+	const connectionId = slot?.connection ?? main?.connection ?? null;
+	const wireModelId = slot?.model ?? main?.model ?? null;
 	const requestedThinkingLevel = slot?.thinkingLevel ?? "off";
 	if (!connectionId || !wireModelId) return null;
 	await prepareBackgroundModelMetadata(providers, connectionId, signal);
 	const status = providers.list().find((entry) => entry.connection.id === connectionId);
-	const onSlot = slot?.source === "slot";
+	const onSlot = slot !== null;
 	if (!status?.available) {
 		// An unavailable slot connection falls back like a failed load: the summary runs on the chat route instead.
 		const error = new Error("the compaction route's connection is unavailable; check it with pancode connections");
@@ -304,13 +305,15 @@ export async function runCompactionFlow(
 		} catch (error) {
 			if (!isColdRouteFailure(error) || budget?.signal?.aborted) throw error;
 			const chat = await resolveCompactionModel(settings, providers, budget?.signal, true).catch(() => null);
-			const slot = sideRoute(settings, "compaction");
-			if (chat === null || (chat.connectionId === slot.connection && chat.wireModelId === slot.model)) throw error;
+			const compFirst = routeOf(settings, "compaction").targets[0];
+			const slot = compFirst ? targetWithDefaultModel(settings, compFirst) : null;
+			const main = mainRoute(settings);
+			if (chat === null || (chat.connectionId === slot?.connection && chat.wireModelId === slot?.model)) throw error;
 			const decision = coldRouteDecision({
 				providers,
 				role: "compaction",
-				connectionId: slot.connection ?? chat.connectionId,
-				modelId: slot.model ?? settings.chat.model ?? chat.wireModelId,
+				connectionId: slot?.connection ?? chat.connectionId,
+				modelId: slot?.model ?? main?.model ?? chat.wireModelId,
 				error,
 				sessionId: meta.id,
 				fallbackTo: `${chat.connectionId}/${chat.wireModelId}`,
@@ -322,7 +325,7 @@ export async function runCompactionFlow(
 		}
 		budget?.signal?.throwIfAborted();
 		if (!resolved) {
-			throw new Error("no model configured; set chat.connection + chat.model");
+			throw new Error("no model configured; set routes.main");
 		}
 		// Summarize only the active branch: after a /tree switch the raw file
 		// still holds abandoned sibling turns, and a summary that folds them in
@@ -343,7 +346,7 @@ export async function runCompactionFlow(
 			onRouteFallback,
 			...compactionBudget
 		} = budget ?? {};
-		const hasOverride = !resolvedOnChat && sideRoute(settings, "compaction").source === "slot";
+		const hasOverride = !resolvedOnChat && routeOf(settings, "compaction").status === "routed";
 		// A call's own signal wakes it when parked in admission, a split fold's sibling failure included (MD10).
 		const admitSummary = async (hold: AdmissionHold, signal?: AbortSignal): Promise<void> => {
 			if (admission?.summaryAdmitted) return;
@@ -380,10 +383,9 @@ export async function runCompactionFlow(
 			let nativeAdmission: Promise<void> | undefined;
 			let nativeAdmissionShared = false;
 			// The live prefix is the chat route's cached request; another connection never rides it.
+			const main = mainRoute(settings);
 			const onChatRoute =
-				!hasOverride ||
-				isFallback ||
-				(route.connectionId === settings.chat.connection && route.wireModelId === settings.chat.model);
+				!hasOverride || isFallback || (route.connectionId === main?.connection && route.wireModelId === main?.model);
 			// A summary that fell back to the chat route shares its small window with the history it reads (bt-18).
 			const routeSummaryOutputCap = isFallback ? (summaryOutputCap ?? chatRouteSummaryOutputCap) : summaryOutputCap;
 			// Hold the same canonical endpoint slot as an ordinary turn, /btw round, or

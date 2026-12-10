@@ -3,6 +3,7 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import type { FrameClock } from "../core/frame-clock.js";
+import { mainRoute } from "../core/route-layers.js";
 import type { PendingSkillRequest } from "../core/skill-activation.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
@@ -279,11 +280,12 @@ export function resolveThinkingCapability(
 	providers: ProvidersContract,
 	settings: Readonly<PancodeSettings>,
 ): ResolvedThinkingCapability | null {
+	const main = mainRoute(settings);
 	const resolved = resolveModelRuntimeCapabilitiesForProviders(
 		providers,
-		settings.chat.connection,
-		settings.chat.model,
-		settings.chat.thinkingLevel ?? "off",
+		main?.connection ?? null,
+		main?.model ?? null,
+		main?.thinkingLevel ?? "off",
 	);
 	return resolved?.thinking ?? null;
 }

@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { SideRoute } from "../../core/presets.js";
 import type { MemoryGuardianState } from "../../core/telemetry/session-vocabulary.js";
+import type { ThinkingLevel } from "../../core/views/thinking-levels.js";
+
+export type TaskMemoryRouteInfo = {
+	model: string | null;
+	thinkingLevel: ThinkingLevel | null;
+} & ({ source: "slot"; connection: string } | { source: "chat"; connection: string | null });
+
 import type { BackgroundSkipReason } from "./background-budget.js";
 import { BACKGROUND_SKIP_REASONS } from "./background-budget.js";
 import type { RetentionStatus } from "./completion-retention.js";
@@ -52,7 +58,7 @@ export interface TaskMemoryOperatorStatus {
 	retention?: RetentionStatus;
 	enabled: boolean;
 	tier: TaskMemoryTier;
-	route?: SideRoute;
+	route?: TaskMemoryRouteInfo;
 	size: number;
 	lastDecision: TaskMemoryPolicyDecision | null;
 	bank: TaskMemorySnapshot;

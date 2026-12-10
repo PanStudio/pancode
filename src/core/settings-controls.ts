@@ -7,14 +7,11 @@ import {
 	MEMORY_DELIVERY_MODES,
 	MEMORY_LESSONS_MODES,
 	STORE_BACKEND_KINDS,
-	THINKING_LEVELS,
 	WORKER_PERMISSION_MODES,
 } from "./defaults.js";
-import type { PresetBody, PresetSlot } from "./presets.js";
-import { isPresetSlot, isReservedPresetName } from "./presets.js";
 import { parseReplyLanguage } from "./reply-language.js";
-import { acpFleetDefaultRefusal } from "./runtime-vocabulary.js";
-import { findBuiltinRuntimeBootMetadata } from "./runtimes/boot-manifest.js";
+import { mainRoute } from "./route-layers.js";
+import { parseRouteTable } from "./routes.js";
 import { redactedUpstreamProxy } from "./sandbox/egress/policy.js";
 import { getAtPath, setAtPath } from "./session-routing.js";
 import {
@@ -34,7 +31,6 @@ import {
 } from "./settings-copy.js";
 import { SettingsValidationError } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
-import { isRecord } from "./type-guards.js";
 
 /**
  * The runtime facts a settings edit is checked against. Providers owns the runtime registry, so each editor passes
@@ -60,7 +56,8 @@ export function settingInactiveNote(
 	)
 		return "Inactive until connection, model and assetIdentity are pinned with pancode semantic configure.";
 	if (path === "chat.prewarm" && settings.chat.prewarm) {
-		const connection = settings.connections.find((entry) => entry.id === settings.chat.connection);
+		const mainConnection = mainRoute(settings)?.connection ?? null;
+		const connection = settings.connections.find((entry) => entry.id === mainConnection);
 		const localNative = connection ? facts.localNative(connection.runtime) : false;
 		if (!localNative && !(connection?.runtime === "litellm" && connection.cache?.deployment))
 			return "Inactive on this chat route; prompt pre-warm requires a local native runtime or a declared LiteLLM cache deployment.";
@@ -95,7 +92,6 @@ export interface SettingControl {
  * `configure`, and is reached through "Edit settings file".
  */
 const MENU_ROWS = new Set([
-	"fleet.defaultHost",
 	"chat.cacheKeepalive",
 	"chat.loopsUntilStopped",
 	"chat.replyLanguage",
@@ -170,8 +166,6 @@ const CHOICES: Record<string, readonly string[]> = {
 	"safety.homeReads.main": ["open", "listed"],
 	"safety.homeReads.workers": ["open", "listed"],
 	"safety.snapshots": ["auto", "off"],
-	"chat.thinkingLevel": THINKING_LEVELS,
-	"fleet.default.thinkingLevel": THINKING_LEVELS,
 	"context.memory.surfaces.observe": ["off", "on"],
 	"context.memory.surfaces.delivery": MEMORY_DELIVERY_MODES,
 	"context.memory.surfaces.lessons": MEMORY_LESSONS_MODES,
@@ -193,8 +187,9 @@ const CHOICES: Record<string, readonly string[]> = {
 const STRUCTURED = new Set([
 	"funding",
 	"models",
+	"routes",
+	"routeSets",
 	"context.semantic.inboxes",
-	"presets",
 	"fleet.rosters",
 	"fleet.hosts",
 	"fleet.adaptiveRouting.agentRoles",
@@ -217,7 +212,7 @@ const NULLABLE_NUMBERS = new Set<string>([
 	"safety.resources.workers.tasks",
 	"safety.resources.workers.cpuPercent",
 ]);
-const OPTIONAL_STRINGS = new Set(["presets.use", "context.compaction.systemPrompt", "store.projectId"]);
+const OPTIONAL_STRINGS = new Set(["context.compaction.systemPrompt", "store.projectId"]);
 
 function collectControlPaths(value: unknown, prefix = ""): string[] {
 	if (prefix && (STRUCTURED.has(prefix) || value === null || typeof value !== "object" || Array.isArray(value)))
@@ -339,21 +334,26 @@ function sortByRank<T>(entries: readonly T[], rank: (entry: T) => readonly [numb
 		.map(({ entry }) => entry);
 }
 
-/** `presets.<name>.<slot>`: one slot of one preset, the single-slot edit configure_pancode offers. */
-export function presetSlotOf(path: string): { name: string; slot: PresetSlot } | null {
-	const [root, name, slot, ...rest] = path.split(".");
-	return root === "presets" && name && !isReservedPresetName(name) && slot && isPresetSlot(slot) && rest.length === 0
-		? { name, slot }
-		: null;
+/** `routes.<key>`: one entry of `routes` (a role, group, `use`, or `task.<job>`), the single-route edit configure_pancode offers. */
+export function routeKeyOf(path: string): string | null {
+	if (!path.startsWith("routes.")) return null;
+	const key = path.slice("routes.".length);
+	if (!key || key === "__proto__" || key === "constructor" || key === "prototype") return null;
+	return key;
 }
 
 export function settingControl(path: string): SettingControl | undefined {
-	const preset = presetSlotOf(path);
-	if (preset !== null) {
-		const description = `Preset ${preset.name}'s ${preset.slot} route as connection/model[:thinking]; blank removes the slot.`;
+	const routeKey = routeKeyOf(path);
+	if (routeKey !== null) {
+		const description =
+			routeKey === "use"
+				? "Active route set name; blank clears routes.use."
+				: routeKey.startsWith("task.")
+					? `Agent id for ${routeKey}; blank clears the task route.`
+					: `Route for ${routeKey} as connection/model[:thinking], off, main, or JSON array/object; blank clears it.`;
 		return {
 			path,
-			label: `Preset ${preset.name} ${preset.slot}`,
+			label: `Route ${routeKey}`,
 			description,
 			kind: "string",
 			optional: true,
@@ -424,38 +424,28 @@ export function applyControlValue(
 	settings: PancodeSettings,
 	path: string,
 	text: string,
-	facts: SettingsRuntimeFacts,
+	_facts: SettingsRuntimeFacts,
 ): void {
 	const control = settingControl(path);
 	if (!control) throw new Error(`Unknown settings control: ${path}`);
 	const candidate = structuredClone(settings);
 	const value = parseControlValue(control, text);
-	const preset = presetSlotOf(path);
-	if (preset !== null) {
-		// The preset may not exist yet; a blank value removes the slot rather than saving null.
-		const own = Object.hasOwn(candidate.presets, preset.name) ? candidate.presets[preset.name] : undefined;
-		const body = isRecord(own) ? (own as PresetBody) : {};
-		if (typeof value === "string" && value.trim()) body[preset.slot] = value.trim();
-		else delete body[preset.slot];
-		candidate.presets[preset.name] = body;
+	const routeKey = routeKeyOf(path);
+	if (routeKey !== null) {
+		if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) {
+			delete candidate.routes[routeKey];
+		} else {
+			let entryValue: unknown = value;
+			if (typeof value === "string") {
+				const trimmed = value.trim();
+				if (trimmed.startsWith("[") || trimmed.startsWith("{")) entryValue = JSON.parse(trimmed);
+				else entryValue = trimmed;
+			}
+			const parsed = parseRouteTable({ [routeKey]: entryValue });
+			if (parsed.issues.length > 0) throw new Error(parsed.issues[0]?.message ?? `Invalid route for ${routeKey}`);
+			candidate.routes[routeKey] = entryValue as PancodeSettings["routes"][string];
+		}
 	} else setAtPath(candidate, path, value);
-	// Startup tolerates stale references. An editor must reject a typo rather than silently discard it.
-	const routeRoots = ["chat", "fleet.default", "context.memory"];
-	const routeRoot = routeRoots.find((root) => path === `${root}.connection`);
-	if (routeRoot) {
-		if (value !== null && !candidate.connections.some((connection) => connection.id === value))
-			throw new Error("Choose an existing connection id from Connections.");
-		const connection = candidate.connections.find((connection) => connection.id === value);
-		if (routeRoot !== "fleet.default" && connection && facts.workerOnly(connection.runtime))
-			throw new Error("Chat and memory need an HTTP/native connection; this connection is for workers only.");
-		if (routeRoot === "fleet.default" && connection && findBuiltinRuntimeBootMetadata(connection.runtime)?.kind === "acp")
-			throw new Error(acpFleetDefaultRefusal(connection.id));
-		if (getAtPath(settings, path) !== value) setAtPath(candidate, `${routeRoot}.model`, null);
-	}
-	for (const root of routeRoots) {
-		if (path === `${root}.model` && value && !getAtPath(candidate, `${root}.connection`))
-			throw new Error("Choose a connection for this role before setting a model override.");
-	}
 	const result = validateSettings(candidate);
 	if (result.issues.length) throw new SettingsValidationError(result.issues);
 	if (
@@ -463,9 +453,8 @@ export function applyControlValue(
 		JSON.stringify(value) !== JSON.stringify(result.settings.chat.modelPicker.favorites)
 	)
 		throw new Error("Use connection-id/model-id favorites from an existing connection.");
-	if (preset !== null) settings.presets = candidate.presets;
+	if (routeKey !== null) settings.routes = result.settings.routes;
 	else setAtPath(settings, path, getAtPath(candidate, path));
-	if (routeRoot) setAtPath(settings, `${routeRoot}.model`, getAtPath(candidate, `${routeRoot}.model`));
 }
 
 export function controlInstructions(control: SettingControl, surface: "configure" | "settings" = "configure"): string {

@@ -7,9 +7,8 @@ import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import type { CatalogRanker } from "../../core/precomputed-rank.js";
-import type { PresetBody } from "../../core/presets.js";
-import { presetNames } from "../../core/presets.js";
 import { protectedResidencyModels } from "../../core/residency-protection.js";
+import { mainRoute, routeOf } from "../../core/route-layers.js";
 import { sandboxAvailability, sandboxUsable } from "../../core/sandbox/availability.js";
 import { mainSandboxEnvPolicy } from "../../core/sandbox/env-scrub.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
@@ -134,7 +133,6 @@ interface BootToolsInput {
 	restoreResumedRoute: SessionSettingsView["restoreResumedRoute"];
 	result: LoadResult<DomainContractMap>;
 	resumedSessionAtBoot: boolean;
-	routeProvenance: SessionSettingsView["routeProvenance"];
 	safety: SafetyContract;
 	session: SessionContract | undefined;
 	sessionCodeConsent: SessionCodeConsent;
@@ -192,7 +190,6 @@ export function registerBootTools(input: BootToolsInput) {
 		restoreResumedRoute,
 		result,
 		resumedSessionAtBoot,
-		routeProvenance,
 		safety,
 		session,
 		sessionCodeConsent,
@@ -275,8 +272,9 @@ export function registerBootTools(input: BootToolsInput) {
 		jobTool: jobHost.tool,
 		jobs: jobHost.operations,
 		flow: flowPort,
-		// Any preset with a vision slot registers the tool; it resolves the active preset's slot per call.
-		...(presetNames(resolvedSettings).some((name) => (resolvedSettings.presets[name] as PresetBody).vision)
+		// Register the vision tool when `vision` is routed or declared in any route set.
+		...(routeOf(resolvedSettings, "vision").status === "routed" ||
+		Object.values(resolvedSettings.routeSets).some((set) => set.vision !== undefined)
 			? {
 					visionSidecar,
 					getRecentVisionImages: () => {
@@ -330,7 +328,7 @@ export function registerBootTools(input: BootToolsInput) {
 				// The session header keeps the connection the session was created with;
 				// routing changed in the TUI or over ACP only appends ledger entries.
 				// The prompt path reports the runtime it actually compiled for.
-				const settingsConnection = getCurrentSettings().chat.connection;
+				const settingsConnection = mainRoute(getCurrentSettings())?.connection ?? null;
 				const runtimeId =
 					lastMemoryPromptRuntimeId ??
 					(settingsConnection ? providers.getConnection(settingsConnection)?.runtime : undefined);
@@ -353,7 +351,6 @@ export function registerBootTools(input: BootToolsInput) {
 					},
 				}
 			: {}),
-		getRouteProvenance: routeProvenance,
 		termination,
 		captureWorkerContext: () => cells.chat.captureWorkerContext?.() ?? null,
 		...(session
@@ -490,7 +487,10 @@ export function registerBootTools(input: BootToolsInput) {
 	// restore it now, letting an explicit --connection/--model/--thinking win.
 	if (resumedSessionAtBoot) {
 		const notice = restoreResumedRoute({
-			route: options.headless?.connection !== undefined || options.headless?.model !== undefined,
+			route:
+				options.headless?.routes?.main !== undefined ||
+				options.headless?.routeSet !== undefined ||
+				options.headless?.model !== undefined,
 			thinking: options.headless?.thinking !== undefined,
 		});
 		if (notice !== null) {

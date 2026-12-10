@@ -208,7 +208,7 @@ type SlashCommandVariant =
 	| { kind: "thinking-picker" }
 	| { kind: "model" }
 	| { kind: "model-set"; pattern: string }
-	| { kind: "preset"; name?: string }
+	| { kind: "routes"; subcommand?: "use"; name?: string }
 	| { kind: "settings"; area?: SettingsAreaId }
 	/** `target` is an id, unique id prefix, or exact name; absent opens the picker. */
 	| { kind: "resume"; target?: string }
@@ -646,9 +646,9 @@ interface SessionCommandContext {
 	getChatConnection?: () => string | null | undefined;
 	/** The live chat model, including a session-scoped `/model` switch. */
 	getChatModel?: () => string | null | undefined;
-	/** The effective routing view; `presets.use` names the session's active preset. */
-	getRouting?: () => Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections" | "fleet">> | undefined;
-	/** Switch this session to a preset; false when the host cannot. */
+	/** The effective routing view (layered routes, routeSets, connections). */
+	getRouting?: () => Readonly<Pick<PancodeSettings, "routes" | "routeSets" | "connections">> | undefined;
+	/** Switch this session to a route set; false when the host cannot. */
 	applyPreset?: (name: string) => boolean;
 	/** The session's effective autonomy level. */
 	getAutonomy?: () => AutonomyLevel;

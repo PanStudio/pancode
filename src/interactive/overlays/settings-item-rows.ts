@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
-import { DEFAULT_SETTINGS } from "../../core/defaults.js";
+import { DEFAULT_SETTINGS, type ThinkingLevel } from "../../core/defaults.js";
 import { getAtPath } from "../../core/session-routing.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
 import { settingsPlacementForRow } from "../../core/settings-areas.js";
@@ -174,7 +174,7 @@ export function thinkingChoices(
 	providers: ProvidersContract | undefined,
 	connection: string | null,
 	model: string | null,
-	level: PancodeSettings["chat"]["thinkingLevel"],
+	level: ThinkingLevel | null | undefined,
 ): { display: string; values: readonly string[] } {
 	const resolved = providers
 		? resolveModelRuntimeCapabilitiesForProviders(providers, connection, model, level ?? "off")?.thinking

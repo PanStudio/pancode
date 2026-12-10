@@ -69,10 +69,10 @@ import {
 	validateHomeReads,
 	validateKeybindings,
 	validateModels,
-	validatePresets,
 	validatePrompts,
 	validateReport,
-	validateRoute,
+	validateRouteSets,
+	validateRoutes,
 	validateStore,
 	validateSystemOne,
 	validateTelemetry,
@@ -86,7 +86,8 @@ const TOP_LEVEL_KEYS = [
 	"version",
 	"connections",
 	"funding",
-	"presets",
+	"routes",
+	"routeSets",
 	"chat",
 	"fleet",
 	"context",
@@ -193,7 +194,11 @@ export interface SettingsValidationResult {
  * proceed on bad input use `readSettings`, which throws when issues exist;
  * doctor reports the same issues read-only.
  */
-export function validateSettings(raw: unknown): SettingsValidationResult {
+export interface ValidateSettingsOptions {
+	knownAgents?: ReadonlySet<string>;
+}
+
+export function validateSettings(raw: unknown, options: ValidateSettingsOptions = {}): SettingsValidationResult {
 	const issues = new Issues();
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	if (!isRecord(raw)) {
@@ -245,13 +250,14 @@ export function validateSettings(raw: unknown): SettingsValidationResult {
 	}
 
 	if ("chat" in raw) validateChat(issues, raw.chat, settings);
-	if ("presets" in raw) validatePresets(issues, raw.presets, settings);
 	if ("fleet" in raw) validateFleet(issues, raw.fleet, settings);
 	if ("context" in raw) validateContext(issues, raw.context, settings);
 	if ("systemOne" in raw) validateSystemOne(issues, raw.systemOne, settings);
 	if ("safety" in raw) validateSafety(issues, raw.safety, settings);
 	if ("interface" in raw) validateInterface(issues, raw.interface, settings);
 	if ("integrations" in raw) validateIntegrations(issues, raw.integrations, settings);
+	if ("routeSets" in raw) validateRouteSets(issues, raw.routeSets, settings, options.knownAgents);
+	if ("routes" in raw) validateRoutes(issues, raw.routes, settings, options.knownAgents);
 	if ("telemetry" in raw) validateTelemetry(issues, raw.telemetry, settings);
 	if ("report" in raw) validateReport(issues, raw.report, settings);
 	if ("prompts" in raw) validatePrompts(issues, raw.prompts, settings);
@@ -267,9 +273,6 @@ function validateChat(issues: Issues, value: unknown, settings: PancodeSettings)
 	else {
 		const chat = value;
 		issues.unknownKeys("chat", chat, [
-			"connection",
-			"model",
-			"thinkingLevel",
 			"modelPicker",
 			"maxOutputTokens",
 			"prewarm",
@@ -279,20 +282,6 @@ function validateChat(issues: Issues, value: unknown, settings: PancodeSettings)
 			"retry",
 			"steering",
 		]);
-		const routeInput: Record<string, unknown> = {};
-		for (const key of ["connection", "model", "thinkingLevel"] as const) {
-			if (key in chat) routeInput[key] = chat[key];
-		}
-		const route = validateRoute(
-			issues,
-			"chat",
-			routeInput,
-			{ connection: settings.chat.connection, model: settings.chat.model, thinkingLevel: settings.chat.thinkingLevel },
-			settings.connections,
-		);
-		settings.chat.connection = route.connection;
-		settings.chat.model = route.model;
-		settings.chat.thinkingLevel = route.thinkingLevel;
 		if ("modelPicker" in chat) {
 			if (!isRecord(chat.modelPicker)) issues.add("chat.modelPicker", `expected a map, got ${describe(chat.modelPicker)}`);
 			else {
@@ -397,9 +386,7 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 	else {
 		rawFleet = value;
 		issues.unknownKeys("fleet", rawFleet, [
-			"default",
 			"rosters",
-			"defaultHost",
 			"adaptiveRouting",
 			"hosts",
 			"permissions",
@@ -421,23 +408,7 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 				.filter((entry): entry is FleetHostConfig => entry !== null);
 		}
 	}
-	const fleetHostIds = new Set(settings.fleet.hosts.map((host) => host.id));
 	if (rawFleet) {
-		if ("defaultHost" in rawFleet) {
-			const value = rawFleet.defaultHost;
-			if (value === null || (typeof value === "string" && (value === "local" || fleetHostIds.has(value))))
-				settings.fleet.defaultHost = value;
-			else issues.add("fleet.defaultHost", "expected null, local, or a fleet.hosts id");
-		}
-		if ("default" in rawFleet) {
-			settings.fleet.default = validateRoute(
-				issues,
-				"fleet.default",
-				rawFleet.default,
-				settings.fleet.default,
-				settings.connections,
-			);
-		}
 		if ("rosters" in rawFleet) {
 			if (!isRecord(rawFleet.rosters)) issues.add("fleet.rosters", `expected a map, got ${describe(rawFleet.rosters)}`);
 			else {

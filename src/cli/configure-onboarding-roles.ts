@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import { readSettings } from "../core/config.js";
-import type { PresetSettings } from "../core/presets.js";
-import { PRESET_SLOTS } from "../core/presets.js";
+import type { RouteSetsRaw } from "../core/route-layers.js";
 import { isRecord } from "../core/type-guards.js";
 import { runtimeComponentForRuntime } from "../domains/install/components.js";
 import { inspectRuntimeComponent } from "../domains/install/index.js";
@@ -152,11 +151,17 @@ function formatRoleLine(plan: SubscriptionRoleMap, role: PanCodeRoleDefinition):
 }
 
 function formatDiffLine(change: SettingsLeafChange): string {
-	const after = change.after as PresetSettings;
-	const preset = after.use === null ? undefined : after[after.use];
-	if (!isRecord(preset)) return change.preview;
-	const slots = PRESET_SLOTS.flatMap((slot) => (typeof preset[slot] === "string" ? [`${slot} ${preset[slot]}`] : []));
-	return `preset ${after.use} (active): ${slots.join(", ")}`;
+	if (change.path === "routeSets" && isRecord(change.after)) {
+		const sets = change.after as RouteSetsRaw;
+		const summary = Object.entries(sets)
+			.map(([name, body]) => {
+				const entries = Object.entries(body).map(([role, target]) => `${role} ${String(target)}`);
+				return `route set ${name}: ${entries.join(", ")}`;
+			})
+			.join("; ");
+		if (summary) return summary;
+	}
+	return change.preview;
 }
 
 type RoleMapAction = "apply" | "apply-proposals" | "skip";

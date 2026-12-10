@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
-import type { PresetSlot } from "../core/presets.js";
-import { isPresetSlot, PRESET_SLOTS, presetRoute } from "../core/presets.js";
+import { routeOf } from "../core/route-layers.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import {
 	loadPlaybook,
@@ -59,7 +58,7 @@ export function playbookAgents(playbook: Playbook): Array<{ id: string; agent: s
 export function playbookPreflightDiagnostic(
 	playbook: Playbook,
 	deps: {
-		settings: Pick<Readonly<PancodeSettings>, "connections" | "presets">;
+		settings: Pick<Readonly<PancodeSettings>, "connections" | "routes" | "routeSets">;
 		agentSpec: (id: string) => AgentSpec | null | undefined;
 	},
 ): string | null {
@@ -68,11 +67,8 @@ export function playbookPreflightDiagnostic(
 		if (route.connection !== undefined && !connections.has(route.connection)) {
 			return `unknown connection '${route.connection}' at step '${id}'`;
 		}
-		if (route.slot !== undefined && !isPresetSlot(route.slot)) {
-			return `unknown slot '${route.slot}' at step '${id}'; slots are ${PRESET_SLOTS.join(", ")}`;
-		}
-		if (route.slot !== undefined && presetRoute(deps.settings, route.slot as PresetSlot) === null) {
-			return `slot '${route.slot}' at step '${id}' is not set by the active preset`;
+		if (route.slot !== undefined && routeOf(deps.settings, route.slot).targets.length === 0) {
+			return `route '${route.slot}' at step '${id}' is not configured`;
 		}
 		return null;
 	};

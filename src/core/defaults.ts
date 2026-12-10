@@ -15,7 +15,7 @@ import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js
 import { DEFAULT_FRAME_RATE } from "./frame-clock.js";
 import type { FundingDefinitions } from "./funding-config.js";
 import type { ModelTier } from "./model-tier.js";
-import type { PresetSettings } from "./presets.js";
+import type { RouteSetsRaw, RouteTableRaw } from "./route-layers.js";
 import type {
 	EgressMode,
 	EgressPresetName,
@@ -33,12 +33,6 @@ import { RUN_ROLES, type RunRole } from "./views/run-roles.js";
 import type { ThinkingLevel } from "./views/thinking-levels.js";
 
 export { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
-
-interface RouteConnection {
-	connection: string | null;
-	model: string | null;
-	thinkingLevel: ThinkingLevel;
-}
 
 export const COUNCIL_MEMBER_LABEL_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
 export const THEME_NAMED_COLORS = [
@@ -156,7 +150,6 @@ interface FleetHistorySettings {
 }
 
 interface FleetRouteSettings {
-	default: RouteConnection;
 	rosters: WorkerRosters;
 }
 
@@ -589,8 +582,6 @@ interface FleetWorktreesSettings {
 }
 
 export interface FleetSettings extends FleetRouteSettings {
-	/** Standing worker host preference; null leaves unpinned work local and permits a session question. */
-	defaultHost: string | null;
 	/** Experimental worker prewarm. After a turn reading predicts a dispatch, the `workerPrepare` site is asked which recipe it would name first, and only a measured build's answer starts a worker; off by default. */
 	hosts: FleetHostSettings[];
 	adaptiveRouting: RoutingActivationSettings;
@@ -647,7 +638,7 @@ interface SteeringSettings {
 	triage: SteeringTriageSettings;
 }
 
-interface ChatSettings extends RouteConnection {
+interface ChatSettings {
 	modelPicker: ModelSelectorSettings;
 	maxOutputTokens: number;
 	prewarm: boolean;
@@ -986,11 +977,9 @@ export const DEFAULT_SETTINGS = {
 	version: 2 as const,
 	connections: [] as ConnectionDescriptor[],
 	funding: {} as FundingDefinitions,
-	presets: { use: null } as PresetSettings,
+	routes: {} as RouteTableRaw,
+	routeSets: {} as RouteSetsRaw,
 	chat: {
-		connection: null as string | null,
-		model: null as string | null,
-		thinkingLevel: "low" as ThinkingLevel,
 		modelPicker: {
 			cycleSet: [] as string[],
 			favorites: [] as string[],
@@ -1019,12 +1008,6 @@ export const DEFAULT_SETTINGS = {
 		} as SteeringSettings,
 	} as ChatSettings,
 	fleet: {
-		defaultHost: null as string | null,
-		default: {
-			connection: null as string | null,
-			model: null as string | null,
-			thinkingLevel: "off" as ThinkingLevel,
-		} as RouteConnection,
 		rosters: {} as WorkerRosters,
 		/**
 		 * Experimental. With the `workerPrepare` site bound, a measured pick of the

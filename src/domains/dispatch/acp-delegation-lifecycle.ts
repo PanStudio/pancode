@@ -10,7 +10,7 @@
 import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../core/antigravity-profile.js";
 import { delegationAgentFor, isAntigravityConnection } from "../../core/delegation-agents.js";
 import { sha256Hex } from "../../core/hash.js";
-import { agentRoute, isPresetSlot, presetAgentPin } from "../../core/presets.js";
+import { routeOf } from "../../core/route-layers.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { WorkerPromptMessage } from "../../lib/worker-wire/spec-contract.js";
 import type { AgentsContract } from "../agents/contract.js";
@@ -95,11 +95,7 @@ type DelegationRoute = Pick<DispatchRequest, "delegationAgentId" | "model" | "th
  */
 function antigravityConnectionRoute(req: DispatchRequest, settings: EffectiveSettings): DelegationRoute | null {
 	if (!settings || req.workerRuntime !== undefined) return null;
-	const named = agentRoute(
-		settings,
-		req.agentId,
-		req.slot !== undefined && isPresetSlot(req.slot) ? req.slot : undefined,
-	).route;
+	const named = routeOf(settings, req.slot ?? req.agentId).targets[0] ?? null;
 	let connection: string | null | undefined;
 	let route: { model?: string | null; thinkingLevel?: string | null } | undefined;
 	if (req.connection !== undefined) {
@@ -140,7 +136,8 @@ function acpDelegationRoute(
 	const nativeNamed = req.slot !== undefined || req.workerRuntime !== undefined;
 	const entry = nativeNamed ? undefined : entries.find((candidate) => candidate.roles?.[req.agentId] !== undefined);
 	const role = entry?.roles?.[req.agentId];
-	const bound = settings ? presetAgentPin(settings, req.agentId) : undefined;
+	const resolvedAgent = settings ? routeOf(settings, req.agentId) : null;
+	const bound = resolvedAgent?.steps.find((step) => step.skipped === null && step.key === req.agentId)?.key;
 	const connectionRoute = antigravityConnectionRoute(req, settings);
 	// Two bindings for one agent, either of them Antigravity, name different routes; neither is chosen silently.
 	if (
@@ -150,7 +147,7 @@ function acpDelegationRoute(
 		(isAntigravityAcp(entry) || connectionRoute !== null)
 	) {
 		throw new Error(
-			`dispatch: '${req.agentId}' is routed to ${isAntigravityAcp(entry) ? "Antigravity" : "an ACP peer"} by integrations.externalAgents entry '${entry.id}' roles and pinned to slot '${bound}' by the active preset's agents${connectionRoute !== null ? ` (Antigravity connection '${connectionRoute.delegationAgentId}')` : ""}; remove one binding so the route is not chosen silently`,
+			`dispatch: '${req.agentId}' is routed to ${isAntigravityAcp(entry) ? "Antigravity" : "an ACP peer"} by integrations.externalAgents entry '${entry.id}' roles and pinned by routes.${bound}${connectionRoute !== null ? ` (Antigravity connection '${connectionRoute.delegationAgentId}')` : ""}; remove one binding so the route is not chosen silently`,
 		);
 	}
 	if (connectionRoute !== null) return { ...connectionRoute, nativeRouteDropped: true };

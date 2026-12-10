@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { replySegment } from "../../core/answer-segments.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { continuationCountsAgainstCap, TURN_CONTINUATION_CAP } from "../../core/job-types.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { resourceLimitsFromSettings } from "../../core/sandbox/resource-limits.js";
 import { findToolCallMessage, observedToolCallOrigin, toolCallBatch } from "../../core/telemetry/context.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -76,9 +77,9 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 	 * collapsing them sent a client with a configured connection to the wrong fix.
 	 */
 	const nullRuntimeAdmissionReason = (): string => {
-		const orchestrator = deps.getSettings().chat;
-		const connection = orchestrator.connection?.trim() ?? "";
-		const model = orchestrator.model?.trim() ?? "";
+		const main = mainRoute(deps.getSettings());
+		const connection = main?.connection.trim() ?? "";
+		const model = main?.model?.trim() ?? "";
 		return connection.length > 0 && model.length === 0 ? "model-not-configured" : "orchestrator-not-configured";
 	};
 

@@ -11,9 +11,8 @@ import {
 } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
-import { presetRoute } from "../core/presets.js";
+import { agentsRoute, mainRoute, routeOf, targetWithDefaultModel } from "../core/route-layers.js";
 import { acpFleetDefaultRefusal } from "../core/runtime-vocabulary.js";
-import { presetLeaves } from "../core/session-routing.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
@@ -200,9 +199,10 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 	const filtered = parsed.connection ? entries.filter((e) => e.connection.id === parsed.connection) : entries;
 
 	if (parsed.json) {
-		const settings = presetLeaves(readSettings());
+		const settings = readSettings();
+		const main = mainRoute(settings);
 		const candidateFor = (status: ConnectionStatus): string | null => {
-			const orchestratorModel = settings.chat?.connection === status.connection.id ? (settings.chat?.model ?? null) : null;
+			const orchestratorModel = main?.connection === status.connection.id ? (main.model ?? null) : null;
 			return orchestratorModel ?? status.connection.defaultModel ?? null;
 		};
 		const rows = filtered.map((status) => {
@@ -303,10 +303,13 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		fleet: "fleet dispatch",
 		memory: "background memory",
 	};
-	const memorySlot = presetRoute(candidate, "memory");
+	const mainTarget = mainRoute(candidate);
+	const agentsTarget = agentsRoute(candidate).target;
+	const memFirst = routeOf(candidate, "memory").targets[0];
+	const memorySlot = memFirst ? targetWithDefaultModel(candidate, memFirst) : null;
 	const routes = {
-		chat: candidate.chat,
-		fleet: candidate.fleet.default,
+		chat: { connection: mainTarget?.connection ?? null, model: mainTarget?.model ?? null },
+		fleet: { connection: agentsTarget?.connection ?? null, model: agentsTarget?.model ?? null },
 		memory: { connection: memorySlot?.connection ?? null, model: memorySlot?.model ?? null },
 	};
 	const inventories = new Map<string, Awaited<ReturnType<typeof resolveSupportedWireModels>>>();
@@ -468,7 +471,7 @@ function runConvert(args: ReadonlyArray<string>): number {
 		printOk(`connection ${id} already uses runtime ${runtimeId}`);
 		return 0;
 	}
-	if (settings.chat.connection === id && !isOrchestratorEligibleRuntime(runtime)) {
+	if (mainRoute(settings)?.connection === id && !isOrchestratorEligibleRuntime(runtime)) {
 		printError(`cannot convert orchestrator connection '${id}' to non-HTTP/native runtime '${runtime.id}'`);
 		return 1;
 	}

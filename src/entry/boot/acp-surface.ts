@@ -4,6 +4,7 @@
 import { readPancodeVersionLabel } from "../../core/build-info.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/defaults.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { routingChangeNotices } from "../../core/session-routing.js";
@@ -443,16 +444,16 @@ export async function runAcpSurface(
 			bus,
 			autonomy: resolveBaselineAutonomy,
 			routing: () => {
-				const settings = getCurrentSettings();
+				const main = mainRoute(getCurrentSettings());
 				return {
-					connection: settings.chat.connection,
-					model: settings.chat.model,
+					connection: main?.connection ?? null,
+					model: main?.model ?? null,
 				};
 			},
 			setSessionRouting: (patch, source) => {
-				const current = getCurrentSettings();
-				const connection = patch.connection ?? current.chat.connection;
-				const model = patch.model ?? current.chat.model;
+				const currentMain = mainRoute(getCurrentSettings());
+				const connection = patch.connection ?? currentMain?.connection ?? null;
+				const model = patch.model ?? currentMain?.model ?? null;
 				if (connection && model && (patch.connection !== undefined || patch.model !== undefined)) {
 					selectAtScope({ connection, model, thinkingLevel: patch.thinkingLevel }, "session", source);
 					// ACP acknowledges choices before a turn; resume must see them even without inference (Y4 finding 4).

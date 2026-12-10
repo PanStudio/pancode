@@ -9,6 +9,7 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { formatCount } from "../../core/format-time.js";
 import { listRecentModels } from "../../core/recent-models.js";
+import { mainRoute } from "../../core/route-layers.js";
 import type {
 	CapabilityFlags,
 	ConnectionStatus,
@@ -343,8 +344,10 @@ export function buildModelItems(deps: {
 	settings: Readonly<PancodeSettings>;
 	providers: ProvidersContract;
 }): ModelItemsResult {
-	const activeConnection = deps.settings.chat?.connection?.trim() ?? "";
-	const activeModel = deps.settings.chat?.model?.trim() ?? "";
+	const activeMain = mainRoute(deps.settings);
+	const activeConnection = activeMain?.connection.trim() ?? "";
+	const activeModel = activeMain?.model?.trim() ?? "";
+	const activeThinking = activeMain?.thinkingLevel ?? undefined;
 	const activeRef = activeConnection && activeModel ? modelRefWords(activeConnection, activeModel) : activeConnection;
 	const favoriteSet = new Set(deps.settings.chat.modelPicker?.favorites ?? []);
 	const recentSet = new Set(listRecentModels({ limit: deps.settings.chat.modelPicker?.recentLimit ?? 12 }));
@@ -381,7 +384,7 @@ export function buildModelItems(deps: {
 							providers: deps.providers,
 							status,
 							wireModelId: fallbackModel,
-							requestedThinkingLevel: deps.settings.chat?.thinkingLevel,
+							...(activeThinking !== undefined ? { requestedThinkingLevel: activeThinking } : {}),
 						})
 					: null;
 			const rowCaps = resolution?.capabilities ?? status.capabilities;
@@ -436,7 +439,7 @@ export function buildModelItems(deps: {
 				providers: deps.providers,
 				status,
 				wireModelId: wireModel,
-				requestedThinkingLevel: deps.settings.chat?.thinkingLevel,
+				...(activeThinking !== undefined ? { requestedThinkingLevel: activeThinking } : {}),
 			});
 			const rowCaps = resolution.capabilities;
 			const decisions = resolution.capabilityDecisions;

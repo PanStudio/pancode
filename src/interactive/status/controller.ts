@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { ownerTelemetryContext } from "../../core/telemetry/context.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -111,9 +112,10 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 
 	const currentConnection = (): { connectionId: string; modelId: string } => {
 		const settings = deps.getSettings?.();
+		const main = settings ? mainRoute(settings) : null;
 		return {
-			connectionId: settings?.chat?.connection ?? "",
-			modelId: settings?.chat?.model ?? "",
+			connectionId: main?.connection ?? "",
+			modelId: main?.model ?? "",
 		};
 	};
 

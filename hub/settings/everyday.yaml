@@ -3,7 +3,6 @@ description: Shipped PanCode defaults with balanced safety, working-set context 
 pancodeVersion: 0.9.6
 settings:
   chat:
-    thinkingLevel: low
     modelPicker:
       recentLimit: 12
     maxOutputTokens: 0
@@ -25,8 +24,6 @@ settings:
         timeoutMs: 8000
         autoInterrupt: true
   fleet:
-    default:
-      thinkingLevel: 'off'
     adaptiveRouting:
       roles: []
       postures: []

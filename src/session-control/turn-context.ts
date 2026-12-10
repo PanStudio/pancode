@@ -23,7 +23,6 @@ import type { ReasoningDrops } from "./reasoning-drops.js";
 import type { BackendCacheVerdict, BackendCompletionTimings } from "../core/cache-telemetry.js";
 import type { PancodeSettings } from "../core/config.js";
 import { hostFramedTexts, systemReminderBlock } from "../core/reminder-framing.js";
-import type { RouteName, RouteSource } from "../core/route-provenance.js";
 import type { PendingSkillToolPolicy } from "../core/skill-activation.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { CallSettled } from "../core/telemetry/schemas.js";
@@ -159,7 +158,7 @@ export interface TurnContextDeps {
 	/** The extensions' pinned context blocks, sent in the message tail whenever context lacks their current value. */
 	pinnedContext?: (() => ReadonlyArray<PinnedContextBlock>) | undefined;
 	/** Live source of each active route for the attended prompt; absent for headless runs. */
-	getRouteSources?: (() => Readonly<Record<RouteName, RouteSource>>) | undefined;
+	getRouteSources?: (() => Readonly<Record<string, string>>) | undefined;
 	/**
 	 * Optional continuity projections carried into the live budget view. They
 	 * are injected interfaces: this module never reads, writes, or validates the

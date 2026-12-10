@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
-import { isReservedPresetName } from "../core/presets.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
@@ -66,20 +65,12 @@ export interface ConfigurePancodeState {
  */
 const ELIGIBLE_PATHS: ReadonlySet<string> = new Set(
 	[
-		"chat.connection chat.model chat.thinkingLevel chat.modelPicker.cycleSet chat.modelPicker.favorites chat.modelPicker.recentLimit chat.maxOutputTokens chat.prewarm chat.cacheKeepalive chat.replyLanguage",
-		"presets fleet.defaultHost fleet.rosters fleet.concurrency",
+		"chat.modelPicker.cycleSet chat.modelPicker.favorites chat.modelPicker.recentLimit chat.maxOutputTokens chat.prewarm chat.cacheKeepalive chat.replyLanguage",
+		"routes routeSets fleet.rosters fleet.concurrency",
 		"interface.exitSummary interface.terminalProgress interface.outputDetail interface.mode interface.frameRate interface.fullscreenScrollbar interface.smoothStreaming interface.desktopNotifications interface.home",
 	].flatMap((group) => group.split(" ")),
 );
-const ELIGIBLE_PREFIXES = [
-	"chat.retry.",
-	"fleet.default.",
-	"fleet.limits.",
-	"fleet.retry.",
-	"context.compaction.",
-	// One preset slot at a time; settingControl admits only `presets.<name>.<slot>` below this prefix.
-	"presets.",
-] as const;
+const ELIGIBLE_PREFIXES = ["chat.retry.", "fleet.limits.", "fleet.retry.", "context.compaction.", "routes."] as const;
 
 export const CONNECTION_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
 export const CONNECTION_FIELDS = new Set([
@@ -169,9 +160,6 @@ export function validateConnectionPatchFields(
 function isAllowedRollbackKey(path: string, checkPath: (path: string) => boolean): boolean {
 	if (path === "safety.autonomy") return false;
 	if (checkPath(path)) return true;
-	// The marker a slot edit leaves when it created its preset; rollback removes the preset only once it is empty.
-	const [root, name, ...rest] = path.split(".");
-	if (root === "presets" && name !== undefined && !isReservedPresetName(name) && rest.length === 0) return true;
 	if (CONNECTION_PATH.test(path)) return true;
 	if (!path.startsWith("connections.")) return false;
 	const parts = path.split(".");

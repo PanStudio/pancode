@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
-import { presetRoute } from "../core/presets.js";
+import { applyCallRoutes, mainRoute, routeOf } from "../core/route-layers.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
 import { isRecord } from "../core/type-guards.js";
@@ -459,13 +459,12 @@ function useDetectedChatRoute(
 		setOrchestratorPointer(draft, route.connection, route.model);
 	};
 	let persisted = false;
-	if (!settings.chat.connection) {
+	if (!mainRoute(settings)) {
 		const keepSavedRoute = Symbol("keep saved route");
 		try {
 			updateSettings((draft) => {
-				// Normalization clears dangling connection ids; the raw choice still belongs to the user.
-				const saved = parseYaml(readFileSync(settingsPath(), "utf8")) as { chat?: { connection?: unknown } } | null;
-				if (draft.chat.connection || saved?.chat?.connection) throw keepSavedRoute;
+				const saved = parseYaml(readFileSync(settingsPath(), "utf8")) as { routes?: { main?: unknown } } | null;
+				if (mainRoute(draft) || saved?.routes?.main) throw keepSavedRoute;
 				apply(draft);
 			});
 			persisted = true;
@@ -560,8 +559,8 @@ export async function adoptDetectedChatRoute(
 	// The connection dedicated to background memory is not a chat choice anyone made;
 	// taking it without asking would put the visible turn on the memory endpoint. The active preset's memory slot is
 	// read from the projected view only for this exclusion; what gets saved stays the saved settings.
-	const projected = preset === undefined ? settings : { ...settings, presets: { ...settings.presets, use: preset } };
-	const memoryId = presetRoute(projected, "memory")?.connection;
+	const projected = preset === undefined ? settings : applyCallRoutes(settings, { routeSet: preset });
+	const memoryId = routeOf(projected, "memory").targets[0]?.connection;
 	const memoryConnection = settings.connections.find((entry) => entry.id === memoryId);
 	const candidates = (await detectChatRoutes(settings)).filter(
 		(candidate) =>
@@ -614,7 +613,7 @@ export async function headlessChatRoute(
 	connectionId?: string,
 	{ model, projectConnections = false }: { model?: string; projectConnections?: boolean } = {},
 ): Promise<HeadlessChatRoute> {
-	const memoryConnection = presetRoute(settings, "memory")?.connection;
+	const memoryConnection = routeOf(settings, "memory").targets[0]?.connection;
 	const routes: DetectedChatRoute[] = [];
 	let reservedForMemory: string | undefined;
 	for (const candidate of await detectChatRoutes(settings, readLoopbackJson, { headless: true })) {

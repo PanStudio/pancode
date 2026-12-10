@@ -9,7 +9,7 @@ import { settingsValuesEqual } from "../core/config.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { getAtPath, isRoutingPath, setAtPath } from "../core/session-routing.js";
 import { settingsChangeKind } from "../core/settings-change-kind.js";
-import { applyControlValue, formatControlValue, presetSlotOf, settingControl } from "../core/settings-controls.js";
+import { applyControlValue, formatControlValue, routeKeyOf, settingControl } from "../core/settings-controls.js";
 import { readStrictLayeredSettings, updateLayeredSettings } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
@@ -42,10 +42,7 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
 const MAX_BATCH_CHANGES = 25;
 const MAX_VALUE_BYTES = 8192;
 const AUTONOMY_REFUSAL = "autonomy is changed only by the operator through /settings, pancode configure, or --autonomy";
-const COUPLED_MODEL_BY_CONNECTION: Readonly<Record<string, string>> = {
-	"chat.connection": "chat.model",
-	"fleet.default.connection": "fleet.default.model",
-};
+const COUPLED_MODEL_BY_CONNECTION: Readonly<Record<string, string>> = {};
 
 function coupledModelPaths(changes: ReadonlyArray<ConfigurePancodeChange>): string[] {
 	const explicit = new Set(changes.map(changePath));
@@ -337,15 +334,15 @@ function applyRollbackSnapshot(
 ): void {
 	// Restore controls before dropping connections so references to removed connections clear first.
 	for (const path of touchedControls) {
-		if (path.split(".").length === 2 && path.startsWith("presets.")) continue;
+		const routeKey = routeKeyOf(path);
+		if (routeKey !== null) {
+			if (entry.absentBefore.includes(path)) delete current.routes[routeKey];
+			else if (Object.hasOwn(entry.before, path))
+				current.routes[routeKey] = structuredClone(entry.before[path]) as PancodeSettings["routes"][string];
+			continue;
+		}
 		if (entry.absentBefore.includes(path)) setAtPath(current, path, undefined);
 		else if (Object.hasOwn(entry.before, path)) setAtPath(current, path, structuredClone(entry.before[path]));
-	}
-	// A preset the edit created goes once its slots are gone; one that gained other slots since stays.
-	for (const path of entry.absentBefore) {
-		const name = path.split(".").length === 2 && path.startsWith("presets.") ? path.slice("presets.".length) : null;
-		const body = name !== null && Object.hasOwn(current.presets, name) ? current.presets[name] : undefined;
-		if (name !== null && isRecord(body) && Object.keys(body).length === 0) delete current.presets[name];
 	}
 	for (const id of touchedConnectionIds) {
 		const key = `connections.${id}`;
@@ -579,9 +576,6 @@ function captureBeforeSnapshot(
 			if (!settingsValuesEqual(before, after)) {
 				if (before === undefined) absentBefore.push(change.path);
 				else beforeSnapshot[change.path] = structuredClone(before);
-				// A slot edit that created its preset records the preset too, so a rollback can remove it once empty.
-				const preset = presetSlotOf(change.path);
-				if (preset !== null && !Object.hasOwn(saved.presets, preset.name)) absentBefore.push(`presets.${preset.name}`);
 			}
 			continue;
 		}

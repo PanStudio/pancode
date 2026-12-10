@@ -14,9 +14,9 @@ import { validateStoreProjectId } from "@pancode/store/paths";
 import { parse as parseYaml } from "yaml";
 import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
-import type { PresetBody } from "./presets.js";
-import { PRESET_SLOTS, parseSlotRoute, presetNames, presetRoute, setActivePresetSlot } from "./presets.js";
 import { keepConnectionOrigins, markUserConnections } from "./project-connection-urls.js";
+import { formatRouteEntry, keepRouteLayers, routeOf } from "./route-layers.js";
+import { formatRouteTarget, parseRouteTable } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
 import {
@@ -116,6 +116,7 @@ const validatedUserCache = new Map<string, ValidatedUserEntry>();
 function cloneValidationResult(result: SettingsValidationResult): SettingsValidationResult {
 	const settings = structuredClone(result.settings);
 	keepConnectionOrigins(result.settings.connections, settings.connections);
+	keepRouteLayers(result.settings, settings);
 	return {
 		settings,
 		issues: result.issues.map((issue) => ({ ...issue })),
@@ -475,50 +476,42 @@ export function useConnectionInSettings(
 	const changedRoles: ConnectionSelectionRole[] = [];
 	const sharedModel = options.model ?? connection.defaultModel ?? null;
 	for (const role of roles) {
-		if (role === "memory") {
-			// Memory's route is the active preset's memory slot; it has no leaf of its own.
-			const before = presetRoute(settings, "memory");
-			try {
-				setActivePresetSlot(settings, "memory", connection.id, options.backgroundModel ?? null);
-			} catch (error) {
-				throw new ConnectionUseRefusal(error instanceof Error ? error.message : String(error));
-			}
-			const after = presetRoute(settings, "memory");
-			if (before?.connection !== after?.connection || before?.model !== after?.model) changedRoles.push(role);
-			continue;
-		}
-		const current = role === "chat" ? settings.chat : settings.fleet.default;
+		const routeKey = role === "chat" ? "main" : role === "fleet" ? "agents" : "memory";
+		const before = routeOf(settings, routeKey).targets[0] ?? null;
 		const nextConnection = role === "fleet" ? workerConnection.id : connection.id;
 		const nextModel =
 			role === "chat"
 				? (options.orchestratorModel ?? sharedModel)
-				: (options.workerModel ??
-					(workerConnection === connection ? sharedModel : (workerConnection.defaultModel ?? null)));
-		if (current.connection !== nextConnection || current.model !== nextModel) changedRoles.push(role);
-		current.connection = nextConnection;
-		current.model = nextModel;
+				: role === "fleet"
+					? (options.workerModel ??
+						(workerConnection === connection ? sharedModel : (workerConnection.defaultModel ?? null)))
+					: (options.backgroundModel ?? null);
+		const thinkingLevel = before?.thinkingLevel ?? null;
+		const formatted = formatRouteTarget({ connection: nextConnection, model: nextModel, thinkingLevel });
+		if (before?.connection !== nextConnection || before?.model !== nextModel) changedRoles.push(role);
+		settings.routes[routeKey] = formatted;
 	}
 	return { workerConnectionId: workerConnection.id, roles, changedRoles };
 }
 
-/** Drop a connection and every routing field, preset slot, and scope entry that named it. */
+function stripConnectionFromRouteTable(raw: Record<string, unknown>, id: string): void {
+	const parsed = parseRouteTable(raw);
+	for (const [key, entry] of Object.entries(parsed.table.routes)) {
+		if (entry.off) continue;
+		const remaining = entry.to.filter((target) => target === "main" || target.connection !== id);
+		if (remaining.length === entry.to.length) continue;
+		if (remaining.length === 0 && entry.hosts.length === 0) delete raw[key];
+		else raw[key] = formatRouteEntry({ ...entry, to: remaining });
+	}
+}
+
+/** Drop a connection and every route target and model-picker entry that named it. */
 export function removeConnectionFromSettings(settings: PancodeSettings, id: string): boolean {
 	if (!settings.connections.some((entry) => entry.id === id)) return false;
 	settings.connections = settings.connections.filter((entry) => entry.id !== id);
-	if (settings.chat.connection === id) {
-		settings.chat.connection = null;
-		settings.chat.model = null;
-	}
-	if (settings.fleet.default.connection === id) {
-		settings.fleet.default.connection = null;
-		settings.fleet.default.model = null;
-	}
-	for (const name of presetNames(settings)) {
-		const preset = settings.presets[name] as PresetBody;
-		for (const slot of PRESET_SLOTS) {
-			const text = preset[slot];
-			if (text !== undefined && parseSlotRoute(text)?.connection === id) delete preset[slot];
-		}
+	stripConnectionFromRouteTable(settings.routes, id);
+	for (const body of Object.values(settings.routeSets)) {
+		stripConnectionFromRouteTable(body, id);
 	}
 	settings.chat.modelPicker.cycleSet = settings.chat.modelPicker.cycleSet.filter((entry) => entry.split("/")[0] !== id);
 	settings.chat.modelPicker.favorites = settings.chat.modelPicker.favorites.filter(
