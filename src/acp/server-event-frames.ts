@@ -7,6 +7,7 @@
  */
 import type { JobRecord } from "../core/job-types.js";
 import type { Fact } from "../core/telemetry/fact.js";
+import type { DispatchCompletedPayload, DispatchFailedPayload } from "../core/telemetry/live-events.js";
 import { renderFact } from "../core/telemetry/render.js";
 import {
 	type RunLifecycle,
@@ -219,6 +220,24 @@ export const runTokenCoverage = (spend: {
 	apiCalls: spend.apiCalls ?? null,
 	tokenDisplay: spend.totalTokens ? renderFact(spend.totalTokens) : null,
 });
+
+/** The payload of a `run.completed` or `run.failed` frame: identifiers, the outcome and the run's spend, bounded. */
+export function runEndPayload(
+	kind: "run.completed" | "run.failed",
+	identity: { runId: string; agentId: string },
+	payload: DispatchCompletedPayload | DispatchFailedPayload,
+): Record<string, unknown> {
+	return {
+		runId: identity.runId,
+		agentId: identity.agentId,
+		outcome: safeStoredIdentifier(payload.outcome, 64),
+		...(kind === "run.failed" ? { reason: safeStoredIdentifier((payload as DispatchFailedPayload).reason, 64) } : {}),
+		outcomeCode: safeStoredIdentifier(payload.outcomeCode, 64),
+		outcomeDetail: safeStoredString(payload.outcomeDetail, 2048) || null,
+		durationMs: safeCount(payload.durationMs),
+		...(payload.spend ? runTokenCoverage(payload.spend) : {}),
+	};
+}
 
 export const runResultMeta = (runId: string, facts: RunResultFacts | null): Record<string, unknown> => ({
 	[ACP_RUN_RESULT_META_KEY]: runResultWireFacts(runId, facts),

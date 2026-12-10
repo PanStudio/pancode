@@ -7,8 +7,8 @@
  * after that session's operator ran `/attach`; from another machine the same
  * command runs over `ssh host pancode session attach <id>`. The terminal
  * prints the session's transcript and approval cards as text. A line typed here
- * is a message for the session (pair only); `:approve [id]`, `:deny [id]` and
- * `:quit` are client commands. `--json` prints the host's NDJSON events as they
+ * is a message for the session (pair only); `:approve [id]`, `:deny [id]`,
+ * `:brief`, `:ask <question>`, `:interrupt` and `:quit` are client commands. `--json` prints the host's NDJSON events as they
  * arrive and sends each stdin line as one command.
  */
 
@@ -20,15 +20,24 @@ import {
 	createAttachClientView,
 	renderAttachEvent,
 } from "../domains/attach/client.js";
-import { ATTACH_ROLES, type AttachRole, parseAttachEvent } from "../domains/attach/protocol.js";
+import {
+	ATTACH_PROTOCOL_VERSION,
+	ATTACH_ROLES,
+	type AttachProtocolVersion,
+	type AttachRole,
+	parseAttachEvent,
+} from "../domains/attach/protocol.js";
 import { attachSocketPath, connectAttachSocket } from "../domains/attach/socket.js";
 
-const USAGE = `usage: pancode session attach <id> [--role observer|approver|pair] [--label <name>] [--json]
+const USAGE = `usage: pancode session attach <id> [--role observer|approver|pair] [--label <name>] [--json [--protocol 1|2]]
 
 Attach to a session running in an interactive terminal on this host, after its operator ran
 /attach observe, /attach approve or /attach pair. You hold the lower of --role (default observer)
 and what the host admits. Over the network: ssh <host> pancode session attach <id>.
-Type to message the session (pair); :approve [id] and :deny [id] answer the card; :quit leaves.
+Type to message the session (pair); :approve [id] and :deny [id] answer the card; :brief asks for a
+spoken status; :ask <question> asks beside the session (approver, pair); :interrupt stops the run
+(pair); :quit leaves. --json prints the host's NDJSON events and sends each stdin line as one command,
+at attach protocol v1 unless --protocol 2 (ask, interrupt, brief, run and job events, a hello manifest).
 `;
 
 interface AttachArgs {
@@ -36,21 +45,25 @@ interface AttachArgs {
 	role: AttachRole;
 	label?: string;
 	json: boolean;
+	version: AttachProtocolVersion;
 }
 
-function parseArgs(args: ReadonlyArray<string>): AttachArgs | string {
+/** The command line, or the problem with it. */
+export function parseAttachArgs(args: ReadonlyArray<string>): AttachArgs | string {
 	let id: string | undefined;
 	let role: AttachRole = "observer";
 	let label: string | undefined;
 	let json = false;
+	let protocol: string | undefined;
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index] ?? "";
 		if (arg === "--json") json = true;
-		else if (arg === "--role" || arg === "--label") {
+		else if (arg === "--role" || arg === "--label" || arg === "--protocol") {
 			const value = args[index + 1];
 			if (value === undefined) return `${arg} needs a value`;
 			index += 1;
 			if (arg === "--label") label = value;
+			else if (arg === "--protocol") protocol = value;
 			else if ((ATTACH_ROLES as readonly string[]).includes(value)) role = value as AttachRole;
 			else return `--role is one of ${ATTACH_ROLES.join(", ")}`;
 		} else if (arg.startsWith("-")) return `unexpected flag: ${arg}`;
@@ -59,7 +72,11 @@ function parseArgs(args: ReadonlyArray<string>): AttachArgs | string {
 	}
 	if (id === undefined || id.trim().length === 0)
 		return "name the session to attach to; pancode session list shows open sessions";
-	return { id, role, json, ...(label !== undefined ? { label } : {}) };
+	// A --json consumer reads the wire itself, so it stays on v1 until it names v2; this terminal renders v2 itself.
+	if (protocol !== undefined && protocol !== "1" && protocol !== "2") return "--protocol is 1 or 2";
+	if (protocol !== undefined && !json) return "--protocol applies to --json";
+	const version: AttachProtocolVersion = json && protocol !== "2" ? 1 : ATTACH_PROTOCOL_VERSION;
+	return { id, role, json, version, ...(label !== undefined ? { label } : {}) };
 }
 
 export async function runSessionAttach(args: ReadonlyArray<string>): Promise<number> {
@@ -67,7 +84,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 		process.stdout.write(USAGE);
 		return 0;
 	}
-	const parsed = parseArgs(args);
+	const parsed = parseAttachArgs(args);
 	if (typeof parsed === "string") {
 		process.stderr.write(`pancode session attach: ${parsed}\n${USAGE}`);
 		return 2;
@@ -103,7 +120,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 			if (!socket.destroyed) socket.write(`${JSON.stringify(value)}\n`);
 		};
 		const interrupt = (): void => {
-			send({ v: 1, type: "bye" });
+			send({ v: parsed.version, type: "bye" });
 			finish(0);
 		};
 		process.on("SIGINT", interrupt);
@@ -121,7 +138,12 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 			finish(1);
 		});
 		socket.on("connect", () => {
-			send({ v: 1, type: "hello", role: parsed.role, ...(parsed.label !== undefined ? { label: parsed.label } : {}) });
+			send({
+				v: parsed.version,
+				type: "hello",
+				role: parsed.role,
+				...(parsed.label !== undefined ? { label: parsed.label } : {}),
+			});
 			input = createInterface({ input: process.stdin, terminal: false });
 			input.on("line", (line) => {
 				if (parsed.json) {
@@ -129,7 +151,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 					return;
 				}
 				const typed = attachInputCommand(line, view);
-				if ("command" in typed) send({ v: 1, ...typed.command });
+				if ("command" in typed) send({ v: parsed.version, ...typed.command });
 				else if ("quit" in typed) interrupt();
 				else if ("problem" in typed) process.stderr.write(`attach: ${typed.problem}\n`);
 			});

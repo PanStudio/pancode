@@ -37,8 +37,8 @@ import {
 	jobEventPayload,
 	lifecycleFrame,
 	readResult,
+	runEndPayload,
 	runResultMeta,
-	runTokenCoverage,
 	safeCount,
 	trackDispatchRun,
 } from "./server-event-frames.js";
@@ -354,16 +354,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			kind,
 			null,
 			true,
-			{
-				runId: identity.runId,
-				agentId: identity.agentId,
-				outcome: safeStoredIdentifier(payload.outcome, 64),
-				...(kind === "run.failed" ? { reason: safeStoredIdentifier((payload as DispatchFailedPayload).reason, 64) } : {}),
-				outcomeCode: safeStoredIdentifier(payload.outcomeCode, 64),
-				outcomeDetail: safeStoredString(payload.outcomeDetail, 2048) || null,
-				durationMs: safeCount(payload.durationMs),
-				...(payload.spend ? runTokenCoverage(payload.spend) : {}),
-			},
+			runEndPayload(kind, identity, payload),
 			runResultMeta(identity.runId, readResult(identity.runId, false)),
 		);
 	};

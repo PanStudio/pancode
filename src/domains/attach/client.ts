@@ -7,7 +7,8 @@
  * The client renders plain text, one event at a time, and needs no TUI. Lines
  * the person types are messages for the session (sent only by a pair client);
  * a line that starts with `:` is a client command: `:approve [id]`, `:deny
- * [id]`, `:quit`. With exactly one card open the id may be left out.
+ * [id]`, `:brief`, `:ask <question>`, `:interrupt`, `:quit`. With exactly one
+ * card open the id may be left out. The host refuses what the role may not send.
  */
 
 import {
@@ -16,6 +17,7 @@ import {
 	type AttachCommand,
 	type AttachRole,
 	type AttachServerEvent,
+	attachRoleAllows,
 	looksLikeSlashCommand,
 } from "./protocol.js";
 
@@ -94,10 +96,10 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 		case "hello": {
 			const hint =
 				event.role === "observer"
-					? "watching; :quit leaves"
+					? "watching; :brief for a status; :quit leaves"
 					: event.role === "approver"
-						? ":approve / :deny answer a card; :quit leaves"
-						: "type to message the session; :approve / :deny answer a card; :quit leaves";
+						? ":approve / :deny answer a card; :brief, :ask <question>; :quit leaves"
+						: "type to message the session; :approve / :deny answer a card; :brief, :ask, :interrupt; :quit leaves";
 			return [`attached to session ${event.sessionId ?? "(none yet)"} as ${event.clientId}, ${event.role}: ${hint}`];
 		}
 		case "role":
@@ -132,6 +134,16 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 					? `sent (${event.detail})`
 					: `${event.detail} ${event.requestId !== undefined ? `request ${event.requestId}` : ""}`.trim(),
 			];
+		case "answer":
+			return "text" in event
+				? [`answer${event.status === "aborted" ? " (stopped)" : ""}:`, ...indent(event.text)]
+				: [`ask ${event.status}: ${event.reason}`];
+		case "brief":
+			return [`brief: ${event.text}`];
+		case "event":
+			return [
+				`${event.kind}: ${String(event.payload.agentId ?? event.payload.jobId ?? "")} ${String(event.payload.outcome ?? event.payload.state ?? "")}`.trimEnd(),
+			];
 		case "error":
 			return [`error ${event.code}${event.command !== undefined ? ` (${event.command})` : ""}: ${event.message}`];
 		case "bye":
@@ -153,7 +165,20 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	}
 	const [verb = "", id, ...rest] = text.slice(1).trim().split(/\s+/u);
 	if (verb === "quit" || verb === "q") return { quit: true };
-	if (verb !== "approve" && verb !== "deny") return { problem: "client commands are :approve [id], :deny [id], :quit" };
+	if (verb === "brief" || verb === "interrupt") {
+		if (id !== undefined) return { problem: `:${verb} takes no arguments` };
+		if (view.role === null || !attachRoleAllows(view.role, verb))
+			return { problem: `${view.role ?? "a client not yet attached"} cannot ${verb}` };
+		return { command: { type: verb } };
+	}
+	if (verb === "ask") {
+		if (view.role === null || !attachRoleAllows(view.role, "ask"))
+			return { problem: `${view.role ?? "a client not yet attached"} cannot ask` };
+		const question = text.slice(1).trim().slice(verb.length).trim();
+		return question.length > 0 ? { command: { type: "ask", question } } : { problem: ":ask takes a question" };
+	}
+	if (verb !== "approve" && verb !== "deny")
+		return { problem: "client commands are :approve [id], :deny [id], :brief, :ask <question>, :interrupt, :quit" };
 	if (rest.length > 0) return { problem: `:${verb} takes one request id` };
 	if (view.role !== "approver" && view.role !== "pair")
 		return { problem: `${view.role ?? "a client not yet attached"} cannot answer a card` };

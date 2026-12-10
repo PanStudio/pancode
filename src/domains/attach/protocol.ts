@@ -4,7 +4,10 @@
  * The attach wire: what a second terminal attached to a running PanCode
  * session receives, and the few commands it may send back.
  *
- * Every message is one JSON object on one line, `{ v: 1, type, ... }`. The
+ * Every message is one JSON object on one line, `{ v, type, ... }`. A client
+ * speaks the version its hello carried, and the host answers it in that
+ * version: a v1 client never receives a v2-only event or a hello manifest, and
+ * may not send a v2-only command. The
  * protocol is pure data and knows nothing about how the bytes travel or who
  * opened the door; the transport and the consent source sit behind their own
  * interfaces in host.ts. Anything a client sends that is not exactly one of the
@@ -19,7 +22,24 @@
 
 import { isRecord } from "../../core/type-guards.js";
 
-export const ATTACH_PROTOCOL_VERSION = 1;
+export const ATTACH_PROTOCOL_VERSION = 2;
+/** Every version this host speaks; the newest is {@link ATTACH_PROTOCOL_VERSION}. */
+export type AttachProtocolVersion = 1 | 2;
+const V2_COMMANDS: ReadonlySet<string> = new Set(["ask", "interrupt", "brief"]);
+const V2_EVENTS: ReadonlySet<string> = new Set(["answer", "brief", "event"]);
+
+/**
+ * The client label PanVoice attaches with. Its `say` turns are answered in
+ * Panos's voice register, as every `ask` is; `brief` is written for the ear
+ * whoever asks.
+ */
+export const ATTACH_VOICE_LABEL = "panvoice";
+export type AttachRegister = "voice" | "text";
+
+/** The register Panos answers a client's `say` or `ask` in. */
+export function attachRegister(command: "say" | "ask", label: string | undefined): AttachRegister {
+	return command === "ask" || label === ATTACH_VOICE_LABEL ? "voice" : "text";
+}
 
 /** observer watches; approver also answers the approval card; pair also speaks into the session. */
 export const ATTACH_ROLES = ["observer", "approver", "pair"] as const;
@@ -29,7 +49,7 @@ const ROLE_RANK: Readonly<Record<AttachRole, number>> = { observer: 0, approver:
 
 /** A client line larger than this is refused unread; a pair message's own bound is below it. */
 export const ATTACH_CLIENT_LINE_MAX_BYTES = 16_384;
-/** A pair message's size limit, the same one a peer prompt has. */
+/** A pair message's and an ask's size limit, the same one a peer prompt has. */
 const ATTACH_SAY_MAX_BYTES = 8_192;
 /** A transcript block's text as sent to a client; the host transcript keeps the whole of it. */
 const ATTACH_BLOCK_TEXT_MAX = 2_000;
@@ -45,18 +65,39 @@ export function effectiveAttachRole(asked: AttachRole, ceiling: AttachRole | nul
 	return ROLE_RANK[asked] <= ROLE_RANK[ceiling] ? asked : ceiling;
 }
 
-/** Whether `role` may send `command`. Hello and bye are open to every role. */
-export function attachRoleAllows(role: AttachRole, command: AttachCommand["type"]): boolean {
+/** Whether `role` may send `command`. Hello, bye and brief are open to every role. */
+export function attachRoleAllows(role: AttachRole, command: AttachCommandType): boolean {
 	switch (command) {
 		case "hello":
 		case "bye":
+		case "brief":
 			return true;
 		case "approve":
 		case "deny":
+		case "ask":
 			return ROLE_RANK[role] >= ROLE_RANK.approver;
 		case "say":
+		case "interrupt":
 			return role === "pair";
 	}
+}
+
+const COMMAND_ORDER: ReadonlyArray<AttachCommandType> = [
+	"hello",
+	"brief",
+	"ask",
+	"approve",
+	"deny",
+	"say",
+	"interrupt",
+	"bye",
+];
+
+/** The commands `role` may send at `version`, in a stable order. */
+export function attachRoleCommands(role: AttachRole, version: AttachProtocolVersion): AttachCommandType[] {
+	return COMMAND_ORDER.filter(
+		(command) => (version >= 2 || !V2_COMMANDS.has(command)) && attachRoleAllows(role, command),
+	);
 }
 
 /** One transcript block as a client sees it, the shape the session's transcript export lays out. */
@@ -93,6 +134,25 @@ export interface AttachPresenceEntry {
 	label?: string;
 }
 
+/**
+ * What a v2 hello (and a v2 role change) tells the client: the commands its
+ * role may send now, and how a voice front-agent speaks for Panos in this
+ * session. The client needs nothing else about PanCode to drive it.
+ */
+export interface AttachManifest {
+	commands: AttachCommandType[];
+	instruction: string;
+}
+
+/** An `ask` answer: the ACP side question's projection, bounded and redacted the same way. */
+export type AttachAnswer =
+	| { status: "answered" | "aborted"; text: string; truncated: boolean }
+	| { status: "refused" | "failed"; reason: string };
+
+/** The live kinds forwarded to every v2 client, named exactly as `_pancode/event` names them. */
+export const ATTACH_EVENT_KINDS = ["run.completed", "run.failed", "job.changed"] as const;
+export type AttachEventKind = (typeof ATTACH_EVENT_KINDS)[number];
+
 export type AttachErrorCode =
 	| "malformed"
 	| "unsupported-version"
@@ -105,33 +165,58 @@ export type AttachErrorCode =
 	| "refused"
 	| "internal";
 
-/** Events the host sends. `replay` and `block` carry the transcript; the rest are state. */
-export type AttachServerEvent =
-	| { v: 1; type: "hello"; clientId: string; sessionId: string | null; role: AttachRole }
-	| { v: 1; type: "role"; role: AttachRole }
-	| { v: 1; type: "presence"; clients: AttachPresenceEntry[] }
-	| { v: 1; type: "replay"; blocks: AttachBlock[]; omitted: number }
-	| { v: 1; type: "block"; block: AttachBlock }
-	| { v: 1; type: "status"; status: AttachStatus }
-	| { v: 1; type: "approval.open"; request: AttachApprovalView }
-	| { v: 1; type: "approval.closed"; requestId: string; status: "granted" | "denied" | "expired"; decidedBy?: string }
-	| { v: 1; type: "ok"; command: "approve" | "deny" | "say"; detail: string; requestId?: string }
-	| { v: 1; type: "error"; code: AttachErrorCode; message: string; command?: string }
-	| { v: 1; type: "bye"; reason: string };
+/**
+ * An event without its version; the host stamps each client's own `v` on the
+ * way out. `replay` and `block` carry the transcript; the rest are state.
+ * v2 only: `manifest` on hello and role, `answer`, `brief` and `event`.
+ */
+export type AttachEventBody =
+	| { type: "hello"; clientId: string; sessionId: string | null; role: AttachRole; manifest?: AttachManifest }
+	| { type: "role"; role: AttachRole; manifest?: AttachManifest }
+	| { type: "presence"; clients: AttachPresenceEntry[] }
+	| { type: "replay"; blocks: AttachBlock[]; omitted: number }
+	| { type: "block"; block: AttachBlock }
+	| { type: "status"; status: AttachStatus }
+	| { type: "approval.open"; request: AttachApprovalView }
+	| { type: "approval.closed"; requestId: string; status: "granted" | "denied" | "expired"; decidedBy?: string }
+	| ({ type: "answer" } & AttachAnswer)
+	| { type: "brief"; text: string }
+	/** `payload` is the one `_pancode/event` carries for that kind. */
+	| { type: "event"; kind: AttachEventKind; payload: Readonly<Record<string, unknown>> }
+	| { type: "ok"; command: "approve" | "deny" | "say" | "interrupt"; detail: string; requestId?: string }
+	| { type: "error"; code: AttachErrorCode; message: string; command?: string }
+	| { type: "bye"; reason: string };
 
-/** Live events the host session publishes to every attached client. */
+/** Events the host sends, as they travel. */
+export type AttachServerEvent = { v: AttachProtocolVersion } & AttachEventBody;
+
+/** Live events the host session publishes to every attached client; `event` reaches v2 clients only. */
 export type AttachLiveEvent = Extract<
-	AttachServerEvent,
-	{ type: "block" | "status" | "approval.open" | "approval.closed" }
+	AttachEventBody,
+	{ type: "block" | "status" | "approval.open" | "approval.closed" | "event" }
 >;
 
-/** Commands a client sends. Nothing else is accepted. */
+/** Whether a client at `version` receives an event of this type. */
+export function attachEventReaches(type: AttachEventBody["type"], version: AttachProtocolVersion): boolean {
+	return version >= 2 || !V2_EVENTS.has(type);
+}
+
+/**
+ * Commands a client sends. Nothing else is accepted. v2 adds `ask` (a side
+ * question that never enters the transcript; approver and pair), `interrupt`
+ * (the terminal's interrupt, refused where it refuses; pair) and `brief` (a
+ * short spoken status; every role).
+ */
 export type AttachCommand =
 	| { type: "hello"; role: AttachRole; label?: string }
 	| { type: "approve"; requestId: string }
 	| { type: "deny"; requestId: string }
 	| { type: "say"; text: string }
+	| { type: "ask"; question: string }
+	| { type: "interrupt" }
+	| { type: "brief" }
 	| { type: "bye" };
+export type AttachCommandType = AttachCommand["type"];
 
 type AttachParse<T> = { ok: true; value: T } | { ok: false; code: AttachErrorCode; message: string };
 
@@ -163,9 +248,11 @@ function onlyKeys(record: Record<string, unknown>, allowed: ReadonlyArray<string
 	return Object.keys(record).every((key) => key === "v" || key === "type" || allowed.includes(key));
 }
 
-/** Parse one client line. Every failure is an answer, never a throw. */
-export function parseAttachCommand(line: string): AttachParse<AttachCommand> {
-	const fail = (code: AttachErrorCode, message: string): AttachParse<AttachCommand> => ({ ok: false, code, message });
+/** Parse one client line, with the version it was sent at. Every failure is an answer, never a throw. */
+export function parseAttachCommand(
+	line: string,
+): AttachParse<{ version: AttachProtocolVersion; command: AttachCommand }> {
+	const fail = (code: AttachErrorCode, message: string): AttachParse<never> => ({ ok: false, code, message });
 	if (Buffer.byteLength(line, "utf8") > ATTACH_CLIENT_LINE_MAX_BYTES)
 		return fail("malformed", `a command line is at most ${ATTACH_CLIENT_LINE_MAX_BYTES} bytes`);
 	let value: unknown;
@@ -175,7 +262,18 @@ export function parseAttachCommand(line: string): AttachParse<AttachCommand> {
 		return fail("malformed", "a command is one JSON object per line");
 	}
 	if (!isRecord(value)) return fail("malformed", "a command is one JSON object per line");
-	if (value.v !== ATTACH_PROTOCOL_VERSION) return fail("unsupported-version", "this host speaks attach protocol v1");
+	const version = value.v;
+	if (version !== 1 && version !== 2) return fail("unsupported-version", "this host speaks attach protocol v1 and v2");
+	if (version < 2 && V2_COMMANDS.has(String(value.type)))
+		return fail("unknown-type", `${String(value.type)} needs attach protocol v2; say hello with v: 2`);
+	const command = parseCommand(value, fail);
+	return command.ok ? { ok: true, value: { version, command: command.value } } : command;
+}
+
+function parseCommand(
+	value: Record<string, unknown>,
+	fail: (code: AttachErrorCode, message: string) => AttachParse<never>,
+): AttachParse<AttachCommand> {
 	const malformed = (what: string) => fail("malformed", `${String(value.type)}: ${what}`);
 	switch (value.type) {
 		case "hello": {
@@ -200,11 +298,19 @@ export function parseAttachCommand(line: string): AttachParse<AttachCommand> {
 				return fail("refused", "slash commands stay with the host operator; a pair message is plain text");
 			return { ok: true, value: { type: "say", text: value.text } };
 		}
+		case "ask": {
+			if (!onlyKeys(value, ["question"])) return malformed("unknown field");
+			if (typeof value.question !== "string" || !validSayText(value.question))
+				return malformed(`question is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
+			return { ok: true, value: { type: "ask", question: value.question } };
+		}
+		case "interrupt":
+		case "brief":
 		case "bye":
 			if (!onlyKeys(value, [])) return malformed("unknown field");
-			return { ok: true, value: { type: "bye" } };
+			return { ok: true, value: { type: value.type } };
 		default:
-			return fail("unknown-type", "commands are hello, approve, deny, say and bye");
+			return fail("unknown-type", "commands are hello, approve, deny, say, ask, interrupt, brief and bye");
 	}
 }
 
@@ -214,13 +320,17 @@ function clip(text: string): string {
 		: `${text.slice(0, ATTACH_BLOCK_TEXT_MAX)}\n… ${text.length - ATTACH_BLOCK_TEXT_MAX} more characters`;
 }
 
+/** The host reminders a request opens with; the model reads them, an attached client reads the operator's words. */
+const LEADING_REMINDERS = /^(?:<system-reminder>\n[\s\S]*?\n<\/system-reminder>(?:\n\n|$))+/u;
+
 /** A transcript block bounded for the wire. */
 export function attachBlock(block: AttachBlock): AttachBlock {
 	switch (block.kind) {
 		case "tool":
 			return { ...block, args: clip(block.args) };
-		case "note":
 		case "request":
+			return { ...block, text: clip(block.text.replace(LEADING_REMINDERS, "")) };
+		case "note":
 		case "response":
 		case "result":
 			return { ...block, text: clip(block.text) };
@@ -272,6 +382,9 @@ const SERVER_TYPES: ReadonlySet<string> = new Set([
 	"status",
 	"approval.open",
 	"approval.closed",
+	"answer",
+	"brief",
+	"event",
 	"ok",
 	"error",
 	"bye",
@@ -285,7 +398,7 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 	} catch {
 		return null;
 	}
-	if (!isRecord(value) || value.v !== ATTACH_PROTOCOL_VERSION || typeof value.type !== "string") return null;
+	if (!isRecord(value) || (value.v !== 1 && value.v !== 2) || typeof value.type !== "string") return null;
 	if (!SERVER_TYPES.has(value.type)) return null;
 	switch (value.type) {
 		case "hello":
@@ -303,6 +416,20 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			break;
 		case "approval.closed":
 			if (typeof value.requestId !== "string") return null;
+			break;
+		case "brief":
+			if (typeof value.text !== "string") return null;
+			break;
+		case "answer":
+			if (
+				value.status === "answered" || value.status === "aborted"
+					? typeof value.text !== "string"
+					: (value.status !== "refused" && value.status !== "failed") || typeof value.reason !== "string"
+			)
+				return null;
+			break;
+		case "event":
+			if (typeof value.kind !== "string" || !isRecord(value.payload)) return null;
 			break;
 	}
 	return value as unknown as AttachServerEvent;

@@ -59,11 +59,13 @@ import {
 	AcpReadoutsNotification,
 } from "../../src/acp/types-readouts.js";
 import { parseAcpFlags } from "../../src/cli/acp.js";
+import { parseAttachArgs } from "../../src/cli/session-attach.js";
 import { readDispatchScopeNotice } from "../../src/core/dispatch-scope-notice.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { launchAutonomyRefusal } from "../../src/core/yolo-host.js";
 import type { LedgerViewEntry } from "../../src/domains/agentives/index.js";
 import { hostLedger, onHostLedgerAppend, releaseHostLedger } from "../../src/domains/agentives/index.js";
+import { createAttachHost } from "../../src/domains/attach/host.js";
 import type { StartupHint } from "../../src/domains/context/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import type { AutonomyStatus } from "../../src/domains/safety/autonomy-window.js";
@@ -3049,4 +3051,50 @@ describe("acp permission decision", () => {
 			strictEqual(turn.prompt.stopReason, "end_turn");
 		});
 	});
+});
+
+test("attach negotiates per client: a v1 client never gets a manifest or a v2 event, and --json stays v1 until --protocol 2", () => {
+	const host = createAttachHost({
+		session: {
+			sessionId: () => "s1",
+			transcript: () => [],
+			status: () => ({ phase: "idle" }),
+			pendingApprovals: () => [],
+			resolveApproval: () => ({ status: "stale" }),
+			say: () => ({ status: "accepted", via: "turn" }),
+			ask: async () => ({ status: "answered", text: "a", truncated: false }),
+			interrupt: () => ({ status: "refused", detail: "no run is active" }),
+			brief: () => "I'm idle.",
+			instruction: () => "speak for Panos",
+		},
+		consent: { ceiling: () => "pair", subscribe: () => () => {} },
+		notice: () => {},
+	});
+	const client = (hello: Record<string, unknown>) => {
+		const lines: Array<Record<string, unknown>> = [];
+		const channel = host.connect({ send: (line) => lines.push(JSON.parse(line)), close: () => {} });
+		channel.receive(JSON.stringify(hello));
+		return { lines, send: (command: Record<string, unknown>) => channel.receive(JSON.stringify(command)) };
+	};
+	const v1 = client({ v: 1, type: "hello", role: "pair" });
+	const v2 = client({ v: 2, type: "hello", role: "pair", label: "panvoice" });
+	v1.send({ v: 1, type: "brief" });
+	host.publish({ type: "event", kind: "run.completed", payload: { runId: "r" } });
+
+	ok(v1.lines.every((line) => line.v === 1 && !("manifest" in line)));
+	ok(!v1.lines.some((line) => line.type === "event" || line.type === "brief"));
+	strictEqual(v1.lines.find((line) => line.type === "error")?.code, "unknown-type");
+	deepStrictEqual(v2.lines.find((line) => line.type === "hello")?.manifest, {
+		commands: ["hello", "brief", "ask", "approve", "deny", "say", "interrupt", "bye"],
+		instruction: "speak for Panos",
+	});
+	ok(v2.lines.some((line) => line.v === 2 && line.type === "event"));
+
+	const version = (args: string[]) => {
+		const parsed = parseAttachArgs(args);
+		return typeof parsed === "string" ? parsed : parsed.version;
+	};
+	strictEqual(version(["s1", "--json"]), 1);
+	strictEqual(version(["s1", "--json", "--protocol", "2"]), 2);
+	strictEqual(version(["s1"]), 2);
 });

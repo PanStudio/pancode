@@ -414,6 +414,10 @@ export function createAppPresentation(scope: ApplicationScope) {
 		cards: () => scope.overlayLifecycle.permissionCards(),
 		notice: (level, text) => appendNotice(level, text, busNoticeSink),
 		showTurn: (text, origin) => scope.showMachineTurn(text, origin),
+		dispatch: deps.dispatch,
+		...(deps.jobs ? { jobs: deps.jobs } : {}),
+		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
+		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
 	});
 
 	return {
