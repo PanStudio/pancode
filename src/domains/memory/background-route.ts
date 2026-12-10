@@ -13,7 +13,7 @@ import { codexAccountScope } from "../../core/codex-account.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
-import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
+import { keepRouteLayers, mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import type { MemorySurfaceId } from "../../core/side-surfaces.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
@@ -945,6 +945,7 @@ export function createBackgroundMemoryRouting(
 		getModelClient: (): TaskMemoryModelClient | null => {
 			const current = getSettings();
 			snapshot = current === undefined ? undefined : structuredClone(current);
+			if (current !== undefined && snapshot !== undefined) keepRouteLayers(current, snapshot);
 			route =
 				snapshot === undefined
 					? null

@@ -21,6 +21,14 @@ export function readRouting(cwd: string | null): Omit<Routing, "models" | "trunc
 		(typeof settings.routes.use === "string" ? settings.routes.use : null);
 	const agents = agentsRoute(settings);
 	const agentsHead = agents.resolution.steps.find((step) => step.skipped === null);
+	const mapSource = (
+		scope: string | undefined,
+	): "built-in" | "cli" | "project" | "project.local" | "user" => {
+		if (scope === "user" || scope === "project" || scope === "project.local") return scope;
+		if (scope === "call" || scope === "session") return "cli";
+		if (scope === "thread") return "project.local";
+		return "built-in";
+	};
 	const explicitAgents = new Set<string>();
 	for (const layer of routeLayersOf(settings)) {
 		const tables = layer.set ? [layer.table, layer.set.table] : [layer.table];
@@ -53,7 +61,7 @@ export function readRouting(cwd: string | null): Omit<Routing, "models" | "trunc
 					runtime: runtime(agents.target.connection),
 					model: agents.target.model,
 					thinkingLevel: agents.target.thinkingLevel ?? "off",
-					source: agentsHead?.scope ?? "built-in",
+					source: mapSource(agentsHead?.scope),
 				}
 			: null,
 		bindings: [...explicitAgents].sort().map((agentId) => {

@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
-import { applyCallRoutes, mainRoute, routeOf } from "../core/route-layers.js";
+import { applyCallRoutes, keepRouteLayers, mainRoute, routeOf } from "../core/route-layers.js";
+import { formatRouteTarget } from "../core/routes.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
 import { isRecord } from "../core/type-guards.js";
@@ -473,8 +474,12 @@ function useDetectedChatRoute(
 		}
 	}
 	const session = structuredClone(settings);
+	keepRouteLayers(settings, session);
 	apply(session);
-	return { settings: session, persisted };
+	const routedSession = applyCallRoutes(session, {
+		routes: { main: formatRouteTarget({ connection: route.connection.id, model: route.model, thinkingLevel: null }) },
+	});
+	return { settings: routedSession, persisted };
 }
 
 interface AdoptedChatRoute {
@@ -637,7 +642,11 @@ export async function headlessChatRoute(
 	const chosenModel = model ?? route.model;
 	if (!chosenModel) return { kind: "needs-model", route };
 	const session = structuredClone(settings) as PancodeSettings;
+	keepRouteLayers(settings, session);
 	applyConnection(session, route.connection);
 	setOrchestratorPointer(session, route.connection, chosenModel);
-	return { kind: "one", route: { ...route, model: chosenModel }, settings: session };
+	const routedSession = applyCallRoutes(session, {
+		routes: { main: formatRouteTarget({ connection: route.connection.id, model: chosenModel, thinkingLevel: null }) },
+	});
+	return { kind: "one", route: { ...route, model: chosenModel }, settings: routedSession };
 }
