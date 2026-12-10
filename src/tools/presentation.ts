@@ -94,6 +94,7 @@ const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentationPolicy>> = {
 	[ToolNames.Steer]: FOLDED,
 	[ToolNames.Tasks]: FOLDED,
 	[ToolNames.Ledger]: FOLDED,
+	[ToolNames.Terminal]: FOLDED,
 	[ToolNames.Limitation]: FOLDED,
 	[ToolNames.Finish]: FOLDED,
 	[ToolNames.Decide]: FOLDED,
@@ -560,6 +561,12 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		verbs: CLASS_VERBS.knowledge,
 		object: shared(ToolNames.Ledger),
 		consumes: ["action", "kind", "target", "path", "line"],
+	},
+	[ToolNames.Terminal]: {
+		class: "execute",
+		verbs: CLASS_VERBS.execute,
+		object: shared(ToolNames.Terminal),
+		consumes: ["action", "kind", "name", "command"],
 	},
 	[ToolNames.SelfCompact]: {
 		class: "knowledge",

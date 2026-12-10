@@ -10,7 +10,7 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 import { sideRoute } from "../../core/presets.js";
 import { STORE_REPLACES_ARG } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
+import { SESSION_CODE_CONSENT_RULE_ID, TERMINAL_SURFACE_RULE_ID } from "../../core/views/approval-words.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
 import { redactSecretString, redactToolArgs } from "../../lib/secrets/redaction.js";
 import type { ClassifierCall } from "./action-classifier.js";
@@ -90,13 +90,15 @@ const REASON_MAX_CHARS = 300;
  * persistent fleet routing, PanCode's own hub packs and state, a git command
  * that would run hook files changed since the operator's baseline, a mutating
  * git stash that alters uncommitted working-tree state and the stash stack
- * without a workspace snapshot, and the approval of a skill an MCP server
- * serves. Dispatch plan approvals, worker escalations, ask_user and
+ * without a workspace snapshot, the approval of a skill an MCP server
+ * serves, and a terminal action on a tab or pane the session did not open.
+ * Dispatch plan approvals, worker escalations, ask_user and
  * configure_pancode are excluded by kind in {@link operatorOnlyAsk}.
  */
 const SAFETY_JUDGE_OPERATOR_ONLY_RULES: ReadonlySet<string> = new Set([
 	SESSION_CODE_CONSENT_RULE_ID,
 	...SETTINGS_CONFIRMATION_RULE_IDS,
+	TERMINAL_SURFACE_RULE_ID,
 	"pancode-owned-state",
 	GIT_HOOKS_CHANGED_RULE_ID,
 	STARTUP_PATH_RULE_ID,
