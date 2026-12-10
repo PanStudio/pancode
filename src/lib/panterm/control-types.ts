@@ -37,9 +37,9 @@
  * | `events`                                             | (none), then frames | One frame per event until the client disconnects. |
  *
  * Launch environment: `n` is a decimal count and each of the `n` fields after it is `NAME=value`. The pane's program
- * gets PanTerm's own environment with these set on top. A name that is empty, holds `=`, starts with `PANTERM_` or is
- * `WSLENV` (any case) is refused: PanTerm sets those itself. On Windows PanTerm adds every name to the pane's `WSLENV`,
- * so a `wsl.exe` program carries them into WSL.
+ * gets PanTerm's own environment with these set on top. A name that is empty, holds `=`, `:`, or `/`, starts with
+ * `PANTERM_` or is `WSLENV` (any case) is refused: PanTerm sets those itself, and `:` and `/` are `WSLENV` syntax.
+ * On Windows PanTerm adds every name to the pane's `WSLENV`, so a `wsl.exe` program carries them into WSL.
  *
  * Event frames: `opened` + a record; `closed, kind, id, tab`; `exited, pane, code`; `focus, kind, id` (a surface
  * became focused); `title, kind, id, title`.

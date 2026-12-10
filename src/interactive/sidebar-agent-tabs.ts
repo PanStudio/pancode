@@ -32,7 +32,13 @@ function canonicalDir(dir: string | undefined): string | null {
 		real = dir;
 	}
 	// Windows PanTerm reports an OSC 7 folder as `C:/Users/...`; Windows paths compare without case or slash style.
-	return process.platform === "win32" ? real.replaceAll("/", "\\").toLowerCase() : real;
+	if (process.platform === "win32") {
+		return real
+			.replaceAll("/", "\\")
+			.replace(/(?<!^[A-Za-z]:)\\+$/u, "")
+			.toLowerCase();
+	}
+	return real.length > 1 ? real.replace(/\/+$/u, "") : real;
 }
 
 /** `pid` and its ancestors on Linux (for matching a session started inside a tab's shell). */
@@ -140,9 +146,12 @@ async function matchSessionEntry(
 			const pane = live.record.pantermPane;
 			const folder = canonicalDir(live.record.cwd);
 			const byPane =
-				pane === undefined
+				pane === undefined || folder === null
 					? undefined
-					: candidates.find((entry) => entry.paneId === pane && canonicalDir(paneById.get(pane)?.cwd) === folder);
+					: candidates.find(
+							(entry) =>
+								entry.exited === undefined && entry.paneId === pane && canonicalDir(paneById.get(pane)?.cwd) === folder,
+						);
 			if (byPane !== undefined) return { entry: byPane };
 		}
 	}

@@ -34,7 +34,13 @@ export function createFolderReport(deps: FolderReportDeps): { dispose(): void } 
 	if (process.stdout.isTTY !== true) return { dispose: () => undefined };
 	let reported: string | null = null;
 	const report = (): void => {
-		const current = process.cwd();
+		let current: string;
+		try {
+			current = process.cwd();
+		} catch {
+			// Deleted working directory; keep the last reported folder until the directory exists again.
+			return;
+		}
 		if (current === reported) return;
 		reported = current;
 		deps.terminal.write(folderReportSequence(current));

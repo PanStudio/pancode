@@ -1,4 +1,4 @@
-From a66ee8ae4b0dfe3658c70a7cba5edd22485a5bf2 Mon Sep 17 00:00:00 2001
+From 170aa5a4cbbd7fd6264d9c2c942108dd30c92880 Mon Sep 17 00:00:00 2001
 From: PanTerm Builder <panterm@pancode.dev>
 Date: Thu, 10 Dec 2026 05:00:00 -0600
 Subject: [PATCH] panterm: launch environment on open and split, and each
@@ -34,10 +34,10 @@ What PanCode gets:
   written as before.
 ---
  frontends/rioterm/src/context/mod.rs     |   2 +
- frontends/rioterm/src/panterm_control.rs | 143 +++++++++++++++++++----
- rio-vt/src/performer/osc.rs              |  17 ++-
+ frontends/rioterm/src/panterm_control.rs | 153 +++++++++++++++++++----
+ rio-vt/src/performer/osc.rs              |  21 +++-
  teletypewriter/src/windows/mod.rs        |  38 +++++-
- 4 files changed, 172 insertions(+), 28 deletions(-)
+ 4 files changed, 186 insertions(+), 28 deletions(-)
 
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
 index f4b2f0b..d31f273 100644
@@ -53,7 +53,7 @@ index f4b2f0b..d31f273 100644
              .env
              .push((crate::panterm_control::TAB_ENV.into(), tab_id.to_string()));
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
-index d922331..2fc94bd 100644
+index d922331..68c7273 100644
 --- a/frontends/rioterm/src/panterm_control.rs
 +++ b/frontends/rioterm/src/panterm_control.rs
 @@ -9,16 +9,17 @@
@@ -116,7 +116,7 @@ index d922331..2fc94bd 100644
 +/// for every pane a control request did not open.
 +pub fn launch_env() -> Vec<(String, String)> {
 +    #[allow(unused_mut)]
-+    let mut env = lock(&LAUNCH_ENV).clone();
++    let mut env = std::mem::take(&mut *lock(&LAUNCH_ENV));
 +    #[cfg(windows)]
 +    if !env.is_empty() {
 +        let mut names: Vec<String> = std::env::var("WSLENV")
@@ -189,7 +189,7 @@ index d922331..2fc94bd 100644
      command: &[String],
      open: impl FnOnce(&mut Screen<'s>) -> R,
  ) -> R {
-@@ -910,11 +955,43 @@ fn with_launch<'s, R>(
+@@ -910,11 +955,46 @@ fn with_launch<'s, R>(
              config.use_fork = false;
          }
      }
@@ -220,6 +220,9 @@ index d922331..2fc94bd 100644
 +                .split_once('=')
 +                .filter(|(name, _)| !name.is_empty())
 +                .ok_or("an environment entry is not NAME=value")?;
++            if name.contains([':', '/']) {
++                return Err(format!("bad environment name {name:?}"));
++            }
 +            let upper = name.to_ascii_uppercase();
 +            if upper.starts_with("PANTERM_") || upper == "WSLENV" {
 +                return Err(format!("{name} is set by PanTerm"));
@@ -233,7 +236,7 @@ index d922331..2fc94bd 100644
  fn parse_share(ratio: &str) -> Result<f32, String> {
      match ratio.parse::<f32>() {
          Ok(share) if share > 0.0 && share < 1.0 => Ok(share.clamp(0.1, 0.9)),
-@@ -933,14 +1010,15 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+@@ -933,14 +1013,15 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
                  .flat_map(|record| record_fields(record, &meta))
                  .collect())
          }
@@ -251,7 +254,7 @@ index d922331..2fc94bd 100644
              if screen.context_manager.len() == before {
                  screen.resize_top_or_bottom_line(before);
                  return Err("the tab did not start".into());
-@@ -954,7 +1032,8 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+@@ -954,7 +1035,8 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
              remember(router, &[tab, pane], tag, cwd);
              Ok(vec![tab.to_string(), pane.to_string()])
          }
@@ -261,7 +264,7 @@ index d922331..2fc94bd 100644
              let down = match dir.as_str() {
                  "right" => false,
                  "down" => true,
-@@ -974,7 +1053,7 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+@@ -974,7 +1056,7 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
              };
              let screen = &mut route.window.screen;
              let before = screen.context_manager.current_grid_len();
@@ -270,7 +273,7 @@ index d922331..2fc94bd 100644
                  if down {
                      screen.split_down();
                  } else {
-@@ -1092,11 +1171,33 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+@@ -1092,11 +1174,40 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
  
  #[cfg(all(test, unix))]
  mod tests {
@@ -291,8 +294,15 @@ index d922331..2fc94bd 100644
 +        let empty = fields(&["0"]);
 +        let (env, command) = launch_fields(&empty).unwrap();
 +        assert!(env.is_empty() && command.is_empty());
-+        let bad: [&[&str]; 5] =
-+            [&[], &["x"], &["2", "A=1"], &["1", "=secret"], &["1", "NOVALUE"]];
++        let bad: [&[&str]; 7] = [
++            &[],
++            &["x"],
++            &["2", "A=1"],
++            &["1", "=secret"],
++            &["1", "NOVALUE"],
++            &["1", "A:B=secret"],
++            &["1", "A/p=secret"],
++        ];
 +        for bad in bad {
 +            let message = launch_fields(&fields(bad)).unwrap_err();
 +            assert!(!message.contains("secret"), "{message}");
@@ -306,7 +316,7 @@ index d922331..2fc94bd 100644
      fn fields_round_trip_and_reject_unterminated_payloads() {
          let fields: Vec<String> = ["new", "", "a\tb", "pancode", "--cwd", "x y"]
 diff --git a/rio-vt/src/performer/osc.rs b/rio-vt/src/performer/osc.rs
-index b1f70f0..af9bd19 100644
+index b1f70f0..c7adf55 100644
 --- a/rio-vt/src/performer/osc.rs
 +++ b/rio-vt/src/performer/osc.rs
 @@ -284,9 +284,13 @@ fn parse_directory_url(param: &[u8]) -> Option<String> {
@@ -325,26 +335,30 @@ index b1f70f0..af9bd19 100644
  
      if !percent_encoded {
          // The kitty flavor is the path verbatim: `?`, `#` and `%` are
-@@ -300,6 +304,13 @@ fn parse_directory_url(param: &[u8]) -> Option<String> {
+@@ -300,6 +304,16 @@ fn parse_directory_url(param: &[u8]) -> Option<String> {
      percent_decode(path)
  }
  
-+/// Whether `path` starts with a drive letter and its colon (`C:`).
++/// Whether `path` starts with a drive letter and its colon (`C:` or `C:/...`).
 +#[cfg(windows)]
 +fn starts_with_drive(path: &str) -> bool {
 +    let bytes = path.as_bytes();
-+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
++    bytes.len() >= 2
++        && bytes[0].is_ascii_alphabetic()
++        && bytes[1] == b':'
++        && (bytes.len() == 2 || bytes[2] == b'/')
 +}
 +
  /// Whether an OSC 7 host names this machine.
  ///
  /// An empty host is this machine by definition (RFC 8089), which is also the
-@@ -947,6 +958,8 @@ mod tests {
+@@ -947,6 +961,9 @@ mod tests {
      #[test]
      fn current_directory_strips_windows_leading_slash() {
          assert_eq!(cwd("file:///C:/Users/user"), Some("C:/Users/user".into()));
-+        // A WSL program's Linux path keeps its root.
++        // A WSL program's Linux path keeps its root, even with a colon in its first segment.
 +        assert_eq!(cwd("file://host/home/user"), Some("/home/user".into()));
++        assert_eq!(cwd("file://host/a:b/dir"), Some("/a:b/dir".into()));
      }
  
      #[cfg(unix)]

@@ -531,7 +531,7 @@ panterm_folder_block() {
 	cat <<'EOF'
 # >>> pancode: PanTerm folder report >>>
 if [ -n "${PANTERM_PANE:-}" ]; then
-	__pancode_panterm_folder() { printf '\033]7;kitty-shell-cwd://%s%s\033\\' "${HOSTNAME:-${HOST:-}}" "$PWD"; }
+	__pancode_panterm_folder() { local __rc=$?; printf '\033]7;kitty-shell-cwd://%s%s\033\\' "${HOSTNAME:-${HOST:-}}" "$PWD"; return "$__rc"; }
 	if [ -n "${ZSH_VERSION:-}" ]; then
 		autoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_panterm_folder
 	elif [ -n "${BASH_VERSION:-}" ]; then
@@ -1962,7 +1962,8 @@ main() {
 		if [ "$panterm_mode" = none ]; then
 			log "PanCode will open in your terminal"
 		elif should_modify_path; then
-			log "would add the PanTerm prompt hook to $(panterm_folder_rc_files | tr '\n' ' ')"
+			pt_rcs="$(panterm_folder_rc_files | tr '\n' ' ' | sed 's/ *$//')"
+			[ -z "$pt_rcs" ] || log "would add the PanTerm prompt hook to $pt_rcs"
 		fi
 		# The same prefix checks as a real run, so a dry run that passes names no blocker the install then hits.
 		check_writable_dir "install dir" "$install_root" "--install-dir or PANCODE_INSTALL_DIR"

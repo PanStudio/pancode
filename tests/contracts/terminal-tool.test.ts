@@ -175,9 +175,8 @@ function createFakePanterm(
 		},
 		...(options.awaitLaunch !== undefined ? { awaitLaunch: options.awaitLaunch } : {}),
 		program(vector, tab, extraEnv) {
-			const assignments = Object.entries(extraEnv).map(([key, value]) => `${key}=${value}`);
-			const [program, ...args] = assignments.length > 0 ? ["/usr/bin/env", ...assignments, ...vector] : vector;
-			return { program: program as string, args, cwd: tab.cwd, title: tab.title };
+			const [program, ...args] = vector;
+			return { program: program as string, args, cwd: tab.cwd, title: tab.title, env: extraEnv };
 		},
 	};
 	(fake as { binding: TerminalBinding }).binding = binding;
@@ -308,7 +307,7 @@ describe("terminal tool contract", () => {
 		const tab = fake.opened[0];
 		ok(tab !== undefined);
 		strictEqual(tab.tag, "S1/panos/peer");
-		ok(tab.args?.includes(`PANCODE_MAIL_LAUNCH=${"a".repeat(32)}`), `missing launch env in ${JSON.stringify(tab.args)}`);
+		strictEqual(tab.env?.PANCODE_MAIL_LAUNCH, "a".repeat(32));
 		ok(fake.focused.includes("2"), "opening a tab returns keyboard focus to self");
 	});
 

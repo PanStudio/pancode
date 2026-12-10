@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { DispatchStartedPayload } from "../../src/core/telemetry/live-events.js";
+import { resetXdgCache } from "../../src/core/xdg.js";
 import { createPantermLaneTabs, MAX_CONCURRENT_LANE_TABS } from "../../src/interactive/panterm-lane-tabs.js";
 import {
 	decodeControlFields,
@@ -129,7 +130,7 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 						...["pane", "2", "1", "1", "", "/repo", "42", "", "s1"],
 					].concat(["tab", "3", "3", "0", "coder: task", "", "", "", ""], ["pane", "4", "3", "1", "", "", "", "1", ""]);
 				}
-				if (fields[0] === "open") return ["ok", "5", "6"];
+				if (fields[0] === "open-tab") return ["ok", "5", "6"];
 				if (fields[0] === "focus") return ["ok"];
 				return ["error", `unexpected command ${fields[0] ?? ""}`];
 			},
@@ -154,7 +155,7 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 				]);
 
 				const opened = await openPantermTab(
-					{ cwd: "/repo", title: "coder: fix", program: "pancode", args: ["fleet", "view", "r1"] },
+					{ cwd: "/repo", title: "coder: fix", program: "pancode", args: ["fleet", "view", "r1"], env: { A: "1 2" } },
 					{ env },
 				);
 				deepStrictEqual(opened, { ok: true, tabId: "5", paneId: "6" });
@@ -165,7 +166,7 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 				deepStrictEqual(received, [
 					["list"],
 					["list"],
-					["open", "/repo", "coder: fix", "", "pancode", "fleet", "view", "r1"],
+					["open-tab", "/repo", "coder: fix", "", "1", "A=1 2", "pancode", "fleet", "view", "r1"],
 					["focus", "t1"],
 				]);
 
@@ -219,8 +220,11 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 
 	it("resolves panterm.exe on WSL from windows.json (including custom mount root) without invoking cmd.exe", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "pt-wsl-manifest-"));
+		const savedStateDir = process.env.PANCODE_STATE_DIR;
 		try {
 			const stateDir = join(dir, "state");
+			process.env.PANCODE_STATE_DIR = stateDir;
+			resetXdgCache();
 			const manifestDir = join(stateDir, "gui", "background");
 			const mountRoot = join(dir, "drives");
 			const binDir = join(dir, "bin");
@@ -292,6 +296,9 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 			strictEqual(missing.ok, false);
 			strictEqual(existsSync(cmdMarker), false);
 		} finally {
+			if (savedStateDir === undefined) delete process.env.PANCODE_STATE_DIR;
+			else process.env.PANCODE_STATE_DIR = savedStateDir;
+			resetXdgCache();
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});

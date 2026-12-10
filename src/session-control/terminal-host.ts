@@ -144,6 +144,8 @@ export interface PancodeLaunchRequest {
 export interface TerminalHost {
 	/** Why no op can run here when the surface alone decides it (headless run, ACP); null when PanTerm must say. */
 	readonly surfaceUnavailable: string | null;
+	/** The session id this terminal host serves, if addressable. */
+	sessionId?(): string | null;
 	/** Every surface by name, refreshed from PanTerm. */
 	snapshot(): Promise<TerminalResult<{ snapshot: TerminalSnapshot }>>;
 	open(plan: TerminalOpenPlan, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
@@ -441,6 +443,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 
 	return {
 		surfaceUnavailable,
+		sessionId: options.sessionId,
 		snapshot,
 		open,
 		async launchPancode(request, signal) {

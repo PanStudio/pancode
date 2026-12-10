@@ -1234,7 +1234,7 @@ function markedPathBlock(text: ReadonlyArray<string>, binDirs: ReadonlyArray<str
 const PANTERM_FOLDER_BLOCK = [
 	"# >>> pancode: PanTerm folder report >>>",
 	`if [ -n "\${PANTERM_PANE:-}" ]; then`,
-	`\t__pancode_panterm_folder() { printf '\\033]7;kitty-shell-cwd://%s%s\\033\\\\' "\${HOSTNAME:-\${HOST:-}}" "$PWD"; }`,
+	`\t__pancode_panterm_folder() { local __rc=$?; printf '\\033]7;kitty-shell-cwd://%s%s\\033\\\\' "\${HOSTNAME:-\${HOST:-}}" "$PWD"; return "$__rc"; }`,
 	`\tif [ -n "\${ZSH_VERSION:-}" ]; then`,
 	"\t\tautoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_panterm_folder",
 	`\telif [ -n "\${BASH_VERSION:-}" ]; then`,

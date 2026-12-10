@@ -709,10 +709,22 @@ export async function listPantermTabs(options: PantermControlOptions = {}): Prom
 }
 
 /** `n`, `NAME=value` x `n`, then the program and its arguments, as `open-tab` and `open-pane` end. */
-function launchFields(input: PantermOpenTabRequest | PantermSplitRequest): string[] {
-	const env = Object.entries(input.env ?? {}).map(([name, value]) => `${name}=${value}`);
+function launchFields(
+	input: PantermOpenTabRequest | PantermSplitRequest,
+): { readonly ok: true; readonly fields: string[] } | PantermControlFailure {
+	const env: string[] = [];
+	for (const [name, value] of Object.entries(input.env ?? {})) {
+		if (name.length === 0 || /[=\0:/]/u.test(name)) {
+			return failure("refused", "invalid launch environment variable name");
+		}
+		const upper = name.toUpperCase();
+		if (upper.startsWith("PANTERM_") || upper === "WSLENV") {
+			return failure("refused", `${name} is set by PanTerm`);
+		}
+		env.push(`${name}=${value}`);
+	}
 	const command = input.program !== undefined && input.program.length > 0 ? [input.program, ...(input.args ?? [])] : [];
-	return [String(env.length), ...env, ...command];
+	return { ok: true, fields: [String(env.length), ...env, ...command] };
 }
 
 /** Open a tab in the focused PanTerm window; answers the tab's id and its first pane's. */
@@ -720,8 +732,10 @@ export async function openPantermTab(
 	input: PantermOpenTabRequest,
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult<{ tabId: string; paneId: string }>> {
+	const launch = launchFields(input);
+	if (!launch.ok) return launch;
 	const reply = await sendPantermControl(
-		["open-tab", input.cwd ?? "", input.title ?? "", input.tag ?? "", ...launchFields(input)],
+		["open-tab", input.cwd ?? "", input.title ?? "", input.tag ?? "", ...launch.fields],
 		options,
 	);
 	if (!reply.ok) return reply;
@@ -735,6 +749,8 @@ export async function splitPantermPane(
 	input: PantermSplitRequest,
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult<{ paneId: string }>> {
+	const launch = launchFields(input);
+	if (!launch.ok) return launch;
 	const reply = await sendPantermControl(
 		[
 			"open-pane",
@@ -743,7 +759,7 @@ export async function splitPantermPane(
 			input.ratio !== undefined ? String(input.ratio) : "",
 			input.cwd ?? "",
 			input.tag ?? "",
-			...launchFields(input),
+			...launch.fields,
 		],
 		options,
 	);

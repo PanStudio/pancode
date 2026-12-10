@@ -75,6 +75,8 @@ export interface TerminalEntry {
 	readonly self: boolean;
 	/** True for a tab that holds `self` or any pane this session did not open. */
 	readonly hasForeignPanes: boolean;
+	/** Owner session ids of a tab's non-self foreign panes (`null` for `self` or an untagged pane); empty for panes. */
+	readonly foreignPaneOwners: ReadonlyArray<string | null>;
 	/** What this session opened it as, read from its tag; null when this session does not own it. */
 	readonly launch: TerminalKind | null;
 	/** This process opened it as `launch`, so the kind is its own record rather than a tag read back from PanTerm. */
@@ -180,6 +182,7 @@ export class TerminalRegistry {
 				tabName: string | null;
 				self: boolean;
 				hasForeignPanes: boolean;
+				foreignPaneOwners: ReadonlyArray<string | null>;
 			},
 		): TerminalEntry => {
 			const tag = parseTerminalTag(surface.tag);
@@ -195,6 +198,7 @@ export class TerminalRegistry {
 				owned: fields.owned !== null,
 				self: fields.self,
 				hasForeignPanes: fields.hasForeignPanes,
+				foreignPaneOwners: fields.foreignPaneOwners,
 				launch: fields.owned?.kind ?? null,
 				openedHere:
 					fields.owned !== null &&
@@ -229,12 +233,27 @@ export class TerminalRegistry {
 							? panes
 							: [];
 				for (const pane of own) covered.add(pane.id);
-				const hasForeignPanes = panes.some(
-					(pane) => pane.id === effectiveSelfPaneId || parseTerminalTag(pane.tag)?.session !== sessionId,
-				);
+				const foreignPaneOwners: Array<string | null> = [];
+				for (const pane of panes) {
+					if (pane.id === effectiveSelfPaneId) {
+						foreignPaneOwners.push(null);
+						continue;
+					}
+					const paneSession = parseTerminalTag(pane.tag)?.session ?? null;
+					if (paneSession !== sessionId) foreignPaneOwners.push(paneSession);
+				}
+				const hasForeignPanes = foreignPaneOwners.length > 0;
 				tabName = owned?.name ?? this.foreignName(tab.id);
 				entries.push(
-					entry(tab, { name: tabName, owned, pane: own[0] ?? null, tabName: null, self: false, hasForeignPanes }),
+					entry(tab, {
+						name: tabName,
+						owned,
+						pane: own[0] ?? null,
+						tabName: null,
+						self: false,
+						hasForeignPanes,
+						foreignPaneOwners,
+					}),
 				);
 			}
 			for (const pane of panes) {
@@ -242,7 +261,17 @@ export class TerminalRegistry {
 				const isSelf = pane.id === effectiveSelfPaneId;
 				const owned = isSelf ? null : ownedName(pane);
 				const name = isSelf ? TERMINAL_SELF : (owned?.name ?? this.foreignName(pane.id));
-				entries.push(entry(pane, { name, owned, pane, tabName, self: isSelf, hasForeignPanes: false }));
+				entries.push(
+					entry(pane, {
+						name,
+						owned,
+						pane,
+						tabName,
+						self: isSelf,
+						hasForeignPanes: false,
+						foreignPaneOwners: [],
+					}),
+				);
 			}
 		}
 		const byName = new Map(entries.map((item) => [item.name.toLowerCase(), item]));

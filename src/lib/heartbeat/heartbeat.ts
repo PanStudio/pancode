@@ -8,6 +8,7 @@ import { readPancodeVersion } from "../../core/package-root.js";
 import { processAlive, processBirthToken } from "../../core/process-identity.js";
 import { assertSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { isInsideHerdr } from "../../core/terminal-host.js";
 import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
 import type { PancodeSessionMeta, PancodeSessionOwner, PancodeSessionWriter } from "../../engine/session.js";
 
@@ -502,7 +503,10 @@ export function startSessionHeartbeat(input: {
 	const { meta, writer } = input;
 	const owner: PancodeSessionOwner = meta.owner ?? { pid: process.pid, host: hostname(), birth: processBirthToken() };
 	const startedAt = new Date().toISOString();
-	const pantermPane = surface === "tui" ? /^\d+$/u.exec(process.env.PANTERM_PANE?.trim() ?? "")?.[0] : undefined;
+	const pantermPane =
+		surface === "tui" && !process.env.TMUX && !process.env.ZELLIJ && !process.env.STY && !isInsideHerdr()
+			? /^\d+$/u.exec(process.env.PANTERM_PANE?.trim() ?? "")?.[0]
+			: undefined;
 	const base = {
 		schema: 1 as const,
 		id: meta.id,

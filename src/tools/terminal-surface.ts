@@ -5,10 +5,12 @@ import { isAbsolute, resolve } from "node:path";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { TERMINAL_SURFACE_RULE_ID } from "../core/views/approval-words.js";
+import { mailHost } from "../domains/agentives/index.js";
 import type { ClassifierCall } from "../domains/safety/action-classifier.js";
 import { UNSANDBOXED_REASON_ARG, unsandboxedReason } from "../domains/safety/unsandboxed-reason.js";
 import { StringEnum } from "../engine/ai.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { addressedSession, isSessionAddress } from "../lib/mailbox/envelope.js";
 import type { TerminalHost, TerminalOpenPlan } from "../session-control/terminal-host.js";
 import type { ToolSurface } from "./lazy-tool.js";
 import {
@@ -127,11 +129,25 @@ function typedShell(entry: TerminalEntry, typed: string, workspace: string): She
 	return { command: typed.replace(/[\r\n]+$/u, ""), cwd: entry.cwd.length > 0 ? entry.cwd : workspace };
 }
 
+function descendantSessions(sessionId: string | null): ReadonlySet<string> {
+	if (sessionId === null) return new Set();
+	const host = mailHost(sessionId);
+	if (host === undefined) return new Set();
+	const ids = new Set<string>();
+	for (const listing of host.list()) {
+		const relation: string = listing.relation;
+		if (relation !== "child" && relation !== "descendant") continue;
+		if (isSessionAddress(listing.address)) ids.add(addressedSession(listing.address));
+	}
+	return ids;
+}
+
 function planTarget(
 	action: TargetAction,
 	entry: TerminalEntry,
 	args: Record<string, unknown>,
 	workspace: string,
+	sessionId: string | null,
 ): TerminalAdmission {
 	const subject = describeTerminalEntry(entry);
 	if (entry.self && action !== "focus" && action !== "resize")
@@ -140,8 +156,15 @@ function planTarget(
 		entry.owned || entry.self ? [] : [`${clause} ${subject}, ${notOwned(entry)}`];
 	if (action === "focus") return { kind: "target", action, entry, asks: asks(action) };
 	if (action === "close") {
-		const closeAsks = asks(action);
-		if (closeAsks.length === 0 && entry.kind === "tab" && entry.hasForeignPanes)
+		const descendants = entry.ownerSession !== null || entry.hasForeignPanes ? descendantSessions(sessionId) : null;
+		const isDescendant = (owner: string | null): boolean => owner !== null && descendants?.has(owner) === true;
+		const closeAsks = entry.owned || isDescendant(entry.ownerSession) ? [] : asks(action);
+		if (
+			closeAsks.length === 0 &&
+			entry.kind === "tab" &&
+			entry.hasForeignPanes &&
+			!entry.foreignPaneOwners.every(isDescendant)
+		)
 			closeAsks.push(`close ${subject}, which also holds surfaces this session did not open`);
 		return { kind: "target", action, entry, asks: closeAsks };
 	}
@@ -308,7 +331,7 @@ async function resolveTerminalAdmission(
 	if (action === "close" && name.toLowerCase() === TERMINAL_ALL) return { kind: "close-all" };
 	const entry = listed.snapshot.find(name);
 	if (entry === undefined) return refused(`no surface is named '${name}'; action=list shows the names`);
-	return planTarget(action as TargetAction, entry, args, deps.workspace());
+	return planTarget(action as TargetAction, entry, args, deps.workspace(), deps.host.sessionId?.() ?? null);
 }
 
 /**
