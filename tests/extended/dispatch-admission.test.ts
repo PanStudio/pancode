@@ -14,7 +14,6 @@ import type { DomainContext, DomainName } from "../../src/core/domain-loader.js"
 import { setAutonomousCommitProcess } from "../../src/core/git-commit-attribution.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
-import { validateSettings } from "../../src/core/settings-validate.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { closeCollective, hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
@@ -369,39 +368,39 @@ describe("dispatch admission boundary", () => {
 		);
 	});
 
-	it("carries council, review and compete routes under the connection key from the call and the settings roster", () => {
+	it("carries council, review and compete routes under the route key from the call and the settings roster", () => {
 		const deps = {
 			getAgentSpecs: () => [],
 			getWorkerRosters: () => ({
 				pair: {
 					members: [
-						{ label: "east", connection: "mini", model: "gemma", thinkingLevel: "low" },
-						{ label: "west", connection: "cloud" },
+						{ label: "east", route: "mini/gemma:low" },
+						{ label: "west", route: "cloud" },
 					],
 				},
 			}),
 		} as unknown as DispatchToolDeps;
-		const judge = { agent: "verifier", connection: "cloud", model: "opus" };
+		const judge = { agent: "verifier", route: "cloud/opus" };
 		const rostered = councilSettingsFromArgs({ roster: "pair", synthesis: "judge", judge }, deps);
 		ok(rostered.ok);
 		deepStrictEqual(rostered.council.members, [
-			{ label: "east", connection: "mini", model: "gemma", thinking: "low" },
-			{ label: "west", connection: "cloud" },
+			{ label: "east", route: "mini/gemma:low" },
+			{ label: "west", route: "cloud" },
 		]);
 		deepStrictEqual(rostered.council.judge, judge);
 		const pair = [
-			{ label: "north", connection: "cloud" },
-			{ label: "south", connection: "mini", model: "gemma" },
+			{ label: "north", route: "cloud" },
+			{ label: "south", route: "mini/gemma" },
 		];
 		const named = councilSettingsFromArgs({ members: pair }, deps);
 		ok(named.ok);
 		deepStrictEqual(named.council.members, pair);
-		const review = reviewSettingsFromArgs({ review: { connection: "cloud" } });
+		const review = reviewSettingsFromArgs({ review: { route: "cloud" } });
 		ok(review.ok);
-		strictEqual(review.review?.connection, "cloud");
-		const compete = competeSettingsFromArgs({ candidates: [{ connection: "mini" }, { model: "opus" }], judge });
+		strictEqual(review.review?.route, "cloud");
+		const compete = competeSettingsFromArgs({ candidates: [{ route: "mini" }, { route: "cloud/opus" }], judge });
 		ok(compete.ok);
-		deepStrictEqual(compete.compete.candidateRoutes, [{ connection: "mini" }, { model: "opus" }]);
+		deepStrictEqual(compete.compete.candidateRoutes, [{ route: "mini" }, { route: "cloud/opus" }]);
 		deepStrictEqual(compete.compete.judge, judge);
 		ok(!JSON.stringify([rostered, named, review, compete]).includes("target"));
 	});
@@ -673,10 +672,13 @@ describe("dispatch admission boundary", () => {
 		strictEqual(cardLimits.length, 1, unpriced);
 		ok(unpriced.split("\n").includes(`    limits: ${cardLimits[0]?.value}`), unpriced);
 		match(cardLimits[0]?.value ?? "", /PanCode stops it at 300 tool calls/u);
-		ok(unpriced.split("\n").includes("    route: fleet default"), unpriced);
+		ok(
+			unpriced.split("\n").some((line) => /^\s+route: coder -> .+ \[user: agents\]$/u.test(line)),
+			unpriced,
+		);
 		match(
 			planRouteSources(card).shared ?? "",
-			/^fleet default; workers follow fleet routing, not the session's \/model/u,
+			/^coder -> .+ \[user: agents\]; workers follow fleet routing, not the session's \/model/u,
 		);
 		match(unpriced, /^advisory session cost baseline: \$/mu);
 		strictEqual(card.cost, null);
@@ -2414,7 +2416,7 @@ describe("dispatch admission boundary", () => {
 		}
 	});
 
-	it("runs Antigravity headless on its owner's profile, routes fleet-profile roles to an agy connection, and refuses a shared profile, unserved recipes and a shadowed role before agy starts", async () => {
+	it("runs Antigravity headless on its owner's profile, routes fleet-profile roles to an agy connection, and refuses a shared profile and unserved recipes before agy starts", async () => {
 		const profileRoot = mkdtempSync(join(tmpdir(), "pancode-agy-owner-"));
 		const geminiDir = join(profileRoot, "gem");
 		const appDir = join(geminiDir, "app");
@@ -2431,7 +2433,6 @@ describe("dispatch admission boundary", () => {
 				command: "/opt/bin/agy",
 				args: ["acp", "--gemini-dir", geminiDir, "--app-data-dir", "app"],
 				toolGovernance: "pancode-policy",
-				roles: { tester: {} },
 			},
 		];
 		settings.connections = [
@@ -2480,7 +2481,7 @@ describe("dispatch admission boundary", () => {
 				setAutonomousCommitProcess(false);
 			}
 			match(await outcome(request("antigravity", { requestOrigin: "internal" })), /captured ACP start/u);
-			// A role whose preset slot routes to the agy connection runs there with the slot's model; none sends none.
+			// A role whose route resolves to the agy connection runs there with the route's model; none sends none.
 			match(await outcome(request("coder")), /captured ACP start/u);
 			deepStrictEqual(started.at(-1), {
 				id: "agy-conn",
@@ -2489,10 +2490,6 @@ describe("dispatch admission boundary", () => {
 			});
 			const reached = started.length;
 			match(await outcome(request("reviewer")), /'reviewer' is a verification recipe and cannot run on Antigravity/u);
-			match(
-				await outcome(request("tester")),
-				/routed to Antigravity by .*'antigravity' roles and pinned by routes\.tester/u,
-			);
 			fs.chmodSync(geminiDir, 0o777);
 			match(await outcome(request("antigravity")), /is writable by other users/u);
 			fs.chmodSync(geminiDir, 0o700);
@@ -2510,46 +2507,7 @@ describe("dispatch admission boundary", () => {
 		}
 	});
 
-	it("validates external agent roles: one peer per role, never a peer id, model and thinking level only", () => {
-		const parsed = validateSettings({
-			version: 2,
-			integrations: {
-				externalAgents: {
-					entries: [
-						{
-							id: "antigravity",
-							command: "agy",
-							args: ["acp"],
-							roles: {
-								reviewer: { model: "gemini-3.8-flash-medium", thinkingLevel: "medium" },
-								coder: null,
-								documenter: { model: null, thinkingLevel: null },
-								other: {},
-							},
-						},
-						{ id: "other", command: "mock-acp", roles: { reviewer: {}, tester: { thinkingLevel: "loud", tone: 1 } } },
-					],
-				},
-			},
-		});
-		deepStrictEqual(
-			parsed.settings.integrations.externalAgents.entries.map((entry) => [entry.id, entry.roles]),
-			[
-				[
-					"antigravity",
-					{ reviewer: { model: "gemini-3.8-flash-medium", thinkingLevel: "medium" }, coder: {}, documenter: {} },
-				],
-				["other", { tester: {} }],
-			],
-		);
-		const problems = parsed.issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n");
-		match(problems, /'antigravity' roles\.other: 'other' is an external agent id, not a role; dropped/u);
-		match(problems, /'other' roles\.reviewer: role 'reviewer' is already routed to external agent 'antigravity'/u);
-		match(problems, /roles\.tester\.thinkingLevel/u);
-		match(problems, /roles\.tester.*tone/u);
-	});
-
-	it("routes a role an external agent entry lists to that peer, with the role's model, thinking and persona", async () => {
+	it("routes a role targeted at acp:<peer> to that peer, with the target's model, thinking and persona", async () => {
 		const peerSettings = (): typeof DEFAULT_SETTINGS => {
 			const settings = structuredClone(DEFAULT_SETTINGS);
 			settings.safety.autonomy = "yolo";
@@ -2560,9 +2518,12 @@ describe("dispatch admission boundary", () => {
 					command: "mock-acp",
 					args: [],
 					toolGovernance: "pancode-policy",
-					roles: { reviewer: { model: "gemini-3.8-flash-medium", thinkingLevel: "medium" }, oracle: {} },
 				},
 			];
+			settings.routes = {
+				reviewer: "acp:second-opinion/gemini-3.8-flash-medium:medium",
+				oracle: "acp:second-opinion",
+			};
 			return settings;
 		};
 		const started: Array<Record<string, unknown>> = [];
@@ -2640,7 +2601,7 @@ describe("dispatch admission boundary", () => {
 			await tool.run(prepared, {});
 			tool.disposeAdmissionArguments?.(prepared);
 		});
-		// An agent the active preset pins to a slot is the operator's native choice and wins.
+		// An agent the active route set binds to a native target runs natively.
 		const bound = peerSettings();
 		bound.routes = { use: "p" };
 		bound.routeSets = { p: { reviewer: "default/gpt-4o:medium" } };
@@ -2650,9 +2611,7 @@ describe("dispatch admission boundary", () => {
 		});
 		// A base-audience recipe whose capabilityClass is read-only cannot run on an ACP peer even without req.readOnly.
 		const readOnlySettings = peerSettings();
-		const peerEntry = readOnlySettings.integrations.externalAgents.entries[0];
-		ok(peerEntry);
-		readOnlySettings.integrations.externalAgents.entries[0] = { ...peerEntry, roles: { coder: {} } };
+		readOnlySettings.routes = { coder: "acp:second-opinion" };
 		const roBundle = makeDispatchBundle(dispatchStubContext({ settings: readOnlySettings, agentTools: ["read"] }), {
 			startAcpDelegationRun: () => {
 				throw new Error("read-only recipe must never start an ACP peer");
@@ -2700,7 +2659,12 @@ describe("dispatch admission boundary", () => {
 			const intent = { read_roots: ["README.md"], expected_outputs: [] };
 			const calls: Array<Record<string, unknown>> = [
 				{ agent: "models-peer", task: "Create pong.txt containing PONG", intent },
-				{ agent: "models-peer", task: "Create pong.txt containing PONG", intent, model: "gemini-3.8-flash" },
+				{
+					agent: "models-peer",
+					task: "Create pong.txt containing PONG",
+					intent,
+					route: "acp:models-peer/gemini-3.8-flash",
+				},
 			];
 			ok(tool.prepareAdmissionArguments);
 			for (const args of calls) {

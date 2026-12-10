@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
+import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
 import { isReadOnlyShadow } from "../domains/agents/index.js";
 import { isReadOnlyExplorer } from "../domains/agents/spec.js";
 import type {
@@ -389,6 +390,10 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 				: {}),
 			connection: resolution.connectionId,
 			model: resolution.wireModelId,
+			...(typeof resolution.thinkingLevel === "string" &&
+			(THINKING_LEVELS as ReadonlyArray<string>).includes(resolution.thinkingLevel)
+				? { thinkingLevel: resolution.thinkingLevel as ThinkingLevel }
+				: {}),
 			host: resolution.host.id,
 			hostKind: resolution.host.kind,
 			...(resolution.host.host !== undefined ? { sshHost: resolution.host.host } : {}),

@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { routeOf } from "../../core/route-layers.js";
+import { parseRouteTable } from "../../core/routes.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import type { DispatchContract, DispatchRequest } from "../dispatch/contract.js";
@@ -34,6 +35,18 @@ function dispatchMemoryRuntimeId(
 	const configuredRuntime = (connectionId: string | null | undefined): string | undefined =>
 		settings.connections.find((connection) => connection.id === connectionId)?.runtime;
 	if (route.connection !== undefined) return configuredRuntime(route.connection);
+	if (route.route !== undefined) {
+		const targets = parseRouteTable({ seat: route.route }).table.routes.seat?.to ?? [];
+		if (targets.length === 0) return undefined;
+		const runtimes = new Set(
+			targets.map((target) => {
+				const connId = target === "main" ? routeOf(settings, "main").targets[0]?.connection : target.connection;
+				return configuredRuntime(connId);
+			}),
+		);
+		if (runtimes.size === 1) return [...runtimes][0];
+		return undefined;
+	}
 	const resolved = routeOf(settings, route.agentId).targets[0] ?? null;
 	if (resolved === null) return route.workerRuntime;
 	const resolvedRuntimeId = configuredRuntime(resolved.connection);

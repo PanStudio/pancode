@@ -210,30 +210,19 @@ function callRouteLayerForRequest(
 	routeSets?: Readonly<Record<string, unknown>>,
 	options: { ignoreSinglePin?: boolean } = {},
 ): RouteLayer | null {
-	let to: string | string[] | undefined;
-	if (!options.ignoreSinglePin && req.connection !== undefined) {
-		to = formatRouteTarget({
-			connection: req.connection,
-			model: req.model ?? null,
-			thinkingLevel: req.thinkingLevel ?? null,
-		});
-	} else if (req.route !== undefined) {
-		to = typeof req.route === "string" ? req.route : [...req.route];
-	} else if (options.ignoreSinglePin && req.connection !== undefined) {
-		to = formatRouteTarget({
-			connection: req.connection,
-			model: req.model ?? null,
-			thinkingLevel: req.thinkingLevel ?? null,
-		});
-	}
-	const hosts =
-		!options.ignoreSinglePin && req.host !== undefined && req.host.trim().length > 0
-			? [req.host.trim()]
-			: req.hosts !== undefined && req.hosts.length > 0
-				? [...req.hosts]
-				: req.host !== undefined && req.host.trim().length > 0
-					? [req.host.trim()]
-					: undefined;
+	const singleTo =
+		!options.ignoreSinglePin && req.connection !== undefined
+			? formatRouteTarget({
+					connection: req.connection,
+					model: req.model ?? null,
+					thinkingLevel: req.thinkingLevel ?? null,
+				})
+			: undefined;
+	const to =
+		singleTo ?? (req.route === undefined ? undefined : typeof req.route === "string" ? req.route : [...req.route]);
+	const singleHost =
+		!options.ignoreSinglePin && req.host !== undefined && req.host.trim().length > 0 ? [req.host.trim()] : undefined;
+	const hosts = singleHost ?? (req.hosts !== undefined && req.hosts.length > 0 ? [...req.hosts] : undefined);
 	if (to === undefined && hosts === undefined) return null;
 	const entry: RouteEntryValue =
 		hosts !== undefined
@@ -436,15 +425,6 @@ export function enforceCapabilityGate(
 	capabilities: CapabilityFlags | null,
 	required: ReadonlyArray<string> | undefined,
 ): void {
-	if (!required || required.length === 0) return;
-	if (!capabilities) {
-		throw new Error(`dispatch: admission denied: capability info unavailable for connection '${connectionId}'`);
-	}
-	const caps = capabilities as unknown as Record<string, unknown>;
-	for (const name of required) {
-		const value = caps[name];
-		if (value === undefined || value === false || value === 0 || value === "") {
-			throw new Error(`dispatch: admission denied: capability '${name}' not supported by connection '${connectionId}'`);
-		}
-	}
+	const detail = requiredCapabilityFailureDetail(connectionId, capabilities, required);
+	if (detail !== null) throw new Error(`dispatch: admission denied: ${detail}`);
 }

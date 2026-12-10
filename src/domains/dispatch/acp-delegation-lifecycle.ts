@@ -90,11 +90,18 @@ type DelegationRoute = Pick<
 	"delegationAgentId" | "model" | "thinkingLevel" | "routeFrom" | "routeSkipped"
 >;
 
+function acpPeerIdFromConnection(connectionId: string): string | null {
+	if (connectionId.startsWith("acp:")) return connectionId.slice("acp:".length);
+	if (connectionId.startsWith("delegation:")) return connectionId.slice("delegation:".length);
+	return null;
+}
+
 /**
  * The ACP peer a request runs on, settled before admission branches, or null for a native route.
- * A request naming a peer entry as its agent runs on that peer. Otherwise the agent's route resolves through the
- * shared route table: a target whose connection is `acp:<entry id>` (or a plan-pinned `delegation:<entry id>`, or an
- * Antigravity connection) routes the agent to that peer with the target's model and thinking level.
+ * A request naming a peer entry as its agent runs on that peer (still reading a matching `route` target for its model
+ * and thinking level). Otherwise the agent's route resolves through the shared route table: a target whose connection
+ * is `acp:<entry id>` (or a plan-pinned `delegation:<entry id>`, or an Antigravity connection) routes the agent to
+ * that peer with the target's model and thinking level.
  */
 function acpDelegationRoute(
 	req: DispatchRequest,
@@ -104,78 +111,53 @@ function acpDelegationRoute(
 	if (req.delegationAgentId) return null;
 	if (!settings) return null;
 	const entries = settings.integrations.externalAgents?.entries ?? [];
-	if (entries.some((entry) => entry.id === req.agentId)) return { delegationAgentId: req.agentId };
-	if (req.workerRuntime !== undefined) return null;
+	const directPeer = entries.some((entry) => entry.id === req.agentId);
+	if (!directPeer && req.workerRuntime !== undefined) return null;
 	const layers = dispatchRouteLayers(req, settings);
 	const connectionIds = new Set(settings.connections.map((entry) => entry.id));
 	const resolution = resolveRoute(agentRole(req.agentId, wants), {
 		layers,
 		unusable(target) {
-			if (target.connection.startsWith("acp:")) {
-				const peerId = target.connection.slice("acp:".length);
+			const peerId = acpPeerIdFromConnection(target.connection);
+			if (peerId !== null) {
+				if (directPeer && peerId !== req.agentId) return `route targets '${peerId}', not '${req.agentId}'`;
 				return peerId && delegationAgentFor(settings, peerId) !== null
 					? null
 					: `ACP delegation agent '${peerId}' not configured`;
 			}
-			if (target.connection.startsWith("delegation:")) {
-				const peerId = target.connection.slice("delegation:".length);
-				return peerId && delegationAgentFor(settings, peerId) !== null
-					? null
-					: `ACP delegation agent '${peerId}' not configured`;
+			if (directPeer) {
+				return target.connection === req.agentId ? null : `route targets '${target.connection}', not '${req.agentId}'`;
 			}
 			return connectionIds.has(target.connection) ? null : `connection '${target.connection}' not found`;
 		},
 	});
 	const first = resolution.targets[0];
-	if (first === undefined) return null;
+	if (first === undefined) return directPeer ? { delegationAgentId: req.agentId } : null;
+	const peerFromPrefix = acpPeerIdFromConnection(first.connection);
+	const antigravity = peerFromPrefix === null && isAntigravityConnection(settings, first.connection);
+	const delegationAgentId = peerFromPrefix ?? (antigravity ? first.connection : directPeer ? req.agentId : null);
+	if (delegationAgentId === null) return null;
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const routeFrom = req.routeFrom ?? (head !== undefined ? `${head.scope}:${head.key}` : undefined);
 	const routeSkipped = resolution.steps
 		.filter((step) => step.skipped !== null)
 		.map((step) => ({ target: step.target, reason: step.skipped as string }));
-	const originFields = {
+	const applyRequestOverrides = req.route === undefined && req.connection === undefined;
+	const model =
+		(applyRequestOverrides ? req.model : undefined) ??
+		first.model ??
+		(antigravity ? settings.connections.find((entry) => entry.id === first.connection)?.defaultModel : undefined);
+	const rawThinking = (applyRequestOverrides ? req.thinkingLevel : undefined) ?? first.thinkingLevel;
+	const thinkingLevel =
+		rawThinking !== null && rawThinking !== undefined && rawThinking !== "off" ? rawThinking : undefined;
+	return {
+		delegationAgentId,
+		...(model != null ? { model } : {}),
+		...(thinkingLevel != null ? { thinkingLevel } : {}),
 		...(routeFrom !== undefined ? { routeFrom } : {}),
 		...(routeSkipped.length > 0 ? { routeSkipped } : {}),
+		nativeRouteDropped: true,
 	};
-	if (first.connection.startsWith("acp:") || first.connection.startsWith("delegation:")) {
-		const peerId = first.connection.startsWith("acp:")
-			? first.connection.slice("acp:".length)
-			: first.connection.slice("delegation:".length);
-		const model = first.model ?? (req.route === undefined ? req.model : undefined);
-		const thinkingLevel =
-			first.thinkingLevel !== null && first.thinkingLevel !== "off"
-				? first.thinkingLevel
-				: req.route === undefined
-					? req.thinkingLevel
-					: undefined;
-		return {
-			delegationAgentId: peerId,
-			...(model != null ? { model } : {}),
-			...(thinkingLevel != null ? { thinkingLevel } : {}),
-			...originFields,
-			nativeRouteDropped: true,
-		};
-	}
-	if (isAntigravityConnection(settings, first.connection)) {
-		const model =
-			first.model ??
-			(req.route === undefined ? req.model : undefined) ??
-			settings.connections.find((entry) => entry.id === first.connection)?.defaultModel;
-		const thinkingLevel =
-			first.thinkingLevel !== null && first.thinkingLevel !== "off"
-				? first.thinkingLevel
-				: req.route === undefined
-					? req.thinkingLevel
-					: undefined;
-		return {
-			delegationAgentId: first.connection,
-			...(model != null ? { model } : {}),
-			...(thinkingLevel != null ? { thinkingLevel } : {}),
-			...originFields,
-			nativeRouteDropped: true,
-		};
-	}
-	return null;
 }
 
 /** `req` with an ACP route applied; a route found through `route` or `connection` carries neither on. */

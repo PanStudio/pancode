@@ -119,22 +119,36 @@ function selectFleetHost(
 		throw admissionError(`no eligible fleet host remains after excluding ${[...excludedHostIds].join(", ")}`);
 	}
 	if (remaining.length > 0) {
-		const requested = remaining[0] as string;
-		if (requested === LOCAL_HOST_ID) return null;
-		const host = hosts.find((entry) => entry.id === requested);
-		if (!host) throw unknownHostError(requested, settings);
-		if (fleet === undefined) throw admissionError(`fleet registry unavailable; cannot place on host '${requested}'`);
-		const snapshot = fleet.get(host.id);
-		if (snapshot && snapshot.state !== "online") {
-			throw admissionError(
-				`fleet host '${host.id}' is ${snapshot.state}${snapshot.stateReason ? ` (${snapshot.stateReason})` : ""}`,
-			);
+		let records: ReturnType<typeof readFleetPreflightRecords> | undefined;
+		let firstError: Error | undefined;
+		for (const requested of remaining) {
+			if (requested === LOCAL_HOST_ID) return null;
+			const host = hosts.find((entry) => entry.id === requested);
+			if (!host) {
+				firstError ??= unknownHostError(requested, settings);
+				continue;
+			}
+			if (fleet === undefined) {
+				firstError ??= admissionError(`fleet registry unavailable; cannot place on host '${requested}'`);
+				continue;
+			}
+			const snapshot = fleet.get(host.id);
+			if (snapshot && snapshot.state !== "online") {
+				firstError ??= admissionError(
+					`fleet host '${host.id}' is ${snapshot.state}${snapshot.stateReason ? ` (${snapshot.stateReason})` : ""}`,
+				);
+				continue;
+			}
+			// A concurrent --record can replace the file. Admit and describe the host from the same snapshot.
+			records ??= readFleetPreflightRecords();
+			const preflight = (deps.preflightVerdict ?? fleetPreflightVerdict)(host, projectRoot, records);
+			if (!preflight.ok) {
+				firstError ??= admissionError(preflight.reason ?? `host '${host.id}' is not preflighted`);
+				continue;
+			}
+			return { config: host, sandbox: (deps.hostSandbox ?? fleetHostSandbox)(host.id, projectRoot, records) };
 		}
-		// A concurrent --record can replace the file. Admit and describe the host from the same snapshot.
-		const records = readFleetPreflightRecords();
-		const preflight = (deps.preflightVerdict ?? fleetPreflightVerdict)(host, projectRoot, records);
-		if (!preflight.ok) throw admissionError(preflight.reason ?? `host '${host.id}' is not preflighted`);
-		return { config: host, sandbox: (deps.hostSandbox ?? fleetHostSandbox)(host.id, projectRoot, records) };
+		throw firstError ?? admissionError("no eligible fleet host");
 	}
 	// A host exclusion that also excludes local has no eligible host left:
 	// fail closed rather than silently re-running on the excluded local host.

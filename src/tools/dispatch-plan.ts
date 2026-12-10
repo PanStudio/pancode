@@ -28,6 +28,7 @@ import { parseWorkerContextProvenance } from "../lib/worker-wire/context-seed.js
 import { sha256Hex } from "../core/hash.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { isRecord } from "../core/type-guards.js";
+import { THINKING_LEVELS } from "../core/views/thinking-levels.js";
 import type { ResultContract } from "../domains/agents/result-contract-types.js";
 import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
@@ -128,6 +129,8 @@ export interface DispatchPlanTaskView {
 	limits?: string;
 	/** Where the run writes, from its envelope (M7). */
 	writes?: string;
+	/** Resolved thinking level sealed onto the approved task so plan pinning preserves `:thinking`. */
+	thinkingLevel?: NonNullable<DispatchRequest["thinkingLevel"]>;
 	/** First `explainRoute` line naming the route and where it came from. */
 	route?: string;
 	/** `<scope>:<key>` origin of the winning route (for example `user:agents`). */
@@ -204,6 +207,7 @@ export interface ResolvedDispatchPlanArtifact {
 				| "checkedAtRun"
 				| "limits"
 				| "writes"
+				| "thinkingLevel"
 				| "route"
 				| "routeFrom"
 				| "routeSkipped"
@@ -318,6 +322,7 @@ export function withResolvedPlanTaskPin(
 			: {}),
 		connection: task.connection,
 		model: task.model,
+		...(task.thinkingLevel !== undefined ? { thinkingLevel: task.thinkingLevel } : {}),
 		...(task.routeFrom !== undefined ? { routeFrom: task.routeFrom } : {}),
 		...(task.routeSkipped !== undefined && task.routeSkipped.length > 0
 			? { routeSkipped: task.routeSkipped.map((entry) => ({ ...entry })) }
@@ -706,6 +711,7 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		"checkedAtRun",
 		"limits",
 		"writes",
+		"thinkingLevel",
 		"route",
 		"routeFrom",
 		"routeSkipped",
@@ -775,6 +781,11 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		return false;
 	if (value.limits !== undefined && (typeof value.limits !== "string" || value.limits.length === 0)) return false;
 	if (value.writes !== undefined && (typeof value.writes !== "string" || value.writes.length === 0)) return false;
+	if (
+		value.thinkingLevel !== undefined &&
+		(typeof value.thinkingLevel !== "string" || !(THINKING_LEVELS as ReadonlyArray<string>).includes(value.thinkingLevel))
+	)
+		return false;
 	if (value.route !== undefined && (typeof value.route !== "string" || value.route.length === 0)) return false;
 	if (
 		value.withheld !== undefined &&
@@ -1073,6 +1084,7 @@ export function resolvedDispatchPlanFromArgs(args: Record<string, unknown>): Res
 			...(task.checkedAtRun !== undefined ? { checkedAtRun: [...task.checkedAtRun] } : {}),
 			...(typeof task.limits === "string" ? { limits: task.limits } : {}),
 			...(typeof task.writes === "string" ? { writes: task.writes } : {}),
+			...(typeof task.thinkingLevel === "string" ? { thinkingLevel: task.thinkingLevel } : {}),
 			...(typeof task.route === "string" ? { route: task.route } : {}),
 			...(typeof task.routeFrom === "string" ? { routeFrom: task.routeFrom } : {}),
 			...(Array.isArray(task.routeSkipped) && task.routeSkipped.length > 0

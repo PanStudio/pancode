@@ -446,35 +446,28 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 						if (label !== undefined) labels.add(label);
 						const rawRoute = rawMember.route;
 						let route: string | string[] | undefined;
-						if (typeof rawRoute === "string") {
+						const validRouteShape =
+							typeof rawRoute === "string" || (Array.isArray(rawRoute) && rawRoute.every((item) => typeof item === "string"));
+						if (!validRouteShape) {
+							issues.add(`${memberPath}.route`, `expected a route target or list of targets, got ${describe(rawRoute)}`);
+						} else {
 							const parsedRoute = parseRouteTable({ seat: rawRoute });
-							if (parsedRoute.issues.length > 0 || (parsedRoute.table.routes.seat?.to.length ?? 0) === 0) {
+							const parsedTargets = parsedRoute.table.routes.seat?.to ?? [];
+							if (parsedRoute.issues.length > 0 || parsedTargets.length === 0) {
 								issues.add(`${memberPath}.route`, parsedRoute.issues[0]?.message ?? "expected a route target");
 							} else {
-								route = rawRoute.trim();
-							}
-						} else if (Array.isArray(rawRoute) && rawRoute.every((item) => typeof item === "string")) {
-							const parsedRoute = parseRouteTable({ seat: rawRoute });
-							if (parsedRoute.issues.length > 0 || (parsedRoute.table.routes.seat?.to.length ?? 0) === 0) {
-								issues.add(`${memberPath}.route`, parsedRoute.issues[0]?.message ?? "expected route targets");
-							} else {
-								route = rawRoute.map((item) => item.trim());
-							}
-						} else {
-							issues.add(`${memberPath}.route`, `expected a route target or list of targets, got ${describe(rawRoute)}`);
-						}
-						if (route !== undefined) {
-							const externalIds = new Set(settings.integrations.externalAgents.entries.map((entry) => entry.id));
-							const parsedTargets = parseRouteTable({ seat: route }).table.routes.seat?.to ?? [];
-							for (const target of parsedTargets) {
-								if (target === "main") continue;
-								if (target.connection.startsWith("acp:")) {
-									const peerId = target.connection.slice("acp:".length);
-									if (!peerId || !externalIds.has(peerId)) {
-										issues.add(`${memberPath}.route`, `unknown external agent '${peerId}'`);
+								route = typeof rawRoute === "string" ? rawRoute.trim() : rawRoute.map((item) => item.trim());
+								const externalIds = new Set(settings.integrations.externalAgents.entries.map((entry) => entry.id));
+								for (const target of parsedTargets) {
+									if (target === "main") continue;
+									if (target.connection.startsWith("acp:")) {
+										const peerId = target.connection.slice("acp:".length);
+										if (!peerId || !externalIds.has(peerId)) {
+											issues.add(`${memberPath}.route`, `unknown external agent '${peerId}'`);
+										}
+									} else if (!settings.connections.some((entry) => entry.id === target.connection)) {
+										issues.add(`${memberPath}.route`, `unknown connection '${target.connection}'`);
 									}
-								} else if (!settings.connections.some((entry) => entry.id === target.connection)) {
-									issues.add(`${memberPath}.route`, `unknown connection '${target.connection}'`);
 								}
 							}
 						}

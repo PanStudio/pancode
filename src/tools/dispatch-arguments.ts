@@ -338,6 +338,8 @@ function dispatchRequestFromArgs(
 			: Array.isArray(routeArg.value) && routeArg.value.length === 1
 				? routeArg.value[0]
 				: undefined;
+	const multiRoute = Array.isArray(routeArg.value) && routeArg.value.length > 1;
+	const multiHost = hostArg.hosts !== undefined && hostArg.hosts.length > 1;
 	const singleRoutePin = singleRouteTarget !== undefined;
 	const singleHostPin = hostArg.hosts !== undefined && hostArg.hosts.length === 1;
 	const routing = parseRoutingIntent(args.routing, {
@@ -348,7 +350,7 @@ function dispatchRequestFromArgs(
 	request.routingIntent = routing.intent;
 	if (isRecord(args.routing) && args.routing.failover !== undefined) {
 		request.failover = routing.intent.failover;
-	} else if (singleRoutePin || singleHostPin) {
+	} else if ((singleRoutePin || singleHostPin) && !multiRoute && !multiHost) {
 		request.failover = "none";
 	}
 	request.requiredCapabilities = routing.intent.requiredCapabilities;

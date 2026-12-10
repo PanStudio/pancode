@@ -210,7 +210,13 @@ export function createRetryRunner(rt: DispatchRuntime) {
 								retryReq,
 								{ excludedParts: ["model"], allowed: notRefused(refused) },
 							);
-							return next === null ? null : { connection: next.connection, model: next.model };
+							return next === null
+								? null
+								: {
+										connection: next.connection,
+										model: next.model,
+										...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
+									};
 						};
 					}
 				}
@@ -243,7 +249,13 @@ export function createRetryRunner(rt: DispatchRuntime) {
 								retryReq,
 								{ excludedParts, allowed: notRefused(refused) },
 							);
-							return next === null ? null : { connection: next.connection, model: next.model };
+							return next === null
+								? null
+								: {
+										connection: next.connection,
+										model: next.model,
+										...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
+									};
 						};
 					} else {
 						// One target (or an exhausted chain) means no failover: keep the run's current route.
@@ -366,6 +378,8 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				if (next === null) throw new RetryRoutesRefusedError(`no other route would take the retry: ${skipped}`);
 				retryReq.connection = next.connection;
 				retryReq.model = next.model;
+				if (next.thinkingLevel !== undefined) retryReq.thinkingLevel = next.thinkingLevel;
+				else delete retryReq.thinkingLevel;
 				if (next.agentId !== undefined) retryReq.agentId = next.agentId;
 				if (next.host !== undefined) retryReq.host = next.host;
 				retryReq.runIdHint = newRunId();

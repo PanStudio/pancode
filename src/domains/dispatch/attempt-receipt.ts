@@ -9,7 +9,7 @@ import { runtimeConnectionSnapshot } from "../providers/index.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
 import type { RunningAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { runProvenanceFields } from "./bundle-support.js";
+import { routeMoveFields, runProvenanceFields } from "./bundle-support.js";
 import { envelopeForPermit } from "./envelope.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import {
@@ -150,7 +150,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			runtimeKind: lifecycle.runtimeKind,
 			routeFrom: lifecycle.connection.routeFrom,
 			...(lifecycle.connection.routeSkipped.length > 0 ? { routeSkipped: [...lifecycle.connection.routeSkipped] } : {}),
-			...(req.routeMove !== undefined ? { routeMove: { ...req.routeMove } } : {}),
+			...routeMoveFields(req, lifecycle.connection.connection.id, lifecycle.connection.wireModelId),
 			outcome,
 			outcomeCode: attempt.outcomeCode,
 			lineage: publishedLineage(attempt.lineage, hostRun),
