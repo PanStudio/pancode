@@ -235,7 +235,7 @@ async function acpAgentConnectionFinding(
 		ok: true,
 		level: "info",
 		name,
-		detail: `agy at ${binary}, profile owned by this user, ${signedIn}; ${models}; serves workspace-edit workers through preset slots, while Panos chat, memory, compaction, shadow, read-only, verification and architect roles stay native. Passive check: agy was not launched.`,
+		detail: `agy at ${binary}, profile owned by this user, ${signedIn}; ${models}; serves workspace-edit and read-only workers through preset slots, while Panos chat, memory, compaction, shadow, verification and architect roles stay native. Passive check: agy was not launched.`,
 	};
 }
 

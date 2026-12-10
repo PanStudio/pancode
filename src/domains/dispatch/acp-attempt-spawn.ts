@@ -75,7 +75,7 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 			dynamicPromptMessages: lifecycle.dynamicPromptMessages,
 			cwd: lifecycle.cwd,
 			safety,
-			...(req.readOnly === true ? { readOnly: true } : {}),
+			...(lifecycle.readOnly ? { readOnly: true } : {}),
 			now,
 			monotonicNow,
 			askPeerQuestion,

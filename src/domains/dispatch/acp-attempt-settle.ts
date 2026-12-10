@@ -208,7 +208,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				...(permissionRequestedAttempts.length > 0 ? { permissionRequestedAttempts } : {}),
 				requestedActions: lifecycle.admission.requestedActions,
 				...(lifecycle.admission.toolProfile !== undefined ? { toolProfile: lifecycle.admission.toolProfile } : {}),
-				...(req.readOnly === true ? { readOnly: true as const } : {}),
+				...(lifecycle.readOnly ? { readOnly: true as const } : {}),
 				toolTelemetry: {
 					coverage: "unavailable",
 					ingestionErrors: delegation.toolTelemetryIngestionErrors,
@@ -220,7 +220,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				// intended one and marks it record-only (operator decision).
 				permit: receiptPermitSummary(
 					recordOnlyAcpPermit({
-						readOnly: req.readOnly === true,
+						readOnly: lifecycle.readOnly,
 						toolGovernance: lifecycle.agentConfig.toolGovernance ?? "pancode-policy",
 						trustedUnmediated:
 							lifecycle.agentConfig.toolGovernance === "agent-managed" && lifecycle.agentConfig.trustedUnmediated === true,
@@ -347,7 +347,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			// The same grader as native dispatch (DESIGN 4.8). PanCode did not see the peer's tool lane, so its activity
 			// is unobserved and an obligation it would need reads unknown, never unmet. The all-writes-refused rule is
 			// judged from the ACP tool kinds PanCode observed and admitted; any run not pinned read-only is a builder.
-			const acpRole = req.readOnly === true ? "explorer" : "builder";
+			const acpRole = lifecycle.readOnly ? "explorer" : "builder";
 			const gradeContract: GradeContract = {
 				role: acpRole,
 				obligation: resolveObligation(acpRole, null, req.intent?.readRoots ?? []),
