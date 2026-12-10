@@ -146,6 +146,10 @@ export async function bindTerminal(
 				return { ok: false, error: error instanceof Error ? error.message : String(error) };
 			}
 		},
+		async awaitLaunch(creatorSessionId, token, timeoutMs) {
+			const { launchedChild } = await import("../domains/agentives/index.js");
+			return await launchedChild(creatorSessionId, token, timeoutMs);
+		},
 		program(vector, tab, extraEnv): TerminalProgram | { readonly error: string } {
 			const assignments = Object.entries(extraEnv).map(([key, value]) => `${key}=${value}`);
 			if (assignments.length > 0 && platform === "win32")

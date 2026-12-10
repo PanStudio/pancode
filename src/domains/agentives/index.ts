@@ -61,7 +61,7 @@ export {
 export type { LedgerIngress } from "./ledger.js";
 export { AgentLedger } from "./ledger.js";
 export type { MailDelivery, MailHost } from "./mail-host.js";
-export { mailHost, openMailHost, prepareSessionLaunch } from "./mail-host.js";
+export { launchedChild, mailHost, openMailHost, prepareSessionLaunch } from "./mail-host.js";
 export type {
 	AgentCommsOps,
 	AgentListing,

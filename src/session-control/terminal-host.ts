@@ -82,6 +82,8 @@ export interface TerminalBinding {
 	readonly homeEnv: Readonly<Record<string, string>>;
 	/** Null while this build carries no cross-session mail. */
 	readonly stageLaunch: StageSessionLaunch | null;
+	/** The session that claimed a staged launch, as its creator's mail host recorded it; null after `timeoutMs`. */
+	awaitLaunch?(creatorSessionId: string, token: string, timeoutMs: number): Promise<string | null>;
 	/** `vector` with `env` set, as a PanTerm program in `cwd` (through wsl.exe from WSL), or why it cannot run. */
 	program(
 		vector: ReadonlyArray<string>,
@@ -116,6 +118,8 @@ export interface TerminalOpened {
 	readonly entry: TerminalEntry;
 	/** panos with a task: the task id receipts name. */
 	readonly taskId?: string;
+	/** panos launched with mail: the new session's address, once it claimed its launch. */
+	readonly session?: string;
 	/** Something the caller should tell its operator, such as a launch without a creator link. */
 	readonly note?: string;
 }
@@ -166,6 +170,8 @@ const SURFACE_UNAVAILABLE: Readonly<Record<"run" | "acp", string>> = {
 };
 const NO_CLIENT = "this PanCode build carries no PanTerm control v2 client";
 const TASK_TITLE_MAX = 200;
+/** How long a Panos launch waits for its child to claim the launch, so the caller can name it. */
+const LAUNCH_CHECK_IN_MS = 10_000;
 
 /** The PanCode flags that resume a session instead of starting one (`src/cli/argv.ts`). */
 function resumesSession(arg: string): boolean {
@@ -263,11 +269,12 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		plan: TerminalOpenPlan,
 		binding: TerminalBinding,
 		sessionId: string,
-	): Promise<TerminalResult<{ program: TerminalProgram; taskId?: string; note?: string }>> => {
+	): Promise<TerminalResult<{ program: TerminalProgram; taskId?: string; launchToken?: string; note?: string }>> => {
 		const pancode = (args: ReadonlyArray<string>, title: string, env: Readonly<Record<string, string>> = {}) =>
 			binding.program([...binding.pancode, ...args], { cwd: plan.cwd, title }, { ...binding.homeEnv, ...env });
 		let built: TerminalProgram | { readonly error: string };
 		let taskId: string | undefined;
+		let launchToken: string | undefined;
 		let note: string | undefined;
 		if (plan.kind === "panos") {
 			const taskText = plan.task?.trim();
@@ -299,6 +306,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				const staged = await binding.stageLaunch(sessionId, mail?.first);
 				if (!staged.ok) return failure("failed", `the session launch could not be staged: ${staged.error}`);
 				env = staged.launch.env;
+				launchToken = staged.launch.token;
 				taskId = mail?.taskId;
 			}
 			built = pancode(plan.args ?? [], title, env);
@@ -320,6 +328,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			ok: true,
 			program: built,
 			...(taskId !== undefined ? { taskId } : {}),
+			...(launchToken !== undefined ? { launchToken } : {}),
 			...(note !== undefined ? { note } : {}),
 		};
 	};
@@ -365,6 +374,15 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		// PanTerm selects what it opens; the operator's keyboard stays with this PanCode, as worker lane tabs do.
 		const home = binding.self.paneId ?? binding.self.tabId;
 		if (home !== null) await client.focus(home);
+		// The child is listed before it claims its launch; until then this session's own mail host calls it foreign.
+		let session: string | undefined;
+		let note = built.note;
+		if (built.launchToken !== undefined && binding.awaitLaunch !== undefined) {
+			const child = await binding.awaitLaunch(sessionId, built.launchToken, LAUNCH_CHECK_IN_MS);
+			if (child !== null) session = child;
+			else
+				note = `the new session has not checked in after ${LAUNCH_CHECK_IN_MS / 1000} s; the agents list action shows it as a child once it does`;
+		}
 		const refreshed = await snapshot();
 		const entry = refreshed.ok ? refreshed.snapshot.entries.find((item) => item.id === openedId) : undefined;
 		if (entry === undefined)
@@ -373,7 +391,8 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			ok: true,
 			entry,
 			...(built.taskId !== undefined ? { taskId: built.taskId } : {}),
-			...(built.note !== undefined ? { note: built.note } : {}),
+			...(session !== undefined ? { session } : {}),
+			...(note !== undefined ? { note } : {}),
 		};
 	};
 

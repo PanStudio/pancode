@@ -104,15 +104,17 @@ export function createTerminalTool(deps: TerminalToolDeps): ToolSpec {
 						: `as a split ${plan.where === "right" ? "right of" : "below"} ${admission.near?.name ?? "self"}`;
 				const task =
 					opened.taskId !== undefined ? ` Its task ${opened.taskId} went by mail; receipts come back as mail.` : "";
+				const session = opened.session !== undefined ? ` It runs as ${opened.session}.` : "";
 				const note = opened.note !== undefined ? ` Note: ${opened.note}.` : "";
 				return {
 					kind: "ok",
-					output: `terminal: opened ${plan.kind} ${opened.entry.name} ${placement} in ${plan.cwd}.${task}${note}`,
+					output: `terminal: opened ${plan.kind} ${opened.entry.name} ${placement} in ${plan.cwd}.${session}${task}${note}`,
 					details: {
 						action: "open",
 						name: opened.entry.name,
 						kind: plan.kind,
 						where: plan.where,
+						...(opened.session !== undefined ? { session: opened.session } : {}),
 						...(opened.taskId !== undefined ? { taskId: opened.taskId } : {}),
 					},
 				};

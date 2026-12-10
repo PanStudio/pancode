@@ -85,6 +85,8 @@ export interface MailHost extends AgentCommsOps {
 	noteLaunch(line: Extract<MailRecord, { kind: "launch" }>): Promise<void>;
 	/** The turn or run that carried a task ended and the model never reported it. */
 	settled(task: string, outcome: "done" | "failed", note: string): void;
+	/** The session that claimed a launch this session staged, once recorded here; null after `timeoutMs`. */
+	childOf(token: string, timeoutMs: number): Promise<SessionAddress | null>;
 	close(): Promise<void>;
 }
 
@@ -212,6 +214,18 @@ export async function prepareSessionLaunch(creatorSessionId: string, first?: Lau
 	return { token, env: { PANCODE_MAIL_LAUNCH: token } };
 }
 
+/**
+ * The child that claimed a launch `prepareSessionLaunch` staged, once the creator's host records it, so a launcher
+ * can name the new session instead of leaving its model to find it in a list it may read before the claim.
+ */
+export async function launchedChild(
+	creatorSessionId: string,
+	token: string,
+	timeoutMs: number,
+): Promise<SessionAddress | null> {
+	return (await hosts.get(creatorSessionId)?.childOf(token, timeoutMs)) ?? null;
+}
+
 /** Open the mail host for a session this process owns. The ledger's mail lines rebuild its graph and tasks. */
 export async function openMailHost(options: MailHostOptions): Promise<MailHost> {
 	const existing = hosts.get(options.sessionId);
@@ -225,6 +239,8 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 		heldLedger(ledgerId, options.root?.ledger)?.mail ?? readAgentLedgerFiles(ledgerId, options.root?.ledger).mail,
 	);
 	const timers = new Map<string, NodeJS.Timeout>();
+	/** Launchers waiting for the child that claims a launch, by token. */
+	const launchWaiters = new Map<string, Set<(child: SessionAddress | null) => void>>();
 	let mailbox: OpenMailbox | null = null;
 	let closed = false;
 	let tail: Promise<unknown> = Promise.resolve();
@@ -293,6 +309,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 			if (child === null || child === options.sessionId) continue;
 			const to = sessionAddress(child);
 			await record({ kind: "child", child: to, token });
+			for (const resolve of [...(launchWaiters.get(token) ?? [])]) resolve(to);
 			const sent = first === null ? null : parseEnvelope({ ...first, v: 1, from: me, to });
 			if (sent?.ok === true) {
 				await record({ kind: "out", env: sent.value });
@@ -608,6 +625,24 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 				await openGates();
 			}).catch(() => undefined);
 		},
+		childOf(token, timeoutMs) {
+			for (const [child, claimed] of state.children) if (claimed === token) return Promise.resolve(child);
+			if (closed) return Promise.resolve(null);
+			return new Promise((resolve) => {
+				const waiters = launchWaiters.get(token) ?? new Set();
+				launchWaiters.set(token, waiters);
+				const done = (child: SessionAddress | null): void => {
+					clearTimeout(timer);
+					waiters.delete(done);
+					if (waiters.size === 0) launchWaiters.delete(token);
+					resolve(child);
+				};
+				const timer = setTimeout(() => done(null), timeoutMs);
+				waiters.add(done);
+				// A claim that landed before this wait finds no nudge left; the wake records it now.
+				wake();
+			});
+		},
 		async close() {
 			if (closed) return;
 			hosts.delete(options.sessionId);
@@ -615,6 +650,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 				closed = true;
 				for (const timer of timers.values()) clearTimeout(timer);
 				timers.clear();
+				for (const waiters of [...launchWaiters.values()]) for (const resolve of [...waiters]) resolve(null);
 				const shutdownReceipts: Envelope[] = [];
 				for (const task of state.held.values()) {
 					if (TASK_TERMINAL_STATES.has(task.state)) continue;
