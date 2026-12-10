@@ -658,7 +658,7 @@ function prepareBackgroundMemoryRoute(
 					request.signal.throwIfAborted();
 					const refusal =
 						admitModelFlow?.({ connectionId, runtimeId: refined.runtimeId, wireModelId: refined.wireModelId }) ?? null;
-					if (refusal !== null) throw new TaskMemoryInformationFlowBlockedError(refusal);
+					if (refusal !== null) throw markRouteRefusal(new TaskMemoryInformationFlowBlockedError(refusal));
 					// Preparation yielded after the middleware's first check. The wrapper
 					// rechecks occupancy and registers the preemptible hold in one
 					// synchronous step, so no local request can take the last slot between.
