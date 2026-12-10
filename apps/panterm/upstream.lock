@@ -4,7 +4,7 @@
 # Rust toolchain version is NOT restated here: build.sh reads upstream's rust-toolchain.toml.
 
 [panterm]
-version = "0.5.32-6"
+version = "0.5.32-7"
 product_name = "PanTerm"
 window_title = "PanCode"
 company_name = "PanCode"
