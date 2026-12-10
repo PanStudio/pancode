@@ -187,9 +187,9 @@ export function readSettingsControls(cwd: string | null): SettingsControls {
 		.map((control): SettingControl => {
 			// Exact leaf only: a parent object is also recorded as a source, and it does not set absent children.
 			const source = layered.sources[control.path] ?? "built-in";
-			// The write lands in the user layer, which a project or command-line value would silently override.
+			// The write lands in the user layer, which a project, thread, or command-line value would silently override.
 			const overridden =
-				source === "project" || source === "project.local" || source === "cli"
+				source === "project" || source === "project.local" || source === "thread" || source === "cli"
 					? `Set by the ${source} layer, which outranks your user settings. Change it there.`
 					: undefined;
 			const fullValue = text(control, at(layered.settings, control.path));

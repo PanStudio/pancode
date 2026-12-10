@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Static, Type } from "typebox";
+import { type Static, type TLiteral, Type } from "typebox";
+import { SETTINGS_ORIGINS } from "../../../src/core/views/settings-origins.js";
 import { TrustSurface } from "./review.js";
 
 const closed = { additionalProperties: false };
-export const SettingsOrigin = Type.Union([
-	Type.Literal("built-in"),
-	Type.Literal("user"),
-	Type.Literal("project"),
-	Type.Literal("project.local"),
-	Type.Literal("cli"),
-]);
+type LiteralTuple<T extends readonly string[]> = { -readonly [K in keyof T]: TLiteral<T[K]> };
+export const SettingsOrigin = Type.Union(
+	SETTINGS_ORIGINS.map((origin) => Type.Literal(origin)) as LiteralTuple<typeof SETTINGS_ORIGINS>,
+);
 export const SettingRow = Type.Object(
 	{
 		key: Type.String(),

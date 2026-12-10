@@ -170,7 +170,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			exportedAt: "",
 			entries: deps.session.readEntries(),
 			leafTurnId: deps.session.leafId(),
-		}).blocks;
+		}).blocks.filter((block) => !(block.kind === "response" && block.text.trim().length === 0 && !block.reasoning));
 	};
 	/** Publish what the ledger recorded since the last look, and return the whole branch. */
 	const refresh = (): AttachBlock[] => {

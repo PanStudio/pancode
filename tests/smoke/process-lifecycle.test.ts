@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { initializeScratchHome } from "../harness/headless-run.js";
 import { editSettingsFile, section } from "../harness/openai-compat-fixture.js";
 import { readRunJournal } from "../harness/run-journal.js";
 
@@ -42,7 +43,7 @@ function seedTarget(root: string, url: string): void {
 				capabilities: { chat: true, tools: true, toolCallFormat: "openai", contextWindow: 32768, maxTokens: 4096 },
 			},
 		];
-		Object.assign(section(settings, "chat"), { connection: "lifecycle-local", model: "mock-model" });
+		section(settings, "routes").main = "lifecycle-local/mock-model";
 		section(settings, "safety").autonomy = "yolo";
 	});
 }
@@ -201,7 +202,7 @@ describe("smoke/process lifecycle", { concurrency: false, skip: process.platform
 		let toolProcesses: HostProcess[] = [];
 		try {
 			mkdirSync(project);
-			execFileSync(process.execPath, [CLI, "doctor", "--fix"], { cwd: ROOT, env, stdio: "pipe" });
+			initializeScratchHome(root);
 			seedTarget(root, fixture.url);
 			child = spawn(
 				process.execPath,
@@ -267,7 +268,7 @@ describe("smoke/process lifecycle", { concurrency: false, skip: process.platform
 		let toolProcesses: HostProcess[] = [];
 		try {
 			mkdirSync(project);
-			execFileSync(process.execPath, [CLI, "doctor", "--fix"], { cwd: ROOT, env, stdio: "pipe" });
+			initializeScratchHome(root);
 			seedTarget(root, fixture.url);
 			child = spawn(
 				process.execPath,

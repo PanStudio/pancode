@@ -51,6 +51,7 @@ import {
 	type RouteInventoryAgent,
 	type RoutePlan,
 	type RouteStatusSnapshot,
+	routeUnusableForInventory,
 } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -454,9 +455,18 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 	const whyRole = parsed.flags.why;
 	return withRouteEnv(cwd, ["routes"], json, (env) => {
 		const orderMeasured = createMeasuredRouteOrderer();
+		const registry = getRuntimeRegistry();
+		const plan = planRoutes({
+			settings: env.settings,
+			statuses: env.statuses,
+			runtimeFor: (id) => registry.get(id),
+			agents: env.inventoryAgents,
+		});
+		const unusable = routeUnusableForInventory(plan.inventory);
 		if (whyRole !== undefined) {
 			const row = buildRouteRow(env.settings, findRoleSpec(whyRole, env.agents), {
 				probes: env.probes,
+				unusable,
 				orderMeasured,
 			});
 			if (json) writeJson(process.stdout, jsonDocument({ row, explanation: row.explanation }));
@@ -466,6 +476,7 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 		const snapshot = buildRouteTableSnapshot(env.settings, {
 			agents: env.agents,
 			probes: env.probes,
+			unusable,
 			orderMeasured,
 		});
 		if (json) writeJson(process.stdout, jsonDocument(snapshot));
