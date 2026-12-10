@@ -74,7 +74,7 @@ function reasonFor(estimate: RouteEstimate, samples: ReadonlyArray<RouteObservat
 }
 
 /** Order `targets` by measured run history without dropping any target or starving unmeasured ones. */
-function orderTargets<T>(
+export function orderTargets<T>(
 	targets: ReadonlyArray<T>,
 	samplesFor: (target: T, index: number) => ReadonlyArray<RouteObservation>,
 ): RouteOrderResult<T> {
@@ -148,6 +148,3 @@ function orderTargets<T>(
 		entries: placed,
 	};
 }
-
-// Trailing export list until Phase B wiring and route-order.test.ts import orderTargets.
-export { orderTargets };
