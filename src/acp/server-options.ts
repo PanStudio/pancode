@@ -38,7 +38,12 @@ import type { AcpCollectivesProvider } from "./server-collectives.js";
 import type { AcpJsonRpcPeerTransport } from "./transport.js";
 import type { AcpInitializeResponse } from "./types.js";
 import type { AcpCommandsCapability } from "./types-capabilities.js";
-import type { AcpSafeSettingsPatch } from "./types-settings.js";
+import type {
+	AcpRouteEntryValue,
+	AcpRouteScope,
+	AcpRoutesGetResult,
+	AcpSafeSettingsPatch,
+} from "./types-settings.js";
 
 export type AcpServerEvent = unknown;
 export type AcpEventRecord = Record<string, unknown> & { type?: unknown };
@@ -265,12 +270,21 @@ interface AcpSettingsControl {
 	commit(patch: AcpSafeSettingsPatch, source: AcpClientSurface): AcpSafeSettingsSnapshot;
 }
 
+export interface AcpRoutesControl {
+	get(): AcpRoutesGetResult;
+	set(
+		params: { role: string; entry: AcpRouteEntryValue; scope: AcpRouteScope },
+		source: AcpClientSurface,
+	): AcpRoutesGetResult;
+}
+
 export interface PancodeAcpServerOptions {
 	transport: AcpJsonRpcPeerTransport;
 	chat: AcpServerChat;
 	session?: SessionContract;
 	providers?: ProvidersContract;
 	settings?: AcpSettingsControl;
+	routes?: AcpRoutesControl;
 	/** Wired only by the composition root; absent means `_pancode/dispatch/steer` refuses. */
 	dispatch?: AcpDispatchControl;
 	/**
@@ -535,6 +549,7 @@ export interface AcpHandshakeFeatures {
 	session: boolean;
 	loadSession: boolean;
 	settings: boolean;
+	routes?: boolean;
 	providers: boolean;
 	commandsCapability?: AcpCommandsCapability & { count?: number; promptTurns?: boolean };
 	/** The chat enforces a client ceiling; absent reads as false. */

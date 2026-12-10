@@ -93,6 +93,7 @@ import {
 	ACP_MEMORY_PROPOSE_METHOD,
 	ACP_MIN_TOOL_PROGRESS_INTERVAL_MS,
 	ACP_OPT_INS_META_KEY,
+	ACP_ROUTES_META_KEY,
 	ACP_PERMISSION_WITHDRAW_METHOD,
 	ACP_QUEUE_CHANGED_NOTIFICATION,
 	ACP_QUEUE_EDIT_METHOD,
@@ -457,6 +458,14 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 							get_safe: features.settings,
 							patch_safe: features.settings,
 						},
+						...(features.routes === true
+							? {
+									[ACP_ROUTES_META_KEY]: {
+										get: true,
+										set: true,
+									},
+								}
+							: {}),
 						[ACP_CONNECTIONS_META_KEY]: {
 							list: features.providers,
 							probe: features.providers,

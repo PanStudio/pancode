@@ -4,7 +4,8 @@
 import { readPancodeVersionLabel } from "../../core/build-info.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/defaults.js";
-import { mainRoute } from "../../core/route-layers.js";
+import { mainRoute, routeLayersOf, setRoute } from "../../core/route-layers.js";
+import { buildRouteRows, hasSessionOnlyRoute } from "../../core/views/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { routingChangeNotices } from "../../core/session-routing.js";
@@ -261,6 +262,103 @@ export async function runAcpSurface(
 			settings: {
 				read: readAcpSafeSettings,
 				commit: commitAcpSafeSettings,
+			},
+			routes: {
+				get: () => {
+					const current = getCurrentSettings();
+					const visibleAgents = (agents?.listSpecs() ?? [])
+						.filter((spec) => spec.audience !== "internal")
+						.map((spec) => ({ id: spec.id, wants: spec.latencyClass }));
+					const probes = {
+						connections: providers.list().map((status) => ({
+							id: status.connection.id,
+							available: status.available,
+							healthStatus: status.health.status,
+							modelStates: status.discoveredModelStates ?? null,
+						})),
+						...(dispatch?.routeBreakers
+							? {
+									breakers: dispatch.routeBreakers().map((item) => ({
+										connectionId: item.connectionId,
+										wireModelId: item.wireModelId,
+										state: item.state,
+									})),
+								}
+							: {}),
+					};
+					const activeSet =
+						routeLayersOf(current).find((layer) => layer.set !== undefined)?.set?.name ??
+						(typeof current.routes.use === "string" ? current.routes.use : null);
+					const rows = buildRouteRows(current, { agents: visibleAgents, probes }).map((row) => ({
+						role: row.role,
+						group: row.group,
+						wants: row.wants,
+						status: row.status,
+						target: row.target,
+						targetText: row.targetText,
+						origin: row.origin,
+						originText: row.originText,
+						fallbacks: [...row.fallbacks],
+						hosts: [...row.hosts],
+						placedBy: row.placedBy,
+						order: row.order,
+						state: row.state,
+						explanation: [...row.explanation],
+					}));
+					return {
+						activeSet,
+						routeSets: Object.keys(current.routeSets ?? {}),
+						hasSessionRoute: hasSessionOnlyRoute(current, { agents: visibleAgents }),
+						rows,
+					};
+				},
+				set: ({ role, entry, scope: targetScope }) => {
+					setRoute(targetScope, role, entry);
+					if (targetScope !== "session") {
+						try {
+							setRoute("session", role, null);
+						} catch {
+							// Session scope writer may be absent outside a running session.
+						}
+					}
+					const current = getCurrentSettings();
+					const visibleAgents = (agents?.listSpecs() ?? [])
+						.filter((spec) => spec.audience !== "internal")
+						.map((spec) => ({ id: spec.id, wants: spec.latencyClass }));
+					const probes = {
+						connections: providers.list().map((status) => ({
+							id: status.connection.id,
+							available: status.available,
+							healthStatus: status.health.status,
+							modelStates: status.discoveredModelStates ?? null,
+						})),
+					};
+					const activeSet =
+						routeLayersOf(current).find((layer) => layer.set !== undefined)?.set?.name ??
+						(typeof current.routes.use === "string" ? current.routes.use : null);
+					const rows = buildRouteRows(current, { agents: visibleAgents, probes }).map((row) => ({
+						role: row.role,
+						group: row.group,
+						wants: row.wants,
+						status: row.status,
+						target: row.target,
+						targetText: row.targetText,
+						origin: row.origin,
+						originText: row.originText,
+						fallbacks: [...row.fallbacks],
+						hosts: [...row.hosts],
+						placedBy: row.placedBy,
+						order: row.order,
+						state: row.state,
+						explanation: [...row.explanation],
+					}));
+					return {
+						activeSet,
+						routeSets: Object.keys(current.routeSets ?? {}),
+						hasSessionRoute: hasSessionOnlyRoute(current, { agents: visibleAgents }),
+						rows,
+					};
+				},
 			},
 			// A request typed in an ACP client means what it means in the terminal: skills,
 			// prompt templates and `@path` references expand the same way. Attached images

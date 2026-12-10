@@ -2,8 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Static, Type } from "typebox";
 import { Id } from "./common.js";
-import { SettingsOrigin, SettingsReport } from "./settings.js";
-import { AcpConnectionProbe as ConnectionProbe } from "./wire.js";
+import { SettingsReport } from "./settings.js";
+import {
+	AcpConnectionProbe as ConnectionProbe,
+	AcpRouteRowSchema,
+	AcpRoutesGetResult,
+	AcpRoutesSetParams,
+} from "./wire.js";
+
+export { AcpRoutesGetResult as RoutesTable, AcpRoutesSetParams as RouteSetRequest };
 
 const closed = { additionalProperties: false };
 const text = Type.String({ maxLength: 256 });
@@ -64,31 +71,10 @@ export const Routing = Type.Object(
 			),
 			{ maxItems: 2000 },
 		),
-		/** The active preset, null when none is chosen. */
-		preset: nullable,
-		/** The active preset's routed slots. */
-		slots: Type.Array(
-			Type.Object({ slot: text, connection: text, runtime: nullable, model: nullable, thinkingLevel: text }, closed),
-			{ maxItems: 2000 },
-		),
-		/** The fleet default an agent whose slot is unset uses; null when no default connection is set. */
-		default: Type.Union([
-			Type.Object(
-				{
-					connection: text,
-					runtime: nullable,
-					model: nullable,
-					thinkingLevel: text,
-					source: Type.Optional(SettingsOrigin),
-				},
-				closed,
-			),
-			Type.Null(),
-		]),
-		bindings: Type.Array(
-			Type.Object({ agentId: text, slot: text, connection: nullable, model: nullable, resolved: Type.Boolean() }, closed),
-			{ maxItems: 2000 },
-		),
+		activeSet: Type.Union([Type.String({ maxLength: 128 }), Type.Null()]),
+		routeSets: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 64 }),
+		hasSessionRoute: Type.Boolean(),
+		rows: Type.Array(AcpRouteRowSchema, { maxItems: 256 }),
 		truncated: Type.Boolean(),
 	},
 	closed,

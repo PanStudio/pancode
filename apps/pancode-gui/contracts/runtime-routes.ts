@@ -94,6 +94,7 @@ export const routes = {
 	fleetCollectives: { name: "fleetCollectives", method: "GET", path: "/api/fleet/collectives" },
 	connectionsList: { name: "connectionsList", method: "GET", path: "/api/workspaces/:id/connections" },
 	routing: { name: "routing", method: "GET", path: "/api/workspaces/:id/routing" },
+	setRoute: { name: "setRoute", method: "POST", path: "/api/workspaces/:id/routing" },
 	connectionsProbe: {
 		name: "connectionsProbe",
 		method: "POST",
@@ -112,6 +113,7 @@ export const routes = {
 	},
 	userConnectionsList: { name: "userConnectionsList", method: "GET", path: "/api/connections" },
 	userRouting: { name: "userRouting", method: "GET", path: "/api/routing" },
+	userSetRoute: { name: "userSetRoute", method: "POST", path: "/api/routing" },
 	userConnectionsProbe: { name: "userConnectionsProbe", method: "POST", path: "/api/connections/:connectionId/probe" },
 	userConnectionsUse: { name: "userConnectionsUse", method: "POST", path: "/api/connections/:connectionId/use" },
 	userConnectionsRemove: {

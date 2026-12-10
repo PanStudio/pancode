@@ -9,7 +9,6 @@ import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionConfig } from "../../contracts/session-config.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
 import { ApiProblem, type Client } from "../api/client.js";
-import { sessionSettingsQuery } from "../api/route-queries.js";
 import { sessionQuery } from "../api/session-query.js";
 import { announce } from "../interaction/announcer.js";
 import { modelAfterConnectionChange, modelRefusalChoices, modelSelectionRefusal } from "../pages/model-picker-model.js";
@@ -21,7 +20,6 @@ import {
 	modelThinkingLevels,
 	routeDraft,
 	routePickerChoices,
-	savedRoutePatch,
 	thinkingChoices,
 	thinkingControlNote,
 } from "./route-picker-model.js";
@@ -34,8 +32,6 @@ export function RouteForm({
 	config,
 	list,
 	probe,
-	canReadSettings,
-	canSaveDefault,
 	onDone,
 }: {
 	client: Client;
@@ -44,8 +40,6 @@ export function RouteForm({
 	config: SessionConfig | undefined;
 	list: boolean;
 	probe: boolean;
-	canReadSettings: boolean;
-	canSaveDefault: boolean;
 	onDone: () => void;
 }) {
 	const queries = useQueryClient();
@@ -60,10 +54,6 @@ export function RouteForm({
 		queryKey: ["session-connections", sessionId],
 		queryFn: () => client.call(routes.sessionConnections, input),
 		enabled: list,
-	});
-	const sessionSettings = useQuery({
-		...sessionSettingsQuery(client, sessionId),
-		enabled: canReadSettings,
 	});
 	const [edited, setEdited] = useState<RouteDraft | null>(null);
 	const reported = routeDraft(undefined, config, "conversation");
@@ -129,23 +119,6 @@ export function RouteForm({
 			refresh.mutate();
 		},
 	});
-	const saveDefault = useMutation({
-		meta: { errorSurface: "inline" },
-		retry: false,
-		mutationFn: async (requested: RouteDraft) => {
-			const savedReported = routeDraft(sessionSettings.data, config, "every-project");
-			if (!savedReported) throw new Error("Read your saved defaults before updating them.");
-			const patch = savedRoutePatch(requested, savedReported);
-			if (Object.keys(patch).length === 0) return;
-			const saved = await client.call(routes.patchSessionSettings, { ...input, body: patch }, crypto.randomUUID());
-			queries.setQueryData(sessionSettingsQuery(client, sessionId).queryKey, saved);
-			await queries.invalidateQueries({ queryKey: ["settings-report"] });
-		},
-		onSuccess: () => {
-			announce("Saved connection, model and thinking as your default for new sessions.");
-			onDone();
-		},
-	});
 	if (!draft || !reported)
 		return (
 			<div className="route-picker__panel">
@@ -153,13 +126,10 @@ export function RouteForm({
 			</div>
 		);
 	const changed = conversationChanges(draft, reported, thinkingLevels).length > 0;
-	const savedReported = routeDraft(sessionSettings.data, config, "every-project");
-	const defaultChanged = savedReported !== null && Object.keys(savedRoutePatch(draft, savedReported)).length > 0;
 	const modelNeedsConnection = draft.connection === "" && draft.model.trim() !== "";
 	const edit = (next: Partial<RouteDraft>) => {
 		setEdited({ ...draft, ...next });
 		save.reset();
-		saveDefault.reset();
 	};
 	const note = catalogNote({
 		connection: chosenConnection,
@@ -173,7 +143,7 @@ export function RouteForm({
 	const thinkingNote = thinkingControlNote(config, draft, thinkingLevels);
 	const refusal = modelSelectionRefusal(save.error instanceof ApiProblem ? save.error.problem : null);
 	const recoveryModels = modelRefusalChoices(refusal, draft.connection);
-	const locked = running || save.isPending || saveDefault.isPending || recoveryRequired;
+	const locked = running || save.isPending || recoveryRequired;
 	const workspaceId = queries.getQueryData<SessionSnapshot>(["session", sessionId])?.workspaceId;
 	return (
 		<div className="route-picker__panel">
@@ -246,11 +216,11 @@ export function RouteForm({
 				<p role="alert">Choose a connection before naming a model.</p>
 			) : null}
 			<p className="route-picker__scope" id={scopeId}>
-				<strong>This conversation.</strong> Connection, model and thinking apply from its next request.{" "}
-				<Link to={workspaceId ? `/settings/models?${new URLSearchParams({ workspace: workspaceId })}` : "/settings/models"}>
-					Edit saved defaults
+				<strong>This session (main).</strong> Connection, model and thinking apply from its next request.{" "}
+				<Link to={workspaceId ? `/settings/routing?${new URLSearchParams({ workspace: workspaceId })}` : "/settings/routing"}>
+					Edit saved routes
 				</Link>{" "}
-				for your projects in Settings.
+				in Settings.
 			</p>
 			{save.error ? (
 				<div role="alert">
@@ -307,11 +277,6 @@ export function RouteForm({
 					</button>
 				</div>
 			) : null}
-			{saveDefault.error ? (
-				<div role="alert">
-					<p>{saveDefault.error.message}</p>
-				</div>
-			) : null}
 			{running ? <p className="route-picker__wait">You can change this when the current turn finishes.</p> : null}
 			<div className="route-picker__actions">
 				<button
@@ -323,15 +288,6 @@ export function RouteForm({
 				>
 					{save.isPending ? "Applying…" : "Apply to this conversation"}
 				</button>
-				{canSaveDefault ? (
-					<button
-						type="button"
-						disabled={locked || !defaultChanged || modelNeedsConnection}
-						onClick={() => saveDefault.mutate({ ...draft })}
-					>
-						{saveDefault.isPending ? "Saving default…" : "Save as default"}
-					</button>
-				) : null}
 				<button type="button" onClick={onDone}>
 					Cancel
 				</button>

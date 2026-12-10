@@ -6,9 +6,13 @@ import {
 	ACP_CONNECTION_MODEL_LIMIT,
 	ACP_CONNECTIONS_LIST_METHOD,
 	ACP_CONNECTIONS_PROBE_METHOD,
+	ACP_ROUTES_GET_METHOD,
+	ACP_ROUTES_SET_METHOD,
 	ACP_TRUNCATED_META_KEY,
 	AcpConnectionList,
 	AcpConnectionProbe,
+	AcpRoutesGetResult,
+	type AcpRoutesSetParams,
 } from "../../contracts/wire.js";
 import type { AcpClient } from "../acp/client.js";
 import { missingComponentRemedy } from "../acp/error-model.js";
@@ -173,14 +177,35 @@ export class ConnectionsService {
 			},
 		});
 	}
-	async routing(workspaceId: string | null): Promise<Routing> {
+	async routing(workspaceId: string | null, signal?: AbortSignal): Promise<Routing> {
 		const cwd = await this.workspaces.cwd(workspaceId);
-		const [rawModels, presets] = await Promise.all([
-			this.runner.run({ kind: "routing.models" }, cwd),
-			this.settings.routing(workspaceId),
+		const readTable = async (): Promise<AcpRoutesGetResult> => {
+			try {
+				return await this.control(
+					workspaceId,
+					async (client) => {
+						if (!client.capabilities.routes?.get) throw new AppProblem("unsupported", "Routes method unavailable.");
+						const raw = Value.Clean(AcpRoutesGetResult, await client.request(ACP_ROUTES_GET_METHOD, {}));
+						if (!Value.Check(AcpRoutesGetResult, raw))
+							throw new AppProblem("upstream_acp", "PanCode returned an invalid routes table.");
+						return raw;
+					},
+					signal,
+				);
+			} catch {
+				// Fall back to the offline layered-settings projection when ACP is unavailable.
+				const offline = Value.Clean(AcpRoutesGetResult, await this.settings.routing(workspaceId));
+				if (!Value.Check(AcpRoutesGetResult, offline))
+					throw new AppProblem("operation_failed", "PanCode returned an invalid routing projection.");
+				return offline;
+			}
+		};
+		const [rawModels, table] = await Promise.all([
+			this.runner.run({ kind: "routing.models" }, cwd, signal),
+			readTable(),
 		]);
 		const models = items(rawModels);
-		const result = {
+		const result: Routing = {
 			models: models.slice(0, 2000).map((value) => {
 				const row = object(value);
 				return {
@@ -193,11 +218,32 @@ export class ConnectionsService {
 					state: optionalText(row.state),
 				};
 			}),
-			...object(presets),
+			activeSet: table.activeSet,
+			routeSets: table.routeSets,
+			hasSessionRoute: table.hasSessionRoute,
+			rows: table.rows,
 			truncated: models.length > 2000,
 		};
 		if (!Value.Check(Routing, result))
 			throw new AppProblem("operation_failed", "PanCode returned an invalid routing projection.");
 		return result;
+	}
+	async setRoute(
+		workspaceId: string | null,
+		body: AcpRoutesSetParams,
+		signal?: AbortSignal,
+	): Promise<AcpRoutesGetResult> {
+		return this.control(
+			workspaceId,
+			async (client) => {
+				if (!client.capabilities.routes?.set)
+					throw new AppProblem("unsupported", "This PanCode build does not support editing routes over ACP.");
+				const raw = Value.Clean(AcpRoutesGetResult, await client.request(ACP_ROUTES_SET_METHOD, body));
+				if (!Value.Check(AcpRoutesGetResult, raw))
+					throw new AppProblem("upstream_acp", "PanCode returned an invalid routes table.");
+				return raw;
+			},
+			signal,
+		);
 	}
 }

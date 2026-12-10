@@ -3,6 +3,7 @@
 import {
 	ACP_SESSION_TRUST_METHOD,
 	AcpConnectionsCapability,
+	AcpRoutesCapability,
 	AcpSettingsCapability,
 	AcpCommandsCapability as CommandsCapability,
 	AcpDecisionCapability as DecisionCapability,
@@ -71,6 +72,7 @@ export const AgentCapabilities = Type.Object(
 		trustRefresh: Type.Optional(Type.Literal(ACP_SESSION_TRUST_METHOD)),
 		session: Type.Optional(SessionCapability),
 		settings: Type.Optional(AcpSettingsCapability),
+		routes: Type.Optional(AcpRoutesCapability),
 		connections: Type.Optional(AcpConnectionsCapability),
 		steering: Type.Optional(SteeringCapability),
 		/** Edit, reorder and send one waiting message. */

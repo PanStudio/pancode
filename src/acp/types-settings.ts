@@ -30,18 +30,10 @@ const settingModel = Type.Union([
 ]);
 const AcpThinkingLevelSchema = literalUnion(THINKING_LEVELS);
 export const AcpAutonomyLevelSchema = Type.Union([Type.Literal("default"), Type.Literal("yolo")]);
-export const ACP_SAFE_SETTINGS_KEYS = [
-	"chat.connection",
-	"chat.model",
-	"chat.thinkingLevel",
-	"safety.autonomy",
-] as const;
-/** `params.patch` of `_pancode/settings/patch_safe`. */
+export const ACP_SAFE_SETTINGS_KEYS = ["safety.autonomy"] as const;
+/** `params.patch` of `_pancode/settings/patch_safe`. Routing edits go through `_pancode/routes/set`. */
 export const AcpSafeSettingsPatchSchema = Type.Object(
 	{
-		"chat.connection": Type.Optional(settingConnection),
-		"chat.model": Type.Optional(settingModel),
-		"chat.thinkingLevel": Type.Optional(AcpThinkingLevelSchema),
 		"safety.autonomy": Type.Optional(AcpAutonomyLevelSchema),
 	},
 	closed,
@@ -60,19 +52,99 @@ export const AcpSafeSettings = Type.Object(
 			},
 			closed,
 		),
-		editable: Type.Array(
-			Type.Union([
-				Type.Literal("chat.connection"),
-				Type.Literal("chat.model"),
-				Type.Literal("chat.thinkingLevel"),
-				Type.Literal("safety.autonomy"),
-			]),
-			{ maxItems: 4, minItems: 4, uniqueItems: true },
-		),
+		editable: Type.Array(Type.Literal("safety.autonomy"), { maxItems: 1, minItems: 1, uniqueItems: true }),
 	},
 	closed,
 );
 export type AcpSafeSettings = Static<typeof AcpSafeSettings>;
+
+export const ACP_ROUTE_SCOPES = ["session", "thread", "project.local", "user"] as const;
+export const AcpRouteScopeSchema = literalUnion(ACP_ROUTE_SCOPES);
+export type AcpRouteScope = Static<typeof AcpRouteScopeSchema>;
+
+const routeString = Type.String({ minLength: 1, maxLength: 512, pattern: noControls });
+const AcpRouteOrderSchema = Type.Union([Type.Literal("listed"), Type.Literal("measured")]);
+export const AcpRouteEntryValueSchema = Type.Union([
+	routeString,
+	Type.Array(routeString, { minItems: 1, maxItems: 16 }),
+	Type.Object(
+		{
+			to: Type.Optional(Type.Union([routeString, Type.Array(routeString, { minItems: 1, maxItems: 16 })])),
+			host: Type.Optional(Type.Union([routeString, Type.Array(routeString, { minItems: 1, maxItems: 16 })])),
+			order: Type.Optional(AcpRouteOrderSchema),
+		},
+		closed,
+	),
+	Type.Null(),
+]);
+export type AcpRouteEntryValue = Static<typeof AcpRouteEntryValueSchema>;
+
+export const AcpRouteOriginSchema = Type.Object(
+	{
+		scope: Type.String({ maxLength: 32 }),
+		key: Type.String({ maxLength: 128 }),
+		set: Type.Optional(Type.String({ maxLength: 128 })),
+	},
+	closed,
+);
+
+export const AcpRouteTargetSchema = Type.Object(
+	{
+		connection: Type.String({ maxLength: ACP_MAX_CONNECTION_ID_BYTES }),
+		model: Type.Union([Type.String({ maxLength: ACP_MAX_MODEL_ID_BYTES }), Type.Null()]),
+		thinkingLevel: Type.Union([AcpThinkingLevelSchema, Type.Null()]),
+	},
+	closed,
+);
+
+export const AcpRouteRowSchema = Type.Object(
+	{
+		role: Type.String({ maxLength: 128 }),
+		group: Type.Union([Type.Literal("main"), Type.Literal("side"), Type.Literal("agents")]),
+		wants: Type.Union([Type.Literal("fast"), Type.Literal("balanced"), Type.Literal("deep")]),
+		status: Type.Union([Type.Literal("routed"), Type.Literal("off"), Type.Literal("unrouted")]),
+		target: Type.Union([AcpRouteTargetSchema, Type.Null()]),
+		targetText: Type.String({ maxLength: 512 }),
+		origin: Type.Union([AcpRouteOriginSchema, Type.Null()]),
+		originText: Type.String({ maxLength: 256 }),
+		fallbacks: Type.Array(Type.String({ maxLength: 512 }), { maxItems: 16 }),
+		hosts: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 16 }),
+		placedBy: Type.Union([AcpRouteOriginSchema, Type.Null()]),
+		order: AcpRouteOrderSchema,
+		state: Type.Union([
+			Type.Literal("resident"),
+			Type.Literal("cold"),
+			Type.Literal("cooling"),
+			Type.Literal("quota"),
+			Type.Literal("unavailable"),
+			Type.Null(),
+		]),
+		explanation: Type.Array(Type.String({ maxLength: 512 }), { maxItems: 32 }),
+	},
+	closed,
+);
+export type AcpRouteRow = Static<typeof AcpRouteRowSchema>;
+
+export const AcpRoutesGetResult = Type.Object(
+	{
+		activeSet: Type.Union([Type.String({ maxLength: 128 }), Type.Null()]),
+		routeSets: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 64 }),
+		hasSessionRoute: Type.Boolean(),
+		rows: Type.Array(AcpRouteRowSchema, { maxItems: 256 }),
+	},
+	closed,
+);
+export type AcpRoutesGetResult = Static<typeof AcpRoutesGetResult>;
+
+export const AcpRoutesSetParams = Type.Object(
+	{
+		role: Type.String({ minLength: 1, maxLength: 128, pattern: noControls }),
+		entry: AcpRouteEntryValueSchema,
+		scope: AcpRouteScopeSchema,
+	},
+	closed,
+);
+export type AcpRoutesSetParams = Static<typeof AcpRoutesSetParams>;
 
 /** One configured connection in `_pancode/connections/list`. */
 export const AcpConnection = Type.Object(

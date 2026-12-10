@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
+import type { AcpRoutesSetParams } from "../../contracts/wire.js";
 import { type Client, emptyInput } from "../api/client.js";
 import { RequestRecovery, useOperationRequest } from "../api/operation-request.js";
 import { connectionsOperationResult, connectionsQuery, freshMeta } from "../api/queries.js";
@@ -15,6 +15,16 @@ import { useRevealCurrent } from "../interaction/use-reveal-current.js";
 import { ConnectionSetup } from "./connection-onboarding.js";
 import { connectionAvailability, connectionEndpoint, connectionOperationView } from "./connections-model.js";
 import { capabilityLabels } from "./model-picker-model.js";
+import {
+	type EditableRouteScope,
+	groupRouteRows,
+	initialRouteDraft,
+	type RouteEditDraft,
+	routeClearPayload,
+	routeSetPayload,
+	routeStateLabel,
+	routeUseSetPayload,
+} from "./routing-model.js";
 import { ConfigurationTabs } from "./settings.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 
@@ -29,7 +39,9 @@ const CONNECTION_ACTION_ROUTES = {
 
 export function ConnectionsPage({ client, view }: { client: Client; view: "connections" | "routing" }) {
 	const queries = useQueryClient();
-	const [routingView, setRoutingView] = useState("slots");
+	const [routingView, setRoutingView] = useState("routes");
+	const [editingRoute, setEditingRoute] = useState<RouteEditDraft | null>(null);
+	const [expandedWhy, setExpandedWhy] = useState<string | null>(null);
 	const routingBar = useRevealCurrent<HTMLElement>(routingView);
 	const selection = useWorkspaceSelection(client),
 		{ id } = selection;
@@ -46,6 +58,21 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 		queryFn: () =>
 			id ? client.call(routes.routing, { ...emptyInput, params: { id } }) : client.call(routes.userRouting, emptyInput),
 		enabled: resolved && view === "routing",
+	});
+	const saveRoute = useMutation({
+		meta: { errorSurface: "inline" },
+		mutationFn: async (body: AcpRoutesSetParams) =>
+			id
+				? client.call(routes.setRoute, { ...emptyInput, params: { id }, body })
+				: client.call(routes.userSetRoute, { ...emptyInput, body }),
+		onSuccess: (updated) => {
+			setEditingRoute(null);
+			queries.setQueryData(["routing", id], (prev: typeof routing.data) =>
+				prev ? { ...prev, ...updated } : prev,
+			);
+			for (const key of ["routing", "settings-report", "config-graph", "settings-controls"])
+				void queries.invalidateQueries({ queryKey: [key] });
+		},
 	});
 	const tracking = useOperationRequest(client, "connections", (request) => {
 		const [scoped, user] = CONNECTION_ACTION_ROUTES[request.action as ConnectionAction];
@@ -230,20 +257,41 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 					{routing.data && (
 						<>
 							<div className="routing-guide">
-								<strong>Agent → slot → connection & model</strong>
+								<strong>Role → target &amp; scope</strong>
 								<p>
-									The active preset ({routing.data.preset ?? "none"}) routes each slot. Agents take their slot; an unset slot
-									uses the fleet default. Inspect each step below or{" "}
-									<Link to={`/settings/advanced?${new URLSearchParams({ ...(id ? { workspace: id } : {}), q: "presets" })}`}>
-										edit presets
-									</Link>
-									.
+									Active route set: <code>{routing.data.activeSet ?? "none"}</code>
+									{routing.data.hasSessionRoute ? " · session overrides active" : ""}. Edit any role below to save to
+									user or project-local settings through ACP.
 								</p>
+								{routing.data.routeSets.length > 0 && (
+									<label>
+										Route set{" "}
+										<select
+											value={routing.data.activeSet ?? ""}
+											disabled={saveRoute.isPending}
+											onChange={(event) => {
+												const next = event.target.value;
+												saveRoute.mutate(routeUseSetPayload(next || null, id ? "project.local" : "user"));
+											}}
+										>
+											<option value="">None</option>
+											{routing.data.routeSets.map((name) => (
+												<option key={name} value={name}>
+													{name}
+												</option>
+											))}
+										</select>
+									</label>
+								)}
 							</div>
+							{saveRoute.error && (
+								<div className="settings-refresh" role="alert">
+									<span>{saveRoute.error.message}</span>
+								</div>
+							)}
 							<nav ref={routingBar} className="settings-tabs" aria-label="Routing inventory">
 								{[
-									{ id: "slots", label: "Slots", count: routing.data.slots.length },
-									{ id: "bindings", label: "Agent routes", count: routing.data.bindings.length },
+									{ id: "routes", label: "Routes", count: routing.data.rows.length },
 									{ id: "models", label: "Cached models", count: routing.data.models.length },
 								].map((tab) => (
 									<button
@@ -257,6 +305,132 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 								))}
 							</nav>
 							{routing.data.truncated && <PanelEmpty>{emptyState.bounded("rows", "Later")}</PanelEmpty>}
+							<section hidden={routingView !== "routes"}>
+								{!routing.data.rows.length && <PanelEmpty>{emptyState.emptyStore("route")}</PanelEmpty>}
+								{groupRouteRows(routing.data.rows).map((section) => (
+									<div key={section.group}>
+										<h2>
+											{section.label} · {section.rows.length}
+										</h2>
+										<dl className="settings-list">
+											{section.rows.map((row) => {
+												const isEditing = editingRoute?.role === row.role;
+												const isWhyOpen = expandedWhy === row.role;
+												const stateWord = routeStateLabel(row.state);
+												return (
+													<div key={row.role}>
+														<dt>
+															{row.role}
+															{stateWord ? <small> · {stateWord}</small> : null}
+														</dt>
+														<dd>
+															<code>{row.targetText}</code>
+															{row.fallbacks.length > 0 ? <small> (+{row.fallbacks.length})</small> : null}
+															{row.hosts.length > 0 ? <small> [{row.hosts.join(", ")}]</small> : null}
+															<br />
+															<small>{row.originText || "unrouted"}</small>
+															{isWhyOpen && (
+																<pre className="routing-why">{row.explanation.join("\n")}</pre>
+															)}
+															{isEditing && editingRoute && (
+																<form
+																	className="routing-edit-form"
+																	onSubmit={(event) => {
+																		event.preventDefault();
+																		saveRoute.mutate(routeSetPayload(editingRoute));
+																	}}
+																>
+																	<label>
+																		Target(s){" "}
+																		<input
+																			type="text"
+																			value={editingRoute.targetsText}
+																			placeholder="connection/model[:thinking], main, or off"
+																			onChange={(event) =>
+																				setEditingRoute({ ...editingRoute, targetsText: event.target.value })
+																			}
+																		/>
+																	</label>
+																	{row.group === "agents" && (
+																		<label>
+																			Hosts{" "}
+																			<input
+																				type="text"
+																				value={editingRoute.hostsText}
+																				placeholder="optional comma-separated host ids"
+																				onChange={(event) =>
+																					setEditingRoute({ ...editingRoute, hostsText: event.target.value })
+																				}
+																			/>
+																		</label>
+																	)}
+																	<label>
+																		Scope{" "}
+																		<select
+																			value={editingRoute.scope}
+																			onChange={(event) =>
+																				setEditingRoute({
+																					...editingRoute,
+																					scope: event.target.value as EditableRouteScope,
+																				})
+																			}
+																		>
+																			<option value="user">All projects (user settings.yaml)</option>
+																			{id ? (
+																				<option value="project.local">
+																					This project (.pancode/settings.local.yaml)
+																				</option>
+																			) : null}
+																		</select>
+																	</label>
+																	<div className="action-row">
+																		<button type="submit" disabled={saveRoute.isPending}>
+																			{saveRoute.isPending ? "Saving…" : "Save"}
+																		</button>
+																		<button
+																			type="button"
+																			disabled={saveRoute.isPending}
+																			onClick={() =>
+																				saveRoute.mutate(routeClearPayload(row.role, editingRoute.scope))
+																			}
+																		>
+																			Clear
+																		</button>
+																		<button type="button" onClick={() => setEditingRoute(null)}>
+																			Cancel
+																		</button>
+																	</div>
+																</form>
+															)}
+														</dd>
+														<dd>
+															<div className="action-row">
+																<button
+																	type="button"
+																	disabled={saveRoute.isPending}
+																	onClick={() =>
+																		setEditingRoute(
+																			isEditing ? null : initialRouteDraft(row, Boolean(id)),
+																		)
+																	}
+																>
+																	{isEditing ? "Close" : "Edit"}
+																</button>
+																<button
+																	type="button"
+																	onClick={() => setExpandedWhy(isWhyOpen ? null : row.role)}
+																>
+																	{isWhyOpen ? "Hide why" : "Why"}
+																</button>
+															</div>
+														</dd>
+													</div>
+												);
+											})}
+										</dl>
+									</div>
+								))}
+							</section>
 							<section hidden={routingView !== "models"}>
 								<h2>Models · {routing.data.models.length}</h2>
 								<p>Capability marks: C chat, T tools, R reasoning, V vision, E embeddings, K rerank, F fill in the middle.</p>
@@ -285,53 +459,6 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 												Context: {reportedCount(row.context)} · Output: {reportedCount(row.maxOutputTokens)}
 											</dd>
 											<dd />
-										</div>
-									))}
-								</dl>
-							</section>
-							<section hidden={routingView !== "slots"}>
-								<h2>Slots · {routing.data.slots.length}</h2>
-								{routing.data.default ? (
-									<dl className="settings-list" aria-label="Fleet default">
-										<div>
-											<dt>Fleet default</dt>
-											<dd>
-												{routing.data.default.connection} · {routing.data.default.model ?? "No model"}
-											</dd>
-											<dd>
-												{routing.data.default.thinkingLevel}
-												{routing.data.default.source ? <small> · {routing.data.default.source} settings</small> : null}
-											</dd>
-										</div>
-									</dl>
-								) : (
-									<p>No fleet default is set; an agent whose slot is unset has no connection.</p>
-								)}
-								{!routing.data.slots.length && <PanelEmpty>{emptyState.emptyStore("preset slot")}</PanelEmpty>}
-								<dl className="settings-list">
-									{routing.data.slots.map((row) => (
-										<div key={row.slot}>
-											<dt>{row.slot}</dt>
-											<dd>
-												{row.connection} · {row.model ?? "Connection default"}
-											</dd>
-											<dd>{row.thinkingLevel}</dd>
-										</div>
-									))}
-								</dl>
-							</section>
-							<section hidden={routingView !== "bindings"}>
-								<h2>Agent routes · {routing.data.bindings.length}</h2>
-								{!routing.data.bindings.length && <PanelEmpty>{emptyState.emptyStore("agent binding")}</PanelEmpty>}
-								<dl className="settings-list">
-									{routing.data.bindings.map((row) => (
-										<div key={row.agentId}>
-											<dt>{row.agentId}</dt>
-											<dd>
-												{row.slot} → {row.connection ?? "fleet default"}
-												<small>{row.model ?? "Model not reported"}</small>
-											</dd>
-											<dd>{row.resolved ? "Slot set" : "Slot unset"}</dd>
 										</div>
 									))}
 								</dl>

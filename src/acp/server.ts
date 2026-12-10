@@ -55,6 +55,7 @@ function acpHandshakeFor(options: PancodeAcpServerOptions): AcpHandshake {
 				options.buildReplayMessages !== undefined &&
 				options.chat.resetForSession !== undefined,
 			settings: options.settings !== undefined,
+			routes: options.routes !== undefined,
 			providers: options.providers !== undefined,
 			...(options.commands === undefined
 				? {}
