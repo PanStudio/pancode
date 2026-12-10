@@ -71,12 +71,8 @@ export interface MemoryInterventionOffer {
 	readonly workspaceRoot: string;
 }
 
-export type MemoryInterventionTriggerReason =
-	| "interval"
-	| "tool_error_streak"
-	| "loop_signal"
-	| "turn_end"
-	| "idle_review";
+/** What arms a boundary step: the `bank` cadence, or a `correct` failure streak or loop verdict. */
+export type MemoryInterventionTriggerReason = "interval" | "tool_error_streak" | "loop_signal";
 
 /** What one detached step launch came to, for the idle guardian's scheduling. */
 export type MemoryStepLaunchOutcome =
@@ -100,7 +96,7 @@ export interface MemoryInterventionSettings {
 	/**
 	 * `context.memory.surfaces`: `model` arms the model step on its triggers; `rules` (the default) leaves that surface
 	 * to the deterministic tier. `correct` owns `tool_error_streak` and `loop_signal`, `bank` owns `interval`.
-	 * `lessons` owns rules capture (every value but `off`) and the side-model lesson pass (`side` only).
+	 * `lessons` owns rules capture (every value but `off`) and its evidence arms, which the lesson step reviews.
 	 */
 	surfaces?: Pick<MemorySurfaceSettings, "correct" | "bank"> & Partial<Pick<MemorySurfaceSettings, "lessons">>;
 }
@@ -169,21 +165,18 @@ export interface MemoryInterventionDeps {
 	 */
 	onKnowledgeReview?: (review: MemoryKnowledgeReview) => void;
 	/**
+	 * Approved lessons for the active workspace's repository, with conditions and
+	 * provenance. Action reminders select from all of them before any item limit.
+	 */
+	getKeptLessons?: () => readonly KeptLesson[];
+	/** `context.memory.surfaces.delivery`, read at each decision point; absent means the default, `decision`. */
+	getDelivery?: () => MemoryDeliveryMode;
+	/**
 	 * Lessons still in the bank when its session scope ends, with the session
 	 * they were written in. A lesson filed on a session's last step never gets a
 	 * second look, so it is handed over to be filed as pending instead of being
 	 * cleared with the bank.
 	 */
-	/**
-	 * Approved lessons for the active workspace's repository, with conditions and
-	 * provenance. Action reminders select from all of them before any item limit;
-	 * the turn-end pass is shown a bounded subset so it does not rewrite them.
-	 */
-	getKeptLessons?: () => readonly KeptLesson[];
-	/** `context.memory.surfaces.delivery`, read at each decision point; absent means the default, `decision`. */
-	getDelivery?: () => MemoryDeliveryMode;
-	/** Kept lessons the turn-end pass deleted because the turn showed them wrong. */
-	onKeptLessonsRetired?: (memoryIds: ReadonlyArray<string>) => void;
 	onScopeEnd?: (scope: { sessionId: string | undefined; lessons: ReadonlyArray<TaskMemoryEntry> }) => void;
 	/** Live next-turn settings view; individual fields above remain test-friendly fallbacks. */
 	getSettings?: () => Readonly<MemoryInterventionSettings>;
@@ -203,13 +196,16 @@ export interface MemoryInterventionDeps {
 	 */
 	onDeferredReminder?: (message: string, isCurrent?: () => boolean) => void;
 	/**
-	 * False when no further turn will be submitted in this process. A background
-	 * step is detached from the boundary that triggered it and a local route
-	 * measures in tens of seconds, so a headless run exits long before the step
-	 * lands: its reminder has no turn to ride into and its bank is discarded with
-	 * the process. Starting one only spends a model call to throw the result away.
+	 * False when no further turn will be submitted in this process (headless `run`). A step launched at the turn's end
+	 * would land after the run's last request, so none starts there; a mid-turn step's reminder still rides the run's
+	 * next request.
 	 */
 	deliversDeferredReminders?: boolean;
+	/**
+	 * Whether the next automatic fold is near enough that the bank must be current for the restoration it feeds; null
+	 * or absent when unknown. False holds the `bank` cadence until context is at risk; a fold already taken arms it.
+	 */
+	foldNear?: () => boolean | null;
 	/** Turn lifecycle wake signal for the idle guardian. Synchronous and cheap; it never runs a step. */
 	onTurnBoundary?: (kind: "start" | "end") => void;
 	/** A detached step started or settled, so read-only status surfaces can refresh. */
@@ -290,7 +286,7 @@ export interface MemoryInterventionRegistration extends MiddlewareHookRegistrati
 	noteEvidence(args: Pick<MemoryNoteArgs, "note" | "command" | "path">): MemoryNoteEvidence | { refused: string };
 	/**
 	 * Evidence arms rules capture saw in this session scope (fix pairs, and a declared `done` with a passed check);
-	 * completion retention under `lessons: side` is armed by one.
+	 * the lesson step under `lessons: side` reviews a completed task once an arm came since its last review.
 	 */
 	sideArmCount(): number;
 	/** Invalidate pending content and discard all transient session/branch state. */
@@ -311,22 +307,17 @@ export interface MemoryInterventionRegistration extends MiddlewareHookRegistrati
 	recentActivity(): ReadonlyArray<TaskMemoryActivityEvent>;
 	/** True while a detached background memory step is still running. */
 	stepInFlight(): boolean;
-	/**
-	 * Completed activity no step has reviewed yet: pending triggers, including
-	 * ones that yielded to occupancy, or shell work since the last lesson pass.
-	 */
+	/** Boundary triggers no step has served yet, including ones that yielded to occupancy. */
 	pendingWork(): boolean;
 	/**
-	 * A boundary already raised triggers (a finished turn, a cadence step, one
+	 * A boundary already raised triggers (a cadence step, a failure streak, one
 	 * that yielded to occupancy) that a step can serve now: the model tier is
-	 * neither parked unavailable nor refused by the budget. Idle-only lesson
-	 * work does not count.
+	 * neither parked unavailable nor refused by the budget.
 	 */
 	owesBoundaryStep(): boolean;
 	/**
-	 * Run pending work between turns: yielded triggers first, otherwise a lesson
-	 * pass over completed activity the turn-end pass did not cover. Detached
-	 * from any visible turn; the idle guardian decides when to call it.
+	 * Run the pending boundary triggers between turns. Detached from any visible
+	 * turn; the idle guardian decides when to call it.
 	 */
 	runIdleStep(): Promise<MemoryStepLaunchOutcome>;
 	/**

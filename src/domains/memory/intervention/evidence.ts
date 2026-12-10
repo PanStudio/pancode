@@ -26,13 +26,6 @@ import { settleDurableLessons } from "./lessons.js";
 import { type InterventionScope, interventionSettings, setBounded, workspaceRoot } from "./scope.js";
 import { WORKSPACE_CHANGING_CLASSES } from "./tool-step.js";
 
-/**
- * Tool calls since the last lesson pass that make a finished turn worth one.
- * Every other trigger fires mid-turn, so the model never saw how the turn
- * ended: in a live session its last step ran before the passing test and it
- * never learned which of its notes had been right.
- */
-const MEMORY_INTERVENTION_TURN_END_MIN_TOOLS = 2;
 const VERIFIED_COMMAND_LIMIT = 256;
 /** Line ranges kept per read path, and paths kept, for binding a `memory_note` quote to what a read showed. */
 const SHOWN_READS_PER_PATH = 8;
@@ -68,23 +61,9 @@ export function noteEvidence(
 }
 
 /**
- * The side-model lesson pass is an opt-in (`lessons: side`) armed by evidence, not activity (DESIGN 4.4): a fix
- * pair, or a `finish` declaration of `done` in an operator turn with a passed check (MD14), since the last pass, and
- * at most one pass per operator turn, whether it runs at the turn's end or idle.
- */
-export function sideLessonArmed(scope: InterventionScope): boolean {
-	return (
-		interventionSettings(scope).surfaces.lessons === "side" &&
-		scope.armsSinceLessonPass > 0 &&
-		scope.lessonPassTurn !== scope.turnSequence &&
-		scope.toolsSinceLessonPass >= MEMORY_INTERVENTION_TURN_END_MIN_TOOLS
-	);
-}
-
-/**
  * A turn's typed `finish` declaration, never its reply text (MD14). The bank's status becomes the declared state and
  * its `remaining` items, the progress a compaction hands back. Under `lessons: side` a declared `done` in an operator
- * turn whose check passed is an evidence arm; a `done` without one arms nothing.
+ * turn whose check passed is an evidence arm for the lesson step; a `done` without one arms nothing.
  */
 export function observeDeclaration(scope: InterventionScope, input: MiddlewareHookInput): void {
 	const state = input.metadata?.completionState;
@@ -101,7 +80,6 @@ export function observeDeclaration(scope: InterventionScope, input: MiddlewareHo
 	)
 		return;
 	scope.checkStepThisTurn = 0;
-	scope.armsSinceLessonPass += 1;
 	scope.armsInScope += 1;
 }
 
@@ -183,7 +161,6 @@ function pairFix(scope: InterventionScope, segment: CommandSegment): void {
 	if (failed.key !== segment.key && !fixPairOf(failed, segment)) return;
 	scope.failedForFix.delete(subject.key);
 	if (failed.key === segment.key || interventionSettings(scope).surfaces.lessons === "off") return;
-	scope.armsSinceLessonPass += 1;
 	scope.armsInScope += 1;
 	try {
 		scope.deps.onFixPair?.({ failed, fixed: segment });

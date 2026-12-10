@@ -28,9 +28,6 @@ import {
 } from "./scope.js";
 import { emitTelemetry } from "./telemetry.js";
 
-/** Kept lessons the turn-end pass is shown so it does not rewrite them. */
-const KEPT_LESSONS_FOR_PASS = 10;
-
 export function offerLessonsForTask(scope: InterventionScope, task: string, carried: (id: string) => boolean): string {
 	scope.sectionCarries = carried;
 	if (scope.disposed || !interventionSettings(scope).enabled) return "";
@@ -45,12 +42,6 @@ export function offerLessonsForTask(scope: InterventionScope, task: string, carr
 		// The section and memory_recall still stand; a turn never fails on this.
 		return "";
 	}
-}
-
-export function keptLessonsForPass(scope: InterventionScope): ReadonlyArray<{ id: string; text: string }> {
-	return keptLessons(scope)
-		.slice(0, KEPT_LESSONS_FOR_PASS)
-		.map((lesson) => ({ id: lesson.id, text: lesson.text }));
 }
 
 /**

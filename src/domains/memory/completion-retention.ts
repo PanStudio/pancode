@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { processAlive, processBirthToken } from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { withStateFileLock } from "../../core/state-file-lock.js";
-import { MEMORY_HISTORY_REVIEW_SYSTEM_PROMPT } from "../prompts/memory-intervention.js";
+import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
+import { MEMORY_LESSON_SYSTEM_PROMPT } from "../prompts/memory-intervention.js";
 import type { MemoryCommitScope } from "./commit-state.js";
 import type { CompletedLessonSource } from "./history-review.js";
 import { lessonEvidence } from "./lesson-evidence.js";
@@ -18,7 +18,7 @@ import type { TaskMemoryBank, TaskMemoryEntry } from "./task-bank.js";
 import { TASK_MEMORY_CONTENT_MAX_CHARS } from "./task-bank.js";
 import { proposeInjectedTaskMemory } from "./task-bank-promotion.js";
 import type { TaskMemoryEnvelope, TaskMemoryModelClient, TaskMemoryStepUsage } from "./task-memory-policy.js";
-import { runTaskMemoryPolicy } from "./task-memory-policy.js";
+import { runPolicyWithFallback, runTaskMemoryPolicy } from "./task-memory-policy.js";
 
 export interface RetentionStatus {
 	readonly phase: "idle" | "extracting" | "abstained" | "pending" | "retained" | "gated" | "skipped" | "exhausted";
@@ -91,7 +91,49 @@ export function readRetention(
 	}
 }
 
-/** One bounded pass through the existing routed client and evidence gate; no observer shutdown wait. */
+/**
+ * Leave a completed task's lesson step for a later attended process: a `pending` marker and no model call. A headless
+ * run, and a session that closes before its idle guardian reached the task, end here instead of waiting on a model;
+ * the next attended process of the workspace finds the marker and runs the step against the closed session's ledger.
+ * A task that already has a marker keeps it.
+ */
+export function queueRetention(stateDir: string, scope: MemoryCommitScope, source: CompletedLessonSource): boolean {
+	const path = retentionPath(stateDir, scope, source);
+	if (!existsSync(stateDir)) return false;
+	try {
+		return withStateFileLockSync(
+			path,
+			() => {
+				if (existsSync(path)) return false;
+				safeResourceWrite(
+					path,
+					JSON.stringify({
+						version: 1,
+						...EMPTY_RETENTION,
+						phase: "pending",
+						reason: "queued",
+						revision: source.revision,
+						sessionId: scope.sessionId,
+						sourceRefs: source.refs,
+						at: new Date().toISOString(),
+					}),
+					{ mode: 0o600 },
+				);
+				return true;
+			},
+			// An exit path: a wedged marker lock costs the task its later review, never the exit.
+			{ timeoutMs: 100 },
+		);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The lesson step over one completed task (`lessons: side`): one pass through the routed client, a fallback route
+ * after a route error, and the evidence gate. Bounded by the policy's own deadline and the 100 ms store and marker
+ * lock waits; `signal` withdraws it.
+ */
 export async function retainCompletedTask(input: {
 	stateDir: string;
 	dataDir: string;
@@ -100,6 +142,8 @@ export async function retainCompletedTask(input: {
 	source: CompletedLessonSource;
 	bank: TaskMemoryBank;
 	client: TaskMemoryModelClient;
+	/** The route a route error falls back to once; null keeps the first attempt's result. */
+	fallback?: () => TaskMemoryModelClient | null;
 	maxTokens: number;
 	timeoutMs: number;
 	signal: AbortSignal;
@@ -110,24 +154,16 @@ export async function retainCompletedTask(input: {
 	 * one in new words, and a host recipe never duplicates one.
 	 */
 	keptLessons?: () => ReadonlyArray<{ id: string; text: string; evidenceRefs?: readonly string[] }>;
+	/**
+	 * Kept lessons this task showed wrong. Wired only for the live session's own task: a closed session's task may
+	 * predate a lesson kept since, and cannot contradict it.
+	 */
+	onRetired?: (memoryIds: ReadonlyArray<string>) => void;
 }): Promise<RetentionStatus> {
-	// One deadline covers inference and durable store waits. Returning on a raced promise alone
-	// would leave a writer alive after headless shutdown or scope cancellation.
-	const deadline = AbortSignal.timeout(Math.max(1, input.timeoutMs) + (input.client.loadAllowanceMs?.() ?? 0));
-	const signal = AbortSignal.any([input.signal, deadline]);
 	const current = input.isCurrent;
-	return retainWithinDeadline({
-		...input,
-		signal,
-		isCurrent: () => !signal.aborted && current(),
-		// Cancellation by the caller (navigation, disposal) as opposed to this job's own deadline.
-		withdrawn: () => input.signal.aborted || !current(),
-	});
-}
-
-async function retainWithinDeadline(
-	input: Parameters<typeof retainCompletedTask>[0] & { withdrawn(): boolean },
-): Promise<RetentionStatus> {
+	const signal = input.signal;
+	input = { ...input, isCurrent: () => !signal.aborted && current() };
+	const withdrawn = () => signal.aborted || !current();
 	const path = retentionPath(input.stateDir, input.scope, input.source);
 	let savedCandidates: readonly TaskMemoryEntry[] = [];
 	if (!existsSync(input.stateDir) || !input.isCurrent())
@@ -273,42 +309,45 @@ async function retainWithinDeadline(
 		});
 	const before = new Map(input.bank.snapshot().knowledge.map((entry) => [entry.id, entry.content]));
 	try {
+		const run = (client: TaskMemoryModelClient) =>
+			runTaskMemoryPolicy(input.bank, client, {
+				purpose: "memory.retain",
+				task: "Retain only reusable, evidence-backed lessons from this completed repository task.",
+				trajectory: [],
+				deterministicTrigger: false,
+				maxTokens: input.maxTokens,
+				modelMaxTokens: input.maxTokens,
+				timeoutMs: input.timeoutMs,
+				signal: input.signal,
+				isCurrent: input.isCurrent,
+				suppressIntervention: true,
+				workspaceRoot: input.cwd,
+				pass: {
+					systemPrompt: MEMORY_LESSON_SYSTEM_PROMPT,
+					trajectoryText: input.source.text,
+					trajectoryMaxChars: 4000,
+					// Separate claims stay separate records, so a rewording of a kept
+					// lesson would file a second one; the pass sees what is kept.
+					keptLessons: (input.keptLessons?.() ?? []).slice(0, 10).map(({ id, text }) => ({ id, text })),
+				},
+				onStepUsage: (step) => {
+					usage = step;
+				},
+				...(observationTracing()
+					? {
+							onEnvelope: (envelope: TaskMemoryEnvelope) =>
+								traceObservation("lesson-output", {
+									decision: envelope.decision,
+									reason: envelope.reason,
+									response: envelope.response,
+								}),
+						}
+					: {}),
+			});
 		const result = savedCandidates.length
 			? { decision: "silent" as const, reason: "suppressed" as const, bankOperations: 0, droppedOperations: 0 }
-			: await runTaskMemoryPolicy(input.bank, input.client, {
-					purpose: "memory.retain",
-					task: "Retain only reusable, evidence-backed lessons from this completed repository task.",
-					trajectory: [],
-					deterministicTrigger: false,
-					maxTokens: input.maxTokens,
-					modelMaxTokens: input.maxTokens,
-					timeoutMs: input.timeoutMs,
-					signal: input.signal,
-					isCurrent: input.isCurrent,
-					suppressIntervention: true,
-					workspaceRoot: input.cwd,
-					pass: {
-						systemPrompt: MEMORY_HISTORY_REVIEW_SYSTEM_PROMPT,
-						trajectoryText: input.source.text,
-						trajectoryMaxChars: 4000,
-						// Separate claims stay separate records, so a rewording of a kept
-						// lesson would file a second one; the pass sees what is kept.
-						keptLessons: (input.keptLessons?.() ?? []).slice(0, 10).map(({ id, text }) => ({ id, text })),
-					},
-					onStepUsage: (step) => {
-						usage = step;
-					},
-					...(observationTracing()
-						? {
-								onEnvelope: (envelope: TaskMemoryEnvelope) =>
-									traceObservation("lesson-output", {
-										decision: envelope.decision,
-										reason: envelope.reason,
-										response: envelope.response,
-									}),
-							}
-						: {}),
-				});
+			: (await runPolicyWithFallback(input.client, run, () => (input.isCurrent() ? (input.fallback?.() ?? null) : null)))
+					.result;
 		decision = result.decision;
 		// Recipes the task's own receipts prove; computed after the model pass so a
 		// lesson the model wrote for the same command keeps the model's wording.
@@ -319,6 +358,8 @@ async function retainWithinDeadline(
 			["model_silent", "suppressed", "intervened", "duplicate_reminder", "invalid_reminder", "over_budget"].includes(
 				result.reason,
 			);
+		if (answered && input.isCurrent() && "retiredLessonIds" in result && result.retiredLessonIds !== undefined)
+			input.onRetired?.(result.retiredLessonIds);
 		if ((!answered && proven.length === 0) || !input.isCurrent()) {
 			// A foreground request that claimed the endpoint mid-call is occupancy, not an answer.
 			const notAdmitted = [
@@ -335,12 +376,12 @@ async function retainWithinDeadline(
 			].includes(result.reason);
 			// A job its caller withdrew before any model usage arrived spent no attempt:
 			// closing a session 25 ms after its last turn must not cost the task a review.
-			const unspent = notAdmitted || (usage === null && input.withdrawn());
+			const unspent = notAdmitted || (usage === null && withdrawn());
 			const pending: RetentionStatus = {
 				...status,
 				attempts: unspent ? attempts - 1 : attempts,
 				phase: !unspent && attempts >= 2 ? "exhausted" : "pending",
-				reason: input.signal.aborted ? "deadline-or-cancelled" : input.isCurrent() ? result.reason : "scope-changed",
+				reason: input.signal.aborted ? "cancelled" : input.isCurrent() ? result.reason : "scope-changed",
 			};
 			await save(pending, !input.isCurrent());
 			event("lesson-extraction-deferred", { reason: pending.reason, attempts });
@@ -480,7 +521,7 @@ async function retainWithinDeadline(
 			extracted: recorded?.extracted ?? 0,
 			...(recorded?.candidateIds ? { candidateIds: recorded.candidateIds } : {}),
 			phase: attempts >= 2 && !savedCandidates.length ? "exhausted" : "pending",
-			reason: input.signal.aborted ? "deadline-or-cancelled" : "store-error",
+			reason: input.signal.aborted ? "cancelled" : "store-error",
 		};
 		await save(pending, true).catch(() => {
 			/* The claim is recoverable after process interruption. */

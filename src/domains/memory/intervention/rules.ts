@@ -93,8 +93,6 @@ export function evaluate(
 			case "turn_start": {
 				if (input.metadata?.requestContinuation !== true) {
 					scope.operatorAskedRepeat = false;
-					scope.turnLog.length = 0;
-					scope.turnSequence += 1;
 					scope.checkStepThisTurn = 0;
 				}
 				if (input.text?.trim()) {

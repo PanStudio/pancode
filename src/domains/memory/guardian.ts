@@ -3,24 +3,26 @@
 /**
  * The always-on observational memory guardian.
  *
- * The intervention middleware runs model steps at turn boundaries. Between
- * turns nothing used to run at all, so completed work the turn-end pass did
- * not cover, steps that yielded to a busy endpoint, and the repository's
- * earlier sessions were never reviewed. The guardian owns that time. It is a
- * wake-driven loop, not a cadence: it keeps running while there is useful work
- * and the endpoint admits it. When there is none it stops making model calls,
- * and once all history is reviewed only a slow ledger-stat discovery timer
- * remains armed.
+ * The intervention middleware runs model steps at turn boundaries. Everything
+ * else memory does in the background runs here, in the time between turns of an
+ * attended session: the guardian is the one idle scheduler, and each kind of work
+ * is a port it asks in priority order. It is a wake-driven loop, not a cadence:
+ * it keeps running while there is useful work and the endpoint admits it. When
+ * there is none it stops making model calls, and once all history is reviewed
+ * only a slow ledger-stat discovery timer remains armed. A headless run has no
+ * idle time and starts no guardian; its armed lesson work waits on disk for the
+ * next attended process.
  *
  * Priorities, in order:
- *   1. Foreground-safe runtime work (when a turn is streaming) and idle runtime
- *      work (observations, pending history replay, retention, hygiene/distill).
- *   2. Pending live work after a turn has settled: triggers that yielded to
- *      occupancy, or shell activity no lesson pass has seen.
- *   3. Repository history: delegated to the unified `history` task (`history-miner.ts`)
- *      strictly when idle (`!foreground`), sharing the runtime's routed client,
- *      budget and single-slot preemption so it never contends with active turns
- *      or interactive side roles (`memory.classify`, safety judge, triage).
+ *   1. Pending maintenance work (`maintenance`), such as replaying saved history candidates.
+ *   2. Boundary steps a turn already owes (`live`): triggers that yielded to occupancy.
+ *   3. Upkeep (`upkeep`): the lesson step over a completed task an evidence arm
+ *      armed, the current session's then a closed one's; store hygiene, model
+ *      free; then distillation proposals, a few calls per idle period.
+ *   4. Repository history (`history`, `history-miner.ts`): strictly when idle
+ *      (`!foreground`), sharing the runtime's routed client, budget and
+ *      single-slot preemption so it never contends with active turns or
+ *      interactive side roles (`memory.classify`, safety judge, triage).
  */
 
 import { performance } from "node:perf_hooks";
@@ -39,6 +41,14 @@ export interface MemoryGuardianDeps {
 	 * `foreground` asks only for work that may run beside a streaming turn.
 	 */
 	maintenance?: {
+		pendingWork(foreground: boolean): boolean;
+		runIdleStep(foreground: boolean): Promise<MemoryStepLaunchOutcome>;
+	};
+	/**
+	 * The lesson step and store upkeep (hygiene, then distillation), after live work and before history. `foreground`
+	 * asks only for a closed session's lesson step, the one kind that may run beside a streaming turn.
+	 */
+	upkeep?: {
 		pendingWork(foreground: boolean): boolean;
 		runIdleStep(foreground: boolean): Promise<MemoryStepLaunchOutcome>;
 	};
@@ -190,19 +200,21 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 			if (stepGeneration !== generation) return null;
 			return afterOutcome(outcome);
 		}
-		// Live review and history mining run strictly when idle: mid-turn, the turn
-		// and interactive side roles (`memory.classify`, safety judge, triage) own the endpoint.
-		if (foreground) {
-			setState("idle");
-			return null;
-		}
-		if (deps.live.pendingWork()) {
+		// Live review waits for the turn to settle; upkeep decides per work kind what may run beside a streaming turn.
+		if (!foreground && deps.live.pendingWork()) {
 			setState("reviewing");
 			const outcome = await deps.live.runIdleStep();
 			if (stepGeneration !== generation) return null;
 			return afterOutcome(outcome);
 		}
-		if (!deps.history?.enabled()) {
+		if (deps.upkeep?.pendingWork(foreground)) {
+			setState("reviewing");
+			const outcome = await deps.upkeep.runIdleStep(foreground);
+			if (stepGeneration !== generation) return null;
+			return afterOutcome(outcome);
+		}
+		// History mining runs strictly when idle: mid-turn, the turn and interactive side roles own the endpoint.
+		if (foreground || !deps.history?.enabled()) {
 			setState("idle");
 			return null;
 		}
