@@ -168,7 +168,7 @@ function hostObservedMutationNotes(receipt: HostHandoffReceipt): string[] {
  * for omitted mutation-report fields and any unrun refused package checks
  * appended for downstream consumers. Sealed assistant text is never rewritten.
  */
-export function appendUnrunPackageChecksNote(receipt: HostHandoffReceipt): string {
+export function appendHostHandoffNotes(receipt: HostHandoffReceipt): string {
 	const text = receipt.output?.state === "final" ? (receipt.output.text ?? "") : "";
 	const notes = hostObservedMutationNotes(receipt);
 	const unrun = unrunPackageChecksOf(receipt.refusedPackageChecks);

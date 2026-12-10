@@ -7,7 +7,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { projectDispatchedRunOutcome } from "../../src/cli/modes/headless-dispatched-runs.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { appendUnrunPackageChecksNote } from "../../src/core/host-verification.js";
+import { appendHostHandoffNotes } from "../../src/core/host-verification.js";
 import { mutationReportFailures, validateMutation } from "../../src/domains/agents/result-contract-builder-report.js";
 import type { ObservedRunEffects, ResultContract } from "../../src/domains/agents/result-contract-types.js";
 import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
@@ -987,7 +987,7 @@ describe("Contract B: optional mutation-report fields and host-observed handoff"
 		});
 		const rc = { sourceId: "agent-result-contract:mutation-report:abc", conformance: "pass" };
 		strictEqual(
-			appendUnrunPackageChecksNote({
+			appendHostHandoffNotes({
 				output: { state: "final", text: complete, truncated: false },
 				quality: { resultContract: rc, typedValidations: [] },
 				worktree: { changedPaths: ["a.ts"] },
@@ -995,7 +995,7 @@ describe("Contract B: optional mutation-report fields and host-observed handoff"
 			complete,
 		);
 
-		const greenHandoff = appendUnrunPackageChecksNote({
+		const greenHandoff = appendHostHandoffNotes({
 			output: { state: "final", text: thin, truncated: false },
 			quality: {
 				resultContract: rc,
@@ -1018,7 +1018,7 @@ describe("Contract B: optional mutation-report fields and host-observed handoff"
 			/host checks \(verified\): unit \(exit 0, base=failed exit 1\), lint \(not run: nothing-changed\)/,
 		);
 
-		const redHandoff = appendUnrunPackageChecksNote({
+		const redHandoff = appendHostHandoffNotes({
 			output: { state: "final", text: thin, truncated: false },
 			quality: {
 				resultContract: rc,
@@ -1034,7 +1034,7 @@ describe("Contract B: optional mutation-report fields and host-observed handoff"
 		match(redHandoff, /worker checks: verify:unit@fedcba987654=fail/);
 		match(redHandoff, /host checks \(rejected\): unit \(exit 1\)/);
 
-		const unmeasuredHandoff = appendUnrunPackageChecksNote({
+		const unmeasuredHandoff = appendHostHandoffNotes({
 			output: { state: "final", text: thin, truncated: false },
 			quality: { resultContract: rc, typedValidations: [] },
 		});

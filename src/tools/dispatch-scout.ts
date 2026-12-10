@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Authenticated two-call Scout continuation protocol and the dependency plan runner it shares with model-authored DAGs. */
 
-import { appendUnrunPackageChecksNote } from "../core/host-verification.js";
+import { appendHostHandoffNotes } from "../core/host-verification.js";
 import { renderUsdLimit } from "../core/telemetry/render.js";
 import type { ScoutResult } from "../domains/agents/result-contract-types.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
@@ -239,7 +239,7 @@ export async function runDependencyPlan<T, S>(input: {
 							assignmentId: handle.runId,
 							terminalRunId: receipt.runId,
 							runDigest: receipt.digest,
-							output: appendUnrunPackageChecksNote(receipt),
+							output: appendHostHandoffNotes(receipt),
 							succeeded: receipt.exitCode === 0 && (receipt.outcome === undefined || receipt.outcome === "succeeded"),
 							integrityValid: completed.integrityValid,
 						};
