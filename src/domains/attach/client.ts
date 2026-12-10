@@ -132,6 +132,16 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 					? `sent (${event.detail})`
 					: `${event.detail} ${event.requestId !== undefined ? `request ${event.requestId}` : ""}`.trim(),
 			];
+		case "answer":
+			return "text" in event
+				? [`answer${event.status === "aborted" ? " (stopped)" : ""}:`, ...indent(event.text)]
+				: [`ask ${event.status}: ${event.reason}`];
+		case "brief":
+			return [`brief: ${event.text}`];
+		case "event":
+			return [
+				`${event.kind}: ${String(event.payload.agentId ?? event.payload.jobId ?? "")} ${String(event.payload.outcome ?? event.payload.state ?? "")}`.trimEnd(),
+			];
 		case "error":
 			return [`error ${event.code}${event.command !== undefined ? ` (${event.command})` : ""}: ${event.message}`];
 		case "bye":

@@ -21,18 +21,21 @@
  */
 
 import {
-	ATTACH_PROTOCOL_VERSION,
+	type AttachAnswer,
 	type AttachApprovalView,
 	type AttachBlock,
 	type AttachCommand,
 	type AttachErrorCode,
+	type AttachEventBody,
 	type AttachLiveEvent,
 	type AttachPresenceEntry,
+	type AttachProtocolVersion,
 	type AttachRole,
-	type AttachServerEvent,
 	type AttachStatus,
 	attachBlock,
+	attachEventReaches,
 	attachRoleAllows,
+	attachRoleCommands,
 	effectiveAttachRole,
 	parseAttachCommand,
 } from "./protocol.js";
@@ -89,6 +92,14 @@ export interface AttachSessionPort {
 	resolveApproval(requestId: string, decision: "approve" | "deny", by: AttachActor): AttachApprovalOutcome;
 	/** Settles once the session took the text or declined it; a fresh turn settles at admission. */
 	say(text: string, by: AttachActor): AttachSayOutcome | Promise<AttachSayOutcome>;
+	/** A side question answered beside the session, never a turn or a transcript entry; `signal` ends it. */
+	ask(question: string, by: AttachActor, signal: AbortSignal): Promise<AttachAnswer>;
+	/** The terminal's interrupt of the running turn, refused where the terminal refuses it. */
+	interrupt(by: AttachActor): AttachSayOutcome;
+	/** A short status written for the ear. */
+	brief(): string;
+	/** How a voice front-agent speaks for Panos in this session (the v2 manifest's instruction). */
+	instruction(): string;
 }
 
 interface AttachHostDeps {
@@ -117,11 +128,15 @@ export interface AttachOperations {
 interface Client {
 	id: string;
 	connection: AttachConnection;
+	/** The version the client's hello was sent at; every event to it carries this `v`. */
+	version: AttachProtocolVersion;
 	asked: AttachRole | null;
 	role: AttachRole | null;
 	label?: string;
 	refusals: number;
 	gone: boolean;
+	/** Ends the client's side question when it leaves. */
+	asking: AbortController | null;
 }
 
 /** How a host notice and a transcript row name an attached client: `attach c2 (apr)`. */
@@ -144,17 +159,21 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 	const clients = new Map<string, Client>();
 	let closed = false;
 
-	const send = (client: Client, event: AttachServerEvent): void => {
-		if (client.gone) return;
+	const send = (client: Client, event: AttachEventBody): void => {
+		if (client.gone || !attachEventReaches(event.type, client.version)) return;
 		try {
-			client.connection.send(JSON.stringify(event));
+			client.connection.send(JSON.stringify({ v: client.version, ...event }));
 		} catch {
 			drop(client, null);
 		}
 	};
 	const error = (client: Client, code: AttachErrorCode, message: string, command?: string): void => {
-		send(client, { v: 1, type: "error", code, message, ...(command !== undefined ? { command } : {}) });
+		send(client, { type: "error", code, message, ...(command !== undefined ? { command } : {}) });
 	};
+	const manifest = (client: Client, role: AttachRole) =>
+		client.version >= 2
+			? { manifest: { commands: attachRoleCommands(role, client.version), instruction: deps.session.instruction() } }
+			: {};
 	const presence = (): AttachPresenceEntry[] =>
 		[...clients.values()].flatMap((client) =>
 			client.role === null
@@ -162,14 +181,15 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				: [{ clientId: client.id, role: client.role, ...(client.label !== undefined ? { label: client.label } : {}) }],
 		);
 	const broadcastPresence = (): void => {
-		const event: AttachServerEvent = { v: 1, type: "presence", clients: presence() };
+		const event: AttachEventBody = { type: "presence", clients: presence() };
 		for (const client of clients.values()) if (client.role !== null) send(client, event);
 	};
 	/** End one client. `reason` null means the client went away by itself; nothing is sent to it. */
 	function drop(client: Client, reason: string | null): void {
 		if (client.gone) return;
-		if (reason !== null) send(client, { v: 1, type: "bye", reason });
+		if (reason !== null) send(client, { type: "bye", reason });
 		client.gone = true;
+		client.asking?.abort();
 		clients.delete(client.id);
 		try {
 			client.connection.close();
@@ -201,16 +221,21 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		const transcript = deps.session.transcript();
 		client.asked = command.role;
 		client.role = role;
-		send(client, { v: 1, type: "hello", clientId: client.id, sessionId: deps.session.sessionId(), role });
+		send(client, {
+			type: "hello",
+			clientId: client.id,
+			sessionId: deps.session.sessionId(),
+			role,
+			...manifest(client, role),
+		});
 		const tail = transcript.slice(-REPLAY_TAIL);
 		send(client, {
-			v: 1,
 			type: "replay",
 			blocks: tail.map(attachBlock),
 			omitted: transcript.length - tail.length,
 		});
-		send(client, { v: 1, type: "status", status: deps.session.status() });
-		for (const request of deps.session.pendingApprovals()) send(client, { v: 1, type: "approval.open", request });
+		send(client, { type: "status", status: deps.session.status() });
+		for (const request of deps.session.pendingApprovals()) send(client, { type: "approval.open", request });
 		const narrowed = role !== command.role ? ` (asked for ${command.role})` : "";
 		deps.notice("info", `${who(client)} joined as ${role}${narrowed}`);
 		broadcastPresence();
@@ -229,7 +254,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			deps.notice("info", `${who(client)} tried to answer request ${command.requestId}, which is not pending`);
 			return;
 		}
-		send(client, { v: 1, type: "ok", command: command.type, requestId: command.requestId, detail: verb });
+		send(client, { type: "ok", command: command.type, requestId: command.requestId, detail: verb });
 		const origin = card.origin.kind === "worker" ? `${card.origin.agentId}'s ` : "";
 		deps.notice(
 			command.type === "approve" ? "warn" : "info",
@@ -237,24 +262,51 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		);
 	};
 
-	const say = (client: Client, actor: AttachActor, text: string): void => {
-		const settle = (outcome: AttachSayOutcome): void => {
-			if (outcome.status === "refused") {
-				error(client, "refused", outcome.detail, "say");
-				deps.notice("info", `${who(client)} message not taken: ${outcome.detail}`);
-				return;
-			}
-			send(client, { v: 1, type: "ok", command: "say", detail: outcome.via });
-			deps.notice("info", `${who(client)} said (${outcome.via}): ${oneLine(text)}`);
-		};
-		const outcome = deps.session.say(text, actor);
-		if (!(outcome instanceof Promise)) {
-			settle(outcome);
+	const settle = (
+		client: Client,
+		command: "say" | "interrupt",
+		outcome: AttachSayOutcome,
+		done: (via: string) => string,
+	): void => {
+		if (outcome.status === "refused") {
+			error(client, "refused", outcome.detail, command);
+			deps.notice("info", `${who(client)} ${command} not taken: ${outcome.detail}`);
 			return;
 		}
-		outcome.then(settle, (thrown: unknown) =>
+		send(client, { type: "ok", command, detail: outcome.via });
+		deps.notice(command === "interrupt" ? "warn" : "info", `${who(client)} ${done(outcome.via)}`);
+	};
+
+	const say = (client: Client, actor: AttachActor, text: string): void => {
+		const settled = (outcome: AttachSayOutcome) =>
+			settle(client, "say", outcome, (via) => `said (${via}): ${oneLine(text)}`);
+		const outcome = deps.session.say(text, actor);
+		if (!(outcome instanceof Promise)) {
+			settled(outcome);
+			return;
+		}
+		outcome.then(settled, (thrown: unknown) =>
 			error(client, "internal", thrown instanceof Error ? thrown.message : String(thrown), "say"),
 		);
+	};
+
+	const ask = (client: Client, actor: AttachActor, question: string): void => {
+		if (client.asking !== null) {
+			refuse(client, "refused", "this client's side question is still being answered", "ask");
+			return;
+		}
+		const abort = new AbortController();
+		client.asking = abort;
+		deps.notice("info", `${who(client)} asked: ${oneLine(question)}`);
+		const answered = (answer: AttachAnswer): void => {
+			if (client.asking === abort) client.asking = null;
+			send(client, { type: "answer", ...answer });
+		};
+		deps.session
+			.ask(question, actor, abort.signal)
+			.then(answered, (thrown: unknown) =>
+				answered({ status: "failed", reason: thrown instanceof Error ? thrown.message : String(thrown) }),
+			);
 	};
 
 	const receive = (client: Client, line: string): void => {
@@ -264,14 +316,20 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			refuse(client, parsed.code, parsed.message);
 			return;
 		}
-		const command = parsed.value;
+		const { version, command } = parsed.value;
 		if (command.type === "bye") {
 			drop(client, null);
 			return;
 		}
 		if (client.role === null) {
-			if (command.type === "hello") hello(client, command);
-			else refuse(client, "not-ready", "send hello first", command.type);
+			if (command.type === "hello") {
+				client.version = version;
+				hello(client, command);
+			} else refuse(client, "not-ready", "send hello first", command.type);
+			return;
+		}
+		if (version !== client.version) {
+			refuse(client, "unsupported-version", `this client said hello at v${client.version}`, command.type);
 			return;
 		}
 		if (command.type === "hello") {
@@ -280,7 +338,12 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		}
 		if (!attachRoleAllows(client.role, command.type)) {
 			refuse(client, "forbidden", `role ${client.role} cannot ${command.type}`, command.type);
-			const what = command.type === "say" ? "send a message" : `${command.type} request ${command.requestId}`;
+			const what =
+				command.type === "approve" || command.type === "deny"
+					? `${command.type} request ${command.requestId}`
+					: command.type === "say"
+						? "send a message"
+						: command.type;
 			deps.notice("warn", `${who(client)} (${client.role}) tried to ${what}; refused`);
 			return;
 		}
@@ -289,8 +352,23 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			role: client.role,
 			...(client.label !== undefined ? { label: client.label } : {}),
 		};
-		if (command.type === "say") say(client, actor, command.text);
-		else answer(client, actor, command);
+		switch (command.type) {
+			case "say":
+				say(client, actor, command.text);
+				return;
+			case "ask":
+				ask(client, actor, command.question);
+				return;
+			case "interrupt":
+				settle(client, "interrupt", deps.session.interrupt(actor), () => "interrupted the run");
+				return;
+			case "brief":
+				send(client, { type: "brief", text: deps.session.brief() });
+				return;
+			case "approve":
+			case "deny":
+				answer(client, actor, command);
+		}
 	};
 
 	/** Consent changed: every client holds the role the new ceiling admits, or leaves. */
@@ -304,7 +382,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			}
 			if (role === client.role) continue;
 			client.role = role;
-			send(client, { v: 1, type: "role", role });
+			send(client, { type: "role", role, ...manifest(client, role) });
 			deps.notice("info", `${who(client)} is now ${role}`);
 		}
 		broadcastPresence();
@@ -316,15 +394,18 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			const client: Client = {
 				id: newClientId(),
 				connection,
+				// Until its hello says otherwise, a client is answered in the version every client reads.
+				version: 1,
 				asked: null,
 				role: null,
 				refusals: 0,
 				gone: false,
+				asking: null,
 			};
 			if (closed) {
 				client.gone = true;
 				try {
-					connection.send(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "bye", reason: "the host has stopped" }));
+					connection.send(JSON.stringify({ v: 1, type: "bye", reason: "the host has stopped" }));
 					connection.close();
 				} catch {
 					// Nothing to release on a stream that is already gone.
@@ -344,7 +425,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		},
 		publish(event) {
 			if (closed) return;
-			const sent: AttachServerEvent = event.type === "block" ? { ...event, block: attachBlock(event.block) } : event;
+			const sent: AttachEventBody = event.type === "block" ? { ...event, block: attachBlock(event.block) } : event;
 			for (const client of clients.values()) if (client.role !== null) send(client, sent);
 		},
 		presence,

@@ -500,8 +500,11 @@ export interface ChatLoop {
 	toolLimits?(): TurnConstraints | undefined;
 	/** Effective creating/current task and skill ceiling for session-owned jobs (#411). */
 	jobConstraints?(): TurnConstraints | undefined;
-	/** `display.note` names who sent a steer that is not the operator's own, painted when the engine takes it. */
-	steer(text: string, display?: { text: string; note?: string }): boolean;
+	/**
+	 * `display.note` names who sent a steer that is not the operator's own, painted when the engine takes it;
+	 * `origin` records it on the queued entry as {@link queueFollowUp} does.
+	 */
+	steer(text: string, display?: { text: string; note?: string }, origin?: string): boolean;
 	queueFollowUp(text: string, display?: { text: string; note?: string }, origin?: string): boolean;
 	/** The queued entries still in PanCode's hands, in delivery order. */
 	queueEntries(): QueuedChatMessage[];
@@ -1253,7 +1256,8 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 
 	const api: ChatLoop = {
 		operatorMemory,
-		steer: (text, display) => queuedForTriage(queues.steer(text, display)),
+		steer: (text, display, origin) =>
+			queuedForTriage(queues.steer(text, display, origin === undefined ? undefined : { origin })),
 		queueFollowUp: (text, display, origin) =>
 			queuedForTriage(queues.queueFollowUp(text, display, origin === undefined ? undefined : { origin })),
 		queueEntries: () => queues.entries(),

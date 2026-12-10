@@ -20,17 +20,37 @@
  * - pair: also speaks. While a run is going the text is a steer for the next
  *   slot; when idle it starts a turn; while a card is open it is refused. It is
  *   plain text and never a slash command, and it is shown with who sent it.
+ *   It may also interrupt the run, through the chat loop's own refusal check
+ *   (`_pancode/session/interrupt` asks the same one).
+ *
+ * v2 adds, for a phone or voice client: `ask` (approver and pair), the `/btw`
+ * round ACP's `_pancode/aside/ask` runs, answered to the asker alone; `brief`
+ * (every role), a few spoken sentences composed here from the agent's phase,
+ * the task board, the running workers, the `/loop` jobs and the open card,
+ * with no model call; and the `run.completed`, `run.failed` and `job.changed`
+ * kinds `_pancode/event` forwards, with the same payloads. A PanVoice `say`
+ * and every `ask` carry Panos's voice register (`withVoiceRegister`).
  */
 
+import { projectAsideAnswer } from "../acp/aside.js";
+import { projectSessionBoard } from "../acp/board.js";
+import { dispatchIdentity, jobEventPayload, runEndPayload } from "../acp/server-event-frames.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
+import type { DispatchCompletedPayload, DispatchFailedPayload } from "../core/telemetry/live-events.js";
+import { composeAttachBrief } from "../domains/attach/brief.js";
 import type { AttachHost, AttachOperations, AttachSessionPort, AttachTransport } from "../domains/attach/host.js";
 import { attachActorName, createAttachHost } from "../domains/attach/host.js";
 import type { AttachBlock, AttachRole } from "../domains/attach/protocol.js";
-import { attachApprovalView } from "../domains/attach/protocol.js";
+import { attachApprovalView, attachRegister } from "../domains/attach/protocol.js";
 import { createUnixSocketTransport } from "../domains/attach/socket.js";
+import type { DispatchContract } from "../domains/dispatch/contract.js";
+import { withVoiceRegister } from "../domains/prompts/index.js";
 import type { SessionContract } from "../domains/session/contract.js";
+import type { TaskBoardSnapshot } from "../domains/session/task-board.js";
 import { transcriptBlocks } from "../domains/session/transcript-export.js";
+import type { UserTasksStore } from "../domains/user-tasks/store.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
+import type { JobOperations } from "../tools/job-types.js";
 import type { OverlayPermissionLifecycle } from "./overlay-permission-lifecycle.js";
 
 /** Backstop for blocks recorded between status changes; status changes are the fast path. */
@@ -38,13 +58,29 @@ const REFRESH_MS = 1_000;
 
 export interface AttachControllerDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
-	chat: Pick<ChatLoop, "submit" | "steer" | "isStreaming" | "turnPreparation" | "getSessionId" | "onSessionReset">;
+	chat: Pick<
+		ChatLoop,
+		| "submit"
+		| "steer"
+		| "isStreaming"
+		| "turnPreparation"
+		| "getSessionId"
+		| "onSessionReset"
+		| "askSideQuestion"
+		| "interruptRefusal"
+		| "cancel"
+	>;
 	session?: Pick<SessionContract, "readEntries" | "leafId" | "current">;
 	/** The approval card seam; read at each use, since the overlay controller is built after this. */
 	cards(): Pick<OverlayPermissionLifecycle, "cardOnScreen" | "answerOnScreen" | "onCardShown">;
 	notice(level: "info" | "warn", text: string): void;
 	/** Paint a pair message that started a turn, with who sent it. */
 	showTurn(text: string, origin: string): void;
+	/** What `brief` reads, each already held by the terminal. */
+	dispatch?: Pick<DispatchContract, "snapshot">;
+	jobs?: Pick<JobOperations, "list" | "spend">;
+	getTaskBoard?: () => TaskBoardSnapshot | null;
+	userTasks?: Pick<UserTasksStore, "snapshot">;
 	transport?: (sessionId: string) => AttachTransport;
 }
 
@@ -63,6 +99,13 @@ interface Open {
 
 const ROLE_WORD: Readonly<Record<AttachRole, string>> = { observer: "observe", approver: "approve", pair: "pair" };
 
+/** The v2 manifest's instruction: how a voice front-agent speaks for Panos. PanCode decides what is said. */
+const VOICE_INSTRUCTION =
+	"You are the voice of Panos, the agent running this PanCode session. Relay, do not answer for it: " +
+	"speak its answers and briefs as given, in the first person, and add nothing about the work yourself. " +
+	"For a status question send brief; for any other question send ask; to tell Panos to do something send say; " +
+	"to stop the run send interrupt. Read an approval card's tool and action class aloud before answering it.";
+
 export function createAttachController(deps: AttachControllerDeps): AttachController {
 	let ceiling: AttachRole | null = null;
 	const consentListeners = new Set<() => void>();
@@ -74,8 +117,11 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	let sent = 0;
 	/** Cards published as open and not yet published as closed. */
 	const openCards = new Set<string>();
+	/** One side question at a time, as ACP's `_pancode/aside/ask` allows. */
+	let asking = false;
 
 	const sessionId = (): string | null => deps.chat.getSessionId() ?? deps.session?.current()?.id ?? null;
+	const running = (): boolean => deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle";
 	const readBlocks = (): AttachBlock[] => {
 		const id = sessionId();
 		if (id === null || deps.session === undefined) return [];
@@ -90,7 +136,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	const refresh = (): AttachBlock[] => {
 		const blocks = readBlocks();
 		if (open !== null && blocks.length > sent) {
-			for (const block of blocks.slice(sent)) open.host.publish({ v: 1, type: "block", block });
+			for (const block of blocks.slice(sent)) open.host.publish({ type: "block", block });
 		}
 		// A compaction or branch move shortens the branch; what follows it is new from there.
 		sent = blocks.length;
@@ -113,8 +159,9 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			const origin = `attach pair ${by.clientId}${by.label !== undefined ? ` (${by.label})` : ""}`;
 			if (deps.cards().cardOnScreen() !== null || lastPhase === "tool_blocked")
 				return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
-			if (deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle") {
-				return deps.chat.steer(text, { text, note: origin })
+			const sent = attachRegister("say", by.label) === "voice" ? withVoiceRegister(text) : text;
+			if (running()) {
+				return deps.chat.steer(sent, { text, note: origin }, origin)
 					? { status: "accepted", via: "steer" }
 					: { status: "refused", detail: "the session is between runs; send it again in a moment" };
 			}
@@ -127,7 +174,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 					resolve(outcome);
 				};
 				deps.chat
-					.submit(text, {
+					.submit(sent, {
 						display: { text, note: origin },
 						origin,
 						isAdmissionCurrent: () => open === at && !disposed,
@@ -147,6 +194,45 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 					);
 			});
 		},
+		ask: async (question, by, signal) => {
+			if (asking) return { status: "refused", reason: "a side question is already being answered; ask again in a moment" };
+			asking = true;
+			try {
+				const text = attachRegister("ask", by.label) === "voice" ? withVoiceRegister(question) : question;
+				const answer = await deps.chat.askSideQuestion(text, { signal });
+				return projectAsideAnswer(answer, (line) => deps.notice("warn", line));
+			} finally {
+				asking = false;
+			}
+		},
+		interrupt: (by) => {
+			if (!running()) return { status: "refused", detail: "no run is active" };
+			const refusal = deps.chat.interruptRefusal();
+			if (refusal !== null) return { status: "refused", detail: refusal };
+			deps.chat.cancel({ reason: `interrupted by ${attachActorName(by)}` });
+			return { status: "accepted", via: "cancelled" };
+		},
+		brief: () => {
+			const id = sessionId();
+			const board = projectSessionBoard({
+				operatorTasks: deps.userTasks?.snapshot() ?? [],
+				plan: deps.getTaskBoard?.() ?? null,
+				decisions: [],
+				memory: null,
+			});
+			const card = deps.cards().cardOnScreen();
+			return composeAttachBrief({
+				phase: lastPhase,
+				plan: board.plan,
+				operatorTasks: board.operatorTasks,
+				workers: deps.dispatch?.snapshot().running ?? [],
+				jobs: (deps.jobs?.list() ?? [])
+					.filter((job) => job.owner.sessionId === id)
+					.map((job) => ({ state: job.state, running: job.active !== null })),
+				approval: card === null ? null : attachApprovalView(card),
+			});
+		},
+		instruction: () => VOICE_INSTRUCTION,
 	};
 
 	const stop = (reason: string): void => {
@@ -165,20 +251,19 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			lastPhase = payload.phase;
 			if (open === null) return;
 			refresh();
-			open.host.publish({ v: 1, type: "status", status: { phase: lastPhase } });
+			open.host.publish({ type: "status", status: { phase: lastPhase } });
 			if (lastPhase !== "idle" && lastPhase !== "ended") return;
 			// A run that ended took its parked calls with it; a card it left behind is gone.
 			const onScreen = deps.cards().cardOnScreen()?.requestId;
 			for (const requestId of [...openCards]) {
 				if (requestId === onScreen) continue;
 				openCards.delete(requestId);
-				open.host.publish({ v: 1, type: "approval.closed", requestId, status: "expired" });
+				open.host.publish({ type: "approval.closed", requestId, status: "expired" });
 			}
 		}),
 		deps.bus.subscribe("approval.resolved", (payload) => {
 			if (open === null || typeof payload.requestId !== "string" || !openCards.delete(payload.requestId)) return;
 			open.host.publish({
-				v: 1,
 				type: "approval.closed",
 				requestId: payload.requestId,
 				status: payload.status,
@@ -186,6 +271,24 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			});
 		}),
 	];
+	/** A run or job of this session ended or changed: the payload `_pancode/event` carries for that kind. */
+	const runEnded =
+		(kind: "run.completed" | "run.failed") =>
+		(payload: DispatchCompletedPayload | DispatchFailedPayload, context?: { sessionId?: string | null }): void => {
+			const owner = payload.sessionId ?? context?.sessionId;
+			const identity = dispatchIdentity(payload);
+			if (open === null || identity === null || (owner != null && owner !== open.sessionId)) return;
+			open.host.publish({ type: "event", kind, payload: runEndPayload(kind, identity, payload) });
+		};
+	unsubscribers.push(
+		deps.bus.subscribe("run.completed", runEnded("run.completed")),
+		deps.bus.subscribe("run.failed", runEnded("run.failed")),
+		deps.bus.subscribe("job.changed", ({ job, complete }) => {
+			if (open === null || job?.owner.sessionId !== open.sessionId) return;
+			const payload = jobEventPayload(job, complete === true, false, deps.jobs?.spend?.(job.id) ?? null);
+			if (payload !== null) open.host.publish({ type: "event", kind: "job.changed", payload: { ...payload } });
+		}),
+	);
 	const sessionLeft = (): void => {
 		if (open === null) return;
 		ceiling = null;
@@ -248,7 +351,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				const unsubscribeCards = deps.cards().onCardShown((view) => {
 					if (open === null) return;
 					openCards.add(view.requestId);
-					open.host.publish({ v: 1, type: "approval.open", request: attachApprovalView(view) });
+					open.host.publish({ type: "approval.open", request: attachApprovalView(view) });
 				});
 				open = { sessionId: id, host, address: listener.address, close: listener.close, timer, unsubscribeCards };
 				return {
