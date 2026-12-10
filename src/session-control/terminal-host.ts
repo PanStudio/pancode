@@ -234,7 +234,13 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			(ended) => {
 				stopEvents = null;
 				// A stream PanTerm refused or that is gone stays off; a transient drop reconnects on the next snapshot.
-				if (ended !== null && (ended.kind === "unavailable" || ended.kind === "refused" || ended.kind === "not-running"))
+				if (
+					ended !== null &&
+					(ended.kind === "unavailable" ||
+						ended.kind === "refused" ||
+						ended.kind === "not-running" ||
+						ended.kind === "outdated")
+				)
 					eventsBroken = true;
 			},
 		);

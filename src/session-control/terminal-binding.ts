@@ -4,19 +4,27 @@
  * Binds the terminal host port (`terminal-host.ts`) to this process: the PanTerm control v2 client, the
  * cross-session mail launch staging, the ids PanTerm handed this pane, and how a program starts in a new tab here.
  * Loaded on a session's first terminal op, so no surface pays for it at boot.
- *
- * The PanTerm control v2 client (`src/lib/panterm/control.ts`) lands with its own lane; until then `client` stays
- * null and the host answers `unavailable`.
  */
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { resolvePancodeDirs } from "../core/xdg.js";
-import { isPantermControlAvailable, PANTERM_TAB_ENV } from "../lib/panterm/control.js";
+import {
+	closePantermSurface,
+	focusPantermTab,
+	isPantermControlAvailable,
+	listPantermSurfaces,
+	openPantermTab,
+	PANTERM_PANE_ENV,
+	PANTERM_TAB_ENV,
+	resizePantermPane,
+	sendPantermText,
+	splitPantermPane,
+	subscribePantermEvents,
+	titlePantermTab,
+} from "../lib/panterm/control.js";
 import { pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
-import type { TerminalBinding, TerminalProgram } from "./terminal-host.js";
+import type { PantermClient, TerminalBinding, TerminalProgram } from "./terminal-host.js";
 
-/** The pane id PanTerm control v2 hands each pane's child (`src/lib/panterm/control-types.ts`). */
-const PANTERM_PANE_ENV = "PANTERM_PANE";
 /** POSIX `env`, which sets variables before it runs the rest of the vector; present on Linux, macOS and WSL. */
 const POSIX_ENV = "/usr/bin/env";
 /** The variables that move PanCode's home (`src/core/xdg.ts`). */
@@ -85,9 +93,48 @@ export async function bindTerminal(
 			unavailable:
 				"this PanCode does not draw straight into PanTerm (another terminal, herdr, or no PanTerm control channel), so it has no tabs or panes to manage",
 		};
+	const controlOptions = { env, platform };
+	const client: PantermClient = {
+		list: () => listPantermSurfaces(controlOptions),
+		open: (request) => openPantermTab(request, controlOptions),
+		split: (request) => splitPantermPane(request, controlOptions),
+		close: (id) => closePantermSurface(id, controlOptions),
+		focus: (id) => focusPantermTab(id, controlOptions),
+		title: (id, text) => titlePantermTab(id, text, controlOptions),
+		resize: (id, ratio) => resizePantermPane(id, ratio, controlOptions),
+		send: (id, text) => sendPantermText(id, text, controlOptions),
+		subscribe(onEvent, onEnd) {
+			let disposed = false;
+			let unsubscribe: (() => void) | null = null;
+			void subscribePantermEvents(
+				(event) => {
+					if (!disposed) onEvent(event);
+				},
+				{
+					...controlOptions,
+					onEnd: (why) => {
+						unsubscribe = null;
+						if (!disposed) onEnd(why);
+					},
+				},
+			).then((result) => {
+				if (!result.ok) {
+					if (!disposed) onEnd(result);
+					return;
+				}
+				if (disposed) result.unsubscribe();
+				else unsubscribe = result.unsubscribe;
+			});
+			return () => {
+				disposed = true;
+				unsubscribe?.();
+				unsubscribe = null;
+			};
+		},
+	};
 	const entry = process.argv[1];
 	return {
-		client: null,
+		client,
 		self: { tabId: idFrom(env, PANTERM_TAB_ENV), paneId: idFrom(env, PANTERM_PANE_ENV) },
 		pancode: entry !== undefined && entry !== process.execPath ? [process.execPath, entry] : [process.execPath],
 		homeEnv: homeEnv(env),
