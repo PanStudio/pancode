@@ -16,6 +16,7 @@ import { hostFramedTexts, neutralizeFraming } from "../../src/core/reminder-fram
 import { formatReplyLanguage, parseReplyLanguage } from "../../src/core/reply-language.js";
 import { UnsupportedResponseSchemaError } from "../../src/core/response-schema.js";
 import type { RouteSetsRaw, RouteTableRaw } from "../../src/core/route-layers.js";
+import { parseRouteTarget } from "../../src/core/routes.js";
 import { settingsPlacementForPath } from "../../src/core/settings-areas.js";
 import { settingsChangeKind } from "../../src/core/settings-change-kind.js";
 import { applyControlValue, settingControl } from "../../src/core/settings-controls.js";
@@ -277,15 +278,16 @@ describe("oracle-second-opinion", () => {
 			ownsProgressBus: () => true,
 			dispatch: async (request: DispatchRequest) => {
 				requests.push(request);
-				if (options.refusePinned && request.connection !== undefined) throw new Error("route not admitted");
-				const model = request.model ?? "qwen3-coder";
+				if (options.refusePinned && request.route !== undefined) throw new Error("route not admitted");
+				const target = typeof request.route === "string" ? parseRouteTarget(request.route) : null;
+				const model = target?.model ?? "qwen3-coder";
 				return {
 					runId: `oracle-${requests.length}`,
 					events: (async function* () {})(),
 					finalPromise: Promise.resolve({
 						runId: `oracle-${requests.length}`,
 						outcome: "succeeded",
-						connectionId: request.connection ?? "gw",
+						connectionId: target?.connection ?? "gw",
 						wireModelId: model,
 						output: { text: JSON.stringify(ANSWER), state: "final", truncated: false },
 					}),
@@ -327,15 +329,13 @@ describe("oracle-second-opinion", () => {
 		const pinned = oracleHost({ chatModel: "qwen3-27b" });
 		const result = await acpCommandControl(pinned.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
 		assert.notEqual(result.level, "error", result.lines.join("\n"));
-		assert.equal(pinned.requests[0]?.connection, "gw2");
-		assert.equal(pinned.requests[0]?.model, "gemma-3-27b");
+		assert.equal(pinned.requests[0]?.route, "gw2/gemma-3-27b");
 		assert.match(pinned.notes[0] ?? "", /gw2\/gemma-3-27b, a different model family/);
 
 		// The live model decides: after a /model switch to gemma the advisor must be a qwen.
 		const switched = oracleHost({ chatModel: "gemma-3-27b" });
 		await acpCommandControl(switched.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
-		assert.equal(switched.requests[0]?.connection, "gw");
-		assert.match(switched.requests[0]?.model ?? "", /^qwen3/);
+		assert.match(typeof switched.requests[0]?.route === "string" ? switched.requests[0].route : "", /^gw\/qwen3/);
 
 		const bound = oracleHost({
 			chatModel: "qwen3-27b",
@@ -343,13 +343,13 @@ describe("oracle-second-opinion", () => {
 			routeSets: { p: { oracle: "gw/qwen3-27b" } },
 		});
 		await acpCommandControl(bound.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
-		assert.equal(bound.requests[0]?.connection, undefined, "an operator binding is kept");
+		assert.equal(bound.requests[0]?.route, undefined, "an operator binding is kept");
 		assert.match(bound.notes[0] ?? "", /same model family as the main model; its agreement is weak/);
 
 		const refused = oracleHost({ chatModel: "qwen3-27b", refusePinned: true });
 		const fallback = await acpCommandControl(refused.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
 		assert.equal(refused.requests.length, 2);
-		assert.equal(refused.requests[1]?.connection, undefined);
+		assert.equal(refused.requests[1]?.route, undefined);
 		assert.match(fallback.lines.join("\n"), /could not use gw2\/gemma-3-27b/);
 		assert.equal(refused.notes.length, 1, "a refused pin still yields an answer");
 	});

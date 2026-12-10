@@ -881,7 +881,7 @@ describe("context fold witnesses", () => {
 					tool.run(
 						{
 							mode: "council",
-							members: labels.map((label) => ({ label, connection: "mini" })),
+							members: labels.map((label) => ({ label, route: "mini" })),
 							rounds: 2,
 							synthesis: "judge",
 							briefing: `Background: ${"context ".repeat(1_400)}`.slice(0, 11_500),
