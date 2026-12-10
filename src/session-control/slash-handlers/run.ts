@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
 import { existsSync } from "node:fs";
-import { parseRouteTarget } from "../../core/routes.js";
+import { routeOf } from "../../core/route-layers.js";
+import { formatRouteTarget, parseRouteTarget } from "../../core/routes.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { parseCouncilReport, parseOracleResult } from "../../domains/agents/index.js";
 import { AdmissionCanceledError } from "../../domains/dispatch/admission-error.js";
@@ -16,7 +17,12 @@ import {
 import type { RunResult } from "../../domains/dispatch/types.js";
 import { classifyVerifiability, verifiabilityRoute } from "../../domains/evidence/verifiability.js";
 import { forcedAcpAgentId, isInteropHeadlessRuntime } from "../../domains/interop/peer-modes.js";
-import { secondOpinionIndependence } from "../../domains/providers/model-lineage.js";
+import type { ProvidersContract } from "../../domains/providers/index.js";
+import {
+	chooseSecondOpinionRoute,
+	type SecondOpinionCandidate,
+	secondOpinionIndependence,
+} from "../../domains/providers/model-lineage.js";
 import { activeDecisionRefs } from "../../domains/session/decision-board.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import {
@@ -370,6 +376,7 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 	const digest = packOracleDigest({ ...sources, question });
 	const turnConstraints = ctx.standingTurnConstraints?.();
 	const mainModel = oracleMainModel(ctx);
+	const crossLineage = oracleCrossLineageRoute(ctx, mainModel);
 	const request: DispatchRequest = {
 		agentId: ORACLE_AGENT_ID,
 		task: ORACLE_TASK,
@@ -389,11 +396,24 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 			expectedOutputs: [],
 			verification: [],
 		},
+		...(crossLineage !== null ? { route: crossLineage } : {}),
 		...(turnConstraints !== undefined ? { turnConstraints } : {}),
 	};
 	const progressBus = ctx.dispatch.ownsProgressBus?.(ctx.bus) === true ? undefined : ctx.bus;
 	try {
-		const handle = await ctx.dispatch.dispatch(request);
+		let handle: Awaited<ReturnType<typeof ctx.dispatch.dispatch>>;
+		try {
+			handle = await ctx.dispatch.dispatch(request);
+		} catch (err) {
+			if (crossLineage === null) throw err;
+			// The pin is a preference: a route admission refuses must not cost the answer.
+			ctx.notice(
+				"warn",
+				`/oracle could not use ${crossLineage} for an independent opinion (${err instanceof Error ? err.message : String(err)}); asking the default route`,
+			);
+			const { route: _route, ...unpinned } = request;
+			handle = await ctx.dispatch.dispatch(unpinned);
+		}
 		for await (const event of handle.events) {
 			const typed = event as { type?: string };
 			if (!typed.type || typed.type === "heartbeat") continue;
@@ -434,6 +454,45 @@ function oracleMainModel(ctx: SlashCommandContext): { connection: string | null;
 	const model =
 		ctx.getChatModel?.() ?? (connection ? (ctx.providers.getConnection(connection)?.defaultModel ?? null) : null);
 	return { connection, model };
+}
+
+/**
+ * A second opinion from the main model's own family mostly repeats it, so
+ * `/oracle` pins a reachable model of another family when one is configured.
+ * An operator whose active route table explicitly binds `oracle` keeps that
+ * route; the answer then says whether it was independent.
+ */
+function oracleCrossLineageRoute(
+	ctx: SlashCommandContext,
+	main: { connection: string | null; model: string | null },
+): string | null {
+	const routing = ctx.getRouting?.();
+	if (
+		routing &&
+		routeOf(routing, ORACLE_AGENT_ID).steps.some(
+			(step) => step.skipped === null && step.scope !== "default" && step.key === ORACLE_AGENT_ID,
+		)
+	) {
+		return null;
+	}
+	let statuses: ReturnType<ProvidersContract["list"]>;
+	try {
+		statuses = ctx.providers.list();
+	} catch {
+		return null;
+	}
+	const candidates: SecondOpinionCandidate[] = statuses.flatMap((status) =>
+		[...new Set([status.connection.defaultModel, ...(status.connection.wireModels ?? [])])]
+			.filter((model): model is string => typeof model === "string" && model.length > 0)
+			.map((model) => ({
+				connection: status.connection.id,
+				model,
+				health: status.health.status,
+				available: status.available,
+			})),
+	);
+	const chosen = chooseSecondOpinionRoute(main, candidates);
+	return chosen ? formatRouteTarget({ connection: chosen.connection, model: chosen.model, thinkingLevel: null }) : null;
 }
 
 /** The line the oracle note closes with, so the main agent weighs agreement by how independent the advisor was. */
