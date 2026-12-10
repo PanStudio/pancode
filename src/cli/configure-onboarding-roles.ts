@@ -5,11 +5,10 @@ import { readSettings } from "../core/config.js";
 import { mainRoute, type SetRouteOptions } from "../core/route-layers.js";
 import { formatRouteTarget, type RouteTarget } from "../core/routes.js";
 import {
-	type ConnectionStatus,
-	EMPTY_CAPABILITIES,
 	isOrchestratorEligibleRuntime,
 	planRoutes,
 	type RouteProposal,
+	type RouteStatusSnapshot,
 	resolveMeteredProposals,
 } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -17,31 +16,16 @@ import type { ConnectionDescriptor } from "../domains/providers/types/connection
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import type { Answers, Wizard } from "./configure-onboarding-state.js";
 
-function onboardingStatusFor(
-	answers: Answers,
-	descriptor: ConnectionDescriptor,
-	runtime: RuntimeDescriptor,
-): ConnectionStatus | null {
+function onboardingStatusFor(answers: Answers, descriptor: ConnectionDescriptor): RouteStatusSnapshot | null {
 	const models = answers.inventory?.models ?? answers.probe?.models;
 	if (!models || models.length === 0) return null;
-	const source =
-		answers.inventory?.source === "probe" || answers.probe?.ok
-			? "probe"
-			: answers.inventory?.source === "cache"
-				? "cache"
-				: "runtime";
 	return {
 		connection: descriptor,
-		runtime,
 		available: true,
-		reason: "onboarding",
-		health: { status: "healthy", lastCheckAt: new Date().toISOString(), lastError: null, latencyMs: null },
-		capabilities: { ...EMPTY_CAPABILITIES, ...runtime.defaultCapabilities, ...(descriptor.capabilities ?? {}) },
-		probeCapabilities: answers.probe?.discoveredCapabilities ?? null,
+		health: { status: "healthy" },
 		probeModelCapabilities: answers.probe?.modelCapabilities ?? null,
 		...(answers.probe?.modelEndpoints ? { discoveredModelEndpoints: answers.probe.modelEndpoints } : {}),
 		discoveredModels: models,
-		discoveredModelsSource: source,
 		discoveredModelStates: answers.probe?.modelStates ?? null,
 	};
 }
@@ -100,7 +84,7 @@ export async function offerRoleMapAssignment(
 						}
 					: null));
 
-	const liveStatus = onboardingStatusFor(answers, descriptor, runtime);
+	const liveStatus = onboardingStatusFor(answers, descriptor);
 	const plan = planRoutes({
 		settings,
 		main,

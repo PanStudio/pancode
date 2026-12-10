@@ -373,7 +373,6 @@ export async function runDoctorModelChecks(
 		{ registerBuiltinRuntimes },
 		{ loadPluginRuntimes },
 		{
-			EMPTY_CAPABILITIES,
 			findSingleModelSwapWarnings,
 			listKnownModelsForRuntime,
 			planRoutes,
@@ -653,37 +652,24 @@ export async function runDoctorModelChecks(
 		}
 	}
 	const compWin = compactionWindowFinding(settings, snapshots, observations);
-	// Build lightweight statuses from this sweep's passive probes and cached snapshots so route rows and swap
-	// warnings reflect real upstream endpoints and loaded residency without triggering another probe.
 	const doctorStatuses = settings.connections.map((connection) => {
 		const runtime = registry.get(connection.runtime);
 		const obs = observations.get(connection.id);
 		const snap = snapshots.get(connection.id);
-		const authStatus =
-			runtime !== null && connectionRequiresAuth(connection, runtime)
-				? auth.statusForConnection(resolveAuthConnection(connection, runtime), { includeFallback: false })
-				: { available: runtime !== null, source: "not-required" as const };
+		const authOk =
+			runtime !== null &&
+			(!connectionRequiresAuth(connection, runtime) ||
+				auth.statusForConnection(resolveAuthConnection(connection, runtime), { includeFallback: false }).available);
 		const probeOk = obs?.probe.ok ?? null;
-		const models =
-			obs?.probe.ok && obs.advertised.length > 0 ? obs.advertised : (snap?.models ?? connection.wireModels ?? []);
 		const endpoints = obs?.probe.modelEndpoints ?? snap?.modelEndpoints ?? null;
 		return {
 			connection,
-			runtime,
-			available: authStatus.available && probeOk !== false,
-			reason: obs?.probe.error ?? (authStatus.available ? "ok" : "missing auth"),
-			health: {
-				status: (probeOk === true ? "healthy" : probeOk === false ? "down" : "unknown") as "healthy" | "down" | "unknown",
-				lastCheckAt: null,
-				lastError: obs?.probe.error ?? null,
-				latencyMs: obs?.probe.latencyMs ?? null,
-			},
-			capabilities: { ...EMPTY_CAPABILITIES, ...(runtime?.defaultCapabilities ?? {}), ...(connection.capabilities ?? {}) },
-			probeCapabilities: obs?.probe.discoveredCapabilities ?? null,
+			available: authOk && probeOk !== false,
+			health: { status: probeOk === true ? "healthy" : probeOk === false ? "down" : "unknown" },
 			probeModelCapabilities: obs?.probe.modelCapabilities ?? snap?.modelCapabilities ?? null,
 			...(endpoints !== null ? { discoveredModelEndpoints: endpoints } : {}),
-			discoveredModels: models,
-			discoveredModelsSource: (obs?.probe.ok ? "probe" : snap ? "cache" : "none") as "probe" | "cache" | "none",
+			discoveredModels:
+				obs?.probe.ok && obs.advertised.length > 0 ? obs.advertised : (snap?.models ?? connection.wireModels ?? []),
 			discoveredModelStates: obs?.probe.modelStates ?? null,
 		};
 	});
@@ -699,11 +685,8 @@ export async function runDoctorModelChecks(
 	const unusable = routeUnusableForInventory(plan.inventory);
 	const explicitAgents = new Set<string>();
 	for (const layer of effectiveLayers) {
-		for (const key of Object.keys(layer.table.routes)) {
-			if (!RESERVED_ROUTE_NAMES.has(key)) explicitAgents.add(key);
-		}
-		if (layer.set !== undefined) {
-			for (const key of Object.keys(layer.set.table.routes)) {
+		for (const table of [layer.table, ...(layer.set ? [layer.set.table] : [])]) {
+			for (const key of Object.keys(table.routes)) {
 				if (!RESERVED_ROUTE_NAMES.has(key)) explicitAgents.add(key);
 			}
 		}

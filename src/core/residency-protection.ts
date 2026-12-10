@@ -50,11 +50,8 @@ export function protectedResidencyModels(settings: RouteSettingsView): Protected
 
 	const explicitAgents = new Set<string>();
 	for (const layer of routeLayersOf(settings)) {
-		for (const key of Object.keys(layer.table.routes)) {
-			if (!RESERVED_ROUTE_NAMES.has(key)) explicitAgents.add(key);
-		}
-		if (layer.set !== undefined) {
-			for (const key of Object.keys(layer.set.table.routes)) {
+		for (const table of [layer.table, ...(layer.set ? [layer.set.table] : [])]) {
+			for (const key of Object.keys(table.routes)) {
 				if (!RESERVED_ROUTE_NAMES.has(key)) explicitAgents.add(key);
 			}
 		}

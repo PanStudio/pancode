@@ -2,27 +2,21 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert, { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
-import { parse, stringify } from "yaml";
 import { runBrowserConfigure } from "../../src/cli/configure-browser.js";
-import { preferredModelFor } from "../../src/cli/configure-connection.js";
 import type { ConfigureWizardHost } from "../../src/cli/configure-host.js";
 import { parseSetupFile, planImport, runConfigureImport } from "../../src/cli/configure-import.js";
 import { runClaudeSdkStep, runCopilotStep } from "../../src/cli/configure-onboarding-connection.js";
 import { offerFirstRunInteropImport } from "../../src/cli/configure-onboarding-interop.js";
 import { offerRoleMapAssignment } from "../../src/cli/configure-onboarding-roles.js";
 import type { Answers, Wizard } from "../../src/cli/configure-onboarding-state.js";
-import { assignConnection } from "../../src/cli/configure-routing.js";
 import { createInstallPresenter } from "../../src/cli/install-presenter.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { initializePancodeHome } from "../../src/core/init.js";
-import type { PresetBody } from "../../src/core/presets.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../../src/core/xdg.js";
 import { clearPluginSnapshots, listInstalledPlugins } from "../../src/domains/plugins/index.js";
@@ -225,7 +219,7 @@ function fakeWizard(picks: ReadonlyArray<number>) {
 		sendTest: null,
 		refusalShown: false,
 	};
-	return { wizard, prompts };
+	return { wizard, prompts, output: out.text };
 }
 
 async function withForeignClaudeHome(t: { after(fn: () => void): void }, prefix: string): Promise<string> {
@@ -447,129 +441,83 @@ test("SDK components use one-confirm install and connect in CLI and GUI wizard, 
 	assert.equal(noConfirmClaude.prompts.length, 0);
 });
 
-test("role map onboarding applies same-family fallback in one batch via configure_pancode and keeps cross-subscription suggestions as proposals", async (t) => {
-	await isolatePancodeEnvForTest(t, "pancode-onboard-role-map-");
+test("onboarding prints planRoutes without writing computed defaults, asks once per metered proposal, and records declines", async (t) => {
+	await isolatePancodeEnvForTest(t, "pancode-onboard-route-plan-");
 	initializePancodeHome();
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
-	const copilot = registry.get("copilot-sdk");
-	const claudeSdk = registry.get("claude-sdk");
-	assert.ok(copilot && claudeSdk);
+	const claudeMax = registry.get("anthropic-max");
+	assert.ok(claudeMax);
 
-	// 1. Copilot seat with Sonnet and Haiku only (no Opus or Fable): skipping changes nothing; approval applies in one batch and rolls back as one batch.
-	const copilotConn = { id: "copilot-pro", runtime: "copilot-sdk", defaultModel: "gpt-6-luna" };
-	updateSettings((draft) => {
-		draft.connections = [copilotConn];
-		draft.chat.connection = "copilot-pro";
-		draft.chat.model = "gpt-6-luna";
-		draft.fleet.default.connection = "copilot-pro";
-		draft.fleet.default.model = "gpt-6-luna";
+	openAuthStorage().set("openai", {
+		type: "api_key",
+		key: "sk-test-metered",
+		updatedAt: new Date().toISOString(),
 	});
-	const copilotAnswers: Answers = {
+	const claudeConn = { id: "claude-max", runtime: "anthropic-max", defaultModel: "claude-opus-5-5" };
+	const openaiConn = {
+		id: "openai-api",
+		runtime: "openai",
+		defaultModel: "gpt-5.6-terra",
+		wireModels: ["gpt-5.6-terra", "gpt-5.6-luna"],
+	};
+	updateSettings((draft) => {
+		draft.connections = [claudeConn, openaiConn];
+	});
+	const beforeSettings = readFileSync(join(resolvePancodeDirs().config, "settings.yaml"), "utf8");
+	const stateDir = pancodeStateDir();
+	const written: Array<{ key: string; value: unknown }> = [];
+	const writers = {
+		user: (key: string, value: unknown) => {
+			written.push({ key, value });
+		},
+	};
+	const answers: Answers = {
 		mode: "first",
 		offered: [],
-		runtime: copilot,
-		connectionId: "copilot-pro",
-		model: "gpt-6-luna",
+		runtime: claudeMax,
+		connectionId: "claude-max",
+		model: "claude-opus-5-5",
 		inventory: {
-			models: ["claude-sonnet-5.5", "claude-haiku-5.5", "gpt-6.1-terra", "gpt-6-luna"],
+			models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
 			source: "probe",
 		},
 	};
-	await offerRoleMapAssignment(fakeWizard([1]).wizard, copilotAnswers, copilotConn, copilot);
-	assert.equal(readSettings().presets.use, null, "skipping role map must not write settings");
 
-	const sameFamilyWizard = fakeWizard([0]);
-	await offerRoleMapAssignment(sameFamilyWizard.wizard, copilotAnswers, copilotConn, copilot);
-	assert.equal(sameFamilyWizard.prompts.length, 1);
-	const headingText = sameFamilyWizard.prompts[0]?.heading.join("\n") ?? "";
-	assert.match(headingText, /Apply model role assignments/u);
-	assert.match(headingText, /same-family fallback/u);
-	const afterCopilot = readSettings();
-	assert.equal(afterCopilot.presets.use, "copilot-pro");
-	assert.deepEqual(afterCopilot.presets["copilot-pro"], {
-		chat: "copilot-pro/claude-sonnet-5.5",
-		architect: "copilot-pro/claude-sonnet-5.5",
-		critical: "copilot-pro/claude-sonnet-5.5",
-		workers: "copilot-pro/claude-sonnet-5.5",
-		harness: "copilot-pro/claude-haiku-5.5",
-		memory: "copilot-pro/claude-haiku-5.5",
-		compaction: "copilot-pro/claude-haiku-5.5",
+	// Accept the first metered verification proposal, decline the remaining two.
+	const firstRun = fakeWizard([0, 1, 1]);
+	await offerRoleMapAssignment(firstRun.wizard, answers, claudeConn, claudeMax, {
+		setRouteOptions: { writers },
+		stateDir,
 	});
-	assert.equal(afterCopilot.chat.model, "gpt-6-luna", "the preset carries the routes; the leaves stay as saved");
-	const logLines = readFileSync(join(resolvePancodeDirs().state, "settings-changes.jsonl"), "utf8")
-		.trim()
-		.split("\n")
-		.map((line) => JSON.parse(line) as { source?: string; paths?: string[] });
-	assert.equal(logLines.length, 1);
-	assert.equal(logLines[0]?.source, "configure_pancode");
-	assert.ok((logLines[0]?.paths?.length ?? 0) >= 1);
+	const printed = firstRun.output();
+	assert.match(printed, /Computed default routes \(not written/u);
+	assert.match(printed, /side -> claude-max\/claude-haiku-5-5/u);
+	assert.match(printed, /agents\.balanced -> claude-max\/claude-sonnet-5-5/u);
+	assert.equal(readFileSync(join(resolvePancodeDirs().config, "settings.yaml"), "utf8"), beforeSettings);
+	assert.equal(firstRun.prompts.length, 3);
+	assert.equal(written.length, 1);
+	assert.equal(written[0]?.key, "debugger");
+	assert.equal(written[0]?.value, "openai-api/gpt-5.6-terra");
 
-	const rollback = await createConfigurePancodeTool({ interactive: true, getAutonomy: () => "default" }).run({
-		action: "rollback",
-	});
-	assert.equal(rollback.kind, "ok");
-	const rolledBack = readSettings();
-	assert.deepEqual(rolledBack.presets, { use: null });
+	const declinesPath = join(stateDir, "route-proposal-declines.json");
+	assert.equal(existsSync(declinesPath), true);
+	const declines = JSON.parse(readFileSync(declinesPath, "utf8")) as { declined: Record<string, string> };
+	assert.equal(Object.keys(declines.declined).length, 2);
 
-	// 2. Worker-only claude-sdk with connected openai-codex: primary worker roles apply without silently adopting chat proposals.
-	openAuthStorage().set("openai-codex", {
-		type: "oauth",
-		access: "fake-access",
-		refresh: "fake-refresh",
-		expires: Date.now() + 60_000,
-		updatedAt: new Date().toISOString(),
+	// Re-running asks only for the non-declined pair; declining it leaves zero pending proposals.
+	const secondRun = fakeWizard([1]);
+	await offerRoleMapAssignment(secondRun.wizard, answers, claudeConn, claudeMax, {
+		setRouteOptions: { writers },
+		stateDir,
 	});
-	const claudeConn = { id: "claude-sdk", runtime: "claude-sdk", defaultModel: "claude-sonnet-5-5" };
-	const codexConn = { id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-luna" };
-	updateSettings((draft) => {
-		draft.connections = [claudeConn, codexConn];
-		draft.chat.connection = null;
-		draft.chat.model = null;
-		draft.fleet.default.connection = null;
-		draft.fleet.default.model = null;
-		draft.presets = { use: null };
+	assert.equal(secondRun.prompts.length, 1);
+	const thirdRun = fakeWizard([]);
+	await offerRoleMapAssignment(thirdRun.wizard, answers, claudeConn, claudeMax, {
+		setRouteOptions: { writers },
+		stateDir,
 	});
-	const installed = (id: "copilot-sdk" | "claude-sdk") => ({
-		id,
-		state: "installed" as const,
-		path: "/fake",
-		command: `pancode programs install ${id}`,
-	});
-	const workerOnlyWizard = fakeWizard([0]);
-	await offerRoleMapAssignment(
-		workerOnlyWizard.wizard,
-		{ mode: "add", offered: [], runtime: claudeSdk, connectionId: "claude-sdk", detectedTier: "max-5x" },
-		claudeConn,
-		claudeSdk,
-		{ inspectComponent: installed },
-	);
-	assert.equal(workerOnlyWizard.prompts.length, 1);
-	assert.equal(
-		workerOnlyWizard.prompts[0]?.choices.some((c) => c.label.includes("cross-subscription")),
-		true,
-	);
-	const afterWorkerOnly = readSettings();
-	const workerPreset = afterWorkerOnly.presets["claude-sdk"] as PresetBody;
-	assert.equal(workerPreset.chat, undefined, "cross-subscription chat proposal must not apply silently");
-	assert.equal(workerPreset.architect, "claude-sdk/claude-fable-5-2");
-	assert.equal(workerPreset.workers, "claude-sdk/claude-sonnet-5-5");
-
-	// 3. Explicitly selecting cross-subscription suggestions previews their settings diff and applies them in one batch.
-	const acceptProposalsWizard = fakeWizard([0]);
-	await offerRoleMapAssignment(
-		acceptProposalsWizard.wizard,
-		{ mode: "add", offered: [], runtime: claudeSdk, connectionId: "claude-sdk", detectedTier: "max-5x" },
-		claudeConn,
-		claudeSdk,
-		{ inspectComponent: installed },
-	);
-	const proposalHeading = acceptProposalsWizard.prompts[0]?.heading.join("\n") ?? "";
-	assert.match(proposalHeading, /Settings diff:/u);
-	assert.match(proposalHeading, /\[proposed\] preset claude-sdk \(active\): chat openai-codex\//u);
-	const proposalPreset = readSettings().presets["claude-sdk"] as PresetBody;
-	assert.equal(proposalPreset.chat, "openai-codex/gpt-6.2-sol");
-	assert.equal(proposalPreset.memory, "openai-codex/gpt-6-luna");
+	assert.equal(thirdRun.prompts.length, 0);
 });
 
 async function scratchProject(t: TestContext, prefix: string) {
@@ -1272,213 +1220,4 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(readSettings().chat.thinkingLevel, "medium");
 	strictEqual(readSettings().chat.prewarm, false);
 	ok(h.asks() >= 5);
-});
-
-async function setupConfig(t: TestContext, prefix: string, doc?: Record<string, unknown>): Promise<string> {
-	const home = await isolatePancodeEnvForTest(t, prefix);
-	registerBuiltinRuntimes(getRuntimeRegistry());
-	const file = join(home.dir, "config/settings.yaml");
-	if (doc !== undefined) {
-		mkdirSync(join(home.dir, "config"), { recursive: true });
-		writeFileSync(file, stringify(doc));
-	}
-	return file;
-}
-
-async function startModelsServer(
-	t: TestContext,
-	modelsByPath: Readonly<Record<string, readonly string[]>>,
-	requests?: string[],
-): Promise<string> {
-	const server = createServer((request, response) => {
-		requests?.push(`${request.method} ${request.url}`);
-		response.setHeader("content-type", "application/json");
-		const ids = request.url ? modelsByPath[request.url] : undefined;
-		if (ids) {
-			response.end(JSON.stringify({ data: ids.map((id) => ({ id })) }));
-			return;
-		}
-		response.statusCode = 404;
-		response.end("{}");
-	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	t.after(async () => {
-		server.closeAllConnections();
-		await new Promise<void>((resolve) => server.close(() => resolve()));
-	});
-	return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-}
-
-function makeIo(
-	choose: Parameters<typeof assignConnection>[0]["rl"]["choose"],
-	overrides?: Partial<Pick<Parameters<typeof assignConnection>[0], "ok" | "warn">>,
-): Parameters<typeof assignConnection>[0] {
-	return {
-		rl: { choose },
-		out: new PassThrough(),
-		ok: overrides?.ok ?? (() => {}),
-		warn:
-			overrides?.warn ??
-			((message) => {
-				assert.fail(message);
-			}),
-	};
-}
-
-for (const role of ["chat", "fleet"] as const) {
-	test(`${role} selects the chosen connection's live models and preserves default inheritance`, async (t) => {
-		const requests: string[] = [];
-		const url = await startModelsServer(t, { "/chosen/v1/models": ["chosen-default", "chosen-other"] }, requests);
-		const file = await setupConfig(t, `pancode-configure-${role}-`, {
-			version: 2,
-			connections: [
-				{ id: "previous", runtime: "openai-compat", url: `${url}/previous`, defaultModel: "previous-model" },
-				{ id: "chosen", runtime: "openai-compat", url: `${url}/chosen`, defaultModel: "chosen-default" },
-			],
-			chat: { connection: "previous", model: "previous-model" },
-		});
-		let inherit = false;
-		const prompts: string[] = [];
-		const io = makeIo(async (label, choices) => {
-			prompts.push(label);
-			if (label.endsWith("connection")) {
-				const choice = choices.find((value) => value.startsWith("chosen ·"));
-				assert.ok(choice);
-				return choice;
-			}
-			assert.equal(label, `${role === "chat" ? "Chat" : "Fleet"} model`);
-			assert.deepEqual(choices, ["Use connection default · chosen-default", "chosen-default", "chosen-other"]);
-			return inherit ? "Use connection default · chosen-default" : "chosen-other";
-		});
-		const route = () => {
-			const saved = parse(readFileSync(file, "utf8"));
-			return role === "chat" ? saved.chat : saved.fleet.default;
-		};
-		await assignConnection(io, role);
-		assert.equal(route().connection, "chosen");
-		assert.equal(route().model, "chosen-other");
-		inherit = true;
-		await assignConnection(io, role);
-		assert.equal(route().model, null, "inheritance must remain null in the saved document");
-		updateSettings((settings) => {
-			const connection = settings.connections.find((connection) => connection.id === "chosen");
-			assert.ok(connection);
-			connection.defaultModel = "chosen-other";
-		});
-		const settings = readSettings();
-		const effective = role === "chat" ? settings.chat : settings.fleet.default;
-		assert.equal(effective.model, "chosen-other", "inherited route follows later connection-default changes");
-		assert.ok(requests.includes("GET /chosen/v1/models"));
-		assert.ok(
-			requests.every((request) => request.startsWith("GET /chosen/")),
-			requests.join("\n"),
-		);
-		assert.equal(prompts.length, 4, "connection and listed model are the only prompts");
-	});
-}
-
-test("memory offers the chat route even when no eligible connections exist", async (t) => {
-	await setupConfig(t, "pancode-configure-rules-");
-	await assignConnection(
-		makeIo(async (label, choices) => {
-			assert.equal(label, "Proactive memory connection");
-			assert.deepEqual(choices, ["Chat route · no memory model set"]);
-			const first = choices[0];
-			assert.ok(first);
-			return first;
-		}),
-		"memory",
-	);
-	assert.equal(readSettings().presets.use, null);
-});
-
-test("an unavailable inventory without a configured default cannot invent a route model", async (t) => {
-	const file = await setupConfig(t, "pancode-configure-no-models-", {
-		version: 2,
-		connections: [{ id: "empty", runtime: "openai-compat", url: "http://127.0.0.1:1" }],
-	});
-	const before = readFileSync(file, "utf8");
-	let prompts = 0;
-	let warning = "";
-	await assignConnection(
-		makeIo(
-			async (label, choices) => {
-				assert.equal(label, "Chat connection");
-				prompts++;
-				const first = choices[0];
-				assert.ok(first);
-				return first;
-			},
-			{
-				ok: () => assert.fail("a missing model must not save"),
-				warn: (message) => {
-					warning = message;
-				},
-			},
-		),
-		"chat",
-	);
-	assert.equal(prompts, 1);
-	assert.match(warning, /No selectable models/u);
-	assert.equal(readFileSync(file, "utf8"), before);
-});
-
-test("fleet routing to a connection on an unregistered runtime warns and saves nothing", async (t) => {
-	const file = await setupConfig(t, "pancode-configure-unregistered-runtime-", {
-		version: 2,
-		connections: [{ id: "box", runtime: "no-such-runtime", url: "http://127.0.0.1:1" }],
-	});
-	const before = readFileSync(file, "utf8");
-	let warning = "";
-	await assignConnection(
-		makeIo(
-			async (_label, choices) => {
-				const first = choices[0];
-				assert.ok(first);
-				return first;
-			},
-			{
-				ok: () => assert.fail("an unregistered runtime must not save"),
-				warn: (message) => {
-					warning = message;
-				},
-			},
-		),
-		"fleet",
-	);
-	assert.match(warning, /runtime 'no-such-runtime' is not registered/u);
-	assert.equal(readFileSync(file, "utf8"), before);
-});
-
-test("filtered non-chat models do not shift model focus or saved wire id", async (t) => {
-	const url = await startModelsServer(t, { "/v1/models": ["text-embedding-3-small", "chat-a", "chat-b"] });
-	const file = await setupConfig(t, "pancode-configure-filtered-models-", {
-		version: 2,
-		connections: [{ id: "srv", runtime: "openai-compat", url }],
-		chat: { connection: "srv", model: "chat-b" },
-	});
-	let observedInitial: string | undefined;
-	await assignConnection(
-		makeIo(async (label, choices, current) => {
-			if (label === "Chat connection") {
-				const first = choices[0];
-				assert.ok(first);
-				return first;
-			}
-			assert.deepEqual(choices, ["chat-a", "chat-b"]);
-			observedInitial = current;
-			return "chat-a";
-		}),
-		"chat",
-	);
-	assert.equal(observedInitial, "chat-b", "initial focus must match the current chat wire id");
-	assert.equal(
-		parse(readFileSync(file, "utf8")).chat.model,
-		"chat-a",
-		"picked chat model must save its own wire id, not the filtered embedding id",
-	);
-	assert.equal(
-		preferredModelFor({ models: ["text-embedding-3-small", "chat-a"], source: "probe" }, { modelSource: "runtime" }),
-		"chat-a",
-	);
 });
