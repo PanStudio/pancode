@@ -208,8 +208,10 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		cachedSettingsView = view;
 		return view;
 	};
-	const currentThinkingLevelInput = (): { level: string; effectiveLevel?: string } => {
-		const main = mainRoute(getCurrentSettings());
+	const currentThinkingLevelInput = (
+		settings: PancodeSettings = getCurrentSettings(),
+	): { level: string; effectiveLevel?: string } => {
+		const main = mainRoute(settings);
 		const level = main?.thinkingLevel ?? "off";
 		const resolved =
 			main?.connection && main.model
@@ -548,12 +550,20 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		return notice;
 	};
 	const routedSessionInput = () => {
-		const main = mainRoute(getCurrentSettings());
+		// Build the new header from the reset route view: async `/new` reads this before `session.created` resets
+		// `sessionRouting.routes`, so reading `getCurrentSettings()` would persist the previous session's pin.
+		const settings = hadSession
+			? applySessionRouting(applyOverrides(config?.get() ?? effectiveSettings(), new Map(startupOverrides)), {
+					...sessionRouting,
+					routes: structuredClone(bootRoutes),
+				})
+			: getCurrentSettings();
+		const main = mainRoute(settings);
 		return {
 			cwd: process.cwd(),
 			...(main?.connection ? { connection: main.connection } : {}),
 			...(main?.model ? { model: main.model } : {}),
-			thinkingLevel: currentThinkingLevelInput(),
+			thinkingLevel: currentThinkingLevelInput(settings),
 		};
 	};
 	const createRoutedSession = (input?: { threadId?: string }): void => {
