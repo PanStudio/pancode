@@ -1,0 +1,343 @@
+From bed3cb4ff89596b3b2c5186c8c02f58fd1f3829d Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Thu, 10 Dec 2026 05:00:00 -0600
+Subject: [PATCH] panterm: launch environment on open and split, and each
+ pane's OSC 7 folder in list
+
+What PanCode gets:
+- A control open or split can hand the new pane's program variables of
+  its own: n, then n NAME=value fields, before the program. Only those
+  names reach the pane, on top of PanTerm's environment. PANTERM_* and
+  WSLENV stay PanTerm's: a request naming one is refused, and an entry's
+  value never appears in an error. On Windows PanTerm also names every
+  variable in the pane's WSLENV, so a wsl.exe program carries them into
+  WSL. A native Windows PanCode can now start a child PanCode with its
+  launch token and home, which no command line on Windows could carry.
+- The verbs carrying that layout are open-tab and open-pane. 0012's open
+  and split are gone, so a client never has an older PanTerm read the
+  count as the program: an older PanTerm answers the new verbs as
+  unknown requests, which the client reports as outdated.
+- list reports a pane's folder as the directory it last named by OSC 7
+  (file://host/path, a host naming another machine ignored, as Rio
+  already does), else on Unix its foreground process's directory, else
+  the directory it was opened in. Windows PanTerm learns the folder of a
+  pane whose program it cannot see into, such as a shell or PanCode in
+  WSL.
+- Windows dropped the leading slash of every reported path, meant for
+  /C:/ forms, so a WSL program's /home/me came back as home/me. A path
+  with no drive letter now keeps its root.
+---
+ frontends/rioterm/src/context/mod.rs     |   2 +
+ frontends/rioterm/src/panterm_control.rs | 143 +++++++++++++++++++----
+ rio-vt/src/performer/osc.rs              |  17 ++-
+ 3 files changed, 139 insertions(+), 23 deletions(-)
+
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index f4b2f0b..d31f273 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -314,6 +314,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         } else {
+             crate::shell_integration::SpawnIntegration::default()
+         };
++        // Before PanTerm's own ids, which a later entry would override.
++        integration.env.extend(crate::panterm_control::launch_env());
+         integration
+             .env
+             .push((crate::panterm_control::TAB_ENV.into(), tab_id.to_string()));
+diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
+index d922331..2fc94bd 100644
+--- a/frontends/rioterm/src/panterm_control.rs
++++ b/frontends/rioterm/src/panterm_control.rs
+@@ -9,16 +9,17 @@
+ //! terminated by NUL, as in the 0009 tray handover. One request per connection, except `events`.
+ //! A reply starts with `ok` or `error` (then a message). A surface record is `kind` (`tab`/`pane`),
+ //! `id`, `tab`, `focused` (`1`/`0`: the selected tab, or the active pane of its tab), `title`,
+-//! `cwd`, `pid`, `exit` (a held pane's exit code) and `tag` (the creator's opaque string).
++//! `cwd` (the directory a pane last reported by OSC 7, else on Unix its foreground process's, else
++//! the one it opened in), `pid`, `exit` (a held pane's exit code) and `tag` (the creator's opaque
++//! string).
+ //!
+ //! - `list`: `ok` then a record per surface: per window, each tab then its panes in view order.
+-//! - `open`, `cwd`, `title`, `tag`, `program`, `args`...: open a tab in the focused window running
+-//!   the command (the configured `[shell]` when none) in `cwd`; empty means default. `ok`, tab, pane.
+-//!   (0010's `new` took no tag; the new verb makes a client that sends a tag fail cleanly against
+-//!   an older PanTerm instead of running the tag as the program.)
+-//! - `split`, `target`, `dir`, `ratio`, `cwd`, `tag`, `program`, `args`...: split `target` (a pane,
+-//!   a tab's active pane, or the focused one when empty) `right` or `down`, the new pane taking
+-//!   `ratio` (0.1..0.9, empty is half). `ok`, pane.
++//! - `open-tab`, `cwd`, `title`, `tag`, `n`, `env`..., `program`, `args`...: open a tab in the
++//!   focused window running the command (the configured `[shell]` when none) in `cwd`; empty
++//!   means default. `ok`, tab, pane.
++//! - `open-pane`, `target`, `dir`, `ratio`, `cwd`, `tag`, `n`, `env`..., `program`, `args`...:
++//!   split `target` (a pane, a tab's active pane, or the focused one when empty) `right` or
++//!   `down`, the new pane taking `ratio` (0.1..0.9, empty is half). `ok`, pane.
+ //! - `close`, `id`: close a pane or a whole tab; a window's last tab is refused.
+ //! - `focus`, `id`: select the tab (and pane) and raise its window; a hidden window (closed to the
+ //!   tray, or started `--hidden`) stays hidden, so no request ever shows PanTerm unasked.
+@@ -28,6 +29,14 @@
+ //! - `events`: `ok`, then one frame per event on the same connection: `opened` and a record,
+ //!   `closed`/`kind`/`id`/`tab`, `exited`/`pane`/`code`, `focus`/`kind`/`id`, `title`/`kind`/`id`/`title`.
+ //!
++//! Each change to a launch request's fields renames its verb (0010's `new`, 0012's `open` and
++//! `split`), so a client never has an older PanTerm run a field as the program: it answers the
++//! new verb as an unknown request instead.
++//!
++//! `n` counts the `NAME=value` fields after it, which the new pane's program gets on top of
++//! PanTerm's environment. PanTerm sets `PANTERM_*` and `WSLENV` itself and refuses those names; on
++//! Windows it adds the others to the pane's `WSLENV`, so a `wsl.exe` program carries them into WSL.
++//!
+ //! `panterm --control <field>...` is a client for shells: it sends the fields to `$PANTERM_CONTROL`
+ //! and prints the reply fields, each ending in NUL, exiting 0 on `ok`, 1 on `error` and 2 when the
+ //! channel is unreachable. `panterm --control-relay` keeps one bridge open for WSL, which cannot
+@@ -70,6 +79,9 @@ struct Meta {
+ 
+ static META: Mutex<BTreeMap<usize, Meta>> = Mutex::new(BTreeMap::new());
+ 
++/// The variables a control `open-tab` or `open-pane` names, held only while it spawns its pane.
++static LAUNCH_ENV: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
++
+ /// A surface as event subscribers last heard of it.
+ struct Seen {
+     kind: &'static str,
+@@ -259,6 +271,25 @@ pub fn start(proxy: EventLoopProxy<EventPayload>) {
+     }
+ }
+ 
++/// What the pane being spawned adds to PanTerm's environment (`ContextManager::create_context`):
++/// the variables a control request named, plus on Windows a `WSLENV` that also names them. Empty
++/// for every pane a control request did not open.
++pub fn launch_env() -> Vec<(String, String)> {
++    #[allow(unused_mut)]
++    let mut env = lock(&LAUNCH_ENV).clone();
++    #[cfg(windows)]
++    if !env.is_empty() {
++        let mut names: Vec<String> = std::env::var("WSLENV")
++            .ok()
++            .filter(|list| !list.is_empty())
++            .into_iter()
++            .collect();
++        names.extend(env.iter().map(|(name, _)| name.clone()));
++        env.push(("WSLENV".into(), names.join(":")));
++    }
++    env
++}
++
+ /// Run `panterm --control <field>...` and return the exit code.
+ pub fn client(fields: &[String]) -> i32 {
+     let reply = std::env::var(CONTROL_ENV)
+@@ -624,21 +655,34 @@ fn exit_code(status: crate::panterm_exit::ChildExitStatus) -> i64 {
+     }
+ }
+ 
+-/// A pane's foreground directory and child pid, which cost system calls.
++/// The directory a pane last reported by OSC 7, as its terminal recorded it.
++fn reported_directory<T: EventListener>(pane: &Context<T>) -> Option<String> {
++    let terminal = pane.terminal.lock();
++    terminal
++        .current_directory
++        .as_ref()
++        .map(|path| path.to_string_lossy().into_owned())
++}
++
++/// A pane's directory (its OSC 7 report, else its foreground process's, which costs system
++/// calls) and child pid.
+ #[cfg(not(windows))]
+ fn pane_process<T: EventListener>(pane: &Context<T>) -> (String, String) {
+     if *pane.main_fd < 0 {
+         return (String::new(), String::new());
+     }
+-    let cwd = teletypewriter::foreground_process_path(*pane.main_fd, pane.shell_pid)
+-        .map(|path| path.to_string_lossy().into_owned())
+-        .unwrap_or_default();
++    let cwd = reported_directory(pane).unwrap_or_else(|| {
++        teletypewriter::foreground_process_path(*pane.main_fd, pane.shell_pid)
++            .map(|path| path.to_string_lossy().into_owned())
++            .unwrap_or_default()
++    });
+     (cwd, pane.shell_pid.to_string())
+ }
+ 
++/// A pane's directory (its OSC 7 report); Windows has no child pid to give.
+ #[cfg(windows)]
+-fn pane_process<T: EventListener>(_pane: &Context<T>) -> (String, String) {
+-    (String::new(), String::new())
++fn pane_process<T: EventListener>(pane: &Context<T>) -> (String, String) {
++    (reported_directory(pane).unwrap_or_default(), String::new())
+ }
+ 
+ /// Every surface, per window: each tab, then its panes in view order. `details` names the panes
+@@ -887,11 +931,12 @@ fn select(screen: &mut Screen<'_>, index: usize, node: Option<NodeId>) {
+     screen.mark_dirty();
+ }
+ 
+-/// Run `open` with the spawn config pointed at `cwd` and `command` (empty: defaults), then
+-/// restore it.
++/// Run `open` with the spawn config pointed at `cwd` and `command` (empty: defaults) and the
++/// pane's `env` held for `launch_env`, then restore both.
+ fn with_launch<'s, R>(
+     screen: &mut Screen<'s>,
+     cwd: &str,
++    env: Vec<(String, String)>,
+     command: &[String],
+     open: impl FnOnce(&mut Screen<'s>) -> R,
+ ) -> R {
+@@ -910,11 +955,43 @@ fn with_launch<'s, R>(
+             config.use_fork = false;
+         }
+     }
++    *lock(&LAUNCH_ENV) = env;
+     let opened = open(screen);
++    lock(&LAUNCH_ENV).clear();
+     screen.context_manager.config = saved;
+     opened
+ }
+ 
++/// Split `n`, `NAME=value` x `n`, and the rest of a launch request into the pane's variables and
++/// the command. An entry's value never appears in an error: it may be a secret.
++fn launch_fields(
++    fields: &[String],
++) -> Result<(Vec<(String, String)>, &[String]), String> {
++    let (count, rest) = fields.split_first().ok_or("missing environment count")?;
++    let count: usize = count
++        .parse()
++        .map_err(|_| format!("bad environment count {count:?}"))?;
++    if count > rest.len() {
++        return Err(format!("environment count {count} exceeds the request"));
++    }
++    let (entries, command) = rest.split_at(count);
++    let env = entries
++        .iter()
++        .map(|entry| {
++            let (name, value) = entry
++                .split_once('=')
++                .filter(|(name, _)| !name.is_empty())
++                .ok_or("an environment entry is not NAME=value")?;
++            let upper = name.to_ascii_uppercase();
++            if upper.starts_with("PANTERM_") || upper == "WSLENV" {
++                return Err(format!("{name} is set by PanTerm"));
++            }
++            Ok((name.to_string(), value.to_string()))
++        })
++        .collect::<Result<Vec<_>, String>>()?;
++    Ok((env, command))
++}
++
+ fn parse_share(ratio: &str) -> Result<f32, String> {
+     match ratio.parse::<f32>() {
+         Ok(share) if share > 0.0 && share < 1.0 => Ok(share.clamp(0.1, 0.9)),
+@@ -933,14 +1010,15 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+                 .flat_map(|record| record_fields(record, &meta))
+                 .collect())
+         }
+-        ("open", [cwd, title, tag, command @ ..]) => {
++        ("open-tab", [cwd, title, tag, launch @ ..]) => {
++            let (env, command) = launch_fields(launch)?;
+             let Router {
+                 routes, clipboard, ..
+             } = &mut *router;
+             let route = focused(routes.values_mut())?;
+             let screen = &mut route.window.screen;
+             let before = screen.context_manager.len();
+-            with_launch(screen, cwd, command, |screen| screen.create_tab(clipboard));
++            with_launch(screen, cwd, env, command, |screen| screen.create_tab(clipboard));
+             if screen.context_manager.len() == before {
+                 screen.resize_top_or_bottom_line(before);
+                 return Err("the tab did not start".into());
+@@ -954,7 +1032,8 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+             remember(router, &[tab, pane], tag, cwd);
+             Ok(vec![tab.to_string(), pane.to_string()])
+         }
+-        ("split", [target, dir, ratio, cwd, tag, command @ ..]) => {
++        ("open-pane", [target, dir, ratio, cwd, tag, launch @ ..]) => {
++            let (env, command) = launch_fields(launch)?;
+             let down = match dir.as_str() {
+                 "right" => false,
+                 "down" => true,
+@@ -974,7 +1053,7 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+             };
+             let screen = &mut route.window.screen;
+             let before = screen.context_manager.current_grid_len();
+-            with_launch(screen, cwd, command, |screen| {
++            with_launch(screen, cwd, env, command, |screen| {
+                 if down {
+                     screen.split_down();
+                 } else {
+@@ -1092,11 +1171,33 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+ 
+ #[cfg(all(test, unix))]
+ mod tests {
+-    use super::{decode, encode, read_frame, write_frame};
++    use super::{decode, encode, launch_fields, read_frame, write_frame};
+     use std::io::Write;
+     use std::os::unix::fs::PermissionsExt;
+     use std::os::unix::net::UnixStream;
+ 
++    #[test]
++    fn launch_fields_split_the_environment_from_the_command() {
++        let fields =
++            |list: &[&str]| list.iter().map(|f| f.to_string()).collect::<Vec<_>>();
++        let request = fields(&["2", "A=1", "B=x=y", "pancode", "--resume"]);
++        let (env, command) = launch_fields(&request).unwrap();
++        assert_eq!(env, [("A".into(), "1".into()), ("B".into(), "x=y".into())]);
++        assert_eq!(command, &request[3..]);
++        let empty = fields(&["0"]);
++        let (env, command) = launch_fields(&empty).unwrap();
++        assert!(env.is_empty() && command.is_empty());
++        let bad: [&[&str]; 5] =
++            [&[], &["x"], &["2", "A=1"], &["1", "=secret"], &["1", "NOVALUE"]];
++        for bad in bad {
++            let message = launch_fields(&fields(bad)).unwrap_err();
++            assert!(!message.contains("secret"), "{message}");
++        }
++        for owned in ["PANTERM_PANE=1", "panterm_control=x", "WslEnv=X"] {
++            assert!(launch_fields(&fields(&["1", owned])).is_err(), "{owned}");
++        }
++    }
++
+     #[test]
+     fn fields_round_trip_and_reject_unterminated_payloads() {
+         let fields: Vec<String> = ["new", "", "a\tb", "pancode", "--cwd", "x y"]
+diff --git a/rio-vt/src/performer/osc.rs b/rio-vt/src/performer/osc.rs
+index b1f70f0..af9bd19 100644
+--- a/rio-vt/src/performer/osc.rs
++++ b/rio-vt/src/performer/osc.rs
+@@ -284,9 +284,13 @@ fn parse_directory_url(param: &[u8]) -> Option<String> {
+     }
+ 
+     // Windows paths arrive as `/C:/...` in both flavors; drop the
+-    // leading slash.
++    // leading slash. A path with no drive is a WSL program's Linux path
++    // and keeps it (PanTerm reports it as the pane's folder).
+     #[cfg(windows)]
+-    let path = path.strip_prefix('/').unwrap_or(path);
++    let path = match path.strip_prefix('/') {
++        Some(rest) if starts_with_drive(rest) => rest,
++        _ => path,
++    };
+ 
+     if !percent_encoded {
+         // The kitty flavor is the path verbatim: `?`, `#` and `%` are
+@@ -300,6 +304,13 @@ fn parse_directory_url(param: &[u8]) -> Option<String> {
+     percent_decode(path)
+ }
+ 
++/// Whether `path` starts with a drive letter and its colon (`C:`).
++#[cfg(windows)]
++fn starts_with_drive(path: &str) -> bool {
++    let bytes = path.as_bytes();
++    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
++}
++
+ /// Whether an OSC 7 host names this machine.
+ ///
+ /// An empty host is this machine by definition (RFC 8089), which is also the
+@@ -947,6 +958,8 @@ mod tests {
+     #[test]
+     fn current_directory_strips_windows_leading_slash() {
+         assert_eq!(cwd("file:///C:/Users/user"), Some("C:/Users/user".into()));
++        // A WSL program's Linux path keeps its root.
++        assert_eq!(cwd("file://host/home/user"), Some("/home/user".into()));
+     }
+ 
+     #[cfg(unix)]

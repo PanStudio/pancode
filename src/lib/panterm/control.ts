@@ -17,11 +17,10 @@ import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
 import { createConnection } from "node:net";
-import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 import { readBoundedFileSync } from "../../core/bounded-file.js";
 import { terminalHost } from "../../core/terminal-host.js";
-import { resolvePancodeDirs, xdgBaseDir } from "../../core/xdg.js";
+import { resolvePancodeDirs } from "../../core/xdg.js";
 import { statOrNull } from "../programs/paths.js";
 import { findExecutableOnPath } from "../programs/resolve.js";
 import { deriveWslMountRoot, findPanterm, resolveWindowsPantermLocation } from "./config.js";
@@ -57,7 +56,7 @@ const RECORD_FIELDS = 9;
 const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
 // The channel belongs to the PanTerm process, so a missing one means that PanTerm has exited.
 const CHANNEL_GONE = "PanTerm is no longer running";
-const OUTDATED = "the running PanTerm predates control v2; restart PanTerm to load the installed one";
+const OUTDATED = "the running PanTerm is older than this PanCode; restart PanTerm to load the installed one";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 const NUL_BYTE = Buffer.from([0]);
 
@@ -279,16 +278,6 @@ interface WslManifestResolution {
 	readonly binary: string | null;
 }
 
-function resolveWslStateDir(env: NodeJS.ProcessEnv): string {
-	const stateDir = env.PANCODE_STATE_DIR?.trim();
-	if (stateDir) return stateDir;
-	const pancodeHome = env.PANCODE_HOME?.trim();
-	if (pancodeHome) return join(pancodeHome, "state");
-	if (env === process.env) return resolvePancodeDirs().state;
-	const home = env.HOME?.trim() || homedir();
-	return join(xdgBaseDir(env.XDG_STATE_HOME, join(home, ".local", "state")), "pancode");
-}
-
 function existingNonEmptyFile(filePath: string): string | null {
 	const stat = statOrNull(filePath);
 	return stat?.isFile() && stat.size > 0 ? filePath : null;
@@ -296,7 +285,7 @@ function existingNonEmptyFile(filePath: string): string | null {
 
 /** The panterm.exe the state dir's Windows launcher manifest names, read without probing Windows. */
 export function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestResolution {
-	const manifestPath = join(resolveWslStateDir(env), "gui", "background", "windows.json");
+	const manifestPath = join(resolvePancodeDirs().state, "gui", "background", "windows.json");
 	let raw: string;
 	try {
 		raw = readBoundedFileSync(
@@ -719,8 +708,11 @@ export async function listPantermTabs(options: PantermControlOptions = {}): Prom
 	return reply.ok ? reply.value : null;
 }
 
-function launchFields(input: { readonly program?: string; readonly args?: ReadonlyArray<string> }): string[] {
-	return input.program !== undefined && input.program.length > 0 ? [input.program, ...(input.args ?? [])] : [];
+/** `n`, `NAME=value` x `n`, then the program and its arguments, as `open-tab` and `open-pane` end. */
+function launchFields(input: PantermOpenTabRequest | PantermSplitRequest): string[] {
+	const env = Object.entries(input.env ?? {}).map(([name, value]) => `${name}=${value}`);
+	const command = input.program !== undefined && input.program.length > 0 ? [input.program, ...(input.args ?? [])] : [];
+	return [String(env.length), ...env, ...command];
 }
 
 /** Open a tab in the focused PanTerm window; answers the tab's id and its first pane's. */
@@ -729,7 +721,7 @@ export async function openPantermTab(
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult<{ tabId: string; paneId: string }>> {
 	const reply = await sendPantermControl(
-		["open", input.cwd ?? "", input.title ?? "", input.tag ?? "", ...launchFields(input)],
+		["open-tab", input.cwd ?? "", input.title ?? "", input.tag ?? "", ...launchFields(input)],
 		options,
 	);
 	if (!reply.ok) return reply;
@@ -745,7 +737,7 @@ export async function splitPantermPane(
 ): Promise<PantermControlResult<{ paneId: string }>> {
 	const reply = await sendPantermControl(
 		[
-			"split",
+			"open-pane",
 			input.target?.trim() ?? "",
 			input.direction,
 			input.ratio !== undefined ? String(input.ratio) : "",
