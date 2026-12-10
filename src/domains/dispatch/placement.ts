@@ -8,6 +8,7 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
+import { buildRouteLayer, overlayRouteLayer } from "../../core/route-layers.js";
 import { agentRole, type RoleWant, resolveRoute } from "../../core/routes.js";
 import type { FleetRegistry } from "../scheduling/cluster.js";
 import type { DispatchHostPlacement } from "./bundle-types.js";
@@ -85,15 +86,18 @@ function resolveDispatchHosts(
 	if (req.hosts !== undefined && req.hosts.length > 0) {
 		return req.hosts.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
 	}
+	const fallbackSession = sessionFleetHost(req.ownerSessionId ?? sessionId, settings);
 	if (settings) {
-		const layers = dispatchRouteLayers({ agentId: req.agentId }, settings);
+		let layers = dispatchRouteLayers({ agentId: req.agentId }, settings);
+		if (fallbackSession !== null && !layers.some((layer) => layer.scope === "session")) {
+			layers = overlayRouteLayer(layers, buildRouteLayer("session", { agents: { host: fallbackSession } }));
+		}
 		const resolution = resolveRoute(agentRole(req.agentId, wants), {
 			layers,
 			unusable: () => null,
 		});
 		if (resolution.hosts.length > 0) return [...resolution.hosts];
 	}
-	const fallbackSession = sessionFleetHost(req.ownerSessionId ?? sessionId, settings);
 	return fallbackSession !== null ? [fallbackSession] : [];
 }
 
