@@ -26,6 +26,7 @@ const SOURCE: Record<SettingControl["source"], string> = {
 	user: "Your settings",
 	project: "Project file",
 	"project.local": "Local project file",
+	thread: "Thread config",
 	cli: "Command line",
 };
 export const sourceLabel = (source: SettingControl["source"]) => SOURCE[source];

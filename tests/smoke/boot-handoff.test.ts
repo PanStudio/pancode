@@ -79,9 +79,8 @@ connections:
     url: ${endpoint}
     defaultModel: handoff-model
     lifecycle: user-managed
-chat:
-  connection: handoff-local
-  model: handoff-model
+routes:
+  main: handoff-local/handoff-model
 `,
 	);
 	const renderTrace = join(home.dir, "render.jsonl");

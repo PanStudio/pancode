@@ -57,6 +57,7 @@ export const SETTING_SOURCE_LABELS: Record<SettingRow["source"], string> = {
 	user: "User",
 	project: "Project",
 	"project.local": "Project local",
+	thread: "Thread",
 	cli: "Command line",
 };
 

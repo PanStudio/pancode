@@ -14761,7 +14761,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_issues_keyboard_layers_183ac0ac"
+									"$ref": "#/components/schemas/Object_issues_keyboard_layers_5352217a"
 								}
 							}
 						},
@@ -14935,7 +14935,7 @@
 														"type": "string"
 													},
 													"source": {
-														"$ref": "#/components/schemas/Union_aebda74a"
+														"$ref": "#/components/schemas/Union_945e5ffe"
 													},
 													"access": {
 														"anyOf": [
@@ -15228,7 +15228,7 @@
 																"type": "string"
 															},
 															"source": {
-																"$ref": "#/components/schemas/Union_aebda74a"
+																"$ref": "#/components/schemas/Union_945e5ffe"
 															},
 															"access": {
 																"anyOf": [
@@ -30598,7 +30598,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Union_48e6ea6c"
+									"$ref": "#/components/schemas/Union_d991c4b8"
 								}
 							}
 						},
@@ -30693,7 +30693,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Union_48e6ea6c"
+									"$ref": "#/components/schemas/Union_d991c4b8"
 								}
 							}
 						},
@@ -32012,12 +32012,6 @@
 					"$ref": "#/components/schemas/Object_apiEquivalent_contributions_display_f4fff23a"
 				}
 			},
-			"Array_296ec6ce": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_key_redacted_source_ae20a397"
-				}
-			},
 			"Array_2c1edd69": {
 				"type": "array",
 				"items": {
@@ -32108,6 +32102,12 @@
 				},
 				"maxItems": 256
 			},
+			"Array_4b52ab6a": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_key_redacted_source_7bb33069"
+				}
+			},
 			"Array_4b5bc381": {
 				"type": "array",
 				"items": {
@@ -32143,12 +32143,6 @@
 					"maxLength": 1024
 				},
 				"maxItems": 5
-			},
-			"Array_541b9459": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_kind_message_origin_b279b57c"
-				}
 			},
 			"Array_5476b752": {
 				"type": "array",
@@ -32377,6 +32371,12 @@
 					"const": "duck"
 				},
 				"maxItems": 1
+			},
+			"Array_a00909c9": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_kind_message_origin_80f0c9b2"
+				}
 			},
 			"Array_a1eda968": {
 				"type": "array",
@@ -32628,10 +32628,10 @@
 				},
 				"maxItems": 16
 			},
-			"Array_ea04312e": {
+			"Array_ed09336c": {
 				"type": "array",
 				"items": {
-					"$ref": "#/components/schemas/Object_origin_path_present_1faa671d"
+					"$ref": "#/components/schemas/Object_origin_path_present_9965999d"
 				}
 			},
 			"Array_f106b895": {
@@ -35171,7 +35171,7 @@
 										"type": "string"
 									},
 									"operation": {
-										"$ref": "#/components/schemas/Union_48e6ea6c"
+										"$ref": "#/components/schemas/Union_d991c4b8"
 									}
 								}
 							}
@@ -38047,14 +38047,6 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_cancellable_finishedAt_id_461e6b90": {
-				"type": "object",
-				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt", "result"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_5e2eda0f"
-				},
-				"additionalProperties": false
-			},
 			"Object_cancellable_finishedAt_id_7631365d": {
 				"type": "object",
 				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt"],
@@ -38068,6 +38060,14 @@
 				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt", "problem"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_a01173e8"
+				},
+				"additionalProperties": false
+			},
+			"Object_cancellable_finishedAt_id_d54a0814": {
+				"type": "object",
+				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt", "result"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_b384a615"
 				},
 				"additionalProperties": false
 			},
@@ -38891,11 +38891,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_connections_exitCode_id_efb6f54b": {
+			"Object_connections_exitCode_id_a3a16803": {
 				"type": "object",
 				"required": ["kind", "id", "message", "exitCode", "connections"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_b36d5585"
+					"$ref": "#/components/schemas/Shape_d84799bb"
 				},
 				"additionalProperties": false
 			},
@@ -40226,11 +40226,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_issues_keyboard_layers_183ac0ac": {
+			"Object_issues_keyboard_layers_5352217a": {
 				"type": "object",
 				"required": ["rows", "layers", "issues"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_7aef982b"
+					"$ref": "#/components/schemas/Shape_f4139ed7"
 				},
 				"additionalProperties": false
 			},
@@ -40250,11 +40250,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_key_redacted_source_ae20a397": {
+			"Object_key_redacted_source_7bb33069": {
 				"type": "object",
 				"required": ["key", "source", "value", "redacted"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_c6011c76"
+					"$ref": "#/components/schemas/Shape_3163bcd6"
 				},
 				"additionalProperties": false
 			},
@@ -40374,12 +40374,12 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_kind_message_origin_b279b57c": {
+			"Object_kind_message_origin_80f0c9b2": {
 				"type": "object",
 				"required": ["origin", "path", "kind", "message"],
 				"properties": {
 					"origin": {
-						"$ref": "#/components/schemas/Union_aebda74a"
+						"$ref": "#/components/schemas/Union_945e5ffe"
 					},
 					"path": {
 						"type": "string"
@@ -41029,12 +41029,12 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_origin_path_present_1faa671d": {
+			"Object_origin_path_present_9965999d": {
 				"type": "object",
 				"required": ["origin", "path", "present"],
 				"properties": {
 					"origin": {
-						"$ref": "#/components/schemas/Union_aebda74a"
+						"$ref": "#/components/schemas/Union_945e5ffe"
 					},
 					"path": {
 						"type": "string"
@@ -43576,6 +43576,20 @@
 					"enum": ["authoritative", "advisory", "admission", "none"]
 				}
 			},
+			"Shape_3163bcd6": {
+				"key": {
+					"type": "string"
+				},
+				"source": {
+					"$ref": "#/components/schemas/Union_945e5ffe"
+				},
+				"value": {
+					"$ref": "#/components/schemas/Union_ffe49639"
+				},
+				"redacted": {
+					"type": "boolean"
+				}
+			},
 			"Shape_34124a32": {
 				"currency": {
 					"type": "string",
@@ -44253,38 +44267,6 @@
 					"type": "string"
 				}
 			},
-			"Shape_5e2eda0f": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"kind": {
-					"type": "string"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"cancellable": {
-					"type": "boolean"
-				},
-				"startedAt": {
-					"type": "string"
-				},
-				"progress": {
-					"$ref": "#/components/schemas/Array_62d9e6ab"
-				},
-				"status": {
-					"type": "string",
-					"const": "succeeded"
-				},
-				"finishedAt": {
-					"type": "string"
-				},
-				"result": {
-					"$ref": "#/components/schemas/Union_ff761fe8"
-				}
-			},
 			"Shape_5fba29f6": {
 				"type": {
 					"type": "string",
@@ -44582,20 +44564,6 @@
 				},
 				"display": {
 					"type": "string"
-				}
-			},
-			"Shape_7aef982b": {
-				"keyboard": {
-					"$ref": "#/components/schemas/Union_63694d3b"
-				},
-				"rows": {
-					"$ref": "#/components/schemas/Array_296ec6ce"
-				},
-				"layers": {
-					"$ref": "#/components/schemas/Array_ea04312e"
-				},
-				"issues": {
-					"$ref": "#/components/schemas/Array_541b9459"
 				}
 			},
 			"Shape_7c21800d": {
@@ -45362,30 +45330,36 @@
 					"$ref": "#/components/schemas/Union_2addd1d9"
 				}
 			},
-			"Shape_b36d5585": {
-				"kind": {
-					"type": "string",
-					"const": "connections"
-				},
+			"Shape_b384a615": {
 				"id": {
 					"type": "string",
 					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 				},
-				"message": {
+				"kind": {
 					"type": "string"
 				},
-				"exitCode": {
-					"type": "number",
-					"const": 0
+				"revision": {
+					"type": "integer",
+					"minimum": 1
 				},
-				"connections": {
-					"$ref": "#/components/schemas/Object_connections_truncated_12012689"
+				"cancellable": {
+					"type": "boolean"
 				},
-				"probe": {
-					"$ref": "#/components/schemas/Object_component_connectionId_healthy_680b3dda"
+				"startedAt": {
+					"type": "string"
 				},
-				"settings": {
-					"$ref": "#/components/schemas/Object_issues_keyboard_layers_183ac0ac"
+				"progress": {
+					"$ref": "#/components/schemas/Array_62d9e6ab"
+				},
+				"status": {
+					"type": "string",
+					"const": "succeeded"
+				},
+				"finishedAt": {
+					"type": "string"
+				},
+				"result": {
+					"$ref": "#/components/schemas/Union_2ef17c66"
 				}
 			},
 			"Shape_b46e3d08": {
@@ -45931,20 +45905,6 @@
 					"maxLength": 1024
 				}
 			},
-			"Shape_c6011c76": {
-				"key": {
-					"type": "string"
-				},
-				"source": {
-					"$ref": "#/components/schemas/Union_aebda74a"
-				},
-				"value": {
-					"$ref": "#/components/schemas/Union_ffe49639"
-				},
-				"redacted": {
-					"type": "boolean"
-				}
-			},
 			"Shape_c63f9b87": {
 				"id": {
 					"type": "string",
@@ -46192,6 +46152,32 @@
 			"Shape_d834e80a": {
 				"amount": {
 					"$ref": "#/components/schemas/Union_0448f918"
+				}
+			},
+			"Shape_d84799bb": {
+				"kind": {
+					"type": "string",
+					"const": "connections"
+				},
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"message": {
+					"type": "string"
+				},
+				"exitCode": {
+					"type": "number",
+					"const": 0
+				},
+				"connections": {
+					"$ref": "#/components/schemas/Object_connections_truncated_12012689"
+				},
+				"probe": {
+					"$ref": "#/components/schemas/Object_component_connectionId_healthy_680b3dda"
+				},
+				"settings": {
+					"$ref": "#/components/schemas/Object_issues_keyboard_layers_5352217a"
 				}
 			},
 			"Shape_da38f746": {
@@ -46817,6 +46803,20 @@
 				"objects": {
 					"type": "integer",
 					"minimum": 0
+				}
+			},
+			"Shape_f4139ed7": {
+				"keyboard": {
+					"$ref": "#/components/schemas/Union_63694d3b"
+				},
+				"rows": {
+					"$ref": "#/components/schemas/Array_4b52ab6a"
+				},
+				"layers": {
+					"$ref": "#/components/schemas/Array_ed09336c"
+				},
+				"issues": {
+					"$ref": "#/components/schemas/Array_a00909c9"
 				}
 			},
 			"Shape_fa4ddc88": {
@@ -48443,6 +48443,19 @@
 					}
 				]
 			},
+			"Union_2ef17c66": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_id_message_304430bd"
+					},
+					{
+						"$ref": "#/components/schemas/Object_connections_exitCode_id_a3a16803"
+					},
+					{
+						"$ref": "#/components/schemas/Object_exitCode_id_kind_9f278733"
+					}
+				]
+			},
 			"Union_2f4b4e0c": {
 				"anyOf": [
 					{
@@ -48803,22 +48816,6 @@
 					},
 					{
 						"$ref": "#/components/schemas/Object_amount_d5cd2e22"
-					}
-				]
-			},
-			"Union_48e6ea6c": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_cancellable_id_kind_c46729e0"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_461e6b90"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_848d82d7"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_7631365d"
 					}
 				]
 			},
@@ -49670,6 +49667,34 @@
 					}
 				]
 			},
+			"Union_945e5ffe": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "built-in"
+					},
+					{
+						"type": "string",
+						"const": "user"
+					},
+					{
+						"type": "string",
+						"const": "project"
+					},
+					{
+						"type": "string",
+						"const": "project.local"
+					},
+					{
+						"type": "string",
+						"const": "thread"
+					},
+					{
+						"type": "string",
+						"const": "cli"
+					}
+				]
+			},
 			"Union_963e21ff": {
 				"anyOf": [
 					{
@@ -49996,30 +50021,6 @@
 					{
 						"type": "string",
 						"const": "main_turn"
-					}
-				]
-			},
-			"Union_aebda74a": {
-				"anyOf": [
-					{
-						"type": "string",
-						"const": "built-in"
-					},
-					{
-						"type": "string",
-						"const": "user"
-					},
-					{
-						"type": "string",
-						"const": "project"
-					},
-					{
-						"type": "string",
-						"const": "project.local"
-					},
-					{
-						"type": "string",
-						"const": "cli"
 					}
 				]
 			},
@@ -50493,6 +50494,22 @@
 					}
 				]
 			},
+			"Union_d991c4b8": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_cancellable_id_kind_c46729e0"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_d54a0814"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_848d82d7"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_7631365d"
+					}
+				]
+			},
 			"Union_d99d9842": {
 				"anyOf": [
 					{
@@ -50917,19 +50934,6 @@
 					},
 					{
 						"$ref": "#/components/schemas/Array_b16fb7e5"
-					}
-				]
-			},
-			"Union_ff761fe8": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_id_message_304430bd"
-					},
-					{
-						"$ref": "#/components/schemas/Object_connections_exitCode_id_efb6f54b"
-					},
-					{
-						"$ref": "#/components/schemas/Object_exitCode_id_kind_9f278733"
 					}
 				]
 			},
