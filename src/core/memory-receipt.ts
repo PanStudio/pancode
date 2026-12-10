@@ -8,14 +8,14 @@ import { isRecord } from "./type-guards.js";
  * compaction offer, and the session ledger validates the copy a compaction summary entry carries.
  */
 
-/** The most observation batches one session keeps, so the most one receipt can name. */
+/** Maximum source substitutions named by one compaction receipt. */
 export const OBSERVATION_MAX_BATCHES = 64;
 
 export function isMemoryId(value: unknown): value is string {
 	return typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/u.test(value);
 }
 
-export function isMemoryDigest(value: unknown): value is string {
+function isMemoryDigest(value: unknown): value is string {
 	return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
 }
 
