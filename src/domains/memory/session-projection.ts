@@ -17,7 +17,6 @@ interface MemorySessionProjection {
 	sessionId: string;
 	pinned: string | null;
 	entries: readonly SessionEntry[];
-	active: readonly SessionEntry[];
 	lesson: ReturnType<typeof completedLessonSource>;
 	observation: {
 		checkpoint: ReturnType<typeof observationCheckpoint>;
@@ -35,6 +34,7 @@ function observationProjection() {
 			entries.length >= previous.entries.length &&
 			previous.entries.every((entry, i) => entry === entries[i])
 		) {
+			if (entries.length === previous.entries.length) return previous.units;
 			// A later result can close the final pending call. Only that unit needs its old entries again.
 			const start =
 				last && !last.complete
@@ -74,7 +74,6 @@ export function createMemorySessionProjection(
 				sessionId: meta.id,
 				pinned,
 				entries,
-				active,
 				get lesson() {
 					if (lesson === undefined) lesson = completedLessonSource(active, meta.cwd);
 					return lesson;

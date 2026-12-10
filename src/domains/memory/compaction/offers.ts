@@ -219,10 +219,11 @@ export function createFoldOffers(
 			let last = -1;
 			for (const ref of refs) {
 				const i = positions.get(ref);
-				const entry = i === undefined ? undefined : slice[i];
-				if (entry && i !== undefined) {
+				if (i === undefined) continue;
+				const entry = slice[i];
+				if (entry) {
 					part.push(entry);
-					last = i;
+					if (i > last) last = i;
 				}
 			}
 			return serializeConversation(part, {
