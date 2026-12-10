@@ -9,6 +9,8 @@ export interface MachineTurnRequest {
 	jobId: string;
 	executionId: string;
 	text: string;
+	/** What the session titler reads in place of `text`; empty leaves the title alone. */
+	titleText?: string;
 	origin: string;
 	/** The text is the operator's own (an operator-created loop's task), so the safety judge may read it. */
 	operatorAuthored?: boolean;

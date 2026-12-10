@@ -164,7 +164,8 @@ function appendSubmittedTurn(
 	if (options.requestContinuation !== true) {
 		loop.operatorTurnsBefore = turnIndex + 1;
 		try {
-			loop.semanticTitle.onOperatorTurn(operatorText);
+			// A mail turn with nothing to title (a receipt, a host notice) leaves the title and any call in flight alone.
+			if (options.titleText !== "") loop.semanticTitle.onOperatorTurn(options.titleText ?? operatorText);
 		} catch {
 			// Best-effort semantic titler never costs the submit.
 		}

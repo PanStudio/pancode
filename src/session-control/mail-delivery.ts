@@ -270,6 +270,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				jobId: "mail",
 				executionId: randomUUID(),
 				text: batch.map((delivery) => delivery.text).join("\n\n"),
+				// The rendered mail quotes the sender's session name, which the titler would take for this session's.
+				titleText: batch.flatMap((delivery) => delivery.subject ?? []).join("\n"),
 				origin,
 				sessionId: owner,
 				signal: controller.signal,

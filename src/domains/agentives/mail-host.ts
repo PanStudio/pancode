@@ -91,6 +91,8 @@ export interface MailDelivery {
 	urgent: boolean;
 	/** The held task this delivery starts, `assigner\ntaskId`. */
 	task?: string;
+	/** What the mail is about, for the session title: a task's title or a message's text. A receipt or notice has none. */
+	subject?: string;
 }
 
 export interface MailHost extends AgentCommsOps {
@@ -419,6 +421,11 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 			origin: `mail from ${shortId(envelope.from)}${name === undefined ? "" : ` (${name})`}`,
 			urgent: envelope.urgent === true,
 			...(task === undefined ? {} : { task }),
+			...(envelope.kind === "task.assign"
+				? { subject: envelope.body.title }
+				: envelope.kind === "task.status"
+					? {}
+					: { subject: envelope.body.text }),
 		});
 	};
 

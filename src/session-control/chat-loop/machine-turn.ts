@@ -129,6 +129,7 @@ export function createChatLoopMachineTurn(
 				origin: request.origin,
 				...(request.operatorAuthored === true ? { operatorAuthored: true } : {}),
 				...(request.constraints === undefined ? {} : { constraints: request.constraints }),
+				...(request.titleText === undefined ? {} : { titleText: request.titleText }),
 				isAdmissionCurrent: current,
 				machineTurn: {
 					preparationToken: token,
