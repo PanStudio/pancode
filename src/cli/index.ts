@@ -114,10 +114,9 @@ Project and hub:
   pancode <verb> [--json]      a verb an installed extension declares; built-in names always win
 
 Interactive options:
-  --resume, -r [id]  --continue, -c  --fork  --session-file <path>
+  --resume, -r [id]  --continue, -c  --fork  --session-file <path>  --no-context-files, -nc
   --autonomy default|yolo  --allow-tools|--deny-tools|--delegate-tools <names>  --max-context-tokens <N>
   --route <role=target>  --routes <set>  --model <ref>  --thinking <level>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
-  --no-context-files, -nc
 
 Run 'pancode <command> --help' for one command, 'pancode --help --all' for every command path.
 `;
