@@ -518,7 +518,6 @@ async function runHistoryDeterministicStage(
 		for (const record of repoRecords) {
 			if (
 				record.approved ||
-				record.rejectedAt !== undefined ||
 				(record.regressions?.length ?? 0) > 0 ||
 				record.supersedes !== undefined ||
 				operatorDecided(record)
@@ -932,7 +931,7 @@ function classifySliceForModel(input: {
 			const parsed = parseSourceEvidenceRef(ref);
 			if (parsed !== null) coveredSourcePaths.add(parsed.path);
 		}
-		if (!record.approved && record.rejectedAt === undefined && record.claim?.kind === "source") {
+		if (!record.approved && record.claim?.kind === "source") {
 			unapprovedSourceNotes += 1;
 		}
 	}

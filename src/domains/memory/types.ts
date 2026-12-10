@@ -168,6 +168,7 @@ export interface MemoryRecord {
 	expiresAt?: string;
 	regressions?: string[];
 	approved: boolean;
+	/** Removed under D4; kept in type until mem-surf/mem-tiers drop readers. */
 	rejectedAt?: string;
 	/** Preferred repository applicability for `repo` records. */
 	repository?: MemoryRepositoryIdentity;
@@ -195,7 +196,7 @@ export interface MemoryStoreFile {
 	records: MemoryRecord[];
 }
 
-export type MemoryStatus = "proposed" | "approved" | "rejected";
+export type MemoryStatus = "proposed" | "approved";
 
 export interface MemoryValidationIssue {
 	path: string;
@@ -209,6 +210,8 @@ export type MemoryRecordValidationResult =
 export interface MemoryProposalResult {
 	record: MemoryRecord;
 	created: boolean;
+	/** Set when capture was refused by a forget tombstone. */
+	refused?: string;
 }
 
 export interface MemoryRetrievalOptions {
@@ -220,4 +223,6 @@ export interface MemoryRetrievalOptions {
 	activeRuntime?: MemoryRuntimeIdentity | null;
 	/** Missing or unknown identity excludes every agent-scoped record. */
 	activeAgent?: MemoryAgentIdentity | null;
+	/** Evaluation timestamp for `expiresAt` eligibility checks. */
+	now?: Date;
 }

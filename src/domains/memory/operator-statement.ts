@@ -10,8 +10,18 @@
  */
 import { randomBytes } from "node:crypto";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
+import {
+	appendMemoryDecisionUnlocked,
+	type ForgetOutcome,
+	forgetMemory,
+	forgetTextKey,
+	type MemoryDecisionBy,
+	readMemoryDecisions,
+	undoForget,
+} from "./forget.js";
 import { canonicalMemoryRepositoryIdentity, cloneMemoryRecord } from "./operations.js";
-import { mutateMemoryRecords } from "./store.js";
+import { memoryRevision } from "./promotion.js";
+import { loadMemoryRecords, mutateMemoryRecords } from "./store.js";
 import type { TaskMemoryModelClient } from "./task-memory-policy.js";
 import { type MemoryRecord, OPERATOR_STATED_KINDS, type OperatorStatedKind } from "./types.js";
 
@@ -245,6 +255,8 @@ interface OperatorStatementInput {
 	/** The workspace a project statement belongs to. */
 	cwd: string;
 	sessionId: string | null;
+	/** Optional ISO expiry timestamp (e.g. `/remember --for 7d`). */
+	expiresAt?: string;
 	now?: Date;
 }
 
@@ -262,18 +274,23 @@ function applicableTo(record: MemoryRecord, repositoryKey: string | null): boole
 /**
  * Store a statement as operator-approved memory. The same words already stated
  * here (global, or this project) update that record in place, moving it to the
- * new scope and kind, instead of adding a second copy.
+ * new scope and kind, instead of adding a second copy. Restating a forgotten
+ * memory lifts its tombstone: the operator's words always win.
  */
 export async function rememberOperatorStatement(
 	dataDir: string,
 	input: OperatorStatementInput,
 ): Promise<OperatorStatementWrite> {
 	const now = (input.now ?? new Date()).toISOString();
+	if (input.expiresAt !== undefined && (input.expiresAt.length === 0 || !Number.isFinite(Date.parse(input.expiresAt)))) {
+		throw new Error(`invalid expiresAt timestamp: ${input.expiresAt}`);
+	}
 	const identity = canonicalMemoryRepositoryIdentity(input.cwd);
 	if (input.scope === "project" && identity === null)
 		throw new Error(`no project identity for ${input.cwd}; say "everywhere" to keep it for all projects`);
 	const normalized = normalizeOperatorStatement(input.text);
-	return mutateMemoryRecords(dataDir, (records) => {
+	const textKey = forgetTextKey(input.text);
+	return mutateMemoryRecords(dataDir, (records, { fold }) => {
 		const index = records.findIndex(
 			(record) =>
 				isOperatorStated(record) &&
@@ -311,25 +328,154 @@ export async function rememberOperatorStatement(
 			statedKind: input.kind,
 			...(input.sessionId === null ? {} : { sourceSessionId: input.sessionId }),
 		};
-		Reflect.deleteProperty(next, "rejectedAt");
+		if (input.expiresAt !== undefined) next.expiresAt = input.expiresAt;
+		else Reflect.deleteProperty(next, "expiresAt");
 		Reflect.deleteProperty(next, "regressions");
 		const updated = previous === null ? [...records, next] : records.map((record, at) => (at === index ? next : record));
-		return { records: updated, result: { record: next, previous } };
+		const liftedKeys = new Set<string>();
+		for (const tombstone of fold.tombstones.values()) {
+			if (tombstone.key === textKey || tombstone.textKey === textKey) {
+				liftedKeys.add(tombstone.key);
+				if (tombstone.textKey !== undefined) liftedKeys.add(tombstone.textKey);
+			}
+		}
+		const beforeWrite =
+			liftedKeys.size > 0
+				? () =>
+						appendMemoryDecisionUnlocked(dataDir, {
+							at: now,
+							by: { actor: "operator", sessionId: input.sessionId, surface: "operator-statement" },
+							op: "lift",
+							items: [...liftedKeys].map((key) => ({ id: next.id, key })),
+							reason: "operator restated forgotten memory",
+						})
+				: undefined;
+		return {
+			records: updated,
+			...(beforeWrite !== undefined ? { beforeWrite } : {}),
+			result: { record: next, previous },
+		};
 	});
 }
 
-/** Undo one write: remove the record it added, or put back the record it replaced. */
+export interface ForgetCandidate {
+	id: string;
+	text: string;
+	kind?: "pin" | "bank" | "note" | "record";
+	revision?: string;
+}
+
+export interface ScoredForgetCandidate<T extends ForgetCandidate = ForgetCandidate> {
+	candidate: T;
+	score: number;
+}
+
+export type ForgetMatchResolution<T extends ForgetCandidate = ForgetCandidate> =
+	| { status: "matched"; match: ScoredForgetCandidate<T> }
+	| { status: "none" }
+	| { status: "ambiguous"; candidates: ScoredForgetCandidate<T>[]; message: string };
+
+const FUZZY_CLEAR_LEAD = 0.2;
+const AMBIGUOUS_CANDIDATE_MAX = 8;
+
+/**
+ * Resolve a typed forget query against candidates (design 4.10). Applies only
+ * when one candidate matches exactly, one matches by containment, or one fuzzy
+ * match is clearly ahead (`>= 0.2` lead); otherwise refuses and lists numbered
+ * candidates.
+ */
+export function resolveForgetCandidate<T extends ForgetCandidate>(
+	query: string,
+	candidates: ReadonlyArray<T>,
+): ForgetMatchResolution<T> {
+	const matches = candidates
+		.map((candidate) => ({ candidate, score: operatorStatementMatch(query, candidate.text) }))
+		.filter((item) => item.score > 0)
+		.sort((left, right) => right.score - left.score || left.candidate.id.localeCompare(right.candidate.id));
+	const [first, second] = matches;
+	if (first === undefined) return { status: "none" };
+	const clearWinner =
+		second === undefined ||
+		(first.score >= 2 ? second.score < first.score : first.score - second.score >= FUZZY_CLEAR_LEAD);
+	if (clearWinner) return { status: "matched", match: first };
+	const competing = matches
+		.filter((item) => (first.score >= 2 ? item.score === first.score : first.score - item.score < FUZZY_CLEAR_LEAD))
+		.slice(0, AMBIGUOUS_CANDIDATE_MAX);
+	const listed = competing
+		.map((item, index) => `${index + 1}. [${item.candidate.id}] ${item.candidate.text.replace(/\s+/gu, " ").trim()}`)
+		.join("\n");
+	return {
+		status: "ambiguous",
+		candidates: competing,
+		message: `Multiple memories match "${query.trim()}"; nothing was forgotten. Pick one:\n${listed}`,
+	};
+}
+
+export type ForgetMatchingMemoryResult =
+	| { status: "forgotten"; record: MemoryRecord; outcome: ForgetOutcome }
+	| { status: "none" }
+	| {
+			status: "ambiguous";
+			candidates: ScoredForgetCandidate<ForgetCandidate & { record: MemoryRecord }>[];
+			message: string;
+	  };
+
+/**
+ * Resolve a typed forget query against all applicable durable records (notes
+ * and approved records) for `cwd` and drop the single unambiguous match via
+ * `forgetMemory`. Refuses without writing when multiple candidates compete.
+ */
+export async function forgetMatchingMemory(
+	dataDir: string,
+	text: string,
+	cwd: string,
+	by: MemoryDecisionBy,
+	options?: { purge?: boolean; now?: Date },
+): Promise<ForgetMatchingMemoryResult> {
+	const repositoryKey = canonicalMemoryRepositoryIdentity(cwd)?.key ?? null;
+	const records = (await loadMemoryRecords(dataDir)).filter((record) => applicableTo(record, repositoryKey));
+	const candidates = records.map((record) => ({
+		id: record.id,
+		text: record.lesson,
+		kind: (record.approved ? "record" : "note") as "record" | "note",
+		revision: memoryRevision(record),
+		record,
+	}));
+	const resolved = resolveForgetCandidate(text, candidates);
+	if (resolved.status === "none") return { status: "none" };
+	if (resolved.status === "ambiguous") return resolved;
+	const record = resolved.match.candidate.record;
+	const outcome = await forgetMemory(dataDir, {
+		ids: [record.id],
+		mode: "drop",
+		by,
+		reason: "operator typed forget",
+		expect: { [record.id]: resolved.match.candidate.revision },
+		...(options?.purge === true ? { purge: true } : {}),
+		...(options?.now !== undefined ? { now: options.now } : {}),
+	});
+	if (outcome.dropped.length === 0) return { status: "none" };
+	return { status: "forgotten", record, outcome };
+}
+
+/** Bridge until mem-surf switches to `forgetMemory`/`undoForget`: undo one write through the journal. */
 export async function restoreOperatorStatement(
 	dataDir: string,
 	id: string,
 	previous: MemoryRecord | null,
 ): Promise<boolean> {
+	const by: MemoryDecisionBy = { actor: "operator", sessionId: null, surface: "operator-statement" };
+	if (previous === null) {
+		const outcome = await forgetMemory(dataDir, { ids: [id], mode: "drop", by, reason: "undo remember" });
+		return outcome.dropped.includes(id);
+	}
+	const latest = readMemoryDecisions(dataDir, { recordId: id }).at(-1);
+	if (latest !== undefined && (latest.op === "drop" || latest.op === "reject")) {
+		const undone = await undoForget(dataDir, latest.id, by);
+		if ((undone.restored ?? []).includes(id)) return true;
+	}
 	return mutateMemoryRecords(dataDir, (records) => {
 		const present = records.some((record) => record.id === id);
-		if (previous === null) {
-			if (!present) return { result: false };
-			return { records: records.filter((record) => record.id !== id), result: true };
-		}
 		return {
 			records: present ? records.map((record) => (record.id === id ? previous : record)) : [...records, previous],
 			result: true,
@@ -340,44 +486,26 @@ export async function restoreOperatorStatement(
 interface OperatorRetraction {
 	/** The record as it stood before the retraction. */
 	previous: MemoryRecord;
-	/** False when the record was removed; true when an evidence-backed lesson was rejected instead. */
+	/** False for an operator-stated record; true for an evidence-backed record (dropped with tombstone under D4). */
 	rejected: boolean;
 }
 
-/**
- * Retract the approved memory that best matches a forget request, among the
- * records this workspace's prompt can carry. An operator-stated record is
- * removed; a lesson that came from evidence is rejected, so the same evidence
- * does not propose it again.
- */
+/** Bridge until mem-surf switches to `forgetMatchingMemory`: routes retraction through `forgetMemory`. */
 export async function retractOperatorStatement(
 	dataDir: string,
 	text: string,
 	cwd: string,
 	now: Date = new Date(),
 ): Promise<OperatorRetraction | null> {
-	const repositoryKey = canonicalMemoryRepositoryIdentity(cwd)?.key ?? null;
-	return mutateMemoryRecords<OperatorRetraction | null>(dataDir, (records) => {
-		let best: { record: MemoryRecord; score: number } | null = null;
-		for (const record of records) {
-			if (!record.approved || !applicableTo(record, repositoryKey)) continue;
-			const score = operatorStatementMatch(text, record.lesson) + (isOperatorStated(record) ? 0.01 : 0);
-			if (score > 0.01 && (best === null || score > best.score)) best = { record, score };
-		}
-		if (best === null) return { result: null };
-		const previous = best.record;
-		if (isOperatorStated(previous)) {
-			return { records: records.filter((record) => record !== previous), result: { previous, rejected: false } };
-		}
-		const rejected = cloneMemoryRecord(previous);
-		rejected.approved = false;
-		rejected.rejectedAt = now.toISOString();
-		Reflect.deleteProperty(rejected, "approval");
-		return {
-			records: records.map((record) => (record === previous ? rejected : record)),
-			result: { previous, rejected: true },
-		};
-	});
+	const result = await forgetMatchingMemory(
+		dataDir,
+		text,
+		cwd,
+		{ actor: "operator", sessionId: null, surface: "operator-statement" },
+		{ now },
+	);
+	if (result.status !== "forgotten") return null;
+	return { previous: result.record, rejected: !isOperatorStated(result.record) };
 }
 
 const CLASSIFY_SYSTEM_PROMPT = [

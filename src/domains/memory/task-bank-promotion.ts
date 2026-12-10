@@ -24,7 +24,14 @@ import {
 	simpleInvocation,
 	sourceEvidenceRef,
 } from "./command-evidence.js";
-import { applyMemoryGate, observeMemoryRecord, operatorDecided, reviseMemoryLesson } from "./guardian-gate.js";
+import { findBlockingTombstone, tombstoneRefusalMessage } from "./forget.js";
+import {
+	applyMemoryGate,
+	journalGateVerdicts,
+	observeMemoryRecord,
+	operatorDecided,
+	reviseMemoryLesson,
+} from "./guardian-gate.js";
 import { canonicalMemoryRepositoryIdentity, checkoutPosition, cloneMemoryRecord } from "./operations.js";
 import { memoryClaimKey, memoryRecordFromPromotion } from "./promotion.js";
 import type { MemoryMutationOptions } from "./store.js";
@@ -93,11 +100,18 @@ export async function proposeInjectedTaskMemory(
 	const position = input.observation === "held" ? checkoutPosition(input.cwd) : {};
 	return mutateMemoryRecords(
 		dataDir,
-		(records) => {
+		(records, { fold }) => {
 			const updated = [...records];
 			let changed = false;
 			const at = (input.now ?? new Date()).toISOString();
+			const gateApproved: MemoryRecord[] = [];
+			const gateDemoted: MemoryRecord[] = [];
 			for (const item of prepared) {
+				const blocked = findBlockingTombstone(fold.tombstones, item.record);
+				if (blocked !== null) {
+					result.errors.push(`${item.entry.id}: ${tombstoneRefusalMessage(blocked)}`);
+					continue;
+				}
 				// Claim identity is the claim's repository, kind and body (`memoryClaimKey`):
 				// the same command under another wording is the same record, at a new
 				// revision. A record with no claim keeps the older identity, its id or
@@ -145,7 +159,9 @@ export async function proposeInjectedTaskMemory(
 						},
 						at,
 					);
-					applyMemoryGate(record, at, updated);
+					const verdict = applyMemoryGate(record, at, updated, fold.tombstones);
+					if (verdict === "approve") gateApproved.push(record);
+					else if (verdict === "demote") gateDemoted.push(record);
 				}
 				changed ||= !existing || JSON.stringify(record) !== JSON.stringify(existing);
 				if (existing) updated[updated.indexOf(existing)] = record;
@@ -153,7 +169,8 @@ export async function proposeInjectedTaskMemory(
 				result.records.push(record);
 				result.recordByEntry.set(item.entry.id, record);
 			}
-			return changed ? { records: updated, result } : { result };
+			const beforeWrite = journalGateVerdicts(dataDir, gateApproved, gateDemoted, at, sessionId);
+			return changed ? { records: updated, ...(beforeWrite !== undefined ? { beforeWrite } : {}), result } : { result };
 		},
 		input.writeOptions,
 	);

@@ -55,6 +55,8 @@ export interface MemoryPromptOptions {
 	activeRuntime?: MemoryRuntimeIdentity | null;
 	/** Missing or unknown identity excludes agent-scoped memory. */
 	activeAgent?: MemoryAgentIdentity | null;
+	/** Evaluation timestamp for `expiresAt` eligibility checks. */
+	now?: Date;
 }
 
 /**
@@ -93,6 +95,7 @@ export function inspectMemoryPromptSelection(
 		activeRepository: options.activeRepository ?? null,
 		activeRuntime: options.activeRuntime ?? null,
 		activeAgent: options.activeAgent ?? null,
+		...(options.now !== undefined ? { now: options.now } : {}),
 	};
 	let base: LexicalCandidate[];
 	let gatedOut: string[] = [];
@@ -239,9 +242,9 @@ export function withOperatorSessionNotes(section: string, notes: ReadonlyArray<O
  */
 export type MemoryRecordStanding = "eligible" | "automatic" | "withdrawn" | "deleted";
 
-export function memoryRecordStanding(record: MemoryRecord | undefined): MemoryRecordStanding {
+export function memoryRecordStanding(record: MemoryRecord | undefined, now: Date = new Date()): MemoryRecordStanding {
 	if (record === undefined) return "deleted";
-	if (!memoryRecordEligible(record)) return "withdrawn";
+	if (!memoryRecordEligible(record, now)) return "withdrawn";
 	return operatorDecided(record) ? "eligible" : "automatic";
 }
 
