@@ -185,7 +185,7 @@ function turnMark(turn: TurnState): RailMark {
 	return turn === "waiting" ? "needs" : turn === "live" ? "live" : "idle";
 }
 
-/** A worker row keeps the run's popup identity, so the popup a right press opened survives the merge of the two lists. */
+/** A worker row's popup is keyed by its run, the same key the run inspector it carries uses. */
 function agentTarget(agent: SidebarAgentItem): SidebarRailMenuTarget {
 	return agent.runId !== undefined ? { kind: "run", id: agent.runId } : { kind: "agent", id: agent.address };
 }
