@@ -2498,7 +2498,11 @@ describe("dispatch admission boundary", () => {
 			// A request pinned read-only reaches agy with the mediator told to deny its writes and commands.
 			match(await outcome(request("antigravity", { readOnly: true })), /captured ACP start/u);
 			strictEqual(started.at(-1)?.readOnly, true);
+			// So does a read-only shadow recipe routed there; an internal recipe never does.
+			match(await outcome(request("scout")), /captured ACP start/u);
+			deepStrictEqual([started.at(-1)?.id, started.at(-1)?.readOnly], ["agy-conn", true]);
 			const reached = started.length;
+			match(await outcome(request("context-bootstrap")), /shadow or internal agent 'context-bootstrap' cannot run/u);
 			match(await outcome(request("reviewer")), /'reviewer' is a verification recipe and cannot run on Antigravity/u);
 			fs.chmodSync(geminiDir, 0o777);
 			match(await outcome(request("antigravity")), /is writable by other users/u);
