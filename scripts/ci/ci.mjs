@@ -65,11 +65,29 @@ async function test(directory, { tier, shard, packedInstall } = {}) {
 		: ["core", "gui", "package"];
 	const runPackedInstall = tier ? packedInstall === true : true;
 	const skipped = {};
-	const outcomes = await Promise.allSettled(
-		tiers.map((entry) => runTests(entry, { skipped, ...(shard ? { shard } : {}) })),
-	);
-	for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
-	const counts = Object.fromEntries(outcomes.map((outcome, index) => [tiers[index], outcome.value]));
+	// Each tier already saturates the host's CPUs; running tiers sequentially avoids oversubscribing timers while
+	// sharing one compile cache across them.
+	const compileCache = process.env.NODE_COMPILE_CACHE
+		? null
+		: mkdtempSync(join(tmpdir(), "pancode-node-compile-cache-"));
+	if (compileCache) process.env.NODE_COMPILE_CACHE = compileCache;
+	const counts = {};
+	const failures = [];
+	try {
+		for (const entry of tiers) {
+			try {
+				counts[entry] = await runTests(entry, { skipped, ...(shard ? { shard } : {}) });
+			} catch (error) {
+				failures.push(error instanceof Error ? error.message : String(error));
+			}
+		}
+	} finally {
+		if (compileCache) {
+			delete process.env.NODE_COMPILE_CACHE;
+			rmSync(compileCache, { recursive: true, force: true });
+		}
+	}
+	if (failures.length > 0) throw new Error(failures.join("; "));
 	if (runPackedInstall) {
 		// The tarball installed alone into a fresh prefix, as an npm user gets it.
 		const scratch = mkdtempSync(join(tmpdir(), "pancode-ci-install-"));
