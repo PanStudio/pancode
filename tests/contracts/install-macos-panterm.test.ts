@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	chmodSync,
@@ -36,7 +36,7 @@ function sha256File(path: string): string {
 	return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-function assertNoInternalJargon(res: ReturnType<typeof spawnSync>, label: string): void {
+function assertNoInternalJargon(res: { stdout?: unknown; stderr?: unknown }, label: string): void {
 	const combined = `${String(res.stdout ?? "")}\n${String(res.stderr ?? "")}`;
 	assert.doesNotMatch(combined, /panterm|herdr|\brio\b/i, `${label} leaked internal terminology:\n${combined}`);
 }
@@ -134,6 +134,23 @@ function makeFakeBundle(dir: string, version: string, target: string): string {
 	return out;
 }
 
+let cachedAppAssets: { plist: Buffer; icns: Buffer } | undefined;
+
+function staticAppAssets(dir: string): { plist: Buffer; icns: Buffer } {
+	if (!cachedAppAssets) {
+		const plistPath = join(dir, ".cached-Info.plist");
+		const icnsPath = join(dir, ".cached-PanCode.icns");
+		const plist = spawnSync("python3", ["-BS", RENDER_PLIST_PY, "--min-os", "11.0", "--output", plistPath], {
+			encoding: "utf8",
+		});
+		assert.equal(plist.status, 0, plist.stderr);
+		const icns = spawnSync("python3", ["-BS", MAKE_ICNS_PY, "--output", icnsPath], { encoding: "utf8" });
+		assert.equal(icns.status, 0, icns.stderr);
+		cachedAppAssets = { plist: readFileSync(plistPath), icns: readFileSync(icnsPath) };
+	}
+	return cachedAppAssets;
+}
+
 function makeFakePantermArchive(
 	dir: string,
 	version: string,
@@ -152,16 +169,9 @@ function makeFakePantermArchive(
 	mkdirSync(join(app, "Contents/Frameworks/Dummy.framework/Versions/A"), { recursive: true });
 	symlinkSync("A", join(app, "Contents/Frameworks/Dummy.framework/Versions/Current"));
 
-	const plist = spawnSync(
-		"python3",
-		["-BS", RENDER_PLIST_PY, "--min-os", "11.0", "--output", join(app, "Contents/Info.plist")],
-		{ encoding: "utf8" },
-	);
-	assert.equal(plist.status, 0, plist.stderr);
-	const icns = spawnSync("python3", ["-BS", MAKE_ICNS_PY, "--output", join(app, "Contents/Resources/PanCode.icns")], {
-		encoding: "utf8",
-	});
-	assert.equal(icns.status, 0, icns.stderr);
+	const assets = staticAppAssets(dir);
+	writeFileSync(join(app, "Contents/Info.plist"), assets.plist);
+	writeFileSync(join(app, "Contents/Resources/PanCode.icns"), assets.icns);
 	writeFileSync(join(app, "Contents/PkgInfo"), "APPL????");
 	writeFileSync(join(app, "Contents/_CodeSignature/CodeResources"), "<plist/>\n");
 	const defaultCpu = target === "darwin-x64" ? CPU_TYPE_X86_64 : CPU_TYPE_ARM64;
@@ -170,7 +180,7 @@ function makeFakePantermArchive(
 	writeFileSync(binPath, binBytes, { mode: 0o755 });
 	chmodSync(binPath, 0o755);
 
-	const out = join(dir, `panterm-${version}-${target}.tar.gz`);
+	const out = join(dir, `panterm-${version}-${target}-${payloadSeed}.tar.gz`);
 	const pack = spawnSync("python3", ["-BS", PACK_APP_PY, "--app", app, "--output", out], { encoding: "utf8" });
 	assert.equal(pack.status, 0, pack.stderr);
 	return { archive: out, binarySha256: createHash("sha256").update(binBytes).digest("hex") };
@@ -230,7 +240,30 @@ function runInstall(args: string[], env: Record<string, string>, prependPath?: s
 	});
 }
 
-describe("install.sh macOS PanTerm provisioning", () => {
+function runInstallAsync(
+	args: string[],
+	env: Record<string, string>,
+	prependPath?: string,
+): Promise<{ status: number | null; stdout: string; stderr: string }> {
+	const basePath = process.env.PATH ?? "/usr/bin:/bin";
+	return new Promise((resolve) => {
+		execFile(
+			"sh",
+			[INSTALL_SH, ...args],
+			{
+				env: { PATH: prependPath ? `${prependPath}:${basePath}` : basePath, ...env },
+				encoding: "utf8",
+				maxBuffer: 8 * 1024 * 1024,
+			},
+			(error, stdout, stderr) => {
+				const code = error && typeof error.code === "number" ? error.code : error ? 1 : 0;
+				resolve({ status: code, stdout, stderr });
+			},
+		);
+	});
+}
+
+describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 	it("silently installs hidden PanTerm.app under <data>/tools/panterm/<version>/bundle.noindex, checks fileSha256 on reuse, protects unowned version dirs without --force, runs before --gui, and resolves via findPanterm", (t) => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-install-mac-pt-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -454,7 +487,7 @@ describe("install.sh macOS PanTerm provisioning", () => {
 		assert.deepEqual(guiCalls, [{ args: ["gui", "background", "install", "--json"], pantermPresent: true }]);
 	});
 
-	it("validates SHA256SUMS, pre-0.9.9 skips, darwin-x64, universal fat Mach-O, wrong cputype, disallowed PAX xattrs, and chained escaping symlinks", (t) => {
+	it("validates SHA256SUMS, pre-0.9.9 skips, darwin-x64, universal fat Mach-O, wrong cputype, disallowed PAX xattrs, and chained escaping symlinks", async (t) => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-install-mac-pt-edge-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
 		const darwinArmBin = makeFakeDarwinBin(root, "arm64");
@@ -463,6 +496,24 @@ describe("install.sh macOS PanTerm provisioning", () => {
 		const bundle099 = makeFakeBundle(root, "0.9.9", target);
 		const bundle098 = makeFakeBundle(root, "0.9.8", target);
 		const panterm = makeFakePantermArchive(root, "0.5.32-1", target, "edge");
+		const homeBad = join(root, "home-bad");
+		mkdirSync(homeBad, { recursive: true });
+		const runEdge = (slug: string, sourceArgs: string[], extraEnv: Record<string, string> = {}, bin = darwinArmBin) =>
+			runInstallAsync(
+				[
+					...sourceArgs,
+					"--install-dir",
+					join(root, `install-${slug}`),
+					"--bin-dir",
+					join(root, `bin-${slug}`),
+					"--yes",
+					"--no-gui",
+					"--no-post-install",
+					"--no-modify-path",
+				],
+				{ HOME: homeBad, PANCODE_DATA_DIR: join(root, `data-${slug}`), ...extraEnv },
+				bin,
+			);
 
 		// 1. Tampered SHA256SUMS fails with "a PanCode component failed verification" before activation.
 		const badMirror = join(root, "bad-mirror");
@@ -477,33 +528,6 @@ describe("install.sh macOS PanTerm provisioning", () => {
 				"",
 			].join("\n"),
 		);
-		const homeBad = join(root, "home-bad");
-		const installBad = join(root, "install-bad");
-		mkdirSync(homeBad, { recursive: true });
-		const badRes = runInstall(
-			[
-				"--version",
-				"0.9.9",
-				"--install-dir",
-				installBad,
-				"--bin-dir",
-				join(root, "bin-bad"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{
-				HOME: homeBad,
-				PANCODE_DATA_DIR: join(root, "data-bad"),
-				PANCODE_RELEASE_MIRROR: `file://${badMirror}`,
-			},
-			darwinArmBin,
-		);
-		assert.notEqual(badRes.status, 0);
-		assert.match(`${badRes.stdout}\n${badRes.stderr}`, /a PanCode component failed verification; nothing was installed/);
-		assertNoInternalJargon(badRes, "sha256 mismatch");
-		assert.equal(existsSync(join(installBad, "install.json")), false);
 
 		// 2. Missing macOS asset in 0.9.9 fails before activation; missing in 0.9.8 skips silently.
 		const missingMirror = join(root, "missing-mirror");
@@ -514,142 +538,39 @@ describe("install.sh macOS PanTerm provisioning", () => {
 		writeFileSync(join(missingMirror, "v0.9.9/SHA256SUMS"), `${sha256File(bundle099)}  pancode-0.9.9-${target}.tar.gz\n`);
 		writeFileSync(join(missingMirror, "v0.9.8/SHA256SUMS"), `${sha256File(bundle098)}  pancode-0.9.8-${target}.tar.gz\n`);
 
-		const missing099 = runInstall(
-			[
-				"--version",
-				"0.9.9",
-				"--install-dir",
-				join(root, "install-miss99"),
-				"--bin-dir",
-				join(root, "bin-miss99"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{
-				HOME: homeBad,
-				PANCODE_DATA_DIR: join(root, "data-miss99"),
-				PANCODE_RELEASE_MIRROR: `file://${missingMirror}`,
-			},
-			darwinArmBin,
-		);
-		assert.notEqual(missing099.status, 0);
-		assert.match(
-			`${missing099.stdout}\n${missing099.stderr}`,
-			/a PanCode component is missing from the release for 0\.9\.9/,
-		);
-		assertNoInternalJargon(missing099, "missing 0.9.9 asset");
-		assert.equal(existsSync(join(root, "install-miss99/install.json")), false);
-
-		const skip098 = runInstall(
-			[
-				"--version",
-				"0.9.8",
-				"--install-dir",
-				join(root, "install-skip98"),
-				"--bin-dir",
-				join(root, "bin-skip98"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{
-				HOME: homeBad,
-				PANCODE_DATA_DIR: join(root, "data-skip98"),
-				PANCODE_RELEASE_MIRROR: `file://${missingMirror}`,
-			},
-			darwinArmBin,
-		);
-		assert.equal(skip098.status, 0, `${skip098.stdout}\n${skip098.stderr}`);
-		assertNoInternalJargon(skip098, "pre-0.9.9 skip");
-
 		// 3. Offline --bundle without sibling skips quietly; unverified sibling warns and skips; .sha256 sidecar installs darwin-x64 cleanly.
 		const offlineNoPt = join(root, "offline-no-pt");
 		mkdirSync(offlineNoPt, { recursive: true });
 		const lonelyBundle = join(offlineNoPt, `pancode-0.9.9-${target}.tar.gz`);
 		copyFileSync(bundle099, lonelyBundle);
-		const dataOff1 = join(root, "data-off1");
-		const offSkip = runInstall(
-			[
-				"--bundle",
-				lonelyBundle,
-				"--install-dir",
-				join(root, "install-off1"),
-				"--bin-dir",
-				join(root, "bin-off1"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataOff1 },
-			darwinArmBin,
-		);
-		assert.equal(offSkip.status, 0, `${offSkip.stdout}\n${offSkip.stderr}`);
-		assertNoInternalJargon(offSkip, "offline no sibling");
-		assert.equal(existsSync(join(dataOff1, "tools/panterm")), false);
 
-		const x64Dir = join(root, "offline-x64");
-		mkdirSync(x64Dir, { recursive: true });
 		const x64Bundle = makeFakeBundle(root, "0.9.9", "darwin-x64");
 		const x64Pt = makeFakePantermArchive(root, "0.5.32-1", "darwin-x64", "x64");
-		const x64PairedBundle = join(x64Dir, "pancode-0.9.9-darwin-x64.tar.gz");
-		const x64PairedPt = join(x64Dir, "panterm-0.5.32-1-darwin-x64.tar.gz");
-		copyFileSync(x64Bundle, x64PairedBundle);
-		copyFileSync(x64Pt.archive, x64PairedPt);
-		const dataUnverified = join(root, "data-x64-unverified");
-		const unverifiedRes = runInstall(
-			[
-				"--bundle",
-				x64PairedBundle,
-				"--install-dir",
-				join(root, "install-x64-unverified"),
-				"--bin-dir",
-				join(root, "bin-x64-unverified"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataUnverified },
-			darwinX64Bin,
-		);
-		assert.equal(unverifiedRes.status, 0, `${unverifiedRes.stdout}\n${unverifiedRes.stderr}`);
-		assert.match(String(unverifiedRes.stderr), /skipped an unverified optional PanCode component/);
-		assertNoInternalJargon(unverifiedRes, "offline unverified");
-		assert.equal(existsSync(join(dataUnverified, "tools/panterm")), false);
+		const x64UnverifiedDir = join(root, "offline-x64-unverified");
+		const x64VerifiedDir = join(root, "offline-x64-verified");
+		mkdirSync(x64UnverifiedDir, { recursive: true });
+		mkdirSync(x64VerifiedDir, { recursive: true });
+		const x64UnvBundle = join(x64UnverifiedDir, "pancode-0.9.9-darwin-x64.tar.gz");
+		const x64VerBundle = join(x64VerifiedDir, "pancode-0.9.9-darwin-x64.tar.gz");
+		const x64VerPt = join(x64VerifiedDir, "panterm-0.5.32-1-darwin-x64.tar.gz");
+		copyFileSync(x64Bundle, x64UnvBundle);
+		copyFileSync(x64Pt.archive, join(x64UnverifiedDir, "panterm-0.5.32-1-darwin-x64.tar.gz"));
+		copyFileSync(x64Bundle, x64VerBundle);
+		copyFileSync(x64Pt.archive, x64VerPt);
+		writeFileSync(`${x64VerPt}.sha256`, `${sha256File(x64VerPt)}  panterm-0.5.32-1-darwin-x64.tar.gz\n`);
 
-		writeFileSync(`${x64PairedPt}.sha256`, `${sha256File(x64PairedPt)}  panterm-0.5.32-1-darwin-x64.tar.gz\n`);
-		const dataX64 = join(root, "data-x64");
-		const x64Ok = runInstall(
-			[
-				"--bundle",
-				x64PairedBundle,
-				"--install-dir",
-				join(root, "install-x64"),
-				"--bin-dir",
-				join(root, "bin-x64"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataX64 },
-			darwinX64Bin,
-		);
-		assert.equal(x64Ok.status, 0, `${x64Ok.stdout}\n${x64Ok.stderr}`);
-		assertNoInternalJargon(x64Ok, "offline darwin-x64 sidecar");
-		assert.equal(
-			sha256File(join(dataX64, "tools/panterm/0.5.32-1/bundle.noindex/PanTerm.app/Contents/MacOS/panterm")),
-			x64Pt.binarySha256,
-		);
-
-		// 4. Universal fat Mach-O containing arm64+x86_64 succeeds on darwin-arm64; wrong-arch thin binary is refused.
-		const fatDir = join(root, "offline-fat");
-		mkdirSync(fatDir, { recursive: true });
-		const fatBundle = join(fatDir, `pancode-0.9.9-${target}.tar.gz`);
+		// 4. Universal fat Mach-O, wrong-arch thin binary, corrupt fat slice, disallowed PAX xattr, and chained escaping symlinks.
+		const stageOffline = (name: string, ptArchive: string | Buffer): string => {
+			const dir = join(root, `offline-${name}`);
+			mkdirSync(dir, { recursive: true });
+			const b = join(dir, `pancode-0.9.9-${target}.tar.gz`);
+			const p = join(dir, `panterm-0.5.32-1-${target}.tar.gz`);
+			copyFileSync(bundle099, b);
+			if (typeof ptArchive === "string") copyFileSync(ptArchive, p);
+			else writeFileSync(p, ptArchive);
+			writeFileSync(`${p}.sha256`, `${sha256File(p)}  panterm-0.5.32-1-${target}.tar.gz\n`);
+			return b;
+		};
 		const fatPt = makeFakePantermArchive(
 			root,
 			"0.5.32-1",
@@ -657,37 +578,6 @@ describe("install.sh macOS PanTerm provisioning", () => {
 			"fat",
 			makeFatMachO([CPU_TYPE_X86_64, CPU_TYPE_ARM64], "universal"),
 		);
-		const fatArchive = join(fatDir, `panterm-0.5.32-1-${target}.tar.gz`);
-		copyFileSync(bundle099, fatBundle);
-		copyFileSync(fatPt.archive, fatArchive);
-		writeFileSync(`${fatArchive}.sha256`, `${sha256File(fatArchive)}  panterm-0.5.32-1-${target}.tar.gz\n`);
-		const dataFat = join(root, "data-fat");
-		const fatOk = runInstall(
-			[
-				"--bundle",
-				fatBundle,
-				"--install-dir",
-				join(root, "install-fat"),
-				"--bin-dir",
-				join(root, "bin-fat"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataFat },
-			darwinArmBin,
-		);
-		assert.equal(fatOk.status, 0, `${fatOk.stdout}\n${fatOk.stderr}`);
-		assertNoInternalJargon(fatOk, "universal fat Mach-O");
-		assert.equal(
-			sha256File(join(dataFat, "tools/panterm/0.5.32-1/bundle.noindex/PanTerm.app/Contents/MacOS/panterm")),
-			fatPt.binarySha256,
-		);
-
-		const wrongCpuDir = join(root, "offline-wrong-cpu");
-		mkdirSync(wrongCpuDir, { recursive: true });
-		const wrongCpuBundle = join(wrongCpuDir, `pancode-0.9.9-${target}.tar.gz`);
 		const wrongCpuPt = makeFakePantermArchive(
 			root,
 			"0.5.32-1",
@@ -695,39 +585,6 @@ describe("install.sh macOS PanTerm provisioning", () => {
 			"wrongcpu",
 			makeThinMachO(CPU_TYPE_X86_64, "wrong-arch"),
 		);
-		const wrongCpuArchive = join(wrongCpuDir, `panterm-0.5.32-1-${target}.tar.gz`);
-		copyFileSync(bundle099, wrongCpuBundle);
-		copyFileSync(wrongCpuPt.archive, wrongCpuArchive);
-		writeFileSync(`${wrongCpuArchive}.sha256`, `${sha256File(wrongCpuArchive)}  panterm-0.5.32-1-${target}.tar.gz\n`);
-		const dataWrongCpu = join(root, "data-wrong-cpu");
-		const wrongCpuRes = runInstall(
-			[
-				"--bundle",
-				wrongCpuBundle,
-				"--install-dir",
-				join(root, "install-wrong-cpu"),
-				"--bin-dir",
-				join(root, "bin-wrong-cpu"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataWrongCpu },
-			darwinArmBin,
-		);
-		assert.equal(wrongCpuRes.status, 0, `${wrongCpuRes.stdout}\n${wrongCpuRes.stderr}`);
-		assert.match(
-			String(wrongCpuRes.stderr),
-			/optional desktop component could not be set up; PanCode will open in your terminal/,
-		);
-		assertNoInternalJargon(wrongCpuRes, "wrong cputype");
-		assert.equal(existsSync(join(dataWrongCpu, "tools/panterm/0.5.32-1")), false);
-
-		// 4b. Fat Mach-O whose matching slice is not a valid thin Mach-O header is refused.
-		const badFatDir = join(root, "offline-bad-fat");
-		mkdirSync(badFatDir, { recursive: true });
-		const badFatBundle = join(badFatDir, `pancode-0.9.9-${target}.tar.gz`);
 		const badFatPt = makeFakePantermArchive(
 			root,
 			"0.5.32-1",
@@ -735,43 +592,11 @@ describe("install.sh macOS PanTerm provisioning", () => {
 			"badfat",
 			makeFatMachO([CPU_TYPE_ARM64], "corrupt", true),
 		);
-		const badFatArchive = join(badFatDir, `panterm-0.5.32-1-${target}.tar.gz`);
-		copyFileSync(bundle099, badFatBundle);
-		copyFileSync(badFatPt.archive, badFatArchive);
-		writeFileSync(`${badFatArchive}.sha256`, `${sha256File(badFatArchive)}  panterm-0.5.32-1-${target}.tar.gz\n`);
-		const dataBadFat = join(root, "data-bad-fat");
-		const badFatRes = runInstall(
-			[
-				"--bundle",
-				badFatBundle,
-				"--install-dir",
-				join(root, "install-bad-fat"),
-				"--bin-dir",
-				join(root, "bin-bad-fat"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataBadFat },
-			darwinArmBin,
-		);
-		assert.equal(badFatRes.status, 0, `${badFatRes.stdout}\n${badFatRes.stderr}`);
-		assert.match(
-			String(badFatRes.stderr),
-			/optional desktop component could not be set up; PanCode will open in your terminal/,
-		);
-		assertNoInternalJargon(badFatRes, "corrupt fat slice");
-		assert.equal(existsSync(join(dataBadFat, "tools/panterm/0.5.32-1")), false);
-
-		// 5. Disallowed PAX xattr key (SCHILY.xattr.com.apple.quarantine) is refused with zero residue.
-		const paxDir = join(root, "offline-pax-xattr");
-		mkdirSync(paxDir, { recursive: true });
-		const paxBundle = join(paxDir, `pancode-0.9.9-${target}.tar.gz`);
-		const paxPt = join(paxDir, `panterm-0.5.32-1-${target}.tar.gz`);
-		copyFileSync(bundle099, paxBundle);
-		writeFileSync(
-			paxPt,
+		const fatBundle = stageOffline("fat", fatPt.archive);
+		const wrongCpuBundle = stageOffline("wrong-cpu", wrongCpuPt.archive);
+		const badFatBundle = stageOffline("bad-fat", badFatPt.archive);
+		const paxBundle = stageOffline(
+			"pax-xattr",
 			makeRawTarGz([
 				{ name: "PanTerm.app", type: "5" },
 				{ name: "PanTerm.app/Contents/Info.plist", type: "0", data: Buffer.from("<plist/>") },
@@ -788,40 +613,8 @@ describe("install.sh macOS PanTerm provisioning", () => {
 				},
 			]),
 		);
-		writeFileSync(`${paxPt}.sha256`, `${sha256File(paxPt)}  panterm-0.5.32-1-${target}.tar.gz\n`);
-		const dataPax = join(root, "data-pax-xattr");
-		const paxRes = runInstall(
-			[
-				"--bundle",
-				paxBundle,
-				"--install-dir",
-				join(root, "install-pax"),
-				"--bin-dir",
-				join(root, "bin-pax"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataPax },
-			darwinArmBin,
-		);
-		assert.equal(paxRes.status, 0, `${paxRes.stdout}\n${paxRes.stderr}`);
-		assert.match(
-			String(paxRes.stderr),
-			/optional desktop component could not be set up; PanCode will open in your terminal/,
-		);
-		assertNoInternalJargon(paxRes, "disallowed PAX xattr");
-		assert.equal(existsSync(join(dataPax, "tools/panterm/0.5.32-1")), false);
-
-		// 6. Malicious archive with chained escaping symlinks (even with matching sidecar) is rejected with zero residue.
-		const evilDir = join(root, "offline-evil");
-		mkdirSync(evilDir, { recursive: true });
-		const evilBundle = join(evilDir, `pancode-0.9.9-${target}.tar.gz`);
-		const evilPt = join(evilDir, `panterm-0.5.32-1-${target}.tar.gz`);
-		copyFileSync(bundle099, evilBundle);
-		writeFileSync(
-			evilPt,
+		const evilBundle = stageOffline(
+			"evil",
 			makeRawTarGz([
 				{ name: "PanTerm.app", type: "5" },
 				{ name: "PanTerm.app/Contents/Info.plist", type: "0", data: Buffer.from("<plist/>") },
@@ -835,30 +628,74 @@ describe("install.sh macOS PanTerm provisioning", () => {
 				{ name: "PanTerm.app/Contents/q", type: "2", linkname: "p/../.." },
 			]),
 		);
-		writeFileSync(`${evilPt}.sha256`, `${sha256File(evilPt)}  panterm-0.5.32-1-${target}.tar.gz\n`);
-		const dataEvil = join(root, "data-evil");
-		const evilRes = runInstall(
-			[
-				"--bundle",
-				evilBundle,
-				"--install-dir",
-				join(root, "install-evil"),
-				"--bin-dir",
-				join(root, "bin-evil"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{ HOME: homeBad, PANCODE_DATA_DIR: dataEvil },
-			darwinArmBin,
-		);
-		assert.equal(evilRes.status, 0, `${evilRes.stdout}\n${evilRes.stderr}`);
+
+		const [badRes, missing099, skip098, offSkip, unverifiedRes, x64Ok, fatOk, wrongCpuRes, badFatRes, paxRes, evilRes] =
+			await Promise.all([
+				runEdge("bad", ["--version", "0.9.9"], { PANCODE_RELEASE_MIRROR: `file://${badMirror}` }),
+				runEdge("miss99", ["--version", "0.9.9"], { PANCODE_RELEASE_MIRROR: `file://${missingMirror}` }),
+				runEdge("skip98", ["--version", "0.9.8"], { PANCODE_RELEASE_MIRROR: `file://${missingMirror}` }),
+				runEdge("off1", ["--bundle", lonelyBundle]),
+				runEdge("x64-unverified", ["--bundle", x64UnvBundle], {}, darwinX64Bin),
+				runEdge("x64", ["--bundle", x64VerBundle], {}, darwinX64Bin),
+				runEdge("fat", ["--bundle", fatBundle]),
+				runEdge("wrong-cpu", ["--bundle", wrongCpuBundle]),
+				runEdge("bad-fat", ["--bundle", badFatBundle]),
+				runEdge("pax-xattr", ["--bundle", paxBundle]),
+				runEdge("evil", ["--bundle", evilBundle]),
+			]);
+
+		assert.notEqual(badRes.status, 0);
+		assert.match(`${badRes.stdout}\n${badRes.stderr}`, /a PanCode component failed verification; nothing was installed/);
+		assertNoInternalJargon(badRes, "sha256 mismatch");
+		assert.equal(existsSync(join(root, "install-bad/install.json")), false);
+
+		assert.notEqual(missing099.status, 0);
 		assert.match(
-			String(evilRes.stderr),
-			/optional desktop component could not be set up; PanCode will open in your terminal/,
+			`${missing099.stdout}\n${missing099.stderr}`,
+			/a PanCode component is missing from the release for 0\.9\.9/,
 		);
-		assertNoInternalJargon(evilRes, "chained symlink escape");
-		assert.equal(existsSync(join(dataEvil, "tools/panterm/0.5.32-1")), false);
+		assertNoInternalJargon(missing099, "missing 0.9.9 asset");
+		assert.equal(existsSync(join(root, "install-miss99/install.json")), false);
+
+		assert.equal(skip098.status, 0, `${skip098.stdout}\n${skip098.stderr}`);
+		assertNoInternalJargon(skip098, "pre-0.9.9 skip");
+
+		assert.equal(offSkip.status, 0, `${offSkip.stdout}\n${offSkip.stderr}`);
+		assertNoInternalJargon(offSkip, "offline no sibling");
+		assert.equal(existsSync(join(root, "data-off1/tools/panterm")), false);
+
+		assert.equal(unverifiedRes.status, 0, `${unverifiedRes.stdout}\n${unverifiedRes.stderr}`);
+		assert.match(String(unverifiedRes.stderr), /skipped an unverified optional PanCode component/);
+		assertNoInternalJargon(unverifiedRes, "offline unverified");
+		assert.equal(existsSync(join(root, "data-x64-unverified/tools/panterm")), false);
+
+		assert.equal(x64Ok.status, 0, `${x64Ok.stdout}\n${x64Ok.stderr}`);
+		assertNoInternalJargon(x64Ok, "offline darwin-x64 sidecar");
+		assert.equal(
+			sha256File(join(root, "data-x64/tools/panterm/0.5.32-1/bundle.noindex/PanTerm.app/Contents/MacOS/panterm")),
+			x64Pt.binarySha256,
+		);
+
+		assert.equal(fatOk.status, 0, `${fatOk.stdout}\n${fatOk.stderr}`);
+		assertNoInternalJargon(fatOk, "universal fat Mach-O");
+		assert.equal(
+			sha256File(join(root, "data-fat/tools/panterm/0.5.32-1/bundle.noindex/PanTerm.app/Contents/MacOS/panterm")),
+			fatPt.binarySha256,
+		);
+
+		for (const [slug, label, res] of [
+			["wrong-cpu", "wrong cputype", wrongCpuRes],
+			["bad-fat", "corrupt fat slice", badFatRes],
+			["pax-xattr", "disallowed PAX xattr", paxRes],
+			["evil", "chained symlink escape", evilRes],
+		] as const) {
+			assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+			assert.match(
+				String(res.stderr),
+				/optional desktop component could not be set up; PanCode will open in your terminal/,
+			);
+			assertNoInternalJargon(res, label);
+			assert.equal(existsSync(join(root, `data-${slug}/tools/panterm/0.5.32-1`)), false);
+		}
 	});
 });

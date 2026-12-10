@@ -1247,7 +1247,7 @@ require("node:readline").createInterface({ input: process.stdin }).once("line", 
 	});
 });
 
-describe("bulk-lane backpressure", () => {
+describe("bulk-lane backpressure", { concurrency: 3 }, () => {
 	it("delivers every tool result intact and in order through a paused lane", { timeout: 30_000 }, async () => {
 		const count = 6000;
 		const worker = spawnBulkFixture("burst", count);
@@ -1316,7 +1316,12 @@ describe("bulk-lane backpressure", () => {
 		strictEqual(result.exitCode, 1);
 		match(result.evidenceIncomplete ?? "", /consumer detached/u);
 	});
+});
 
+// Keep #425 out of the concurrent block above: stallUntilExited blocks this
+// process's event loop with Atomics.wait for 2-3 s, which would starve the
+// sibling Stop cleanup-bound assertions.
+describe("bulk-lane backpressure (stalled drain)", () => {
 	// #425: in 0.6.3 two detached coders finished while the orchestrator's main
 	// thread was starved. Each gave up its stdout drain after 2 s and exited 0,
 	// the final frames were lost, and dispatch sealed the clean exit as a

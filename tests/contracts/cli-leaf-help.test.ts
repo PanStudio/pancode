@@ -44,221 +44,223 @@ const CASES: ReadonlyArray<{ args: string[]; usage: RegExp }> = [
 	})),
 ];
 
-describe("leaf commands answer --help", { concurrency: 4 }, () => {
-	for (const { args, usage } of CASES) {
-		it(`pancode ${args.join(" ")} prints its usage and exits 0`, async () => {
-			const result = await cli(args);
-			equal(result.stderr, "", `${args.join(" ")} wrote to stderr`);
-			equal(result.code, 0, result.stdout);
-			match(result.stdout, usage);
+describe("cli leaf help and usage", { concurrency: 8 }, () => {
+	describe("leaf commands answer --help", { concurrency: 8 }, () => {
+		for (const { args, usage } of CASES) {
+			it(`pancode ${args.join(" ")} prints its usage and exits 0`, async () => {
+				const result = await cli(args);
+				equal(result.stderr, "", `${args.join(" ")} wrote to stderr`);
+				equal(result.code, 0, result.stdout);
+				match(result.stdout, usage);
+			});
+		}
+		it("pancode context --help lists every context init form that context init --help does", async () => {
+			const [summary, init] = await Promise.all([cli(["context", "--help"]), cli(["context", "init", "--help"])]);
+			equal(summary.code, 0, summary.stderr);
+			equal(init.code, 0, init.stderr);
+			const forms = init.stdout.split("\n").filter((line) => line.startsWith("  pancode context init "));
+			match(forms.join("\n"), /--verify[\s\S]*--accept/);
+			for (const form of forms) ok(summary.stdout.includes(`${form}\n`), `context --help omits: ${form.trim()}`);
 		});
-	}
-	it("pancode context --help lists every context init form that context init --help does", async () => {
-		const [summary, init] = await Promise.all([cli(["context", "--help"]), cli(["context", "init", "--help"])]);
-		equal(summary.code, 0, summary.stderr);
-		equal(init.code, 0, init.stderr);
-		const forms = init.stdout.split("\n").filter((line) => line.startsWith("  pancode context init "));
-		match(forms.join("\n"), /--verify[\s\S]*--accept/);
-		for (const form of forms) ok(summary.stdout.includes(`${form}\n`), `context --help omits: ${form.trim()}`);
+		it("pancode gui --help names in its usage every flag its prose explains (bt-deep 17)", async () => {
+			const result = await cli(["gui", "--help"]);
+			equal(result.code, 0, result.stderr);
+			const [, usage = "", prose = ""] = result.stdout.match(/Usage:\n([\s\S]*?)\n\n([\s\S]*)/u) ?? [];
+			const flags = new Set(prose.match(/--[a-z][a-z-]*/gu));
+			ok(flags.has("--token-stdin"), prose);
+			for (const flag of flags) ok(usage.includes(flag), `gui --help usage omits ${flag}`);
+		});
+		it("pancode hub --help, --help --all and help --json list the same hub leaves", async () => {
+			const [hub, all, manifest] = await Promise.all([
+				cli(["hub", "--help"]),
+				cli(["--help", "--all"]),
+				cli(["help", "--json"]),
+			]);
+			for (const result of [hub, all, manifest]) equal(result.code, 0, result.stderr);
+			const forms = hub.stdout.split("\n").filter((line) => line.startsWith("  pancode hub "));
+			match(forms.join("\n"), /pancode hub refresh [\s\S]*pancode hub status /);
+			// --help --all wraps a long synopsis onto indented lines.
+			const allText = all.stdout.replace(/\n {10}/g, " ");
+			for (const form of forms) ok(allText.includes(`${form}\n`), `--help --all omits: ${form.trim()}`);
+			const leaves = (JSON.parse(manifest.stdout) as { leaves: Array<{ path: string[] }> }).leaves
+				.map((leaf) => leaf.path.join(" "))
+				.filter((path) => path.startsWith("hub "));
+			deepEqual(
+				leaves.sort(),
+				forms.map((form) => (form.match(/^ {2}pancode (hub(?: [a-z][a-z-]*)+)/)?.[1] ?? form).trim()).sort(),
+			);
+		});
+		it("pancode help --json is one compact manifest that names the nested leaves, and schema prints each schema", async () => {
+			const manifest = await cli(["help", "--json"]);
+			equal(manifest.code, 0, manifest.stderr);
+			equal(manifest.stdout.trimEnd().split("\n").length, 1, "help --json printed more than one line");
+			const doc = JSON.parse(manifest.stdout) as {
+				version: number;
+				leaves: Array<{
+					path: string[];
+					flags: Array<{ name: string; value: unknown; persistence?: string; conflicts?: string[] }>;
+					positionals: Array<{ name: string; required: boolean; variadic: boolean }>;
+				}>;
+			};
+			equal(doc.version, 1);
+			const paths = new Set(doc.leaves.map((leaf) => leaf.path.join(" ")));
+			for (const sentinel of ["connections remove", "context replay", "fleet hosts programs install", "report sweep"])
+				ok(paths.has(sentinel), `help --json omits ${sentinel}`);
+			// SPEC 6.4 (R08): the credential flags that write to disk say so per flag.
+			for (const [path, flag] of [
+				["configure", "--api-key"],
+				["configure", "--api-key-env"],
+				["auth login", "--api-key"],
+			] as const) {
+				const row = doc.leaves.find((leaf) => leaf.path.join(" ") === path)?.flags.find((f) => f.name === flag);
+				equal(row?.persistence, "persisted", `help --json: ${path} ${flag}`);
+			}
+			// CLI-P21: a value set after a flag in a synopsis is published as its choices, not as a boolean.
+			const method = doc.leaves
+				.find((leaf) => leaf.path.join(" ") === "auth login")
+				?.flags.find((f) => f.name === "--method");
+			deepEqual(method?.value, ["browser", "device"], "help --json: auth login --method");
+			const adoptKind = doc.leaves
+				.find((leaf) => leaf.path.join(" ") === "interop adopt")
+				?.flags.find((f) => f.name === "--kind");
+			deepEqual(
+				adoptKind?.value,
+				["skill", "agent", "prompt", "plugin", "mcp", "hook", "instructions"],
+				"help --json: interop adopt --kind",
+			);
+			// c-r-help-enum: a parenthesized group's flags share the value after it and conflict with each other; a
+			// positional in a top-level alternation is optional; a capitals metavariable with digits is a value.
+			const leaf = (path: string) => doc.leaves.find((entry) => entry.path.join(" ") === path);
+			const flagRows = (path: string) =>
+				Object.fromEntries((leaf(path)?.flags ?? []).map((f) => [f.name, { value: f.value, conflicts: f.conflicts }]));
+			const workingSet = flagRows("context working-set");
+			deepEqual(workingSet["--session"], { value: ["id", "path"], conflicts: ["--verify"] });
+			deepEqual(workingSet["--verify"], { value: ["id", "path"], conflicts: ["--session"] });
+			deepEqual(leaf("context working-set")?.positionals, []);
+			deepEqual(flagRows("context replay")["--sessions"], { value: "string", conflicts: ["--synthetic"] });
+			deepEqual(leaf("telemetry cost")?.positionals, [{ name: "session", required: false, variadic: false }]);
+			deepEqual(leaf("telemetry runs")?.positionals, [{ name: "session", required: false, variadic: false }]);
+			equal(flagRows("config trust")["--hash"]?.value, "string");
+			for (const name of ["run-result", "run-events", "task", "help", "fleet-result"]) {
+				const schema = await cli(["schema", name]);
+				equal(schema.code, 0, schema.stderr);
+				match((JSON.parse(schema.stdout) as { $id: string }).$id, new RegExp(`^urn:pancode:schema:${name}:`));
+			}
+			equal((await cli(["schema", "nope"])).code, 1);
+		});
 	});
-	it("pancode gui --help names in its usage every flag its prose explains (bt-deep 17)", async () => {
-		const result = await cli(["gui", "--help"]);
-		equal(result.code, 0, result.stderr);
-		const [, usage = "", prose = ""] = result.stdout.match(/Usage:\n([\s\S]*?)\n\n([\s\S]*)/u) ?? [];
-		const flags = new Set(prose.match(/--[a-z][a-z-]*/gu));
-		ok(flags.has("--token-stdin"), prose);
-		for (const flag of flags) ok(usage.includes(flag), `gui --help usage omits ${flag}`);
-	});
-	it("pancode hub --help, --help --all and help --json list the same hub leaves", async () => {
-		const [hub, all, manifest] = await Promise.all([
-			cli(["hub", "--help"]),
-			cli(["--help", "--all"]),
-			cli(["help", "--json"]),
-		]);
-		for (const result of [hub, all, manifest]) equal(result.code, 0, result.stderr);
-		const forms = hub.stdout.split("\n").filter((line) => line.startsWith("  pancode hub "));
-		match(forms.join("\n"), /pancode hub refresh [\s\S]*pancode hub status /);
-		// --help --all wraps a long synopsis onto indented lines.
-		const allText = all.stdout.replace(/\n {10}/g, " ");
-		for (const form of forms) ok(allText.includes(`${form}\n`), `--help --all omits: ${form.trim()}`);
-		const leaves = (JSON.parse(manifest.stdout) as { leaves: Array<{ path: string[] }> }).leaves
-			.map((leaf) => leaf.path.join(" "))
-			.filter((path) => path.startsWith("hub "));
-		deepEqual(
-			leaves.sort(),
-			forms.map((form) => (form.match(/^ {2}pancode (hub(?: [a-z][a-z-]*)+)/)?.[1] ?? form).trim()).sort(),
-		);
-	});
-	it("pancode help --json is one compact manifest that names the nested leaves, and schema prints each schema", async () => {
-		const manifest = await cli(["help", "--json"]);
-		equal(manifest.code, 0, manifest.stderr);
-		equal(manifest.stdout.trimEnd().split("\n").length, 1, "help --json printed more than one line");
-		const doc = JSON.parse(manifest.stdout) as {
-			version: number;
-			leaves: Array<{
-				path: string[];
-				flags: Array<{ name: string; value: unknown; persistence?: string; conflicts?: string[] }>;
-				positionals: Array<{ name: string; required: boolean; variadic: boolean }>;
-			}>;
-		};
-		equal(doc.version, 1);
-		const paths = new Set(doc.leaves.map((leaf) => leaf.path.join(" ")));
-		for (const sentinel of ["connections remove", "context replay", "fleet hosts programs install", "report sweep"])
-			ok(paths.has(sentinel), `help --json omits ${sentinel}`);
-		// SPEC 6.4 (R08): the credential flags that write to disk say so per flag.
-		for (const [path, flag] of [
-			["configure", "--api-key"],
-			["configure", "--api-key-env"],
-			["auth login", "--api-key"],
+
+	describe("telemetry share names the flag it refuses", { concurrency: 4 }, () => {
+		for (const [args, refusal] of [
+			[["telemetry", "share", "--bogus"], /error: unknown flag: --bogus\n/],
+			[["telemetry", "share", "--repo", "a", "--repo", "b"], /error: repeated flag --repo\n/],
 		] as const) {
-			const row = doc.leaves.find((leaf) => leaf.path.join(" ") === path)?.flags.find((f) => f.name === flag);
-			equal(row?.persistence, "persisted", `help --json: ${path} ${flag}`);
+			it(`pancode ${args.join(" ")} exits 2 naming it`, async () => {
+				const result = await cli(args);
+				equal(result.code, 2, result.stderr);
+				match(result.stderr, refusal);
+			});
 		}
-		// CLI-P21: a value set after a flag in a synopsis is published as its choices, not as a boolean.
-		const method = doc.leaves
-			.find((leaf) => leaf.path.join(" ") === "auth login")
-			?.flags.find((f) => f.name === "--method");
-		deepEqual(method?.value, ["browser", "device"], "help --json: auth login --method");
-		const adoptKind = doc.leaves
-			.find((leaf) => leaf.path.join(" ") === "interop adopt")
-			?.flags.find((f) => f.name === "--kind");
-		deepEqual(
-			adoptKind?.value,
-			["skill", "agent", "prompt", "plugin", "mcp", "hook", "instructions"],
-			"help --json: interop adopt --kind",
-		);
-		// c-r-help-enum: a parenthesized group's flags share the value after it and conflict with each other; a
-		// positional in a top-level alternation is optional; a capitals metavariable with digits is a value.
-		const leaf = (path: string) => doc.leaves.find((entry) => entry.path.join(" ") === path);
-		const flagRows = (path: string) =>
-			Object.fromEntries((leaf(path)?.flags ?? []).map((f) => [f.name, { value: f.value, conflicts: f.conflicts }]));
-		const workingSet = flagRows("context working-set");
-		deepEqual(workingSet["--session"], { value: ["id", "path"], conflicts: ["--verify"] });
-		deepEqual(workingSet["--verify"], { value: ["id", "path"], conflicts: ["--session"] });
-		deepEqual(leaf("context working-set")?.positionals, []);
-		deepEqual(flagRows("context replay")["--sessions"], { value: "string", conflicts: ["--synthetic"] });
-		deepEqual(leaf("telemetry cost")?.positionals, [{ name: "session", required: false, variadic: false }]);
-		deepEqual(leaf("telemetry runs")?.positionals, [{ name: "session", required: false, variadic: false }]);
-		equal(flagRows("config trust")["--hash"]?.value, "string");
-		for (const name of ["run-result", "run-events", "task", "help", "fleet-result"]) {
-			const schema = await cli(["schema", name]);
-			equal(schema.code, 0, schema.stderr);
-			match((JSON.parse(schema.stdout) as { $id: string }).$id, new RegExp(`^urn:pancode:schema:${name}:`));
-		}
-		equal((await cli(["schema", "nope"])).code, 1);
 	});
-});
 
-describe("telemetry share names the flag it refuses", { concurrency: 2 }, () => {
-	for (const [args, refusal] of [
-		[["telemetry", "share", "--bogus"], /error: unknown flag: --bogus\n/],
-		[["telemetry", "share", "--repo", "a", "--repo", "b"], /error: repeated flag --repo\n/],
-	] as const) {
-		it(`pancode ${args.join(" ")} exits 2 naming it`, async () => {
-			const result = await cli(args);
-			equal(result.code, 2, result.stderr);
-			match(result.stderr, refusal);
+	describe("config and version refuse what they do not take", { concurrency: 4 }, () => {
+		for (const [args, refusal] of [
+			[
+				["config", "--jsn"],
+				/^pancode config inspect: unknown flag: --jsn; did you mean '--json'\?\nsee: pancode config inspect --help\n/,
+			],
+			[
+				["config", "inspect", "extra"],
+				/^pancode config inspect: unexpected argument: extra\nsee: pancode config inspect --help\n/,
+			],
+			[["version", "--bogus"], /^pancode version: unknown flag: --bogus\nsee: pancode version --help\n$/],
+			[["config", "toString"], /^pancode config: unknown subcommand: toString\nsee: pancode config --help\n$/],
+		] as const) {
+			it(`pancode ${args.join(" ")} exits 2 naming it`, async () => {
+				const result = await cli(args);
+				equal(result.code, 2, result.stdout);
+				equal(result.stdout, "");
+				match(result.stderr, refusal);
+			});
+		}
+	});
+
+	// Lifecycle leaves (lane L9): one diagnostic and a see: line on stderr, and
+	// under --json one failure document on stdout with the slug a script branches on.
+	describe("lifecycle leaves refuse with one diagnostic and, under --json, one failure document", {
+		concurrency: 6,
+	}, () => {
+		for (const [args, slug] of [
+			[["paths", "--bogus", "--json"], "unknown_flag"],
+			[["version", "--json", "--build"], "flag_conflict"],
+			[["reset", "--state", "--json"], "confirmation_required"],
+			[["uninstall", "--json"], "confirmation_required"],
+			[["doctor", "--yes", "--json"], "usage"],
+			[["interop", "adopt", "--json"], "usage"],
+		] as const) {
+			it(`pancode ${args.join(" ")} exits 2 with ${slug}`, async () => {
+				const result = await cli(args);
+				equal(result.code, 2, result.stderr);
+				const docs = result.stdout.trim().split("\n");
+				equal(docs.length, 1, result.stdout);
+				equal(JSON.parse(docs[0] as string).error.code, slug);
+				match(result.stderr, /^pancode [a-z -]+: .+\n/);
+			});
+		}
+
+		it("pancode version --json prints one version document", async () => {
+			const result = await cli(["version", "--json"]);
+			equal(result.code, 0, result.stderr);
+			const doc = JSON.parse(result.stdout) as { version: number; pancodeVersion: string; workerSpecs: unknown[] };
+			equal(doc.version, 1);
+			ok(doc.pancodeVersion.length > 0);
+			ok(Array.isArray(doc.workerSpecs));
 		});
-	}
-});
+	});
 
-describe("config and version refuse what they do not take", { concurrency: 2 }, () => {
-	for (const [args, refusal] of [
-		[
-			["config", "--jsn"],
-			/^pancode config inspect: unknown flag: --jsn; did you mean '--json'\?\nsee: pancode config inspect --help\n/,
-		],
-		[
-			["config", "inspect", "extra"],
-			/^pancode config inspect: unexpected argument: extra\nsee: pancode config inspect --help\n/,
-		],
-		[["version", "--bogus"], /^pancode version: unknown flag: --bogus\nsee: pancode version --help\n$/],
-		[["config", "toString"], /^pancode config: unknown subcommand: toString\nsee: pancode config --help\n$/],
-	] as const) {
-		it(`pancode ${args.join(" ")} exits 2 naming it`, async () => {
-			const result = await cli(args);
-			equal(result.code, 2, result.stdout);
-			equal(result.stdout, "");
-			match(result.stderr, refusal);
+	// CLI SPEC L12: the root page, the full listing, and what an unknown command answers.
+	describe("root help and unknown commands", { concurrency: 4 }, () => {
+		it("root --help is at most 45 lines and names the core commands", async () => {
+			const result = await cli(["--help"]);
+			equal(result.code, 0, result.stderr);
+			ok(result.stdout.trimEnd().split("\n").length <= 45, result.stdout);
+			for (const name of ["run", "acp", "session", "fleet", "config", "help"]) {
+				match(result.stdout, new RegExp(`^  pancode ${name}\\b`, "mu"), name);
+			}
+			ok(!/\b(systemone|pancode dev)\b/u.test(result.stdout), result.stdout);
 		});
-	}
-});
 
-// Lifecycle leaves (lane L9): one diagnostic and a see: line on stderr, and
-// under --json one failure document on stdout with the slug a script branches on.
-describe("lifecycle leaves refuse with one diagnostic and, under --json, one failure document", {
-	concurrency: 2,
-}, () => {
-	for (const [args, slug] of [
-		[["paths", "--bogus", "--json"], "unknown_flag"],
-		[["version", "--json", "--build"], "flag_conflict"],
-		[["reset", "--state", "--json"], "confirmation_required"],
-		[["uninstall", "--json"], "confirmation_required"],
-		[["doctor", "--yes", "--json"], "usage"],
-		[["interop", "adopt", "--json"], "usage"],
-	] as const) {
-		it(`pancode ${args.join(" ")} exits 2 with ${slug}`, async () => {
-			const result = await cli(args);
-			equal(result.code, 2, result.stderr);
-			const docs = result.stdout.trim().split("\n");
-			equal(docs.length, 1, result.stdout);
-			equal(JSON.parse(docs[0] as string).error.code, slug);
-			match(result.stderr, /^pancode [a-z -]+: .+\n/);
+		it("--help --all lists every command path and no removed spelling", async () => {
+			const result = await cli(["--help", "--all"]);
+			equal(result.code, 0, result.stderr);
+			for (const path of [
+				"pancode fleet list",
+				"pancode fleet admission",
+				"pancode fleet wait <fleetRootId> [--timeout <duration>] [--json]",
+				"pancode session compact",
+				"pancode help",
+				"pancode schema",
+				"pancode systemone status",
+			]) {
+				ok(result.stdout.includes(path), path);
+			}
+			ok(!/pancode (fleet drain|fleet resume|targets add|ext |semantic inbox-)/u.test(result.stdout), result.stdout);
 		});
-	}
 
-	it("pancode version --json prints one version document", async () => {
-		const result = await cli(["version", "--json"]);
-		equal(result.code, 0, result.stderr);
-		const doc = JSON.parse(result.stdout) as { version: number; pancodeVersion: string; workerSpecs: unknown[] };
-		equal(doc.version, 1);
-		ok(doc.pancodeVersion.length > 0);
-		ok(Array.isArray(doc.workerSpecs));
-	});
-});
+		it("help run --topics prints the run prose that run --help no longer carries", async () => {
+			const [topics, help] = await Promise.all([cli(["help", "run", "--topics"]), cli(["run", "--help"])]);
+			equal(topics.code, 0, topics.stderr);
+			match(topics.stdout, /^--cwd enters <dir>/u);
+			ok(!help.stdout.includes("--cwd enters <dir>"), help.stdout);
+			ok(help.stdout.includes("help run --topics"));
+		});
 
-// CLI SPEC L12: the root page, the full listing, and what an unknown command answers.
-describe("root help and unknown commands", { concurrency: 4 }, () => {
-	it("root --help is at most 45 lines and names the core commands", async () => {
-		const result = await cli(["--help"]);
-		equal(result.code, 0, result.stderr);
-		ok(result.stdout.trimEnd().split("\n").length <= 45, result.stdout);
-		for (const name of ["run", "acp", "session", "fleet", "config", "help"]) {
-			match(result.stdout, new RegExp(`^  pancode ${name}\\b`, "mu"), name);
-		}
-		ok(!/\b(systemone|pancode dev)\b/u.test(result.stdout), result.stdout);
-	});
-
-	it("--help --all lists every command path and no removed spelling", async () => {
-		const result = await cli(["--help", "--all"]);
-		equal(result.code, 0, result.stderr);
-		for (const path of [
-			"pancode fleet list",
-			"pancode fleet admission",
-			"pancode fleet wait <fleetRootId> [--timeout <duration>] [--json]",
-			"pancode session compact",
-			"pancode help",
-			"pancode schema",
-			"pancode systemone status",
-		]) {
-			ok(result.stdout.includes(path), path);
-		}
-		ok(!/pancode (fleet drain|fleet resume|targets add|ext |semantic inbox-)/u.test(result.stdout), result.stdout);
-	});
-
-	it("help run --topics prints the run prose that run --help no longer carries", async () => {
-		const [topics, help] = await Promise.all([cli(["help", "run", "--topics"]), cli(["run", "--help"])]);
-		equal(topics.code, 0, topics.stderr);
-		match(topics.stdout, /^--cwd enters <dir>/u);
-		ok(!help.stdout.includes("--cwd enters <dir>"), help.stdout);
-		ok(help.stdout.includes("help run --topics"));
-	});
-
-	it("words a removed or unknown command as an ordinary usage error with no deprecation notice", async () => {
-		for (const result of await Promise.all([cli(["context-init", "--help"]), cli(["fleet", "inspect"])])) {
-			equal(result.code, 2, result.stderr);
-			match(result.stderr, /unknown/iu);
-			ok(!/deprecated|was removed|\nuse: /u.test(result.stderr), result.stderr);
-		}
+		it("words a removed or unknown command as an ordinary usage error with no deprecation notice", async () => {
+			for (const result of await Promise.all([cli(["context-init", "--help"]), cli(["fleet", "inspect"])])) {
+				equal(result.code, 2, result.stderr);
+				match(result.stderr, /unknown/iu);
+				ok(!/deprecated|was removed|\nuse: /u.test(result.stderr), result.stderr);
+			}
+		});
 	});
 });

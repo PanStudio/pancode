@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
@@ -68,11 +68,11 @@ import {
 
 // The login capture runs once per process, so each case judges its first rg in a fresh process whose login profile
 // exports the ripgrep config variable or leaves it unset.
-describe("rg recognition before the login environment is captured", () => {
+describe("rg recognition before the login environment is captured", { concurrency: 2 }, () => {
 	for (const exported of [true, false]) {
 		it(`is not recognized while the capture is pending, then follows a profile that ${exported ? "sets" : "leaves unset"} RIPGREP_CONFIG_PATH`, {
 			skip: process.platform === "win32" ? "the login capture does not run on win32" : false,
-		}, () => {
+		}, async () => {
 			const dir = mkdtempSync(join(tmpdir(), "pancode-safety-pending-"));
 			try {
 				const home = join(dir, "home");
@@ -107,9 +107,13 @@ describe("rg recognition before the login environment is captured", () => {
 				);
 				const env: NodeJS.ProcessEnv = { ...process.env, ...scratchPancodeEnvVars(home), HOME: home };
 				delete env.RIPGREP_CONFIG_PATH;
-				const run = spawnSync(process.execPath, ["--import", "tsx", probe], { cwd: root, env, encoding: "utf8" });
-				strictEqual(run.status, 0, run.stderr);
-				deepStrictEqual(JSON.parse(run.stdout), [
+				const stdout = await new Promise<string>((resolve, reject) => {
+					execFile(process.execPath, ["--import", "tsx", probe], { cwd: root, env, encoding: "utf8" }, (err, out, serr) => {
+						if (err) reject(new Error(serr || err.message));
+						else resolve(out);
+					});
+				});
+				deepStrictEqual(JSON.parse(stdout), [
 					["unrecognized", true, false],
 					exported ? ["unrecognized", false, true] : ["recognized", false, false],
 				]);
