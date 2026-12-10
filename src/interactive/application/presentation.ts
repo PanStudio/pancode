@@ -177,7 +177,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 		...(threadHeader ? { threadHeader: threadHeader.component, getThreadTitle: () => threadHeader.title() } : {}),
 		// Extension statuses reach the footer once, through the workspace surfaces' status facts, which
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
-		getShutdownArmed: () => scope.shutdownArmed,
+		// The same urgent slot carries a live microphone, which no tier or overlay may hide.
+		getShutdownArmed: () => scope.shutdownArmed || (scope.dictationStatus ?? false),
 		isAwaitingApproval: () => scope.overlayLifecycle?.getState() === "permission-confirm",
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
