@@ -228,6 +228,11 @@ export interface RouteContext {
 	layers: ReadonlyArray<RouteLayer>;
 	/** Why `target` cannot serve `role` here (its connection is absent, its runtime lacks the verb), or null when it can. */
 	unusable(target: RouteTarget, role: RoleSpec): string | null;
+	/**
+	 * The model a connection serves when a target names none. With it `litellm` and `litellm/<its default>` are one
+	 * slot, so a chain never lists the slot that just failed as its own fallback.
+	 */
+	defaultModel?(connection: string): string | null;
 }
 
 /** Where an entry was found. */
@@ -284,8 +289,6 @@ function* entriesFor(keys: ReadonlyArray<string>, layers: ReadonlyArray<RouteLay
 	}
 }
 
-const sameTarget = (a: RouteTarget, b: RouteTarget): boolean => a.connection === b.connection && a.model === b.model;
-
 /**
  * The route of a role. The narrowest scope that names the role or one of its groups wins, and inside a scope the role's
  * own name beats its group. An entry none of whose targets can serve the role here is skipped with the reason, so a
@@ -294,6 +297,9 @@ const sameTarget = (a: RouteTarget, b: RouteTarget): boolean => a.connection ===
  */
 export function resolveRoute(spec: RoleSpec, context: RouteContext): RouteResolution {
 	const keys = routeKeys(spec);
+	const modelOf = (target: RouteTarget) => target.model ?? context.defaultModel?.(target.connection) ?? null;
+	const sameTarget = (a: RouteTarget, b: RouteTarget): boolean =>
+		a.connection === b.connection && modelOf(a) === modelOf(b);
 	const main = spec.group === "main" ? null : (resolveRoute(MAIN_ROLE, context).targets[0] ?? null);
 	const steps: RouteStep[] = [];
 	let hosts: ReadonlyArray<string> = [];

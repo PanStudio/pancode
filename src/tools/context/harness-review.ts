@@ -4,6 +4,7 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import {
+	defaultModelLookup,
 	formatRouteEntry,
 	mainRoute,
 	overlayRouteLayer,
@@ -179,7 +180,8 @@ export function buildHarnessReview(input: HarnessReviewInput): {
 		(spec) => spec.group !== "agents" || spec.id.startsWith("agents.") || explicitOrPlanned.has(spec.id),
 	);
 	const norm = (t: RouteTarget): RouteTarget => targetWithDefaultModel(settings, t);
-	const mainRes = resolveRoute(MAIN_ROLE, { layers: effectiveLayers, unusable }).targets[0];
+	const defaultModel = defaultModelLookup(settings);
+	const mainRes = resolveRoute(MAIN_ROLE, { layers: effectiveLayers, unusable, defaultModel }).targets[0];
 	const mainFirst = mainRes ? norm(mainRes) : mainRoute(settings);
 	const connById = new Map(plan.inventory.connections.map((c) => [c.id, c]));
 	const breakers = input.routeBreakers ?? [];
@@ -209,7 +211,7 @@ export function buildHarnessReview(input: HarnessReviewInput): {
 
 	// Sources 1-4: per-role checks against effective table, planRoutes(), main, residency, breakers, and quota.
 	for (const spec of reviewSpecs) {
-		const res = resolveRoute(spec, { layers: effectiveLayers, unusable });
+		const res = resolveRoute(spec, { layers: effectiveLayers, unusable, defaultModel });
 		const plannedRaw = resolveRoute(spec, { layers: [planLayer], unusable }).targets[0];
 		const planned = plannedRaw ? norm(plannedRaw) : null;
 

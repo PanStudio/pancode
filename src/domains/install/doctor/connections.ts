@@ -8,6 +8,7 @@ import { formatCount } from "../../../core/format-time.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import {
 	agentsRoute,
+	defaultModelLookup,
 	mainRoute,
 	overlayRouteLayer,
 	type RouteSettingsView,
@@ -722,7 +723,11 @@ export async function runDoctorModelChecks(
 	const activeResolved: Array<{ role: string; target: RouteTarget }> = [];
 	const routeRows: DoctorFinding[] = [];
 	for (const spec of roleSpecs) {
-		const resolution = resolveRoute(spec, { layers: effectiveLayers, unusable });
+		const resolution = resolveRoute(spec, {
+			layers: effectiveLayers,
+			unusable,
+			defaultModel: defaultModelLookup(settings),
+		});
 		const hasExplicitSkip = resolution.steps.some((step) => step.skipped !== null && step.scope !== "default");
 		const warn = (resolution.status === "unrouted" && !optionalUnrouted.has(spec.id)) || hasExplicitSkip;
 		routeRows.push({

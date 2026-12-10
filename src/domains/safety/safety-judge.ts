@@ -8,6 +8,7 @@ import type { ThinkingLevel } from "../../core/defaults.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
+import type { RouteResolution, RouteTarget } from "../../core/routes.js";
 import { STORE_REPLACES_ARG } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { SESSION_CODE_CONSENT_RULE_ID, TERMINAL_SURFACE_RULE_ID } from "../../core/views/approval-words.js";
@@ -167,24 +168,33 @@ interface SafetyJudgeRoots {
 	temp: { root: string; env: string | null } | null;
 }
 
-/** The judge's route comes from `routeOf(settings, "judge")`; `off` disables it, and an unrouted waited-on judge falls back to `main`. */
+/** Where the judge asks: the route's status and its first target, model filled in, or null when nothing serves it. */
+interface SafetyJudgeRoute {
+	status: RouteResolution["status"];
+	target: RouteTarget | null;
+}
+
+/** The judge's route as settings alone read it; an unrouted judge falls back to `main`, which the main turn waits on. */
+function settingsJudgeRoute(settings: Readonly<PancodeSettings>): SafetyJudgeRoute {
+	const { status, targets } = routeOf(settings, "judge");
+	if (targets[0] !== undefined) return { status, target: targetWithDefaultModel(settings, targets[0]) };
+	const main = status === "unrouted" ? mainRoute(settings) : null;
+	// The main fallback carries no thinking level: the judge asks at its own, inside its small output cap.
+	return { status, target: main === null ? null : { ...main, thinkingLevel: null } };
+}
+
+/**
+ * The judge's config; `off` disables it. A host that knows the providers passes the route its calls take, so flow
+ * admission and the decision record name the target the call reaches, not one the runtime skipped.
+ */
 export function resolveSafetyJudgeConfig(
 	settings: Readonly<PancodeSettings>,
 	workspace: string = process.cwd(),
+	{ status, target: route }: SafetyJudgeRoute = settingsJudgeRoute(settings),
 ): SafetyJudgeConfig {
 	const judge = settings.safety.judge;
-	const resolution = routeOf(settings, "judge");
-	const first = resolution.targets[0];
-	const main = first === undefined && resolution.status === "unrouted" ? mainRoute(settings) : null;
-	// The main fallback carries no thinking level: the judge asks at its own, inside its small output cap.
-	const route =
-		first !== undefined
-			? targetWithDefaultModel(settings, first)
-			: main !== null
-				? { ...main, thinkingLevel: null }
-				: null;
 	return {
-		enabled: judge.enabled && resolution.status !== "off",
+		enabled: judge.enabled && status !== "off",
 		connection: route?.connection ?? null,
 		model: route?.model ?? null,
 		...(route?.thinkingLevel !== null && route?.thinkingLevel !== undefined

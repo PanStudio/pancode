@@ -185,6 +185,10 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 			return `connection ${target.connection} (${connection.runtime}) does not implement ${role.verbs.join(" or ")}`;
 		}
 		if (role.images) {
+			// The image sidecar speaks llama.cpp's multimodal endpoint and nothing else.
+			if (connection.runtime !== "llamacpp") {
+				return `connection ${target.connection} (${connection.runtime}) cannot take images: the vision sidecar needs a llama.cpp connection`;
+			}
 			const wireModel = target.model ?? connection.defaultModel ?? null;
 			if (connection.capabilities?.vision === false) {
 				return `connection ${target.connection} does not support image input`;

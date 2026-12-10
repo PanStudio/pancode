@@ -131,7 +131,9 @@ export function buildBootSettings(input: BootSettingsInput) {
 			route:
 				routeRequest?.routes?.main !== undefined ||
 				routeRequest?.model !== undefined ||
-				routeRequest?.routeSet !== undefined,
+				// A set that names no `main` leaves the resumed session's own main route in place.
+				(routeRequest?.routeSet !== undefined &&
+					Object.hasOwn(effectiveSettings(config).routeSets[routeRequest.routeSet] ?? {}, "main")),
 			thinking: routeRequest?.thinking !== undefined,
 		},
 		selectModel,

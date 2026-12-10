@@ -413,6 +413,8 @@ export function createSafetyJudgeScriptFlow(deps: {
 
 export function createSafetyJudgeHost(deps: {
 	settings: () => Readonly<PancodeSettings>;
+	/** With providers the config names the route the judge's calls take; without, the one settings alone read. */
+	providers?: Pick<ProvidersContract, "list" | "getConnection" | "getRuntime">;
 	complete: SafetyJudgeCompletion;
 	session: () => SessionContract | undefined;
 	safety: Pick<SafetyContract, "decisions"> | undefined;
@@ -424,7 +426,15 @@ export function createSafetyJudgeHost(deps: {
 	onEscalation?: (note: SafetyJudgeNote) => void;
 }): SafetyJudgeSeat & { escapeScopes: EscapeScopeLedger } {
 	const seat = createSafetyJudge({
-		config: () => resolveSafetyJudgeConfig(deps.settings()),
+		config: () => {
+			const settings = deps.settings();
+			if (deps.providers === undefined) return resolveSafetyJudgeConfig(settings);
+			const side = resolveSideRoute(deps.providers, settings, "judge", { announce: false });
+			return resolveSafetyJudgeConfig(settings, undefined, {
+				status: side.resolution.status,
+				target: side.targets[0]?.target ?? null,
+			});
+		},
 		complete: deps.complete,
 		...(deps.screen !== undefined ? { screen: deps.screen } : {}),
 		...(deps.admitScriptFlow !== undefined ? { admitScriptFlow: deps.admitScriptFlow } : {}),

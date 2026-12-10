@@ -1046,6 +1046,7 @@ async function runDispatch(
 			settings: resolvedSettings,
 			route: {
 				agentId: parsed.agentId,
+				wants: runAgents?.get(parsed.agentId)?.latencyClass ?? "balanced",
 				...(parsed.agentRuntime !== undefined ? { workerRuntime: parsed.agentRuntime } : {}),
 			},
 		});

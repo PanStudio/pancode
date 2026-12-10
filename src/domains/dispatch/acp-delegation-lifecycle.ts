@@ -17,15 +17,11 @@ import type { AgentsContract } from "../agents/contract.js";
 import type { AgentProjectContextTier } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
 import type { ContextContract } from "../context/contract.js";
+import type { ProvidersContract } from "../providers/index.js";
 import type { SafetyContract } from "../safety/contract.js";
 import { type DispatchAdmissionStage, requestOriginFor, resolveDelegationAdmissionStage } from "./admission-scope.js";
 import type { LedgerAssignment } from "./agent-ledger.js";
-import {
-	connectionUsabilityProblem,
-	dispatchRouteLayers,
-	type MeasuredRouteContext,
-} from "./connection-resolution.js";
-import type { ProvidersContract } from "../providers/index.js";
+import { connectionUsabilityProblem, dispatchRouteLayers, type MeasuredRouteContext } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";

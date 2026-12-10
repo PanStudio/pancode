@@ -18,6 +18,7 @@ import {
 	parseRouteTarget,
 	ROUTE_SCOPES,
 	type RoleSpec,
+	type RouteContext,
 	type RouteEntry,
 	type RouteLayer,
 	type RouteOrder,
@@ -28,6 +29,7 @@ import {
 	resolveRoute,
 	SIDE_ROLES,
 } from "./routes.js";
+import type { SideSurfaceRole } from "./side-surfaces.js";
 import { isRecord } from "./type-guards.js";
 import type { ThinkingLevel } from "./views/thinking-levels.js";
 
@@ -254,13 +256,16 @@ export const STANDARD_ROUTE_ROLES: ReadonlyArray<RoleSpec> = [
 	agentRole("agents", "balanced"),
 ];
 
-/** Resolve a role name or `RoleSpec` to its `RoleSpec`. */
-function roleSpecFor(role: RoleSpec | string): RoleSpec {
+/** A role addressed by name. An agent is not one: its role needs the recipe's latency class, so build it with `agentRole`. */
+export type NamedRouteRole = "main" | "agents" | SideSurfaceRole;
+
+function roleSpecFor(role: RoleSpec | NamedRouteRole): RoleSpec {
 	if (typeof role !== "string") return role;
 	if (role === "main") return MAIN_ROLE;
+	if (role === "agents") return agentRole("agents", "balanced");
 	const side = SIDE_ROLES.find((spec) => spec.id === role);
-	if (side !== undefined) return side;
-	return agentRole(role, "balanced");
+	if (side === undefined) throw new Error(`'${role}' is not a named route role; build an agent's role with agentRole`);
+	return side;
 }
 
 /** Fill `target.model` from the matching connection's `defaultModel` when the route leaves the model unset. */
@@ -269,19 +274,27 @@ export function targetWithDefaultModel(
 	target: RouteTarget,
 ): RouteTarget {
 	if (target.model !== null) return target;
-	const defaultModel = settings.connections.find((entry) => entry.id === target.connection)?.defaultModel ?? null;
+	const defaultModel = defaultModelLookup(settings)(target.connection);
 	return defaultModel === null ? target : { ...target, model: defaultModel };
+}
+
+/** The `defaultModel` lookup a route context takes, read from the configured connections. */
+export function defaultModelLookup(
+	settings: Pick<RouteSettingsView, "connections">,
+): NonNullable<RouteContext["defaultModel"]> {
+	return (connection) => settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null;
 }
 
 /** Resolve `role` against the settings view's layered route tables. */
 export function routeOf(
 	settings: RouteSettingsView,
-	role: RoleSpec | string,
+	role: RoleSpec | NamedRouteRole,
 	unusable?: RouteUnusable,
 ): RouteResolution {
 	return resolveRoute(roleSpecFor(role), {
 		layers: routeLayersOf(settings),
 		unusable: withJudgeTrust(settings.connections, unusable ?? defaultUnusable(settings)),
+		defaultModel: defaultModelLookup(settings),
 	});
 }
 
