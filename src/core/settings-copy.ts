@@ -476,8 +476,8 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Registered source folders. Prefer semantic inbox preview/add/remove for guided changes.",
 	],
 	"context.memory.surfaces.observe": [
-		"Continuity preparation",
-		"Let the memory model condense older turns in the background so compaction can reuse that record instead of summarizing them again. Starts only near a compaction that would send history to a separate summary request. Needs proactive memory on; off by default.",
+		"On-demand session evidence",
+		"Reuse identical successful tool exchanges during compaction and search this session's tool evidence on explicit recall. No background model calls.",
 	],
 	"context.memory.surfaces.delivery": [
 		"Lesson delivery",

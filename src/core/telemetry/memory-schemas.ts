@@ -109,8 +109,6 @@ export const MemoryStepCompletedSchema = Type.Object({ endpointKey: text, connec
 export const MemoryObservationRecordedSchema = Type.Object(
 	{
 		event: vocabulary([
-			"artifacts-retired",
-			"batch-ready",
 			"checkpoint-committed",
 			"consumption-recovered",
 			"durable-lessons-held",
@@ -140,13 +138,8 @@ export const MemoryObservationRecordedSchema = Type.Object(
 			"memory-reminders-submitted",
 			"memory-section-selected",
 			"memory-section-submitted",
-			"notes-rejected",
 			"offer-declined",
 			"offer-used",
-			"preparation-failed",
-			"preparation-settled",
-			"preparation-skipped",
-			"reflection-ready",
 			"reminder-entries-submitted",
 			"reminder-outcomes",
 			"restoration-delivered",

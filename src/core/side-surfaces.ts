@@ -11,8 +11,6 @@ export type SideSurfaceRole = "memory" | "compaction" | "judge" | "triage" | "ti
  * behaviour reads this table except attribution and surface display.
  */
 export const SURFACE_IDS = [
-	"memory.observe",
-	"memory.reflect",
 	"memory.bank",
 	"memory.correct",
 	"memory.lesson",
@@ -71,8 +69,6 @@ const fixedMain = (id: SurfaceId, role: AgentRole, consumer: string): SideSurfac
 });
 
 export const SIDE_SURFACES: readonly SideSurface[] = [
-	side("memory.observe", "memory", "memory", "the compaction that substitutes prepared observations"),
-	side("memory.reflect", "memory", "memory", "the observation journal once its ready batches exceed its budget"),
 	side("memory.bank", "memory", "memory", "restoration after a committed context fold"),
 	side("memory.correct", "memory", "memory", "the session's next request, after a repeated failure"),
 	side("memory.lesson", "memory", "memory", "later sessions, from a live turn-end or idle lesson pass"),

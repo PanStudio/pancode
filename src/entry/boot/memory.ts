@@ -12,12 +12,10 @@ import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
-import { liveHistoryBudget } from "../../domains/context/budget/inspection.js";
 import {
 	createBackgroundCallJournal,
 	createBackgroundMemoryRouting,
 	createMemoryFlowAdmission,
-	memoryObservationCapacity,
 	memoryRouteConfigured,
 } from "../../domains/memory/background-route.js";
 import type { MemoryGuardian } from "../../domains/memory/guardian.js";
@@ -220,7 +218,6 @@ export function wireBootMemory(input: BootMemoryInput) {
 		if (session) beforeTurnRecorded(session);
 	};
 	const memoryActiveEntries = createMemorySessionProjection(() => session);
-	const liveHistory = (): { usable: number; used: number } | null => liveHistoryBudget(cells.chat.inspectLiveBudget());
 	memoryOwner.configure({
 		stateDir: pancodeStateDir,
 		dataDir: pancodeDataDir,
@@ -231,8 +228,6 @@ export function wireBootMemory(input: BootMemoryInput) {
 		},
 		notice: memoryNotice,
 		diagnostic: memoryDiagnostic,
-		observerHistoryTokens: () =>
-			memoryObservationCapacity(providers, cells.effectiveSettingsForDispatch?.() ?? cells.getCurrentSettings()),
 		lessonSource: () => {
 			// A retained lesson carries no label and reaches every later session, whatever route it was reviewed under.
 			const meta = session?.current();
@@ -260,7 +255,6 @@ export function wireBootMemory(input: BootMemoryInput) {
 				...projection.observation,
 			};
 		},
-		usableHistoryTokens: () => liveHistory()?.usable ?? 0,
 		foldPlanner: () => {
 			const settings = cells.getCurrentSettings();
 			return {

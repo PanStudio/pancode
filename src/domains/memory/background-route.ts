@@ -60,7 +60,6 @@ import { openCallScope } from "../telemetry/call-scope.js";
 import type { BackgroundRouteFacts, SideShareFacts, SideShareHeld } from "./background-budget.js";
 import { decideBackgroundStep, foldSideShare, SIDE_SHARE_EXEMPT } from "./background-budget.js";
 import { announceMemoryStepEndpoint } from "./memory-step-endpoint.js";
-import { OBSERVATION_PROMPT } from "./observations.js";
 import type { TaskMemoryModelClient, TaskMemoryModelRequest, TaskMemoryStepUsage } from "./task-memory-policy.js";
 import {
 	TaskMemoryBudgetSkipError,
@@ -72,22 +71,13 @@ import {
  * The surfaces whose request is checked against the route's context window before it is sent: the ones that named a
  * purpose before every memory request had to, kept as they were so attribution changes no admission.
  */
-const WINDOW_CHECKED_PURPOSES: ReadonlySet<MemorySurfaceId> = new Set([
-	"memory.observe",
-	"memory.reflect",
-	"memory.retain",
-	"memory.classify",
-]);
+const WINDOW_CHECKED_PURPOSES: ReadonlySet<MemorySurfaceId> = new Set(["memory.retain", "memory.classify"]);
 
 /**
  * Background memory surfaces that run over internal trajectories or notes with no new operator prompt
  * and opt out of Copilot PRU billing on fresh non-continued steps. Every other purpose stays billable.
  */
-const NON_BILLABLE_COPILOT_PURPOSES: ReadonlySet<MemorySurfaceId> = new Set([
-	"memory.observe",
-	"memory.reflect",
-	"memory.history",
-]);
+const NON_BILLABLE_COPILOT_PURPOSES: ReadonlySet<MemorySurfaceId> = new Set(["memory.history"]);
 
 /**
  * The background memory role, resolved to the endpoint it would call.
@@ -451,24 +441,6 @@ function leastThinkingLevel(refined: ResolvedRuntimeConnection): ThinkingLevel {
 	const { mechanism, supportedLevels } = refined.modelRuntime.thinking;
 	if (supportedLevels.includes("off") || mechanism === "none" || mechanism === "always-on") return "off";
 	return THINKING_LEVELS.find((level) => supportedLevels.includes(level)) ?? "off";
-}
-
-/** A bounded preparation capacity when no foreground actor budget exists. Never activates actor context. */
-export function memoryObservationCapacity(providers: ProvidersContract, settings: Readonly<PancodeSettings>): number {
-	const first = resolveSideRoute(providers, settings, "memory", { announce: false }).targets[0];
-	if (!first?.target.connection || !first.model) return 0;
-	try {
-		const { model } = prepareBackgroundMemoryModel(providers, first.target.connection, first.model);
-		return Math.max(
-			0,
-			model.contextWindow -
-				estimateAgentContextTokens({ systemPrompt: OBSERVATION_PROMPT, messages: [] }) -
-				settings.context.memory.maxOutputTokens -
-				64,
-		);
-	} catch {
-		return 0; /* An unknown route preserves raw-history fallback. */
-	}
 }
 
 /**

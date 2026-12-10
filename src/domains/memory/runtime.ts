@@ -88,12 +88,10 @@ interface MemoryRuntimeInfrastructure {
 	};
 	/** Session owns active ancestry, original bytes and checkpoint lineage. */
 	source(): ObservationSource | null;
-	usableHistoryTokens?(): number;
 	foldPlanner?(): {
 		live: FoldPlannerView;
 		compaction: { readonly provider?: string | undefined; readonly slotted?: boolean };
 	};
-	observerHistoryTokens?(): number;
 	client: {
 		getModelClient(): TaskMemoryModelClient | null;
 		getTitleModelClient?(): TaskMemoryModelClient | null;

@@ -342,6 +342,7 @@ export function registerBootTools(input: BootToolsInput) {
 		memoryRecall: {
 			enabled: memoryEnabledNow,
 			onRecall: (ids) => memoryOwner.recordRecall(ids),
+			observations: (query, remaining) => memoryOwner.recallObservations(query, remaining),
 			bank: () => taskMemoryBank.snapshot(),
 			records: () => readMemoryStoreSnapshot(pancodeDataDir()).records,
 			eligibility: () => {
