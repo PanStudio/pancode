@@ -23,6 +23,7 @@ export {
 export { AGENT_ROLE_TOOLS_REQUIRED_REASON, mergeCapabilities, supportsAgentRoleTools } from "./capabilities.js";
 export { resolveEffectivePricing } from "./catalog.js";
 export {
+	assertSideTargetAvailable,
 	coldRouteDecision,
 	connectionImplementsDecide,
 	modelLoadAllowanceMs,
@@ -31,9 +32,6 @@ export {
 	resolveSideRoute,
 	type SideRoleId,
 	type SideRouteResolution,
-	sideRoleSpec,
-	sideRouteUnusable,
-	type WalkSideRouteOptions,
 	walkSideRouteChain,
 } from "./cold-route.js";
 export { connectionCatalogRow, pinConnectionCatalogRow } from "./connection-catalog-rows.js";

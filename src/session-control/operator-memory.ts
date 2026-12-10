@@ -49,8 +49,6 @@ export interface OperatorMemoryStorePort {
 	modelClient(): TaskMemoryModelClient | null;
 	/** Route for role `title` (`routes.title`), or null when off, unrouted, or busy. */
 	titleModelClient?(): TaskMemoryModelClient | null;
-	/** Legacy test stub hook; production resolves role `title` via `titleModelClient`. */
-	dedicatedModelClient?(): TaskMemoryModelClient | null;
 }
 
 /** The chip a surface shows for one capture: TUI as a transcript line, ACP as `_meta["pancode/memory"]`. */

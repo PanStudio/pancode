@@ -36,9 +36,6 @@ export const SURFACE_IDS = [
 export type SurfaceId = (typeof SURFACE_IDS)[number];
 export type MemorySurfaceId = Extract<SurfaceId, `memory.${string}`>;
 
-/** Surfaces fixed by nature to the live main runtime and not independently routable. */
-export const FIXED_MAIN_SURFACES: ReadonlySet<SurfaceId> = new Set(["prewarm", "keepalive", "btw", "draft", "handoff"]);
-
 export interface SideSurface {
 	id: SurfaceId;
 	/** The journal role its calls are made under. */
@@ -56,80 +53,45 @@ export interface SideSurface {
 	runtimes?: readonly string[];
 }
 
+const side = (
+	id: SurfaceId,
+	role: AgentRole,
+	routing: SideSurfaceRole,
+	consumer: string,
+	runtimes?: readonly string[],
+): SideSurface => ({ id, role, routing, consumer, ...(runtimes ? { runtimes } : {}) });
+
+const fixedMain = (id: SurfaceId, role: AgentRole, consumer: string): SideSurface => ({
+	id,
+	role,
+	routing: "main",
+	fixedToMain: true,
+	consumer,
+});
+
 export const SIDE_SURFACES: readonly SideSurface[] = [
-	{
-		id: "memory.observe",
-		role: "memory",
-		routing: "memory",
-		consumer: "the compaction that substitutes prepared observations",
-	},
-	{
-		id: "memory.reflect",
-		role: "memory",
-		routing: "memory",
-		consumer: "the observation journal once its ready batches exceed its budget",
-	},
-	{ id: "memory.bank", role: "memory", routing: "memory", consumer: "restoration after a committed context fold" },
-	{
-		id: "memory.correct",
-		role: "memory",
-		routing: "memory",
-		consumer: "the session's next request, after a repeated failure",
-	},
-	{
-		id: "memory.lesson",
-		role: "memory",
-		routing: "memory",
-		consumer: "later sessions, from a live turn-end or idle lesson pass",
-	},
-	{ id: "memory.retain", role: "memory", routing: "memory", consumer: "later sessions, from a completed task" },
-	{
-		id: "memory.history",
-		role: "memory",
-		routing: "memory",
-		consumer: "later sessions, from earlier sessions of the repository",
-	},
-	{ id: "memory.classify", role: "memory", routing: "memory", consumer: "the scope and kind of an operator statement" },
-	{ id: "compaction.history", role: "compaction", routing: "compaction", consumer: "the first request after the fold" },
-	{
-		id: "compaction.split",
-		role: "compaction",
-		routing: "compaction",
-		consumer: "the first request after the fold, for a split turn",
-	},
-	{
-		id: "compaction.live",
-		role: "compaction",
-		routing: "compaction",
-		consumer: "the first request after the fold, inside the live prefix",
-	},
-	{
-		id: "compaction.native",
-		role: "compaction",
-		routing: "compaction",
-		consumer: "the first request after the provider's own fold",
-		// The provider's own compaction exists only on the Codex Responses route (`settings.context.compaction.provider`).
-		runtimes: ["openai-codex"],
-	},
-	{ id: "judge", role: "safety-judge", routing: "judge", consumer: "the admission of the call that would have parked" },
-	{ id: "judge.screen", role: "system-one", routing: "decide", consumer: "the safety judge's review of the same call" },
-	{ id: "triage", role: "helper", routing: "triage", consumer: "the operator's queued steering messages" },
-	{
-		id: "prewarm",
-		role: "prewarm",
-		routing: "main",
-		fixedToMain: true,
-		consumer: "the first request on the warmed route",
-	},
-	{
-		id: "keepalive",
-		role: "keepalive",
-		routing: "main",
-		fixedToMain: true,
-		consumer: "the cache read of the session's next request",
-	},
-	{ id: "vision", role: "helper", routing: "vision", consumer: "the main request that carries the image description" },
-	{ id: "btw", role: "btw", routing: "main", fixedToMain: true, consumer: "the operator's side question" },
-	{ id: "draft", role: "helper", routing: "main", fixedToMain: true, consumer: "the operator's draft candidates" },
-	{ id: "handoff", role: "handoff", routing: "main", fixedToMain: true, consumer: "the handoff document" },
+	side("memory.observe", "memory", "memory", "the compaction that substitutes prepared observations"),
+	side("memory.reflect", "memory", "memory", "the observation journal once its ready batches exceed its budget"),
+	side("memory.bank", "memory", "memory", "restoration after a committed context fold"),
+	side("memory.correct", "memory", "memory", "the session's next request, after a repeated failure"),
+	side("memory.lesson", "memory", "memory", "later sessions, from a live turn-end or idle lesson pass"),
+	side("memory.retain", "memory", "memory", "later sessions, from a completed task"),
+	side("memory.history", "memory", "memory", "later sessions, from earlier sessions of the repository"),
+	side("memory.classify", "memory", "memory", "the scope and kind of an operator statement"),
+	side("compaction.history", "compaction", "compaction", "the first request after the fold"),
+	side("compaction.split", "compaction", "compaction", "the first request after the fold, for a split turn"),
+	side("compaction.live", "compaction", "compaction", "the first request after the fold, inside the live prefix"),
+	// The provider's own compaction exists only on the Codex Responses route (`settings.context.compaction.provider`).
+	side("compaction.native", "compaction", "compaction", "the first request after the provider's own fold", [
+		"openai-codex",
+	]),
+	side("judge", "safety-judge", "judge", "the admission of the call that would have parked"),
+	side("judge.screen", "system-one", "decide", "the safety judge's review of the same call"),
+	side("triage", "helper", "triage", "the operator's queued steering messages"),
+	fixedMain("prewarm", "prewarm", "the first request on the warmed route"),
+	fixedMain("keepalive", "keepalive", "the cache read of the session's next request"),
+	side("vision", "helper", "vision", "the main request that carries the image description"),
+	fixedMain("btw", "btw", "the operator's side question"),
+	fixedMain("draft", "helper", "the operator's draft candidates"),
+	fixedMain("handoff", "handoff", "the handoff document"),
 ];

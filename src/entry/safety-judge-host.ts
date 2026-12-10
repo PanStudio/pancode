@@ -14,16 +14,16 @@ import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
 import {
+	assertSideTargetAvailable,
 	type ResolvedSideTarget,
 	resolveSideRoute,
-	type SideRouteResolution,
-	sideRoleSpec,
+	type SideRouteSettingsView,
 	walkSideRouteChain,
 } from "../domains/providers/cold-route.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
-import { hasLiveModelCatalog } from "../domains/providers/model-discovery.js";
 import type { OneShotPort } from "../domains/providers/one-shot.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import {
 	createEscapeScopeLedger,
@@ -237,16 +237,7 @@ export function createSafetyJudgeCompletion(deps: {
 		if (connection === null) throw markColdRouteFailure(new Error(`connection '${connectionId}' is not configured`));
 		const wireModelId = entry.model ?? connection.defaultModel ?? null;
 		if (wireModelId === null) throw markColdRouteFailure(new Error(`connection '${connectionId}' names no model to ask`));
-		const status = deps.providers.list().find((candidate) => candidate.connection.id === connectionId);
-		if (status) {
-			if (!status.available)
-				throw markColdRouteFailure(new Error(status.reason || `connection '${connectionId}' is unavailable`));
-			if (status.health?.status === "down")
-				throw markColdRouteFailure(new Error(status.health.lastError || `connection '${connectionId}' is down`));
-			if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
-				throw markColdRouteFailure(new Error(`unknown model: ${wireModelId}`));
-			}
-		}
+		assertSideTargetAvailable(deps.providers, connectionId, wireModelId);
 		const refusal = deps.flowRefusal({ connectionId: connection.id, runtimeId: connection.runtime, wireModelId });
 		if (refusal !== null) throw new Error(refusal);
 		const endpointKey = modelEndpointKey(connection, wireModelId);
@@ -269,66 +260,33 @@ export function createSafetyJudgeCompletion(deps: {
 			release();
 		}
 	};
-	const fallbackResolutionFor = (request: Parameters<SafetyJudgeCompletion>[0]): SideRouteResolution => {
-		const spec = sideRoleSpec("judge");
-		const targets: ResolvedSideTarget[] = [
-			{
-				target: {
-					connection: request.connectionId,
-					model: request.model ?? null,
-					thinkingLevel: request.thinkingLevel ?? null,
-				},
-				model: request.model ?? deps.providers.getConnection(request.connectionId)?.defaultModel ?? null,
-				index: 0,
-				origin: { scope: "user", key: "judge", index: 0 },
-				implicit: false,
-				stepText: `user: judge -> ${request.connectionId}/${request.model ?? "default"}`,
-			},
-		];
+	const settingsFor = (request: Parameters<SafetyJudgeCompletion>[0]): SideRouteSettingsView => {
+		if (deps.settings) return deps.settings();
 		const chat = deps.chatRoute?.();
-		if (
-			chat?.connectionId &&
-			!(chat.connectionId === request.connectionId && chat.model === (request.model ?? chat.model))
-		) {
-			targets.push({
-				target: { connection: chat.connectionId, model: chat.model, thinkingLevel: null },
-				model: chat.model ?? deps.providers.getConnection(chat.connectionId)?.defaultModel ?? null,
-				index: 1,
-				origin: { scope: "user", key: "judge", index: 1 },
-				implicit: true,
-				stepText: `user: judge -> ${chat.connectionId}/${chat.model ?? "default"} (main fallback)`,
-			});
-		}
+		const connections = [
+			deps.providers.getConnection(request.connectionId),
+			chat?.connectionId && chat.connectionId !== request.connectionId
+				? deps.providers.getConnection(chat.connectionId)
+				: null,
+		].filter((entry): entry is ConnectionDescriptor => entry !== null);
+		const fmt = (conn: string, model: string | null | undefined) => (model ? `${conn}/${model}` : conn);
 		return {
-			role: "judge",
-			spec,
-			status: "routed",
-			targets,
-			resolution: {
-				role: "judge",
-				status: "routed",
-				targets: targets.map((item) => item.target),
-				order: "listed",
-				hosts: [],
-				placedBy: null,
-				steps: [],
+			connections,
+			routes: {
+				judge: fmt(request.connectionId, request.model),
+				...(chat?.connectionId ? { main: fmt(chat.connectionId, chat.model) } : {}),
 			},
-			explanation: [],
 		};
 	};
-	return async (request) => {
-		const resolution = deps.settings
-			? resolveSideRoute(deps.providers, deps.settings(), "judge")
-			: fallbackResolutionFor(request);
-		return walkSideRouteChain({
+	return async (request) =>
+		walkSideRouteChain({
 			providers: deps.providers,
 			role: "judge",
-			resolution,
+			resolution: resolveSideRoute(deps.providers, settingsFor(request), "judge"),
 			sessionId: deps.sessionId?.() ?? null,
 			...(request.signal ? { signal: request.signal } : {}),
 			run: (entry) => ask(request, entry),
 		});
-	};
 }
 
 /**

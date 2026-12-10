@@ -462,6 +462,14 @@ export async function runCompactionFlow(
 			}
 		};
 
+		const assertOriginCurrent = (): void => {
+			if (!isOriginCurrent()) {
+				throw tagCompactionFailure(
+					new Error("compaction session or branch changed; summary discarded and originating usage retained"),
+					"superseded",
+				);
+			}
+		};
 		let activeRoute: CompactionResolution | null = null;
 		const result = await walkSideRouteChain({
 			providers,
@@ -472,12 +480,7 @@ export async function runCompactionFlow(
 			run: async (entry, { isFallback }) => {
 				const route = await prepareTarget(entry);
 				budget?.signal?.throwIfAborted();
-				if (!isOriginCurrent()) {
-					throw tagCompactionFailure(
-						new Error("compaction session or branch changed; summary discarded and originating usage retained"),
-						"superseded",
-					);
-				}
+				assertOriginCurrent();
 				activeRoute = route;
 				return runOnRoute(entry, route, isFallback);
 			},
@@ -486,12 +489,7 @@ export async function runCompactionFlow(
 					? "summary exceeded the route's context window"
 					: null,
 			acceptNext: async (next, previous, _error, cold) => {
-				if (!isOriginCurrent()) {
-					throw tagCompactionFailure(
-						new Error("compaction session or branch changed; summary discarded and originating usage retained"),
-						"superseded",
-					);
-				}
+				assertOriginCurrent();
 				if (cold) return true;
 				const prevRoute = preparedRoutes.get(previous.index);
 				let candidateRoute: CompactionResolution;
@@ -503,8 +501,7 @@ export async function runCompactionFlow(
 				}
 				const prevWindow = prevRoute?.model.contextWindow ?? 0;
 				const nextWindow = candidateRoute.model.contextWindow;
-				if (prevWindow > 0 && nextWindow > 0 && nextWindow <= prevWindow) return false;
-				return true;
+				return !(prevWindow > 0 && nextWindow > 0 && nextWindow <= prevWindow);
 			},
 			onFallback: (next) => {
 				onRouteFallback?.({ connectionId: next.target.connection, modelId: next.model ?? "default" });

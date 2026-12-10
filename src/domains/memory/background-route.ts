@@ -26,6 +26,7 @@ import { declareRuntimeNoticeProducer } from "../../engine/apis/residency.js";
 import { endpointCapacityUsage } from "../dispatch/capacity-lease.js";
 import { prepareBackgroundModelMetadata } from "../providers/background-model-metadata.js";
 import { resolveEffectivePricing } from "../providers/catalog.js";
+import { assertSideTargetAvailable } from "../providers/cold-route.js";
 import type { ConnectionDescriptor, ProvidersContract, ResolvedRuntimeConnection } from "../providers/index.js";
 import {
 	applyModelCapabilityPatch,
@@ -47,7 +48,6 @@ import {
 	THINKING_LEVELS,
 	walkSideRouteChain,
 } from "../providers/index.js";
-import { hasLiveModelCatalog } from "../providers/model-discovery.js";
 import { memoryInterventionModelMaxTokens } from "../providers/model-runtime-capabilities.js";
 import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../providers/side-call-auth.js";
 import { observedAnthropicQuota, observedCodexQuota } from "../quota/index.js";
@@ -270,27 +270,34 @@ export function createBackgroundMemoryModelClient(
 	};
 	const resolution = resolveSideRoute(providers, settings, role, { announce, bus });
 	if (resolution.status !== "routed" || resolution.targets.length === 0) return null;
+	const prepareEntry = (entry: ResolvedSideTarget): BackgroundMemoryRoute => {
+		const connectionId = entry.target.connection.trim();
+		const wireModelId = entry.model?.trim();
+		if (!connectionId || !wireModelId) {
+			throw markColdRouteFailure(new Error(`role '${role}' target '${connectionId}' names no model`));
+		}
+		return prepareBackgroundMemoryRoute(
+			providers,
+			connectionId,
+			wireModelId,
+			timeoutMs,
+			bus,
+			settings.connections,
+			entry.origin,
+			admitModelFlow,
+			budget,
+			entry.target.thinkingLevel ?? "off",
+		);
+	};
 	let primary: BackgroundMemoryRoute | null = null;
+	let primaryIndex = 0;
 	let lastColdError: { entry: ResolvedSideTarget; error: unknown } | null = null;
 	for (let index = 0; index < resolution.targets.length; index += 1) {
 		const entry = resolution.targets[index] as ResolvedSideTarget;
-		const configuredConnection = entry.target.connection.trim();
-		const configuredModel = entry.model?.trim();
-		if (!configuredConnection || !configuredModel) continue;
-		const thinkingLevel = entry.target.thinkingLevel ?? "off";
+		if (!entry.target.connection.trim() || !entry.model?.trim()) continue;
 		try {
-			primary = prepareBackgroundMemoryRoute(
-				providers,
-				configuredConnection,
-				configuredModel,
-				timeoutMs,
-				bus,
-				settings.connections,
-				entry.origin,
-				admitModelFlow,
-				budget,
-				thinkingLevel,
-			);
+			primary = prepareEntry(entry);
+			primaryIndex = index;
 			break;
 		} catch (error) {
 			if (!isColdRouteFailure(error)) throw error;
@@ -299,8 +306,8 @@ export function createBackgroundMemoryModelClient(
 				coldRouteDecision({
 					providers,
 					role,
-					connectionId: configuredConnection,
-					modelId: configuredModel,
+					connectionId: entry.target.connection.trim(),
+					modelId: entry.model.trim(),
 					error,
 					fallbackTo: `${next.target.connection}/${next.model ?? "default"}`,
 					stepText: next.stepText,
@@ -326,57 +333,62 @@ export function createBackgroundMemoryModelClient(
 		}
 		return null;
 	}
-	const runWithJournal = async (prepared: BackgroundMemoryRoute, request: TaskMemoryModelRequest) => {
-		const destination = prepared.client.route;
-		const options = destination
-			? callJournal?.(destination.connectionId, destination.modelId, request.purpose, prepared.origin)
-			: undefined;
-		const scope = await openCallScope(options, {
-			api: options ? (providers.getRuntime(options.runtimeId)?.apiFamily ?? "unknown") : "unknown",
-			id: destination?.modelId ?? "unknown",
-		});
-		let attempt: SideShareAttempt | undefined;
-		const callTelemetry = {
-			...scope,
-			startAttempt(next?: Parameters<typeof scope.startAttempt>[0]) {
-				const identity = scope.startAttempt({ ...requestedThinking(prepared.client.thinkingLevel), ...next });
-				// The first attempt names the call the side-share governor holds; it stays held until that attempt settles.
-				if (identity && options && attempt === undefined)
-					attempt = { sessionId: options.origin?.id ?? null, callId: identity.callId };
-				if (identity && options?.origin) {
-					try {
-						request.onCall?.({ ...identity, sessionId: options.origin.id, repoIdentity: options.origin.cwdHash });
-					} catch {
-						writeDiagnostic("[pancode:telemetry] memory call reference was not recorded\n");
-					}
-				}
-			},
-		};
-		callTelemetry.startAttempt();
-		try {
-			const result = await scope.withContext(() =>
-				prepared.client.complete({
-					...request,
-					callTelemetry,
-					...(attempt === undefined ? {} : { sideShareAttempt: attempt }),
-					onUsage: (usage) => {
-						if (!scope.identity() && usage.failure)
-							scope.settle({ stopReason: request.signal.aborted ? "aborted" : "error", failure: usage.failure });
-						request.onUsage?.({ ...usage, ...scope.identity() });
-					},
-				}),
-			);
-			return { ...result, ...(result.usage ? { usage: { ...result.usage, ...scope.identity() } } : {}) };
-		} catch (error) {
-			// Engine attempts settle first; only failures in preparation reach this fallback (#434).
-			scope.settle({
-				stopReason: request.signal.aborted ? "aborted" : "error",
-				failure: classifyCallFailure(error, { invoked: false, aborted: request.signal.aborted }),
+	const remainingResolution =
+		primaryIndex === 0 ? resolution : { ...resolution, targets: resolution.targets.slice(primaryIndex) };
+	const runWithJournal = (prepared: BackgroundMemoryRoute, request: TaskMemoryModelRequest) => {
+		if (callJournal === undefined) return prepared.client.complete(request);
+		return (async () => {
+			const destination = prepared.client.route;
+			const options = destination
+				? callJournal(destination.connectionId, destination.modelId, request.purpose, prepared.origin)
+				: undefined;
+			const scope = await openCallScope(options, {
+				api: options ? (providers.getRuntime(options.runtimeId)?.apiFamily ?? "unknown") : "unknown",
+				id: destination?.modelId ?? "unknown",
 			});
-			throw error;
-		} finally {
-			await scope.close();
-		}
+			let attempt: SideShareAttempt | undefined;
+			const callTelemetry = {
+				...scope,
+				startAttempt(next?: Parameters<typeof scope.startAttempt>[0]) {
+					const identity = scope.startAttempt({ ...requestedThinking(prepared.client.thinkingLevel), ...next });
+					// The first attempt names the call the side-share governor holds; it stays held until that attempt settles.
+					if (identity && options && attempt === undefined)
+						attempt = { sessionId: options.origin?.id ?? null, callId: identity.callId };
+					if (identity && options?.origin) {
+						try {
+							request.onCall?.({ ...identity, sessionId: options.origin.id, repoIdentity: options.origin.cwdHash });
+						} catch {
+							writeDiagnostic("[pancode:telemetry] memory call reference was not recorded\n");
+						}
+					}
+				},
+			};
+			callTelemetry.startAttempt();
+			try {
+				const result = await scope.withContext(() =>
+					prepared.client.complete({
+						...request,
+						callTelemetry,
+						...(attempt === undefined ? {} : { sideShareAttempt: attempt }),
+						onUsage: (usage) => {
+							if (!scope.identity() && usage.failure)
+								scope.settle({ stopReason: request.signal.aborted ? "aborted" : "error", failure: usage.failure });
+							request.onUsage?.({ ...usage, ...scope.identity() });
+						},
+					}),
+				);
+				return { ...result, ...(result.usage ? { usage: { ...result.usage, ...scope.identity() } } : {}) };
+			} catch (error) {
+				// Engine attempts settle first; only failures in preparation reach this fallback (#434).
+				scope.settle({
+					stopReason: request.signal.aborted ? "aborted" : "error",
+					failure: classifyCallFailure(error, { invoked: false, aborted: request.signal.aborted }),
+				});
+				throw error;
+			} finally {
+				await scope.close();
+			}
+		})();
 	};
 	return {
 		...primary,
@@ -386,34 +398,10 @@ export function createBackgroundMemoryModelClient(
 				walkSideRouteChain({
 					providers,
 					role,
-					resolution,
+					resolution: remainingResolution,
 					signal: request.signal,
 					bus,
-					run: async (entry) => {
-						const connectionId = entry.target.connection.trim();
-						const wireModelId = entry.model?.trim();
-						if (!connectionId || !wireModelId) {
-							throw markColdRouteFailure(new Error(`role '${role}' target '${connectionId}' names no model`));
-						}
-						const prepared =
-							entry.index === primary.origin.index &&
-							connectionId === primary.connectionId &&
-							wireModelId === primary.wireModelId
-								? primary
-								: prepareBackgroundMemoryRoute(
-										providers,
-										connectionId,
-										wireModelId,
-										timeoutMs,
-										bus,
-										settings.connections,
-										entry.origin,
-										admitModelFlow,
-										budget,
-										entry.target.thinkingLevel ?? "off",
-									);
-						return runWithJournal(prepared, request);
-					},
+					run: (entry) => runWithJournal(entry.index === primary.origin.index ? primary : prepareEntry(entry), request),
 				}),
 		},
 	};
@@ -425,16 +413,8 @@ export function prepareBackgroundMemoryModel(
 	wireModelId: string,
 	thinkingLevel: ThinkingLevel = "off",
 ) {
-	const status = providers.list().find((entry) => entry.connection.id === connectionId);
-	if (status) {
-		if (!status.available) throw markColdRouteFailure(new Error(status.reason || "configured connection unavailable"));
-		if (status.health?.status === "down")
-			throw markColdRouteFailure(new Error(status.health.lastError || "endpoint unreachable"));
-		if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
-			throw markColdRouteFailure(new Error(`unknown model: ${wireModelId}`));
-		}
-		refuseStoppedSlot(providers, connectionId, wireModelId);
-	}
+	assertSideTargetAvailable(providers, connectionId, wireModelId);
+	refuseStoppedSlot(providers, connectionId, wireModelId);
 	const resolved = resolveRuntimeConnection(providers, {
 		connectionId,
 		wireModelId,

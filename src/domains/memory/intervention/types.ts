@@ -133,10 +133,8 @@ export interface MemoryInterventionDeps {
 	onFixPair?: (pair: { failed: CommandSegment; fixed: CommandSegment }) => void;
 	/** Unpromoted fix notes earlier sessions wrote; a failed call matching a note's failed pattern carries it. */
 	getFixNotes?: () => readonly KeptLesson[];
-	/** Lazily resolves the dedicated memory route or the active chat route. Null means rules-only. */
+	/** Lazily resolves the `memory` side-role route. Null means rules-only. */
 	getModelClient?: () => TaskMemoryModelClient | null;
-	/** One alternative route after a client error; never used after timeout, cancellation or model output. */
-	getFallbackModelClient?: () => TaskMemoryModelClient | null;
 	/** Completion budget derived from the resolved background model capability. */
 	getModelMaxTokens?: (configuredMaxTokens: number) => number;
 	/**

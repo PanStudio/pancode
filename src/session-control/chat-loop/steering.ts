@@ -9,8 +9,8 @@ import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import {
+	assertSideTargetAvailable,
 	connectionImplementsDecide,
-	hasLiveModelCatalog,
 	modelEndpointKey,
 	modelLoadAllowanceMs,
 	type ResolvedSideTarget,
@@ -175,16 +175,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		if (!wireModelId) {
 			throw markColdRouteFailure(new Error(`triage connection '${connectionId}' names no model`));
 		}
-		const status = deps.providers.list().find((candidate) => candidate.connection.id === connectionId);
-		if (status) {
-			if (!status.available)
-				throw markColdRouteFailure(new Error(status.reason || `connection '${connectionId}' is unavailable`));
-			if (status.health?.status === "down")
-				throw markColdRouteFailure(new Error(status.health.lastError || `connection '${connectionId}' is down`));
-			if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
-				throw markColdRouteFailure(new Error(`unknown model: ${wireModelId}`));
-			}
-		}
+		assertSideTargetAvailable(deps.providers, connectionId, wireModelId);
 		const level = entry.target.thinkingLevel ?? "off";
 		const resolved = resolveRuntimeConnection(deps.providers, {
 			connectionId,
