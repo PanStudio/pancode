@@ -1,0 +1,1217 @@
+From 800c5ddaa96556ba536d33a983ff3366f8fce41f Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Wed, 9 Dec 2026 19:00:00 -0600
+Subject: [PATCH] panterm: control v2 with panes, splits, tags, events and a
+ WSL relay
+
+What PanCode gets:
+- Splits are back: PanTerm's own panes inside a tab (split right or down,
+  select, move the divider, close), reversing only the pane parts of 0002.
+  Linux and Windows keep no default split chords, so no PanCode chord is
+  taken; macOS gets Rio's Cmd+D / Cmd+Shift+D and Split Right / Split Down
+  in the Tab menu.
+- Every tab gets an id from the route id counter, so tab and pane ids never
+  collide. A pane's child sees PANTERM_TAB (its tab id, a tab's own pane id
+  before) and PANTERM_PANE (its pane id); WSLENV names both.
+- The control channel speaks v2. A surface record is kind (tab/pane), id,
+  tab, focused, title, cwd, pid, exit and tag.
+  list                                          -> ok, records
+  open, cwd, title, tag, program, args...       -> ok, tab, pane
+  split, target, dir, ratio, cwd, tag, program, args... -> ok, pane
+  close, id / focus, id / title, id, text / resize, id, ratio -> ok
+  send, id, text                                -> ok (unchanged)
+  events                                        -> ok, then event frames
+  open replaces 0010's new so a tagged request fails cleanly against an
+  older PanTerm instead of running the tag. close refuses a window's last
+  tab; title names tabs and resize names panes.
+- events keeps its connection and streams opened (with a record), closed,
+  exited (pane, code), focus and title. The event loop diffs what each
+  subscriber last heard after every batch and request, and reports a
+  child's exit when RioEvent::ChildExited records it.
+- A tag is the creator's opaque string (PanCode passes its session id),
+  kept with the directory a surface opened in, until the surface closes.
+- panterm --control-relay bridges stdin and stdout to the channel for
+  PanCode inside WSL: each frame carries a sequence field, each request
+  gets its own connection, and the relay exits when stdin closes, so one
+  panterm.exe serves every request instead of one spawn per request.
+---
+ frontends/rioterm/src/application.rs          |   5 +
+ frontends/rioterm/src/context/mod.rs          |  26 +-
+ frontends/rioterm/src/layout/mod.rs           |   1 +
+ frontends/rioterm/src/layout/panterm_share.rs |  71 ++
+ frontends/rioterm/src/main.rs                 |  13 +-
+ frontends/rioterm/src/panterm_control.rs      | 691 +++++++++++++++---
+ frontends/rioterm/src/panterm_policy.rs       |  30 +-
+ rio-window/src/platform_impl/macos/menu.rs    |  27 +
+ 8 files changed, 756 insertions(+), 108 deletions(-)
+ create mode 100644 frontends/rioterm/src/layout/panterm_share.rs
+
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index d391ca9..0d59f70 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -897,6 +897,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                         .screen
+                         .context_manager
+                         .record_child_exit(route_id, raw_status);
++                    crate::panterm_control::exited(
++                        &mut route.window.screen.context_manager,
++                        route_id,
++                    );
+                 }
+             }
+             RioEventType::Rio(RioEvent::CloseTerminal(route_id)) => {
+@@ -2537,6 +2541,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+         for route in self.router.routes.values_mut() {
+             route.window.sync_refresh_rate();
+         }
++        crate::panterm_control::sync(&mut self.router);
+         let control_flow = match self.scheduler.update() {
+             Some(instant) => ControlFlow::WaitUntil(instant),
+             None => ControlFlow::Wait,
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index 2ebf38c..9d7733f 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -48,6 +48,9 @@ use teletypewriter::{create_pty_with_fork, create_pty_with_spawn};
+ 
+ pub struct Context<T: EventListener> {
+     pub route_id: usize,
++    /// PanTerm control id of the tab holding this pane, shared by every pane of
++    /// the tab and drawn from the route id counter, so no tab id is a pane id.
++    pub tab_id: usize,
+     pub terminal: Arc<FairMutex<Crosswords<T>>>,
+     pub renderable_content: RenderableContent,
+     pub messenger: Messenger,
+@@ -197,6 +200,7 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
+ 
+     Context {
+         route_id,
++        tab_id: ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst),
+         #[cfg(not(target_os = "windows"))]
+         main_fd: Arc::new(-1),
+         #[cfg(not(target_os = "windows"))]
+@@ -237,6 +241,7 @@ pub fn create_mock_context<
+         rich_text_id,
+         dimension,
+         &config,
++        None,
+     )
+     .unwrap()
+ }
+@@ -264,18 +269,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         rich_text_id: usize,
+         dimension: ContextDimension,
+         config: &ContextManagerConfig,
++        // The tab a split joins; `None` opens a new tab.
++        tab_id: Option<usize>,
+     ) -> Result<Context<T>, Box<dyn Error>> {
++        let tab_id =
++            tab_id.unwrap_or_else(|| ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst));
+         let route_id = ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
+ 
+         #[cfg(test)]
+         if config.dead_pty {
+-            return Ok(create_dead_context(
++            let mut context = create_dead_context(
+                 event_proxy,
+                 window_id,
+                 route_id,
+                 rich_text_id,
+                 dimension,
+-            ));
++            );
++            context.tab_id = tab_id;
++            return Ok(context);
+         }
+ 
+         let cols: u16 = dimension.columns.try_into().unwrap_or(MIN_COLUMNS as u16);
+@@ -305,7 +316,10 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         };
+         integration
+             .env
+-            .push((crate::panterm_control::TAB_ENV.into(), route_id.to_string()));
++            .push((crate::panterm_control::TAB_ENV.into(), tab_id.to_string()));
++        integration
++            .env
++            .push((crate::panterm_control::PANE_ENV.into(), route_id.to_string()));
+         let (shell_program, shell_args) = match &integration.command {
+             Some((program, args)) => (program.as_deref(), args.as_slice()),
+             None => (
+@@ -401,6 +415,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+         let mut context = Context {
+             route_id,
++            tab_id,
+             #[cfg(not(target_os = "windows"))]
+             main_fd,
+             #[cfg(not(target_os = "windows"))]
+@@ -445,6 +460,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             rich_text_id,
+             size,
+             &ctx_config,
++            None,
+         ) {
+             Ok(context) => context,
+             Err(err_message) => {
+@@ -525,6 +541,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             0,
+             ContextDimension::default(),
+             &config,
++            None,
+         )?;
+ 
+         Ok(ContextManager {
+@@ -1376,6 +1393,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             rich_text_id,
+             self.current().dimension,
+             &cloned_config,
++            Some(self.current().tab_id),
+         ) {
+             Ok(new_context) => {
+                 let new_route_id = new_context.route_id;
+@@ -1440,6 +1458,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             rich_text_id,
+             self.current().dimension,
+             &context_manager_config,
++            Some(self.current().tab_id),
+         ) {
+             Ok(new_context) => {
+                 let new_route_id = new_context.route_id;
+@@ -1511,6 +1530,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+                 rich_text_id,
+                 dimension,
+                 &cloned_config,
++                None,
+             ) {
+                 Ok(new_context) => {
+                     let previous_scaled_margin =
+diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
+index 741eed6..675f14c 100644
+--- a/frontends/rioterm/src/layout/mod.rs
++++ b/frontends/rioterm/src/layout/mod.rs
+@@ -1,5 +1,6 @@
+ #[cfg(test)]
+ mod compute_tests;
++mod panterm_share;
+ 
+ use crate::context::Context;
+ use crate::mouse::Mouse;
+diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
+new file mode 100644
+index 0000000..192d472
+--- /dev/null
++++ b/frontends/rioterm/src/layout/panterm_share.rs
+@@ -0,0 +1,71 @@
++//! PanTerm control: set a pane's share of the split that holds it.
++
++use super::ContextGrid;
++use rio_backend::event::EventListener;
++use rio_backend::sugarloaf::Sugarloaf;
++use taffy::{style_helpers::length, FlexDirection};
++
++impl<T: EventListener> ContextGrid<T> {
++    /// Give `route_id`'s pane `share` (0..1) of its parent split along the split's axis; its
++    /// siblings divide the rest in their current proportions.
++    pub fn set_share(
++        &mut self,
++        route_id: usize,
++        share: f32,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), String> {
++        let node = self
++            .inner
++            .iter()
++            .find(|(_, item)| item.val.route_id == route_id)
++            .map(|(key, _)| *key)
++            .ok_or_else(|| format!("no pane {route_id}"))?;
++        let parent = self
++            .tree
++            .parent(node)
++            .filter(|&parent| parent != self.root_node)
++            .ok_or("the pane is not split")?;
++        let siblings = self.tree.children(parent).map_err(|err| err.to_string())?;
++        let row = self
++            .tree
++            .style(parent)
++            .map_err(|err| err.to_string())?
++            .flex_direction
++            == FlexDirection::Row;
++        let extent = |tree: &taffy::TaffyTree<()>, id| {
++            tree.layout(id)
++                .map(|layout| {
++                    if row {
++                        layout.size.width
++                    } else {
++                        layout.size.height
++                    }
++                })
++                .unwrap_or(0.0)
++        };
++        let others: f32 = siblings
++            .iter()
++            .filter(|&&id| id != node)
++            .map(|&id| extent(&self.tree, id))
++            .sum();
++        let count = (siblings.len() - 1) as f32;
++        for &id in &siblings {
++            let grow = if id == node {
++                share
++            } else if others > 0.0 {
++                (1.0 - share) * extent(&self.tree, id) / others
++            } else {
++                (1.0 - share) / count
++            };
++            let mut style = self.tree.style(id).map_err(|err| err.to_string())?.clone();
++            style.flex_basis = length(0.0_f32);
++            style.flex_grow = grow;
++            style.flex_shrink = 1.0;
++            self.tree
++                .set_style(id, style)
++                .map_err(|err| err.to_string())?;
++        }
++        self.apply_taffy_layout(sugarloaf);
++        Ok(())
++    }
++}
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index 437e12a..21dad65 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -141,9 +141,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let console_attached = false;
+ 
+     let mut argv = std::env::args_os().skip(1);
+-    if argv.next().is_some_and(|arg| arg == "--control") {
+-        let fields: Vec<String> = argv.map(|f| f.to_string_lossy().into_owned()).collect();
+-        std::process::exit(panterm_control::client(&fields));
++    match argv.next() {
++        Some(arg) if arg == "--control" => {
++            let fields: Vec<String> =
++                argv.map(|f| f.to_string_lossy().into_owned()).collect();
++            std::process::exit(panterm_control::client(&fields));
++        }
++        Some(arg) if arg == "--control-relay" => {
++            std::process::exit(panterm_control::relay());
++        }
++        _ => {}
+     }
+ 
+     // Load command line options.
+diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
+index 10859f4..913197f 100644
+--- a/frontends/rioterm/src/panterm_control.rs
++++ b/frontends/rioterm/src/panterm_control.rs
+@@ -1,39 +1,93 @@
+ //! Local control channel: the PanTerm instance that owns `--config-dir` listens on
+ //! `<config-dir>/control.sock` (a 0600 unix socket) or `\\.\pipe\PanTerm.Control.<hash>` (a local
+-//! named pipe whose DACL grants only the current user), and drives its own tabs. Each tab's child
+-//! gets `PANTERM_TAB` (its tab id) and, while this instance owns the channel, `PANTERM_CONTROL`
+-//! (the socket path or pipe name).
++//! named pipe whose DACL grants only the current user), and drives its own tabs and panes. Each
++//! pane's child gets `PANTERM_TAB` (its tab id), `PANTERM_PANE` (its pane id) and, while this
++//! instance owns the channel, `PANTERM_CONTROL` (the socket path or pipe name). Tab and pane ids
++//! come from one counter, so an id names exactly one surface for the life of the process.
+ //!
+-//! One request per connection. Both directions are one frame: a little-endian `u32` byte length,
+-//! then UTF-8 fields each terminated by NUL, as in the 0009 tray handover. A reply starts with
+-//! `ok` or `error` (then a message). Requests:
++//! Both directions are frames: a little-endian `u32` byte length, then UTF-8 fields each
++//! terminated by NUL, as in the 0009 tray handover. One request per connection, except `events`.
++//! A reply starts with `ok` or `error` (then a message). A surface record is `kind` (`tab`/`pane`),
++//! `id`, `tab`, `focused` (`1`/`0`: the selected tab, or the active pane of its tab), `title`,
++//! `cwd`, `pid`, `exit` (a held pane's exit code) and `tag` (the creator's opaque string).
+ //!
+-//! - `list`: `ok` then `id`, `selected` (`1`/`0`), `title` for every tab, in tab order per window.
+-//! - `new`, `cwd`, `title`, `program`, `args`...: open a tab in the focused window running the
+-//!   command (the configured `[shell]` when none), in `cwd`, named `title`; empty means default.
+-//!   Replies `ok`, `id`.
+-//! - `send`, `id`, `text`: write `text` to the tab's input as typed (`\r` is Enter). Replies `ok`.
+-//! - `focus`, `id`: select the tab and raise its window. Replies `ok`.
++//! - `list`: `ok` then a record per surface: per window, each tab then its panes in view order.
++//! - `open`, `cwd`, `title`, `tag`, `program`, `args`...: open a tab in the focused window running
++//!   the command (the configured `[shell]` when none) in `cwd`; empty means default. `ok`, tab, pane.
++//!   (0010's `new` took no tag; the new verb makes a client that sends a tag fail cleanly against
++//!   an older PanTerm instead of running the tag as the program.)
++//! - `split`, `target`, `dir`, `ratio`, `cwd`, `tag`, `program`, `args`...: split `target` (a pane,
++//!   a tab's active pane, or the focused one when empty) `right` or `down`, the new pane taking
++//!   `ratio` (0.1..0.9, empty is half). `ok`, pane.
++//! - `close`, `id`: close a pane or a whole tab; a window's last tab is refused.
++//! - `focus`, `id`: select the tab (and pane) and raise its window.
++//! - `title`, `id`, `text`: name a tab; empty restores the automatic title.
++//! - `resize`, `id`, `ratio`: set a pane's share of its split.
++//! - `send`, `id`, `text`: write `text` to the pane (a tab's active pane) as typed (`\r` is Enter).
++//! - `events`: `ok`, then one frame per event on the same connection: `opened` and a record,
++//!   `closed`/`kind`/`id`/`tab`, `exited`/`pane`/`code`, `focus`/`kind`/`id`, `title`/`kind`/`id`/`title`.
+ //!
+-//! `panterm --control <field>...` is a client for shells and for WSL, which cannot open a Windows
+-//! named pipe: it sends the fields to `$PANTERM_CONTROL` and prints the reply fields, each ending
+-//! in NUL, exiting 0 on `ok`, 1 on `error` and 2 when the channel is unreachable.
++//! `panterm --control <field>...` is a client for shells: it sends the fields to `$PANTERM_CONTROL`
++//! and prints the reply fields, each ending in NUL, exiting 0 on `ok`, 1 on `error` and 2 when the
++//! channel is unreachable. `panterm --control-relay` keeps one bridge open for WSL, which cannot
++//! open a Windows named pipe: stdin carries frames of `seq` and a request, and stdout answers every
++//! frame PanTerm sends back as `seq` and its fields, `seq`, `unreachable`, a message when the
++//! channel cannot be opened, and `seq` alone once that request's connection ends.
+ 
++use crate::context::{Context, ContextManager};
+ use crate::router::{Route, Router};
+-use rio_backend::event::{EventPayload, RioEvent, RioEventType, WindowId};
++use crate::screen::Screen;
++use rio_backend::event::{EventListener, EventPayload, RioEvent, RioEventType, WindowId};
+ use rio_window::event_loop::EventLoopProxy;
++use std::collections::BTreeMap;
+ use std::io::{self, Read, Write};
+-use std::sync::OnceLock;
++use std::sync::mpsc::{Receiver, Sender};
++use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+ use std::time::Duration;
++use taffy::NodeId;
+ 
+ const CONTROL_ENV: &str = "PANTERM_CONTROL";
+ pub const TAB_ENV: &str = "PANTERM_TAB";
++pub const PANE_ENV: &str = "PANTERM_PANE";
+ const MAX_FRAME: usize = 1 << 20;
+ const TIMEOUT: Duration = Duration::from_secs(5);
++/// Event streams served at once; a PanCode process holds one.
++const MAX_SUBSCRIBERS: usize = 32;
+ 
+ /// The socket path or pipe name this instance owns.
+ static CHANNEL: OnceLock<String> = OnceLock::new();
+ 
++/// What a surface's creator said about it: its tag, and the directory a pane opened in.
++struct Meta {
++    tag: String,
++    cwd: String,
++}
++
++static META: Mutex<BTreeMap<usize, Meta>> = Mutex::new(BTreeMap::new());
++
++/// A surface as event subscribers last heard of it.
++struct Seen {
++    kind: &'static str,
++    tab: usize,
++    focused: bool,
++    title: String,
++}
++
++/// Event subscribers, and what they last heard (`None` while nobody listens).
++struct Hub {
++    subscribers: Vec<Sender<Arc<Vec<u8>>>>,
++    seen: Option<BTreeMap<usize, Seen>>,
++}
++
++static HUB: Mutex<Hub> = Mutex::new(Hub {
++    subscribers: Vec::new(),
++    seen: None,
++});
++
++fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
++    mutex.lock().unwrap_or_else(PoisonError::into_inner)
++}
++
+ fn encode(fields: &[String]) -> Vec<u8> {
+     let mut out = Vec::new();
+     for field in fields {
+@@ -70,13 +124,55 @@ fn error(message: impl Into<String>) -> Vec<String> {
+     vec!["error".into(), message.into()]
+ }
+ 
+-/// Answer one connection's request through `dispatch`.
++fn subscribe() -> Option<Receiver<Arc<Vec<u8>>>> {
++    let mut hub = lock(&HUB);
++    if hub.subscribers.len() >= MAX_SUBSCRIBERS {
++        return None;
++    }
++    let (sender, receiver) = std::sync::mpsc::channel();
++    hub.subscribers.push(sender);
++    Some(receiver)
++}
++
++/// Queue one event for every subscriber; a subscriber whose connection ended drops out here.
++fn broadcast(hub: &mut Hub, fields: &[String]) {
++    let frame = Arc::new(encode(fields));
++    hub.subscribers.retain(|sender| sender.send(frame.clone()).is_ok());
++}
++
++/// Answer one connection's request through `dispatch`; `events` keeps the connection and streams.
+ fn serve(conn: &mut (impl Read + Write), dispatch: &impl Fn(Vec<String>) -> Vec<String>) {
+-    let reply = match read_frame(conn) {
+-        Ok(bytes) => decode(&bytes).map_or_else(|| error("malformed request"), dispatch),
+-        Err(err) => error(err.to_string()),
++    let request = match read_frame(conn) {
++        Ok(bytes) => decode(&bytes),
++        Err(err) => {
++            let _ = write_frame(conn, &encode(&error(err.to_string())));
++            return;
++        }
++    };
++    let Some(request) = request else {
++        let _ = write_frame(conn, &encode(&error("malformed request")));
++        return;
++    };
++    if request != ["events"] {
++        let _ = write_frame(conn, &encode(&dispatch(request)));
++        return;
++    }
++    let Some(events) = subscribe() else {
++        let _ = write_frame(conn, &encode(&error("too many event streams")));
++        return;
+     };
+-    let _ = write_frame(conn, &encode(&reply));
++    // The event loop records what the subscriber starts from before this reply, so a `list`
++    // sent after it misses no change.
++    let reply = dispatch(request);
++    let streaming = reply.first().is_some_and(|status| status == "ok");
++    if write_frame(conn, &encode(&reply)).is_err() || !streaming {
++        return;
++    }
++    for frame in events {
++        if write_frame(conn, frame.as_slice()).is_err() {
++            break;
++        }
++    }
+ }
+ 
+ /// Run a request on the event loop, which owns the tabs, and wait for its reply.
+@@ -95,6 +191,7 @@ fn ask_event_loop(proxy: &EventLoopProxy<EventPayload>, request: Vec<String>) ->
+ pub fn start(proxy: EventLoopProxy<EventPayload>) {
+     std::env::remove_var(CONTROL_ENV);
+     std::env::remove_var(TAB_ENV);
++    std::env::remove_var(PANE_ENV);
+     let dispatch = move |request| ask_event_loop(&proxy, request);
+     match imp::listen(&rio_backend::config::config_dir_path(), dispatch) {
+         Ok(channel) => {
+@@ -104,8 +201,10 @@ pub fn start(proxy: EventLoopProxy<EventPayload>) {
+             std::env::set_var(
+                 "WSLENV",
+                 match std::env::var("WSLENV") {
+-                    Ok(list) if !list.is_empty() => format!("{list}:{CONTROL_ENV}:{TAB_ENV}"),
+-                    _ => format!("{CONTROL_ENV}:{TAB_ENV}"),
++                    Ok(list) if !list.is_empty() => {
++                        format!("{list}:{CONTROL_ENV}:{TAB_ENV}:{PANE_ENV}")
++                    }
++                    _ => format!("{CONTROL_ENV}:{TAB_ENV}:{PANE_ENV}"),
+                 },
+             );
+             let _ = CHANNEL.set(channel);
+@@ -135,6 +234,46 @@ pub fn client(fields: &[String]) -> i32 {
+     }
+ }
+ 
++/// Run `panterm --control-relay` until stdin closes: each request gets its own connection and
++/// thread, so a long `events` stream never holds up the next request.
++pub fn relay() -> i32 {
++    let Ok(channel) = std::env::var(CONTROL_ENV) else {
++        eprintln!("panterm --control-relay: {CONTROL_ENV} is not set");
++        return 2;
++    };
++    let mut input = io::stdin().lock();
++    while let Ok(frame) = read_frame(&mut input) {
++        let Some((seq, request)) = decode(&frame).and_then(|fields| {
++            let (seq, request) = fields.split_first()?;
++            (!request.is_empty()).then(|| (seq.clone(), request.to_vec()))
++        }) else {
++            continue;
++        };
++        let channel = channel.clone();
++        std::thread::spawn(move || {
++            let answer = |fields: &[String]| {
++                let mut framed = vec![seq.clone()];
++                framed.extend_from_slice(fields);
++                let _ = write_frame(&mut io::stdout().lock(), &encode(&framed));
++            };
++            let opened = imp::connect(&channel).and_then(|mut conn| {
++                write_frame(&mut conn, &encode(&request))?;
++                Ok(conn)
++            });
++            match opened {
++                Ok(mut conn) => {
++                    while let Some(reply) = read_frame(&mut conn).ok().and_then(|b| decode(&b)) {
++                        answer(&reply);
++                    }
++                }
++                Err(err) => answer(&["unreachable".into(), err.to_string()]),
++            }
++            answer(&[]);
++        });
++    }
++    0
++}
++
+ /// Remove the socket on exit (`Application::exiting`, which ends the process); a named pipe goes
+ /// with the process.
+ pub fn remove() {
+@@ -361,112 +500,490 @@ pub fn reveal(route: &mut Route<'_>) {
+     route.request_redraw();
+ }
+ 
+-/// Answer a control request on the event loop.
++/// Answer a control request on the event loop, then tell event subscribers what it changed.
+ pub fn handle(router: &mut Router<'_>, request: &[String]) -> Vec<String> {
+-    match run(router, request) {
++    let reply = match run(router, request) {
+         Ok(mut values) => {
+             values.insert(0, "ok".into());
+             values
+         }
+         Err(message) => error(message),
++    };
++    sync(router);
++    reply
++}
++
++/// One surface as `list` and `opened` report it.
++struct Record {
++    kind: &'static str,
++    id: usize,
++    tab: usize,
++    focused: bool,
++    title: String,
++    cwd: String,
++    pid: String,
++    exit: String,
++}
++
++fn exit_code(status: crate::panterm_exit::ChildExitStatus) -> i64 {
++    use crate::panterm_exit::ChildExitStatus;
++    match status {
++        ChildExitStatus::Success => 0,
++        ChildExitStatus::Code(code) => i64::from(code),
++        ChildExitStatus::Signal(signal) => 128 + i64::from(signal),
++        ChildExitStatus::Unknown => -1,
++    }
++}
++
++/// A pane's foreground directory and child pid, which cost system calls.
++#[cfg(not(windows))]
++fn pane_process<T: EventListener>(pane: &Context<T>) -> (String, String) {
++    if *pane.main_fd < 0 {
++        return (String::new(), String::new());
++    }
++    let cwd = teletypewriter::foreground_process_path(*pane.main_fd, pane.shell_pid)
++        .map(|path| path.to_string_lossy().into_owned())
++        .unwrap_or_default();
++    (cwd, pane.shell_pid.to_string())
++}
++
++#[cfg(windows)]
++fn pane_process<T: EventListener>(_pane: &Context<T>) -> (String, String) {
++    (String::new(), String::new())
++}
++
++/// Every surface, per window: each tab, then its panes in view order. `details` names the panes
++/// whose directory and pid are needed.
++fn surfaces(router: &mut Router<'_>, details: impl Fn(usize) -> bool) -> Vec<Record> {
++    let mut out = Vec::new();
++    for route in router.routes.values_mut() {
++        let tabs = route.window.screen.ctx_mut();
++        let selected = tabs.current_index();
++        for index in 0..tabs.len() {
++            let title = tabs.displayed_title_for_tab(index);
++            let grid = &tabs.contexts_mut()[index];
++            let tab = grid.current().tab_id;
++            out.push(Record {
++                kind: "tab",
++                id: tab,
++                tab,
++                focused: index == selected,
++                title,
++                cwd: String::new(),
++                pid: String::new(),
++                exit: String::new(),
++            });
++            for key in grid.get_ordered_keys() {
++                let Some(item) = grid.contexts().get(&key) else {
++                    continue;
++                };
++                let pane = item.context();
++                let (cwd, pid) = if details(pane.route_id) {
++                    pane_process(pane)
++                } else {
++                    (String::new(), String::new())
++                };
++                out.push(Record {
++                    kind: "pane",
++                    id: pane.route_id,
++                    tab,
++                    focused: key == grid.current,
++                    title: pane.title.content.clone(),
++                    cwd,
++                    pid,
++                    exit: pane
++                        .exit_status
++                        .map(|status| exit_code(status).to_string())
++                        .unwrap_or_default(),
++                });
++            }
++        }
++    }
++    out
++}
++
++fn record_fields(record: Record, meta: &BTreeMap<usize, Meta>) -> Vec<String> {
++    let known = meta.get(&record.id);
++    let cwd = match known {
++        Some(known) if record.cwd.is_empty() && record.kind == "pane" => known.cwd.clone(),
++        _ => record.cwd,
++    };
++    vec![
++        record.kind.into(),
++        record.id.to_string(),
++        record.tab.to_string(),
++        if record.focused { "1" } else { "0" }.into(),
++        record.title,
++        cwd,
++        record.pid,
++        record.exit,
++        known.map(|known| known.tag.clone()).unwrap_or_default(),
++    ]
++}
++
++/// Tell event subscribers what changed since they last heard: opened and closed surfaces, a
++/// surface that became focused, a new title. Runs after every event batch and control request;
++/// the first run after a subscription only records where the subscriber starts.
++pub fn sync(router: &mut Router<'_>) {
++    let mut hub = lock(&HUB);
++    if hub.subscribers.is_empty() {
++        hub.seen = None;
++        return;
++    }
++    let previous = hub.seen.take();
++    let now = surfaces(router, |id| {
++        previous.as_ref().is_some_and(|seen| !seen.contains_key(&id))
++    });
++    let mut meta = lock(&META);
++    let mut frames: Vec<Vec<String>> = Vec::new();
++    let mut seen = BTreeMap::new();
++    for record in now {
++        let (id, kind) = (record.id, record.kind);
++        let entry = Seen {
++            kind,
++            tab: record.tab,
++            focused: record.focused,
++            title: record.title.clone(),
++        };
++        match previous.as_ref().map(|previous| previous.get(&id)) {
++            Some(None) => {
++                let mut opened = vec!["opened".to_string()];
++                opened.extend(record_fields(record, &meta));
++                frames.push(opened);
++            }
++            Some(Some(old)) => {
++                if entry.focused && !old.focused {
++                    frames.push(vec!["focus".into(), kind.into(), id.to_string()]);
++                }
++                if entry.title != old.title {
++                    frames.push(vec![
++                        "title".into(),
++                        kind.into(),
++                        id.to_string(),
++                        entry.title.clone(),
++                    ]);
++                }
++            }
++            None => {}
++        }
++        seen.insert(id, entry);
++    }
++    for (id, old) in previous.into_iter().flatten() {
++        if !seen.contains_key(&id) {
++            meta.remove(&id);
++            frames.push(vec![
++                "closed".into(),
++                old.kind.into(),
++                id.to_string(),
++                old.tab.to_string(),
++            ]);
++        }
++    }
++    drop(meta);
++    hub.seen = Some(seen);
++    for frame in frames {
++        broadcast(&mut hub, &frame);
++    }
++}
++
++/// A pane's child exited (`RioEvent::ChildExited`, after its status was recorded).
++pub fn exited<T: EventListener + Clone + Send + 'static>(
++    tabs: &mut ContextManager<T>,
++    route_id: usize,
++) {
++    let mut hub = lock(&HUB);
++    if hub.subscribers.is_empty() {
++        return;
++    }
++    let Some(status) = tabs
++        .get_by_route_id(route_id)
++        .and_then(|item| item.context().exit_status)
++    else {
++        return;
++    };
++    broadcast(
++        &mut hub,
++        &[
++            "exited".into(),
++            route_id.to_string(),
++            exit_code(status).to_string(),
++        ],
++    );
++}
++
++/// Record a new surface's tag and directory, and forget surfaces that are gone.
++fn remember(router: &mut Router<'_>, ids: &[usize], tag: &str, cwd: &str) {
++    let live: std::collections::BTreeSet<usize> =
++        surfaces(router, |_| false).iter().map(|record| record.id).collect();
++    let mut meta = lock(&META);
++    meta.retain(|id, _| live.contains(id));
++    if tag.is_empty() && cwd.is_empty() {
++        return;
++    }
++    for &id in ids {
++        meta.insert(
++            id,
++            Meta {
++                tag: tag.into(),
++                cwd: cwd.into(),
++            },
++        );
+     }
+ }
+ 
+-fn find_tab<'r, 'a>(
++/// The window, tab index and (for a pane) grid node of surface `id`.
++fn find<'r, 'a>(
+     router: &'r mut Router<'a>,
+-    tab: &str,
+-) -> Result<(&'r mut Route<'a>, usize), String> {
+-    let id: usize = tab.parse().map_err(|_| format!("bad tab id {tab:?}"))?;
++    id: &str,
++) -> Result<(&'r mut Route<'a>, usize, Option<NodeId>), String> {
++    let id: usize = id.parse().map_err(|_| format!("bad surface id {id:?}"))?;
+     router
+         .routes
+         .values_mut()
+         .find_map(|route| {
+-            let index = route.window.screen.ctx_mut().tab_index_for_route(id)?;
+-            Some((route, index))
++            let (index, node) = route
++                .window
++                .screen
++                .ctx_mut()
++                .contexts_mut()
++                .iter()
++                .enumerate()
++                .find_map(|(index, grid)| {
++                    if grid.current().tab_id == id {
++                        return Some((index, None));
++                    }
++                    grid.contexts()
++                        .iter()
++                        .find(|(_, item)| item.context().route_id == id)
++                        .map(|(node, _)| (index, Some(*node)))
++                })?;
++            Some((route, index, node))
++        })
++        .ok_or_else(|| format!("no surface {id}"))
++}
++
++/// The window a new tab or split without a target goes to.
++fn focused<'r, 'a: 'r>(
++    routes: impl Iterator<Item = &'r mut Route<'a>>,
++) -> Result<&'r mut Route<'a>, String> {
++    routes
++        .max_by_key(|route| {
++            let window = &route.window;
++            (
++                window.is_focused,
++                window.winit_window.is_visible().unwrap_or(true),
++            )
+         })
+-        .ok_or_else(|| format!("no tab {id}"))
++        .ok_or_else(|| "no window".into())
++}
++
++/// Bring tab `index`, and pane `node` inside it, to the front of its window.
++fn select(screen: &mut Screen<'_>, index: usize, node: Option<NodeId>) {
++    let tabs = &mut screen.context_manager;
++    let old = tabs.current_index();
++    tabs.select_tab(index);
++    tabs.switch_context_visibility(&mut screen.sugarloaf, old, index);
++    if let Some(node) = node {
++        tabs.current_grid_mut().current = node;
++        tabs.select_route_from_current_grid();
++    }
++    screen.mark_dirty();
++}
++
++/// Run `open` with the spawn config pointed at `cwd` and `command` (empty: defaults), then
++/// restore it.
++fn with_launch<'s, R>(
++    screen: &mut Screen<'s>,
++    cwd: &str,
++    command: &[String],
++    open: impl FnOnce(&mut Screen<'s>) -> R,
++) -> R {
++    let config = &mut screen.context_manager.config;
++    let saved = config.clone();
++    if let Some((program, args)) = command.split_first().filter(|(p, _)| !p.is_empty()) {
++        config.shell.program = Some(program.clone());
++        config.shell.args = args.to_vec();
++    }
++    if !cwd.is_empty() {
++        config.working_dir = Some(cwd.into());
++        config.cwd = false;
++        // The fork path ignores the working directory.
++        #[cfg(not(target_os = "windows"))]
++        {
++            config.use_fork = false;
++        }
++    }
++    let opened = open(screen);
++    screen.context_manager.config = saved;
++    opened
++}
++
++fn parse_share(ratio: &str) -> Result<f32, String> {
++    match ratio.parse::<f32>() {
++        Ok(share) if share > 0.0 && share < 1.0 => Ok(share.clamp(0.1, 0.9)),
++        _ => Err(format!("bad ratio {ratio:?}")),
++    }
+ }
+ 
+ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, String> {
+     let (verb, args) = request.split_first().ok_or("empty request")?;
+     match (verb.as_str(), args) {
+         ("list", []) => {
+-            let mut out = Vec::new();
+-            for route in router.routes.values_mut() {
+-                let tabs = route.window.screen.ctx_mut();
+-                let selected = tabs.current_index();
+-                for index in 0..tabs.len() {
+-                    out.push(tabs.contexts_mut()[index].current().route_id.to_string());
+-                    out.push(if index == selected { "1" } else { "0" }.into());
+-                    out.push(tabs.displayed_title_for_tab(index));
+-                }
+-            }
+-            Ok(out)
++            let records = surfaces(router, |_| true);
++            let meta = lock(&META);
++            Ok(records
++                .into_iter()
++                .flat_map(|record| record_fields(record, &meta))
++                .collect())
+         }
+-        ("new", [cwd, title, command @ ..]) => {
++        ("open", [cwd, title, tag, command @ ..]) => {
+             let Router {
+                 routes, clipboard, ..
+-            } = router;
+-            let route = routes
+-                .values_mut()
+-                .max_by_key(|route| {
+-                    let window = &route.window;
+-                    (
+-                        window.is_focused,
+-                        window.winit_window.is_visible().unwrap_or(true),
+-                    )
+-                })
+-                .ok_or("no window")?;
++            } = &mut *router;
++            let route = focused(routes.values_mut())?;
+             let screen = &mut route.window.screen;
+             let before = screen.context_manager.len();
+-            let config = &mut screen.context_manager.config;
+-            let saved = config.clone();
+-            if let Some((program, args)) = command.split_first() {
+-                config.shell.program = Some(program.clone());
+-                config.shell.args = args.to_vec();
+-            }
+-            if !cwd.is_empty() {
+-                config.working_dir = Some(cwd.clone());
+-                config.cwd = false;
+-                // The fork path ignores the working directory.
+-                #[cfg(not(target_os = "windows"))]
+-                {
+-                    config.use_fork = false;
+-                }
+-            }
+-            screen.create_tab(clipboard);
++            with_launch(screen, cwd, command, |screen| screen.create_tab(clipboard));
+             let tabs = &mut screen.context_manager;
+-            tabs.config = saved;
+             if tabs.len() == before {
+                 return Err("the tab did not start".into());
+             }
+             if !title.is_empty() {
+                 tabs.set_custom_title(tabs.current_index(), Some(title.clone()));
+             }
+-            let id = tabs.current().route_id;
++            let (tab, pane) = (tabs.current().tab_id, tabs.current().route_id);
++            route.request_redraw();
++            remember(router, &[tab, pane], tag, cwd);
++            Ok(vec![tab.to_string(), pane.to_string()])
++        }
++        ("split", [target, dir, ratio, cwd, tag, command @ ..]) => {
++            let down = match dir.as_str() {
++                "right" => false,
++                "down" => true,
++                _ => return Err(format!("bad split direction {dir:?}")),
++            };
++            let share = if ratio.is_empty() {
++                None
++            } else {
++                Some(parse_share(ratio)?)
++            };
++            let route = if target.is_empty() {
++                focused(router.routes.values_mut())?
++            } else {
++                let (route, index, node) = find(router, target)?;
++                select(&mut route.window.screen, index, node);
++                route
++            };
++            let screen = &mut route.window.screen;
++            let before = screen.context_manager.current_grid_len();
++            with_launch(screen, cwd, command, |screen| {
++                if down {
++                    screen.split_down();
++                } else {
++                    screen.split_right();
++                }
++            });
++            if screen.context_manager.current_grid_len() == before {
++                return Err("the pane did not start".into());
++            }
++            let pane = screen.context_manager.current().route_id;
++            if let Some(share) = share {
++                screen.context_manager.current_grid_mut().set_share(
++                    pane,
++                    share,
++                    &mut screen.sugarloaf,
++                )?;
++            }
++            screen.mark_dirty();
++            route.request_redraw();
++            remember(router, &[pane], tag, cwd);
++            Ok(vec![pane.to_string()])
++        }
++        ("close", [id]) => {
++            let (route, index, node) = find(router, id)?;
++            let screen = &mut route.window.screen;
++            let tab_count = screen.context_manager.len();
++            let grid = &screen.context_manager.contexts_mut()[index];
++            let pane_count = grid.len();
++            let panes: Vec<usize> = match node {
++                Some(node) => grid
++                    .contexts()
++                    .get(&node)
++                    .map(|item| item.context().route_id)
++                    .into_iter()
++                    .collect(),
++                None => grid
++                    .contexts()
++                    .values()
++                    .map(|item| item.context().route_id)
++                    .collect(),
++            };
++            if tab_count == 1 && panes.len() == pane_count {
++                return Err("the last tab closes the window".into());
++            }
++            for pane in panes {
++                screen.sugarloaf.font_library().remove_glyph_registry(pane);
++                screen
++                    .context_manager
++                    .should_close_context_manager(pane, &mut screen.sugarloaf);
++            }
++            screen.refresh_titles();
++            let count = screen.context_manager.len();
++            screen.resize_top_or_bottom_line(count);
++            screen.mark_dirty();
+             route.request_redraw();
+-            Ok(vec![id.to_string()])
++            Ok(Vec::new())
+         }
+-        ("send", [tab, text]) => {
+-            let (route, index) = find_tab(router, tab)?;
+-            route.window.screen.ctx_mut().contexts_mut()[index]
+-                .current()
+-                .messenger
+-                .send_write(text.clone().into_bytes());
++        ("focus", [id]) => {
++            let (route, index, node) = find(router, id)?;
++            select(&mut route.window.screen, index, node);
++            reveal(route);
+             Ok(Vec::new())
+         }
+-        ("focus", [tab]) => {
+-            let (route, index) = find_tab(router, tab)?;
++        ("title", [id, text]) => {
++            let (route, index, node) = find(router, id)?;
++            if node.is_some() {
++                return Err("title names a tab".into());
++            }
+             let screen = &mut route.window.screen;
+-            let old = screen.context_manager.current_index();
+-            screen.context_manager.select_tab(index);
+             screen
+                 .context_manager
+-                .switch_context_visibility(&mut screen.sugarloaf, old, index);
++                .set_custom_title(index, (!text.is_empty()).then(|| text.clone()));
+             screen.mark_dirty();
+-            reveal(route);
++            route.request_redraw();
++            Ok(Vec::new())
++        }
++        ("resize", [id, ratio]) => {
++            let share = parse_share(ratio)?;
++            let (route, index, node) = find(router, id)?;
++            let Some(node) = node else {
++                return Err("resize names a pane".into());
++            };
++            let screen = &mut route.window.screen;
++            let grid = &mut screen.context_manager.contexts_mut()[index];
++            let pane = grid
++                .contexts()
++                .get(&node)
++                .map(|item| item.context().route_id)
++                .ok_or("no pane")?;
++            grid.set_share(pane, share, &mut screen.sugarloaf)?;
++            screen.mark_dirty();
++            route.request_redraw();
++            Ok(Vec::new())
++        }
++        ("send", [id, text]) => {
++            let (route, index, node) = find(router, id)?;
++            let grid = &route.window.screen.ctx_mut().contexts_mut()[index];
++            let pane = match node {
++                Some(node) => grid.contexts().get(&node).map(|item| item.context()),
++                None => Some(grid.current()),
++            }
++            .ok_or("no pane")?;
++            pane.messenger.send_write(text.clone().into_bytes());
+             Ok(Vec::new())
+         }
++        // `serve` registered the subscriber; the `sync` in `handle` records where it starts.
++        ("events", []) => Ok(Vec::new()),
+         _ => Err(format!("unknown request {verb:?} with {} fields", args.len())),
+     }
+ }
+diff --git a/frontends/rioterm/src/panterm_policy.rs b/frontends/rioterm/src/panterm_policy.rs
+index 5bbf32f..c0631cd 100644
+--- a/frontends/rioterm/src/panterm_policy.rs
++++ b/frontends/rioterm/src/panterm_policy.rs
+@@ -1,9 +1,9 @@
+ //! Single-purpose PanTerm action policy and fatal startup reporting.
+ //!
+-//! PanTerm exists solely as PanCode's window: PanTerm's own tabs are allowed
+-//! (each new tab spawns the configured `[shell]`, never a default shell), while
+-//! splits, extra windows, Rio's config editor, command palette, and arbitrary
+-//! processes remain refused.
++//! PanTerm exists solely as PanCode's window: PanTerm's own tabs and splits are
++//! allowed (each new tab or pane spawns the configured `[shell]`, never a default
++//! shell), while extra windows, Rio's config editor, command palette, and
++//! arbitrary processes remain refused.
+ //!
+ //! `is_action_allowed` is an exhaustive `match` over every `Action` variant
+ //! with NO wildcard arm. Any upstream Rio pin bump that adds or renames an
+@@ -13,12 +13,12 @@ use crate::bindings::Action;
+ 
+ /// Classify every `Action` variant under the PanTerm lock rule:
+ /// - Allowed: window control (size, fullscreen, minimise, hide, quit),
+-///   PanTerm's own tabs (create, close, select, move — each running the
+-///   configured `[shell]`), clipboard, font size, terminal scrollback/selection,
+-///   and key passthrough.
+-/// - Refused: anything that creates a split, extra window, or arbitrary
+-///   process, or opens Rio's own interface (splits, config editor, quake,
+-///   command palette, search, vi, hints, appearance theme override, log notice UI).
++///   PanTerm's own tabs and splits (create, close, select, move, resize — each
++///   running the configured `[shell]`), clipboard, font size, terminal
++///   scrollback/selection, and key passthrough.
++/// - Refused: anything that creates an extra window or arbitrary process, or
++///   opens Rio's own interface (config editor, quake, command palette, search,
++///   vi, hints, appearance theme override, log notice UI).
+ #[inline]
+ pub fn is_action_allowed(action: &Action) -> bool {
+     match action {
+@@ -62,8 +62,7 @@ pub fn is_action_allowed(action: &Action) -> bool {
+         Action::HideOtherApplications | Action::ToggleSimpleFullscreen => true,
+ 
+         // Tabs: PanTerm's own tabs inside the single window; each new tab
+-        // spawns the configured `[shell]` (never a default shell) and
+-        // `CloseCurrentSplitOrTab` closes the active tab because splits are refused.
++        // spawns the configured `[shell]` (never a default shell).
+         Action::TabCreateNew
+         | Action::MoveCurrentTabToPrev
+         | Action::MoveCurrentTabToNext
+@@ -75,14 +74,15 @@ pub fn is_action_allowed(action: &Action) -> bool {
+         | Action::SelectTab(_)
+         | Action::SelectLastTab => true,
+ 
+-        // Refused: process/window/context creation
++        // Refused: process/window creation
+         Action::Run(_)
+         | Action::SpawnNewInstance
+         | Action::WindowCreateNew
+         | Action::ConfigEditor
+         | Action::ToggleQuake => false,
+ 
+-        // Refused: splits
++        // Splits: panes inside a tab, laid out by PanTerm; each runs the
++        // configured `[shell]`.
+         Action::SplitRight
+         | Action::SplitDown
+         | Action::SelectNextSplit
+@@ -92,7 +92,7 @@ pub fn is_action_allowed(action: &Action) -> bool {
+         | Action::MoveDividerUp
+         | Action::MoveDividerDown
+         | Action::MoveDividerLeft
+-        | Action::MoveDividerRight => false,
++        | Action::MoveDividerRight => true,
+ 
+         // Refused: Rio's own interfaces (palette, search, vi, hints, theme/notice UI)
+         Action::OpenCommandPalette
+diff --git a/rio-window/src/platform_impl/macos/menu.rs b/rio-window/src/platform_impl/macos/menu.rs
+index 81fb609..04436de 100644
+--- a/rio-window/src/platform_impl/macos/menu.rs
++++ b/rio-window/src/platform_impl/macos/menu.rs
+@@ -120,6 +120,31 @@ pub fn initialize(app: &NSApplication) {
+         }),
+     );
+ 
++    let create_split_horizontally_item_title = ns_string!("Split Right");
++    let create_split_horizontally_item = menu_item(
++        mtm,
++        create_split_horizontally_item_title,
++        Some(sel!(rioSplitRight:)),
++        Some(KeyEquivalent {
++            key: ns_string!("d"),
++            masks: Some(NSEventModifierFlags::NSEventModifierFlagCommand),
++        }),
++    );
++
++    let create_split_vertical_item_title = ns_string!("Split Down");
++    let create_split_vertical_item = menu_item(
++        mtm,
++        create_split_vertical_item_title,
++        Some(sel!(rioSplitDown:)),
++        Some(KeyEquivalent {
++            key: ns_string!("d"),
++            masks: Some(
++                NSEventModifierFlags::NSEventModifierFlagCommand
++                    | NSEventModifierFlags::NSEventModifierFlagShift,
++            ),
++        }),
++    );
++
+     let copy_title = ns_string!("Copy");
+     let copy_item = menu_item(
+         mtm,
+@@ -158,6 +183,8 @@ pub fn initialize(app: &NSApplication) {
+     app_menu_item.setSubmenu(Some(&app_menu));
+     tab_menu.addItem(&create_tab_item);
+     tab_menu.addItem(&close_item);
++    tab_menu.addItem(&create_split_horizontally_item);
++    tab_menu.addItem(&create_split_vertical_item);
+     tab_menu_item.setSubmenu(Some(&tab_menu));
+     edit_menu.addItem(&copy_item);
+     edit_menu.addItem(&paste_item);
