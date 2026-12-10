@@ -23,6 +23,7 @@ import {
 	detectOperatorMemoryIntent,
 	type ForgetOutcome,
 	forgetMemory,
+	isMemoryRecordExpired,
 	type MemoryDecision,
 	type MemoryDecisionBy,
 	type MemoryRecord,
@@ -34,9 +35,9 @@ import {
 	type OperatorSessionNote,
 	type OperatorStatedKind,
 	operatorStatementHoldsSecret,
-	operatorStatementMatch,
 	readMemoryDecisions,
 	rememberOperatorStatement,
+	resolveForgetCandidate,
 	slashRememberIntent,
 	type TaskMemoryEntry,
 	undoForget as undoForgetDecision,
@@ -124,7 +125,7 @@ type Placement =
 	| { scope: DurableOperatorScope; recordId: string; revision: string; previous: MemoryRecord | null };
 
 type ForgetCandidate =
-	| { kind: "note"; id: string; label: string; text: string; note: OperatorSessionNote }
+	| { kind: "pin"; id: string; label: string; text: string; note: OperatorSessionNote }
 	| { kind: "bank"; id: string; label: string; text: string; entry: TaskMemoryEntry }
 	| { kind: "record"; id: string; label: string; text: string; record: MemoryRecord };
 
@@ -155,9 +156,6 @@ const SCOPE_WORDS: Record<OperatorMemoryScope, string> = {
 };
 
 const MAX_CAPTURES = 32;
-const MAX_LISTED_CANDIDATES = 8;
-/** Minimum fuzzy score lead required to forget automatically when multiple candidates match below containment. */
-const CLEAR_FUZZY_LEAD = 0.2;
 const MAX_EXPIRY_DAYS = 3650;
 const DURATION_UNITS_MS: Record<string, number> = {
 	m: 60_000,
@@ -206,18 +204,6 @@ function recordAppliesToWorkspace(record: MemoryRecord, repositoryKey: string | 
 	return record.scope === "repo" && repositoryKey !== null && record.repository?.key === repositoryKey;
 }
 
-function recordExpired(record: MemoryRecord, nowMs: number): boolean {
-	if (record.expiresAt === undefined) return false;
-	const parsed = Date.parse(record.expiresAt);
-	return Number.isFinite(parsed) && parsed <= nowMs;
-}
-
-function candidateTieRank(candidate: ForgetCandidate): number {
-	if (candidate.kind === "note") return 3;
-	if (candidate.kind === "record") return candidate.record.approved ? 2 : 1;
-	return 0;
-}
-
 function latestUndoableDecision(decisions: ReadonlyArray<MemoryDecision>): MemoryDecision | null {
 	const undone = new Set(
 		decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])),
@@ -247,7 +233,7 @@ function collectForgetCandidates(
 ): ForgetCandidate[] {
 	const candidates: ForgetCandidate[] = [];
 	for (const note of sessionNotes) {
-		candidates.push({ kind: "note", id: note.id, label: "session pin", text: note.text, note });
+		candidates.push({ kind: "pin", id: note.id, label: "session pin", text: note.text, note });
 	}
 	for (const entry of store.bankEntries?.() ?? []) {
 		candidates.push({ kind: "bank", id: entry.id, label: `task bank (${entry.kind})`, text: entry.content, entry });
@@ -264,38 +250,15 @@ function collectForgetCandidates(
 	return candidates;
 }
 
-type CandidateResolution =
-	| { kind: "none" }
-	| { kind: "match"; candidate: ForgetCandidate }
-	| { kind: "ambiguous"; candidates: ForgetCandidate[] };
-
-function resolveTextForgetCandidate(
-	query: string,
-	allCandidates: ReadonlyArray<ForgetCandidate>,
-	cwd: string,
-): CandidateResolution {
+function resolveTextForgetCandidate(query: string, allCandidates: ReadonlyArray<ForgetCandidate>, cwd: string) {
 	const repositoryKey = canonicalMemoryRepositoryIdentity(cwd)?.key ?? null;
-	const nowMs = Date.now();
+	const now = new Date();
 	const applicable = allCandidates.filter(
 		(candidate) =>
 			candidate.kind !== "record" ||
-			(recordAppliesToWorkspace(candidate.record, repositoryKey) && !recordExpired(candidate.record, nowMs)),
+			(recordAppliesToWorkspace(candidate.record, repositoryKey) && !isMemoryRecordExpired(candidate.record, now)),
 	);
-	const scored = applicable
-		.map((candidate) => ({ candidate, score: operatorStatementMatch(query, candidate.text) }))
-		.filter((entry) => entry.score > 0)
-		.sort(
-			(left, right) => right.score - left.score || candidateTieRank(right.candidate) - candidateTieRank(left.candidate),
-		);
-	const [top, second] = scored;
-	if (top === undefined) return { kind: "none" };
-	const clearWinner =
-		second === undefined ||
-		(top.score === 3 && second.score < 3) ||
-		(top.score === 2 && second.score < 2) ||
-		(top.score < 2 && top.score - second.score >= CLEAR_FUZZY_LEAD);
-	if (clearWinner) return { kind: "match", candidate: top.candidate };
-	return { kind: "ambiguous", candidates: scored.slice(0, MAX_LISTED_CANDIDATES).map((entry) => entry.candidate) };
+	return resolveForgetCandidate(query, applicable);
 }
 
 function ambiguousForgetReport(
@@ -410,9 +373,7 @@ async function placeDurableRecord(
 	kind: OperatorStatedKind,
 	scope: DurableOperatorScope,
 	sessionId: string | null,
-	by: MemoryDecisionBy,
 	expiresAt?: string,
-	forDuration?: string,
 ): Promise<Extract<Placement, { scope: DurableOperatorScope }>> {
 	const write = await rememberOperatorStatement(store.dataDir(), {
 		text,
@@ -420,22 +381,9 @@ async function placeDurableRecord(
 		scope,
 		cwd: store.cwd(),
 		sessionId,
+		...(expiresAt !== undefined ? { expiresAt } : {}),
 	});
-	const revision = memoryRevision(write.record);
-	if (expiresAt !== undefined) {
-		const outcome = await forgetMemory(store.dataDir(), {
-			ids: [write.record.id],
-			mode: "expire",
-			by,
-			reason: `operator set expiry${forDuration ? ` (--for ${forDuration})` : ""}`,
-			expiresAt,
-			expect: { [write.record.id]: revision },
-		});
-		if (outcome.refused.length > 0) {
-			throw new Error(`could not set expiry: ${formatRefusalList(outcome)}`);
-		}
-	}
-	return { scope, recordId: write.record.id, revision, previous: write.previous };
+	return { scope, recordId: write.record.id, revision: memoryRevision(write.record), previous: write.previous };
 }
 
 async function unplaceDurableRecord(
@@ -460,23 +408,14 @@ async function unplaceDurableRecord(
 	}
 	const previous = placement.previous;
 	const previousScope: DurableOperatorScope = previous.scope === "global" ? "global" : "project";
-	const restored = await rememberOperatorStatement(store.dataDir(), {
+	await rememberOperatorStatement(store.dataDir(), {
 		text: previous.lesson,
 		kind: previous.provenance?.statedKind ?? "fact",
 		scope: previousScope,
 		cwd: previous.repository?.key ?? store.cwd(),
 		sessionId: previous.provenance?.sourceSessionId ?? sessionId,
+		...(previous.expiresAt !== undefined ? { expiresAt: previous.expiresAt } : {}),
 	});
-	if (previous.expiresAt !== undefined) {
-		await forgetMemory(store.dataDir(), {
-			ids: [restored.record.id],
-			mode: "expire",
-			by,
-			reason: "restore previous expiry",
-			expiresAt: previous.expiresAt,
-			expect: { [restored.record.id]: memoryRevision(restored.record) },
-		});
-	}
 }
 
 export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
@@ -544,11 +483,8 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		kind: OperatorStatedKind,
 		scope: OperatorMemoryScope,
 		expiresAt?: string,
-		forDuration?: string,
 	): Promise<Placement> =>
-		scope === "session"
-			? pin(text, kind)
-			: placeDurableRecord(store, text, kind, scope, sessionId(), decisionBy(), expiresAt, forDuration);
+		scope === "session" ? pin(text, kind) : placeDurableRecord(store, text, kind, scope, sessionId(), expiresAt);
 
 	/** Take back what one placement did: unpin or restore the replaced pin, drop or restore the record. */
 	const unplace = async (store: OperatorMemoryStorePort, placement: Placement, reason: string): Promise<void> => {
@@ -579,19 +515,18 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		toScope: OperatorMemoryScope,
 		reason: string,
 		expiresAt?: string,
-		forDuration?: string,
 	): Promise<Placement> => {
 		if (from.scope !== "session" && toScope !== "session") {
-			const moved = await place(store, text, kind, toScope, expiresAt, forDuration);
+			const moved = await place(store, text, kind, toScope, expiresAt);
 			return moved.scope === "session" ? moved : { ...moved, previous: from.previous };
 		}
 		if (from.scope === "session") {
-			const moved = await place(store, text, kind, toScope, expiresAt, forDuration);
+			const moved = await place(store, text, kind, toScope, expiresAt);
 			await unplace(store, from, reason);
 			return moved;
 		}
 		await unplace(store, from, reason);
-		return place(store, text, kind, toScope, expiresAt, forDuration);
+		return place(store, text, kind, toScope, expiresAt);
 	};
 
 	const keep = (capture: Capture): void => {
@@ -653,7 +588,6 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 					scope,
 					"reclassify operator statement",
 					capture.expiresAt,
-					capture.forDuration,
 				);
 				capture.kind = verdict.kind;
 				// A kind-only refinement leaves the scope the operator was already told;
@@ -702,14 +636,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				text: `Not remembered: ${intent.text.length} characters is more than one memory holds (${OPERATOR_STATEMENT_MAX_CHARS}). Say the fact itself in a sentence or two.`,
 			};
 		try {
-			capture.placement = await place(
-				store,
-				intent.text,
-				intent.kind,
-				intent.scope ?? "project",
-				expiry.expiresAt,
-				expiry.forDuration,
-			);
+			capture.placement = await place(store, intent.text, intent.kind, intent.scope ?? "project", expiry.expiresAt);
 		} catch (error) {
 			return failed(error);
 		}
@@ -736,7 +663,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			undone: false,
 		};
 		try {
-			if (candidate.kind === "note") {
+			if (candidate.kind === "pin") {
 				unpin(candidate.note.id, candidate.note.text);
 				capture.retraction = { kind: "note", note: candidate.note };
 			} else if (candidate.kind === "bank") {
@@ -819,12 +746,13 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		if (byId !== undefined) return applyForgetCandidate(store, byId, purge);
 
 		const resolution = resolveTextForgetCandidate(trimmed, allCandidates, store.cwd());
-		if (resolution.kind === "none") {
+		if (resolution.status === "none") {
 			return { level: "info", text: `Nothing remembered matches "${clip(trimmed)}"; nothing was forgotten.` };
 		}
-		if (resolution.kind === "match") return applyForgetCandidate(store, resolution.candidate, purge);
-		lastCandidates = resolution.candidates;
-		return ambiguousForgetReport(trimmed, resolution.candidates, headless);
+		if (resolution.status === "matched") return applyForgetCandidate(store, resolution.match.candidate, purge);
+		const competing = resolution.candidates.map((item) => item.candidate);
+		lastCandidates = competing;
+		return ambiguousForgetReport(trimmed, competing, headless);
 	};
 
 	const undoDurableDecision = (
@@ -947,7 +875,6 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 					scope,
 					`operator moved scope to ${scope}`,
 					capture.expiresAt,
-					capture.forDuration,
 				);
 			} catch (error) {
 				return failed(error);

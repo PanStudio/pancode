@@ -5,6 +5,7 @@ import {
 	eligibleMemoryRecords,
 	type ForgetOutcome,
 	formatTaskMemorySpend,
+	isMemoryRecordExpired,
 	type MemoryAgentIdentity,
 	type MemoryDecision,
 	type MemoryPromptSelection,
@@ -29,7 +30,6 @@ import {
 	memoryLessonDetail,
 	memoryProposalSummary,
 	memoryReach,
-	memoryRecordExpired,
 	memoryReviewState,
 	memoryTaskDetail,
 	memoryViewSignature,
@@ -81,7 +81,7 @@ function lessonItems(
 							.join(dotSep(theme))
 					: proposal !== null
 						? proposal
-						: memoryRecordExpired(record)
+						: isMemoryRecordExpired(record)
 							? "expired"
 							: record.regressions?.length
 								? "contradicted"
@@ -199,7 +199,7 @@ interface MemoryOverlayActions {
 	/** Why this checkout's delivery check withholds a lesson from the prompt and reminders, or null when it passes. */
 	deliveryRefusal?: (record: MemoryRecord) => string | null;
 	onPromote?: (entry: TaskMemoryEntry, scope: "repo" | "global") => Promise<MemoryProposalResult>;
-	onReview?: (record: MemoryRecord, action: MemoryReviewAction) => Promise<MemoryRecord | ForgetOutcome>;
+	onReview?: (record: MemoryRecord, action: MemoryReviewAction) => Promise<MemoryRecord>;
 	onForget?: (record: MemoryRecord) => Promise<ForgetOutcome>;
 	onUndo?: (decisionId?: string) => Promise<ForgetOutcome>;
 	getTerminalRows?: () => number;
@@ -578,18 +578,13 @@ class MemoryOverlayView implements Component, GrowableBody {
 			() => `${action === "approve" ? (isProposal ? "applying" : "approving") : "rejecting"} ${record.id}`,
 			action,
 			() => onReview(record, action),
-			(result) => {
-				if (action === "approve") return { token: "success", text: `${isProposal ? "applied" : "approved"} ${record.id}` };
-				const outcome = result as ForgetOutcome;
-				if (outcome.dropped.length === 0) {
-					const why = outcome.refused.map((refusal) => `${refusal.id}: ${refusal.why}`).join("; ");
-					return { token: "warning", text: why ? `reject refused: ${why}` : `${record.id} was not found` };
-				}
-				return {
-					token: "success",
-					text: outcome.decisionId ? `rejected ${record.id} ${GLYPH.sep} press u to undo` : `rejected ${record.id}`,
-				};
-			},
+			() => ({
+				token: "success",
+				text:
+					action === "approve"
+						? `${isProposal ? "applied" : "approved"} ${record.id}`
+						: `rejected ${record.id} ${GLYPH.sep} press u to undo`,
+			}),
 			onChange,
 		);
 	}

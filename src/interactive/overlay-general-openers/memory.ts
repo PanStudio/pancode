@@ -11,6 +11,7 @@ import {
 	proposeTaskBankPromotion,
 	readMemoryDecisions,
 	readRecallUseLedger,
+	rejectMemoryRecord,
 	undoForget,
 } from "../../domains/memory/index.js";
 import { memoryRevision } from "../../domains/memory/promotion.js";
@@ -141,20 +142,12 @@ export function createMemoryOpener(
 					return result;
 				},
 				onReview: async (record, action) => {
-					if (action === "approve") {
-						const updated = await approveMemoryRecord(deps.dataDir, record.id);
-						await refreshNow();
-						return updated;
-					}
-					const outcome = await forgetMemory(deps.dataDir, {
-						ids: [record.id],
-						mode: "drop",
-						by: { actor: "operator", sessionId: deps.getSessionMeta()?.id ?? null, surface: "overlay" },
-						reason: "operator rejected proposal",
-						expect: { [record.id]: memoryRevision(record) },
-					});
+					const updated =
+						action === "approve"
+							? await approveMemoryRecord(deps.dataDir, record.id)
+							: await rejectMemoryRecord(deps.dataDir, record.id);
 					await refreshNow();
-					return outcome;
+					return updated;
 				},
 				onForget: async (record) => {
 					const outcome = await forgetMemory(deps.dataDir, {

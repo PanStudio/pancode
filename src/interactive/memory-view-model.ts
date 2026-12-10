@@ -9,7 +9,7 @@ import type {
 	TaskMemoryOperatorStatus,
 	TaskMemorySnapshot,
 } from "../domains/memory/index.js";
-import { lessonSubject, MEMORY_MAIN_PROMPT_SCOPES } from "../domains/memory/index.js";
+import { isMemoryRecordExpired, lessonSubject, MEMORY_MAIN_PROMPT_SCOPES } from "../domains/memory/index.js";
 import { lessonCommands } from "../domains/memory/lesson-evidence.js";
 import { stampLocal } from "./format-time.js";
 
@@ -22,12 +22,6 @@ export function memoryReviewState(record: MemoryRecord): MemoryReviewState {
 export function memoryProposalSummary(record: MemoryRecord): string | null {
 	if (record.approved || record.supersedes === undefined || record.supersedes.length === 0) return null;
 	return `replaces ${record.supersedes.length} record${record.supersedes.length === 1 ? "" : "s"}`;
-}
-
-export function memoryRecordExpired(record: MemoryRecord, nowMs = Date.now()): boolean {
-	if (record.expiresAt === undefined) return false;
-	const parsed = Date.parse(record.expiresAt);
-	return Number.isFinite(parsed) && parsed <= nowMs;
 }
 
 export function memoryBankEntries(snapshot: TaskMemorySnapshot): TaskMemoryEntry[] {
@@ -80,7 +74,7 @@ function reachLine(
 	memoryOn: boolean,
 	refusal: string | null,
 ): string {
-	if (memoryRecordExpired(record)) return "Expired; excluded from the prompt and recall.";
+	if (isMemoryRecordExpired(record)) return "Expired; excluded from the prompt and recall.";
 	if (record.regressions?.length) return "Contradicted; excluded from the prompt and recall.";
 	if (!record.approved) {
 		const proposal = memoryProposalSummary(record);

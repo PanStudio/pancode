@@ -6,6 +6,7 @@ import { claimSealReader, claimsProjectRoot, readClaims } from "../domains/claim
 import { inspectRunFlowProvenance } from "../domains/evidence/index.js";
 import {
 	approveMemoryRecord,
+	type ClearedMemoryRegressions,
 	canonicalMemoryRepositoryIdentity,
 	checkoutWithholding,
 	consolidateMemory,
@@ -29,7 +30,9 @@ import {
 	proposeMemoryFromEvidence,
 	proposeMemoryPromotion,
 	type ReviewedTaskMemoryHandoffSnapshot,
+	readClearedMemoryRegressions,
 	readMemoryDecisions,
+	rejectMemoryRecord,
 	type TaskMemoryHandoffEntry,
 	undoForget,
 } from "../domains/memory/index.js";
@@ -417,7 +420,7 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 			const { records: stored, invalid } = await loadMemoryStore(dataDir);
 			const { approvedBy } = parsed;
 			const records = approvedBy === undefined ? stored : stored.filter((record) => memoryApprover(record) === approvedBy);
-			const cleared = clearedRegressionsFromDecisions(readMemoryDecisions(dataDir));
+			const cleared = readClearedMemoryRegressions(dataDir);
 			// An approved lesson whose cited command or span this checkout no longer holds is withheld from its prompts.
 			const withheld = checkoutWithholding(process.cwd());
 			// Records the validator set aside are absent from the listing; say so rather than look like data loss.
@@ -523,24 +526,12 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 				printError("reject requires a memory id");
 				return 2;
 			}
-			const { records } = await loadMemoryStore(dataDir);
-			const target = records.find((record) => record.id === memoryId);
-			const outcome = await forgetMemory(dataDir, {
-				ids: [memoryId],
-				mode: "drop",
-				by: { actor: "operator", sessionId: null, surface: "cli" },
-				reason: "operator rejected proposal",
-				...(target !== undefined ? { expect: { [memoryId]: memoryRevision(target) } } : {}),
-			});
-			if (outcome.dropped.length === 0) {
-				const why = outcome.refused.map((item) => `${item.id}: ${item.why}`).join("; ") || `${memoryId} not found`;
-				printError(`reject refused: ${why}`);
-				return 1;
-			}
+			const record = await rejectMemoryRecord(dataDir, memoryId);
+			const decisionId = readMemoryDecisions(dataDir, { recordId: record.id, op: "reject" }).at(-1)?.id;
 			printOk(
-				outcome.decisionId
-					? `rejected ${memoryId} (decision ${outcome.decisionId}; undo: pancode memory undo ${outcome.decisionId})`
-					: `rejected ${memoryId}`,
+				decisionId
+					? `rejected ${record.id} (decision ${decisionId}; undo: pancode memory undo ${decisionId})`
+					: `rejected ${record.id}`,
 			);
 			return 0;
 		}
@@ -818,29 +809,6 @@ function memoryApprover(record: MemoryRecord): MemoryApprover | null {
 	return record.approval?.by ?? null;
 }
 
-interface ClearedRegressionEntry {
-	id: string;
-	at: string;
-	by: string;
-	regressions: string[];
-}
-
-function clearedRegressionsFromDecisions(decisions: ReadonlyArray<MemoryDecision>): ClearedRegressionEntry[] {
-	const entries: ClearedRegressionEntry[] = [];
-	for (const decision of decisions) {
-		if (decision.clearedRegressions === undefined || decision.clearedRegressions.length === 0) continue;
-		for (const item of decision.items) {
-			entries.push({
-				id: item.id,
-				at: decision.at,
-				by: decision.by.actor,
-				regressions: [...decision.clearedRegressions],
-			});
-		}
-	}
-	return entries;
-}
-
 async function runMemoryForget(dataDir: string, parsed: ParsedMemoryArgs): Promise<number> {
 	let mode: ForgetRequest["mode"] = "drop";
 	let expiresAt: string | undefined;
@@ -985,7 +953,7 @@ function renderDecisionLog(decisions: ReadonlyArray<MemoryDecision>): void {
  */
 function publicMemoryRecord(
 	record: MemoryRecord,
-	cleared: ReadonlyArray<ClearedRegressionEntry>,
+	cleared: ReadonlyArray<ClearedMemoryRegressions>,
 	withheld: string | null,
 ) {
 	const clearings = cleared.filter((entry) => entry.id === record.id);
@@ -1036,7 +1004,7 @@ function publicMemoryRecord(
 
 function renderMemoryList(
 	records: ReadonlyArray<MemoryRecord>,
-	cleared: ReadonlyArray<ClearedRegressionEntry>,
+	cleared: ReadonlyArray<ClearedMemoryRegressions>,
 	withheld: (record: MemoryRecord) => string | null,
 ): void {
 	process.stdout.write(`${records.length} memory record${records.length === 1 ? "" : "s"}\n`);

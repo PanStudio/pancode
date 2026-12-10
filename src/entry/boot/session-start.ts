@@ -7,6 +7,7 @@ import { captureAdmits } from "../../core/telemetry/capture.js";
 import { registerResearchTraceSink } from "../../core/telemetry/research-trace.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { describeUpgradeNotice, takeSettingsRepairNote, takeUpgradeNotice } from "../../domains/install/index.js";
+import { isMemoryRecordExpired } from "../../domains/memory/index.js";
 import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
 import type { MiddlewareDomain } from "../../domains/middleware/extension.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
@@ -39,13 +40,10 @@ interface BootSessionInput {
 /** D10: one-line attended session-start notice when distillation proposals wait for review. */
 export function pendingDistillationNotice(dataDir: string = pancodeDataDir()): string | null {
 	try {
-		const nowMs = Date.now();
-		const count = readMemoryStoreSnapshot(dataDir).records.filter((record) => {
-			if (record.approved || (record.supersedes?.length ?? 0) === 0) return false;
-			if (record.expiresAt === undefined) return true;
-			const parsed = Date.parse(record.expiresAt);
-			return !Number.isFinite(parsed) || parsed > nowMs;
-		}).length;
+		const now = new Date();
+		const count = readMemoryStoreSnapshot(dataDir).records.filter(
+			(record) => !record.approved && (record.supersedes?.length ?? 0) > 0 && !isMemoryRecordExpired(record, now),
+		).length;
 		if (count === 0) return null;
 		return `Memory: ${count} distillation${count === 1 ? "" : "s"} to review, /memory`;
 	} catch {
