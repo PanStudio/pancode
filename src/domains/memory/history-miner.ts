@@ -333,7 +333,9 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 					current.owner.commit(current.slice);
 					heldSlice = null;
 				}
-				return { outcome: unanswered >= HISTORY_UNANSWERED_LIMIT ? "unavailable" : "ran" };
+				return {
+					outcome: stage.unavailable === true || unanswered >= HISTORY_UNANSWERED_LIMIT ? "unavailable" : "ran",
+				};
 			}
 			if (stage.status === "outcome") return { outcome: stage.outcome };
 			unanswered = 0;
@@ -536,8 +538,31 @@ async function runDeterministicStage(
 
 type HistoryModelStageResult =
 	| { status: "committed" }
-	| { status: "unanswered" }
+	| { status: "unanswered"; unavailable?: true }
 	| { status: "outcome"; outcome: MemoryStepLaunchOutcome };
+
+/**
+ * True when a `client_error` reached the provider and was rejected as a request/slice failure rather than an
+ * infrastructure outage (cold slot, auth, admission, transport, rate limit, or 5xx). Counting these lets the
+ * cursor advance past a slice a provider keeps rejecting with HTTP 400 while outages leave the slice uncounted.
+ */
+function isSliceClientRejection(result: TaskMemoryPolicyResult): boolean {
+	if (result.reason !== "client_error") return false;
+	const failure = result.usage?.failure;
+	if (failure === undefined) return true;
+	if (!failure.invoked) return false;
+	if (failure.stage === "auth" || failure.stage === "admission" || failure.stage === "transport") return false;
+	if (
+		failure.httpStatus === 401 ||
+		failure.httpStatus === 403 ||
+		failure.httpStatus === 409 ||
+		failure.httpStatus === 429 ||
+		(failure.httpStatus !== null && failure.httpStatus >= 500)
+	) {
+		return false;
+	}
+	return true;
+}
 
 async function runModelStage(
 	deps: HistoryMinerDeps,
@@ -604,6 +629,9 @@ async function runModelStage(
 	if (!input.isCurrent()) return { status: "outcome", outcome: "none" };
 	if (BACKGROUND_SKIP_REASONS.has(result.reason as BackgroundSkipReason)) {
 		return { status: "outcome", outcome: "skipped" };
+	}
+	if (isSliceClientRejection(result)) {
+		return { status: "unanswered", unavailable: true };
 	}
 	if (
 		result.reason === "client_error" ||
