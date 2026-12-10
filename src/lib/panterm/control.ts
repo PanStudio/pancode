@@ -230,23 +230,6 @@ function windowsPathToWslMount(windowsPath: string, mountRoot = "/mnt"): string 
 	return `${root}/${match[1].toLowerCase()}/${match[2].replaceAll("\\", "/")}`;
 }
 
-function ensureWslEnvVariable(existing: string | undefined, name: string): string {
-	const trimmed = existing?.trim() ?? "";
-	if (trimmed.length === 0) return name;
-	const entries = trimmed.split(":").filter((entry) => entry.length > 0);
-	const upper = name.toUpperCase();
-	let replaced = false;
-	const next = entries.map((entry) => {
-		const [key, flags = ""] = entry.split("/");
-		if (key?.toUpperCase() !== upper) return entry;
-		replaced = true;
-		// `/u` forwards only Win32 -> WSL; drop `u` (or replace with bare name) so WSL -> Win32 works too.
-		const filteredFlags = flags.replace(/u/giu, "");
-		return filteredFlags.length > 0 ? `${name}/${filteredFlags}` : name;
-	});
-	return replaced ? next.join(":") : `${trimmed}:${name}`;
-}
-
 let cachedWslWindowsPanterm: string | null | undefined;
 
 async function probeWslLocalAppData(env: NodeJS.ProcessEnv): Promise<string | null> {
@@ -470,10 +453,9 @@ async function relayFor(
 			stdio: "pipe",
 			shell: false,
 			windowsHide: true,
-			env: buildSafeToolEnv(
-				{ [PANTERM_CONTROL_ENV]: channel, WSLENV: ensureWslEnvVariable(env.WSLENV, PANTERM_CONTROL_ENV) },
-				env,
-			),
+			// The safe environment drops PANTERM_CONTROL so tool commands never reach this terminal; the relay is
+			// PanTerm's own client and needs exactly that, carried into Windows by WSLENV.
+			env: { ...buildSafeToolEnv({}, env), [PANTERM_CONTROL_ENV]: channel, WSLENV: PANTERM_CONTROL_ENV },
 		});
 	} catch (error) {
 		return spawnFailure(error, binary, platform);
@@ -772,7 +754,7 @@ export function closePantermSurface(id: string, options: PantermControlOptions =
 	return sendSurfaceRequest("close", id, [], options);
 }
 
-/** Select a tab or pane and raise its PanTerm window. */
+/** Select a tab or pane and raise its PanTerm window, unless that window is hidden (tray or `--hidden`). */
 export function focusPantermTab(id: string, options: PantermControlOptions = {}): Promise<PantermControlResult> {
 	return sendSurfaceRequest("focus", id, [], options);
 }
@@ -840,8 +822,8 @@ function openEventStream(transport: Transport, timeoutMs: number): EventStream {
 		subscribers.clear();
 		for (const subscriber of ended) subscriber.onEnd?.(why);
 	};
+	// Unlike the stream, this timer holds the event loop, so a caller awaiting the subscription gets its answer.
 	const timer = setTimeout(() => end(failure("timeout", "PanTerm did not open its event stream")), timeoutMs);
-	timer.unref();
 	request = transport.open(
 		["events"],
 		{
