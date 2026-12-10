@@ -217,7 +217,8 @@ def render_archive_readme(lock: dict, spec: TargetSpec) -> bytes:
         runtime_block = (
             f"Requires Linux x86_64 with `glibc >= {glibc_floor}` (RHEL 8, Ubuntu 20.04, Debian 11, or newer), "
             "`libfreetype.so.6`, `libfontconfig.so.1`, and desktop graphics/windowing libraries loaded at runtime "
-            "(Vulkan, Wayland or X11, and `libxkbcommon.so.0`)."
+            "(Vulkan, Wayland or X11, and `libxkbcommon.so.0`; an X11 session also needs `libxkbcommon-x11.so.0` "
+            "and `libxcb-xkb.so.1`)."
         )
     else:
         contents_block = "\n".join(
