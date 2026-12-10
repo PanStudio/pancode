@@ -24,6 +24,7 @@ import type { EffectivePricing } from "../../providers/catalog.js";
 import type { ProvidersContract, ResolvedRuntimeConnection, RuntimeTier } from "../../providers/index.js";
 import {
 	applyModelCapabilityPatch,
+	coldRouteDecision,
 	connectionRequiresAuth,
 	endpointCapacitiesForStatuses,
 	endpointCapacityFor,
@@ -31,7 +32,7 @@ import {
 	modelEndpointKey,
 	prepareBackgroundModelMetadata,
 	refineRuntimeConnectionWithModelHints,
-	refuseColdModel,
+	refuseStoppedSlot,
 	registerForegroundStream,
 	resolveEffectivePricing,
 	resolveRuntimeConnection,
@@ -142,15 +143,15 @@ async function resolveCompactionModel(
 	const wireModelId = slot?.model ?? settings.chat.model;
 	const requestedThinkingLevel = slot?.thinkingLevel ?? "off";
 	if (!connectionId || !wireModelId) return null;
-	await prepareBackgroundModelMetadata(providers, connectionId, wireModelId, signal);
+	await prepareBackgroundModelMetadata(providers, connectionId, signal);
 	const status = providers.list().find((entry) => entry.connection.id === connectionId);
 	const onSlot = slot?.source === "slot";
 	if (!status?.available) {
-		// An unavailable slot is cold like an unloaded model: the summary runs on the chat route instead.
+		// An unavailable slot connection falls back like a failed load: the summary runs on the chat route instead.
 		const error = new Error("the compaction route's connection is unavailable; check it with pancode connections");
 		throw onSlot ? markColdRouteFailure(error) : error;
 	}
-	if (onSlot) refuseColdModel(providers, connectionId, wireModelId);
+	if (onSlot) refuseStoppedSlot(providers, connectionId, wireModelId);
 	const resolved = resolveRuntimeConnection(providers, {
 		connectionId,
 		wireModelId,
@@ -304,6 +305,16 @@ export async function runCompactionFlow(
 			const chat = await resolveCompactionModel(settings, providers, budget?.signal, true).catch(() => null);
 			const slot = sideRoute(settings, "compaction");
 			if (chat === null || (chat.connectionId === slot.connection && chat.wireModelId === slot.model)) throw error;
+			const decision = coldRouteDecision({
+				providers,
+				role: "compaction",
+				connectionId: slot.connection ?? chat.connectionId,
+				modelId: slot.model ?? settings.chat.model ?? chat.wireModelId,
+				error,
+				sessionId: meta.id,
+				fallbackTo: `${chat.connectionId}/${chat.wireModelId}`,
+			});
+			if (decision !== "fallback") throw error;
 			budget?.onRouteFallback?.({ connectionId: chat.connectionId, modelId: chat.wireModelId });
 			resolved = chat;
 			resolvedOnChat = true;
@@ -507,6 +518,19 @@ export async function runCompactionFlow(
 				activeRoute.model.contextWindow > 0 &&
 				fallback.model.contextWindow <= activeRoute.model.contextWindow;
 			if (sameRoute || (!cold && smallerOrEqualWindow) || fallback === null) throw error;
+			if (
+				cold &&
+				coldRouteDecision({
+					providers,
+					role: "compaction",
+					connectionId: activeRoute.connectionId,
+					modelId: activeRoute.wireModelId,
+					error,
+					sessionId: meta.id,
+					fallbackTo: `${fallback.connectionId}/${fallback.wireModelId}`,
+				}) !== "fallback"
+			)
+				throw error;
 			onRouteFallback?.({ connectionId: fallback.connectionId, modelId: fallback.wireModelId });
 			activeRoute = fallback;
 			result = await runOnRoute(activeRoute, false, true);

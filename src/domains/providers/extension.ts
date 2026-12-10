@@ -16,6 +16,7 @@ import { registerPancodeOAuthProviders } from "../../engine/oauth.js";
 import { authNotRequiredStatus, connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
+import { releaseResidentColdRoutes } from "./cold-route.js";
 import { readConnectionCheck } from "./connection-check-record.js";
 import { readConnectionModelSnapshot, recordProbedModelSnapshot } from "./connection-model-cache.js";
 import {
@@ -876,6 +877,8 @@ export function createProvidersBundle(
 			if (toolProbe) status.toolProbe = toolProbe;
 			statuses.set(connection.id, status);
 			recordProbedModelSnapshot(connection, desc, probeResult);
+			// The residency probe is what resumes a role a cold slot stopped (cold-route.ts).
+			releaseResidentColdRoutes(status);
 			// Durable so the next process resolves this endpoint's real slot count
 			// instead of the conservative default. Fire and forget: the probe's answer
 			// is already in `statuses`, and a failed write must not fail the probe.

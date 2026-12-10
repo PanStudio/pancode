@@ -144,6 +144,8 @@ export interface TaskMemoryModelClient {
 	readonly route?: TaskMemoryRoute;
 	/** The memory slot's `:thinking` level, the level the client's calls ask for; telemetry only, on call.started (FX-49). */
 	readonly thinkingLevel?: string;
+	/** Time a step's deadline adds while the gateway may load the route's model for this call; absent adds none. */
+	loadAllowanceMs?(): number;
 	complete(input: TaskMemoryModelRequest): Promise<TaskMemoryModelResponse>;
 }
 
@@ -403,7 +405,8 @@ export async function runTaskMemoryPolicy(
 	input: TaskMemoryPolicyInput,
 ): Promise<TaskMemoryPolicyResult> {
 	const controller = new AbortController();
-	const timeoutMs = positiveInteger(input.timeoutMs, TASK_MEMORY_POLICY_DEFAULT_TIMEOUT_MS);
+	const timeoutMs =
+		positiveInteger(input.timeoutMs, TASK_MEMORY_POLICY_DEFAULT_TIMEOUT_MS) + (client.loadAllowanceMs?.() ?? 0);
 	const timeoutMarker = Symbol("task-memory-timeout");
 	let timer: NodeJS.Timeout | undefined;
 	const cancelledMarker = Symbol("task-memory-cancelled");

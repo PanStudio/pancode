@@ -54,7 +54,6 @@ import { SAFETY_JUDGE_CONSECUTIVE_BLOCKS, type SafetyJudgeSeat } from "../../dom
 import type { SessionContract } from "../../domains/session/contract.js";
 import type { SystemOne } from "../../domains/system-one/types.js";
 import { consumePendingRewindNote } from "../../domains/workspace-snapshots/index.js";
-import { declareRuntimeNoticeProducer } from "../../engine/apis/residency.js";
 import {
 	type AutonomyLevel,
 	admissionAutonomy,
@@ -116,8 +115,6 @@ interface BootAutonomyInput {
  * Stages P6 and P7: the effective-autonomy resolvers and the root yolo refusal, skill discovery and its nudges, the
  * autonomous window, the safety judge, the git hook drift guard and internal git policy, and the worker ask judge port.
  */
-
-const emitJudgeRouteFallback = declareRuntimeNoticeProducer("safety-judge-route", ["route-fallback"]);
 export function buildBootAutonomy(input: BootAutonomyInput) {
 	const {
 		acpMode = false,
@@ -362,18 +359,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 				const { connection, model } = cells.getCurrentSettings().chat;
 				return { connectionId: connection ?? null, model: model ?? null };
 			},
-			onRouteFallback: (from, to) =>
-				emitJudgeRouteFallback(
-					{
-						kind: "route-fallback",
-						level: "info",
-						message: `Safety judge: ${from} is not resident; this review asks the chat route ${to.connectionId}/${to.model}.`,
-						connectionId: to.connectionId,
-						runtimeId: to.runtimeId,
-						model: to.model,
-					},
-					bus,
-				),
+			sessionId: () => session?.current()?.id ?? null,
 		}),
 		admitScriptFlow: createSafetyJudgeScriptFlow({
 			providers,
