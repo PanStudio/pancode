@@ -19,16 +19,15 @@
  */
 
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { replySegment } from "../../core/answer-segments.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
-import { readSessionMetaFile } from "../../engine/session.js";
+import { listLiveSessions } from "../../lib/heartbeat/heartbeat.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import type { SessionEntry } from "../session/index.js";
-import { sessionLiveOwner } from "../session/index.js";
 import type { SessionLedgerStat } from "../session/related-ledgers.js";
 import { sessionLedgersForRoots } from "../session/related-ledgers.js";
 import { atWorkspaceRoot, commandSegments, successfulShellReceipt } from "./command-evidence.js";
@@ -353,6 +352,7 @@ export function createHistoryReviewSource(input: {
 			if (related === null) return { slice: null, exhausted: true };
 			const state = refresh();
 			const nowMs = request.nowMs ?? Date.now();
+			const beating = sessionsBeating(input.stateDir);
 			const seen = new Set(state.seenCalls);
 			const ledgers = sessionLedgersForRoots(input.stateDir, related.roots, {
 				excludeSessionId: input.currentSessionId,
@@ -371,7 +371,7 @@ export function createHistoryReviewSource(input: {
 				const sameLedger = prior !== undefined && prior.identity === ledger.identity;
 				if (sameLedger && prior?.restricted) continue;
 				let offset = sameLedger && prior !== undefined && prior.offset <= ledger.size ? prior.offset : 0;
-				if (offset >= ledger.size || heldOpenElsewhere(ledger)) continue;
+				if (offset >= ledger.size || beating.has(ledger.sessionId)) continue;
 				let window = READ_WINDOW_INITIAL_BYTES;
 				while (offset < ledger.size && budget > 0) {
 					const remaining = budget;
@@ -469,14 +469,16 @@ export function createHistoryReviewSource(input: {
 }
 
 /**
- * Another live process holds this session open. Reading it now spent one call per excerpt chasing a transcript still
- * being written, so it waits until it closes; its owner never mines it, since every guardian excludes its own session,
- * and the next guardian to look after that reads it whole. A ledger whose meta.json is not readable yet is judged by
- * the live registry alone.
+ * Sessions a live process holds open, by heartbeat alone (maintainer, 2026-12-10): a fresh beat is live on any host and
+ * in any process, this one's other sessions included; a stale or absent beat is not, so a crashed session is mined once
+ * its beat ages out wherever it ran, and no pid is probed. Reading a live session spent one call per excerpt chasing a
+ * transcript still being written, so it waits until it closes; its owner never mines it, since every guardian excludes
+ * its own session, and the next guardian to look after that reads it whole. Staleness is judged on the wall clock the
+ * beats are stamped with, not a request's horizon clock.
  */
-function heldOpenElsewhere(ledger: SessionLedgerStat): boolean {
-	const read = readSessionMetaFile(join(dirname(ledger.path), "meta.json"), ledger.sessionId);
-	return sessionLiveOwner(read.ok ? read.meta : { id: ledger.sessionId, endedAt: null }) !== null;
+function sessionsBeating(stateDir: string): ReadonlySet<string> {
+	const views = listLiveSessions(Date.now(), join(stateDir, "live")).sessions;
+	return new Set(views.filter((view) => !view.stale).map((view) => view.record.id));
 }
 
 /**

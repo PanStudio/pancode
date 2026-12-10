@@ -1,59 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { markColdRouteFailure } from "../../core/call-failure.js";
 import { PROVIDER_PROBE_TIMEOUT_MS, type ProvidersContract } from "./contract.js";
-import { modelResidencyForStatus } from "./model-discovery.js";
 
 /** Cold gateway roles need their own declared model controls before synthesis.
- * Read metadata only; an unknown/mixed successful probe remains authoritative.
- * A held absent or loading residency is re-read, so a model the operator just loaded is seen; a resident or unknown
- * one costs no request. Memory supplies its existing deadline/generation signal, including auth.
+ * Read metadata only, once; an unknown/mixed successful probe remains authoritative. A model the probe saw absent or
+ * loading is not read again before a call: the gateway loads it on request. Memory supplies its existing
+ * deadline/generation signal, including auth.
  */
 export async function prepareBackgroundModelMetadata(
 	providers: ProvidersContract,
 	connectionId: string,
-	modelId: string,
 	signal?: AbortSignal,
 ): Promise<void> {
 	signal?.throwIfAborted();
 	const status = providers.list().find((entry) => entry.connection.id === connectionId);
-	if (status?.connection.runtime === "litellm") {
-		const residency = modelResidencyForStatus(status, modelId);
-		const stale = residency === "absent" || residency === "loading";
-		if (status.health.lastCheckAt === null || stale) {
-			await providers.probeConnection(connectionId, {
-				reasoning: false,
-				...(stale ? { fresh: true } : {}),
-				...(signal ? { signal } : {}),
-			});
-		}
-	}
+	if (status?.connection.runtime === "litellm" && status.health.lastCheckAt === null)
+		await providers.probeConnection(connectionId, { reasoning: false, ...(signal ? { signal } : {}) });
 	signal?.throwIfAborted();
-}
-
-const reprobing = new Set<string>();
-
-/**
- * Refuse a model the connection's last probe saw absent or loading, with an error `isColdRouteFailure` reads. The
- * refusal re-reads the connection once in the background (passive, no generation), so the next call sees a model the
- * operator has since loaded.
- */
-export function refuseColdModel(
-	providers: Pick<ProvidersContract, "list" | "probeConnection">,
-	connectionId: string,
-	modelId: string,
-): void {
-	const status = providers.list().find((entry) => entry.connection.id === connectionId);
-	const residency = modelResidencyForStatus(status, modelId);
-	if (residency !== "absent" && residency !== "loading") return;
-	if (!reprobing.has(connectionId)) {
-		reprobing.add(connectionId);
-		void providers
-			.probeConnection(connectionId, { reasoning: false, fresh: true })
-			.catch(() => null)
-			.finally(() => reprobing.delete(connectionId));
-	}
-	throw markColdRouteFailure(new Error(`model ${modelId} is ${residency}`));
 }
 
 /**

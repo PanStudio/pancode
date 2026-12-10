@@ -49,6 +49,8 @@ export const RUNTIME_NOTICE_KINDS = [
 	"stress",
 	"degraded",
 	"route-fallback",
+	"route-stopped",
+	"route-resumed",
 	"memory-flow-blocked",
 	"cache-lane-fallback",
 ] as const;
@@ -68,7 +70,9 @@ export type RuntimeNoticeKind = (typeof RUNTIME_NOTICE_KINDS)[number];
  * src/engine/apis/degraded-inference.ts), which is how a silent spill to CPU
  * becomes visible while it is happening. `route-fallback` reports a background
  * step, such as a memory step, served by the chat connection because its own
- * route was unavailable. `cache-lane-fallback` reports a main conversation routed on this process's own prompt cache
+ * route was unavailable. `route-stopped` and `route-resumed` report a side role
+ * that stopped on a slot whose model the gateway could not load and its resume
+ * once a probe sees the model loaded (src/domains/providers/cold-route.ts). `cache-lane-fallback` reports a main conversation routed on this process's own prompt cache
  * lane because the cross-process lane store could not take its claim (src/engine/apis/cache-family.ts).
  */
 export interface RuntimeNoticePayload {

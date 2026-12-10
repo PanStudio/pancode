@@ -3,7 +3,7 @@
 import { taskCommitSubject } from "../../core/commit-message.js";
 import type { RunAssurance } from "../../core/telemetry/run-vocabulary.js";
 import { isTestFilePath } from "../../core/test-paths.js";
-import { mutationReportChecks, mutationReportFailures } from "../agents/result-contract-builder-report.js";
+import { mutationReportDeclaredChecks, mutationReportFailures } from "../agents/result-contract-builder-report.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
 
 /**
@@ -347,7 +347,7 @@ export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null
 		input.contract === null
 	)
 		return null;
-	const first = mutationReportChecks(input.contract, input.output).declaredChecks.find(
+	const first = mutationReportDeclaredChecks(input.contract, input.output).find(
 		(entry) => !NO_CHECK_APPLIES.test(entry),
 	);
 	if (first === undefined) return null;

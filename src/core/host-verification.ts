@@ -57,14 +57,125 @@ export function formatUnrunPackageCheckEntry(entry: RunRefusedPackageCheck): str
 	return `${entry.command} (${entry.reason ? `${entry.status}: ${entry.reason}` : entry.status})`;
 }
 
-/** Return the receipt's final output text with any unrun refused package checks appended for downstream reviewers. */
-export function appendUnrunPackageChecksNote(receipt: {
-	output?: { state: string; text?: string };
+const MAX_HOST_HANDOFF_PATHS = 32;
+const MAX_HOST_HANDOFF_CHECKS = 16;
+
+interface HostHandoffReceipt {
+	output?: { state: string; text?: string; truncated?: boolean };
 	refusedPackageChecks?: ReadonlyArray<RunRefusedPackageCheck>;
-}): string {
+	quality?: {
+		resultContract?: { sourceId: string; conformance: string } | null;
+		typedValidations?: ReadonlyArray<{ sourceId: string; validatorDigest: string; passed: boolean }>;
+	};
+	worktree?: { changedPaths?: ReadonlyArray<string>; snapshot?: string };
+	checkoutChanges?: { changedPaths: ReadonlyArray<string>; attribution: string };
+	hostVerification?: {
+		status: string;
+		checks: ReadonlyArray<{
+			check: string;
+			exitCode: number;
+			memo?: boolean;
+			notRun?: string;
+			baseComparison?: { status: string; exitCode?: number; reason?: string };
+		}>;
+	};
+}
+
+function formatBoundedList(entries: ReadonlyArray<string>, limit: number): string {
+	const shown = entries.slice(0, limit).join(", ");
+	const overflow = entries.length - limit;
+	return overflow > 0 ? `${shown} (+${overflow} more)` : shown;
+}
+
+function formatHostObservedPaths(receipt: HostHandoffReceipt): string {
+	if (receipt.worktree !== undefined) {
+		if (receipt.worktree.snapshot === "unavailable" || receipt.worktree.changedPaths === undefined) {
+			return "[host-observed changes (worktree): not observed]";
+		}
+		if (receipt.worktree.changedPaths.length === 0) {
+			return "[host-observed changes (worktree): none (no net changes)]";
+		}
+		const items = receipt.worktree.changedPaths.map((entry) => clipText(escapeCheckText(entry), 160));
+		return `[host-observed changes (worktree): ${formatBoundedList(items, MAX_HOST_HANDOFF_PATHS)}]`;
+	}
+	if (receipt.checkoutChanges !== undefined) {
+		if (receipt.checkoutChanges.changedPaths.length === 0) {
+			return "[host-observed changes (checkout delta): none (no net changes)]";
+		}
+		const items = receipt.checkoutChanges.changedPaths.map((entry) => clipText(escapeCheckText(entry), 160));
+		return `[host-observed changes (checkout delta): ${formatBoundedList(items, MAX_HOST_HANDOFF_PATHS)}]`;
+	}
+	return "[host-observed changes: not observed]";
+}
+
+function formatHostObservedChecks(receipt: HostHandoffReceipt): string {
+	const parts: string[] = [];
+	const typed = receipt.quality?.typedValidations ?? [];
+	if (typed.length > 0) {
+		const items = typed.map(
+			(entry) =>
+				`${clipText(escapeCheckText(entry.sourceId), 120)}@${entry.validatorDigest.slice(0, 12)}=${entry.passed ? "pass" : "fail"}`,
+		);
+		parts.push(`worker checks: ${formatBoundedList(items, MAX_HOST_HANDOFF_CHECKS)}`);
+	}
+	const hostChecks = receipt.hostVerification?.checks ?? [];
+	if (receipt.hostVerification !== undefined && hostChecks.length > 0) {
+		const items = hostChecks.map((check) => {
+			const name = clipText(escapeCheckText(check.check), 80);
+			if (check.notRun !== undefined) return `${name} (not run: ${escapeCheckText(check.notRun)})`;
+			const attrs = [`exit ${check.exitCode}`];
+			if (check.memo === true) attrs.push("memo");
+			if (check.baseComparison !== undefined) {
+				attrs.push(
+					check.baseComparison.exitCode !== undefined
+						? `base=${escapeCheckText(check.baseComparison.status)} exit ${check.baseComparison.exitCode}`
+						: `base=${escapeCheckText(check.baseComparison.status)}`,
+				);
+			}
+			return `${name} (${attrs.join(", ")})`;
+		});
+		parts.push(
+			`host checks (${escapeCheckText(receipt.hostVerification.status)}): ${formatBoundedList(items, MAX_HOST_HANDOFF_CHECKS)}`,
+		);
+	}
+	if (parts.length === 0) return "[host-observed checks: not observed (unmeasured)]";
+	return `[host-observed checks: ${parts.join("; ")}]`;
+}
+
+function hostObservedMutationNotes(receipt: HostHandoffReceipt): string[] {
+	if (receipt.output?.state !== "final" || receipt.output.truncated === true) return [];
+	const contract = receipt.quality?.resultContract;
+	if (contract?.conformance !== "pass" || !contract.sourceId.startsWith("agent-result-contract:mutation-report:")) {
+		return [];
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(receipt.output.text ?? "");
+	} catch {
+		// Unparseable output stays untouched; only valid mutation-report objects carry field omissions.
+		return [];
+	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+	const record = parsed as Record<string, unknown>;
+	const notes: string[] = [];
+	if (!("mutatedPaths" in record)) notes.push(formatHostObservedPaths(receipt));
+	if (!("validations" in record)) notes.push(formatHostObservedChecks(receipt));
+	return notes;
+}
+
+/**
+ * Return the receipt's final output text with derived host-observed evidence
+ * for omitted mutation-report fields and any unrun refused package checks
+ * appended for downstream consumers. Sealed assistant text is never rewritten.
+ */
+export function appendHostHandoffNotes(receipt: HostHandoffReceipt): string {
 	const text = receipt.output?.state === "final" ? (receipt.output.text ?? "") : "";
+	const notes = hostObservedMutationNotes(receipt);
 	const unrun = unrunPackageChecksOf(receipt.refusedPackageChecks);
-	if (unrun.length === 0) return text;
-	const note = `[unrun package checks: ${unrun.map(formatUnrunPackageCheckEntry).join("; ")}]`;
-	return text.length > 0 ? `${text}\n\n${note}` : note;
+	if (unrun.length > 0) {
+		notes.push(`[unrun package checks: ${unrun.map(formatUnrunPackageCheckEntry).join("; ")}]`);
+	}
+	if (notes.length === 0) return text;
+	const block = notes.join("\n");
+	return text.length > 0 ? `${text}\n\n${block}` : block;
 }

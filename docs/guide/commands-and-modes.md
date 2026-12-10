@@ -792,6 +792,7 @@ Three rules cover every key:
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
 | `Alt+H` | `h` | Expand or collapse the Projects/Fleet side rail, mounted in fullscreen mode inside PanTerm | |
 | `Alt+K` | `k` | Show or hide the context board beside the fullscreen transcript | `/context board` |
+| — | `e` | Focus the thread header: `←`/`→` move between the state, goal, config chip, folder chips, `+ attach` and sessions, `Enter` does what a click does, `Esc` returns to the composer | |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
 | `Alt+1` | `1` | Switch to the Chat panel | |
 | `Alt+2 / Alt+W` | `2 / w` | Switch to the Workers panel: `2` is its strip position, `W` names it | `/fleet` |

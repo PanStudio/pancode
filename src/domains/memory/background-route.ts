@@ -8,7 +8,7 @@
  * session spend; the policy itself lives here so changing it never means
  * editing the module that boots every interface.
  */
-import { classifyCallFailure } from "../../core/call-failure.js";
+import { classifyCallFailure, isColdRouteFailure } from "../../core/call-failure.js";
 import { codexAccountScope } from "../../core/codex-account.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
@@ -33,12 +33,14 @@ import {
 	backgroundMemoryAdmissionLimit,
 	backgroundSlotKey,
 	canonicalEndpointKey,
+	coldRouteDecision,
 	endpointThroughput,
 	firstRuntimeResolutionError,
+	modelLoadAllowanceMs,
 	modelStreamUsage,
 	recordEndpointThroughput,
 	refineRuntimeConnectionWithModelHints,
-	refuseColdModel,
+	refuseStoppedSlot,
 	resolveEndpointCapacities,
 	resolveRuntimeConnection,
 	THINKING_LEVELS,
@@ -247,6 +249,17 @@ type AdmitBackgroundModelFlow = (destination: {
 	wireModelId: string;
 }) => string | null;
 
+function stopsMemoryOnCold(
+	providers: Pick<ProvidersContract, "list">,
+	connectionId: string,
+	modelId: string,
+	error: unknown,
+): boolean {
+	return (
+		isColdRouteFailure(error) && coldRouteDecision({ providers, role: "memory", connectionId, modelId, error }) === "stop"
+	);
+}
+
 export function createBackgroundMemoryModelClient(
 	providers: ProvidersContract,
 	settings: Readonly<PancodeSettings>,
@@ -270,18 +283,23 @@ export function createBackgroundMemoryModelClient(
 	const thinkingLevel = memoryRoute.thinkingLevel ?? "off";
 	if (memoryRoute.source === "chat") {
 		if (fallbackOnly) return null;
-		return prepareBackgroundMemoryRoute(
-			providers,
-			configuredConnection,
-			configuredModel,
-			timeoutMs,
-			bus,
-			"chat-default",
-			settings.connections,
-			admitModelFlow,
-			budget,
-			thinkingLevel,
-		);
+		try {
+			return prepareBackgroundMemoryRoute(
+				providers,
+				configuredConnection,
+				configuredModel,
+				timeoutMs,
+				bus,
+				"chat-default",
+				settings.connections,
+				admitModelFlow,
+				budget,
+				thinkingLevel,
+			);
+		} catch (error) {
+			if (stopsMemoryOnCold(providers, configuredConnection, configuredModel, error)) return null;
+			throw error;
+		}
 	}
 	const chatConnection = settings.chat.connection?.trim();
 	const chatModel = settings.chat.model?.trim();
@@ -303,6 +321,8 @@ export function createBackgroundMemoryModelClient(
 				thinkingLevel,
 			);
 		} catch (error) {
+			// A slot memory stopped on after a failed load stays stopped; memory never moves to the chat route (cold-route.ts).
+			if (stopsMemoryOnCold(providers, configuredConnection, configuredModel, error)) return null;
 			fallbackReason = `configured route unavailable: ${memoryRouteFailureCause(error)}`;
 		}
 	} else fallbackReason = "configured route client error";
@@ -345,7 +365,7 @@ export function prepareBackgroundMemoryModel(
 		if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
 			throw new Error(`unknown model: ${wireModelId}`);
 		}
-		refuseColdModel(providers, connectionId, wireModelId);
+		refuseStoppedSlot(providers, connectionId, wireModelId);
 	}
 	const resolved = resolveRuntimeConnection(providers, {
 		connectionId,
@@ -494,6 +514,7 @@ function prepareBackgroundMemoryRoute(
 			route: { connectionId, modelId: refined.wireModelId },
 			// The level its requests ask for, clamped as `complete` sends it, so every attempt of a call records one level.
 			thinkingLevel: thinkingLevel === "off" ? leastThinkingLevel(refined) : refined.effectiveThinkingLevel,
+			loadAllowanceMs: () => modelLoadAllowanceMs(providers, connectionId, wireModelId),
 			// Wrapped at the layer that knows a request left the process: the step
 			// holds endpoint capacity while it is out and publishes the cache
 			// disturbance even when a timeout means the usage sink never sees it.
@@ -557,7 +578,7 @@ function prepareBackgroundMemoryRoute(
 					}
 					// In the step that admitted it, so a concurrent decision on another routing instance already counts it.
 					releaseHold = budget?.sideShare?.hold(request.purpose, request.maxTokens, request.sideShareAttempt);
-					await prepareBackgroundModelMetadata(providers, connectionId, wireModelId, request.signal);
+					await prepareBackgroundModelMetadata(providers, connectionId, request.signal);
 					const { model, refined } = prepareBackgroundMemoryModel(providers, connectionId, wireModelId, thinkingLevel);
 					if (refined.runtimeId !== initial.refined.runtimeId || canonicalEndpointKey(refined.connection) !== routerKey) {
 						throw new Error("background memory connection changed during preparation");
@@ -655,7 +676,8 @@ function prepareBackgroundMemoryRoute(
 								deterministicRuntimeId: refined.runtimeId,
 								...(NON_BILLABLE_COPILOT_PURPOSES.has(request.purpose) ? { copilotBillable: false } : {}),
 								signal: request.signal,
-								timeoutMs: decision.timeoutMs,
+								// The measured-speed budget does not cover a model the gateway loads for this call.
+								timeoutMs: decision.timeoutMs + modelLoadAllowanceMs(providers, connectionId, wireModelId),
 								...(budget === undefined ? {} : { streamIdle: { ms: budget.settings.chat.retry.streamStallMs, connectionId } }),
 								onUsage: (observation) => {
 									usageObserved = true;
@@ -694,6 +716,10 @@ function prepareBackgroundMemoryRoute(
 							backend: null,
 							failure: classifyCallFailure(error, { invoked: false, aborted: request.signal.aborted }),
 						});
+					// A residency guard's 409 says the gateway could not load the model: memory stops on this slot and says so
+					// once (cold-route.ts).
+					if (isColdRouteFailure(error))
+						coldRouteDecision({ providers, role: "memory", connectionId, modelId: wireModelId, error });
 					throw error;
 				} finally {
 					releaseHold?.();
@@ -818,6 +844,8 @@ export function createBackgroundMemoryRouting(
 	let snapshot: Readonly<PancodeSettings> | undefined;
 	let lastNotice: string | null = null;
 	let clientFailure: string | null = null;
+	/** The last step's slot was cold, which stopped memory there; it never falls back to the chat route. */
+	let clientCold = false;
 	const observeClient = (client: TaskMemoryModelClient | null): TaskMemoryModelClient | null => {
 		if (!client) return null;
 		return {
@@ -916,6 +944,7 @@ export function createBackgroundMemoryRouting(
 						);
 			noteFallback();
 			clientFailure = null;
+			clientCold = false;
 			const client = observeClient(route?.client ?? null);
 			return client
 				? {
@@ -925,6 +954,7 @@ export function createBackgroundMemoryRouting(
 								return await client.complete(request);
 							} catch (error) {
 								clientFailure = memoryRouteFailureCause(error);
+								clientCold = isColdRouteFailure(error);
 								throw error;
 							}
 						},
@@ -971,12 +1001,13 @@ export function createBackgroundMemoryRouting(
 					return null;
 				}
 				return observeClient(dedicated.client);
-			} catch {
+			} catch (error) {
+				stopsMemoryOnCold(providers, configuredConnection, configuredModel, error);
 				return null;
 			}
 		},
 		getFallbackModelClient: (): TaskMemoryModelClient | null => {
-			if (route?.selection !== "dedicated" || snapshot === undefined) return null;
+			if (route?.selection !== "dedicated" || snapshot === undefined || clientCold) return null;
 			route = createBackgroundMemoryModelClient(
 				providers,
 				snapshot,

@@ -259,9 +259,10 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		const placement = capture.placement;
 		if (placement === undefined) return;
 		const controller = new AbortController();
+		const timeoutMs = 20_000 + (client.loadAllowanceMs?.() ?? 0);
 		const timer = setTimeout(
-			() => controller.abort(timeoutAbortReason("operator memory classification", 20_000)),
-			20_000,
+			() => controller.abort(timeoutAbortReason("operator memory classification", timeoutMs)),
+			timeoutMs,
 		);
 		timer.unref?.();
 		void classifyOperatorStatement(client, capture.text, basename(store.cwd()), controller.signal)

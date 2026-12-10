@@ -213,10 +213,8 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		abortInFlight();
 		const controller = new AbortController();
 		inFlight = controller;
-		const timer = setTimeout(
-			() => controller.abort(timeoutAbortReason("semantic session title", TITLE_CALL_TIMEOUT_MS)),
-			TITLE_CALL_TIMEOUT_MS,
-		);
+		const timeoutMs = TITLE_CALL_TIMEOUT_MS + (client.loadAllowanceMs?.() ?? 0);
+		const timer = setTimeout(() => controller.abort(timeoutAbortReason("semantic session title", timeoutMs)), timeoutMs);
 		timer.unref?.();
 
 		void generateSemanticSessionTitle(client, input, controller.signal)
