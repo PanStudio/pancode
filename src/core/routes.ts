@@ -109,12 +109,12 @@ export const RESERVED_ROUTE_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** The role a dispatched agent holds. */
-function agentRole(id: string, wants: RoleWant): RoleSpec {
+export function agentRole(id: string, wants: RoleWant): RoleSpec {
 	return role(id, "agents", wants, ["chat"], { tools: true });
 }
 
 /** The table keys that can route a role, most specific first. */
-function routeKeys(spec: RoleSpec): string[] {
+export function routeKeys(spec: RoleSpec): string[] {
 	if (spec.group === "main") return ["main"];
 	if (spec.group === "side") return [spec.id, "side"];
 	return [spec.id, `agents.${spec.wants}`, "agents"];
@@ -193,7 +193,7 @@ function parseRouteEntry(value: unknown): RouteEntry | string {
  * every other key is a role or a group. An entry that does not parse is reported and left out, so the scopes beneath
  * it still route the role.
  */
-function parseRouteTable(raw: unknown): { table: RouteTable; use: string | null; issues: RouteIssue[] } {
+export function parseRouteTable(raw: unknown): { table: RouteTable; use: string | null; issues: RouteIssue[] } {
 	const routes: Record<string, RouteEntry> = {};
 	const tasks: Record<string, string> = {};
 	const issues: RouteIssue[] = [];
@@ -286,7 +286,7 @@ const sameTarget = (a: RouteTarget, b: RouteTarget): boolean => a.connection ===
  * settings file shared across machines still routes on each. Placement resolves the same way, on its own: the first
  * entry that names hosts places the role, whichever entry routes it.
  */
-function resolveRoute(spec: RoleSpec, context: RouteContext): RouteResolution {
+export function resolveRoute(spec: RoleSpec, context: RouteContext): RouteResolution {
 	const keys = routeKeys(spec);
 	const main = spec.group === "main" ? null : (resolveRoute(MAIN_ROLE, context).targets[0] ?? null);
 	const steps: RouteStep[] = [];
@@ -335,7 +335,10 @@ function resolveRoute(spec: RoleSpec, context: RouteContext): RouteResolution {
 }
 
 /** The agent a job dispatches: the narrowest scope's `task.<job>`, or null when no scope names one. */
-function resolveTaskAgent(job: string, layers: ReadonlyArray<RouteLayer>): (RouteOrigin & { agent: string }) | null {
+export function resolveTaskAgent(
+	job: string,
+	layers: ReadonlyArray<RouteLayer>,
+): (RouteOrigin & { agent: string }) | null {
 	for (const layer of layers) {
 		const own = Object.hasOwn(layer.table.tasks, job) ? layer.table.tasks[job] : undefined;
 		const shared =
@@ -363,7 +366,7 @@ const skippedLines = (resolution: RouteResolution): string[] =>
 		.map((step) => `  skipped ${originText(step)} -> ${step.target} (${step.skipped})`);
 
 /** The account of a resolution in words, one line each: the route and where it came from, its fallbacks, what was skipped. */
-function explainRoute(resolution: RouteResolution): string[] {
+export function explainRoute(resolution: RouteResolution): string[] {
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const [route, ...fallbacks] = resolution.targets;
 	if (head === undefined || resolution.status === "unrouted")
@@ -380,7 +383,3 @@ function explainRoute(resolution: RouteResolution): string[] {
 		lines.push(`  host ${resolution.hosts.join(", then ")} [${originText(resolution.placedBy)}]`);
 	return [...lines, ...skippedLines(resolution)];
 }
-
-// Exported as a list because the lanes that call these branch from this commit (R1 settings layers, R2 side calls,
-// R3 dispatch, R5 surfaces); each becomes an `export function` with its first caller.
-export { agentRole, explainRoute, parseRouteTable, resolveRoute, resolveTaskAgent, routeKeys };
