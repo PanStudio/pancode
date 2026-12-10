@@ -7,14 +7,36 @@ This page covers where a PanCode session draws, how to look at files from the co
 ## The terminal PanCode runs in
 
 Bare `pancode` boots straight into the terminal it was started in. It starts no
-other program and installs nothing beyond PanCode itself. PanTerm is the
-terminal window the installer places beside PanCode and the app launcher's
-PanCode entry opens. In PanTerm, unless your settings set `interface.mode` or
-`interface.frameRate`, PanCode runs fullscreen with the side rail and draws at
-the refresh rate of the monitor its window is on, so a 120 Hz display gets 120
-frames a second ([terminal-host.ts](../../src/core/terminal-host.ts)). Several sessions are several terminal or PanTerm tabs or
-windows, one PanCode in each. To join a running session from a second terminal, use
-`/attach` or `pancode session attach` (see [Interactive slash commands](commands-and-modes.md#interactive-slash-commands)).
+other program and installs nothing beyond PanCode itself. PanTerm (`0.5.32-7`,
+built on Rio `v0.5.32`) is the terminal window the installer places beside
+PanCode and the app launcher's PanCode entry opens. In PanTerm, unless your
+settings set `interface.mode` or `interface.frameRate`, PanCode runs fullscreen
+with the side rail and draws at the refresh rate of the monitor its window is
+on, so a 120 Hz display gets 120 frames a second
+([terminal-host.ts](../../src/core/terminal-host.ts)). Several sessions are
+several terminal or PanTerm tabs, splits or windows, one PanCode in each.
+
+PanTerm `0.5.32-7` exposes a local owner-only control channel (`PANTERM_CONTROL`)
+used by the interactive coordinator's [`terminal` tool](tool-usage.md#terminal-manage-panterm-tabs-and-panes-by-name):
+
+- `open-tab` and `open-pane` (splits) accept per-pane `NAME=value` environment
+  entries passed only to the new pane's program (never `PANTERM_*`, `WSLENV`,
+  or names with `:` or `/`, and automatically forwarded into WSL via `WSLENV`
+  on Windows), which PanCode uses to hand a new Panos tab its `PANCODE_MAIL_LAUNCH`
+  token.
+- Each pane tracks its working directory from OSC 7 (falling back on Unix to
+  the foreground process's cwd, then the directory the pane opened in), so
+  Windows PanTerm knows the folder of a shell or PanCode running inside WSL.
+- `list` and `title` events render stale split panes before reading them, so a
+  split peer's current title is reported without changing focus.
+- On Linux under X11, PanTerm requires `libxkbcommon.so.0`,
+  `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` at runtime.
+
+Set `interface.linkedFolders` in user settings to add extra workspace roots
+outside your home directory to the side rail's FOLDERS view (and the Windows
+Start-menu jump list). To join a running session from a second terminal, use
+`/attach` or `pancode session attach` (see
+[Interactive slash commands](commands-and-modes.md#interactive-slash-commands)).
 
 The Agents hub (`Alt+2`, `/fleet`) and the Board panel (`Alt+4`, `/board`) run inside PanCode in any terminal. See [The Board panel](#the-board-panel) and [Fleet Dispatch](fleet-dispatch.md).
 
