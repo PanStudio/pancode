@@ -237,14 +237,8 @@ export function resolveAcpDelegationLifecycle(
 		);
 	}
 	const spec = req.agentId ? agents.getSpec(req.agentId) : null;
-	if (req.agentId) {
-		if (spec && (spec.audience === "shadow" || spec.audience === "internal")) {
-			throw new Error(`dispatch: shadow or internal agent '${req.agentId}' cannot run on external ACP agent '${agentId}'`);
-		}
-		// A summary allowance on a recipe with no summary field fails here,
-		// before the external agent is started.
-		dispatchResultContract(req, spec);
-	}
+	// A summary allowance on a recipe with no summary field fails here, before the external agent is started.
+	if (req.agentId) dispatchResultContract(req, spec);
 	assertWorkerContextRequest(req, false);
 	if (req.storeTags !== undefined && req.storeTags.length > 0) {
 		throw new Error(
@@ -260,6 +254,12 @@ export function resolveAcpDelegationLifecycle(
 		);
 	}
 	const antigravity = isAntigravityAcp(configured);
+	// A shadow or internal recipe is PanCode's own helper and stays off external agents, except a read-only shadow
+	// recipe on agy, which the read-only gate below admits only where PanCode denies agy's writes and commands.
+	const readOnlyShadow = spec?.audience === "shadow" && spec.capabilityClass === "read-only";
+	if ((spec?.audience === "shadow" || spec?.audience === "internal") && !(antigravity && readOnlyShadow)) {
+		throw new Error(`dispatch: shadow or internal agent '${req.agentId}' cannot run on external ACP agent '${agentId}'`);
+	}
 	// agy serves recipes that edit the workspace or only read it. Verification needs PanCode's verify receipts,
 	// artifact-write its artifact tool and orchestration its dispatch tools, none of which reach agy's own loop.
 	if (
