@@ -1441,13 +1441,13 @@ describe("telemetry kernel", () => {
 		] as const)
 			strictEqual(validPayload("compaction.settled", { ...outcome, ...patch }), okExpected);
 
-		// run.settled v2 (M12)
+		// run.settled v3
 		const golden = new URL("../fixtures/telemetry/golden/vccap2ywu7n8/runs/2s47tzn7p4bz/journal.jsonl", import.meta.url);
 		const sealed = readFileSync(golden, "utf8")
 			.split("\n")
 			.filter((l) => l.includes('"k":"run.settled"'))
 			.map((l) => JSON.parse(l.slice(0, l.lastIndexOf("\t"))) as TelemetryRecord<"run.settled">)[0];
-		ok(sealed !== undefined && sealed.kv === 2);
+		ok(sealed !== undefined && sealed.kv === 3);
 		const readRole = (executionRole: string) => {
 			const res = readTelemetryRecord({ ...sealed, data: { ...sealed.data, executionRole } });
 			return res.kind === "record" && res.record.k === "run.settled" ? res.record.data.executionRole : res;
@@ -1462,7 +1462,7 @@ describe("telemetry kernel", () => {
 				{ sessionId: "vccap2ywu7n8", runId: "2s47tzn7p4bz", agent: { role: "worker", id: "2s47tzn7p4bz" } },
 				{ t: sealed.t, mono: 0 },
 			).kv,
-			2,
+			3,
 		);
 
 		// checkRecordSchema compileAfter=1

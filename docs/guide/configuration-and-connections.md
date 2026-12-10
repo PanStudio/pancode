@@ -266,9 +266,6 @@ explains worker route selection.
 | `fleet.rosters` | `{}` | next dispatch |
 | `fleet.hosts` | `[]` | next dispatch |
 | `fleet.hosts[].allowUnsandboxed` | absent (`false`) | next dispatch; user settings only (ignored from project layers); admits native workers on a host whose recorded check found no OS sandbox, with their commands unsandboxed; ignored under `safety.sandbox: required` |
-| `fleet.adaptiveRouting.roles` | `[]` | next dispatch |
-| `fleet.adaptiveRouting.postures` | `[]` | next dispatch |
-| `fleet.adaptiveRouting.agentRoles` | `[]` | next dispatch |
 | `fleet.permissions.mode` | `judge` | next dispatch; `judge` hands a native local worker's ordinary ask to the main session's safety judge at autonomy `default` and runs as `deny` elsewhere; a project layer can only tighten it |
 | `fleet.permissions.escalation.timeoutMs` | `120000` | next dispatch |
 | `fleet.permissions.escalation.fallback` | `deny` | next dispatch |

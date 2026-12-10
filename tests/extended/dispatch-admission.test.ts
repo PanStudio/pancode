@@ -18,7 +18,6 @@ import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { closeCollective, hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
 import type { AgentSpec } from "../../src/domains/agents/spec.js";
-import { routeValidationProjection } from "../../src/domains/dispatch/active-route-planner.js";
 import {
 	admit,
 	createCapacityAdmissionController,
@@ -28,6 +27,7 @@ import { AdmissionCanceledError, AdmissionTimedOutError } from "../../src/domain
 import type { AdmissionQueueRequest } from "../../src/domains/dispatch/admission-queue.js";
 import { createAdmissionQueue, orderAdmissionRequests } from "../../src/domains/dispatch/admission-queue.js";
 import { admissionWriteBoundaries } from "../../src/domains/dispatch/admission-scope.js";
+import { routeValidationProjection } from "../../src/domains/dispatch/attempt-admit.js";
 import { failAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
 import { assessCapabilityMismatch } from "../../src/domains/dispatch/capability-match.js";
 import type { CapacityLease, LeaseOwnerProbe } from "../../src/domains/dispatch/capacity-lease.js";
