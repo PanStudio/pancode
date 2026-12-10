@@ -29,6 +29,8 @@ interface MailDeliveryDeps {
 	sessionId(): string | null;
 	/** The current session's `createdAt`. */
 	sessionCreatedAt(): string | null;
+	/** True when the current session has no prior model turns yet (excludes resumed transcripts). */
+	sessionFresh?(): boolean;
 	/** Late-bound: the loop's API exists once composition returns. */
 	api(): ChatLoop;
 	isStreaming(): boolean;
@@ -37,6 +39,23 @@ interface MailDeliveryDeps {
 	steer(text: string, origin: string): boolean;
 	headless: boolean;
 	emitNotice(text: string): void;
+}
+
+function runFailureNote(event: Extract<ChatLoopEvent, { type: "agent_end" }>): string | null {
+	const aborted = (event as { pancodeAbortReason?: unknown }).pancodeAbortReason;
+	if (typeof aborted === "string" && aborted.trim().length > 0)
+		return `the run that carried it was aborted: ${aborted.trim()}`;
+	for (let index = event.messages.length - 1; index >= 0; index -= 1) {
+		const message = event.messages[index];
+		if (message?.role !== "assistant") continue;
+		const stop = (message as { stopReason?: unknown }).stopReason;
+		if (stop === "error" || stop === "aborted") {
+			const error = (message as { errorMessage?: unknown }).errorMessage;
+			return `the run that carried it ended with ${stop}${typeof error === "string" && error.length > 0 ? `: ${error}` : ""}`;
+		}
+		break;
+	}
+	return null;
 }
 
 export function createMailDelivery(deps: MailDeliveryDeps): () => void {
@@ -50,11 +69,18 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	let unsubscribe: (() => void) | null = null;
 
 	const onEvent = (event: ChatLoopEvent): void => {
+		if (event.type === "agent_start") {
+			if (!disposed && pending.length > 0) setImmediate(pump);
+			return;
+		}
 		if (event.type !== "agent_end" || event.retryPending !== undefined) return;
+		const failure = runFailureNote(event);
 		// The loop resubmits stranded entries from the same settle; read the state once that has run.
 		setImmediate(() => {
 			if (disposed || deps.isStreaming()) return;
-			for (const task of inRun) host?.settled(task, "done", "the run that carried it ended without a status report");
+			const outcome = failure === null ? "done" : "failed";
+			const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
+			for (const task of inRun) host?.settled(task, outcome, note);
 			inRun.clear();
 			pump();
 		});
@@ -79,9 +105,10 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			void closing?.close();
 			if (current !== null) {
 				const createdAt = Date.parse(deps.sessionCreatedAt() ?? "");
+				const fresh = Number.isFinite(createdAt) && createdAt >= PROCESS_STARTED_MS - 50 && (deps.sessionFresh?.() ?? true);
 				openMailHost({
 					sessionId: current,
-					fresh: Number.isFinite(createdAt) && createdAt >= PROCESS_STARTED_MS - 1000,
+					fresh,
 					deliver: (delivery) => {
 						if (sessionId !== current || disposed) return;
 						pending.push(delivery);

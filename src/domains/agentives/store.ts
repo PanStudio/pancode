@@ -16,9 +16,16 @@ import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { withStateFileLockSection } from "../../core/state-file-lock.js";
+import { checkRecordSchema } from "../../core/telemetry/record-check.js";
 import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
 import { LEDGER_ENTRY_MAX_BYTES, parseLedgerEntry } from "../../lib/worker-wire/agentives.js";
-import { MAIL_LINE_MAX_BYTES, type MailLine, type MailRecord } from "./mail-lines.js";
+import {
+	MAIL_LINE_MAX_BYTES,
+	type MailLine,
+	type MailRecord,
+	MailRecordSchema,
+	wellFormedMailRecord,
+} from "./mail-lines.js";
 import type { FlowLine, LedgerScan, SegmentHeader } from "./segment.js";
 import {
 	encodeLedgerLine,
@@ -193,6 +200,9 @@ export class LedgerStore implements LedgerSource {
 	/** Stamp, queue and return one mail line; written on the same chain and flush as entries. */
 	appendMail(rec: MailRecord): MailLine {
 		this.assertWritable();
+		const kind = rec.kind;
+		if (!checkRecordSchema(MailRecordSchema, rec, 1) || !wellFormedMailRecord(rec))
+			throw new AgentLedgerError("refused", `mail ${kind} record does not match the mail line schema`);
 		const at = this.now().toISOString();
 		const line: MailLine = { t: "mail", v: 1, n: this.mailLog.length + 1, at, epoch: this.epoch, rec, prev: "" };
 		const size = encodeLedgerLine({ ...line, prev: "0".repeat(64) }).length;

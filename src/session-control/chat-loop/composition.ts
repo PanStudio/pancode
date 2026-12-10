@@ -134,6 +134,10 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 	const detachMail = createMailDelivery({
 		sessionId: () => deps.session?.current()?.id ?? null,
 		sessionCreatedAt: () => deps.session?.current()?.createdAt ?? null,
+		sessionFresh: () => {
+			const meta = deps.session?.current();
+			return meta !== null && meta !== undefined && meta.hasModelTurn !== true && (meta.messageCount ?? 0) === 0;
+		},
 		api: () => loop.api,
 		isStreaming: () => state.streaming,
 		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin }) !== null,

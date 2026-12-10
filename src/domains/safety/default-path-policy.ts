@@ -59,10 +59,13 @@ export const DEFAULT_DAMAGE_CONTROL_PATH_POLICY: PathPolicyInput = {
 		// before `--yes`), so model-side writes and deletes are refused.
 		// `playbooks/commands.yaml` is the argv catalog playbook code steps run,
 		// so a playbook the model writes can bind only commands the operator declared.
+		// `user-tasks.json` is the operator-only taskboard; agents must not write it
+		// directly to impersonate the operator and hand tasks to other sessions.
 		// Skills also refuse model-side writes and deletes; installs go through `pancode hub install`.
 		".pancode/safety.yaml",
 		".pancode/verifiers.yaml",
 		".pancode/playbooks/commands.yaml",
+		".pancode/user-tasks.json",
 		".pancode/skills/",
 		".pancode/plugins/",
 		".pancode/extensions/",

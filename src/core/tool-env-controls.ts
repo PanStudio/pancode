@@ -34,6 +34,7 @@ export const MAX_EXTENSION_RUN_DEPTH = 2;
 // non-interactive shell sources it, and apps read it as ENV=production.
 const PANCODE_CONTROL_ENV_KEYS = [
 	"PANCODE_INTERACTIVE",
+	"PANCODE_MAIL_LAUNCH",
 	LAUNCHER_WINDOW_ENV,
 	LAUNCHER_NOTICE_ENV,
 	"BASH_ENV",

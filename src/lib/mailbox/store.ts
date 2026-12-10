@@ -61,7 +61,8 @@ const INCOMING_MAX = 256;
 const RECEIPT_TTL_MS = 10 * 60 * 1000;
 /** A launch nobody claimed within a day is a child that never started. */
 const LAUNCH_TTL_MS = 24 * 60 * 60 * 1000;
-const RECEIPT_POLL_MS = 20;
+/** Stepped receipt poll: catches nudged answers in a couple milliseconds without burning CPU over the wait. */
+const RECEIPT_BACKOFF_MS = [2, 4, 8, 15, 20] as const;
 /** sun_path holds 108 bytes on Linux and 104 on macOS, the terminating NUL included. */
 const SOCKET_PATH_MAX_BYTES = 103;
 const ENVELOPE_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/u;
@@ -257,7 +258,7 @@ export function openMailbox(
 	signal();
 
 	const take = (): ClaimedMail[] => {
-		const taken: ClaimedMail[] = [];
+		const taken: Array<ClaimedMail & { order: string; mtimeMs: number }> = [];
 		const claimed = join(dir, "claimed");
 		for (const name of entryNames(join(dir, "incoming"))) {
 			if (ENVELOPE_FILE.exec(name) === null) continue;
@@ -277,9 +278,23 @@ export function openMailbox(
 		for (const name of entryNames(claimed)) {
 			const id = ENVELOPE_FILE.exec(name)?.[1];
 			if (id === undefined) continue;
-			taken.push({ id, value: readBoundedJson(join(claimed, name), ENVELOPE_MAX_BYTES) });
+			const full = join(claimed, name);
+			const value = readBoundedJson(full, ENVELOPE_MAX_BYTES);
+			const order =
+				value !== null && typeof value === "object" && typeof (value as { createdAt?: unknown }).createdAt === "string"
+					? (value as { createdAt: string }).createdAt
+					: "";
+			let mtimeMs = 0;
+			try {
+				mtimeMs = lstatSync(full).mtimeMs;
+			} catch {
+				// Gone concurrently; id breaks the tie.
+			}
+			taken.push({ id, value, order, mtimeMs });
 		}
-		return taken;
+		// Preserve send order across batches instead of filesystem hash order on UUID filenames.
+		taken.sort((a, b) => a.order.localeCompare(b.order) || a.mtimeMs - b.mtimeMs || a.id.localeCompare(b.id));
+		return taken.map(({ id, value }) => ({ id, value }));
 	};
 
 	return {
@@ -307,7 +322,8 @@ export function openMailbox(
 			if (closed) return;
 			closed = true;
 			for (const stop of stops) stop();
-			if (remove && readOwner(dir)?.pid === process.pid) removeQuietly(dir);
+			const current = remove ? readOwner(dir) : null;
+			if (current !== null && current.pid === process.pid && current.openedAt === owner.openedAt) removeQuietly(dir);
 		},
 	};
 }
@@ -328,8 +344,17 @@ function listenForNudges(address: string | null, wake: () => void): (() => void)
 		wake();
 	});
 	let inode: number | null = null;
+	let stopped = false;
 	server.on("error", () => server.close());
 	server.listen(address, () => {
+		if (stopped) {
+			server.close();
+			if (process.platform !== "win32") {
+				const now = lstatSync(address, { throwIfNoEntry: false });
+				if (now?.isSocket()) rmSync(address, { force: true });
+			}
+			return;
+		}
 		if (process.platform === "win32") return;
 		try {
 			chmodSync(address, 0o600);
@@ -340,6 +365,7 @@ function listenForNudges(address: string | null, wake: () => void): (() => void)
 	});
 	server.unref();
 	return () => {
+		stopped = true;
 		server.close();
 		if (process.platform === "win32" || inode === null) return;
 		const now = lstatSync(address, { throwIfNoEntry: false });
@@ -402,12 +428,15 @@ export async function awaitReceipt(
 ): Promise<MailReceipt | null> {
 	const path = join(mailboxDir(sessionId, root), "receipts", `${id}.json`);
 	const deadline = performance.now() + timeoutMs;
+	let step = 0;
 	for (;;) {
 		const receipt = parseMailReceipt(readBoundedJson(path, 4096));
 		if (receipt !== null && receipt.id === id) return receipt;
 		const left = deadline - performance.now();
 		if (left <= 0) return null;
-		await new Promise((resolve) => setTimeout(resolve, Math.min(RECEIPT_POLL_MS, left)));
+		const waitMs = RECEIPT_BACKOFF_MS[Math.min(step, RECEIPT_BACKOFF_MS.length - 1)] ?? 20;
+		step += 1;
+		await new Promise((resolve) => setTimeout(resolve, Math.min(waitMs, left)));
 	}
 }
 
@@ -428,13 +457,14 @@ export function stageLaunch(record: LaunchRecord, root: string = mailboxRoot()):
 
 /**
  * Take a staged launch for this session, once: the first claimant links the record to its claim name and writes
- * its session beside it for the creator. Null when the token names no launch or another session took it.
+ * its session beside it for the creator, then nudges the creator's mailbox so it records the child right away.
+ * Null when the token names no launch, names its own creator, or another session took it.
  */
 export function claimLaunch(token: string, sessionId: string, root: string = mailboxRoot()): LaunchRecord | null {
-	if (!LAUNCH_TOKEN.test(token)) return null;
+	if (!LAUNCH_TOKEN.test(token) || !isSafeId(sessionId)) return null;
 	const record = join(launchDir(root), `${token}.json`);
 	const parsed = parseLaunchRecord(readBoundedJson(record, ENVELOPE_MAX_BYTES * 2));
-	if (parsed === null || parsed.token !== token) return null;
+	if (parsed === null || parsed.token !== token || parsed.createdBy === `session:${sessionId}`) return null;
 	try {
 		linkSync(record, join(launchDir(root), `${token}.taken`));
 	} catch {
@@ -442,6 +472,7 @@ export function claimLaunch(token: string, sessionId: string, root: string = mai
 	}
 	safeResourceWrite(join(launchDir(root), `${token}.child`), sessionId, { mode: 0o600 });
 	removeQuietly(record);
+	nudge(parsed.createdBy.slice("session:".length), root);
 	return parsed;
 }
 
@@ -459,7 +490,13 @@ export function launchedSession(token: string, root: string = mailboxRoot()): st
 		// Not claimed yet.
 		return null;
 	} finally {
-		if (fd !== null) closeSync(fd);
+		if (fd !== null) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Nothing to do about a descriptor that will not close.
+			}
+		}
 	}
 }
 

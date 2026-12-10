@@ -30,14 +30,21 @@ export function pancodeCredentialStorePaths(home: string = homedir()): string[] 
  * state. `<state>/gui` holds the desktop app's launch token (`background/server.json`),
  * which answers the app's loopback challenge for a client credential.
  * `<state>/agentives` holds raw agent ledger segments across all audiences, so
- * workers must read only their filtered view through the host socket. Masked as
- * whole directories, so a later rewrite of a file inside cannot drop the mask,
+ * workers must read only their filtered view through the host socket.
+ * `<state>/mailbox` holds cross-session envelopes, launch tokens and nudge
+ * sockets across every PanCode session on this machine. Masked as whole
+ * directories, so a later rewrite of a file inside cannot drop the mask,
  * and resolved without creating anything.
  */
 export function pancodeControlPaths(): string[] {
 	try {
 		const { state } = resolvePancodeDirs();
-		return [path.join(state, "gui"), path.join(state, "agentives"), ...backgroundServiceDirs()];
+		return [
+			path.join(state, "gui"),
+			path.join(state, "agentives"),
+			path.join(state, "mailbox"),
+			...backgroundServiceDirs(),
+		];
 	} catch {
 		// An unresolvable state root holds no app state to protect.
 		return [];

@@ -15,6 +15,7 @@
  */
 import { Type } from "typebox";
 import {
+	ENVELOPE_MAX_BYTES,
 	type Envelope,
 	type LaunchRecord,
 	parseEnvelope,
@@ -113,6 +114,94 @@ export function wellFormedMailRecord(rec: unknown): rec is MailRecord {
 	return true;
 }
 
+const trim = (value: string, max: number): string => (value.length <= max ? value : value.slice(0, max));
+
+function clampEnvelopeBody(kind: Envelope["kind"], body: Envelope["body"]): Envelope["body"] {
+	switch (kind) {
+		case "message":
+		case "reply": {
+			const msg = body as { text: string };
+			return { text: trim(msg.text, 4000) };
+		}
+		case "task.assign": {
+			const task = body as TaskAssign;
+			return {
+				...task,
+				title: trim(task.title, 200),
+				note: trim(task.note, 4000),
+				...(task.acceptance !== undefined ? { acceptance: trim(task.acceptance, 1000) } : {}),
+			};
+		}
+		case "task.status": {
+			const status = body as Extract<Envelope, { kind: "task.status" }>["body"];
+			return {
+				...status,
+				...(status.note !== undefined ? { note: trim(status.note, 2000) } : {}),
+			};
+		}
+	}
+}
+
+function clampEnvelope(env: Envelope): Envelope {
+	let body = clampEnvelopeBody(env.kind, env.body);
+	let next = { ...env, body } as Envelope;
+	const over = Buffer.byteLength(JSON.stringify(next)) - ENVELOPE_MAX_BYTES;
+	if (over <= 0) return next;
+	// Secret redaction can expand a near-cap envelope past ENVELOPE_MAX_BYTES; trim the primary text field so replay stays valid.
+	if (next.kind === "message" || next.kind === "reply") {
+		let text = next.body.text;
+		while (text.length > 1 && Buffer.byteLength(JSON.stringify({ ...next, body: { text } })) > ENVELOPE_MAX_BYTES)
+			text = text.slice(0, Math.max(1, text.length - Math.max(64, Math.ceil(over / 2))));
+		next = { ...next, body: { text } } as Envelope;
+	} else if (next.kind === "task.assign" || next.kind === "task.status") {
+		let note = next.body.note;
+		if (note !== undefined) {
+			while (
+				note.length > 1 &&
+				Buffer.byteLength(JSON.stringify({ ...next, body: { ...next.body, note } })) > ENVELOPE_MAX_BYTES
+			)
+				note = note.slice(0, Math.max(1, note.length - Math.max(64, Math.ceil(over / 2))));
+			body = { ...next.body, note };
+			next = { ...next, body } as Envelope;
+		}
+	}
+	return next;
+}
+
+/**
+ * Keep a redacted mail record within its schema's field bounds, so secret replacement (which can turn a short token
+ * into `[redacted:assignment]`) never writes a line `scanLedger` later rejects as damaged.
+ */
+export function clampMailRecord(rec: MailRecord): MailRecord {
+	switch (rec.kind) {
+		case "refused":
+			return { ...rec, reason: trim(rec.reason, 400) };
+		case "task":
+			return rec.note === undefined ? rec : { ...rec, note: trim(rec.note, 2000) };
+		case "out":
+			return { ...rec, env: clampEnvelope(rec.env) };
+		case "in":
+			return {
+				...rec,
+				env: clampEnvelope(rec.env),
+				...(rec.reason !== undefined ? { reason: trim(rec.reason, 400) } : {}),
+			};
+		case "launch":
+			return rec.first === undefined
+				? rec
+				: {
+						...rec,
+						first: {
+							...rec.first,
+							body: clampEnvelopeBody(rec.first.kind, rec.first.body),
+						} as NonNullable<LaunchRecord["first"]>,
+					};
+		case "child":
+		case "creator":
+			return rec;
+	}
+}
+
 /** A task this session holds as assignee. */
 export interface HeldTask {
 	assigner: SessionAddress;
@@ -144,8 +233,8 @@ export interface MailState {
 	children: Map<SessionAddress, string>;
 	/** Launches staged and not yet claimed, by token, with the first mail each carries. */
 	launches: Map<string, NonNullable<LaunchRecord["first"]> | null>;
-	/** Every envelope id this session sent or admitted, so a resend is recognised. */
-	seen: Set<string>;
+	/** Every incoming envelope id this session decided, mapped to its refusal reason or null when accepted. */
+	inDecisions: Map<string, string | null>;
 	/** Admitted envelopes by id, for replies. */
 	received: Map<string, Envelope>;
 	held: Map<string, HeldTask>;
@@ -163,7 +252,7 @@ function emptyMailState(): MailState {
 		creator: null,
 		children: new Map(),
 		launches: new Map(),
-		seen: new Set(),
+		inDecisions: new Map(),
 		received: new Map(),
 		held: new Map(),
 		assigned: new Map(),
@@ -183,10 +272,10 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 			state.children.set(rec.child, rec.token);
 			return;
 		case "creator":
-			state.creator = rec.by;
+			// A session's creator is recorded once at boot and never overwritten by a later claim.
+			if (state.creator === null) state.creator = rec.by;
 			return;
 		case "out": {
-			state.seen.add(rec.env.id);
 			if (rec.env.kind === "task.assign")
 				state.assigned.set(rec.env.body.taskId, {
 					taskId: rec.env.body.taskId,
@@ -204,7 +293,7 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 			return;
 		}
 		case "in":
-			state.seen.add(rec.env.id);
+			state.inDecisions.set(rec.env.id, rec.admit === "accepted" ? null : (rec.reason ?? "refused"));
 			if (rec.admit === "accepted") applyAdmitted(state, rec.env, at);
 			return;
 		case "task": {

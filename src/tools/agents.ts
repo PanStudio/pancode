@@ -86,21 +86,26 @@ function ownedWorkers(dispatch: DispatchContract | undefined, sessionId: string)
 function workerRun(dispatch: DispatchContract | undefined, sessionId: string, to: string): RunEnvelope | string {
 	if (dispatch === undefined) return "this session cannot reach workers: it has no dispatch";
 	const { runId, seat } = addressedWorker(to as `worker:${string}`);
-	const owned = ownedWorkers(dispatch, sessionId);
+	const ownership = dispatchOwnership(dispatchOwnerOf(dispatch, sessionId));
 	const named = dispatch.getRun(runId);
-	if (named === null) return `no run ${runId}`;
+	if (named === null || !ownership.ownsRun(named))
+		return `run ${runId} is not a running worker this session dispatched; only its dispatcher can message it`;
 	if (seat === undefined) {
-		if (!owned.some((run) => run.id === runId))
+		if (!OPEN_RUN.has(named.status))
 			return `run ${runId} is not a running worker this session dispatched; only its dispatcher can message it`;
 		return named;
 	}
 	const collective = named.ledgerLocator;
-	const member = owned.find(
-		(run) =>
-			run.ledgerLocator?.ledger === collective?.ledger &&
-			run.ledgerLocator?.collective === collective?.collective &&
-			run.ledgerLocator?.member === seat,
-	);
+	if (collective === undefined || collective === null)
+		return `run ${runId} is not part of a collective with seat ${seat}`;
+	const member = dispatch
+		.listRuns(undefined, (run) => OPEN_RUN.has(run.status) && ownership.ownsRun(run))
+		.find(
+			(run) =>
+				run.ledgerLocator?.ledger === collective.ledger &&
+				run.ledgerLocator?.collective === collective.collective &&
+				run.ledgerLocator?.member === seat,
+		);
 	return member ?? `seat ${seat} of run ${runId} has no running worker this session dispatched`;
 }
 
