@@ -550,8 +550,10 @@ export async function walkSideRouteChain<T>(options: WalkSideRouteOptions<T>): P
 		} catch (error) {
 			if (signal?.aborted) throw error;
 			const cold = isColdRouteFailure(error);
-			const unreachable = cold || isRouteFailure(error);
-			const extraReason = unreachable ? null : (options.extraAdvanceReason?.(error, entry) ?? null);
+			// A cause the caller names is the specific one, so its own rule picks the next target: the engine files a
+			// provider's complaint that carries no status under transport, which would read as an unreachable target.
+			const extraReason = cold ? null : (options.extraAdvanceReason?.(error, entry) ?? null);
+			const unreachable = cold || (extraReason === null && isRouteFailure(error));
 			if (!unreachable && extraReason === null) throw error;
 
 			let nextIndex = -1;
