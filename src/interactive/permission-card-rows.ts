@@ -16,6 +16,7 @@ import {
 	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_RULE_ID,
 	safetyNetRailText,
+	TERMINAL_SURFACE_RULE_ID,
 	UNREAD_COMMAND_EFFECT,
 	unansweredWords,
 } from "../core/views/approval-words.js";
@@ -193,6 +194,7 @@ function verdictAct(view: ApprovalRequestView, plan: PlanSummary | null): string
 		return "to run a command outside the sandbox";
 	if (ruleId === SHELL_EGRESS_RULE_ID) return "network access for this session";
 	if (ruleId === SESSION_CODE_CONSENT_RULE_ID) return "to run project test code this session";
+	if (ruleId === TERMINAL_SURFACE_RULE_ID) return "to act on your terminal tabs";
 	if (view.artifact?.kind === "mcp-skill" || ruleId === MCP_SKILL_APPROVAL_RULE_ID) {
 		return "to approve and load an MCP skill";
 	}

@@ -216,6 +216,10 @@ function baseClassify(tool: string): ActionClass | null {
 		// local mirror. Neither touches the workspace, so it is never gated
 		// behind a confirmation.
 		case ToolNames.Ledger:
+		// terminal arranges PanTerm tabs and panes. A command it starts or keys it
+		// types are judged through its safetyCall projection as unsandboxed bash,
+		// and a surface the session did not open asks through its confirmation.
+		case ToolNames.Terminal:
 		// detail reads a stored compact tool result from this session's store.
 		case ToolNames.Detail:
 		// limitation appends a typed receipt to the session ledger and touches

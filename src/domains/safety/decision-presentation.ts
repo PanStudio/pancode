@@ -7,6 +7,8 @@ import {
 	SESSION_CODE_CONSENT_TEXT,
 	SESSION_CODE_CONSENT_TIER_LABEL,
 	SHELL_EGRESS_RULE_ID,
+	TERMINAL_SURFACE_EFFECT_TEXT,
+	TERMINAL_SURFACE_RULE_ID,
 } from "../../core/views/approval-words.js";
 import type { AutonomyExposure } from "../../lib/autonomy/autonomy.js";
 import { ACTION_CLASSES, type ActionClass } from "./action-classifier.js";
@@ -132,12 +134,13 @@ export function decisionFactsForPermission(input: {
 }): TrustedDecisionFacts {
 	const exposure = input.exposure ?? "local";
 	const consequence = actionConsequence(input.actionClass, input.reach ?? "unknown");
+	const terminalSurface = input.axis.kind === "safety-net" && input.axis.ruleId === TERMINAL_SURFACE_RULE_ID;
 	return {
 		requestKind: "permission",
 		axis: input.axis,
 		exposure,
 		affectedScope: exposure === "outward" ? "outward" : consequence.affectedScope,
-		reversibility: exposure === "outward" ? "limited" : consequence.reversibility,
+		reversibility: exposure === "outward" || terminalSurface ? "limited" : consequence.reversibility,
 		origin: input.origin,
 		authorityEffect: "grants-once",
 		tool: input.tool,
@@ -272,7 +275,10 @@ function authorizationCopy(facts: TrustedDecisionFacts): string {
 	}
 	const tool = facts.tool ?? "the presented tool";
 	// The class reads as what it does (`runs a command`), the way the card's identity row says it.
-	const effect = actionClassWords(facts.actionClass ?? "unknown", facts.workers);
+	const effect =
+		facts.axis.kind === "safety-net" && facts.axis.ruleId === TERMINAL_SURFACE_RULE_ID
+			? TERMINAL_SURFACE_EFFECT_TEXT
+			: actionClassWords(facts.actionClass ?? "unknown", facts.workers);
 	const contained = facts.sandboxed === true ? ` ${SANDBOX_STILL_APPLIES}` : "";
 	if (facts.origin.kind === "worker") {
 		return `Approval allows this one call to ${tool}, which ${effect}. An identical call in this worker run asks again. Each call still passes the safety net.${contained} The autonomy level does not change.`;

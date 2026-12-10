@@ -60,6 +60,7 @@ import type {
 } from "../../interactive/keybinding-manager.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
+import { createTerminalHost } from "../../session-control/index.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
 import { registerAllTools } from "../../tools/bootstrap.js";
 import type { DispatchBackgroundRegistry } from "../../tools/dispatch-background.js";
@@ -261,7 +262,14 @@ export function registerBootTools(input: BootToolsInput) {
 		toolLimits: () => cells.chat.toolLimits?.(),
 		detachable: options.headless === undefined,
 	});
+	// The terminal host loads PanTerm control on its first action, so no surface pays for it at boot.
+	const terminalHost = createTerminalHost({
+		surface: interactive ? "tui" : acpMode ? "acp" : "run",
+		sessionId: () => session?.current()?.id ?? null,
+	});
+	bus.subscribe("shutdown.requested", () => terminalHost.dispose());
 	const toolBootstrap = registerAllTools(toolRegistry, {
+		terminal: terminalHost,
 		...(options.noMcp === true ? { mcpCapabilities: false } : {}),
 		...(fleetRuns ? { fleetRuns: fleetRuns.launcher, playbooks: fleetRuns.playbooks } : {}),
 		jobTool: jobHost.tool,
@@ -514,6 +522,7 @@ export function registerBootTools(input: BootToolsInput) {
 		jobHost,
 		memoryReader,
 		seedCurrentTaskMemoryFromHandoff,
+		terminalHost,
 		toolBootstrap,
 		visionSidecar,
 		toolState: {

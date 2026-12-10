@@ -11,7 +11,11 @@
 import { canonicalJson } from "../core/canonical-json.js";
 import { sha256Hex } from "../core/hash.js";
 import { ToolNames } from "../core/tool-names.js";
-import { DISPATCH_READ_ROOTS_RULE_ID, MCP_SKILL_APPROVAL_RULE_ID } from "../core/views/approval-words.js";
+import {
+	DISPATCH_READ_ROOTS_RULE_ID,
+	MCP_SKILL_APPROVAL_RULE_ID,
+	TERMINAL_SURFACE_RULE_ID,
+} from "../core/views/approval-words.js";
 import type { ClassifierCall } from "../domains/safety/action-classifier.js";
 import { askAxis } from "../domains/safety/approval-axis.js";
 import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
@@ -107,7 +111,10 @@ export function axisViewFromId(axisId: string | undefined, fallbackLevel: string
  */
 function netReasonOf(decision: SafetyDecision): string | undefined {
 	if (decision.kind !== "ask") return undefined;
-	if (decision.confirmationRuleId === DISPATCH_READ_ROOTS_RULE_ID) {
+	if (
+		decision.confirmationRuleId === DISPATCH_READ_ROOTS_RULE_ID ||
+		decision.confirmationRuleId === TERMINAL_SURFACE_RULE_ID
+	) {
 		const detail = reasonSentence(decision.rejection.detail);
 		if (detail !== null) return sanitizeCallTargetText(detail);
 	}
