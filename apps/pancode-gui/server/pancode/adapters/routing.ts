@@ -9,8 +9,13 @@
 import { setDefaultRouteLayer } from "../../../../../src/core/route-layers.js";
 import { buildRouteTableSnapshot } from "../../../../../src/core/route-rows.js";
 import { readLayeredSettings } from "../../../../../src/core/settings-layers.js";
-import { discoverAgentRouteMetadata } from "../../../../../src/domains/agents/index.js";
+import {
+	discoverAgentRecipes,
+	isUserVisibleAgent,
+	normalizeAgentSpec,
+} from "../../../../../src/domains/agents/index.js";
 import { createMeasuredRouteOrderer } from "../../../../../src/domains/dispatch/index.js";
+import { loadSkills } from "../../../../../src/domains/hub/skills/loader.js";
 import { planRoutes, routeTableOptions } from "../../../../../src/domains/providers/index.js";
 import { getRuntimeRegistry } from "../../../../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../../../../src/domains/providers/runtimes/builtins.js";
@@ -20,9 +25,10 @@ export function readRouting(cwd: string | null): AcpRoutesGetResult {
 	const { settings } = readLayeredSettings(cwd);
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
-	const agents = discoverAgentRouteMetadata(cwd)
-		.filter((agent) => agent.visible)
-		.map(({ id, wants, capabilityClass }) => ({ id, wants, capabilityClass }));
+	const agents = discoverAgentRecipes(loadSkills, cwd ?? process.cwd())
+		.map(normalizeAgentSpec)
+		.filter(isUserVisibleAgent)
+		.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }));
 	// Cleared first so the plan's own main never comes from the previous read's defaults.
 	setDefaultRouteLayer(null);
 	setDefaultRouteLayer(planRoutes({ settings, agents }).table);
