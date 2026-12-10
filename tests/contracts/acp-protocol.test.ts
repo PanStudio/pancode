@@ -66,14 +66,18 @@ import { launchAutonomyRefusal } from "../../src/core/yolo-host.js";
 import type { LedgerViewEntry } from "../../src/domains/agentives/index.js";
 import { hostLedger, onHostLedgerAppend, releaseHostLedger } from "../../src/domains/agentives/index.js";
 import { createAttachHost } from "../../src/domains/attach/host.js";
+import { attachQuestionView } from "../../src/domains/attach/protocol.js";
 import type { StartupHint } from "../../src/domains/context/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import type { AutonomyStatus } from "../../src/domains/safety/autonomy-window.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { createOverlayAskUserLifecycle } from "../../src/interactive/overlay-ask-user-lifecycle.js";
+import type { AskUserOverlaySession } from "../../src/interactive/overlays/ask-user.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import { createCollectivesViewService } from "../../src/session-control/collectives-view.js";
+import type { AskUserQuestion, AskUserResult } from "../../src/tools/ask-user.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { writeTool } from "../../src/tools/write.js";
@@ -3085,7 +3089,7 @@ test("attach negotiates per client: a v1 client never gets a manifest or a v2 ev
 	ok(!v1.lines.some((line) => line.type === "event" || line.type === "brief"));
 	strictEqual(v1.lines.find((line) => line.type === "error")?.code, "unknown-type");
 	deepStrictEqual(v2.lines.find((line) => line.type === "hello")?.manifest, {
-		commands: ["hello", "brief", "ask", "approve", "deny", "say", "interrupt", "bye"],
+		commands: ["hello", "brief", "ask", "approve", "deny", "reply", "say", "interrupt", "bye"],
 		instruction: "speak for Panos",
 	});
 	ok(v2.lines.some((line) => line.v === 2 && line.type === "event"));
@@ -3097,4 +3101,202 @@ test("attach negotiates per client: a v1 client never gets a manifest or a v2 ev
 	strictEqual(version(["s1", "--json"]), 1);
 	strictEqual(version(["s1", "--json", "--protocol", "2"]), 2);
 	strictEqual(version(["s1"]), 2);
+});
+
+test("attach v2 forwards ask_user rounds with hello replay, validation refusals, first-answer-wins, role gating and v1 isolation", async () => {
+	let overlayState: "closed" | "ask-user" = "closed";
+	let overlayHandle: unknown = null;
+	const askLifecycle = createOverlayAskUserLifecycle({
+		tui: {} as never,
+		getOverlayState: () => overlayState,
+		setOverlayState: (state) => {
+			overlayState = state as "closed" | "ask-user";
+		},
+		getOverlayHandle: () => overlayHandle,
+		setOverlayHandle: (handle) => {
+			overlayHandle = handle;
+		},
+		renderContextIsland: () => {},
+		renderTaskIsland: () => {},
+		requestRender: () => {},
+		openAskUserOverlay: (): AskUserOverlaySession => {
+			let resolver: ((result: AskUserResult) => void) | null = null;
+			let activeQuestions: ReadonlyArray<AskUserQuestion> = [];
+			return {
+				setHidden: () => {},
+				isHidden: () => false,
+				focus: () => {},
+				unfocus: () => {},
+				isFocused: () => true,
+				getBounds: () => undefined,
+				ask: (questions) => {
+					activeQuestions = questions;
+					return new Promise<AskUserResult>((resolve) => {
+						resolver = resolve;
+					});
+				},
+				answerRound: (answers) => {
+					if (!resolver || answers.length !== activeQuestions.length) return false;
+					const resolve = resolver;
+					resolver = null;
+					resolve({ answers: [...answers] });
+					return true;
+				},
+				cancel: () => {
+					const resolve = resolver;
+					resolver = null;
+					resolve?.({ answers: [], cancelled: true });
+				},
+				close: () => {
+					const resolve = resolver;
+					resolver = null;
+					resolve?.({ answers: [], cancelled: true });
+				},
+				hide: () => {},
+				isWaiting: () => resolver === null,
+			};
+		},
+	});
+	const host = createAttachHost({
+		session: {
+			sessionId: () => "s1",
+			transcript: () => [],
+			status: () => ({ phase: "idle" }),
+			pendingApprovals: () => [],
+			resolveApproval: () => ({ status: "stale" }),
+			pendingQuestions: () => {
+				const open = askLifecycle.questionOnScreen();
+				return open === null ? [] : [attachQuestionView(open)];
+			},
+			answerQuestion: (requestId, answers, by) =>
+				askLifecycle.answerOnScreen(requestId, answers, { answeredBy: `attach:${by.clientId}` }),
+			say: () => ({ status: "accepted", via: "turn" }),
+			ask: async () => ({ status: "answered", text: "a", truncated: false }),
+			interrupt: () => ({ status: "refused", detail: "no run is active" }),
+			brief: () => "I'm idle.",
+			instruction: () => "speak for Panos",
+		},
+		consent: { ceiling: () => "pair", subscribe: () => () => {} },
+		notice: () => {},
+	});
+	askLifecycle.onQuestionOpened((view) => host.publish({ type: "question.open", request: attachQuestionView(view) }));
+	askLifecycle.onQuestionClosed((event) =>
+		host.publish({
+			type: "question.closed",
+			requestId: event.requestId,
+			status: event.status,
+			...(event.answeredBy !== undefined ? { answeredBy: event.answeredBy } : {}),
+		}),
+	);
+	const client = (hello: Record<string, unknown>) => {
+		const lines: Array<Record<string, unknown>> = [];
+		const channel = host.connect({ send: (line) => lines.push(JSON.parse(line)), close: () => {} });
+		channel.receive(JSON.stringify(hello));
+		return { lines, send: (command: Record<string, unknown>) => channel.receive(JSON.stringify(command)) };
+	};
+	const v1 = client({ v: 1, type: "hello", role: "pair" });
+	const observer = client({ v: 2, type: "hello", role: "observer" });
+	const approver = client({ v: 2, type: "hello", role: "approver" });
+
+	const round = askLifecycle.handler(
+		[
+			{
+				question: "Which stores?",
+				options: [{ label: "Postgres" }, { label: "SQLite" }],
+				multi_select: true,
+			},
+			{
+				question: "Deploy now?",
+				options: [{ label: "Yes" }, { label: "No" }],
+				fixedChoices: true,
+			},
+		],
+		{ toolCallId: "tc1", turnId: "t1" },
+	);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	const open = approver.lines.find((line) => line.type === "question.open") as
+		| { request: { requestId: string; questions: unknown[] } }
+		| undefined;
+	ok(open !== undefined);
+	strictEqual(open.request.questions.length, 2);
+
+	const lateV2 = client({ v: 2, type: "hello", role: "pair" });
+	const lateV1 = client({ v: 1, type: "hello", role: "pair" });
+	ok(lateV2.lines.some((line) => line.type === "question.open"));
+	ok(!lateV1.lines.some((line) => line.type === "question.open"));
+
+	v1.send({ v: 1, type: "reply", requestId: open.request.requestId, answers: [{ options: ["Postgres"] }] });
+	strictEqual(v1.lines.at(-1)?.code, "unknown-type");
+
+	observer.send({
+		v: 2,
+		type: "reply",
+		requestId: open.request.requestId,
+		answers: [{ options: ["Postgres"] }, { options: ["Yes"] }],
+	});
+	strictEqual(observer.lines.at(-1)?.code, "forbidden");
+
+	approver.send({ v: 2, type: "reply", requestId: open.request.requestId, answers: [{ options: ["Postgres"] }] });
+	strictEqual(approver.lines.at(-1)?.code, "refused");
+	approver.send({
+		v: 2,
+		type: "reply",
+		requestId: open.request.requestId,
+		answers: [{ options: ["MySQL"] }, { options: ["Yes"] }],
+	});
+	strictEqual(approver.lines.at(-1)?.code, "refused");
+	approver.send({
+		v: 2,
+		type: "reply",
+		requestId: open.request.requestId,
+		answers: [{ options: ["Postgres"] }, { text: "later" }],
+	});
+	strictEqual(approver.lines.at(-1)?.code, "refused");
+	approver.send({
+		v: 2,
+		type: "reply",
+		requestId: open.request.requestId,
+		answers: [{ options: ["Postgres"] }, { options: ["Yes", "No"] }],
+	});
+	strictEqual(approver.lines.at(-1)?.code, "refused");
+
+	approver.send({
+		v: 2,
+		type: "reply",
+		requestId: open.request.requestId,
+		answers: [{ options: ["SQLite", "Postgres"], text: "replica" }, { options: ["Yes"] }],
+	});
+	strictEqual(approver.lines.find((line) => line.type === "ok" && line.command === "reply")?.detail, "answered");
+
+	lateV2.send({
+		v: 2,
+		type: "reply",
+		requestId: open.request.requestId,
+		answers: [{ options: ["Postgres"] }, { options: ["No"] }],
+	});
+	strictEqual(lateV2.lines.at(-1)?.code, "stale");
+
+	const closed = lateV2.lines.find((line) => line.type === "question.closed");
+	deepStrictEqual(closed, {
+		v: 2,
+		type: "question.closed",
+		requestId: open.request.requestId,
+		status: "answered",
+		answeredBy: "attach:c3",
+	});
+	ok(!v1.lines.some((line) => line.type === "question.open" || line.type === "question.closed"));
+
+	const result = await round;
+	deepStrictEqual(result.answers, [
+		{
+			question: "Which stores?",
+			answer: "Postgres; SQLite; replica",
+			options: ["Postgres", "SQLite"],
+			value: "replica",
+		},
+		{ question: "Deploy now?", answer: "Yes", options: ["Yes"] },
+	]);
+	host.close("done");
+	askLifecycle.dispose();
 });
