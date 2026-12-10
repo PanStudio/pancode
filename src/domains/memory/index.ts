@@ -67,8 +67,6 @@ export {
 	operatorStatementMatch,
 	rememberOperatorStatement,
 	resolveForgetCandidate,
-	restoreOperatorStatement,
-	retractOperatorStatement,
 	type ScoredForgetCandidate,
 	slashRememberIntent,
 } from "./operator-statement.js";
@@ -108,7 +106,6 @@ export {
 	memoryRecordCount,
 	memoryStatus,
 	memoryStorePath,
-	pruneStaleMemoryRecords,
 	repairMemoryStore,
 } from "./store.js";
 export { TaskMemoryBank, type TaskMemoryEntry, type TaskMemorySnapshot } from "./task-bank.js";

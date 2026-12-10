@@ -12,8 +12,6 @@ import {
 	decisionItemForRecord,
 	decisionsStatStamp,
 	findBlockingTombstone,
-	forgetMemory,
-	isMemoryRecordExpired,
 	isRecordForgottenInJournal,
 	type MemoryJournalFold,
 	readJournalFold,
@@ -468,21 +466,6 @@ export async function insertMemoryRecordIfAbsent(
 		},
 		options,
 	);
-}
-
-/** Bridge until mem-surf removes `pancode memory prune --stale`: drops expired records via `forgetMemory`, exempting operator decisions. */
-export async function pruneStaleMemoryRecords(dataDir: string, now: Date = new Date()): Promise<MemoryRecord[]> {
-	const expired = (await loadMemoryRecords(dataDir)).filter((record) => isMemoryRecordExpired(record, now));
-	if (expired.length === 0) return [];
-	const outcome = await forgetMemory(dataDir, {
-		ids: expired.map((record) => record.id),
-		mode: "expire",
-		by: { actor: "policy", sessionId: null, surface: "cli" },
-		reason: "expired",
-		now,
-	});
-	const droppedSet = new Set(outcome.dropped);
-	return expired.filter((record) => droppedSet.has(record.id));
 }
 
 export function memoryStatus(record: MemoryRecord): MemoryStatus {

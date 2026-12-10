@@ -16,8 +16,6 @@ import {
 	forgetMemory,
 	forgetTextKey,
 	type MemoryDecisionBy,
-	readMemoryDecisions,
-	undoForget,
 } from "./forget.js";
 import { canonicalMemoryRepositoryIdentity, cloneMemoryRecord } from "./operations.js";
 import { memoryRevision } from "./promotion.js";
@@ -456,56 +454,6 @@ export async function forgetMatchingMemory(
 	});
 	if (outcome.dropped.length === 0) return { status: "none" };
 	return { status: "forgotten", record, outcome };
-}
-
-/** Bridge until mem-surf switches to `forgetMemory`/`undoForget`: undo one write through the journal. */
-export async function restoreOperatorStatement(
-	dataDir: string,
-	id: string,
-	previous: MemoryRecord | null,
-): Promise<boolean> {
-	const by: MemoryDecisionBy = { actor: "operator", sessionId: null, surface: "operator-statement" };
-	if (previous === null) {
-		const outcome = await forgetMemory(dataDir, { ids: [id], mode: "drop", by, reason: "undo remember" });
-		return outcome.dropped.includes(id);
-	}
-	const latest = readMemoryDecisions(dataDir, { recordId: id }).at(-1);
-	if (latest !== undefined && (latest.op === "drop" || latest.op === "reject")) {
-		const undone = await undoForget(dataDir, latest.id, by);
-		if ((undone.restored ?? []).includes(id)) return true;
-	}
-	return mutateMemoryRecords(dataDir, (records) => {
-		const present = records.some((record) => record.id === id);
-		return {
-			records: present ? records.map((record) => (record.id === id ? previous : record)) : [...records, previous],
-			result: true,
-		};
-	});
-}
-
-interface OperatorRetraction {
-	/** The record as it stood before the retraction. */
-	previous: MemoryRecord;
-	/** False for an operator-stated record; true for an evidence-backed record (dropped with tombstone under D4). */
-	rejected: boolean;
-}
-
-/** Bridge until mem-surf switches to `forgetMatchingMemory`: routes retraction through `forgetMemory`. */
-export async function retractOperatorStatement(
-	dataDir: string,
-	text: string,
-	cwd: string,
-	now: Date = new Date(),
-): Promise<OperatorRetraction | null> {
-	const result = await forgetMatchingMemory(
-		dataDir,
-		text,
-		cwd,
-		{ actor: "operator", sessionId: null, surface: "operator-statement" },
-		{ now },
-	);
-	if (result.status !== "forgotten") return null;
-	return { previous: result.record, rejected: !isOperatorStated(result.record) };
 }
 
 const CLASSIFY_SYSTEM_PROMPT = [

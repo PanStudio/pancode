@@ -168,8 +168,6 @@ export interface MemoryRecord {
 	expiresAt?: string;
 	regressions?: string[];
 	approved: boolean;
-	/** Removed under D4; kept in type until mem-surf/mem-tiers drop readers. */
-	rejectedAt?: string;
 	/** Preferred repository applicability for `repo` records. */
 	repository?: MemoryRepositoryIdentity;
 	/** Exact runtime applicability for `runtime` records. */
