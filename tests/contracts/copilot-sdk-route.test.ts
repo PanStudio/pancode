@@ -1164,7 +1164,7 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 			"low",
 			"the lowest listed effort, not the default",
 		);
-		const free: readonly MemorySurfaceId[] = ["memory.observe", "memory.reflect", "memory.history"];
+		const free: readonly MemorySurfaceId[] = ["memory.history"];
 		const billed = SURFACE_IDS.filter(
 			(id): id is MemorySurfaceId =>
 				id.startsWith("memory.") && id !== "memory.bank" && !free.includes(id as MemorySurfaceId),
