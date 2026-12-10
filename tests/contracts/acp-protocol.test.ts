@@ -3096,7 +3096,20 @@ test("attach negotiates per client: a v1 client never gets a manifest or a v2 ev
 	ok(!v1.lines.some((line) => line.type === "event" || line.type === "brief"));
 	strictEqual(v1.lines.find((line) => line.type === "error")?.code, "unknown-type");
 	deepStrictEqual(v2.lines.find((line) => line.type === "hello")?.manifest, {
-		commands: ["hello", "brief", "ask", "approve", "deny", "reply", "page.ack", "say", "interrupt", "bye"],
+		commands: [
+			"hello",
+			"brief",
+			"ask",
+			"talk",
+			"talk.cancel",
+			"approve",
+			"deny",
+			"reply",
+			"page.ack",
+			"say",
+			"interrupt",
+			"bye",
+		],
 		instruction: "speak for Panos",
 	});
 	ok(v2.lines.some((line) => line.v === 2 && line.type === "event"));

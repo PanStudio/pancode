@@ -167,6 +167,11 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 			return [`? question ${event.requestId} ${event.status}${event.answeredBy ? ` by ${event.answeredBy}` : ""}`];
 		case "page":
 			return [`! page ${event.pageId} (${event.urgency}): ${event.text}`];
+		// The reply is printed once, whole, when it ends.
+		case "talk.delta":
+			return [];
+		case "talk.done":
+			return [`talk${event.action === "steered" ? ` (steered turn ${event.turnId})` : ""}: ${event.text}`];
 		case "ok":
 			return [
 				event.command === "say"

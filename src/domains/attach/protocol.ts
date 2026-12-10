@@ -25,7 +25,15 @@ import { isRecord } from "../../core/type-guards.js";
 export const ATTACH_PROTOCOL_VERSION = 2;
 /** Every version this host speaks; the newest is {@link ATTACH_PROTOCOL_VERSION}. */
 export type AttachProtocolVersion = 1 | 2;
-const V2_COMMANDS: ReadonlySet<string> = new Set(["ask", "interrupt", "brief", "reply", "page.ack"]);
+const V2_COMMANDS: ReadonlySet<string> = new Set([
+	"ask",
+	"interrupt",
+	"brief",
+	"reply",
+	"page.ack",
+	"talk",
+	"talk.cancel",
+]);
 const V2_EVENTS: ReadonlySet<string> = new Set([
 	"answer",
 	"brief",
@@ -33,6 +41,8 @@ const V2_EVENTS: ReadonlySet<string> = new Set([
 	"question.open",
 	"question.closed",
 	"page",
+	"talk.delta",
+	"talk.done",
 ]);
 
 /**
@@ -71,12 +81,20 @@ export const ATTACH_PAGE_TTL_MS = 60 * 60 * 1_000;
 /** Maximum unacked pages retained per session for replay after hello. */
 export const ATTACH_PAGE_QUEUE_MAX = 10;
 
+/** How a `talk` reply is written: `voice` for a spoken call, `text` for a typed reply read on a phone screen. */
+const ATTACH_TALK_CHANNELS = ["voice", "text"] as const;
+export type AttachTalkChannel = (typeof ATTACH_TALK_CHANNELS)[number];
+
 function isAttachRole(value: unknown): value is AttachRole {
 	return typeof value === "string" && (ATTACH_ROLES as readonly string[]).includes(value);
 }
 
 function isAttachPageUrgency(value: unknown): value is AttachPageUrgency {
 	return typeof value === "string" && (ATTACH_PAGE_URGENCIES as readonly string[]).includes(value);
+}
+
+function isAttachTalkChannel(value: unknown): value is AttachTalkChannel {
+	return typeof value === "string" && (ATTACH_TALK_CHANNELS as readonly string[]).includes(value);
 }
 
 /** The role a client holds: the lower of what it asked for and the host's ceiling; null when the host admits none. */
@@ -97,6 +115,8 @@ export function attachRoleAllows(role: AttachRole, command: AttachCommandType): 
 		case "reply":
 		case "ask":
 		case "page.ack":
+		case "talk":
+		case "talk.cancel":
 			return ROLE_RANK[role] >= ROLE_RANK.approver;
 		case "say":
 		case "interrupt":
@@ -108,6 +128,8 @@ const COMMAND_ORDER: ReadonlyArray<AttachCommandType> = [
 	"hello",
 	"brief",
 	"ask",
+	"talk",
+	"talk.cancel",
 	"approve",
 	"deny",
 	"reply",
@@ -229,10 +251,23 @@ export type AttachErrorCode =
 	| "internal";
 
 /**
+ * How one `talk` ended, as `talk.done` carries it. `text` is the whole reply and is authoritative: the `talk.delta`
+ * texts of that id joined by single spaces, so it is empty for a talk cancelled before its first delta. `steered`
+ * means the comms manager handed an instruction to the main loop as a pair `say` would; `turnId` is the session turn
+ * that took it, the one it started or the running one it steered. A `talk.cancel` ends the talk with what was streamed
+ * and the action as it stood, so a steer already handed over stays `steered`.
+ */
+export type AttachTalkOutcome =
+	| { text: string; action: "answered" }
+	| { text: string; action: "steered"; turnId: string };
+
+/**
  * An event without its version; the host stamps each client's own `v` on the
  * way out. `replay` and `block` carry the transcript; the rest are state.
  * v2 only: `manifest` on hello and role, `question.open`, `question.closed`,
- * `page`, `answer`, `brief` and `event`.
+ * `page`, `talk.delta`, `talk.done`, `answer`, `brief` and `event`.
+ * Every `talk` ends with exactly one terminal event, a `talk.done` or an `error` carrying the talk's `id`; nothing
+ * more is sent for that id after it.
  */
 export type AttachEventBody =
 	| { type: "hello"; clientId: string; sessionId: string | null; role: AttachRole; manifest?: AttachManifest }
@@ -246,12 +281,15 @@ export type AttachEventBody =
 	| { type: "question.open"; request: AttachQuestionView }
 	| { type: "question.closed"; requestId: string; status: "answered" | "cancelled" | "expired"; answeredBy?: string }
 	| ({ type: "page" } & AttachPage)
+	/** One completed clause or sentence, trimmed; a client joins the deltas of an id with single spaces. */
+	| { type: "talk.delta"; id: string; text: string }
+	| ({ type: "talk.done"; id: string } & AttachTalkOutcome)
 	| ({ type: "answer" } & AttachAnswer)
 	| { type: "brief"; text: string }
 	/** `payload` is the one `_pancode/event` carries for that kind. */
 	| { type: "event"; kind: AttachEventKind; payload: Readonly<Record<string, unknown>> }
 	| { type: "ok"; command: "approve" | "deny" | "reply" | "say" | "interrupt"; detail: string; requestId?: string }
-	| { type: "error"; code: AttachErrorCode; message: string; command?: string }
+	| { type: "error"; code: AttachErrorCode; message: string; command?: string; id?: string }
 	| { type: "bye"; reason: string };
 
 /** Events the host sends, as they travel. */
@@ -270,11 +308,13 @@ export function attachEventReaches(type: AttachEventBody["type"], version: Attac
 
 /**
  * Commands a client sends. Nothing else is accepted. v2 adds `ask` (a side
- * question that never enters the transcript; approver and pair), `reply`
- * (answers an open `ask_user` question; approver and pair), `page.ack`
- * (acknowledges a pending `page`; approver and pair), `interrupt` (the
- * terminal's interrupt, refused where it refuses; pair) and `brief` (a short
- * spoken status; every role).
+ * question that never enters the transcript; approver and pair), `talk` (the
+ * operator's words to the comms manager, which answers beside the main loop or
+ * steers it; approver and pair) and `talk.cancel` (stops that reply; a finished
+ * or unknown id is ignored), `reply` (answers an open
+ * `ask_user` question; approver and pair), `page.ack` (acknowledges a pending
+ * `page`; approver and pair), `interrupt` (the terminal's interrupt, refused
+ * where it refuses; pair) and `brief` (a short spoken status; every role).
  */
 export type AttachCommand =
 	| { type: "hello"; role: AttachRole; label?: string }
@@ -282,6 +322,8 @@ export type AttachCommand =
 	| { type: "deny"; requestId: string }
 	| { type: "reply"; requestId: string; answers: ReadonlyArray<AttachQuestionAnswer> }
 	| { type: "page.ack"; pageId: string }
+	| { type: "talk"; id: string; text: string; channel: AttachTalkChannel }
+	| { type: "talk.cancel"; id: string }
 	| { type: "say"; text: string }
 	| { type: "ask"; question: string }
 	| { type: "interrupt" }
@@ -402,6 +444,20 @@ function parseCommand(
 				return malformed("pageId names one pending page");
 			return { ok: true, value: { type: "page.ack", pageId: value.pageId } };
 		}
+		case "talk": {
+			if (!onlyKeys(value, ["id", "text", "channel"])) return malformed("unknown field");
+			if (typeof value.id !== "string" || !REQUEST_ID.test(value.id)) return malformed("id names this talk request");
+			if (typeof value.text !== "string" || !validSayText(value.text))
+				return malformed(`text is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
+			if (!isAttachTalkChannel(value.channel)) return malformed("channel is voice or text");
+			return { ok: true, value: { type: "talk", id: value.id, text: value.text, channel: value.channel } };
+		}
+		case "talk.cancel": {
+			if (!onlyKeys(value, ["id"])) return malformed("unknown field");
+			if (typeof value.id !== "string" || !REQUEST_ID.test(value.id))
+				return malformed("id names the talk request to cancel");
+			return { ok: true, value: { type: "talk.cancel", id: value.id } };
+		}
 		case "say": {
 			if (!onlyKeys(value, ["text"])) return malformed("unknown field");
 			if (typeof value.text !== "string" || !validSayText(value.text))
@@ -424,7 +480,7 @@ function parseCommand(
 		default:
 			return fail(
 				"unknown-type",
-				"commands are hello, approve, deny, reply, page.ack, say, ask, interrupt, brief and bye",
+				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief and bye",
 			);
 	}
 }
@@ -522,6 +578,8 @@ const SERVER_TYPES: ReadonlySet<string> = new Set([
 	"question.open",
 	"question.closed",
 	"page",
+	"talk.delta",
+	"talk.done",
 	"answer",
 	"brief",
 	"event",
@@ -604,6 +662,29 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 				typeof value.expiresAt !== "number" ||
 				!Number.isFinite(value.expiresAt) ||
 				(value.runId !== undefined && (typeof value.runId !== "string" || value.runId.length === 0))
+			)
+				return null;
+			break;
+		case "talk.delta":
+			if (
+				value.v !== 2 ||
+				typeof value.id !== "string" ||
+				!REQUEST_ID.test(value.id) ||
+				typeof value.text !== "string" ||
+				value.text.length === 0 ||
+				value.text !== value.text.trim()
+			)
+				return null;
+			break;
+		case "talk.done":
+			if (
+				value.v !== 2 ||
+				typeof value.id !== "string" ||
+				!REQUEST_ID.test(value.id) ||
+				typeof value.text !== "string" ||
+				(value.action === "answered"
+					? value.turnId !== undefined
+					: value.action !== "steered" || typeof value.turnId !== "string" || value.turnId.length === 0)
 			)
 				return null;
 			break;

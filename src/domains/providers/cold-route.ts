@@ -55,6 +55,7 @@ const ROLE_NAMES: Readonly<Record<SideRoleId, string>> = {
 	vision: "Vision",
 	decide: "System One",
 	embed: "Semantic embeddings",
+	comms: "Comms manager",
 };
 
 interface StoppedSlot {
