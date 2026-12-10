@@ -808,8 +808,11 @@ function openEventStream(transport: Transport, timeoutMs: number): EventStream {
 	});
 	const stream: EventStream = { subscribers, opened };
 	let streaming = false;
+	let ended = false;
 	let request: OpenRequest | undefined;
 	const end = (why: PantermControlFailure): void => {
+		if (ended) return;
+		ended = true;
 		clearTimeout(timer);
 		request?.close();
 		if (eventStreams.get(transport.key) === stream) eventStreams.delete(transport.key);
@@ -817,10 +820,9 @@ function openEventStream(transport: Transport, timeoutMs: number): EventStream {
 			announce(why);
 			return;
 		}
-		streaming = false;
-		const ended = [...subscribers];
+		const heard = [...subscribers];
 		subscribers.clear();
-		for (const subscriber of ended) subscriber.onEnd?.(why);
+		for (const subscriber of heard) subscriber.onEnd?.(why);
 	};
 	// Unlike the stream, this timer holds the event loop, so a caller awaiting the subscription gets its answer.
 	const timer = setTimeout(() => end(failure("timeout", "PanTerm did not open its event stream")), timeoutMs);
@@ -828,6 +830,7 @@ function openEventStream(transport: Transport, timeoutMs: number): EventStream {
 		["events"],
 		{
 			onFrame: (fields) => {
+				if (ended) return;
 				if (!streaming) {
 					clearTimeout(timer);
 					const reply = parseControlReply(fields);
