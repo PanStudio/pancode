@@ -272,33 +272,86 @@ export function resolveEndpointCapacities(input: {
 	for (const status of input.statuses) {
 		covered.add(status.connection.id);
 		foldCapacity(capacities, endpointCapacityForStatus(status, priors));
+		foldModelCapacities(
+			capacities,
+			status.connection,
+			status.runtime?.id ?? status.connection.runtime,
+			status.probeModelCapabilities,
+			priors,
+		);
 	}
 	for (const connection of input.connections ?? []) {
 		if (covered.has(connection.id)) continue;
-		foldCapacity(
-			capacities,
-			endpointCapacityFor({ connection, runtime: input.runtimeFor?.(connection.runtime) ?? null }, priors),
-		);
+		const runtime = input.runtimeFor?.(connection.runtime) ?? null;
+		foldCapacity(capacities, endpointCapacityFor({ connection, runtime }, priors));
+		foldModelCapacities(capacities, connection, runtime?.id ?? connection.runtime, null, priors);
 	}
 	return capacities;
 }
 
 /**
- * Persist what a live probe just learned about this connection's endpoint so the
- * next process starts with the count instead of the blind default. A status
- * with no probed slot count writes nothing: absence is not an observation, and
- * overwriting a good record with silence would lose the fact this exists to
- * keep.
+ * Per-model concurrency bounds behind a model router (`router#model=<id>`).
+ * Keeping these on the model key leaves the router key unbounded unless the
+ * operator set `maxConcurrentRequests`, so distinct upstream servers behind one
+ * LiteLLM gateway keep their own discovered slot counts instead of collapsing
+ * onto one shared router bound or falling back to a blind 1-slot default.
  */
-export function recordEndpointSlotsFromStatus(
+function foldModelCapacities(
+	capacities: Record<string, EndpointCapacity>,
+	connection: ConnectionDescriptor,
+	runtimeId: string | undefined,
+	probeModelCapabilities: ConnectionStatus["probeModelCapabilities"] | undefined,
+	priors: EndpointSlotPriors,
+): void {
+	if (!isModelRoutedRuntime(connection.runtime) || runtimeId === undefined) return;
+	const routerKey = canonicalEndpointKey(connection);
+	if (routerKey === null) return;
+	const prefix = `${routerKey}${MODEL_KEY_SEPARATOR}`;
+	for (const prior of Object.values(priors)) {
+		if (!prior.endpointKey.startsWith(prefix) || prior.runtimeId !== runtimeId) continue;
+		foldCapacity(capacities, {
+			key: prior.endpointKey,
+			label: endpointLabel(prior.endpointKey),
+			limit: prior.slots,
+			source: "discovered-prior",
+		});
+	}
+	if (probeModelCapabilities === null || probeModelCapabilities === undefined) return;
+	for (const [modelId, caps] of Object.entries(probeModelCapabilities)) {
+		const slots = positiveInteger(caps.parallelSlots);
+		if (slots === undefined) continue;
+		const key = modelEndpointKey(connection, modelId);
+		if (key === null || key === routerKey) continue;
+		foldCapacity(capacities, { key, label: endpointLabel(key), limit: slots, source: "discovered" });
+	}
+}
+
+/**
+ * Persist what a live probe just learned about this connection's endpoint (and
+ * any per-model upstream slots behind a model router) so the next process
+ * starts with the count instead of the blind default. A status with no probed
+ * slot count writes nothing: absence is not an observation, and overwriting a
+ * good record with silence would lose the fact this exists to keep.
+ */
+export async function recordEndpointSlotsFromStatus(
 	status: ConnectionStatus,
 	options?: { nowMs?: number; onError?: (error: unknown) => void },
 ): Promise<void> {
 	const key = canonicalEndpointKey(status.connection);
-	const slots = positiveInteger(status.probeCapabilities?.parallelSlots);
 	const runtimeId = status.runtime?.id ?? status.connection.runtime;
-	if (key === null || slots === undefined || runtimeId === undefined) return Promise.resolve();
-	return recordDiscoveredEndpointSlots({ endpointKey: key, runtimeId, slots }, options);
+	if (key === null || runtimeId === undefined) return;
+	const entries: Array<{ endpointKey: string; runtimeId: string; slots: number }> = [];
+	const slots = positiveInteger(status.probeCapabilities?.parallelSlots);
+	if (slots !== undefined) entries.push({ endpointKey: key, runtimeId, slots });
+	if (isModelRoutedRuntime(status.connection.runtime) && status.probeModelCapabilities) {
+		for (const [modelId, caps] of Object.entries(status.probeModelCapabilities)) {
+			const modelSlots = positiveInteger(caps.parallelSlots);
+			if (modelSlots === undefined) continue;
+			const mKey = modelEndpointKey(status.connection, modelId);
+			if (mKey !== null && mKey !== key) entries.push({ endpointKey: mKey, runtimeId, slots: modelSlots });
+		}
+	}
+	for (const entry of entries) await recordDiscoveredEndpointSlots(entry, options);
 }
 
 /**

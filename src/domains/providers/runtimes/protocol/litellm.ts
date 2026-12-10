@@ -448,15 +448,17 @@ async function fetchCatalog(base: string, ctx: ProbeContext, headers: Record<str
 }
 
 /**
- * Residency of each lm-studio alias, read from its declared upstream: once per server, bounded by the probe's timeout
- * and signal, never with the gateway's credential. State and detail only; a loaded window would re-rank the route's
- * window. An upstream that does not answer leaves its aliases without a state.
+ * Residency and per-model parallelism of each lm-studio alias, read from its
+ * declared upstream: once per server, bounded by the probe's timeout and
+ * signal, never with the gateway's credential. State, load config and parallel
+ * slot count only; a loaded window would re-rank the route's window. An
+ * upstream that does not answer leaves its aliases without a state.
  */
 async function upstreamModelStates(
 	connection: ConnectionDescriptor,
 	routes: Readonly<Record<string, RoutedLmStudioDeployment>>,
 	ctx: ProbeContext,
-): Promise<Record<string, ProbeModelStatus>> {
+): Promise<{ states: Record<string, ProbeModelStatus>; parallelSlots: Record<string, number> }> {
 	const servers = [...new Set(Object.values(routes).map((route) => route.controlUrl))];
 	const upstreamCtx: ProbeContext = {
 		credentialsPresent: new Set(),
@@ -477,16 +479,29 @@ async function upstreamModelStates(
 		),
 	);
 	const states: Record<string, ProbeModelStatus> = {};
+	const parallelSlots: Record<string, number> = {};
 	for (const [alias, route] of Object.entries(routes)) {
 		const listing = listings.get(route.controlUrl);
 		if (!listing?.ok) continue;
-		const model = listing.models.find((entry) => entry.key === route.modelKey);
-		states[alias] =
-			model && model.loadedInstances.length > 0
-				? { state: "loaded", detail: `loaded on ${route.controlUrl}` }
-				: { state: "unloaded", detail: `not loaded on ${route.controlUrl}` };
+		const model = listing.models.find(
+			(entry) => entry.key === route.modelKey || entry.loadedInstances.some((instance) => instance.id === route.modelKey),
+		);
+		const instance = model?.loadedInstances.find((entry) => entry.id === route.modelKey) ?? model?.loadedInstances[0];
+		if (instance) {
+			const parallel = instance.config.parallel;
+			if (typeof parallel === "number" && Number.isInteger(parallel) && parallel > 0) {
+				parallelSlots[alias] = parallel;
+			}
+			states[alias] = {
+				state: "loaded",
+				detail: `loaded on ${route.controlUrl}`,
+				loadConfig: instance.config,
+			};
+		} else {
+			states[alias] = { state: "unloaded", detail: `not loaded on ${route.controlUrl}` };
+		}
 	}
-	return states;
+	return { states, parallelSlots };
 }
 
 const litellmRuntime: RuntimeDescriptor = {
@@ -532,15 +547,22 @@ const litellmRuntime: RuntimeDescriptor = {
 
 		const result: ProbeResult = { ok: true, models: catalog.models };
 		if (live.latencyMs !== undefined) result.latencyMs = live.latencyMs;
-		const modelStates = await upstreamModelStates(connection, catalog.lmStudio, ctx);
-		if (Object.keys(modelStates).length > 0) result.modelStates = modelStates;
+		const upstream = await upstreamModelStates(connection, catalog.lmStudio, ctx);
+		if (Object.keys(upstream.states).length > 0) result.modelStates = upstream.states;
+		for (const [alias, slots] of Object.entries(upstream.parallelSlots)) {
+			catalog.modelCapabilities[alias] = { ...(catalog.modelCapabilities[alias] ?? {}), parallelSlots: slots };
+		}
 		if (Object.keys(catalog.modelCapabilities).length > 0) {
 			result.modelCapabilities = catalog.modelCapabilities;
 			const selected = connection.defaultModel?.trim();
 			const selectedCaps = selected ? catalog.modelCapabilities[selected] : undefined;
 			if (selected && selectedCaps) {
-				result.discoveredCapabilities = selectedCaps;
-				result.capabilityModelId = selected;
+				// Per-model upstream parallelism never sets a router-wide connection limit.
+				const { parallelSlots: _modelSlots, ...connectionCaps } = selectedCaps;
+				if (Object.keys(connectionCaps).length > 0) {
+					result.discoveredCapabilities = connectionCaps;
+					result.capabilityModelId = selected;
+				}
 			}
 		}
 		const notes: string[] = [...(catalog.notes ?? [])];

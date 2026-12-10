@@ -353,8 +353,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		modelClient: (): TaskMemoryModelClient | null => {
 			const client = this.#infrastructure?.client;
 			if (!client) return null;
-			this.#historyMiner?.preempt();
-			if (client.backgroundEndpointBusy()) return null;
+			const preemptedHistory = this.#historyMiner?.preempt() === true;
+			if (!preemptedHistory && client.backgroundEndpointBusy()) return null;
 			return this.#guardInteractiveSideClient(client.getModelClient());
 		},
 		dedicatedModelClient: (): TaskMemoryModelClient | null => {
@@ -367,8 +367,9 @@ export class MemoryRuntime implements MemoryObservationCommands {
 
 	/**
 	 * Track active interactive classification calls (`memory.classify`: session
-	 * titles and operator statement classification) and preempt any lower-priority
-	 * history mining so single-slot endpoints stay uncontended.
+	 * titles and operator statement classification), preempt any lower-priority
+	 * history mining, and wait briefly for its aborted slot release so titles
+	 * never lose to history even on a 1-slot endpoint or before slot discovery.
 	 */
 	#guardInteractiveSideClient(client: TaskMemoryModelClient | null): TaskMemoryModelClient | null {
 		if (client === null) return null;
@@ -377,6 +378,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			complete: async (request) => {
 				this.#activeClassifyCalls += 1;
 				this.#historyMiner?.preempt();
+				await this.#historyMiner?.whenIdle?.(500);
 				try {
 					return await client.complete(request);
 				} finally {

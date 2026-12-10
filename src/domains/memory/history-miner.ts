@@ -144,8 +144,10 @@ export interface MemoryGuardianHistoryStepResult {
 
 export interface MemoryGuardianHistoryTask {
 	enabled(): boolean;
-	/** Immediately abort any in-flight `memory.history` model call and yield its slice. */
-	preempt(): void;
+	/** Immediately abort any in-flight `memory.history` model call and yield its slice. Returns true if one was active. */
+	preempt(): boolean;
+	/** Wait briefly for an aborted in-flight `memory.history` call to release its endpoint slot. */
+	whenIdle?(timeoutMs?: number): Promise<void>;
 	onWake(reason: "turn-start" | "turn-end" | "step-settled" | "settings" | "ready"): void;
 	reset(): void;
 	runIdleStep(input: MemoryGuardianHistoryStepInput): Promise<MemoryGuardianHistoryStepResult>;
@@ -191,6 +193,7 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 	let unanswered = 0;
 	let modelHoldUntil = 0;
 	let inFlightPreempt: AbortController | null = null;
+	let inFlightModelStep: Promise<unknown> | null = null;
 
 	const clearHeld = (): void => {
 		heldSlice = null;
@@ -202,9 +205,31 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 		return delay;
 	};
 
-	const preempt = (): void => {
+	const preempt = (): boolean => {
 		if (inFlightPreempt !== null && !inFlightPreempt.signal.aborted) {
 			inFlightPreempt.abort(new Error("preempted by higher-priority turn or side role"));
+			return true;
+		}
+		return inFlightModelStep !== null;
+	};
+
+	const whenIdle = async (timeoutMs = 500): Promise<void> => {
+		const pending = inFlightModelStep;
+		if (pending === null) return;
+		let timer: NodeJS.Timeout | undefined;
+		try {
+			await Promise.race([
+				pending.then(
+					() => undefined,
+					() => undefined,
+				),
+				new Promise<void>((resolve) => {
+					timer = setTimeout(resolve, Math.max(0, timeoutMs));
+					timer.unref?.();
+				}),
+			]);
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
 		}
 	};
 
@@ -237,17 +262,19 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 	): Promise<MemoryStepLaunchOutcome> => {
 		const preemptController = new AbortController();
 		inFlightPreempt = preemptController;
+		const run = runHistoryModelStage({
+			deps,
+			held,
+			input,
+			dataDir,
+			workspaceRoot,
+			repository,
+			kept: safeKeptLessons(),
+			preemptSignal: preemptController.signal,
+		});
+		inFlightModelStep = run;
 		try {
-			const stage = await runHistoryModelStage({
-				deps,
-				held,
-				input,
-				dataDir,
-				workspaceRoot,
-				repository,
-				kept: safeKeptLessons(),
-				preemptSignal: preemptController.signal,
-			});
+			const stage = await run;
 			if (stage.status === "unanswered") {
 				unanswered += 1;
 				return unanswered >= HISTORY_UNANSWERED_LIMIT ? "unavailable" : "ran";
@@ -261,12 +288,14 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 			return "ran";
 		} finally {
 			if (inFlightPreempt === preemptController) inFlightPreempt = null;
+			if (inFlightModelStep === run) inFlightModelStep = null;
 		}
 	};
 
 	return {
 		enabled: () => deps.enabled(),
 		preempt,
+		whenIdle,
 		onWake(reason) {
 			if (reason === "turn-start") preempt();
 			if (reason === "turn-end") {

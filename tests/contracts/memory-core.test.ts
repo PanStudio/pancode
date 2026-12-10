@@ -19,7 +19,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { createTelemetryHub, telemetryHub } from "../../src/core/telemetry/hub.js";
 import type { RuntimeNoticePayload } from "../../src/core/telemetry/live-events.js";
-import { pancodeStateDir } from "../../src/core/xdg.js";
+import { pancodeDataDir, pancodeStateDir } from "../../src/core/xdg.js";
 import { foldProjection } from "../../src/domains/context/fold/pressure.js";
 import type { BackgroundStepDecision, BackgroundStepFacts } from "../../src/domains/memory/background-budget.js";
 import { decideBackgroundStep } from "../../src/domains/memory/background-budget.js";
@@ -35,9 +35,11 @@ import {
 	recordClaimSession,
 	recordMemoryObservations,
 } from "../../src/domains/memory/guardian-gate.js";
+import { createHistoryMiner } from "../../src/domains/memory/history-miner.js";
 import type { HistoryReviewSlice } from "../../src/domains/memory/history-review.js";
 import { completedLessonSource, createHistoryReviewSource } from "../../src/domains/memory/history-review.js";
 import { createMemoryInterventionRegistration } from "../../src/domains/memory/intervention.js";
+import { MemoryLessonFeedback } from "../../src/domains/memory/lesson-feedback.js";
 import { pruneOrphanedObservations } from "../../src/domains/memory/observation-store.js";
 import { prepareObservation, reflectionRequest } from "../../src/domains/memory/observations.js";
 import {
@@ -2331,67 +2333,151 @@ describe("memory session isolation", () => {
 });
 
 describe("memory history pacing", () => {
-	it("the guardian runs eight history calls back to back, then backs off until the next turn end", async (t) => {
-		t.mock.timers.enable({ apis: ["setTimeout"] });
-		const settle = async () => {
-			for (let round = 0; round < 50; round++) {
-				t.mock.timers.tick(0);
-				await new Promise((resolve) => setImmediate(resolve));
-			}
-		};
-		const slices = Array.from({ length: 10 }, (_, index) => ({
-			sessionId: `s${index}`,
-			root: "/repo",
-			text: `x${index}`,
-		}));
-		let reviewed = 0;
-		let calls = 0;
-		const guardian = createMemoryGuardian({
-			enabled: () => true,
-			isForegroundActive: () => false,
-			live: { pendingWork: () => false, runIdleStep: async () => "none", stepInFlight: () => false },
-			historyMining: () => true,
-			historySource: () => ({
-				repositoryKey: "repo",
-				next: () => ({
-					slice: (slices[reviewed] ?? null) as HistoryReviewSlice | null,
-					exhausted: reviewed >= slices.length,
-				}),
-				commit: () => {
-					reviewed += 1;
-				},
-			}),
-			client: {
-				getModelClient: () => ({
-					complete: async () => {
-						calls += 1;
-						return { text: "<operations>[]</operations>\n<no_intervention/>" };
+	it("the unified history miner promotes receipts model-free, drops ungrounded notes, caps bursts at two, and yields to foreground", async () => {
+		const env = await isolatePancodeEnv("pancode-history-pacing-");
+		try {
+			const repoDir = join(env.dir, "project");
+			mkdirSync(join(repoDir, ".git"), { recursive: true });
+			mkdirSync(join(repoDir, "scripts"), { recursive: true });
+			writeFileSync(join(repoDir, "scripts", "check.mjs"), 'console.log("ok");\n', { mode: 0o755 });
+			const root = realpathSync(repoDir);
+			const dataDir = pancodeDataDir();
+			const stateDir = pancodeStateDir();
+			const promotedCmd = "node scripts/check.mjs --verify";
+			const promotedSeg = commandSegment(promotedCmd, root);
+			ok(promotedSeg);
+			const promotedClaim = claimCommand(promotedSeg);
+			ok(promotedClaim);
+			const seeded = await recordClaimSession(dataDir, {
+				sessionId: "s-author",
+				cwd: root,
+				lesson: `Run \`${promotedCmd}\` for checks.`,
+				claim: { kind: "command", command: promotedClaim },
+				receipts: [{ command: promotedCmd, ok: true }],
+			});
+			ok(seeded.record);
+			strictEqual(seeded.record.approved, false);
+
+			const makeSlice = (sessionId: string, command: string, okRun = true): HistoryReviewSlice => ({
+				sessionId,
+				root,
+				text: `1. ok: ${command}`,
+				succeededCommands: new Set(okRun ? [command] : []),
+				observedReads: new Map(),
+				commandRuns: [{ command, ok: okRun, diagnostic: "" }],
+				hasFailure: false,
+				advance: { key: sessionId, cursor: { offset: 1, size: 1, identity: sessionId }, seenCalls: [] },
+			});
+			const slices: HistoryReviewSlice[] = [
+				makeSlice("s-replay-1", promotedCmd),
+				makeSlice("s-replay-2", promotedCmd),
+				makeSlice("s-model-1", "APP_STEP=1 node scripts/check.mjs --step-1"),
+				makeSlice("s-model-2", "APP_STEP=2 node scripts/check.mjs --step-2"),
+				makeSlice("s-model-3", "APP_STEP=3 node scripts/check.mjs --step-3"),
+			];
+			let reviewed = 0;
+			let calls = 0;
+			const feedback = new MemoryLessonFeedback({
+				dataDir: () => dataDir,
+				stateDir: () => stateDir,
+				session: () => ({ id: "s-live", cwd: root }),
+				notice: () => {},
+				diagnostic: () => {},
+			});
+			const miner = createHistoryMiner({
+				enabled: () => true,
+				dataDir: () => dataDir,
+				workspaceRoot: () => root,
+				historySource: () => ({
+					repositoryKey: root,
+					next: () => ({
+						slice: slices[reviewed] ?? null,
+						exhausted: reviewed >= slices.length,
+					}),
+					commit: () => {
+						reviewed += 1;
 					},
 				}),
-				getFallbackModelClient: () => null,
-				getModelMaxTokens: (configured) => configured,
-				backgroundEndpointBusy: () => false,
-			},
-			settings: () => ({ maxTokens: 512, timeoutMs: 5000 }),
-			workspaceRoot: () => "/repo",
-			getKeptLessons: () => [],
-			onHistoryLessons: () => "filed",
-			onStateChange: () => {},
-			scopeKey: () => "scope",
-		});
-		try {
-			guardian.wake("settings");
-			await settle();
-			strictEqual(calls, 8);
-			guardian.wake("step-settled");
-			await settle();
-			strictEqual(calls, 8, "a wake inside the backoff buys no call");
-			guardian.wake("turn-end");
-			t.mock.timers.tick(1_500);
-			await settle();
-			strictEqual(calls, 10);
+				client: {
+					getModelClient: () => ({
+						complete: async () => {
+							calls += 1;
+							const cmd = `APP_STEP=${calls} node scripts/check.mjs --step-${calls}`;
+							return {
+								text: `<operations>[{"op":"save_lesson","content":"Run \`${cmd}\` for step ${calls}.","command":"${cmd}"},{"op":"save_lesson","content":"Ungrounded prose with no command or source."}]</operations>\n<no_intervention/>`,
+							};
+						},
+					}),
+					getFallbackModelClient: () => null,
+					getModelMaxTokens: (configured) => configured,
+					backgroundEndpointBusy: () => false,
+				},
+				settings: () => ({ maxTokens: 512, timeoutMs: 5000 }),
+				getKeptLessons: () => [],
+				onHistoryLessons: (input) => feedback.fileHistory(input),
+				onHistoryObservations: (inputs) => feedback.observeHistoryHeld(inputs),
+			});
+			let foreground = true;
+			const guardian = createMemoryGuardian({
+				enabled: () => true,
+				isForegroundActive: () => foreground,
+				live: { pendingWork: () => false, runIdleStep: async () => "none", stepInFlight: () => false },
+				history: miner,
+				onStateChange: () => {},
+				scopeKey: () => "scope",
+			});
+			try {
+				// Turn 1 active foreground never launches history mining.
+				guardian.wake("turn-start");
+				await new Promise((resolve) => setTimeout(resolve, 25));
+				strictEqual(calls, 0);
+				strictEqual(reviewed, 0);
+				foreground = false;
+
+				const stepAt = (idleMs: number) =>
+					miner.runIdleStep({
+						idleMs,
+						scopeKey: "scope",
+						signal: new AbortController().signal,
+						isCurrent: () => true,
+						onBusy: () => {},
+					});
+				// Stage B promotes the pending command note across two distinct sessions with 0 model calls.
+				await stepAt(2_000);
+				await stepAt(2_000);
+				strictEqual(calls, 0);
+				const afterReplay = (await loadMemoryRecords(dataDir)).find((record) => record.id === seeded.record?.id);
+				strictEqual(afterReplay?.approved, true, "historical receipts promote the pending note without a model call");
+				strictEqual(afterReplay?.approval?.by, "guardian");
+
+				// Stage C waits until 20 s idle, caps at 2 model calls per idle period, drops ungrounded notes, and resets on turn-end.
+				const held = await stepAt(5_000);
+				strictEqual(held.outcome, "none");
+				strictEqual(held.nextDelayMs, 15_000);
+				strictEqual(calls, 0);
+				await stepAt(20_000);
+				const second = await stepAt(20_000);
+				strictEqual(calls, 2);
+				ok((second.nextDelayMs ?? 0) >= 60_000, "second model call enters discovery backoff");
+				miner.onWake("step-settled");
+				const capped = await stepAt(20_000);
+				strictEqual(capped.outcome, "none");
+				strictEqual(calls, 2, "a wake inside backoff buys no extra call");
+				miner.onWake("turn-end");
+				await stepAt(20_000);
+				strictEqual(calls, 3);
+				const records = await loadMemoryRecords(dataDir);
+				strictEqual(
+					records.some((record) => record.lesson.includes("Ungrounded prose")),
+					false,
+					"ungrounded model notes are never filed",
+				);
+				ok(records.some((record) => record.lesson.includes("--step-1") && record.claim?.kind === "command"));
+			} finally {
+				guardian.dispose();
+			}
 		} finally {
-			guardian.dispose();
+			env.restore();
 		}
 	});
 
