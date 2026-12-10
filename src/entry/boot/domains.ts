@@ -18,6 +18,7 @@ import { createExtensionsDomainModule } from "../../domains/extensions/module.js
 import { createHubDomainModule } from "../../domains/hub/module.js";
 import { loadSkills } from "../../domains/hub/skills/loader.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
+import { whenMemoryDeliveryLedgerSettled } from "../../domains/memory/delivery-ledger.js";
 import { withDispatchMemory } from "../../domains/memory/dispatch-section.js";
 import { MemoryManifest, MemoryRuntime, memoryRecordCount } from "../../domains/memory/index.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
@@ -249,7 +250,13 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				manifest: MemoryManifest,
 				createExtension: () => ({
 					contract: memoryOwner.contract,
-					extension: { start: () => {}, stop: () => memoryOwner.dispose() },
+					extension: {
+						start: () => {},
+						stop: async () => {
+							memoryOwner.dispose();
+							await Promise.allSettled([memoryOwner.whenLessonsSettled(), whenMemoryDeliveryLedgerSettled()]);
+						},
+					},
 				}),
 			},
 			SessionDomainModule,
