@@ -10,7 +10,7 @@ this playbook's default, which you edit), the one-worker width and the choice
 between the best-supported and the cheapest-adequate route are lines of text in
 [seat-stretch.md](../../src/domains/agents/playbooks/seat-stretch.md). It adds
 no agent, no playbook syntax and no dispatch default, and a user who changes
-the reserve, the preset or the preference changes only content and settings.
+the reserve, the route set or the preference changes only content and settings.
 
 ## What it runs
 
@@ -87,7 +87,7 @@ The policy in the body then applies, in order:
    binds every route that draws on it: the answer is `deferred until
    <resetsAt>`. A window with `access: null` has no verdict of its own; the
    pool's stands.
-3. The pool is the chat route's, settings `chat.connection`. A route whose
+3. The pool is the chat route's: the connection `routes.main` resolves to. A route whose
    forecast line names that connection (`<connection>/<model>`) draws on it; a
    worker route on another connection has no reading in this view, so its
    reserve cannot be checked: rebind it to the chat route's connection, bring
@@ -120,55 +120,56 @@ guarantee unless the provider enforces a stop.
 
 ## Example routes
 
-The routes come from settings, not from the playbook: the active preset's
-slots, each naming one of your own connections, so the coordinator's choice
-moves with the preset. Every step in the chain runs `coder` or `reviewer`, and
-both dispatch on the `workers` slot unless the preset's `agents` map pins them
-elsewhere. The scout step runs as `coder`, so the `harness` slot routes only an
-ordinary scout dispatch outside the chain. A conservative setup puts the
-cheaper route on the slots the chain uses and keeps the playbook's
+The routes come from settings, not from the playbook: `routes` and `routeSets`,
+each naming your own connections, so the coordinator's choice moves with the
+active route set. Every step in the chain runs `coder` or `reviewer`, which
+resolve through `routes.coder` and `routes.reviewer`, then their latency class
+(`agents.balanced`), then `routes.agents`. The scout step runs as `coder`, so
+`routes.scout` routes only an ordinary scout dispatch outside the chain. A
+conservative setup puts the cheaper route on `agents` and keeps the playbook's
 `Preference: cheapest-adequate`:
 
 ```yaml
-presets:
+routes:
   use: frugal
+
+routeSets:
   frugal:
-    workers: codex/gpt-6-luna:low
-    harness: codex/gpt-6-luna:low
+    agents: codex/gpt-6-luna:low
+    agents.fast: codex/gpt-6-luna:low
 ```
 
-A quality-first setup gives the chain's coder and reviewer the deeper route,
-keeps ordinary scout dispatches frugal, and changes the playbook line to
+A quality-first setup gives the chain's `coder` and `reviewer` the deeper route,
+keeps fast agents frugal, and changes the playbook line to
 `Preference: best-supported`:
 
 ```yaml
-presets:
+routes:
   use: careful
+
+routeSets:
   careful:
-    workers: codex/gpt-6-luna:low
-    harness: codex/gpt-6-luna:low
-    critical: codex/gpt-6-luna:high
-    agents:
-      coder: critical
-      reviewer: critical
+    agents.fast: codex/gpt-6-luna:low
+    coder: codex/gpt-6-luna:high
+    reviewer: codex/gpt-6-luna:high
 ```
 
-With both presets saved, `/preset frugal` or `/preset careful` switches the
-session between them, and `pancode run --preset <name>` picks one for a run.
-A council across several seats names explicitly
-approved, labelled members in `fleet.rosters`; a roster with one route is not
-a choice, so do not create one for a single seat:
+With both route sets saved, `/routes use frugal` or `/routes use careful`
+switches the session between them, and `pancode run --routes <set>` picks one
+for a run. A council across several seats names explicitly approved, labelled
+members in `fleet.rosters`; a roster with one route is not a choice, so do not
+create one for a single seat:
 
 ```yaml
 fleet:
   rosters:
     seats:
       members:
-        - {label: codex, connection: codex, model: gpt-6-luna}
-        - {label: copilot, connection: copilot, model: gpt-6-luna}
+        - {label: codex, route: codex/gpt-6-luna}
+        - {label: copilot, route: copilot/gpt-6-luna}
 ```
 
-See [Worker routing](fleet-dispatch.md#worker-routing-presets-slots-and-per-call-pins)
+See [Worker routing](fleet-dispatch.md#worker-routing-routes-and-per-call-pins)
 for the order in which a route resolves and who may save these keys.
 
 ## Changing the policy
