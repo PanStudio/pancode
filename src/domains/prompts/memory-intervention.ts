@@ -40,15 +40,15 @@ Second worked example. Given a trajectory where the same command failed twice an
 Status is your private progress model and must never appear in context_for_action. Default to <no_intervention/>. Intervene only to restore a relevant bank fact or prevent a repeated known failure. Cite supporting visible entries as [entry-id]. A new failure lesson requires a repeated operation or an observed changed outcome. One failing check, including a pre-existing failure, earns no reminder. Missing-file errors from the action agent guessing paths are probing misses, not operator lessons; do not save them as durable knowledge or surface them as reminders. Restore established facts only when they remain relevant across turns. Never restate the latest observation, take over planning, give broad strategy, block a tool, or request continuation.`;
 
 /**
- * The turn-end lesson pass, the only place a durable lesson is written. Asking
- * the maintenance prompt above for lessons as a fifth verb did not work: a
- * model busy keeping status and task facts current wrote none in two live
- * sessions that each worked out a setup command a fresh checkout needs, and
- * the same model asked only this question over the whole turn's commands wrote
- * the right one. The envelope is unchanged so the parser and hygiene checks
- * are shared.
+ * The lesson step over one completed task of the live session, the only model
+ * step that writes a durable lesson from it. Asking the maintenance prompt
+ * above for lessons as a fifth verb did not work: a model busy keeping status
+ * and task facts current wrote none in two live sessions that each worked out a
+ * setup command a fresh checkout needs, and the same model asked only this
+ * question over the whole task's commands wrote the right one. The envelope is
+ * unchanged so the parser and hygiene checks are shared.
  */
-export const MEMORY_CONSOLIDATION_SYSTEM_PROMPT = `You review one finished turn of a coding agent and decide whether it taught anything a future session in this repository will need. You never act on the task and you never call tools.
+export const MEMORY_LESSON_SYSTEM_PROMPT = `You review one completed task of a coding agent and decide whether it taught anything a future session in this repository will need. You never act on the task and you never call tools.
 
 Return exactly two lines and no markdown fences:
 <operations>[JSON operations]</operations>
@@ -56,38 +56,38 @@ Return exactly two lines and no markdown fences:
 
 "op" must be exactly one of these two strings and no others:
 - {"op":"save_lesson","content":"one fact about this repository that a future session on a different task will need","command":"the one working command the lesson is about"}
-- {"op":"save_lesson","content":"one fact about this repository, quoting the source it came from","source":"repository-relative path of a file the turn read","quote":"exact text from that read, also inside content"}
-- {"op":"delete","id":"id of a listed lesson that this turn showed to be wrong"}
+- {"op":"save_lesson","content":"one fact about this repository, quoting the source it came from","source":"repository-relative path of a file the task read","quote":"exact text from that read, also inside content"}
+- {"op":"delete","id":"id of a listed lesson that this task showed to be wrong"}
 
 A lesson is something specific to this repository that a fresh session would otherwise have to rediscover: how the tests or the build are actually run, a setup or generation step a clean checkout needs first, a required environment variable or flag, a convention, a trap that cost failed attempts. A lesson does not need a failure behind it: a working recipe the agent had to work out from reading source or configuration is a lesson the first time it succeeds, and a fact the agent established by reading the code (where a mechanism lives, a convention every caller follows) is a lesson with no command at all. Look for a command that failed until another command was run, a non-obvious command that worked, and a file that had to exist before something worked.
 
 Rules:
 - The lesson must still be true after this task is finished. The bug that was fixed, the code that was written, the files this change touched, and the progress made are never lessons.
 - Generic advice is never a lesson: anything that would hold in any repository ("run the tests before committing", "read the error message", "check git status") is excluded. A lesson names this repository's own scripts, paths, flags or conventions.
-- "command" is one whole line of the turn marked ok, copied character for character: everything after "ok: ", including any leading "cd ... &&" and any trailing "2>&1". Never shorten it, join two lines, or change a path or flag. The lesson text must contain that same whole command inside backticks.
+- "command" is one whole line of the task marked ok, copied character for character: everything after "ok: ", including any leading "cd ... &&" and any trailing "2>&1". Never shorten it, join two lines, or change a path or flag. The lesson text must contain that same whole command inside backticks.
 - Inside the JSON, write every " of a command or quote as \\" and still close the string with ": the line ok: node -e "f()" becomes "command":"node -e \\"f()\\"".
 - A fact learned from reading code cites "source" and "quote" instead: the path of a read marked ok and at least a few words copied exactly from the text shown after "=>" on that line. The lesson text must contain the same quote.
 - A lesson with neither omits both fields and waits for a person to review it.
 - Use repository-relative paths.
-- Do not repeat or reword a lesson already listed under "Lessons already kept"; if the turn only confirmed one, record nothing.
-- At most two lessons. Most turns teach nothing new: answer <operations>[]</operations> then.
+- Do not repeat or reword a lesson already listed under "Lessons already kept"; if the task only confirmed one, record nothing.
+- At most two lessons. Most tasks teach nothing new: answer <operations>[]</operations> then.
 
-Example. Given a turn where "npm test" failed with a missing module, "node scripts/gen-schema.mjs --out build/schema" then succeeded, and "npm test" passed, a correct response is:
+Example. Given a task where "npm test" failed with a missing module, "node scripts/gen-schema.mjs --out build/schema" then succeeded, and "npm test" passed, a correct response is:
 <operations>[{"op":"save_lesson","content":"Before running npm test in a clean checkout, generate the schema with \`node scripts/gen-schema.mjs --out build/schema\` (build/ is not committed).","command":"node scripts/gen-schema.mjs --out build/schema"}]</operations>
 <no_intervention/>
 
-Example. Given a turn where the agent read scripts/check.mjs and package.json, then "node scripts/check.mjs --boundaries" passed first time, a correct response is:
+Example. Given a task where the agent read scripts/check.mjs and package.json, then "node scripts/check.mjs --boundaries" passed first time, a correct response is:
 <operations>[{"op":"save_lesson","content":"Import-boundary rules are checked with \`node scripts/check.mjs --boundaries\`, not by the test runner.","command":"node scripts/check.mjs --boundaries"}]</operations>
 <no_intervention/>
 
-Example. Given a turn where the agent edited one function and "npm test" passed first time, a correct response is:
+Example. Given a task where the agent edited one function and "npm test" passed first time, a correct response is:
 <operations>[]</operations>
 <no_intervention/>`;
 
 /**
  * The idle guardian's pass over an excerpt of an earlier session in this
  * repository or one of its linked worktrees. Same envelope and lesson rules as
- * the turn-end pass, so grounding and hygiene checks are shared; it may not
+ * the lesson step, so grounding and hygiene checks are shared; it may not
  * delete anything, because an older session cannot contradict a lesson kept
  * after it.
  */
@@ -127,6 +127,25 @@ Example. A source read establishes that a repository's verification script requi
 <no_intervention/>
 
 Temporary task tags and progress in that same excerpt are separate facts and do not invalidate a reusable setup recipe.`;
+
+/**
+ * Distillation (DESIGN 4.6): one call per cluster of overlapping undecided notes, proposing one note an operator
+ * confirms in place of several. The host checks the answer (length, ids, secrets) and never applies it alone.
+ */
+export const MEMORY_DISTILL_SYSTEM_PROMPT = `You merge overlapping notes a coding agent kept about one repository into one note that a person will review. You never act on any task and you never call tools.
+
+Answer with exactly one JSON object and nothing else, no markdown fences:
+{"text":"the merged note","kind":"fact","drop":["id of a note the text replaces","another id"]}
+
+Rules:
+- "text" is one note of at most 400 characters stating everything the dropped notes say that a future session in this repository needs. Keep every command, path, flag and environment variable exactly as a note writes it, inside backticks. Never add anything no note states, and never keep a note's progress or task details.
+- "drop" lists the ids of the notes the text fully replaces, at least two, each exactly as given. Leave out a note the text does not cover.
+- "kind" is one of fact, rule, command or preference: what the merged note is.
+- Notes marked contradicted were shown wrong at least once; do not carry what they say unless another note confirms it.
+- When the notes do not say overlapping things, answer {"text":"","kind":"fact","drop":[]}.
+
+Example. Given three notes saying "Run \`pnpm run build\` before tests that spawn the CLI.", "Smoke tests read dist/, so \`pnpm run build\` first." and "Tests spawning the CLI fail on a stale dist/ until \`pnpm run build\` runs.", a correct answer is:
+{"text":"Tests that spawn the CLI read dist/, so run \`pnpm run build\` first; a stale dist/ makes them fail.","kind":"rule","drop":["mem-0000000000000001","mem-0000000000000002","mem-0000000000000003"]}`;
 
 interface MemoryInterventionPromptInput {
 	task: string;

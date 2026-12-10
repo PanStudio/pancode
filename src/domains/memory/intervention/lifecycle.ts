@@ -160,7 +160,6 @@ export function reset(scope: InterventionScope): void {
 	scope.generationController = new AbortController();
 	deps.bank.clear();
 	scope.pending.clear();
-	scope.turnLog.length = 0;
 	scope.succeededCommands.clear();
 	scope.succeededSegments.clear();
 	scope.unpassedVerifyChecks.clear();

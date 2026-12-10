@@ -14,10 +14,12 @@ import type { RetentionStatus } from "./completion-retention.js";
 import {
 	EMPTY_RETENTION,
 	NO_GROUNDING_EVIDENCE,
+	queueRetention,
 	readRetention,
 	retainCompletedTask,
 	retentionPath,
 } from "./completion-retention.js";
+import { consolidateMemory } from "./consolidate.js";
 import type {
 	MemoryConsumptionReceipt,
 	MemoryContract,
@@ -31,8 +33,10 @@ import type {
 	ObservationStatus,
 	SessionObservation,
 } from "./contract.js";
+import { type DistillCluster, declinedDistillSources, distillCluster, nextDistillCluster } from "./distill.js";
 import type { MemoryGuardian, MemoryGuardianDeps } from "./guardian.js";
 import { createMemoryGuardian } from "./guardian.js";
+import { operatorDecided } from "./guardian-gate.js";
 import { type CompletedLessonSource, recordReviewedHistoryCalls } from "./history-review.js";
 import type {
 	MemoryInterventionDeps,
@@ -121,6 +125,8 @@ interface MemoryRuntimeInfrastructure {
 	client: {
 		getModelClient(): TaskMemoryModelClient | null;
 		getDedicatedModelClient?(): TaskMemoryModelClient | null;
+		/** One alternative route after a client error; never after a timeout, a cancellation or model output. */
+		getFallbackModelClient?(): TaskMemoryModelClient | null;
 		getModelMaxTokens(max: number): number;
 		backgroundEndpointBusy(): boolean;
 	};
@@ -151,8 +157,8 @@ type MemoryInterventionInfrastructure = Omit<
 	| "onDurableLessonOutcomes"
 	| "onDeliveryOutcomes"
 	| "onKnowledgeReview"
-	| "onKeptLessonsRetired"
 	| "onScopeEnd"
+	| "foldNear"
 	| "onFixPair"
 	| "getFixNotes"
 >;
@@ -162,6 +168,18 @@ const RETENTION_SCAN_BATCH = 16;
 const RETENTION_SCAN_LEDGERS = 2;
 /** Settled retention markers older than this are removed; the ledger stays the work source. */
 const RETENTION_TERMINAL_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Settled marker names remembered between listings; past it they are read once more. */
+const RETENTION_SETTLED_NAMES_MAX = 4096;
+/** Hygiene runs again after this long even when the store did not change, since its age rules move with the clock. */
+const HYGIENE_INTERVAL_MS = 60 * 60 * 1000;
+/** Distillation calls between two turn ends (DESIGN 4.6); each cluster revision is asked about once per process. */
+const DISTILL_CALLS_PER_IDLE = 3;
+/**
+ * The `bank` cadence starts once pressure is within this share of the automatic fold's trigger, so a step every
+ * `cadenceToolCalls` tools has room to run a few times before the fold its restoration serves. A design assumption,
+ * not a measured optimum.
+ */
+const BANK_FOLD_MARGIN = 0.25;
 /** Artifact slots only consolidation may use, so a full journal can still be reflected. */
 const OBSERVATION_RESERVED_ARTIFACTS = 4;
 /** Prepared-observation wrapper and the smallest useful note set, in estimated tokens. */
@@ -273,8 +291,23 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	#submittedSection: string | null = null;
 	/** Records carried into the turn in progress (section, reminders, recall hits), for recall-versus-use accounting. */
 	readonly #turnRecalled = new Set<string>();
-	/** Incremental, bounded discovery of retention markers left by earlier processes. */
-	#retentionScan: { names: string[]; index: number } | null = null;
+	/** Incremental, bounded discovery of retention markers left by earlier processes and sessions. */
+	#retentionScan: { names: string[]; index: number; mtimeMs: number } | null = null;
+	/** Marker names already read as settled, so a listing after a change reads only new ones. */
+	readonly #settledMarkers = new Set<string>();
+	/** Arms of a scope the lesson step already settled a task for, keyed by the scope's digest. */
+	#armsReviewed: { key: string; count: number } | null = null;
+	/** The last hygiene pass: the store revision it left and when, monotonic. */
+	#hygiene: { revision: string | null; at: number } | null = null;
+	/** Distillation calls in this idle period, the cluster revisions asked about, and the cached next cluster. */
+	#distillCalls = 0;
+	readonly #distillTried = new Set<string>();
+	#distillCandidate: { key: string; cluster: DistillCluster | null } | null = null;
+	/** The guardian's `upkeep` port: the lesson step, hygiene and distillation. */
+	readonly #upkeep = {
+		pendingWork: (foreground: boolean) => this.#upkeepPending(foreground),
+		runIdleStep: (foreground: boolean) => this.#runUpkeep(foreground),
+	};
 	/** Pending history candidates may exist on disk; cleared once a replay finds none. */
 	#historyReplayDue = true;
 	readonly #keptLessons = createKeptLessonSource(() => this.#requireDataDir());
@@ -476,7 +509,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			.filter(
 				(record) =>
 					!record.approved &&
-					record.rejectedAt === undefined &&
+					!operatorDecided(record) &&
 					(record.regressions?.length ?? 0) === 0 &&
 					record.scope === "repo" &&
 					record.repository?.kind === repository.kind &&
@@ -504,14 +537,15 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	}
 
 	/**
-	 * The `memory_note` tool's ports, or nothing when this session starts without `lessons: agent` (or with memory
-	 * off): the tool is attached only then, so the session's tool set stays fixed and a session without it pays no
-	 * schema bytes (DESIGN 7, Q2). An attached tool refuses once either setting changes.
+	 * The `memory_note` tool's ports, or nothing when this session starts with memory off or with `lessons` below
+	 * `agent`: the modes are cumulative, so `side` keeps the agent's own notes beside the lesson step. The tool is
+	 * attached only then, so the session's tool set stays fixed and a session without it pays no schema bytes
+	 * (DESIGN 7, Q2). An attached tool refuses once either setting changes.
 	 */
 	noteTool(): { memoryNote?: { enabled(): boolean; write(args: MemoryNoteArgs): Promise<MemoryNoteWritten> } } {
 		const agent = () => {
 			const settings = this.#infrastructure?.settings();
-			return settings?.enabled === true && settings.surfaces.lessons === "agent";
+			return settings?.enabled === true && (settings.surfaces.lessons === "agent" || settings.surfaces.lessons === "side");
 		};
 		if (!agent() || !this.#registration) return {};
 		return { memoryNote: { enabled: agent, write: (args) => this.#writeNote(args) } };
@@ -564,16 +598,25 @@ export class MemoryRuntime implements MemoryObservationCommands {
 					});
 				this.#feedback.settleDeliveries(outcomes, final);
 			},
-			onKnowledgeReview: (review) => this.#feedback.reviewKnowledge(review),
-			onKeptLessonsRetired: (memoryIds) => this.#feedback.retiredKept(memoryIds),
+			// The lesson step files the lessons it kept itself; a later review must not file them a second time.
+			onKnowledgeReview: (review) =>
+				this.#feedback.reviewKnowledge({
+					...review,
+					kept: this.#notRetained(review.kept),
+					withdrawn: this.#notRetained(review.withdrawn),
+					ungrounded: this.#notRetained(review.ungrounded),
+				}),
+			foldNear: () => this.#foldNear(),
+			onTurnBoundary: (kind) => {
+				// A turn end opens a new idle period, with its own distillation calls.
+				if (kind === "end") this.#distillCalls = 0;
+				deps.onTurnBoundary?.(kind);
+			},
 			bank: this.bank,
 			onContentCancelled: () => this.#invalidate("cancelled"),
 			onScopeEnd: (input) => {
-				this.#feedback.scopeEnd({
-					...input,
-					// The bounded retention job owns these proposals, including its recoverable pending candidates.
-					lessons: input.lessons.filter((entry) => !this.#retention.candidateIds?.includes(entry.id)),
-				});
+				// The lesson step owns its proposals, including its recoverable pending candidates.
+				this.#feedback.scopeEnd({ ...input, lessons: this.#notRetained(input.lessons) });
 			},
 		});
 		const registration: MemoryInterventionRegistration = {
@@ -613,6 +656,24 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	}
 	#disposeIntervention: (() => void) | null = null;
 
+	/** Bank lessons the lesson step has not taken over: neither filed by it nor held as its pending candidates. */
+	#notRetained<T extends { id: string }>(entries: ReadonlyArray<T>): T[] {
+		const owned = this.#retention.candidateIds ?? [];
+		return entries.filter((entry) => !owned.includes(entry.id));
+	}
+
+	/**
+	 * Whether the next automatic fold is within `BANK_FOLD_MARGIN` of its trigger, so the bank must be current for the
+	 * restoration it feeds; false when no automatic fold is coming, null while the live budget is unknown.
+	 */
+	#foldNear(): boolean | null {
+		const planner = this.#infrastructure?.foldPlanner?.();
+		if (planner === undefined) return null;
+		const projection = foldProjection(planner.live, planner.compaction);
+		if (projection === null) return null;
+		return projection.path !== "none" && projection.pressure >= projection.trigger * (1 - BANK_FOLD_MARGIN);
+	}
+
 	startGuardian(deps: MemoryGuardianInfrastructure): MemoryGuardian {
 		if (this.#guardian) throw new Error("memory guardian already bound");
 		this.#guardian = createMemoryGuardian({
@@ -622,6 +683,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			historyMining: () => this.#infrastructure?.settings().surfaces.history === "on",
 			...deps,
 			observations: this,
+			upkeep: this.#upkeep,
 		});
 		return this.#guardian;
 	}
@@ -639,6 +701,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	}
 
 	reset(): void {
+		// A park or switch fires while the session it leaves is still current: its armed task is queued first.
+		this.queueTaskLessons();
 		this.#registration?.reset();
 		this.#guardian?.reset();
 	}
@@ -654,6 +718,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	}
 	dispose(): void {
 		if (this.#disposed) return;
+		this.queueTaskLessons();
 		this.#disposed = true;
 		this.#invalidate("disposed");
 		this.#guardian?.dispose();
@@ -858,22 +923,12 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	}
 
 	/**
-	 * Work for the guardian's next step. While a turn streams only a closed
-	 * session's retention qualifies: it reads nothing the turn is changing, and
-	 * the routed client still yields when the memory endpoint is the turn's own.
+	 * Observation and history-replay work for the guardian's next step; none beside a streaming turn. The lesson step
+	 * and store upkeep are the `upkeep` port's.
 	 */
 	pendingWork(foreground = false): boolean {
-		// Beside a streaming turn only a closed session's retention qualifies, and
-		// finding one is the bounded discovery step this wake gets.
-		if (foreground) return this.#controller === null && this.#retentionWork(true, true) !== null;
-		if (this.#yieldsToBoundaryStep()) return false;
-		return (
-			this.#controller !== null ||
-			this.#work() !== null ||
-			this.#historyReplayPending() ||
-			this.#retentionWork() !== null ||
-			this.#retentionScanPending()
-		);
+		if (foreground || this.#yieldsToBoundaryStep()) return false;
+		return this.#controller !== null || this.#work() !== null || this.#historyReplayPending();
 	}
 
 	/**
@@ -904,16 +959,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 				// Files that failed again wait for the next process rather than looping on a broken store.
 				return filed > 0 || !remaining ? "ran" : "skipped";
 			}
-			// The step advances marker discovery by one bounded batch.
-			if (this.#retentionWork(foreground, true)) {
-				const result = await this.retainTask("resume", undefined, foreground);
-				const reason = result.reason ?? "";
-				if (RETENTION_SKIP_REASONS.has(reason)) return "skipped";
-				if (RETENTION_YIELD_REASONS.has(reason)) return "yielded";
-				return reason === "no-client" ? "unavailable" : "ran";
-			}
-			// A discovery step that found nothing yet still made bounded progress.
-			return this.#retentionScanPending() ? "ran" : "none";
+			return "none";
 		}
 		let client: TaskMemoryModelClient | null;
 		try {
@@ -1087,9 +1133,73 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	}
 
 	/**
-	 * The current session's completed task first, then a closed session's: the
-	 * one this process saw close, then any found on disk. A settled current task
-	 * no longer hides the closed ones behind it.
+	 * Work for the guardian's `upkeep` port, in order: the lesson step (the current session's armed task, then a closed
+	 * session's), store hygiene, distillation. Beside a streaming turn only a closed session's lesson step qualifies:
+	 * it reads nothing the turn is changing, and the routed client still yields when the memory endpoint is the turn's.
+	 */
+	#upkeepPending(foreground: boolean): boolean {
+		if (this.#controller !== null || this.#disposed) return false;
+		if (this.#retentionWork(foreground) !== null || this.#retentionScanPending()) return true;
+		if (foreground) return false;
+		return this.#hygieneDue() || this.#distillWork() !== null;
+	}
+
+	async #runUpkeep(foreground: boolean): Promise<MemoryStepLaunchOutcome> {
+		if (this.#controller !== null || this.#disposed) return "none";
+		// The step advances marker discovery by one bounded batch.
+		if (this.#retentionWork(foreground, true) !== null) {
+			const result = await this.#runLessonStep(foreground);
+			const reason = result.reason ?? "";
+			if (RETENTION_SKIP_REASONS.has(reason)) return "skipped";
+			if (RETENTION_YIELD_REASONS.has(reason)) return "yielded";
+			return reason === "no-client" ? "unavailable" : "ran";
+		}
+		// A discovery step that found nothing yet still made bounded progress.
+		if (this.#retentionScanPending()) return "ran";
+		if (foreground) return "none";
+		if (this.#hygieneDue()) {
+			await this.#runHygiene();
+			return "ran";
+		}
+		return this.#runDistill();
+	}
+
+	/**
+	 * Whether an evidence arm (a fix pair, or a declared `done` with a passed check) came in this scope since the lesson
+	 * step this process ran last settled one of its tasks. A scope the registration reset starts over at zero.
+	 */
+	#lessonArmed(scope: MemoryCommitScope): boolean {
+		const arms = this.#registration?.sideArmCount() ?? 0;
+		const reviewed = this.#armsReviewed;
+		const counted = reviewed?.key === observationDigest(scope) && reviewed.count <= arms ? reviewed.count : 0;
+		return arms > counted;
+	}
+
+	/**
+	 * Leave the current session's armed, unreviewed task for the lesson step without running it: a `pending` marker a
+	 * later attended process of this workspace resumes, and in this process the orphan the next navigation hands over.
+	 * Called at a headless exit, a park or switch, and disposal, while the session is still current; no model call and
+	 * no wait, so no surface's exit or navigation waits on a model.
+	 */
+	queueTaskLessons(): void {
+		const infra = this.#infrastructure;
+		if (!infra?.settings().enabled || infra.settings().surfaces.lessons !== "side" || !infra.lessonSource) return;
+		const current = this.#registration?.captureMemoryAuthority()?.scope;
+		if (!current || current.sessionId !== infra.currentSession?.()?.id || !this.#lessonArmed(current)) return;
+		try {
+			const source = infra.lessonSource();
+			if (source === null || retentionSettled(readRetention(retentionPath(infra.stateDir(), current, source)))) return;
+			queueRetention(infra.stateDir(), current, source);
+			this.#lastRetention = { scope: current, source };
+		} catch {
+			// Best effort on an exit path: the ledger stays the work source for history review.
+		}
+	}
+
+	/**
+	 * The current session's completed task first, when an arm came since the lesson step last settled one, then a
+	 * closed session's: the one this process saw close, then any found on disk. A settled current task no longer hides
+	 * the closed ones behind it.
 	 */
 	#retentionWork(
 		orphanOnly = false,
@@ -1102,13 +1212,11 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	} | null {
 		const infra = this.#infrastructure;
 		if (!infra?.settings().enabled || !infra.lessonSource || this.#disposed) return null;
-		// Completion retention is the side author's (DESIGN 4.4): off unless `lessons: side`, and for the live session
-		// armed only by an evidence arm it saw (a fix pair, or a declared `done` with a passed check). A closed session's
-		// retention was armed when it ran.
+		// The lesson step is the side author's (DESIGN 4.4): off unless `lessons: side`. A closed session's task was
+		// armed when it was queued.
 		if (infra.settings().surfaces.lessons !== "side") return null;
 		const current = this.#registration?.captureMemoryAuthority()?.scope ?? null;
-		const armed = (this.#registration?.sideArmCount() ?? 0) > 0;
-		const currentSource = current && !orphanOnly && armed ? infra.lessonSource() : null;
+		const currentSource = current && !orphanOnly && this.#lessonArmed(current) ? infra.lessonSource() : null;
 		if (current && currentSource) {
 			this.#lastRetention = { scope: current, source: currentSource };
 			const existing = readRetention(retentionPath(infra.stateDir(), current, currentSource));
@@ -1168,25 +1276,38 @@ export class MemoryRuntime implements MemoryObservationCommands {
 
 	#retentionScanPending(): boolean {
 		const infra = this.#infrastructure;
-		if (!infra?.settings().enabled || !infra.closedLessonSource) return false;
+		if (!infra?.settings().enabled || infra.settings().surfaces.lessons !== "side" || !infra.closedLessonSource)
+			return false;
 		// Listing first: a state root with no markers has nothing to discover, and
 		// reporting work for it showed every fresh session's guardian as reviewing.
 		const scan = this.#retentionMarkers(infra);
 		return scan.index < scan.names.length;
 	}
 
-	/** The marker names this process walks, listed once on first use. */
+	/**
+	 * The marker names this process walks. The directory is listed again once a walk is done and it changed since: a
+	 * headless run or another session that queued a task while this one sat open is found without a restart. Markers
+	 * already read as settled are not read again.
+	 */
 	#retentionMarkers(infra: MemoryRuntimeInfrastructure): { names: string[]; index: number } {
-		if (this.#retentionScan !== null) return this.#retentionScan;
+		const directory = join(infra.stateDir(), "memory", "retention");
+		let mtimeMs = -1;
+		try {
+			mtimeMs = statSync(directory).mtimeMs;
+		} catch {
+			/* No retention ever ran here. */
+		}
+		const scan = this.#retentionScan;
+		if (scan !== null && (scan.index < scan.names.length || scan.mtimeMs === mtimeMs)) return scan;
 		let names: string[] = [];
 		try {
-			names = readdirSync(join(infra.stateDir(), "memory", "retention"))
-				.filter((name) => name.endsWith(".json"))
+			names = readdirSync(directory)
+				.filter((name) => name.endsWith(".json") && !this.#settledMarkers.has(name))
 				.sort();
 		} catch {
 			/* No retention ever ran here. */
 		}
-		this.#retentionScan = { names, index: 0 };
+		this.#retentionScan = { names, index: 0, mtimeMs };
 		return this.#retentionScan;
 	}
 
@@ -1210,6 +1331,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			const marker = readRetention(path);
 			if (marker === null) continue;
 			if (retentionSettled(marker)) {
+				if (this.#settledMarkers.size >= RETENTION_SETTLED_NAMES_MAX) this.#settledMarkers.clear();
+				this.#settledMarkers.add(name);
 				try {
 					if (Date.now() - statSync(path).mtimeMs > RETENTION_TERMINAL_TTL_MS) unlinkSync(path);
 				} catch {
@@ -1230,38 +1353,21 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		}
 	}
 
-	async retainTask(reason: "headless" | "resume", timeoutCapMs?: number, orphanOnly = false): Promise<RetentionStatus> {
-		const skip = (skipReason: string, revision?: string): RetentionStatus => {
-			this.#retention = {
-				...EMPTY_RETENTION,
-				phase: "skipped",
-				reason: skipReason,
-				...(revision !== undefined ? { revision } : {}),
-			};
-			this.#event("lesson-extraction-skipped", {
-				reason: skipReason,
-				...(revision !== undefined ? { revision } : {}),
-			});
-			return this.#retention;
-		};
-		if (!this.#infrastructure?.settings().enabled) return skip("disabled");
+	/**
+	 * The lesson step over the current session's armed task or a closed session's queued one (`retainCompletedTask`),
+	 * run by the guardian between turns, or beside one for a closed session's task only.
+	 */
+	async #runLessonStep(orphanOnly: boolean): Promise<RetentionStatus> {
 		if (this.#controller || this.#registration?.stepInFlight()) {
 			if (this.#retention.phase !== "extracting")
 				this.#retention = { ...EMPTY_RETENTION, phase: "pending", reason: "memory-in-flight" };
 			this.#event("lesson-extraction-deferred", { reason: "memory-in-flight" });
 			return this.#retention;
 		}
-		if (this.#infrastructure.settings().surfaces.lessons !== "side") return skip("lessons-not-side");
 		const work = this.#retentionWork(orphanOnly);
-		if (!work?.infra.dataDir || !work.infra.cwd || !this.#registration) {
-			return this.#retention.phase === "idle" ? skip("no-completed-source") : this.#retention;
-		}
+		if (!work?.infra.dataDir || !work.infra.cwd || !this.#registration) return this.#retention;
 		const { infra, scope, source, orphan } = work;
-		const timeoutMs = Math.min(
-			infra.settings().timeoutMs,
-			timeoutCapMs ?? (reason === "headless" ? 5000 : infra.settings().timeoutMs),
-		);
-		if (timeoutMs <= 0) return skip("deadline", source.revision);
+		const timeoutMs = infra.settings().timeoutMs;
 		let client: TaskMemoryModelClient | null;
 		try {
 			client = infra.client.getModelClient();
@@ -1288,6 +1394,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const controller = new AbortController();
 		this.#controller = controller;
 		this.#orphanJob = orphan !== null;
+		const arms = this.#registration.sideArmCount();
 		// A closed session's task is no longer the current session's content, so its
 		// authority is its own: the job stays valid until another navigation replaces it.
 		const guard = orphan ? () => this.#orphan === orphan : this.#registration.isContentCurrent();
@@ -1313,12 +1420,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 				source,
 				// The current session's bank belongs to the current session; an orphan writes nowhere it can be read.
 				bank: orphan ? new TaskMemoryBank() : this.bank,
-				client: {
-					...(client.route ? { route: client.route } : {}),
-					// A headless exit keeps its bound; a model load past it is not waited for.
-					...(reason === "headless" || !client.loadAllowanceMs ? {} : { loadAllowanceMs: client.loadAllowanceMs }),
-					complete: (request) => client.complete({ ...request, purpose: "memory.retain" }),
-				},
+				client,
+				fallback: () => (infra.client.backgroundEndpointBusy() ? null : (infra.client.getFallbackModelClient?.() ?? null)),
 				maxTokens: Math.min(
 					infra.settings().maxOutputTokens,
 					infra.client.getModelMaxTokens(infra.settings().maxOutputTokens),
@@ -1330,13 +1433,17 @@ export class MemoryRuntime implements MemoryObservationCommands {
 					if (isCurrent()) publish(next);
 				},
 				keptLessons: () => this.keptLessons(),
+				...(orphan ? {} : { onRetired: (memoryIds: ReadonlyArray<string>) => this.#feedback.retiredKept(memoryIds) }),
 			});
 			if (isCurrent() || orphan) publish(retained);
-			// A settled review covers this task: history review need not pay for it again.
-			// One settled without a model call reviewed nothing, so history keeps it.
-			if (retentionSettled(retained) && retained.reason !== NO_GROUNDING_EVIDENCE)
-				recordReviewedHistoryCalls(infra.stateDir(), infra.cwd?.() ?? "", source.callIds ?? []);
-			if (orphan && this.#orphan === orphan && retentionSettled(retained)) this.#orphan = null;
+			if (retentionSettled(retained)) {
+				// A settled review covers this task: history review need not pay for it again.
+				// One settled without a model call reviewed nothing, so history keeps it.
+				if (retained.reason !== NO_GROUNDING_EVIDENCE)
+					recordReviewedHistoryCalls(infra.stateDir(), infra.cwd?.() ?? "", source.callIds ?? []);
+				if (!orphan) this.#armsReviewed = { key: observationDigest(scope), count: arms };
+				if (orphan && this.#orphan === orphan) this.#orphan = null;
+			}
 		} catch (error) {
 			if (isCurrent() || orphan)
 				publish({ ...EMPTY_RETENTION, phase: "pending", reason: "retention-error", revision: source.revision });
@@ -1349,6 +1456,114 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			}
 		}
 		return status;
+	}
+
+	/** Hygiene is due once the store changed since the last pass, or an hour passed for the age rules' sake. */
+	#hygieneDue(): boolean {
+		const infra = this.#infrastructure;
+		const dataDir = infra?.dataDir?.();
+		if (!infra?.settings().enabled || !dataDir) return false;
+		const last = this.#hygiene;
+		if (last === null || performance.now() - last.at >= HYGIENE_INTERVAL_MS) return true;
+		try {
+			return readMemoryStoreSnapshot(dataDir).revision !== last.revision;
+		} catch {
+			return false;
+		}
+	}
+
+	/** One hygiene pass (`consolidateMemory`) as the policy, journaled; a store failure waits for the next change. */
+	async #runHygiene(): Promise<void> {
+		const infra = this.#infrastructure;
+		const dataDir = infra?.dataDir?.();
+		if (!infra || !dataDir) return;
+		try {
+			// The decisions journal is the pass's record: every removal it makes is a journaled, undoable decision.
+			await consolidateMemory(dataDir, { cwd: this.#cwd(infra) });
+		} catch (error) {
+			infra.diagnostic?.(`memory hygiene did not run: ${error instanceof Error ? error.message : String(error)}`);
+		} finally {
+			let revision: string | null = null;
+			try {
+				revision = readMemoryStoreSnapshot(dataDir).revision;
+			} catch {
+				// An unreadable store is retried on the hour.
+			}
+			this.#hygiene = { revision, at: performance.now() };
+		}
+	}
+
+	/**
+	 * The next cluster distillation may ask about in this idle period: at most `DISTILL_CALLS_PER_IDLE` calls between
+	 * two turn ends, and each cluster revision once per process. Cached by store revision, so a guardian step costs a
+	 * stat when nothing changed.
+	 */
+	#distillWork(): DistillCluster | null {
+		const infra = this.#infrastructure;
+		const dataDir = infra?.dataDir?.();
+		if (!infra?.settings().enabled || !dataDir || this.#distillCalls >= DISTILL_CALLS_PER_IDLE) return null;
+		try {
+			const snapshot = readMemoryStoreSnapshot(dataDir);
+			const key = `${snapshot.revision}\u0000${this.#distillTried.size}`;
+			if (this.#distillCandidate?.key !== key) {
+				const cwd = this.#cwd(infra);
+				this.#distillCandidate = {
+					key,
+					cluster: nextDistillCluster(snapshot.records, {
+						repository: canonicalMemoryRepositoryIdentity(cwd),
+						now: new Date(),
+						declined: declinedDistillSources(dataDir),
+						skip: (cluster) => this.#distillTried.has(cluster),
+					}),
+				};
+			}
+			return this.#distillCandidate.cluster;
+		} catch {
+			return null; /* An unreadable store proposes nothing. */
+		}
+	}
+
+	async #runDistill(): Promise<MemoryStepLaunchOutcome> {
+		const infra = this.#infrastructure;
+		const dataDir = infra?.dataDir?.();
+		const cluster = this.#distillWork();
+		if (!infra || !dataDir || cluster === null) return "none";
+		let client: TaskMemoryModelClient | null;
+		try {
+			client = infra.client.getModelClient();
+		} catch {
+			client = null;
+		}
+		if (client === null) return "unavailable";
+		if (infra.client.backgroundEndpointBusy()) return "yielded";
+		const controller = new AbortController();
+		this.#controller = controller;
+		this.#distillCalls += 1;
+		this.#distillTried.add(cluster.key);
+		try {
+			// The call is journaled with its purpose, and a proposal waits in the store for the review surfaces.
+			await distillCluster(dataDir, cluster, client, {
+				signal: controller.signal,
+				timeoutMs: infra.settings().timeoutMs,
+			});
+			return "ran";
+		} catch (error) {
+			// Occupancy and the budget refused before any request left: the cluster and the call are not spent.
+			if (
+				error instanceof TaskMemoryEndpointBusyError ||
+				error instanceof TaskMemoryEndpointPreemptedError ||
+				error instanceof TaskMemoryBudgetSkipError
+			) {
+				this.#distillCalls -= 1;
+				this.#distillTried.delete(cluster.key);
+				return error instanceof TaskMemoryBudgetSkipError ? "skipped" : "yielded";
+			}
+			// A refused route parks model work until the next turn; a spent deadline leaves the idle period's other calls.
+			const timedOut = controller.signal.aborted || (error instanceof Error && error.name === "TimeoutError");
+			return timedOut ? "ran" : "unavailable";
+		} finally {
+			if (this.#controller === controller) this.#controller = null;
+		}
 	}
 
 	recordRecall(ids: readonly string[]): void {

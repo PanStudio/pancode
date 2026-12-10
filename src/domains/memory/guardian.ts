@@ -3,22 +3,26 @@
 /**
  * The always-on observational memory guardian.
  *
- * The intervention middleware runs model steps at turn boundaries. Between
- * turns nothing used to run at all, so completed work the turn-end pass did
- * not cover, steps that yielded to a busy endpoint, and the repository's
- * earlier sessions were never reviewed. The guardian owns that time. It is a
- * wake-driven loop, not a cadence: it keeps running while there is useful work
- * and the endpoint admits it. When there is none it stops making model calls,
- * and once all history is reviewed only a slow ledger-stat discovery timer
- * remains armed.
+ * The intervention middleware runs model steps at turn boundaries. Everything
+ * else memory does in the background runs here, in the time between turns of an
+ * attended session: the guardian is the one idle scheduler, and each kind of work
+ * is a port it asks in priority order. It is a wake-driven loop, not a cadence:
+ * it keeps running while there is useful work and the endpoint admits it. When
+ * there is none it stops making model calls, and once all history is reviewed
+ * only a slow ledger-stat discovery timer remains armed. A headless run has no
+ * idle time and starts no guardian; its armed lesson work waits on disk for the
+ * next attended process.
  *
  * Priorities, in order:
- *   1. Pending live work after a turn has settled: triggers that yielded to
- *      occupancy, or shell activity no lesson pass has seen.
- *   2. Repository history: the current repository's and its linked worktrees'
+ *   1. Prepared observations for a coming fold (`observations`).
+ *   2. Boundary steps a turn already owes: triggers that yielded to occupancy.
+ *   3. Upkeep (`upkeep`): the lesson step over a completed task an evidence arm
+ *      armed, the current session's then a closed one's; store hygiene, model
+ *      free; then distillation proposals, a few calls per idle period.
+ *   4. Repository history: the current repository's and its linked worktrees'
  *      earlier sessions, read incrementally from durable cursors, only while
  *      `context.memory.surfaces.history` is `on` (`historyMining`). Off, the
- *      default, the guardian parks once live work is done and opens no history.
+ *      default, the guardian parks once the work above is done.
  *
  * Past the deepest horizon there is no deeper history to open, but the main
  * checkout and its linked worktrees keep writing sessions while this one sits
@@ -113,6 +117,14 @@ export interface MemoryGuardianDeps {
 	 * `foreground` asks only for work that may run beside a streaming turn.
 	 */
 	observations?: {
+		pendingWork(foreground: boolean): boolean;
+		runIdleStep(foreground: boolean): Promise<MemoryStepLaunchOutcome>;
+	};
+	/**
+	 * The lesson step and store upkeep (hygiene, then distillation), after live work and before history. `foreground`
+	 * asks only for a closed session's lesson step, the one kind that may run beside a streaming turn.
+	 */
+	upkeep?: {
 		pendingWork(foreground: boolean): boolean;
 		runIdleStep(foreground: boolean): Promise<MemoryStepLaunchOutcome>;
 	};
@@ -305,6 +317,12 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 		if (!foreground && deps.live.pendingWork()) {
 			setState("reviewing");
 			const outcome = await deps.live.runIdleStep();
+			if (stepGeneration !== generation) return null;
+			return afterOutcome(outcome);
+		}
+		if (deps.upkeep?.pendingWork(foreground)) {
+			setState("reviewing");
+			const outcome = await deps.upkeep.runIdleStep(foreground);
 			if (stepGeneration !== generation) return null;
 			return afterOutcome(outcome);
 		}

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { MEMORY_CONSOLIDATION_SYSTEM_PROMPT } from "../../prompts/memory-intervention.js";
 import type { TaskMemoryTelemetryDecision, TaskMemoryTelemetryTier } from "../memory-events.js";
 import {
+	runPolicyWithFallback,
 	runTaskMemoryPolicy,
 	type TaskMemoryEnvelope,
 	type TaskMemoryModelClient,
@@ -13,7 +13,6 @@ import {
 } from "../task-memory-policy.js";
 import { positiveInteger } from "../util.js";
 import { reviewKnowledge, startDeliveryWatch } from "./deliveries.js";
-import { keptLessonsForPass } from "./lessons.js";
 import { captureContentGuard, offerCurrent, openFailureEpisodes, produceOffer, releaseOffer } from "./offers.js";
 import {
 	budgetSkipped,
@@ -94,10 +93,6 @@ export async function runPromptedStep(
 	// with the client, so a row names the connection that actually served the step.
 	let attemptRoute: TaskMemoryRoute | undefined;
 	const triggers = input.triggerReasons?.length ? input.triggerReasons : ["manual" as const];
-	// A finished turn gets the lesson pass in place of bank maintenance: one
-	// call either way, and the mid-turn steps already kept the bank current.
-	const consolidate =
-		input.triggerReasons?.includes("turn_end") === true || input.triggerReasons?.includes("idle_review") === true;
 	let tier: TaskMemoryTelemetryTier = "rules";
 	scope.promptedStepTier = tier;
 	let promptedResult: TaskMemoryPolicyResult;
@@ -122,10 +117,12 @@ export async function runPromptedStep(
 			} else {
 				tier = "llm";
 				scope.promptedStepTier = tier;
-				const runClient = (selected: TaskMemoryModelClient, timeoutMs: number) => {
+				// One deadline covers the step, a fallback attempt included.
+				const remainingMs = () => Math.floor(live.timeoutMs - Number(process.hrtime.bigint() - started) / 1_000_000);
+				const runClient = (selected: TaskMemoryModelClient) => {
 					attemptRoute = selected.route;
 					return runTaskMemoryPolicy(deps.bank, selected, {
-						purpose: consolidate ? "memory.lesson" : input.deterministicTrigger ? "memory.correct" : "memory.bank",
+						purpose: input.deterministicTrigger ? "memory.correct" : "memory.bank",
 						isCurrent,
 						signal: scope.generationController.signal,
 						task: input.task?.trim() || scope.currentTask,
@@ -135,18 +132,9 @@ export async function runPromptedStep(
 						maxTokens: live.maxTokens,
 						modelMaxTokens: positiveInteger(deps.getModelMaxTokens?.(live.maxTokens), live.maxTokens),
 						...(input.suppressIntervention === undefined ? {} : { suppressIntervention: input.suppressIntervention }),
-						...(consolidate
-							? {
-									pass: {
-										systemPrompt: MEMORY_CONSOLIDATION_SYSTEM_PROMPT,
-										trajectoryText: scope.turnLog.join("\n"),
-										keptLessons: keptLessonsForPass(scope),
-									},
-								}
-							: {}),
 						previousReminder: scope.lastInjectedMessage,
 						contextLostAt: scope.contextLostAt,
-						timeoutMs,
+						timeoutMs: Math.max(1, remainingMs()),
 						...(deps.onEnvelope === undefined || deps.tracesEnvelopes?.() === false
 							? {}
 							: {
@@ -156,45 +144,28 @@ export async function runPromptedStep(
 								}),
 					});
 				};
-				const remainingMs = () => Math.floor(live.timeoutMs - Number(process.hrtime.bigint() - started) / 1_000_000);
-				const initialTimeoutMs = remainingMs();
-				promptedResult =
-					initialTimeoutMs <= 0 ? { ...silent("deadline"), decision: "timeout" } : await runClient(client, initialTimeoutMs);
-				if (
-					(promptedResult.reason === "client_error" || promptedResult.reason === "information_flow_blocked") &&
-					isCurrent() &&
-					remainingMs() > 0
-				) {
-					let fallback: TaskMemoryModelClient | null = null;
-					let fallbackReady = false;
-					try {
-						fallback = deps.getFallbackModelClient?.() ?? null;
-						fallbackReady = fallback !== null && deps.backgroundEndpointBusy?.() !== true;
-					} catch {
-						/* Fail closed and preserve the original call if routing or capacity is unreadable. */
-					}
-					const fallbackTimeoutMs = remainingMs();
-					if (fallback !== null && fallbackReady && isCurrent() && fallbackTimeoutMs > 0) {
-						// Each attempted call keeps its own telemetry and origin usage.
-						// The returned policy result describes the final attempt only.
-						emitTelemetry(
-							scope,
-							triggers,
-							tier,
-							promptedResult.decision,
-							promptedResult.reason,
-							0,
-							promptedResult.inputTokens,
-							promptedResult.outputTokens,
-							started,
-							telemetryOperations(promptedResult),
-							attemptRoute,
-							launchContext ?? null,
-						);
-						attemptStarted = process.hrtime.bigint();
-						promptedResult = await runClient(fallback, fallbackTimeoutMs);
-					}
-				}
+				({ result: promptedResult } = await runPolicyWithFallback(client, runClient, (first) => {
+					if (!isCurrent() || remainingMs() <= 0) return null;
+					const fallback = deps.getFallbackModelClient?.() ?? null;
+					if (fallback === null || deps.backgroundEndpointBusy?.() === true || remainingMs() <= 0) return null;
+					// Each attempted call keeps its own telemetry and origin usage; the returned result is the last attempt's.
+					emitTelemetry(
+						scope,
+						triggers,
+						tier,
+						first.decision,
+						first.reason,
+						0,
+						first.inputTokens,
+						first.outputTokens,
+						started,
+						telemetryOperations(first),
+						attemptRoute,
+						launchContext ?? null,
+					);
+					attemptStarted = process.hrtime.bigint();
+					return fallback;
+				}));
 			}
 		}
 	} catch (error) {
@@ -255,13 +226,6 @@ export async function runPromptedStep(
 			scope,
 			promptedResult.presentedEntries.filter((entry) => entry.kind === "knowledge"),
 		);
-	}
-	if (promptedResult.retiredLessonIds !== undefined) {
-		try {
-			deps.onKeptLessonsRetired?.(promptedResult.retiredLessonIds);
-		} catch {
-			// Same contract as onInjectedEntries: the store's failure is not the session's.
-		}
 	}
 	emitTelemetry(
 		scope,
