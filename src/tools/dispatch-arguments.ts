@@ -133,15 +133,16 @@ export function parseDispatchRouteArg(
 	value: unknown,
 ): { ok: true; value: string | string[] | undefined } | { ok: false; message: string } {
 	if (value === undefined) return { ok: true, value: undefined };
-	if (typeof value === "string") {
-		const trimmed = value.trim();
+	const unwrapped = typeof value === "string" && value.trim().startsWith("[") ? parseJsonStringArg(value) : value;
+	if (typeof unwrapped === "string") {
+		const trimmed = unwrapped.trim();
 		if (!trimmed) return { ok: false, message: "route must be a non-empty target or list of targets" };
 		const parsed = parseRouteTable({ seat: trimmed });
 		if (parsed.issues.length > 0) return { ok: false, message: `route: ${parsed.issues[0]?.message ?? "invalid route"}` };
 		return { ok: true, value: trimmed };
 	}
-	if (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")) {
-		const list = (value as string[]).map((item) => item.trim());
+	if (Array.isArray(unwrapped) && unwrapped.length > 0 && unwrapped.every((item) => typeof item === "string")) {
+		const list = (unwrapped as string[]).map((item) => item.trim());
 		const parsed = parseRouteTable({ seat: list });
 		if (parsed.issues.length > 0) return { ok: false, message: `route: ${parsed.issues[0]?.message ?? "invalid route"}` };
 		return { ok: true, value: list };
@@ -154,17 +155,18 @@ export function parseDispatchHostArg(
 	value: unknown,
 ): { ok: true; host?: string; hosts?: string[] } | { ok: false; message: string } {
 	if (value === undefined) return { ok: true };
-	if (typeof value === "string") {
-		const trimmed = value.trim();
+	const unwrapped = typeof value === "string" && value.trim().startsWith("[") ? parseJsonStringArg(value) : value;
+	if (typeof unwrapped === "string") {
+		const trimmed = unwrapped.trim();
 		if (!trimmed) return { ok: false, message: "host must be a non-empty fleet host id or list of host ids" };
 		return { ok: true, host: trimmed, hosts: [trimmed] };
 	}
 	if (
-		Array.isArray(value) &&
-		value.length > 0 &&
-		value.every((item) => typeof item === "string" && item.trim().length > 0)
+		Array.isArray(unwrapped) &&
+		unwrapped.length > 0 &&
+		unwrapped.every((item) => typeof item === "string" && item.trim().length > 0)
 	) {
-		const hosts = (value as string[]).map((item) => item.trim());
+		const hosts = (unwrapped as string[]).map((item) => item.trim());
 		return { ok: true, ...(hosts.length === 1 ? { host: hosts[0] as string } : {}), hosts };
 	}
 	return { ok: false, message: "host must be a non-empty fleet host id or list of host ids" };
