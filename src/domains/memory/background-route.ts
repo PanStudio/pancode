@@ -32,10 +32,12 @@ import {
 	applyModelCapabilityPatch,
 	backgroundMemoryAdmissionLimit,
 	backgroundSlotKey,
+	backgroundStreamUsage,
 	canonicalEndpointKey,
 	coldRouteDecision,
 	endpointThroughput,
 	firstRuntimeResolutionError,
+	modelEndpointKey,
 	modelLoadAllowanceMs,
 	modelStreamUsage,
 	type ResolvedSideTarget,
@@ -91,6 +93,7 @@ interface BackgroundMemoryRoute {
 	connectionId: string;
 	wireModelId: string;
 	endpointKey: string | null;
+	foregroundEndpointKey: string | null;
 	origin: CallRouteOrigin;
 	modelMaxTokens(configuredMaxTokens: number): number;
 }
@@ -501,6 +504,24 @@ function backgroundMemoryEndpointBusy(
 	return modelStreamUsage(endpointCapacityUsage(), endpointKey) >= limit;
 }
 
+/** Non-preemptible occupancy on `endpointKey`: excludes active background holds that a foreground title claim preempts. */
+function titleStreamUsage(endpointKey: string, foregroundEndpointKey: string | null): number {
+	const total = modelStreamUsage(endpointCapacityUsage(), endpointKey);
+	const preemptible = backgroundStreamUsage(foregroundEndpointKey ?? endpointKey);
+	return Math.max(0, total - preemptible);
+}
+
+function titleEndpointBusy(
+	providers: ProvidersContract,
+	endpointKey: string | null,
+	foregroundEndpointKey: string | null,
+	connections: ReadonlyArray<ConnectionDescriptor>,
+): boolean {
+	if (endpointKey === null) return false;
+	const limit = memoryAdmissionLimitFor(providers, endpointKey, connections);
+	return titleStreamUsage(endpointKey, foregroundEndpointKey) >= limit;
+}
+
 function prepareBackgroundMemoryRoute(
 	providers: ProvidersContract,
 	connectionId: string,
@@ -518,11 +539,13 @@ function prepareBackgroundMemoryRoute(
 	const { refined } = initial;
 	const routerKey = canonicalEndpointKey(refined.connection);
 	const endpointKey = backgroundMemoryEndpointKey(providers, refined.connection, refined.wireModelId, connections);
+	const foregroundEndpointKey = modelEndpointKey(refined.connection, refined.wireModelId);
 	const routeFacts = backgroundRouteFacts(refined);
 	return {
 		connectionId,
 		wireModelId: refined.wireModelId,
 		endpointKey,
+		foregroundEndpointKey,
 		origin,
 		modelMaxTokens: (configuredMaxTokens) =>
 			memoryInterventionModelMaxTokens({
@@ -585,11 +608,14 @@ function prepareBackgroundMemoryRoute(
 									sideShare: budget.sideShare.facts(shareJournal, request.purpose, budget.settings.context.memory),
 								}),
 						endpoint: {
-							occupied: endpointKey === null ? 0 : modelStreamUsage(endpointCapacityUsage(), endpointKey),
+							occupied:
+								endpointKey === null
+									? 0
+									: role === "title"
+										? titleStreamUsage(endpointKey, foregroundEndpointKey)
+										: modelStreamUsage(endpointCapacityUsage(), endpointKey),
 							admissionLimit:
-								endpointKey === null || role === "title"
-									? Number.POSITIVE_INFINITY
-									: memoryAdmissionLimitFor(providers, endpointKey, connections),
+								endpointKey === null ? Number.POSITIVE_INFINITY : memoryAdmissionLimitFor(providers, endpointKey, connections),
 							prefillTokensPerSecond: throughput?.prefillTokensPerSecond ?? null,
 							generationTokensPerSecond: throughput?.generationTokensPerSecond ?? null,
 						},
@@ -637,7 +663,11 @@ function prepareBackgroundMemoryRoute(
 							endpointKey,
 							connectionId,
 							...(role === "title"
-								? { foreground: true }
+								? {
+										foreground: true,
+										foregroundEndpointKey,
+										admit: () => endpointKey === null || titleStreamUsage(endpointKey, foregroundEndpointKey) < admissionLimit,
+									}
 								: {
 										admissionLimit,
 										admit: () => endpointKey === null || modelStreamUsage(endpointCapacityUsage(), endpointKey) < admissionLimit,
@@ -905,6 +935,12 @@ export function createBackgroundMemoryRouting(
 					announceFallback,
 				);
 				if (titleRoute === null) return null;
+				if (
+					titleRoute.endpointKey !== null &&
+					titleEndpointBusy(providers, titleRoute.endpointKey, titleRoute.foregroundEndpointKey, titleSnapshot.connections)
+				) {
+					return null;
+				}
 				return titleRoute.client;
 			} catch {
 				return null;

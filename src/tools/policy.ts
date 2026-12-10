@@ -170,7 +170,7 @@ const DECISION_BOUND_TOOLS = new Set<ToolName>([ToolNames.Consult]);
 const VISION_BOUND_TOOLS = new Set<ToolName>([ToolNames.Vision]);
 /** Registered only on the orchestrator registry, which owns the session task bank. */
 const MEMORY_RECALL_BOUND_TOOLS = new Set<ToolName>([ToolNames.MemoryRecall]);
-/** Registered only on the orchestrator registry, and only when a session starts with `lessons: agent`. */
+/** Registered only on the orchestrator registry, and only when a session starts with `lessons: agent` or `side`. */
 const MEMORY_NOTE_BOUND_TOOLS = new Set<ToolName>([ToolNames.MemoryNote]);
 /** Registered only on the orchestrator registry: an agent's report is the main session's, never a worker's. */
 const REPORT_BOUND_TOOLS = new Set<ToolName>([ToolNames.Report]);

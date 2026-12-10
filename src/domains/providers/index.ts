@@ -51,6 +51,7 @@ export {
 export {
 	backgroundMemoryAdmissionLimit,
 	backgroundSlotKey,
+	backgroundStreamUsage,
 	canonicalEndpointKey,
 	type EndpointCapacity,
 	endpointCapacitiesForStatuses,

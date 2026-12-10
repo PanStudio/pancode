@@ -361,6 +361,18 @@ export async function recordEndpointSlotsFromStatus(
 const foregroundStreams = new Map<string, number>();
 
 /**
+ * Background-stream keys that a foreground claim on `endpointKey` can preempt:
+ * a hold admitted against the whole router yields to any of its models, and an
+ * unattributed router claim may collide with any model behind it.
+ */
+function affectedBackgroundKeys(endpointKey: string): string[] {
+	const router = routerEndpointKey(endpointKey);
+	return router === endpointKey
+		? [endpointKey, ...[...backgroundStreams.keys()].filter((key) => routerEndpointKey(key) === endpointKey)]
+		: [endpointKey, router];
+}
+
+/**
  * Hold one slot for a request the operator is waiting on. A background memory
  * hold on the same endpoint that no longer fits its admitted bound is
  * preempted in the same synchronous step, so a one-slot server yields to the
@@ -368,15 +380,19 @@ const foregroundStreams = new Map<string, number>();
  */
 export function registerForegroundStream(endpointKey: string): () => void {
 	const release = countStream(endpointKey);
-	const router = routerEndpointKey(endpointKey);
-	// A hold admitted against the whole router yields to any of its models; a
-	// stream with no model on a router may be on any model behind it.
-	const affected =
-		router === endpointKey
-			? [endpointKey, ...[...backgroundStreams.keys()].filter((key) => routerEndpointKey(key) === endpointKey)]
-			: [endpointKey, router];
-	for (const key of new Set(affected)) preemptBackgroundStreams(key);
+	for (const key of new Set(affectedBackgroundKeys(endpointKey))) preemptBackgroundStreams(key);
 	return release;
+}
+
+/** Active, unpreempted background holds that a foreground claim on `endpointKey` would preempt. */
+export function backgroundStreamUsage(endpointKey: string): number {
+	let count = 0;
+	for (const key of new Set(affectedBackgroundKeys(endpointKey))) {
+		const holders = backgroundStreams.get(key);
+		if (holders === undefined) continue;
+		for (const holder of holders) if (!holder.preempted) count += 1;
+	}
+	return count;
 }
 
 export function foregroundStreamUsage(): Readonly<Record<string, number>> {

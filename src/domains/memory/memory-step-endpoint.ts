@@ -46,6 +46,8 @@ interface MemoryStepEndpointAnnouncerDeps {
 	admissionLimit?: number;
 	/** Reserve as a foreground stream (preempting lower-priority background holds, e.g. role `title`). */
 	foreground?: boolean;
+	/** Model-scoped key for foreground registration and cache-disturbance reporting when `endpointKey` is router-scoped. */
+	foregroundEndpointKey?: string | null;
 }
 
 /**
@@ -63,23 +65,24 @@ export function announceMemoryStepEndpoint<Request extends { signal: AbortSignal
 	const { bus, endpointKey, connectionId } = deps;
 	if (endpointKey === null) return complete;
 	return async (request: Request): Promise<Response> => {
+		if (deps.admit !== undefined && !deps.admit()) {
+			throw new TaskMemoryEndpointBusyError("background memory endpoint is busy");
+		}
 		if (deps.foreground === true) {
-			const releaseEndpointSlot = registerForegroundStream(endpointKey);
+			const foregroundKey = deps.foregroundEndpointKey ?? endpointKey;
+			const releaseEndpointSlot = registerForegroundStream(foregroundKey);
 			try {
 				return await complete(request);
 			} finally {
 				releaseEndpointSlot();
 				if (bus !== null) {
 					try {
-						bus.emit("memory.step_completed", { endpointKey, connectionId });
+						bus.emit("memory.step_completed", { endpointKey: foregroundKey, connectionId });
 					} catch {
 						// The safe bus already contains listener errors; this covers the rest.
 					}
 				}
 			}
-		}
-		if (deps.admit !== undefined && !deps.admit()) {
-			throw new TaskMemoryEndpointBusyError("background memory endpoint is busy");
 		}
 		// Preemption aborts only this transport. The policy's own signal still
 		// owns cancellation for reset and shutdown.

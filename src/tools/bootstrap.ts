@@ -52,7 +52,7 @@ interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities
 	requestSelfCompact?: RequestSelfCompact;
 	/** The session's memory stores. Only the orchestrator owns a task bank, so workers never get the tool. */
 	memoryRecall?: MemoryRecallDeps;
-	/** Present only when the session starts with `context.memory.surfaces.lessons: agent`; workers never get it. */
+	/** Present only when the session starts with `context.memory.surfaces.lessons: agent` or `side`; workers never get it. */
 	memoryNote?: MemoryNoteDeps;
 	captureWorkerContext?: () => WorkerContextSnapshot | null;
 	dispatch?: DispatchContract;

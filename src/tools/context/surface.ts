@@ -37,8 +37,7 @@ export function createContextToolSurface(
 			release: Type.Optional(Type.String({ description: "skills: loaded skill to release." })),
 			limit: Type.Optional(
 				Type.Number({
-					description:
-						"settings/recall: page (<=12); skills: rows (<=200)." + (usable ? " semantic: 1-20 (default 5)." : ""),
+					description: `settings/recall: page (<=12); skills: rows (<=200).${usable ? " semantic: 1-20 (default 5)." : ""}`,
 				}),
 			),
 			...(usable
