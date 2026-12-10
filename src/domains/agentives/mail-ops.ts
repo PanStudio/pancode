@@ -4,12 +4,13 @@
  * The agent-facing comms operations and the ownership relation they admit by (envelope and address in
  * `src/lib/mailbox/envelope.ts`).
  *
- * Ownership. A session's graph is its creator, the sessions it created, the workers it dispatched, and the sessions
- * the operator adopted into its team. `createdBy` is recorded by both halves in their own ledgers: the creator stages
- * a launch (`prepareSessionLaunch`) before it starts a child PanCode and passes `PANCODE_MAIL_LAUNCH` to it; the child
- * claims the launch once at boot and records its creator; the creator resolves the launch to the child's session from
- * that claim. A dispatched worker's creator is its run's dispatching session, which dispatch already records. Every
- * other live session on this machine is visible and unreachable until the operator adopts it.
+ * Ownership. Sessions form a creation tree. `createdBy` is recorded by both halves in their own ledgers: the creator
+ * stages a launch (`prepareSessionLaunch`) before it starts a child PanCode and passes `PANCODE_MAIL_LAUNCH` to it; the
+ * child claims the launch once at boot and records its creator and that creator's lineage; the creator resolves the
+ * launch to the child's session from that claim. Every live session's heartbeat carries its `createdBy`, so any
+ * session can lay out the whole tree. Reach runs down it (`mail-reach.ts`): an ancestor reaches every descendant, a
+ * descendant only its direct creator. A dispatched worker's creator is its run's dispatching session, which dispatch
+ * already records. Every other live session on this machine is visible and unreachable.
  *
  * Tool. The ops ride one new `agents` tool on the main session instead of the `ledger` tool. The ledger tool is the
  * worker-facing board of one dispatch collective: its `to` names seats of that collective, its `kind` is a board
@@ -26,20 +27,30 @@ import type {
 	TaskReceiptState,
 } from "../../lib/mailbox/envelope.js";
 
-/** How an agent relates to the session asking. Only `foreign` is unreachable. */
-export type AgentRelation = "creator" | "child" | "team" | "worker" | "foreign";
+/**
+ * How an agent relates to the session asking: its creator and the creator's ancestors above it, the sessions it
+ * created and theirs below it, a worker it dispatched, or `foreign` (anything else on this machine).
+ */
+export type AgentRelation = "creator" | "ancestor" | "child" | "descendant" | "team" | "worker" | "foreign";
 
 export interface AgentListing {
 	address: AgentAddress;
 	relation: AgentRelation;
-	/** False for a foreign session: listed, never sent to. */
+	/**
+	 * Whether this session may message it or assign it a task: false for a foreign session (see only) and for an
+	 * ancestor above the creator, which takes only the receipts and answers it asked for.
+	 */
 	reachable: boolean;
+	/** Its creator, which places it in the tree; absent for a session the operator started. */
+	createdBy?: SessionAddress;
 	/** Thread title or session name, for addressing by name. */
 	name?: string;
 	cwd?: string;
 	/** `ended` for an owned session that is not running. */
 	state?: "idle" | "working" | "awaiting-approval" | "awaiting-answer" | "ended";
 	surface?: "tui" | "run" | "acp" | "worker";
+	/** The task this session assigned it most recently, at the state its receipts last reported. */
+	task?: { id: string; state: MailTaskState };
 }
 
 /**
@@ -75,7 +86,10 @@ export interface MailTaskView {
 
 /** The comms operations one session offers its model, whatever surface it runs on. */
 export interface AgentCommsOps {
-	/** Owned and visible agents; foreign ones are listed with `reachable: false`. */
+	/**
+	 * The creation tree around this session (its ancestors, every live session and the children it recorded, each
+	 * with its `createdBy`), the session itself excluded; foreign ones are listed with `reachable: false`.
+	 */
 	list(): AgentListing[];
 	/** `to` is an address, a session id prefix or a name from `list`. */
 	send(input: { to: string; text: string; urgent?: boolean }): Promise<MailSendResult>;

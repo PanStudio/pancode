@@ -71,6 +71,8 @@ export type {
 	MailTaskView,
 	SessionLaunch,
 } from "./mail-ops.js";
+export type { CreationTree, Kin, ReachOp } from "./mail-reach.js";
+export { invertKin, kinOf, reachRefusal } from "./mail-reach.js";
 export type { LedgerScan } from "./segment.js";
 export { agentivesRoot, ledgerDir } from "./segment.js";
 export type { LedgerSource } from "./store.js";

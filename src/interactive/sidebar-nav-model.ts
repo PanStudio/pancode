@@ -425,8 +425,10 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 }
 
 const AGENT_ORDER: Readonly<Record<AgentListing["relation"], number>> = {
+	ancestor: 0,
 	creator: 0,
 	child: 1,
+	descendant: 1,
 	team: 2,
 	worker: 3,
 	foreign: 4,

@@ -87,6 +87,11 @@ export interface LiveSessionRecord {
 	model?: string;
 	connection?: string;
 	activity?: LiveSessionActivity;
+	/**
+	 * The session that launched this one (`session:<id>`), as this session's mail host recorded it from the launch it
+	 * claimed; absent for a session the operator started. Every reader lays out the creation tree from it.
+	 */
+	createdBy?: string;
 }
 
 export interface SessionRequester {
@@ -280,6 +285,7 @@ function isLiveRecord(value: unknown): value is LiveSessionRecord {
 		(record.name === undefined || typeof record.name === "string") &&
 		(record.model === undefined || typeof record.model === "string") &&
 		(record.connection === undefined || typeof record.connection === "string") &&
+		isOptionalString(record.createdBy) &&
 		(record.activity === undefined || isLiveActivity(record.activity))
 	);
 }

@@ -15,10 +15,10 @@
  * model's sandboxed shell cannot forge an envelope; an unsandboxed command the operator approved runs as the
  * operator and can.
  *
- * Admission is the receiver's: a sender must sit in the receiver's ownership graph (it created the receiver, the
- * receiver created it, or the operator adopted it into the receiver's team). Anything else is refused with a reason
- * the sender reads in the receipt. Each side records its own half in its own agent ledger; no session writes
- * another's.
+ * Admission is the receiver's, by the creation tree (`src/domains/agentives/mail-reach.ts`): an ancestor reaches any
+ * descendant, a descendant only its direct creator, and receipts go to any ancestor a task names as `reportTo`.
+ * Anything else is refused with a reason the sender reads in the receipt. Each side records its own half in its own
+ * agent ledger; no session writes another's.
  *
  * `task.assign` (v2) carries a task across sessions. The assignee's host enforces the `dependsOn` start gate and the
  * deadline, and sends `task.status` receipts to `reportTo` for the states `notifyOn` names. A `role` asks the
@@ -58,6 +58,8 @@ export type TaskReceiptState = (typeof TASK_RECEIPT_STATES)[number];
 export const TASK_TERMINAL_STATES: ReadonlySet<string> = new Set<TaskReceiptState>(["done", "failed", "timeout"]);
 /** A task's longest relative deadline: one day. */
 export const TASK_TIMEOUT_MAX_MS = 24 * 60 * 60 * 1000;
+/** The deepest creation tree mail follows: a session's recorded ancestors, and the hops a reach check walks. */
+export const LINEAGE_MAX = 16;
 
 const ReceiptState = Type.Union([
 	Type.Literal("claimed"),
@@ -168,22 +170,26 @@ export type MailReceipt = Static<typeof MailReceiptSchema>;
 
 /**
  * Who launched a session, as the creator stages it before the child starts (`<state>/mailbox/.launch/<token>.json`).
- * The child claims the record once at boot through `PANCODE_MAIL_LAUNCH`, records `createdBy` in its own ledger and
- * admits `first` as mail from its creator; the creator resolves the token to the child's session from the claim.
+ * The child claims the record once at boot through `PANCODE_MAIL_LAUNCH`, records `createdBy` and `lineage` in its own
+ * ledger as its ancestors and admits `first` as mail from its creator; the creator resolves the token to the child's
+ * session from the claim.
  */
 const LaunchRecordSchema = Type.Object(
 	{
 		v: Type.Literal(1),
 		token: Type.String({ pattern: "^[0-9a-f]{32}$" }),
 		createdBy: SessionAddressSchema,
+		/** The creator's own ancestors, nearest first, from its ledger: the child's ancestors above its creator. */
+		lineage: Type.Optional(Type.Array(SessionAddressSchema, { maxItems: LINEAGE_MAX })),
 		createdAt: IsoTime,
 		/** The child's first mail, from `createdBy`; the child addresses it to itself when it claims the launch. */
 		first: Type.Optional(Type.Omit(EnvelopeSchema, ["v", "from", "to"])),
 	},
 	Strict,
 );
-export type LaunchRecord = Omit<Static<typeof LaunchRecordSchema>, "createdBy" | "first"> & {
+export type LaunchRecord = Omit<Static<typeof LaunchRecordSchema>, "createdBy" | "lineage" | "first"> & {
 	createdBy: SessionAddress;
+	lineage?: SessionAddress[];
 	first?: { [K in MailKind]: Omit<EnvelopeOf<K>, "v" | "from" | "to"> }[MailKind];
 };
 

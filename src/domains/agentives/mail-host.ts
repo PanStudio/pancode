@@ -77,6 +77,8 @@ export interface MailDelivery {
 
 export interface MailHost extends AgentCommsOps {
 	readonly sessionId: string;
+	/** This session's ancestors, nearest first, as its own ledger records them; empty when the operator started it. */
+	ancestors(): SessionAddress[];
 	/** Whether a held task can still be started (not settled, not timed out). */
 	taskOpen(task: string): boolean;
 	/** The seam handed this task to the model. */
@@ -93,6 +95,12 @@ export interface MailHost extends AgentCommsOps {
 interface MailHostOptions {
 	sessionId: string;
 	deliver(delivery: MailDelivery): void;
+	/**
+	 * A held task's deadline passed while the session was working on it (`task` is `assigner\ntaskId`). Stop that
+	 * work through the session's own turn-cancel path, the one Esc takes, then hand the model `notice`; answer what was
+	 * stopped, and what could not be, in one clause for the timeout receipt. Without it the host only sends the receipt.
+	 */
+	interruptTask?(task: string, notice: string): Promise<string>;
 	/**
 	 * True when this process created the session. Only such a session claims the launch it was started under: a
 	 * launch token handed to a process that resumes an existing session must not make its sender that session's
@@ -609,6 +617,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 			openGates,
 			forwardSettledDeps,
 		}),
+		ancestors: () => (state.creator === null ? [] : [state.creator]),
 		taskOpen(task) {
 			const held = state.held.get(task);
 			return held !== undefined && (held.state === "ready" || held.state === "claimed");

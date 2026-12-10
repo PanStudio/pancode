@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Who may reach whom across sessions. Reach runs down the creation tree (maintainer, 2026-12-10):
+ *
+ *   - an ancestor may message, assign and close any descendant, at any depth;
+ *   - a descendant reaches only its direct creator;
+ *   - a task's receipts may go to any ancestor of the assignee its assignment names as `reportTo`, and an answer to
+ *     an envelope an ancestor sent goes back to that ancestor;
+ *   - everything else is refused, with a reason the sender's model can act on.
+ *
+ * Both halves apply the one predicate, {@link reachRefusal}: the sender before it writes an envelope, the receiver at
+ * admission, each from its own records. Trust follows authority. A session's ancestors come from its own ledger only
+ * (the creator it claimed at boot and the lineage that creator's host stamped into the launch), so the right to
+ * command a session never rests on another process's claim. Descendants below a session's own children come from the
+ * `createdBy` each live session's heartbeat carries; they earn only what a descendant may send up, and a chain through
+ * a session whose heartbeat is gone is not followed.
+ */
+import { LINEAGE_MAX, type SessionAddress } from "../../lib/mailbox/envelope.js";
+
+/**
+ * What a sender does to a receiver. `assign` covers a task and the assigner's dependency notices to its holder;
+ * `receipt` is a held task's state going to its `reportTo`; `close` ends the receiver's tab.
+ */
+export type ReachOp = "message" | "reply" | "assign" | "receipt" | "close";
+
+/** How another session stands to this one in the creation tree. */
+export type Kin = "creator" | "ancestor" | "child" | "descendant" | "unrelated";
+
+/** One session's view of the creation tree, from its own ledger and the live heartbeats. */
+export interface CreationTree {
+	readonly self: SessionAddress;
+	/** This session's ancestors, nearest first: its creator, that creator's creator, ... Empty when the operator started it. */
+	readonly ancestors: readonly SessionAddress[];
+	/** Who created another session: this session for each child its ledger records, else what that session's heartbeat says. */
+	creatorOf(address: SessionAddress): SessionAddress | null;
+}
+
+/** How `other` stands to the tree's own session. */
+export function kinOf(tree: CreationTree, other: SessionAddress): Kin {
+	if (other === tree.self) return "unrelated";
+	const above = tree.ancestors.indexOf(other);
+	if (above === 0) return "creator";
+	if (above > 0) return "ancestor";
+	let hop = other;
+	for (let depth = 1; depth <= LINEAGE_MAX; depth += 1) {
+		const parent = tree.creatorOf(hop);
+		if (parent === null) return "unrelated";
+		if (parent === tree.self) return depth === 1 ? "child" : "descendant";
+		// A branch under one of this session's ancestors that does not pass through it: a sibling's or a cousin's.
+		if (tree.ancestors.includes(parent)) return "unrelated";
+		hop = parent;
+	}
+	return "unrelated";
+}
+
+/** The same relation read from the other side: my creator sees me as its child. */
+export function invertKin(kin: Kin): Kin {
+	switch (kin) {
+		case "creator":
+			return "child";
+		case "child":
+			return "creator";
+		case "ancestor":
+			return "descendant";
+		case "descendant":
+			return "ancestor";
+		case "unrelated":
+			return "unrelated";
+	}
+}
+
+/**
+ * The admission rule: why `from` may not do `op` to `to`, or null when it may. `target` is how `to` stands to `from`
+ * (the sender's view of the receiver; a receiver passes `invertKin` of how the sender stands to it). `answersTarget`
+ * is true for a reply whose `inReplyTo` names an envelope `to` itself sent `from`.
+ */
+export function reachRefusal(
+	from: SessionAddress,
+	to: SessionAddress,
+	target: Kin,
+	op: ReachOp,
+	answersTarget = false,
+): string | null {
+	switch (target) {
+		case "child":
+		case "descendant":
+			return null;
+		case "creator":
+			return op === "close" ? `${from} may not close ${to}: only an ancestor closes a session` : null;
+		case "ancestor":
+			if (op === "receipt" || (op === "reply" && answersTarget)) return null;
+			return `${from} reaches only its direct creator above it; ${to} is further up its tree and takes only the task receipts it asked for and answers to its own mail`;
+		case "unrelated":
+			return `${to} is not in ${from}'s creation tree (neither its ancestor nor its descendant); it is visible, not reachable, until the operator adopts it into a team`;
+	}
+}
