@@ -255,7 +255,7 @@ When resuming a session via `/resume` or a headless `pancode run --resume <id>` 
 ### What a resume restores
 
 - **Transcript and model replay** follow the active leaf, which is `meta.pinnedLeafTurnId` when a `/tree` switch left one and the newest turn otherwise.
-- **Route.** The recorded connection, model and thinking level come from the session metadata and the last `modelChange` and `thinkingLevelChange` rows ([resumed-route.ts](../../src/domains/session/resumed-route.ts)). They apply as a session-scoped override and are not saved to settings. A recorded connection that is no longer configured keeps the current route and prints a notice. An explicit CLI route flag wins over the recorded route.
+- **Route.** The recorded connection, model and thinking level come from the session metadata and the last `modelChange` and `thinkingLevelChange` rows ([resumed-route.ts](../../src/domains/session/resumed-route.ts)). They apply as a session-scoped override and are not saved to settings; session pins end with their session, and `/new` builds the fresh session header from the reset route view. A recorded connection that is no longer configured keeps the current route and prints a notice. An explicit CLI route flag (including `--routes` when its set names `main`, checked consistently across interactive and headless resume) wins over the recorded route.
 - **Usage totals** for `/usage` and the footer come from the telemetry read model, which a resume or branch switch rebinds to the session, so a resumed session shows its own recorded numbers ([extension.ts](../../src/domains/telemetry/extension.ts)).
 - **Boards and fold.** Task board, decision board and the working-set fold are refolded from the ledger.
 - **Task-memory handoff offer.** Switching to a different session announces any task-memory handoff entries available from `.pancode/handoffs/` and tells the operator to run `/memory seed` to import them, see [Proactive memory](../guide/proactive-memory.md).
@@ -323,3 +323,52 @@ To guarantee that protected artifacts and validation locks survive unexpected cr
 - **Decision Board** ([decision-board.ts](../../src/domains/session/decision-board.ts)): Appends one branch-anchored `decisionLedger` snapshot when an `ask_user` interview completes or is cancelled. Superseding or correcting a value appends a new snapshot, preserving the earlier value and the operator-authored revision trail.
 - **Usage Accounting** ([usage.ts](../../src/domains/session/usage.ts)): Aggregates session token counts across input, output, cache read, cache write, and reasoning tokens. Anchors against provider-reported totals on settled turns.
 - **Aborted Turn Persistence**: When a turn is interrupted by `Ctrl+C` or a SIGINT signal, partial assistant output and completed tool executions are committed to `current.jsonl` before yielding the prompt, and an empty aborted assistant message is dropped.
+
+---
+
+## 11. Attach Protocol v2 and the Comms Manager
+
+An interactive session can expose a local Unix socket under `<stateDir>/live-sessions/<sessionId>.attach.sock` (`pancode session list` and `pancode session status` report `attachAvailable: true` while the socket exists) so a second terminal or voice client can attach (`/attach`, `pancode session attach`; `src/domains/attach/`, [attach-host.ts](../../src/interactive/attach-host.ts)).
+
+### Protocol, roles, and session following
+
+- **Framing and versioning** ([protocol.ts](../../src/domains/attach/protocol.ts)): newline-delimited JSON (`{ v, type, ... }`), client lines capped at 16 KiB (`ATTACH_CLIENT_LINE_MAX_BYTES`), message bodies at 8 KiB (`ATTACH_SAY_MAX_BYTES`), and transcript blocks at 2,000 characters. The host speaks protocol versions `1` and `2` (`ATTACH_PROTOCOL_VERSION = 2`) and answers each client in the version its `hello` declared. A v1 client never receives v2-only events or a hello manifest and cannot send v2-only commands.
+- **Role ceiling**: Roles are ordered `observer < approver < pair`. Each client holds the lower of what it asked for and the host's live consent ceiling (`effectiveAttachRole`). Changing consent re-evaluates every connected client immediately (demoting or disconnecting clients above the new ceiling). Every client holds `hello`, `bye`, and (in v2) `brief`; `approver` adds `approve`, `deny`, and (in v2) `reply`, `ask`, `page.ack`, `talk`, and `talk.cancel`; `pair` adds `say` and (in v2) `interrupt`. Refused or malformed commands disconnect the client after 8 failures (`REFUSAL_LIMIT`).
+- **Hello replay and v2 events** ([host.ts](../../src/domains/attach/host.ts)): After `hello`, v2 replies include a `manifest` (`commands` and `instruction`), replay up to `REPLAY_TAIL` (200) transcript blocks, current `status`, pending approval cards (`approval.open`), open `ask_user` question rounds (`question.open`), and up to `ATTACH_PAGE_QUEUE_MAX` (10) unacknowledged pages oldest first. Live v2 events include `answer`, `brief`, `event` (run and job lifecycle updates), `question.open` and `question.closed` (forwarding `ask_user` tool rounds with all-or-nothing `reply`), `page`, `talk.delta`, and `talk.done`.
+- **Paging the operator**: While a TUI session has an attach host open at ceiling `pair` or `approver`, `AttachPagePort` ([index.ts](../../src/domains/attach/index.ts)) exposes the `page_operator` tool ([page-operator.ts](../../src/tools/page-operator.ts)). Each page carries a spoken body of at most 200 characters (`ATTACH_PAGE_TEXT_MAX`), an urgency (`low`, `normal`, or `high`), a 1-hour lifetime (`ATTACH_PAGE_TTL_MS`), and a timestamped id, capped at one page per run. The first `page.ack` removes the page from the replay queue and appends a `"Paged the operator: <text>"` note to the session ledger.
+- **Terminal following**: `/attach` follows the terminal across session transitions (`session.parked`, `session.reattached`, and session reset): the host closes the departed session's socket with a notice and opens on the next active session as soon as it has an id.
+- **Voice register seam**: Messages sent through `ask`, or through `say` by a client labeled `panvoice` (`ATTACH_VOICE_LABEL`), receive the `identity.voice-register` fragment as a `<system-reminder>` ahead of the turn text ([voice-register.ts](../../src/domains/prompts/voice-register.ts)), leaving the cached system prompt untouched.
+
+### Comms manager (`talk` beside the main loop)
+
+The comms manager ([comms.ts](../../src/domains/attach/comms.ts)) answers v2 `talk` requests on the `comms` side route (defaulting to `main` in `defaultRoutes`) beside the main agent loop so spoken check-ins never interrupt ongoing work.
+
+- **Cache-oriented prompt layout**: The system prompt holds Panos's spoken persona, rules, and a recent-transcript pack (`PACK_MAX_CHARS = 6,000`). At `hello`, `warm()` sends a 1-token request to prime the route's prefix cache; after at least one `talk`, settling a main run rewarms the pack once the session is at rest. Each `talk` sends one user message containing `brief()`, the latest operator request, transcript deltas since the pack (`SINCE_MAX_CHARS = 2,000`), optional memory recall (`RECALL_MAX_CHARS = 1,200`), up to 6 prior call exchanges (`CALL_MEMORY`), and the channel (`voice` framed with `withVoiceRegister`, or `text`).
+- **Streaming clauses and `steer` handover**: Only one tool is declared (`steer`), which hands actionable instructions to the main loop as a pair `say`. Completed clauses stream to the client as `talk.delta` frames (`CLAUSE_MIN_CHARS = 20`). When the model starts a `steer` tool call, `onToolCallStart` flushes the spoken acknowledgement immediately (or speaks `"On it."` when no preamble preceded the call) before the call arguments finish streaming.
+- **Single-flight, barge-in, and live authority**: Each client may have at most one `talk` in flight; concurrent talks are refused, and `talk.cancel` aborts the active one. Once a steer acknowledgement has been spoken, a barge-in stops further deltas while allowing the announced steer to complete (or reporting if handover was refused). The actor's role is read live at steer time so a client demoted or disconnected while a reply streams cannot steer the session.
+
+---
+
+## 12. Cross-Session One-Hop Agent Mail
+
+Sessions on the same machine coordinate through a durable file-backed mailbox (`src/lib/mailbox/`) and the agentives mail host (`src/domains/agentives/mail-host.ts`, `mail-reach.ts`, `mail-lines.ts`), exposed to models through the `agents` tool (`src/tools/agents.ts`) and shared across TUI, headless, and ACP via [mail-delivery.ts](../../src/session-control/mail-delivery.ts).
+
+### Mailbox layout and delivery
+
+Each listening session opens `<stateDir>/mailbox/<sessionId>/` with owner-only permissions (`0700` directories, `0600` files): `owner.json` (pid, birth token, host), `incoming/<uuid>.json` (capped at `INCOMING_MAX = 256` unclaimed envelopes), `claimed/<uuid>.json`, `receipts/<uuid>.json` (pruned after 10 minutes), a wake nudge socket `<stateDir>/mailbox/<sessionId>.sock` (a Windows named pipe on win32), and staged child-launch records under `<stateDir>/mailbox/.launch/<token>.json` (24-hour TTL). Intake claims an envelope by hard-linking it into `claimed/`, ensuring at-most-once processing. Receivers wake via socket nudge, `fs.watch`, or periodic poll; keystrokes are never injected into a peer's terminal.
+
+### One-hop creation-tree reach
+
+Admission enforces a strict one-hop rule (`reachRefusal` in [mail-reach.ts](../../src/domains/agentives/mail-reach.ts)), checked identically by the sender before writing an envelope and by the receiver at admission, using only each session's own agent ledger:
+
+- A session has at most one **boss** (its direct creator, recorded when a newly created session claims its launch token; resumed sessions never claim launch tokens) and a **direct team** (children recorded in its own ledger).
+- A boss may `message`, `reply`, `assign`, and `close` its direct children, but may not send task receipts to a child.
+- A child may `message`, `reply`, and send task `receipt`s to its boss (for tasks that boss assigned), but may never `assign` tasks to or `close` its boss.
+- Every other pair (grandchildren, grandparents, siblings, or operator-started sessions) is refused with a message naming the owning parent to instruct instead, or stating that the operator started the target and acts on it from the rail.
+- Heartbeat `createdBy` metadata is read-only: it lays out the full visible tree (`treeOrder`) and surfaces orphans in the rail and `agents` listings, and never grants send authority. Only host-side operator rail messages (`operatorSend`) cross hops.
+
+### Turn admission, receipts, and deadlines
+
+- **Turn intake**: Admitted mail renders under the untrusted-content banner with its sender's address. On an idle attended session, it starts a machine turn (and titles a mail-started session from the mail's subject); on a busy session, normal mail enters the follow-up queue and `urgent` mail enters the steering queue. Headless sessions never start autonomous turns for idle mail. Mail never reaches approval cards.
+- **Outcome-only receipts**: Task receipts wake the assigner only on outcome states (`blocked`, `done`, `failed`, `timeout`); `claimed` is recorded silently in the ledger and shown in listings without starting a turn. If the turn carrying a held task ends without an explicit report, `mail-delivery.ts` settles the task from how that turn ended.
+- **Deadline cancellation**: When a held task reaches its deadline, queued mail is withdrawn unrun, or an active turn carrying it is stopped through the loop's normal cancel path (`Esc`), naming any surviving detached worker batches in the timeout receipt. Other tasks carried by that same stopped turn are spared (not failed) and handed back to the model once the turn settles.
