@@ -412,7 +412,7 @@ function renderRuntimeBlock(inputs: SessionPromptInputs): string {
 	const model = inputs.model ?? "";
 	if (provider.length > 0) lines.push(`Provider: ${provider}`);
 	if (model.length > 0) lines.push(`Model: ${model}`);
-	if (inputs.routeSources) {
+	if (inputs.routeSources && Object.keys(inputs.routeSources).length > 0) {
 		lines.push(
 			`Routes: ${Object.entries(inputs.routeSources)
 				.map(([role, source]) => `${role} ${source}`)
@@ -470,8 +470,8 @@ function settingsChangePolicy(inputs: SessionPromptInputs, autonomyLevel: string
 		turnAllowsTool(inputs.turnConstraints, "configure_pancode")
 	)
 		return inputs.headless === true || inputs.turnConstraints?.readOnly === true
-			? 'To change a PanCode setting or add a connection, call gateway(op="call", capability="configure_pancode") with action="preview". This session cannot apply it: show the operator the returned diff and steps. Never run pancode configure, connections or auth commands yourself.'
-			: 'To change a PanCode setting or add a connection, call gateway(op="call", capability="configure_pancode") with action="preview", then apply the returned proposal id. The operator approves the exact diff on a card, and a stale or refused proposal changes nothing. Never run pancode configure, connections or auth commands yourself.';
+			? 'To change a PanCode setting, route or connection, call gateway(op="call", capability="configure_pancode") with action="preview". This session cannot apply persistent edits: show the operator the returned diff and steps. Never run pancode configure, routes, connections or auth commands yourself.'
+			: 'To change a PanCode setting, route or connection, call gateway(op="call", capability="configure_pancode") (session/thread routes apply live; project/user edits preview then apply on an operator approval card). Never run pancode configure, routes, connections or auth commands yourself.';
 	return "Changing a setting is the operator's step: name the /settings area or the pancode configure command that changes it.";
 }
 
