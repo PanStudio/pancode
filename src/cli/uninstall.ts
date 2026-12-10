@@ -1228,20 +1228,50 @@ function markedPathBlock(text: ReadonlyArray<string>, binDirs: ReadonlyArray<str
 }
 
 /**
- * Remove the marked block and the blank line install.sh put before it. True when the file changed.
- * The edit is byte-exact (latin1 maps each byte to one code unit, so bytes outside the block,
- * valid UTF-8 or not, are written back unchanged), and lands by renaming a synced copy over
- * the resolved file: a full disk or a kill leaves the original as it was.
+ * The block `install.sh` appends to bash and zsh startup files with PanTerm (`panterm_folder_block`), so a plain
+ * shell in a PanTerm pane reports its folder at every prompt. Removed only while every line is as written.
  */
-function removePathBlock(file: string, binDir: string): boolean {
+const PANTERM_FOLDER_BLOCK = [
+	"# >>> pancode: PanTerm folder report >>>",
+	`if [ -n "\${PANTERM_PANE:-}" ]; then`,
+	`\t__pancode_panterm_folder() { printf '\\033]7;kitty-shell-cwd://%s%s\\033\\\\' "\${HOSTNAME:-\${HOST:-}}" "$PWD"; }`,
+	`\tif [ -n "\${ZSH_VERSION:-}" ]; then`,
+	"\t\tautoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_panterm_folder",
+	`\telif [ -n "\${BASH_VERSION:-}" ]; then`,
+	`\t\tcase ";\${PROMPT_COMMAND:-};" in`,
+	'\t\t\t*";__pancode_panterm_folder;"*) ;;',
+	`\t\t\t*) PROMPT_COMMAND="__pancode_panterm_folder\${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;`,
+	"\t\tesac",
+	"\tfi",
+	"fi",
+	"# <<< pancode: PanTerm folder report <<<",
+] as const;
+
+/** The 0-based index of the PanTerm folder block's first line, when the whole block is still exactly as written. */
+function markedFolderBlock(text: ReadonlyArray<string>): number | null {
+	const index = text.indexOf(PANTERM_FOLDER_BLOCK[0]);
+	if (index < 0) return null;
+	return PANTERM_FOLDER_BLOCK.every((line, at) => text[index + at] === line) ? index : null;
+}
+
+/**
+ * Remove a marked block, `length` lines from the index `locate` finds, and the blank line install.sh put before it.
+ * True when the file changed. The edit is byte-exact (latin1 maps each byte to one code unit, so bytes outside the
+ * block, valid UTF-8 or not, are written back unchanged), and lands by renaming a synced copy over the resolved file:
+ * a full disk or a kill leaves the original as it was.
+ */
+function removeMarkedBlock(
+	file: string,
+	length: number,
+	locate: (text: ReadonlyArray<string>) => number | null,
+): boolean {
 	const real = realpathSync(file);
 	const original = readFileSync(real);
 	const text = original.toString("latin1").split("\n");
-	const binDirs = candidateBinDirs(binDir).map((dir) => Buffer.from(dir, "utf8").toString("latin1"));
-	const index = markedPathBlock(text, binDirs);
+	const index = locate(text);
 	if (index === null) return false;
 	const start = index > 0 && text[index - 1] === "" ? index - 1 : index;
-	text.splice(start, index + 2 - start);
+	text.splice(start, index + length - start);
 	const stat = statSync(real);
 	const temp = join(dirname(real), `.${basename(real)}.pancode-${process.pid}.tmp`);
 	let fd: number | null = null;
@@ -1263,6 +1293,11 @@ function removePathBlock(file: string, binDir: string): boolean {
 	return true;
 }
 
+function removePathBlock(file: string, binDir: string): boolean {
+	const binDirs = candidateBinDirs(binDir).map((dir) => Buffer.from(dir, "utf8").toString("latin1"));
+	return removeMarkedBlock(file, 2, (text) => markedPathBlock(text, binDirs));
+}
+
 /** What else lives in the launcher's directory, the installation's own launcher files aside. */
 function otherBinEntries(
 	binDir: string,
@@ -1282,7 +1317,16 @@ function sharedBinReason(launcher: string): string {
 	return `other programs in ${shortenPath(dirname(launcher))} rely on it`;
 }
 
-function detectShellRcEdits(binDir: string): Array<{ file: string; lines: number[]; block: boolean }> {
+interface ShellRcEdits {
+	file: string;
+	lines: number[];
+	/** Holds the PATH block install.sh wrote. */
+	block: boolean;
+	/** Holds the PanTerm folder block install.sh wrote. */
+	folderBlock: boolean;
+}
+
+function detectShellRcEdits(binDir: string): ShellRcEdits[] {
 	const home = homedir();
 	const zdotdir = process.env.ZDOTDIR?.trim();
 	const xdgConfig = process.env.XDG_CONFIG_HOME?.trim();
@@ -1296,7 +1340,7 @@ function detectShellRcEdits(binDir: string): Array<{ file: string; lines: number
 		...(xdgConfig && isAbsolute(xdgConfig) ? [join(xdgConfig, "fish", "config.fish")] : []),
 	];
 	const binDirs = candidateBinDirs(binDir);
-	const results: Array<{ file: string; lines: number[]; block: boolean }> = [];
+	const results: ShellRcEdits[] = [];
 	const seen = new Set<string>();
 	for (const file of new Set(candidates)) {
 		try {
@@ -1306,8 +1350,10 @@ function detectShellRcEdits(binDir: string): Array<{ file: string; lines: number
 			const content = readFileSync(real, "utf8");
 			const text = content.split("\n");
 			const block = markedPathBlock(text, binDirs);
+			const folder = markedFolderBlock(text);
 			const lines = text.flatMap((line, index) => {
 				if (index === block || index === (block ?? -2) + 1) return [];
+				if (folder !== null && index >= folder && index < folder + PANTERM_FOLDER_BLOCK.length) return [];
 				if (
 					line.includes("pancode") ||
 					line.includes("PANCODE") ||
@@ -1316,7 +1362,8 @@ function detectShellRcEdits(binDir: string): Array<{ file: string; lines: number
 					return [index + 1];
 				return [];
 			});
-			if (lines.length || block !== null) results.push({ file, lines, block: block !== null });
+			if (lines.length || block !== null || folder !== null)
+				results.push({ file, lines, block: block !== null, folderBlock: folder !== null });
 		} catch {
 			// Absent or unreadable says nothing to report.
 		}
@@ -1681,7 +1728,18 @@ function planUninstall(
 			status: removePathBlocks ? "remove" : "skip",
 			detail: removePathBlocks ? "the user PATH entry install.ps1 added" : pathBlockKept,
 		});
-	for (const { file, lines, block } of shellEdits) {
+	// The prompt hook serves PanTerm panes running this PanCode, so it goes with the launcher.
+	const removeFolderBlocks = !args.keepBinary && launcher.kind !== "keep";
+	for (const { file, lines, block, folderBlock } of shellEdits) {
+		if (folderBlock)
+			items.push({
+				label: "PanTerm folder report",
+				path: file,
+				status: removeFolderBlocks ? "remove" : "skip",
+				detail: removeFolderBlocks
+					? `the lines from "${PANTERM_FOLDER_BLOCK[0]}" to "${PANTERM_FOLDER_BLOCK[PANTERM_FOLDER_BLOCK.length - 1]}"`
+					: "kept with the launcher",
+			});
 		if (block)
 			items.push({
 				label: "PATH block",
@@ -1716,6 +1774,7 @@ function planUninstall(
 		items,
 		keepGuiState,
 		removePathBlocks,
+		removeFolderBlocks,
 		windowsPathEntry,
 	};
 }
@@ -1831,6 +1890,7 @@ export async function runUninstallCommand(
 		items,
 		keepGuiState,
 		removePathBlocks,
+		removeFolderBlocks,
 		windowsPathEntry,
 	} = planUninstall(args, dirs, installation, web, wslComponent, deps.platform);
 
@@ -2060,6 +2120,23 @@ export async function runUninstallCommand(
 				} catch (error) {
 					stayed.add(`PATH block|${file}`);
 					kept.push(`PATH block: ${shortenPath(file)} (${error instanceof Error ? error.message : String(error)})`);
+				}
+			}
+		if (removeFolderBlocks && keptToRerun.length === 0 && failures.length === 0)
+			for (const { file, folderBlock } of shellEdits) {
+				if (!folderBlock) continue;
+				try {
+					if (removeMarkedBlock(file, PANTERM_FOLDER_BLOCK.length, markedFolderBlock))
+						presenter.completedStep(`Removed the PanTerm folder report from ${shortenPath(file)}`);
+					else {
+						stayed.add(`PanTerm folder report|${file}`);
+						kept.push(`PanTerm folder report: ${shortenPath(file)} (it changed since the listing, so it was left alone)`);
+					}
+				} catch (error) {
+					stayed.add(`PanTerm folder report|${file}`);
+					kept.push(
+						`PanTerm folder report: ${shortenPath(file)} (${error instanceof Error ? error.message : String(error)})`,
+					);
 				}
 			}
 

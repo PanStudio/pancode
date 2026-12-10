@@ -524,6 +524,54 @@ report_path() {
 	printf '  To add it: %s   (and to %s to keep it, or rerun with --modify-path)\n' "$(path_line)" "$rc" >&2
 }
 
+# The block a bash or zsh startup file gets with PanTerm: a plain shell in a PanTerm pane reports its folder by
+# OSC 7 at every prompt, so PanTerm lists it (Windows PanTerm cannot see into WSL) and a folder an exited PanCode
+# reported does not outlive it. It does nothing outside PanTerm, and pancode uninstall removes it while unchanged.
+panterm_folder_block() {
+	cat <<'EOF'
+# >>> pancode: PanTerm folder report >>>
+if [ -n "${PANTERM_PANE:-}" ]; then
+	__pancode_panterm_folder() { printf '\033]7;kitty-shell-cwd://%s%s\033\\' "${HOSTNAME:-${HOST:-}}" "$PWD"; }
+	if [ -n "${ZSH_VERSION:-}" ]; then
+		autoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_panterm_folder
+	elif [ -n "${BASH_VERSION:-}" ]; then
+		case ";${PROMPT_COMMAND:-};" in
+			*";__pancode_panterm_folder;"*) ;;
+			*) PROMPT_COMMAND="__pancode_panterm_folder${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
+		esac
+	fi
+fi
+# <<< pancode: PanTerm folder report <<<
+EOF
+}
+
+# ~/.bashrc and ${ZDOTDIR:-~}/.zshrc: the login shell's, and the other one only when it already exists.
+panterm_folder_rc_files() {
+	case "${ZDOTDIR:-}" in
+		/*) pt_zshrc="${ZDOTDIR%/}/.zshrc" ;;
+		*) pt_zshrc="$HOME/.zshrc" ;;
+	esac
+	pt_login="$(basename "${SHELL:-sh}")"
+	if [ "$pt_login" = bash ] || [ -f "$HOME/.bashrc" ]; then printf '%s\n' "$HOME/.bashrc"; fi
+	if [ "$pt_login" = zsh ] || [ -f "$pt_zshrc" ]; then printf '%s\n' "$pt_zshrc"; fi
+}
+
+# Only with PanTerm on this host, and only where the PATH line may go (--no-modify-path keeps every startup file as it is).
+add_panterm_folder_report() {
+	[ "$panterm_changed" = 1 ] || [ "$panterm_reused" = 1 ] || return 0
+	should_modify_path || return 0
+	panterm_folder_rc_files | while IFS= read -r pt_rc; do
+		if [ -f "$pt_rc" ] && grep -qxF '# >>> pancode: PanTerm folder report >>>' "$pt_rc"; then
+			continue
+		fi
+		if mkdir -p "$(dirname "$pt_rc")" && { printf '\n'; panterm_folder_block; } >>"$pt_rc"; then
+			ok "PanTerm panes report a shell's folder; added the prompt hook to $pt_rc"
+		else
+			warn "could not add the PanTerm prompt hook to $pt_rc"
+		fi
+	done
+}
+
 warn_about_shadowing_pancode() {
 	found="$(command -v pancode 2>/dev/null || true)"
 	[ -n "$found" ] || return 0
@@ -1913,6 +1961,8 @@ main() {
 		log "would write $launcher and $install_root/install.json, then run: $launcher upgrade --post-install"
 		if [ "$panterm_mode" = none ]; then
 			log "PanCode will open in your terminal"
+		elif should_modify_path; then
+			log "would add the PanTerm prompt hook to $(panterm_folder_rc_files | tr '\n' ' ')"
 		fi
 		# The same prefix checks as a real run, so a dry run that passes names no blocker the install then hits.
 		check_writable_dir "install dir" "$install_root" "--install-dir or PANCODE_INSTALL_DIR"
@@ -2057,6 +2107,7 @@ main() {
 		PANCODE_BUNDLE="${bundle_arg:+$bundle_file}" PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
 	fi
 	install_panterm
+	add_panterm_folder_report
 	offer_gui
 	warn_about_shadowing_pancode
 	release_install_lock
