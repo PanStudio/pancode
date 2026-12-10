@@ -175,11 +175,13 @@ export function resolveSafetyJudgeConfig(
 	const judge = settings.safety.judge;
 	const resolution = routeOf(settings, "judge");
 	const first = resolution.targets[0];
+	const main = first === undefined && resolution.status === "unrouted" ? mainRoute(settings) : null;
+	// The main fallback carries no thinking level: the judge asks at its own, inside its small output cap.
 	const route =
 		first !== undefined
 			? targetWithDefaultModel(settings, first)
-			: resolution.status === "unrouted"
-				? mainRoute(settings)
+			: main !== null
+				? { ...main, thinkingLevel: null }
 				: null;
 	return {
 		enabled: judge.enabled && resolution.status !== "off",

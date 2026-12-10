@@ -8,13 +8,14 @@
  *
  * PanCode sends to a model a probe saw absent or loading, since the gateway loads it on request; a residency guard
  * that answers 409 `model_not_resident:` or 503 `residency_unknown`, or a gateway rejecting an unknown model
- * (`isColdRouteFailure`), is walked through one chain walker (`walkSideRouteChain`). When `targets` has another
- * usable entry (explicit fallback chain, or implicit `main` for waited-on roles `judge` and `compaction`), the walker
- * announces one `route-fallback` notice with the step text and tries it. When no target remains, the role stops loudly
- * on that slot until a residency probe reports the model resident, and resumes with one notice. No role changes route
- * in silence.
+ * (`isColdRouteFailure`), is walked through one chain walker (`walkSideRouteChain`), and so is a target that could not
+ * take the call at all (`isRouteFailure`: unreachable, refusing the caller, or refused by PanCode). When `targets` has
+ * another usable entry (explicit fallback chain, or implicit `main` for waited-on roles `judge` and `compaction`), the
+ * walker announces one `route-fallback` notice with the step text and tries it. When no target remains, a cold role
+ * stops loudly on that slot until a residency probe reports the model resident, and resumes with one notice. No role
+ * changes route in silence.
  */
-import { isColdRouteFailure, markColdRouteFailure } from "../../core/call-failure.js";
+import { isColdRouteFailure, isRouteFailure, markColdRouteFailure } from "../../core/call-failure.js";
 import {
 	type RouteSettingsView,
 	type RouteUnusable,
@@ -243,7 +244,8 @@ export function resolveSideRoute(
 			resolution = {
 				...resolution,
 				status: "routed",
-				targets: [main],
+				// The role named no thinking level, so it keeps its own instead of taking main's.
+				targets: [{ ...main, thinkingLevel: null }],
 				steps: [...resolution.steps, { ...origin, target: "main", skipped: null, implicit: true }],
 			};
 		}
@@ -271,19 +273,36 @@ export function resolveSideRoute(
 		};
 	});
 	if (options.announce !== false) {
-		if (resolution.status === "off" || resolution.status === "unrouted") {
-			const message = explanation.join("\n");
-			const key = `${resolution.status}\u0000${message}`;
+		const inactive = resolution.status === "off" || resolution.status === "unrouted";
+		const [head] = targets;
+		// Every route the role was given was passed over and it runs on main instead: a route change, said once.
+		const mainInstead =
+			head?.implicit === true && targets.length === 1 && resolution.steps.some((step) => step.skipped !== null)
+				? head
+				: null;
+		if (inactive || mainInstead !== null) {
+			const message =
+				mainInstead === null
+					? explanation.join("\n")
+					: [
+							`${ROLE_NAMES[role]} falls back to the main route ${formatRouteTarget(mainInstead.target)}:`,
+							...explanation.slice(1),
+						].join("\n");
+			const key = `${mainInstead === null ? resolution.status : "main"}\u0000${message}`;
 			if (announcedInactive.get(role) !== key) {
 				announcedInactive.set(role, key);
+				const connectionId = mainInstead?.target.connection;
 				emitColdRouteNotice(
 					{
-						kind: "route-stopped",
+						kind: mainInstead === null ? "route-stopped" : "route-fallback",
 						level: resolution.status === "off" ? "info" : "warning",
 						message,
-						connectionId: "none",
-						runtimeId: "none",
-						model: "none",
+						connectionId: connectionId ?? "none",
+						runtimeId:
+							connectionId === undefined
+								? "none"
+								: (settings.connections.find((entry) => entry.id === connectionId)?.runtime ?? "unknown"),
+						model: mainInstead === null ? "none" : (mainInstead.model ?? "default"),
 					},
 					options.bus ?? undefined,
 				);
@@ -379,6 +398,36 @@ export function refuseStoppedSlot(providers: ColdRouteProviders, connectionId: s
 	throw markColdRouteFailure(new Error(stopped.cause));
 }
 
+/** Announce once, per slot, session, role and next target, that `role` moves on from a slot that failed it. */
+function announceFallback(input: {
+	providers: Pick<ProvidersContract, "list">;
+	role: SideRoleId;
+	connectionId: string;
+	modelId: string;
+	sessionId?: string | null | undefined;
+	target: string;
+	stepText?: string | undefined;
+	cause: string;
+	bus?: Pick<TelemetryHub, "emit"> | null | undefined;
+}): void {
+	const { role, connectionId, modelId, target } = input;
+	const announced = `${slotKey(connectionId, modelId)}\u0000${input.sessionId ?? ""}\u0000${role}\u0000${target}`;
+	if (announcedFallbacks.has(announced)) return;
+	announcedFallbacks.add(announced);
+	const stepSuffix = input.stepText ? ` [${input.stepText}]` : "";
+	emitColdRouteNotice(
+		{
+			kind: "route-fallback",
+			level: "warning",
+			message: `${ROLE_NAMES[role]} falls back from ${connectionId}/${modelId} to ${target}${stepSuffix}: ${input.cause}.`,
+			connectionId,
+			runtimeId: runtimeIdFor(input.providers, connectionId),
+			model: modelId,
+		},
+		input.bus ?? undefined,
+	);
+}
+
 /**
  * Decide and announce what `role` does about a failed cold slot. When another target exists in the chain
  * (`hasNextTarget`, or `RoleSpec.fallsBackToMain` by default), emits one `route-fallback` notice naming the step and
@@ -409,23 +458,17 @@ export function coldRouteDecision(input: {
 	const slot = `${connectionId}/${modelId}`;
 	const canFallback = input.hasNextTarget ?? sideRoleSpec(role).fallsBackToMain;
 	if (canFallback) {
-		const target = input.fallbackTo ?? "next target";
-		const announced = `${key}\u0000${input.sessionId ?? ""}\u0000${role}\u0000${target}`;
-		if (!announcedFallbacks.has(announced)) {
-			announcedFallbacks.add(announced);
-			const stepSuffix = input.stepText ? ` [${input.stepText}]` : "";
-			emitColdRouteNotice(
-				{
-					kind: "route-fallback",
-					level: "warning",
-					message: `${name} falls back from ${slot} to ${target}${stepSuffix}: ${cause}.`,
-					connectionId,
-					runtimeId,
-					model: modelId,
-				},
-				input.bus ?? undefined,
-			);
-		}
+		announceFallback({
+			providers: input.providers,
+			role,
+			connectionId,
+			modelId,
+			sessionId: input.sessionId,
+			target: input.fallbackTo ?? "next target",
+			stepText: input.stepText,
+			cause,
+			bus: input.bus,
+		});
 		return "fallback";
 	}
 	let stopped = stoppedSlots.get(key);
@@ -457,28 +500,33 @@ export interface WalkSideRouteOptions<T> {
 	readonly sessionId?: string | null;
 	readonly signal?: AbortSignal;
 	readonly bus?: Pick<TelemetryHub, "emit"> | null;
-	/** Execute one target in the chain; throw a cold failure (or an error matched by `extraAdvanceReason`) to advance. */
+	/** Execute one target in the chain; a cold or route failure (or an error `extraAdvanceReason` matches) advances. */
 	readonly run: (entry: ResolvedSideTarget, meta: { isFallback: boolean; previous?: ResolvedSideTarget }) => Promise<T>;
 	/**
-	 * Optional extra advance predicate beyond `isColdRouteFailure` (for example compaction window overflow).
+	 * Optional extra advance predicate beyond `isColdRouteFailure` and `isRouteFailure` (for example compaction window
+	 * overflow).
 	 * Returning a non-null reason string advances to the next accepted target and announces `route-fallback`.
 	 */
 	readonly extraAdvanceReason?: (error: unknown, entry: ResolvedSideTarget) => string | null;
-	/** Optional filter for candidate fallback targets (for example compaction requiring a larger context window). */
+	/**
+	 * Optional filter for candidate fallback targets (for example compaction requiring a larger context window).
+	 * `unreachable` says the previous target could not take the call at all, cold or failed.
+	 */
 	readonly acceptNext?: (
 		next: ResolvedSideTarget,
 		previous: ResolvedSideTarget,
 		error: unknown,
-		cold: boolean,
+		unreachable: boolean,
 	) => boolean | Promise<boolean>;
 	/** Invoked immediately before trying a fallback target. */
 	readonly onFallback?: (next: ResolvedSideTarget, previous: ResolvedSideTarget, reason: string) => void;
 }
 
 /**
- * Walk `resolution.targets` in order. On a failure `isColdRouteFailure` classifies (or `extraAdvanceReason` matches),
- * advance to the next accepted entry of `targets` and emit one `route-fallback` notice with its step text. When no
- * entry remains on a cold failure, stop the role loudly on that slot via `coldRouteDecision` and rethrow.
+ * Walk `resolution.targets` in order. On a failure `isColdRouteFailure` or `isRouteFailure` classifies (or
+ * `extraAdvanceReason` matches), advance to the next accepted entry of `targets` and emit one `route-fallback` notice
+ * with its step text. When no entry remains on a cold failure, stop the role loudly on that slot via
+ * `coldRouteDecision` and rethrow; any other failure with no entry left is rethrown as it is.
  */
 export async function walkSideRouteChain<T>(options: WalkSideRouteOptions<T>): Promise<T> {
 	const { providers, role, resolution, sessionId, signal, bus } = options;
@@ -498,13 +546,15 @@ export async function walkSideRouteChain<T>(options: WalkSideRouteOptions<T>): P
 		} catch (error) {
 			if (signal?.aborted) throw error;
 			const cold = isColdRouteFailure(error);
-			const extraReason = cold ? null : (options.extraAdvanceReason?.(error, entry) ?? null);
-			if (!cold && extraReason === null) throw error;
+			const unreachable = cold || isRouteFailure(error);
+			const extraReason = unreachable ? null : (options.extraAdvanceReason?.(error, entry) ?? null);
+			if (!unreachable && extraReason === null) throw error;
 
 			let nextIndex = -1;
 			for (let candidateIndex = index + 1; candidateIndex < targets.length; candidateIndex += 1) {
 				const candidate = targets[candidateIndex] as ResolvedSideTarget;
-				const accepted = options.acceptNext === undefined ? true : await options.acceptNext(candidate, entry, error, cold);
+				const accepted =
+					options.acceptNext === undefined ? true : await options.acceptNext(candidate, entry, error, unreachable);
 				if (accepted) {
 					nextIndex = candidateIndex;
 					break;
@@ -513,34 +563,19 @@ export async function walkSideRouteChain<T>(options: WalkSideRouteOptions<T>): P
 
 			if (nextIndex !== -1) {
 				const next = targets[nextIndex] as ResolvedSideTarget;
-				const nextLabel = `${next.target.connection}/${next.model ?? "default"}`;
-				if (cold) {
-					coldRouteDecision({
-						providers,
-						role,
-						connectionId: entry.target.connection,
-						modelId: wireModel,
-						error,
-						...(sessionId !== undefined ? { sessionId } : {}),
-						fallbackTo: nextLabel,
-						stepText: next.stepText,
-						hasNextTarget: true,
-						...(bus !== undefined ? { bus } : {}),
-					});
-				} else {
-					emitColdRouteNotice(
-						{
-							kind: "route-fallback",
-							level: "warning",
-							message: `${ROLE_NAMES[role]} falls back from ${entry.target.connection}/${wireModel} to ${nextLabel} [${next.stepText}]: ${extraReason}.`,
-							connectionId: entry.target.connection,
-							runtimeId: runtimeIdFor(providers, entry.target.connection),
-							model: wireModel,
-						},
-						bus ?? undefined,
-					);
-				}
-				options.onFallback?.(next, entry, cold ? coldCause(error) : (extraReason ?? "fallback"));
+				const cause = extraReason ?? coldCause(error);
+				announceFallback({
+					providers,
+					role,
+					connectionId: entry.target.connection,
+					modelId: wireModel,
+					sessionId,
+					target: `${next.target.connection}/${next.model ?? "default"}`,
+					stepText: next.stepText,
+					cause,
+					bus,
+				});
+				options.onFallback?.(next, entry, cause);
 				previous = entry;
 				index = nextIndex;
 				continue;
