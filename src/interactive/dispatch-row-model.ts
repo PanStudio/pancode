@@ -19,11 +19,12 @@ import type { TelemetrySnapshot } from "../domains/telemetry/index.js";
 import type { WorkerAction, WorkerProgressSnapshot } from "../domains/telemetry/worker-progress.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { builtinToolClass } from "../tools/presentation.js";
 import type { FleetPlanRunView } from "./fleet-plan-runs.js";
 import type { RouteFirstOutput } from "./footer/silence-note.js";
 import type { CommitPlacement } from "./renderers/worker-answer.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
-import { fitUnits, functionText, GLYPH, pancodeTheme, spinnerFrame, toolFunction } from "./theme/index.js";
+import { fitUnits, GLYPH, pancodeTheme, spinnerFrame, toolCategory, verbText } from "./theme/index.js";
 import { finishedActionFault, workerActionParts } from "./worker-activity.js";
 
 export type DispatchBoardStatus = TelemetryRunSummary["status"];
@@ -270,13 +271,12 @@ interface AgentAudiencePresentation {
 
 /**
  * Visual treatment for a run PanCode started for itself: the sub-process glyph in
- * the subordinate orange tone for shadow and internal harness
- * machinery. Returns null for base/custom agents, which the operator asked for
+ * the dispatch tone for shadow and internal harness machinery. Returns null for base/custom agents, which the operator asked for
  * directly and which therefore render like any other row.
  */
 function agentAudiencePresentation(row: Pick<DispatchBoardRow, "agentAudience">): AgentAudiencePresentation | null {
-	if (row.agentAudience === "shadow") return { glyph: GLYPH.subProcess, token: "shadowDispatchAction" };
-	if (row.agentAudience === "internal") return { glyph: GLYPH.subProcess, token: "shadowDispatchAction" };
+	if (row.agentAudience === "shadow" || row.agentAudience === "internal")
+		return { glyph: GLYPH.subProcess, token: "verbDispatch" };
 	return null;
 }
 
@@ -356,7 +356,7 @@ export function dispatchStatusPresentation(
 				glyph: options.tick !== undefined ? spinnerFrame(options.tick, true) : GLYPH.running,
 				label: "running",
 				glyphToken: "activity",
-				token: "dispatchAction",
+				token: "verbDispatch",
 			};
 		case "cancelling":
 			// The card and the strip say canceling while the process exits, so the board's status cell does too.
@@ -474,7 +474,11 @@ function displayActionTool(tool: string | null): string | null {
 export function actionPhrase(action: WorkerAction, tense: "running" | "finished"): string {
 	const theme = pancodeTheme();
 	const parts = workerActionParts(action, tense);
-	const verb = functionText(theme, toolFunction(action.tool), sanitizeCallTargetText(parts.verb));
+	const verb = verbText(
+		theme,
+		toolCategory(action.tool, builtinToolClass(action.tool)),
+		sanitizeCallTargetText(parts.verb),
+	);
 	const object = parts.object.length === 0 ? "" : theme.fg("toolTarget", ` ${sanitizeCallTargetText(parts.object)}`);
 	const toolLabel = displayActionTool(parts.tool);
 	const tool = toolLabel === null ? "" : theme.fg("toolCapability", ` (${toolLabel})`);
