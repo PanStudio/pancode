@@ -47,6 +47,8 @@ interface MemoryPromptReaderOptions {
 	selection?: Pick<MemoryPromptOptions, "scopes" | "tokenBudget" | "maxItems">;
 	/** Source seam for deterministic read-count tests; production reads the real bounded store. */
 	readStore?: typeof readMemoryStoreSnapshot;
+	/** Clock seam for deterministic `expiresAt` withdrawal checks. */
+	now?: () => Date;
 	/**
 	 * The session's delivery gate (DESIGN 4.4). `off` leaves the section empty; a record the gate refuses at load is
 	 * left out and the selection fills its place. Without it every eligible record may be selected, as before.
@@ -141,7 +143,7 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 		}
 	};
 	const readStore = options.readStore ?? readMemoryStoreSnapshot;
-	let frame: { key: string; section: string } | null = null;
+	let frame: { key: string; section: string; nextExpiryMs: number | null } | null = null;
 	let selected: {
 		key: string;
 		section: string;
@@ -163,9 +165,18 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 		return { dataDir, activeRepository, authority, frameKey: JSON.stringify([request.turnId, authority]) };
 	};
 	const read = (request: MemoryPromptRequest): string => {
+		const now = options.now?.() ?? new Date();
+		const nowMs = now.getTime();
 		const { dataDir, activeRepository, authority, frameKey } = authorityOf(request);
-		if (request.turnId !== null && frame?.key === frameKey) return frame.section;
+		if (
+			request.turnId !== null &&
+			frame?.key === frameKey &&
+			(frame.nextExpiryMs === null || nowMs < frame.nextExpiryMs)
+		) {
+			return frame.section;
+		}
 		let section = "";
+		let nextExpiryMs: number | null = null;
 		try {
 			const mode = options.delivery?.mode() ?? "decision";
 			if (!deliveryOpens(mode, "section")) {
@@ -177,7 +188,7 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 						repository: activeRepository?.key ?? null,
 						runtime: request.runtimeId,
 						model: request.modelId,
-						preparedAt: new Date().toISOString(),
+						preparedAt: now.toISOString(),
 						submittedAt: null,
 						section,
 						tokenBudget: selection.tokenBudget ?? MEMORY_PROMPT_DEFAULT_TOKEN_BUDGET,
@@ -187,10 +198,22 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 					/* Inspection cannot change which facts the prompt carries. */
 				}
 				selected = null;
-				frame = request.turnId === null ? null : Object.freeze({ key: frameKey, section });
+				frame = request.turnId === null ? null : Object.freeze({ key: frameKey, section, nextExpiryMs: null });
 				return section;
 			}
 			const snapshot = readStore(dataDir);
+			const carried = snapshot.records.filter(sectionCarries);
+			// Expiry is time-based standing: key the selection on already-expired ids and the next expiry instant so a
+			// record that expires without a store write is withdrawn at the next turn (design 4.8).
+			const expiredIds: string[] = [];
+			for (const record of carried) {
+				if (record.expiresAt === undefined) continue;
+				const expMs = Date.parse(record.expiresAt);
+				if (!Number.isFinite(expMs)) continue;
+				if (expMs <= nowMs) expiredIds.push(record.id);
+				else if (nextExpiryMs === null || expMs < nextExpiryMs) nextExpiryMs = expMs;
+			}
+			expiredIds.sort();
 			const relevance = {
 				taskText: request.taskText,
 				activePaths: [...request.activePaths],
@@ -205,6 +228,8 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 					relevance,
 					demoted === null ? null : [...demoted].sort(),
 					MEMORY_RELEVANCE_VERSION,
+					expiredIds,
+					nextExpiryMs,
 				]),
 			);
 			if (selected?.key === key) section = selected.section;
@@ -212,7 +237,6 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 				// The section carries lessons with command evidence or an operator's approval, and none the delivery
 				// check refuses. A refusal leaves the record out and the selection runs again without it.
 				const refused = new Set<string>();
-				const carried = snapshot.records.filter(sectionCarries);
 				const checkLesson = checkLessonTest(request.cwd);
 				const choose = () =>
 					inspectMemoryPromptSelection(
@@ -221,6 +245,7 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 							...selection,
 							activeRepository,
 							activeRuntime: { kind: "runtime", key: request.runtimeId },
+							now,
 							...(demoted === null ? {} : { relevance, gate: { demoted, checkLesson } }),
 						},
 					);
@@ -259,7 +284,7 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 					repository: activeRepository?.key ?? null,
 					runtime: request.runtimeId,
 					model: request.modelId,
-					preparedAt: new Date().toISOString(),
+					preparedAt: now.toISOString(),
 					submittedAt: null,
 					section,
 					tokenBudget: selection.tokenBudget ?? MEMORY_PROMPT_DEFAULT_TOKEN_BUDGET,
@@ -273,7 +298,7 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 			// A failed fresh read revokes old approved content, including its cache.
 			selected = null;
 		}
-		frame = request.turnId === null ? null : Object.freeze({ key: frameKey, section });
+		frame = request.turnId === null ? null : Object.freeze({ key: frameKey, section, nextExpiryMs });
 		return section;
 	};
 	return read;

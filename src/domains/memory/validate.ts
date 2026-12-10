@@ -89,7 +89,6 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 			"expiresAt",
 			"regressions",
 			"approved",
-			"rejectedAt",
 			"repository",
 			"runtime",
 			"agent",
@@ -133,7 +132,6 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 	const expiresAt = readOptionalIsoString(value, `${path}.expiresAt`, issues);
 	const regressions = readOptionalStringArray(value, `${path}.regressions`, issues);
 	const approved = readBoolean(value, `${path}.approved`, issues);
-	const rejectedAt = readOptionalIsoString(value, `${path}.rejectedAt`, issues);
 	const repository = readOptionalMemoryRepositoryIdentity(value, `${path}.repository`, issues);
 	const runtime = readOptionalNamedIdentity(value, `${path}.runtime`, "runtime", issues);
 	const agent = readOptionalNamedIdentity(value, `${path}.agent`, "agent", issues);
@@ -145,9 +143,6 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 	const supersedes = readOptionalSupersedes(value, `${path}.supersedes`, issues);
 	const deliveredCount = readOptionalCount(value, `${path}.deliveredCount`, issues);
 	const lastDeliveredAt = readOptionalIsoString(value, `${path}.lastDeliveredAt`, issues);
-	if (approved === true && rejectedAt !== undefined) {
-		issues.push({ path: `${path}.rejectedAt`, message: "approved records must not be rejected" });
-	}
 	if (approved === true && supersedes !== undefined) {
 		issues.push({ path: `${path}.supersedes`, message: "approved records must not carry supersedes" });
 	}
@@ -201,7 +196,6 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 	if (lastVerifiedAt !== undefined) record.lastVerifiedAt = lastVerifiedAt;
 	if (expiresAt !== undefined) record.expiresAt = expiresAt;
 	if (regressions !== undefined) record.regressions = regressions;
-	if (rejectedAt !== undefined) record.rejectedAt = rejectedAt;
 	if (repository !== undefined) record.repository = repository;
 	if (runtime !== undefined) record.runtime = runtime;
 	if (agent !== undefined) record.agent = agent;
