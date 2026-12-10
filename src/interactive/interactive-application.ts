@@ -6,6 +6,7 @@ import { getTerminationCoordinator } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { TuiAltScreen } from "../engine/tui.js";
 import { updateSessionLiveActivity } from "../lib/heartbeat/heartbeat.js";
+import { isPantermControlAvailable } from "../lib/panterm/control.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../session-control/worker-run-results.js";
 import { createAppEditor } from "./application/editor.js";
@@ -33,6 +34,7 @@ import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
+import { createAgentTabs } from "./sidebar-agent-tabs.js";
 import { createAgentNav } from "./sidebar-agents.js";
 import { createGoalNav } from "./sidebar-goals.js";
 import { createSidebarNavController, sidebarThreadUsage } from "./sidebar-nav.js";
@@ -506,8 +508,10 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
 				steer: (runId, text) => deps.dispatch.steer(runId, text),
 				notify: (text) => notify("info", text, "sidebar:agents"),
-				// The terminal host binds here once it lands (L2); until then the tab entries say why they are off.
-				tabs: null,
+				tabs:
+					deps.terminalHost && deps.terminalHost.surfaceUnavailable === null && isPantermControlAvailable()
+						? createAgentTabs(deps.terminalHost, { defaultCwd: () => deps.session?.current()?.cwd ?? process.cwd() })
+						: null,
 			})
 		: null;
 	const sidebarNav = createSidebarNavController({

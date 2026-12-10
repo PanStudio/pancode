@@ -66,6 +66,7 @@ import type {
 import type { ReloadClassesController } from "../../session-control/reload-report.js";
 import type { RunIo } from "../../session-control/slash-command-types.js";
 import type { parseSlashCommand } from "../../session-control/slash-commands.js";
+import type { TerminalHost } from "../../session-control/terminal-host.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
 import type { DispatchBackgroundRegistry } from "../../tools/dispatch-background.js";
@@ -199,6 +200,7 @@ export interface BootSurfaceInput {
 	taskMemoryTier: () => "llm" | "rules";
 	telemetry: TelemetryContract;
 	telemetryRunReaders: TelemetryRunReaderBinder | undefined;
+	terminalHost: TerminalHost;
 	termination: ReturnType<typeof getTerminationCoordinator>;
 	timer: StartupTimer;
 	toolBootstrap: ToolBootstrapHandle;

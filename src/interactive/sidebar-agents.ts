@@ -18,10 +18,9 @@ import type { SidebarGoalActionResult } from "./sidebar-nav.js";
 import type { SidebarAgentsInput, SidebarMenuAction } from "./sidebar-nav-model.js";
 import { clipPlain } from "./sidebar-popup.js";
 
-/** The disabled tab entries' word, and what a row's click says, until the terminal host is bound. */
-const TABS_OFF = "not yet";
-const TABS_OFF_REASON =
-	"Tab control for agents comes with PanTerm's terminal host, which this build does not carry yet.";
+/** The disabled tab entries' word, and what a row's click says, when no PanTerm control channel is bound. */
+const TABS_OFF = "no PanTerm";
+const TABS_OFF_REASON = "Tab control needs PanCode running directly inside PanTerm with its control channel.";
 
 /** An agent a tab verb names; the terminal host resolves it to its PanTerm surface. */
 export interface AgentTabTarget {

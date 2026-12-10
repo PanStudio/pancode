@@ -1095,6 +1095,7 @@ async function runBootRuntime(
 		taskMemoryTier: chatBoot.taskMemoryTier,
 		telemetry,
 		telemetryRunReaders: sessionStart.telemetryRunReaders,
+		terminalHost: tools.terminalHost,
 		termination,
 		timer,
 		toolBootstrap: tools.toolBootstrap,
