@@ -9,7 +9,7 @@ import { detectPancodeRepo } from "../../core/pancode-repo.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { RESERVED_ROUTE_NAMES } from "../../core/routes.js";
-import { pancodeConfigDir } from "../../core/xdg.js";
+import { pancodeConfigDir, pancodeConfigPath } from "../../core/xdg.js";
 import type { LoadSkillsInput, SkillList } from "../hub/skills/loader.js";
 import { mcpSkillReferenceServer } from "../mcp/skills.js";
 import { enabledPluginResourceRoots, withPluginDiscoveryPass } from "../plugins/index.js";
@@ -18,7 +18,14 @@ import { cachedFrontmatterParser, withFrontmatterCache } from "./frontmatter-cac
 import { resolvePackReferences } from "./pack-references.js";
 import { type AgentRecipe, type RecipeSource, recipeIdFromPath } from "./recipe.js";
 import { parseAgentRecipeSchema } from "./recipe-schema.js";
-import { assertAgentSpecPolicy, isShadowAgent, normalizeAgentSpec } from "./spec.js";
+import {
+	type AgentCapabilityClass,
+	type AgentLatencyClass,
+	assertAgentSpecPolicy,
+	isShadowAgent,
+	isUserVisibleAgent,
+	normalizeAgentSpec,
+} from "./spec.js";
 
 /**
  * Reads the skill catalog a recipe binds against. The resources domain owns
@@ -329,4 +336,104 @@ function discoverAgentRecipesInPass(
 		diagnostics,
 	);
 	return mergeRecipes(diagnostics, builtin, ...pluginRecipes, user, project);
+}
+
+export interface AgentRouteMetadata {
+	readonly id: string;
+	readonly wants: AgentLatencyClass;
+	readonly capabilityClass: AgentCapabilityClass;
+	readonly visible: boolean;
+}
+
+function loadRecipeMetadataFromDir(source: RecipeSource): ReadonlyArray<AgentRecipe> {
+	let entries: import("node:fs").Dirent[];
+	try {
+		entries = readdirSync(source.dir, { withFileTypes: true });
+	} catch (err) {
+		const error = err as NodeJS.ErrnoException;
+		if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+		throw err;
+	}
+	const recipes: AgentRecipe[] = [];
+	for (const entry of entries) {
+		if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+		const filepath = path.join(source.dir, entry.name);
+		try {
+			const id = recipeIdFromPath(filepath, source.dir);
+			const { mtimeMs, size } = statSync(filepath);
+			const raw = readFileSync(filepath, "utf8");
+			const { frontmatter, body: rawBody } = parseFrontmatter(
+				raw,
+				filepath,
+				cachedFrontmatterParser(filepath, { mtimeMs, size }),
+			);
+			const body = resolvePackReferences(rawBody, {
+				...(source.rootPath ? { rootPath: source.rootPath } : {}),
+				plugin: source.source === "plugin",
+			});
+			const parsed = parseAgentRecipeSchema({ id, source: source.source, filepath, body, frontmatter });
+			assertAgentSpecPolicy(normalizeAgentSpec(parsed));
+			recipes.push(parsed);
+		} catch (error) {
+			if (source.source === "builtin") throw error;
+			// Invalid custom recipes stay quarantined; route metadata reads are best-effort.
+		}
+	}
+	recipes.sort((left, right) => left.id.localeCompare(right.id));
+	return recipes;
+}
+
+/**
+ * Lightweight synchronous discovery of agent ids, latency classes, capability classes, and visibility directly from
+ * recipe files without loading the agents domain or resolving skill catalogs.
+ */
+export function discoverAgentRouteMetadata(cwd: string | null = null): ReadonlyArray<AgentRouteMetadata> {
+	const dirCwd = cwd ?? process.cwd();
+	const recipes = withPluginDiscoveryPass(() =>
+		withFrontmatterCache(() => {
+			const builtin = loadRecipeMetadataFromDir({
+				dir: path.join(resolvePackageRoot(), "src", "domains", "agents", "builtins"),
+				source: "builtin",
+				cwd: dirCwd,
+			});
+			const pluginRoots =
+				cwd === null
+					? enabledPluginResourceRoots("agents", dirCwd).filter((root) => root.scope === "user")
+					: enabledPluginResourceRoots("agents", cwd);
+			const pluginRecipes = pluginRoots
+				.sort((left, right) => left.source.localeCompare(right.source))
+				.map((root) =>
+					loadRecipeMetadataFromDir({
+						dir: root.path,
+						source: "plugin",
+						rootPath: root.rootPath,
+						cwd: dirCwd,
+						origin: root.source,
+					}),
+				);
+			const user = loadRecipeMetadataFromDir({
+				dir: path.join(pancodeConfigPath(), "agents"),
+				source: "user",
+				cwd: dirCwd,
+			});
+			const project =
+				cwd === null
+					? []
+					: loadRecipeMetadataFromDir({
+							dir: path.join(pancodeProjectRoot(cwd, "agents"), ".pancode", "agents"),
+							source: "project",
+							cwd,
+						});
+			return mergeRecipes([], builtin, ...pluginRecipes, user, project);
+		}),
+	);
+	return recipes.map((recipe) => {
+		const spec = normalizeAgentSpec(recipe);
+		return {
+			id: spec.id,
+			wants: spec.latencyClass,
+			capabilityClass: spec.capabilityClass,
+			visible: isUserVisibleAgent(spec),
+		};
+	});
 }

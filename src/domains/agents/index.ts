@@ -31,6 +31,8 @@ export {
 } from "./playbook.js";
 export type { PlaybookCommandRegistry } from "./playbook-commands.js";
 export { parseAgentRecipeSchema } from "./recipe-schema.js";
+export type { AgentRouteMetadata } from "./registry.js";
+export { discoverAgentRouteMetadata } from "./registry.js";
 export type { OracleResult } from "./result-contract.js";
 export { parseOracleResult } from "./result-contract.js";
 export type { CouncilReport } from "./result-contract-council.js";
