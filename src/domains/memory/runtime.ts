@@ -4,7 +4,8 @@ import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { MemoryDeliveryMode, MemoryLessonsMode } from "../../core/defaults.js";
 import { unboundTelemetrySession } from "../../core/telemetry/producer.js";
-import type { FoldPlannerView } from "../context/fold/pressure.js";
+import type { FoldPlannerView } from "../context/index.js";
+import { foldProjection } from "../context/index.js";
 import type { CommandSegment } from "./command-evidence.js";
 import type { MemoryCommitScope } from "./commit-state.js";
 import type { RetentionStatus } from "./completion-retention.js";
@@ -28,6 +29,7 @@ import type {
 	ObservationStatus,
 } from "./contract.js";
 import { type DistillCluster, declinedDistillSources, distillCluster, nextDistillCluster } from "./distill.js";
+import { readMemoryTombstones } from "./forget.js";
 import type { MemoryGuardian, MemoryGuardianDeps } from "./guardian.js";
 import { createMemoryGuardian } from "./guardian.js";
 import { operatorDecided } from "./guardian-gate.js";
@@ -52,6 +54,11 @@ import { readDemotedMemoryIds } from "./recall-use.js";
 import { memoryStorePath, readMemoryStoreSnapshot } from "./store.js";
 import { TaskMemoryBank } from "./task-bank.js";
 import type { TaskMemoryModelClient } from "./task-memory-policy.js";
+import {
+	TaskMemoryBudgetSkipError,
+	TaskMemoryEndpointBusyError,
+	TaskMemoryEndpointPreemptedError,
+} from "./task-memory-policy.js";
 import type { MemoryRecord, MemoryRepositoryIdentity } from "./types.js";
 
 interface MemoryRuntimeInfrastructure {
@@ -320,6 +327,11 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			if (!client) return null;
 			return client.getDedicatedModelClient?.() ?? null;
 		},
+		bankEntries: () => {
+			const snap = this.bank.snapshot();
+			return [...(snap.status === null ? [] : [snap.status]), ...snap.knowledge, ...snap.procedural];
+		},
+		deleteBankEntry: (id: string) => this.bank.deleteEntry(id),
 	};
 
 	#requireDataDir(): string {
@@ -555,6 +567,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			noteInheritedRestoration: (commitId, citedEntryIds) =>
 				this.#event("restoration-inherited", { commitId, count: citedEntryIds.length }),
 			reset: () => {
+				// Queue any armed task while the outgoing session's scope and arms are still intact.
+				this.queueTaskLessons();
 				original.reset();
 				this.#resetObservations();
 			},
@@ -1088,16 +1102,17 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		if (!infra?.settings().enabled || !dataDir || this.#distillCalls >= DISTILL_CALLS_PER_IDLE) return null;
 		try {
 			const snapshot = readMemoryStoreSnapshot(dataDir);
-			const key = `${snapshot.revision}\u0000${this.#distillTried.size}`;
+			const cwd = this.#cwd(infra);
+			const tombstones = readMemoryTombstones(dataDir);
+			const key = `${snapshot.revision}\u0000${cwd}\u0000${tombstones.size}\u0000${this.#distillTried.size}`;
 			if (this.#distillCandidate?.key !== key) {
-				const cwd = this.#cwd(infra);
 				this.#distillCandidate = {
 					key,
 					cluster: nextDistillCluster(snapshot.records, {
 						repository: canonicalMemoryRepositoryIdentity(cwd),
 						now: new Date(),
 						declined: declinedDistillSources(dataDir),
-						skip: (cluster) => this.#distillTried.has(cluster),
+						skip: (cluster) => this.#distillTried.has(cluster) || tombstones.has(cluster),
 					}),
 				};
 			}

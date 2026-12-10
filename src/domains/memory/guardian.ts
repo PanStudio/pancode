@@ -14,7 +14,7 @@
  * next attended process.
  *
  * Priorities, in order:
- *   1. Prepared observations for a coming fold (`observations`).
+ *   1. Pending maintenance work (`maintenance`), such as replaying saved history candidates.
  *   2. Boundary steps a turn already owes: triggers that yielded to occupancy.
  *   3. Upkeep (`upkeep`): the lesson step over a completed task an evidence arm
  *      armed, the current session's then a closed one's; store hygiene, model

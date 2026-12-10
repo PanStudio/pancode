@@ -14,7 +14,13 @@ import { sha256Hex } from "../../core/hash.js";
 import { memoryRouteJson } from "../../lib/secrets/memory-route.js";
 import { createRedactionTally, redactSecretsPreservingMarkers } from "../../lib/secrets/redact.js";
 import { MEMORY_DISTILL_SYSTEM_PROMPT } from "../prompts/memory-intervention.js";
-import { distillClusterKey, readMemoryDecisions, readMemoryTombstones } from "./forget.js";
+import {
+	distillClusterKey,
+	findBlockingTombstone,
+	isMemoryRecordExpiredByField,
+	readMemoryDecisions,
+	readMemoryTombstones,
+} from "./forget.js";
 import { operatorDecided } from "./guardian-gate.js";
 import { lessonSubject } from "./lesson-evidence.js";
 import { repositoryApplies } from "./operations.js";
@@ -77,7 +83,9 @@ export function nextDistillCluster(
 	},
 ): DistillCluster | null {
 	const spoken = new Set(
-		records.flatMap((record) => (liveProposal(record) ? (record.supersedes ?? []).map((ref) => ref.id) : [])),
+		records.flatMap((record) =>
+			liveProposal(record, options.now) ? (record.supersedes ?? []).map((ref) => ref.id) : [],
+		),
 	);
 	const groups = new Map<string, MemoryRecord[]>();
 	for (const record of records) {
@@ -108,13 +116,18 @@ export function nextDistillCluster(
 }
 
 /**
- * Sources an operator declined to fold: the `supersedes` of every distillation proposal the journal shows rejected or
- * dropped, as `id@revision`. A source that changed since is a different note and may be folded again.
+ * Sources an operator or expiry declined to fold: the `supersedes` of every distillation proposal the journal shows
+ * rejected, dropped or expired (and not since undone), as `id@revision`. A source that changed since may be folded.
  */
 export function declinedDistillSources(dataDir: string): Set<string> {
+	const decisions = readMemoryDecisions(dataDir);
+	const undone = new Set<string>();
+	for (const decision of decisions)
+		if (decision.op === "undo" && decision.undoes !== undefined) undone.add(decision.undoes);
 	const declined = new Set<string>();
-	for (const decision of readMemoryDecisions(dataDir)) {
-		if (decision.op !== "reject" && decision.op !== "drop") continue;
+	for (const decision of decisions) {
+		if (undone.has(decision.id)) continue;
+		if (decision.op !== "reject" && decision.op !== "drop" && decision.op !== "expire") continue;
 		for (const item of decision.items)
 			if (item.before?.provenance?.sourceKind === "distilled")
 				for (const ref of item.before.supersedes ?? []) declined.add(`${ref.id}@${ref.revision}`);
@@ -145,6 +158,8 @@ export async function distillCluster(
 			contradicted: verdicts.filter((item) => item.kind === "contradicted").length,
 		};
 	});
+	if (options.signal.aborted) throw options.signal.reason;
+	const now = options.now ?? new Date();
 	const userPrompt = memoryRouteJson({ notes });
 	const signal = AbortSignal.any([
 		options.signal,
@@ -160,22 +175,32 @@ export async function distillCluster(
 	});
 	// The race below abandons a late completion of an abort-ignoring client; its rejection is already handled there.
 	void completion.catch(() => {});
+	let onAbort: (() => void) | undefined;
 	const aborted = new Promise<never>((_, reject) => {
-		if (signal.aborted) reject(signal.reason);
-		signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+		if (signal.aborted) {
+			reject(signal.reason);
+			return;
+		}
+		onAbort = () => reject(signal.reason);
+		signal.addEventListener("abort", onAbort, { once: true });
 	});
-	const response = await Promise.race([completion, aborted]);
+	let response: Awaited<typeof completion>;
+	try {
+		response = await Promise.race([completion, aborted]);
+	} finally {
+		if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+	}
 	const answer = readDistillAnswer(response.text, ids, cluster.members.map((record) => record.lesson).join("\n"));
 	if ("refused" in answer) return { kind: "declined", why: answer.refused };
 	const dropped = cluster.members.filter((record) => answer.drop.includes(record.id));
-	const proposal = proposalRecord(dropped, answer, client, options.now ?? new Date());
-	const key = distillClusterKey(proposal.supersedes ?? []);
-	if (readMemoryTombstones(dataDir).has(key)) return { kind: "declined", why: "an operator rejected this distillation" };
+	const proposal = proposalRecord(dropped, answer, client, now);
 	const checked = validateMemoryRecord(proposal);
 	if (!checked.valid) return { kind: "declined", why: `invalid proposal: ${checked.issues[0]?.message ?? "unknown"}` };
 	return mutateMemoryRecords<DistillOutcome>(
 		dataDir,
 		(records) => {
+			if (findBlockingTombstone(readMemoryTombstones(dataDir), checked.record) !== null)
+				return { result: { kind: "declined", why: "an operator rejected or forgot this distillation" } };
 			const stale = dropped.find((source) => {
 				const current = records.find((record) => record.id === source.id);
 				return (
@@ -190,7 +215,8 @@ export async function distillCluster(
 			if (
 				records.some(
 					(record) =>
-						record.id === proposal.id || (liveProposal(record) && (record.supersedes ?? []).some((ref) => taken.has(ref.id))),
+						record.id === proposal.id ||
+						(liveProposal(record, now) && (record.supersedes ?? []).some((ref) => taken.has(ref.id))),
 				)
 			)
 				return { result: { kind: "declined", why: "another proposal already names these notes" } };
@@ -206,12 +232,17 @@ function distillable(record: MemoryRecord, now: Date): boolean {
 		!record.approved &&
 		!operatorDecided(record) &&
 		record.provenance?.sourceKind !== "distilled" &&
-		(record.expiresAt === undefined || Date.parse(record.expiresAt) > now.getTime())
+		!isMemoryRecordExpiredByField(record, now)
 	);
 }
 
-function liveProposal(record: MemoryRecord): boolean {
-	return !record.approved && record.provenance?.sourceKind === "distilled" && record.supersedes !== undefined;
+function liveProposal(record: MemoryRecord, now: Date): boolean {
+	return (
+		!record.approved &&
+		record.provenance?.sourceKind === "distilled" &&
+		record.supersedes !== undefined &&
+		!isMemoryRecordExpiredByField(record, now)
+	);
 }
 
 function sourceRevision(record: MemoryRecord): string {
@@ -313,10 +344,11 @@ function readDistillAnswer(
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return { refused: "no JSON object" };
 	const { text, kind, drop } = value as Record<string, unknown>;
 	if (typeof text !== "string" || !Array.isArray(drop)) return { refused: "text or drop missing" };
-	const words = redactSecretsPreservingMarkers(text, createRedactionTally()).replace(/\s+/gu, " ").trim();
+	const tally = createRedactionTally();
+	const words = redactSecretsPreservingMarkers(text, tally).replace(/\s+/gu, " ").trim();
 	if (words.length === 0 || drop.length === 0) return { refused: "the notes do not overlap" };
 	if (words.length > OPERATOR_STATEMENT_MAX_CHARS) return { refused: `longer than ${OPERATOR_STATEMENT_MAX_CHARS}` };
-	if (operatorStatementHoldsSecret(text)) return { refused: "it looks like a secret" };
+	if (tally.count > 0 || operatorStatementHoldsSecret(text)) return { refused: "it looks like a secret" };
 	const leaked = rejectStoredContent(words, reference);
 	if (leaked !== null) return { refused: leaked };
 	const named = [...new Set(drop.filter((id): id is string => typeof id === "string"))];

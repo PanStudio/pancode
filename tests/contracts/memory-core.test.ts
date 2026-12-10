@@ -26,6 +26,7 @@ import { decideBackgroundStep } from "../../src/domains/memory/background-budget
 import { createBackgroundMemoryRouting } from "../../src/domains/memory/background-route.js";
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
 import { createFoldOffers } from "../../src/domains/memory/compaction/offers.js";
+import { distillCluster, nextDistillCluster } from "../../src/domains/memory/distill.js";
 import {
 	forgetKey,
 	forgetMemory,
@@ -2619,5 +2620,271 @@ describe("memory forget primitive (M1)", () => {
 		ok(result.message.includes(b.record.id));
 		strictEqual((await idsOf(dataDir)).length, 2);
 		strictEqual(readMemoryDecisions(dataDir).length, 0);
+	});
+});
+
+describe("memory tiers (M3)", () => {
+	const dirs: string[] = [];
+	const mk = () => {
+		const dir = mkdtempSync(join(tmpdir(), "pancode-memory-tiers-"));
+		dirs.push(dir);
+		return dir;
+	};
+
+	afterEach(() => {
+		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("1. a fix pair arms the step, dispose queues it with no model call, and a second runtime's guardian runs one memory.retain on it", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const stateDir = mk();
+		const dataDir = mk();
+		const repo = realpathSync(mk());
+		writeFileSync(join(repo, "check.mjs"), "process.exit(0);\n");
+		const source = {
+			revision: "rev-fix-1",
+			text: "1. FAILED: node check.mjs\n2. ok: node check.mjs --ok",
+			refs: ["session:s-headless"],
+			succeededCommands: new Set(["node check.mjs --ok"]),
+			observedReads: new Map<string, readonly string[]>(),
+			commandRuns: [
+				{ command: "node check.mjs", ok: false, diagnostic: "missing --ok" },
+				{ command: "node check.mjs --ok", ok: true, diagnostic: "" },
+			],
+			callIds: ["call-1"],
+		};
+		const scope = { sessionId: "s-headless", branchAnchorTurnId: null };
+		const liveSettings = {
+			enabled: true,
+			everyNTools: 10,
+			windowSteps: 10,
+			maxTokens: 512,
+			timeoutMs: 5000,
+			surfaces: { bank: "rules" as const, correct: "rules" as const, lessons: "side" as const },
+		};
+		const runtimeSettings = {
+			enabled: true,
+			maxOutputTokens: 512,
+			timeoutMs: 5000,
+			surfaces: {
+				observe: "off" as const,
+				delivery: "decision" as const,
+				lessons: "side" as const,
+				history: "off" as const,
+			},
+		};
+
+		let callsA = 0;
+		const runtimeA = new MemoryRuntime();
+		const regA = runtimeA.createIntervention({
+			workspaceRoot: () => repo,
+			deliversDeferredReminders: false,
+			getSettings: () => liveSettings,
+		});
+		runtimeA.configure({
+			stateDir: () => stateDir,
+			dataDir: () => dataDir,
+			cwd: () => repo,
+			currentSession: () => ({ id: "s-headless", cwd: repo }),
+			source: () => null,
+			lessonSource: () => source,
+			settings: () => runtimeSettings,
+			client: {
+				getModelClient: () => ({
+					complete: async () => {
+						callsA += 1;
+						return { text: "" };
+					},
+				}),
+				getModelMaxTokens: (max) => max,
+				backgroundEndpointBusy: () => false,
+			},
+		});
+		regA.bindCommitScope(scope);
+		regA.evaluate({ hook: "turn_start", sessionId: "s-headless", text: "Run repo check" });
+		regA.evaluate({
+			hook: "after_tool",
+			sessionId: "s-headless",
+			toolName: "bash",
+			toolArgs: { command: "node check.mjs" },
+			metadata: { resultKind: "error", errorMessage: "missing --ok" },
+			toolResultDetails: { outcome: "error", exitCode: 1 },
+		});
+		regA.evaluate({
+			hook: "after_tool",
+			sessionId: "s-headless",
+			toolName: "bash",
+			toolArgs: { command: "node check.mjs --ok" },
+			metadata: { resultKind: "ok" },
+			toolResultDetails: { outcome: "success", exitCode: 0 },
+		});
+		strictEqual(regA.sideArmCount(), 1);
+		runtimeA.dispose();
+		strictEqual(callsA, 0, "dispose queues the task without a model call");
+		const markers = readdirSync(join(stateDir, "memory", "retention")).filter((name) => name.endsWith(".json"));
+		strictEqual(markers.length, 1);
+
+		const purposes: string[] = [];
+		const clientB = {
+			getModelClient: () => ({
+				complete: async (request: TaskMemoryModelRequest) => {
+					purposes.push(request.purpose);
+					return {
+						text:
+							'<operations>[{"op":"save_lesson","content":"Run `node check.mjs --ok` to pass the repo check.","command":"node check.mjs --ok"}]</operations>\n<no_intervention/>',
+					};
+				},
+			}),
+			getFallbackModelClient: () => null,
+			getModelMaxTokens: (max: number) => max,
+			backgroundEndpointBusy: () => false,
+		};
+		const runtimeB = new MemoryRuntime();
+		const regB = runtimeB.createIntervention({
+			workspaceRoot: () => repo,
+			getSettings: () => liveSettings,
+		});
+		runtimeB.configure({
+			stateDir: () => stateDir,
+			dataDir: () => dataDir,
+			cwd: () => repo,
+			currentSession: () => ({ id: "s-attended", cwd: repo }),
+			source: () => null,
+			lessonSource: () => null,
+			closedLessonSource: (sessionId) => (sessionId === "s-headless" ? { scope, source } : null),
+			settings: () => runtimeSettings,
+			client: clientB,
+		});
+		const guardianB = runtimeB.startGuardian({
+			enabled: () => true,
+			isForegroundActive: () => false,
+			live: regB,
+			historySource: () => null,
+			client: clientB,
+			settings: () => ({ maxTokens: 512, timeoutMs: 5000 }),
+			workspaceRoot: () => repo,
+			onStateChange: () => {},
+			scopeKey: () => "s-attended",
+		});
+		try {
+			guardianB.wake("settings");
+			for (let round = 0; round < 50; round += 1) {
+				t.mock.timers.tick(0);
+				await new Promise((resolve) => setImmediate(resolve));
+			}
+			deepStrictEqual(purposes, ["memory.retain"]);
+		} finally {
+			runtimeB.dispose();
+		}
+	});
+
+	it("2. three linked notes become a proposal, while a malformed answer, an id outside the cluster or a single id writes nothing", async () => {
+		const dataDir = mk();
+		const repo = realpathSync(mk());
+		const repository = canonicalMemoryRepositoryIdentity(repo);
+		ok(repository);
+		const now = new Date("2026-12-10T00:00:00.000Z");
+		const mkNote = (hex: string, lesson: string): MemoryRecord => ({
+			id: `mem-${hex}`,
+			scope: "repo",
+			key: `note:${hex}`,
+			lesson,
+			evidenceRefs: ["session:s1"],
+			appliesWhen: [],
+			avoidWhen: [],
+			confidence: 0.6,
+			createdAt: "2026-12-09T00:00:00.000Z",
+			approved: false,
+			repository,
+		});
+		const n1 = mkNote("0000000000000001", "Run `pnpm run build` before tests that spawn the CLI.");
+		const n2 = mkNote("0000000000000002", "Smoke tests read dist/, so run `pnpm run build` first.");
+		const n3 = mkNote("0000000000000003", "CLI contract checks fail on stale dist/ until `pnpm run build` runs.");
+		for (const record of [n1, n2, n3]) await insertMemoryRecordIfAbsent(dataDir, record);
+
+		const cluster = nextDistillCluster(await loadMemoryRecords(dataDir), {
+			repository,
+			now,
+			declined: new Set(),
+			skip: () => false,
+		});
+		ok(cluster);
+		strictEqual(cluster.members.length, 3);
+
+		const runWith = (text: string) =>
+			distillCluster(
+				dataDir,
+				cluster,
+				{ route: { connectionId: "litellm", modelId: "gemma" }, complete: async () => ({ text }) },
+				{ signal: new AbortController().signal, timeoutMs: 5000, now },
+			);
+
+		strictEqual((await runWith("not valid json")).kind, "declined");
+		strictEqual((await loadMemoryRecords(dataDir)).length, 3);
+
+		strictEqual(
+			(
+				await runWith(
+					JSON.stringify({
+						text: "Run `pnpm run build` before CLI tests.",
+						kind: "rule",
+						drop: [n1.id, "mem-ffffffffffffffff"],
+					}),
+				)
+			).kind,
+			"declined",
+		);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 3);
+
+		strictEqual(
+			(await runWith(JSON.stringify({ text: "Run `pnpm run build` before CLI tests.", kind: "rule", drop: [n1.id] })))
+				.kind,
+			"declined",
+		);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 3);
+
+		const proposed = await runWith(
+			JSON.stringify({
+				text: "CLI tests read dist/, so run `pnpm run build` first.",
+				kind: "rule",
+				drop: [n1.id, n2.id, n3.id],
+			}),
+		);
+		strictEqual(proposed.kind, "proposed");
+		strictEqual(proposed.record.approved, false);
+		strictEqual(proposed.record.provenance?.sourceKind, "distilled");
+		strictEqual(proposed.record.supersedes?.length, 3);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 4);
+	});
+
+	it("3. the bank interval does not arm while the fold is far, and arms after a fold", () => {
+		const reg = createMemoryInterventionRegistration({
+			bank: new TaskMemoryBank(),
+			foldNear: () => false,
+			getSettings: () => ({
+				enabled: true,
+				everyNTools: 2,
+				windowSteps: 10,
+				maxTokens: 512,
+				timeoutMs: 5000,
+				surfaces: { bank: "model", correct: "rules", lessons: "rules" },
+			}),
+		});
+		const step = (path: string) =>
+			reg.evaluate({
+				hook: "after_tool",
+				sessionId: "s1",
+				toolName: "read",
+				toolArgs: { path },
+				metadata: { resultKind: "ok" },
+			});
+		reg.evaluate({ hook: "turn_start", sessionId: "s1", text: "Inspect files" });
+		step("a.ts");
+		step("b.ts");
+		strictEqual(reg.pendingWork(), false, "fold is far, so the bank interval does not arm");
+
+		reg.evaluate({ hook: "on_compaction" });
+		step("c.ts");
+		strictEqual(reg.pendingWork(), true, "a fold arms the bank interval even while foldNear stays false");
 	});
 });

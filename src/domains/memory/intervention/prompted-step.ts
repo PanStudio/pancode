@@ -147,7 +147,7 @@ export async function runPromptedStep(
 				({ result: promptedResult } = await runPolicyWithFallback(client, runClient, (first) => {
 					if (!isCurrent() || remainingMs() <= 0) return null;
 					const fallback = deps.getFallbackModelClient?.() ?? null;
-					if (fallback === null || deps.backgroundEndpointBusy?.() === true || remainingMs() <= 0) return null;
+					if (fallback === null || deps.backgroundEndpointBusy?.() === true) return null;
 					// Each attempted call keeps its own telemetry and origin usage; the returned result is the last attempt's.
 					emitTelemetry(
 						scope,
