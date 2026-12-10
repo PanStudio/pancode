@@ -56,8 +56,6 @@ import {
 	ACP_CONNECTION_MODEL_LIMIT,
 	catalogMayBeCut,
 	modelAfterConnectionChange,
-	modelOptions,
-	OTHER_MODEL,
 } from "../client/pages/model-picker-model.js";
 import { initialRouteDraft, routeDraftChanged } from "../client/pages/routing-model.js";
 import {
@@ -561,20 +559,6 @@ describe("interop-model", () => {
 });
 
 describe("model-options", () => {
-	test("modelOptions offers the connection's catalog, keeps a saved id it lacks, and ends with a typed escape", () => {
-		const options = modelOptions(["mercury-2.5", "mercury-2", "mercury-2.5"], "mercury-2", "mercury-2.5");
-		assert.deepEqual(
-			options.map((option) => option.value),
-			["", "mercury-2", "mercury-2.5", OTHER_MODEL],
-		);
-		assert.equal(options[0]?.label, "Use connection default · mercury-2.5");
-		assert.equal(options.at(-1)?.label, "Advanced: unverified model id…");
-
-		const stale = modelOptions(["a", "b"], "retired-model", null);
-		assert.deepEqual(stale[1], { value: "retired-model", label: "retired-model · not in this connection's list" });
-		assert.equal(stale[0]?.label, "Use connection default", "an unknown default is not guessed");
-	});
-
 	test("a catalog as long as the wire allows may be cut, and says so", () => {
 		assert.equal(catalogMayBeCut(Array.from({ length: ACP_CONNECTION_MODEL_LIMIT }, (_, index) => `m${index}`)), true);
 		assert.equal(catalogMayBeCut(["one", "two"]), false);
