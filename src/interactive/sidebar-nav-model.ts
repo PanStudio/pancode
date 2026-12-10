@@ -167,8 +167,9 @@ const GOAL_STATE_MARK: Readonly<Record<ThreadState, RailMark>> = {
  * operator, and otherwise as idle. Only the current goal's caller passes `turn`.
  */
 export function goalMark(row: ThreadRow, turn: "waiting" | "live" | "idle" = "idle"): RailMark {
-	if (turn === "waiting") return "needs";
-	if (row.state === "Active" && row.current && turn === "idle" && row.activeRuns === 0) return "idle";
+	if (turn === "waiting" || row.state === "Needs you") return "needs";
+	if (turn === "live") return "live";
+	if (row.state === "Active" && row.current && row.activeRuns === 0) return "idle";
 	return GOAL_STATE_MARK[row.state];
 }
 

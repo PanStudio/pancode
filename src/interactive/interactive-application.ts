@@ -235,7 +235,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			const waiting = activity.waitingOn ? sessionId : null;
 			if (waiting !== waitingSessionId) {
 				waitingSessionId = waiting;
-				sidebarRail?.scheduleRefresh();
+				if (sidebarRail?.isExpanded()) sidebarRail.scheduleRefresh();
+				else if (sidebarRail !== null) tui.requestRender();
 			}
 		},
 	});
@@ -531,7 +532,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			sidebarRail,
 			deps,
 			(count) => {
+				if (count === fleetAttention) return;
 				fleetAttention = count;
+				if (!sidebarRail?.isExpanded()) tui.requestRender();
 			},
 			sessionFileCleanups,
 		);

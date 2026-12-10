@@ -43,7 +43,7 @@ const HOLLOW = { glyph: GLYPH.hollow, tone: "annotation" } as const;
 
 /** One cell and the role that inks it: idle and parked share the hollow mark. */
 export const RAIL_MARKS: Readonly<Record<RailMark, { readonly glyph: string; readonly tone: PancodeToken }>> = {
-	live: { glyph: asciiOnly() ? GLYPH.running : "◐", tone: "activity" },
+	live: { glyph: asciiOnly() ? GLYPH.running : "◐", tone: "accent" },
 	needs: { glyph: GLYPH.warn, tone: "warning" },
 	idle: HOLLOW,
 	parked: HOLLOW,

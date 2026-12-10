@@ -34,7 +34,7 @@ import {
 	type SidebarMenuItem,
 	type SidebarNavSnapshot,
 } from "./sidebar-nav-model.js";
-import { railBand, railPopup } from "./sidebar-popup.js";
+import { clipPlain, railBand, railPopup } from "./sidebar-popup.js";
 import { GLYPH, padAnsi, pancodeTheme, RAIL_GLYPH, RAIL_MARKS } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
@@ -223,11 +223,6 @@ function frameRow(content: string, innerWidth: number, border: string, banded = 
 	return `${banded ? railBand(clipped, innerWidth) : padAnsi(clipped, innerWidth)}${border}`;
 }
 
-/** `text` clipped to `width` cells with one ellipsis. */
-function clip(text: string, width: number): string {
-	return truncateToWidth(text, Math.max(1, width), GLYPH.ellipsis, false);
-}
-
 /** `left` with `right` flush against the row's end when both fit, else `left` alone. */
 function withRight(left: string, right: string, innerWidth: number): string {
 	const gap = innerWidth - visibleWidth(left) - visibleWidth(right);
@@ -282,7 +277,9 @@ function renderHeader(
 	if (view === null) lines.push(frameRow(word("threads"), innerWidth, border));
 	else {
 		hits.push({ kind: "view", y: 0, startX: 0, endX: "threads".length, view: "threads" });
-		hits.push({ kind: "view", y: 0, startX: innerWidth - 1 - "folders".length, endX: innerWidth - 1, view: "folders" });
+		if (innerWidth - "threads".length - ("folders".length + 1) >= 1) {
+			hits.push({ kind: "view", y: 0, startX: innerWidth - 1 - "folders".length, endX: innerWidth, view: "folders" });
+		}
 		lines.push(frameRow(withRight(word("threads"), `${word("folders")} `, innerWidth), innerWidth, border));
 	}
 	lines.push(frameRow("", innerWidth, border));
@@ -311,12 +308,16 @@ function renderFooter(
 	lines.push(frameRow(withRight("", `${word("toggle", RAIL_GLYPH.collapse)} `, innerWidth), innerWidth, border));
 }
 
-/** A row's menu as a popup in the rail's own rows, up to row `limit`; `band` names the highlighted entry. */
+/**
+ * A row's menu as a popup in the rail's own rows within `[minRow, limit)`. Placed inline below the row when it fits;
+ * otherwise anchored to `limit` so the bottom border and entries stay visible instead of clipping off.
+ */
 function renderPopupRows(
 	items: ReadonlyArray<SidebarMenuItem>,
 	innerWidth: number,
 	border: string,
 	band: string | null,
+	minRow: number,
 	limit: number,
 	lines: string[],
 	hits: RailHitTarget[],
@@ -327,12 +328,21 @@ function renderPopupRows(
 		enabled: item.enabled,
 	}));
 	const box = railPopup(entries, at >= 0 ? at : items.findIndex((item) => item.enabled), innerWidth);
-	for (const [row, line] of box.entries()) {
-		if (lines.length >= limit) return;
+	const start = lines.length + box.length <= limit ? lines.length : Math.max(minRow, limit - box.length);
+	const end = Math.min(limit, start + box.length);
+	if (start < lines.length) {
+		for (let i = hits.length - 1; i >= 0; i -= 1) {
+			const hit = hits[i];
+			if (hit && hit.y >= start && hit.y < end) hits.splice(i, 1);
+		}
+	}
+	for (let row = 0; row < box.length; row += 1) {
+		const y = start + row;
+		if (y >= limit) return;
 		const item = items[row - 1];
 		if (row > 0 && item?.enabled)
-			hits.push({ kind: "action", y: lines.length, startX: 0, endX: innerWidth, action: item.action, menu: true });
-		lines.push(`${line}${border}`);
+			hits.push({ kind: "action", y, startX: 0, endX: innerWidth, action: item.action, menu: true });
+		lines[y] = `${box[row] as string}${border}`;
 	}
 }
 
@@ -363,16 +373,17 @@ function renderFoldersRail(
 	const lines: string[] = [];
 	const hits: RailHitTarget[] = [];
 	renderHeader(innerWidth, border, "folders", lines, hits);
+	const headerRows = lines.length;
 	const hasFooter = frame.height >= MIN_FOOTER_HEIGHT;
+	const footerStart = frame.height - (hasFooter ? FOOTER_ROWS : 0);
 	const popupRows = railMenuRows(frame);
-	const bodyRows = Math.max(0, frame.height - lines.length - (hasFooter ? FOOTER_ROWS : 0) - popupRows);
-	const body = folders.render(innerWidth, bodyRows, focused);
-	const top = lines.length;
+	const bodyRows = Math.max(0, footerStart - headerRows - popupRows);
+	const body = folders.render(innerWidth, bodyRows, focused && frame.openMenu === null);
 	for (const line of body.lines) lines.push(`${line}${border}`);
-	for (const hit of body.hits) hits.push({ kind: "folder", y: top + hit.y, startX: 0, endX: innerWidth, hit });
+	for (const hit of body.hits) hits.push({ kind: "folder", y: headerRows + hit.y, startX: 0, endX: innerWidth, hit });
 	if (popupRows > 0) {
 		const items = frame.snapshot?.appActions ?? [];
-		renderPopupRows(items, innerWidth, border, frame.band, lines.length + popupRows, lines, hits);
+		renderPopupRows(items, innerWidth, border, frame.band, headerRows, footerStart, lines, hits);
 	}
 	if (hasFooter) renderFooter(innerWidth, border, frame.band, lines, hits);
 	return { lines: lines.slice(0, frame.height), hits };
@@ -386,17 +397,20 @@ function renderExpandedRail(
 	const theme = pancodeTheme();
 	const border = theme.fg("border", GLYPH.rail);
 	const innerWidth = Math.max(1, frame.width - 1);
-	const textWidth = innerWidth - 3;
+	const textWidth = Math.max(1, innerWidth - 3);
 	const lines: string[] = [];
 	const hits: RailHitTarget[] = [];
 	renderHeader(innerWidth, border, frame.withFolders ? "threads" : null, lines, hits);
+	const headerRows = lines.length;
 	const hasFooter = frame.height >= MIN_FOOTER_HEIGHT;
-	const bodyLimit = Math.max(1, frame.height - (hasFooter ? FOOTER_ROWS : 0) - railMenuRows(frame));
+	const footerStart = frame.height - (hasFooter ? FOOTER_ROWS : 0);
+	const railRows = railMenuRows(frame);
+	const bodyLimit = Math.max(headerRows, footerStart - railRows);
 	const runs = snapshot?.runs ?? [];
 	// The fleet keeps room for its heading and a few runs however many threads there are.
 	const fleetRows =
-		runs.length > 0 ? Math.min(2 + runs.length * 2, Math.max(4, Math.floor((bodyLimit - lines.length) / 2))) : 0;
-	const goalLimit = Math.max(lines.length + 2, bodyLimit - fleetRows);
+		runs.length > 0 ? Math.min(2 + runs.length * 2, Math.max(4, Math.floor((bodyLimit - headerRows) / 2))) : 0;
+	const goalLimit = Math.min(bodyLimit, Math.max(headerRows + 2, bodyLimit - fleetRows));
 	const push = (limit: number, content: string, banded: boolean, ...rowHits: readonly RowHit[]): boolean => {
 		if (lines.length >= limit) return false;
 		for (const hit of rowHits) hits.push({ ...hit, y: lines.length });
@@ -407,8 +421,9 @@ function renderExpandedRail(
 	const whole = { startX: 0, endX: innerWidth } as const;
 	/** A thread or run: its mark and bold title, then its quiet subtitle, one band and one set of targets. */
 	const pair = (limit: number, mark: string, title: string, subtitle: string, banded: boolean, ...rowHits: RowHit[]) => {
-		if (!push(limit, `${mark} ${title}`, banded, ...rowHits)) return false;
-		push(limit, `  ${theme.fg("annotation", clip(subtitle, textWidth))}`, banded, ...rowHits);
+		if (lines.length + 2 > limit) return false;
+		push(limit, `${mark} ${title}`, banded, ...rowHits);
+		push(limit, `  ${theme.fg("annotation", clipPlain(subtitle, textWidth))}`, banded, ...rowHits);
 		return true;
 	};
 
@@ -422,7 +437,9 @@ function renderExpandedRail(
 		const mark = goal.row.current ? goalMark(goal.row, frame.turn) : goal.mark;
 		const { glyph, tone } = RAIL_MARKS[mark];
 		const quiet = goal.row.state === "Settled" || goal.row.state === "Archived";
-		const title = theme.style(quiet ? "secondaryDescription" : "body", clip(goal.label, textWidth), { bold: true });
+		const title = theme.style(quiet ? "secondaryDescription" : "body", clipPlain(goal.label, textWidth), {
+			bold: true,
+		});
 		const placed = pair(
 			goalLimit,
 			theme.fg(tone, glyph),
@@ -433,7 +450,8 @@ function renderExpandedRail(
 			{ kind: "row-context", ...whole, target },
 		);
 		if (!placed) return false;
-		if (sameMenuTarget(openMenu, target)) renderPopupRows(goal.menu, innerWidth, border, band, goalLimit, lines, hits);
+		if (sameMenuTarget(openMenu, target))
+			renderPopupRows(goal.menu, innerWidth, border, band, headerRows, bodyLimit, lines, hits);
 		if (!goal.expanded) return true;
 		const facts = [
 			goal.folderCount > 1 ? `${goal.folderCount} folders` : "",
@@ -443,7 +461,7 @@ function renderExpandedRail(
 			goal.row.completedRuns > 0 ? `${goal.row.completedRuns} done` : "",
 		].filter((fact) => fact.length > 0);
 		if (facts.length > 0) {
-			push(goalLimit, `  ${theme.fg("attention", clip(facts.join(" "), textWidth))}`, on(goal.toggleAction), {
+			push(goalLimit, `  ${theme.fg("attention", clipPlain(facts.join(" "), textWidth))}`, on(goal.toggleAction), {
 				kind: "action",
 				...whole,
 				action: goal.toggleAction,
@@ -455,7 +473,10 @@ function renderExpandedRail(
 				member.current ? "selectedOption" : "annotation",
 				member.current ? GLYPH.running : GLYPH.sep,
 			);
-			const text = clip(member.folder ? `${member.label} ${GLYPH.sep} ${member.folder}` : member.label, textWidth - 2);
+			const text = clipPlain(
+				member.folder ? `${member.label} ${GLYPH.sep} ${member.folder}` : member.label,
+				textWidth - 2,
+			);
 			push(
 				goalLimit,
 				`  ${marker} ${theme.fg(member.current ? "body" : "secondaryDescription", text)}`,
@@ -464,14 +485,14 @@ function renderExpandedRail(
 				{ kind: "row-context", ...whole, target: memberTarget },
 			);
 			if (sameMenuTarget(openMenu, memberTarget))
-				renderPopupRows(member.menu, innerWidth, border, band, goalLimit, lines, hits);
-			if (member.usage) push(goalLimit, `    ${theme.fg("annotation", clip(member.usage, textWidth - 2))}`, false);
+				renderPopupRows(member.menu, innerWidth, border, band, headerRows, bodyLimit, lines, hits);
+			if (member.usage) push(goalLimit, `    ${theme.fg("annotation", clipPlain(member.usage, textWidth - 2))}`, false);
 		}
 		return true;
 	}
 
 	// Fleet: worker runs only, never process tabs; the count is the live runs, amber while one waits on the operator.
-	if (runs.length > 0 && lines.length + 3 <= bodyLimit) {
+	if (runs.length > 0 && lines.length + 4 <= bodyLimit) {
 		push(bodyLimit, "", false);
 		const live = (snapshot?.needsInputCount ?? 0) + (snapshot?.runningCount ?? 0);
 		const count = live > 0 ? `${theme.fg(snapshot?.needsInputCount ? "warning" : "annotation", String(live))} ` : "";
@@ -483,21 +504,21 @@ function renderExpandedRail(
 			const placed = pair(
 				bodyLimit,
 				theme.fg(tone, glyph),
-				theme.style(labelTone, clip(run.label, textWidth), { bold: true }),
+				theme.style(labelTone, clipPlain(run.label, textWidth), { bold: true }),
 				run.subtitle,
 				on(run.primaryAction),
 				{ kind: "action", ...whole, action: run.primaryAction },
 				{ kind: "row-context", ...whole, target },
 			);
 			if (!placed) break;
-			if (sameMenuTarget(openMenu, target)) renderPopupRows(run.menu, innerWidth, border, band, bodyLimit, lines, hits);
+			if (sameMenuTarget(openMenu, target))
+				renderPopupRows(run.menu, innerWidth, border, band, headerRows, bodyLimit, lines, hits);
 		}
 	}
 
 	while (lines.length < bodyLimit) lines.push(frameRow("", innerWidth, border));
-	const railRows = railMenuRows(frame);
 	if (railRows > 0)
-		renderPopupRows(snapshot?.appActions ?? [], innerWidth, border, band, bodyLimit + railRows, lines, hits);
+		renderPopupRows(snapshot?.appActions ?? [], innerWidth, border, band, headerRows, footerStart, lines, hits);
 	if (hasFooter) renderFooter(innerWidth, border, band, lines, hits);
 	return { lines: lines.slice(0, frame.height), hits };
 }
@@ -605,7 +626,6 @@ interface RailMouseContext {
 	setView(view: SidebarRailView): void;
 	plus(): void;
 	focus(): void;
-	toggleMenu(target: SidebarRailMenuTarget): void;
 	/** A right press: the rail takes the keyboard and opens `target`'s popup, or closes it when it is open. */
 	contextMenu(target: SidebarRailMenuTarget, y: number): void;
 	/** The pointer over stop `key` or folder `folder`, null when off them; true when the band moved. */
@@ -632,15 +652,15 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 	const folderHit = at("folder");
 	if (event.type === "move") {
 		if (ctx.collapsed) return { handled: true, render: false };
-		const key = folderHit ? null : stopAt(ctx.hits, ctx.menuOpen, event.x, event.y);
-		return { handled: true, render: ctx.hover(key, folderHit?.hit ?? null) };
+		const key = folderHit && !ctx.menuOpen ? null : stopAt(ctx.hits, ctx.menuOpen, event.x, event.y);
+		return { handled: true, render: ctx.hover(key, ctx.menuOpen ? null : (folderHit?.hit ?? null)) };
 	}
 	if (event.type === "wheel") {
 		ctx.folders?.scroll(Math.sign(event.wheelDelta ?? 0) * 3);
 		return ctx.folders ? done : undefined;
 	}
 	if (event.button !== "left" && event.button !== "right") return undefined;
-	if (event.type === "click" && (event.clickCount ?? 1) >= 2 && event.button === "left" && folderHit) {
+	if (event.type === "click" && (event.clickCount ?? 1) >= 2 && event.button === "left" && folderHit && !ctx.menuOpen) {
 		ctx.folders?.doubleClick(folderHit.hit, event.x);
 		return done;
 	}
@@ -654,6 +674,7 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 	if (event.button === "right") {
 		// Picking a folder with the mouse hands the rail the keyboard, so arrows keep walking from there.
 		if (folderHit && ctx.folders) {
+			ctx.closeMenu();
 			ctx.focus();
 			ctx.folders.context(folderHit.hit);
 		} else ctx.contextMenu(at("row-context")?.target ?? { kind: "rail" }, event.y);
@@ -666,11 +687,13 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 	else if (at("plus")) ctx.plus();
 	else if (at("toggle")) ctx.toggle();
 	else if (menuHit) ctx.contextMenu(menuHit.target, event.y);
-	else if (folderHit && ctx.folders) {
+	else if (ctx.menuOpen) {
+		if (actionHit?.menu === true) ctx.trigger(actionHit.action);
+		else ctx.closeMenu();
+	} else if (folderHit && ctx.folders) {
 		ctx.focus();
 		ctx.folders.press(folderHit.hit, event.x);
 	} else if (actionHit) ctx.trigger(actionHit.action);
-	else if (ctx.menuOpen) ctx.closeMenu();
 	else if (ctx.folders?.closeMenu() !== true) return { handled: true, render: false };
 	return done;
 }
@@ -761,13 +784,17 @@ function threadsKey(data: string, ctx: ThreadsKeyContext): boolean {
 	return true;
 }
 
-/** The pointer column of an SGR motion report with no button held, 1-based, else null. */
-function motionColumn(data: string): number | null {
-	const match = SGR_MOTION.exec(data);
-	return match && (Number(match[1]) & 35) === 35 ? Number(match[2]) : null;
-}
+const ESC = String.fromCharCode(27);
+const FOCUS_OUT = `${ESC}[O`;
+const SGR_MOUSE = new RegExp(`${ESC}\\[<\\d+;(\\d+);\\d+[Mm]`, "gu");
 
-const SGR_MOTION = new RegExp(`^${String.fromCharCode(27)}\\[<(\\d+);(\\d+);\\d+M$`);
+/** True when `data` ends with an SGR pointer report outside `width` cells, or a focus-out report. */
+function pointerLeftRail(data: string, width: number): boolean {
+	if (data.includes(FOCUS_OUT)) return true;
+	let lastColumn: number | null = null;
+	for (const match of data.matchAll(SGR_MOUSE)) lastColumn = Number(match[1]);
+	return lastColumn !== null && lastColumn > width;
+}
 
 /**
  * Create the managed-window Threads/Fleet side rail controller and MouseRegion component.
@@ -826,6 +853,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		if (next === "folders" && foldersView(true) === null) return;
 		view = next;
 		setMenu(null);
+		hoverKey = null;
+		folders?.view.hover(null);
 		folders?.view.closeMenu();
 		options.onFocusChange?.();
 		repaint();
@@ -847,7 +876,9 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 
 	/** `new`: the folder menu of the selected folder, or on THREADS of this session's folder. */
 	const plus = (): void => {
+		setMenu(null);
 		if (view === "folders" && folders !== null) {
+			if (canFocus()) setFocused(true);
 			if (!folders.view.menuOpen()) folders.view.openMenu();
 			return;
 		}
@@ -912,6 +943,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		expanded = next;
 		setMenu(null);
 		hoverKey = null;
+		folders?.view.hover(null);
 		if (!next) setFocused(false);
 		bump();
 		options.onExpandedChange?.(expanded);
@@ -952,6 +984,10 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	/** Open `target`'s popup with its first entry selected; Esc or a choice returns the selection to `returnKey`. */
 	const openMenuFrom = (target: SidebarRailMenuTarget, returnKey: string | null): void => {
 		const opening = !sameMenuTarget(openMenuTarget, target);
+		if (opening) {
+			folders?.view.closeMenu();
+			folders?.view.hover(null);
+		}
 		if (toggleMenu(target) && opening) {
 			menuReturnKey = returnKey;
 			selectedKey = null;
@@ -970,6 +1006,10 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	const triggerAction = async (action: SidebarMenuAction): Promise<void> => {
 		if (disposed || !options.canInteract()) return;
 		setMenu(null);
+		hoverKey = null;
+		folders?.view.hover(null);
+		// A destination takes the keyboard with it; a fold, filter or section change stays on the rail.
+		if (!RAIL_LOCAL_ACTIONS.has(action.kind)) setFocused(false);
 		bump();
 		options.requestRender();
 		try {
@@ -989,7 +1029,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	const resolveSelection = (): boolean => {
 		const current = stops();
 		const index = current.findIndex((stop) => stop.key === selectedKey);
-		const stop = index >= 0 ? current[index] : current[Math.min(selectedIndex, current.length - 1)];
+		const stop = index >= 0 ? current[index] : current[Math.max(0, Math.min(selectedIndex, current.length - 1))];
 		if (stop === undefined) return false;
 		selectedIndex = current.indexOf(stop);
 		if (stop.key === selectedKey) return false;
@@ -1024,11 +1064,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		if (hit.kind === "toggle") toggle();
 		else if (hit.kind === "plus") plus();
 		else if (hit.kind === "menu-trigger") openMenuFrom(hit.target, stop.key);
-		else if (hit.kind === "action") {
-			// A destination takes the keyboard with it; a fold, filter or section change stays on the rail.
-			if (!RAIL_LOCAL_ACTIONS.has(hit.action.kind)) setFocused(false);
-			void triggerAction(hit.action);
-		}
+		else if (hit.kind === "action") void triggerAction(hit.action);
 	};
 
 	/** The layout stops drawing the rail below this width without rendering it again (`layout.ts`). */
@@ -1092,7 +1128,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			selected: selectedStop,
 			select: (stop) => {
 				selectedKey = stop.key;
-				selectedIndex = stops().indexOf(stop);
+				const index = stops().findIndex((candidate) => candidate.key === stop.key);
+				if (index >= 0) selectedIndex = index;
 			},
 			contextTarget: contextTargetFor,
 			expanded: (threadId) => currentSnapshot?.goals.find((item) => item.row.id === threadId)?.expanded === true,
@@ -1170,7 +1207,11 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		if (key === hoverKey && !folderMoved) return false;
 		hoverKey = key;
 		// The pointer and the keyboard share one selection, so arrows continue from the row the pointer left.
-		if (key !== null && keyedStops()) selectedKey = key;
+		if (key !== null && keyedStops()) {
+			selectedKey = key;
+			const index = stops().findIndex((candidate) => candidate.key === key);
+			if (index >= 0) selectedIndex = index;
+		}
 		bump();
 		return true;
 	};
@@ -1188,10 +1229,11 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			setView,
 			plus,
 			focus: () => canFocus() && setFocused(true),
-			toggleMenu: (target) => void toggleMenu(target),
 			contextMenu: (target, y) => {
 				if (canFocus()) setFocused(true);
-				const row = hitTargets.find((hit) => hit.y === y && hit.kind === "action" && hit.menu !== true);
+				const row = hitTargets.find(
+					(hit) => hit.y === y && (hit.kind === "menu-trigger" || (hit.kind === "action" && hit.menu !== true)),
+				);
 				openMenuFrom(target, row ? stopKey(row) : selectedKey);
 			},
 			hover,
@@ -1225,8 +1267,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		scheduleRefresh,
 		revealFolder: (folder) => revealFolder(folder),
 		trackPointer(data: string): void {
-			const column = motionColumn(data);
-			if (column === null || disposed || column <= renderedWidth) return;
+			if (disposed || !pointerLeftRail(data, renderedWidth)) return;
 			if (hover(null, null)) options.requestRender();
 		},
 		dispose(): void {
