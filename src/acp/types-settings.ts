@@ -204,8 +204,3 @@ export const AcpConnectionProbe = Type.Object(
 	closed,
 );
 export type AcpConnectionProbe = Static<typeof AcpConnectionProbe>;
-
-export const MODEL_CONNECTION_PATHS: Readonly<Record<string, string>> = {
-	"chat.model": "chat.connection",
-	"fleet.default.model": "fleet.default.connection",
-};

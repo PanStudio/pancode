@@ -55,7 +55,6 @@ import { ACTIVITY, activityLabel } from "../client/pages/mission-control-model.j
 import {
 	ACP_CONNECTION_MODEL_LIMIT,
 	catalogMayBeCut,
-	MODEL_CONNECTION_PATHS,
 	modelAfterConnectionChange,
 	modelOptions,
 	OTHER_MODEL,
@@ -585,11 +584,6 @@ describe("model-options", () => {
 		assert.equal(modelAfterConnectionChange("gpt-6-astra", ["mercury-2.5"]), "");
 		assert.equal(modelAfterConnectionChange("gpt-6-astra", null), "", "an unread catalog cannot vouch for the model");
 		assert.equal(modelAfterConnectionChange("", ["mercury-2.5"]), "");
-	});
-
-	test("every model setting names the connection whose catalog it picks from", () => {
-		assert.equal(MODEL_CONNECTION_PATHS["chat.model"], "chat.connection");
-		assert.equal(MODEL_CONNECTION_PATHS["fleet.default.model"], "fleet.default.connection");
 	});
 });
 

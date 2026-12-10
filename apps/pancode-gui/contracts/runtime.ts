@@ -7,7 +7,6 @@ export {
 	ACP_MAX_JOBS,
 	ASIDE_TEXT_MAX_CHARACTERS,
 	MAX_SERVED_ARTIFACT_IDS,
-	MODEL_CONNECTION_PATHS,
 } from "../server/pancode/wire-runtime.js";
 
 export const API_VERSION = 1;

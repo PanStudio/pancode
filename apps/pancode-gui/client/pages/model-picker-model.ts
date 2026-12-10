@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ACP_CONNECTION_MODEL_LIMIT } from "../../contracts/runtime.js";
 
-export { ACP_CONNECTION_MODEL_LIMIT, MODEL_CONNECTION_PATHS } from "../../contracts/runtime.js";
-// The model picker's decisions: which ids a connection offers, how the saved value sits among them, and
-// which setting names the connection a model field belongs to. Pure, so node:test covers it.
+export { ACP_CONNECTION_MODEL_LIMIT } from "../../contracts/runtime.js";
+// The model picker's decisions: which ids a connection offers and how the saved value sits among them.
+// Pure, so node:test covers it.
 
 /** Not a model id anyone can save: an id is a non-empty string without a NUL byte. */
 export const OTHER_MODEL = "\u0000other";
