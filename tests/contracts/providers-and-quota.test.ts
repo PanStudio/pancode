@@ -65,6 +65,7 @@ import { EMPTY_CAPABILITIES } from "../../src/domains/providers/types/capability
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { extractLocalModelQuirks } from "../../src/domains/providers/types/local-model-quirks.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
+import { createAntigravityQuotaProvider } from "../../src/domains/quota/antigravity-provider.js";
 import { createQuotaCache } from "../../src/domains/quota/cache.js";
 import { createClaudeCodeQuotaProvider } from "../../src/domains/quota/claude-code-provider.js";
 import { createCodexQuotaProvider } from "../../src/domains/quota/codex-provider.js";
@@ -2440,6 +2441,43 @@ describe("quota provider errors", () => {
 		clock += 1_000;
 		assert.equal((await missCache.resolve(signedOut)).status, "no_credentials");
 		assert.equal(missReads, 1);
+	});
+
+	it("reads Antigravity plan limits from agy usage, names the agy update, and has no reading for a profile agy usage cannot reach", async () => {
+		const home = mkdtempSync(join(tmpdir(), "pancode-agy-quota-"));
+		try {
+			const profile = join(home, ".gemini", "antigravity-cli");
+			mkdirSync(profile, { recursive: true });
+			for (const dir of [profile, home]) writeFileSync(join(dir, "antigravity-oauth-token"), "x");
+			const usage = (output: string, exitCode: number, tokenDir = profile) =>
+				createAntigravityQuotaProvider({
+					tokenPath: join(tokenDir, "antigravity-oauth-token"),
+					runUsage: async (usageHome) => {
+						strictEqual(usageHome, home);
+						return { exitCode, output };
+					},
+					now: () => NOW,
+				}).fetch();
+			const read = await usage(
+				`{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini","buckets":[
+					{"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"2026-01-01T05:00:00Z"},
+					{"id":"gemini-weekly","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}`,
+				0,
+			);
+			deepStrictEqual(
+				read.windows.map((w) => [w.key, w.label, w.usedPct, w.resetsAt, w.scope, w.durationSeconds]),
+				[
+					["gemini-5h", "5h", 25, "2026-01-01T05:00:00.000Z", "Gemini", 18_000],
+					["gemini-weekly", "Weekly", 0, null, "Gemini", 604_800],
+				],
+			);
+			const older = await usage('error: unexpected argument "usage"', 2);
+			deepStrictEqual([older.status, older.windows], ["error", []]);
+			match(older.message ?? "", /Update the Antigravity CLI \(agy\) to 1\.5\.22 or later/u);
+			strictEqual((await usage("", 0, home)).status, "no_credentials");
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
 	});
 });
 

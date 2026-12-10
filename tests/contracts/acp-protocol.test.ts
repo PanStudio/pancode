@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, it, test } from "node:test";
 import { setImmediate as immediate } from "node:timers/promises";
 import { promisify } from "node:util";
 import { Value } from "typebox/value";
+import { startAcpDelegationRun } from "../../src/acp/adapter.js";
 import type { AcpRequestError } from "../../src/acp/errors.js";
 import { AcpProcessError, AcpProtocolError, AcpTimeoutError } from "../../src/acp/errors.js";
 import { AcpEventMapper } from "../../src/acp/event-mapper.js";
@@ -2399,6 +2400,48 @@ describe("acp transport", () => {
 			assert.equal(boundAcpSessionUpdate(chunk), chunk);
 		} finally {
 			home.cleanup();
+		}
+	});
+
+	it("settles acp_auth_required with the sign-in command when agy's sign-in ends at session/prompt", async () => {
+		const root = mkdtempSync(path.join(tmpdir(), "pancode-acp-agy-auth-"));
+		try {
+			const agy = path.join(root, "agy");
+			// A stand-in agy: signed in through session/new, then the sign-in is gone when the prompt arrives.
+			writeFileSync(
+				agy,
+				`#!${process.execPath}
+const send = (id, body) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...body }) + "\\n");
+const answers = {
+	initialize: { protocolVersion: 1, agentInfo: { name: "agy", version: "1.5.19" }, agentCapabilities: {}, authMethods: [] },
+	"session/new": { sessionId: "s1", modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] } },
+};
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+	const message = JSON.parse(line);
+	if (message.id === undefined) return;
+	if (message.method === "session/prompt") send(message.id, { error: { code: -32000, message: "Authentication required" } });
+	else send(message.id, { result: answers[message.method] ?? {} });
+});
+`,
+				{ mode: 0o755 },
+			);
+			const geminiDir = path.join(root, "gem");
+			const run = startAcpDelegationRun({
+				agent: { id: "antigravity", command: agy, args: ["acp", "--gemini-dir", geminiDir, "--app-data-dir", "app"] },
+				task: "say hi",
+				cwd: root,
+				safety: createWorkerSafety({ cwd: root }),
+			});
+			void (async () => {
+				for await (const _ of run.events);
+			})();
+			const result = await run.promise;
+			deepStrictEqual(
+				[result.stopReason, result.failureCode, result.authRequired],
+				["error", "acp_auth_required", { loginCommand: `${agy} acp --gemini-dir ${geminiDir} --app-data-dir app --login` }],
+			);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 });
