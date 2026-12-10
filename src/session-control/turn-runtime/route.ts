@@ -8,6 +8,7 @@
  */
 
 import { type ModelRouteRefusal, modelRouteGuarded } from "../../core/response-model-id.js";
+import { mainRoute } from "../../core/route-layers.js";
 import {
 	applyModelCapabilityPatch,
 	type ConnectionStatus,
@@ -43,13 +44,14 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 
 	const readConnection = (route?: { connection: string; model: string }): ChatLoopConnection | null => {
 		const settings = deps.getSettings();
-		const connectionId = (route?.connection ?? settings.chat.connection)?.trim();
-		const wireModelId = (route?.model ?? settings.chat.model)?.trim();
+		const main = mainRoute(settings);
+		const connectionId = (route?.connection ?? main?.connection)?.trim();
+		const wireModelId = (route?.model ?? main?.model)?.trim();
 		if (!connectionId || !wireModelId) return null;
 		const resolved = resolveRuntimeConnection(deps.providers, {
 			connectionId,
 			wireModelId,
-			requestedThinkingLevel: settings.chat.thinkingLevel ?? "off",
+			requestedThinkingLevel: main?.thinkingLevel ?? "off",
 			use: "orchestrator",
 			requireTools: false,
 			requireOutputBudget: true,
@@ -116,8 +118,9 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	const ensureLiveCapabilitiesForSelectedModel = async (options?: { silent?: boolean }): Promise<void> => {
 		if (rt.disposed) return;
 		const settings = deps.getSettings();
-		const connectionId = settings.chat.connection?.trim();
-		const wireModelId = settings.chat.model?.trim();
+		const main = mainRoute(settings);
+		const connectionId = main?.connection.trim();
+		const wireModelId = main?.model?.trim();
 		if (!connectionId || !wireModelId) return;
 		const connection = deps.providers.getConnection(connectionId);
 		if (!connection) return;
@@ -147,12 +150,8 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 			if (!options?.silent) announceColdModel(status, connectionId, wireModelId);
 			// A passive refresh must update the attached model and footer budget too;
 			// the provider status alone is otherwise invisible until the next submit.
-			if (
-				state.runtime &&
-				!state.streaming &&
-				deps.getSettings().chat.connection === connectionId &&
-				deps.getSettings().chat.model === wireModelId
-			) {
+			const liveMain = mainRoute(deps.getSettings());
+			if (state.runtime && !state.streaming && liveMain?.connection === connectionId && liveMain.model === wireModelId) {
 				rt.ensureRuntime({ silent: true });
 			}
 			context.refreshLiveBudget();
@@ -238,7 +237,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 					const refreshed = resolveRuntimeConnection(deps.providers, {
 						connectionId: connection.connection.id,
 						wireModelId: connection.wireModelId,
-						requestedThinkingLevel: deps.getSettings().chat.thinkingLevel ?? "off",
+						requestedThinkingLevel: mainRoute(deps.getSettings())?.thinkingLevel ?? "off",
 						use: "orchestrator",
 						requireTools: false,
 						requireOutputBudget: true,

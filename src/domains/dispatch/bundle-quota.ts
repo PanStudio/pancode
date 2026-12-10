@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { codexAccountScope } from "../../core/codex-account.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { resolveAuthConnection, resolveRuntimeAuthConnection } from "../providers/auth/index.js";
 import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index.js";
 import { createQuotaCache, DEFAULT_QUOTA_CACHE_TTL_MS, type QuotaCache } from "../quota/cache.js";
@@ -137,7 +138,8 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 
 	/** The chat route by the effective settings, or null when there is none. */
 	function chatQuotaRoute(): { connection: ConnectionDescriptor; runtime: RuntimeDescriptor } | null {
-		const connection = providers.getConnection(getEffectiveSettings()?.chat?.connection ?? "");
+		const effective = getEffectiveSettings();
+		const connection = providers.getConnection(effective ? (mainRoute(effective)?.connection ?? "") : "");
 		const runtime = connection === null ? null : providers.getRuntime(connection.runtime);
 		return connection === null || runtime === null ? null : { connection, runtime };
 	}

@@ -39,6 +39,7 @@ import {
 	WORKER_CHANNEL_FAILURES,
 } from "./run-vocabulary.js";
 import {
+	CallRouteOriginSchema,
 	CallSettledSchema,
 	ObjectRefSchema,
 	PricingSchema,
@@ -356,6 +357,8 @@ const CallRowSchema = Type.Object(
 			},
 			closed,
 		),
+		/** Where this call's route came from (`resolveRoute` step origin and position in `targets`). */
+		route: Type.Optional(CallRouteOriginSchema),
 		roundKind: RoundKind,
 		toolChoice: text,
 		/** `incomplete` when no trustworthy settlement exists; that never asserts a request was sent. */

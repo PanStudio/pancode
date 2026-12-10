@@ -96,8 +96,8 @@ interface MemoryRuntimeInfrastructure {
 	observerHistoryTokens?(): number;
 	client: {
 		getModelClient(): TaskMemoryModelClient | null;
-		getDedicatedModelClient?(): TaskMemoryModelClient | null;
-		/** One alternative route after a client error; never after a timeout, a cancellation or model output. */
+		getTitleModelClient?(): TaskMemoryModelClient | null;
+		/** Optional test/caller fallback after a client error; production routes walk their chain in `getModelClient`. */
 		getFallbackModelClient?(): TaskMemoryModelClient | null;
 		getModelMaxTokens(max: number): number;
 		backgroundEndpointBusy(): boolean;
@@ -331,11 +331,11 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			if (!preemptedHistory && client.backgroundEndpointBusy()) return null;
 			return this.#guardInteractiveSideClient(client.getModelClient());
 		},
-		dedicatedModelClient: (): TaskMemoryModelClient | null => {
+		titleModelClient: (): TaskMemoryModelClient | null => {
 			const client = this.#infrastructure?.client;
 			if (!client) return null;
 			this.#historyMiner?.preempt();
-			return this.#guardInteractiveSideClient(client.getDedicatedModelClient?.() ?? null);
+			return this.#guardInteractiveSideClient(client.getTitleModelClient?.() ?? null);
 		},
 		bankEntries: () => {
 			const snap = this.bank.snapshot();

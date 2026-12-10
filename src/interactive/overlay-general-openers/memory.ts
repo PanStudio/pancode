@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { mainRoute } from "../../core/route-layers.js";
 import type { MemoryDecision, MemoryRecord, MemoryRepositoryIdentity } from "../../domains/memory/index.js";
 import {
 	approveMemoryRecord,
@@ -116,7 +117,7 @@ export function createMemoryOpener(
 				activeRepository: resolveRepository,
 				activeRuntime: () => {
 					const settings = deps.getSettings?.();
-					const connectionId = deps.getSessionMeta()?.connection ?? settings?.chat.connection;
+					const connectionId = deps.getSessionMeta()?.connection ?? (settings ? mainRoute(settings)?.connection : undefined);
 					const runtime = settings?.connections.find((connection) => connection.id === connectionId)?.runtime;
 					return runtime ? { kind: "runtime", key: runtime } : null;
 				},

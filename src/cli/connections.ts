@@ -1,26 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
-import {
-	type ConnectionSelectionRole,
-	readSettings,
-	type UseConnectionOptions,
-	unusedSharedModelReason,
-	updateSettings,
-	useConnectionInSettings,
-} from "../core/config.js";
+import { readSettings, updateSettings } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
-import { presetRoute } from "../core/presets.js";
-import { acpFleetDefaultRefusal } from "../core/runtime-vocabulary.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { mainRoute } from "../core/route-layers.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
 import { missingVllmHarmonyFlags } from "../domains/providers/harmony-server.js";
 import {
 	endpointCapacityForStatus,
-	isConnectionEligibleRuntime,
 	isOrchestratorEligibleRuntime,
 	runtimeEnforcement,
 	runtimeListsModelsLive,
@@ -46,15 +36,13 @@ that send generation requests and can load models.
 
 Usage:
   pancode connections [--json] [--probe [--reasoning] [--tools [--tools-timeout <duration>]]] [--connection <id>]
-  pancode connections use <id> [--model <id>] [--orchestrator-model <id>] [--background-model <id>]
-                           [--fleet-connection <id>] [--fleet-model <id>]
+  pancode connections use <id> [--model <id>]
   pancode connections convert <id> --runtime <runtimeId>
   pancode connections remove <id>
   pancode connections rename <old> <new>
 `;
 
-const USE_USAGE =
-	"pancode connections use <id> [--model <id>] [--orchestrator-model <id>] [--background-model <id>] [--fleet-connection <id>] [--fleet-model <id>]";
+const USE_USAGE = "pancode connections use <id> [--model <id>]";
 
 /**
  * `--help` anywhere on a connections subcommand is a question, not an argument.
@@ -86,10 +74,6 @@ interface ListArgs {
 interface UseArgs {
 	id: string;
 	model?: string;
-	orchestratorModel?: string;
-	backgroundModel?: string;
-	workerModel?: string;
-	workerConnection?: string;
 }
 
 function parseListArgs(args: ReadonlyArray<string>): ListArgs {
@@ -200,9 +184,10 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 	const filtered = parsed.connection ? entries.filter((e) => e.connection.id === parsed.connection) : entries;
 
 	if (parsed.json) {
-		const settings = presetLeaves(readSettings());
+		const settings = readSettings();
+		const main = mainRoute(settings);
 		const candidateFor = (status: ConnectionStatus): string | null => {
-			const orchestratorModel = settings.chat?.connection === status.connection.id ? (settings.chat?.model ?? null) : null;
+			const orchestratorModel = main?.connection === status.connection.id ? (main.model ?? null) : null;
 			return orchestratorModel ?? status.connection.defaultModel ?? null;
 		};
 		const rows = filtered.map((status) => {
@@ -236,22 +221,6 @@ function parseUseArgs(args: ReadonlyArray<string>): UseArgs | null {
 			parsed.model = need();
 			continue;
 		}
-		if (arg === "--orchestrator-model") {
-			parsed.orchestratorModel = need();
-			continue;
-		}
-		if (arg === "--background-model") {
-			parsed.backgroundModel = need();
-			continue;
-		}
-		if (arg === "--fleet-model") {
-			parsed.workerModel = need();
-			continue;
-		}
-		if (arg === "--fleet-connection") {
-			parsed.workerConnection = need();
-			continue;
-		}
 		if (arg?.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
 		throw new Error(`unknown connections use argument: ${arg}`);
 	}
@@ -271,18 +240,6 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		printError(`usage: ${USE_USAGE}`);
 		return 2;
 	}
-	const options: UseConnectionOptions = {
-		...(parsed.model !== undefined ? { model: parsed.model } : {}),
-		...(parsed.orchestratorModel !== undefined ? { orchestratorModel: parsed.orchestratorModel } : {}),
-		...(parsed.workerModel !== undefined ? { workerModel: parsed.workerModel } : {}),
-		...(parsed.workerConnection !== undefined ? { workerConnectionId: parsed.workerConnection } : {}),
-		...(parsed.backgroundModel !== undefined ? { backgroundModel: parsed.backgroundModel } : {}),
-	};
-	const refusal = unusedSharedModelReason(parsed.id, options);
-	if (refusal !== null) {
-		printError(refusal);
-		return 2;
-	}
 	ensurePancodeState();
 	const settings = readSettings();
 	const connection = settings.connections.find((entry) => entry.id === parsed.id);
@@ -292,106 +249,49 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	}
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
-	const candidate = structuredClone(settings);
-	const selection = useConnectionInSettings(candidate, connection.id, options);
-	if (!selection) {
-		printError(`no connection with id ${parsed.workerConnection}`);
+	const runtime = registry.get(connection.runtime);
+	if (!runtime) {
+		printError(`cannot select connection '${connection.id}': ${runtimeNotRegistered(connection.runtime)}`);
 		return 1;
 	}
-	const labels: Record<ConnectionSelectionRole, string> = {
-		chat: "chat",
-		fleet: "fleet dispatch",
-		memory: "background memory",
-	};
-	const memorySlot = presetRoute(candidate, "memory");
-	const routes = {
-		chat: candidate.chat,
-		fleet: candidate.fleet.default,
-		memory: { connection: memorySlot?.connection ?? null, model: memorySlot?.model ?? null },
-	};
-	const inventories = new Map<string, Awaited<ReturnType<typeof resolveSupportedWireModels>>>();
-	const checkedConnections = new Map<string, string>();
-	// The inventory is per connection, so its provenance note is too; roles that share a connection state it once.
-	const notedConnections = new Set<string>();
-	for (const role of selection.roles) {
-		const route = routes[role];
-		const selectedConnection = candidate.connections.find((entry) => entry.id === route.connection);
-		if (!selectedConnection) throw new Error("selected connection disappeared");
-		const runtime = registry.get(selectedConnection.runtime);
-		if (!runtime) {
+	if (parsed.model !== undefined) {
+		const inventory = await resolveSupportedWireModels(runtime, connection, connection);
+		if (inventory.models.length > 0 && !inventory.models.includes(parsed.model)) {
 			printError(
-				`cannot use connection '${selectedConnection.id}' for ${labels[role]}: ${runtimeNotRegistered(selectedConnection.runtime)}`,
-			);
-			return 1;
-		}
-		if (role === "fleet" && runtime.kind === "acp") {
-			printError(acpFleetDefaultRefusal(selectedConnection.id));
-			return 1;
-		}
-		if (!(role === "fleet" ? isConnectionEligibleRuntime(runtime) : isOrchestratorEligibleRuntime(runtime))) {
-			printError(
-				`cannot use connection '${selectedConnection.id}' for ${labels[role]}: runtime '${selectedConnection.runtime}' is not eligible`,
-			);
-			return 1;
-		}
-		checkedConnections.set(selectedConnection.id, JSON.stringify(selectedConnection));
-		if (route.model === null) continue;
-		let inventory = inventories.get(selectedConnection.id);
-		if (!inventory) {
-			inventory = await resolveSupportedWireModels(runtime, selectedConnection, selectedConnection);
-			inventories.set(selectedConnection.id, inventory);
-		}
-		if (inventory.models.length > 0 && !inventory.models.includes(route.model)) {
-			printError(
-				`connection '${selectedConnection.id}' does not list model '${route.model}' for ${labels[role]} (${inventory.source} inventory). Use an exact listed model id: ${inventory.models.slice(0, 10).join(", ")}`,
+				`connection '${connection.id}' does not list model '${parsed.model}' (${inventory.source} inventory). Use an exact listed model id: ${inventory.models.slice(0, 10).join(", ")}`,
 			);
 			return 1;
 		}
 		const note = inventoryNote(runtime, inventory);
 		if (inventory.models.length === 0) {
-			// Keep offline selection possible, but never imply that an unknown id was verified.
 			process.stderr.write(
-				`warning: could not verify model '${route.model}' for ${labels[role]}: connection '${selectedConnection.id}' returned no model list; saving the id as written\n`,
+				`warning: could not verify model '${parsed.model}': connection '${connection.id}' returned no model list; saving the id as written\n`,
 			);
-		} else if (
-			note !== null &&
-			!notedConnections.has(selectedConnection.id) &&
-			(inventory.source !== "catalog" || runtimeListsModelsLive(runtime))
-		) {
-			// A catalog is the whole answer for a runtime that cannot list live; anywhere else it is a fallback.
-			notedConnections.add(selectedConnection.id);
-			process.stderr.write(`warning: model list for connection '${selectedConnection.id}' is the ${note}\n`);
+		} else if (note !== null && (inventory.source !== "catalog" || runtimeListsModelsLive(runtime))) {
+			process.stderr.write(`warning: model list for connection '${connection.id}' is the ${note}\n`);
 		}
-	}
-	// Re-read under the settings lock. A changed endpoint/default invalidates the
-	// checked inventory; unrelated concurrent role edits are preserved by the scoped mutation.
-	let changedRoles: ConnectionSelectionRole[] = [];
-	try {
-		updateSettings((fresh) => {
-			for (const [id, descriptor] of checkedConnections) {
-				if (JSON.stringify(fresh.connections.find((entry) => entry.id === id)) !== descriptor) {
-					throw new Error(`connection '${id}' changed while checking models; retry connections use`);
+		const checkedSnapshot = JSON.stringify(connection);
+		const nextModel = parsed.model;
+		try {
+			updateSettings((fresh) => {
+				const target = fresh.connections.find((entry) => entry.id === connection.id);
+				if (!target || JSON.stringify(target) !== checkedSnapshot) {
+					throw new Error(`connection '${connection.id}' changed while checking models; retry connections use`);
 				}
-			}
-			const applied = useConnectionInSettings(fresh, connection.id, options);
-			if (!applied) throw new Error("connection changed while checking models; retry connections use");
-			changedRoles = applied.changedRoles;
-		});
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 1;
+				target.defaultModel = nextModel;
+			});
+		} catch (error) {
+			printError(error instanceof Error ? error.message : String(error));
+			return 1;
+		}
+		printOk(
+			`connection ${connection.id} default model set to ${nextModel}. Assign roles with \`pancode routes set <role> ${connection.id}/${nextModel}\` or \`pancode routes plan --apply\`.`,
+		);
+		return 0;
 	}
-	const changedByConnection = new Map<string, string[]>();
-	for (const role of changedRoles) {
-		const id = routes[role].connection as string;
-		const names = changedByConnection.get(id) ?? [];
-		names.push(labels[role]);
-		changedByConnection.set(id, names);
-	}
+	const modelSuffix = connection.defaultModel ? `/${connection.defaultModel}` : "";
 	printOk(
-		changedRoles.length === 0
-			? "no role settings changed"
-			: `using ${[...changedByConnection].map(([id, names]) => `connection ${id} for ${names.join(" and ")}`).join("; ")}`,
+		`connection ${connection.id} is configured (${connection.runtime}). Assign roles with \`pancode routes set <role> ${connection.id}${modelSuffix}\` or \`pancode routes plan --apply\`.`,
 	);
 	return 0;
 }
@@ -468,7 +368,7 @@ function runConvert(args: ReadonlyArray<string>): number {
 		printOk(`connection ${id} already uses runtime ${runtimeId}`);
 		return 0;
 	}
-	if (settings.chat.connection === id && !isOrchestratorEligibleRuntime(runtime)) {
+	if (mainRoute(settings)?.connection === id && !isOrchestratorEligibleRuntime(runtime)) {
 		printError(`cannot convert orchestrator connection '${id}' to non-HTTP/native runtime '${runtime.id}'`);
 		return 1;
 	}

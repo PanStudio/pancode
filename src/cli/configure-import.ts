@@ -11,12 +11,14 @@ import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings, updateSettings } from "../core/config.js";
 import { isLoopbackUrl } from "../core/project-connection-urls.js";
+import { agentsRoute, applyCallRoutes, mainRoute } from "../core/route-layers.js";
+import { formatRouteTarget } from "../core/routes.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { describeMissing } from "../domains/install/setup-status.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
-import { applyConnection, setOrchestratorPointer, setWorkerDefaultPointer } from "./configure-connection.js";
+import { applyConnection } from "./configure-connection.js";
 import { firstMissing } from "./default-connection.js";
 
 const MAX_BYTES = 64 * 1024;
@@ -160,13 +162,13 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 		else if (replace) plan.replaced.push(connection);
 		else plan.collisions.push(connection.id);
 	}
+	const main = mainRoute(settings);
+	const agents = agentsRoute(settings).target;
 	if (file.chat)
-		plan.setsChat =
-			settings.chat.connection !== file.chat.connection || (settings.chat.model ?? null) !== roleModel(file, file.chat);
+		plan.setsChat = main?.connection !== file.chat.connection || (main?.model ?? null) !== roleModel(file, file.chat);
 	if (file.fleet)
 		plan.setsFleet =
-			settings.fleet.default.connection !== file.fleet.connection ||
-			(settings.fleet.default.model ?? null) !== roleModel(file, file.fleet);
+			agents?.connection !== file.fleet.connection || (agents?.model ?? null) !== roleModel(file, file.fleet);
 	return plan;
 }
 
@@ -174,8 +176,22 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 function applySetupFile(settings: PancodeSettings, file: SetupFile): void {
 	for (const connection of file.connections) applyConnection(settings, connection);
 	const byId = (id: string) => file.connections.find((connection) => connection.id === id) as ConnectionDescriptor;
-	if (file.chat) setOrchestratorPointer(settings, byId(file.chat.connection), roleModel(file, file.chat));
-	if (file.fleet) setWorkerDefaultPointer(settings, byId(file.fleet.connection), roleModel(file, file.fleet));
+	if (file.chat) {
+		const conn = byId(file.chat.connection);
+		settings.routes.main = formatRouteTarget({
+			connection: conn.id,
+			model: roleModel(file, file.chat) ?? conn.defaultModel ?? null,
+			thinkingLevel: mainRoute(settings)?.thinkingLevel ?? null,
+		});
+	}
+	if (file.fleet) {
+		const conn = byId(file.fleet.connection);
+		settings.routes.agents = formatRouteTarget({
+			connection: conn.id,
+			model: roleModel(file, file.fleet) ?? conn.defaultModel ?? null,
+			thinkingLevel: agentsRoute(settings).target?.thinkingLevel ?? null,
+		});
+	}
 }
 
 async function fetchSetupFile(source: string): Promise<string> {
@@ -239,7 +255,7 @@ function describePlan(file: SetupFile, plan: ImportPlan): string[] {
 /** One line per imported connection: ready, or what it still needs, in the setup-status words. */
 function statusLines(settings: Readonly<PancodeSettings>, file: SetupFile): string[] {
 	return file.connections.map((connection) => {
-		const missing = firstMissing({ ...settings, chat: { ...settings.chat, connection: connection.id } });
+		const missing = firstMissing(applyCallRoutes(settings, { routes: { main: connection.id } }));
 		if (missing === null) return `  ${connection.id}: ready`;
 		const described = describeMissing(missing);
 		return `  ${described.sentence}${described.command ? ` Run: ${described.command}` : ""}`;

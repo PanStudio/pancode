@@ -55,7 +55,7 @@ const SAMPLING: Readonly<Record<string, EnvelopeLeaf>> = {
 /** Keyed groups; `task`, `schemaVersion`, `attachments`, `verify`, `answers` and `output.schema` are handled apart. */
 const GROUPS: Readonly<Record<string, Readonly<Record<string, EnvelopeLeaf>>>> = {
 	route: {
-		connection: leaf("string", ["--connection"], valueFlag("--connection")),
+		routes: leaf("string", ["--routes"], valueFlag("--routes")),
 		model: leaf("string", ["--model"], valueFlag("--model")),
 		thinking: leaf("string", ["--thinking"], valueFlag("--thinking")),
 	},

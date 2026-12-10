@@ -60,6 +60,7 @@ import {
 	ACP_JOBS_META_KEY,
 	ACP_QUEUE_META_KEY,
 	ACP_READOUTS_META_KEY,
+	ACP_ROUTES_META_KEY,
 	ACP_SESSION_META_KEY,
 	ACP_SESSION_TRUST_METHOD,
 	ACP_SETTINGS_META_KEY,
@@ -77,6 +78,7 @@ import {
 	AcpInitializeResultSchema as Initialize,
 	AcpSessionIdentitySchema as NewSession,
 	AcpPromptResultSchema as PromptResult,
+	AcpRoutesCapability as RoutesCapability,
 	AcpSettingsCapability as Settings,
 } from "../../contracts/wire.js";
 import { type AcpJsonRpcTransport, AcpProtocolError, AcpTimeoutError } from "../pancode/http-shims.js";
@@ -125,6 +127,7 @@ function readCapabilities(result: unknown): AgentCapabilities {
 				}
 			: {}),
 		...maybe("settings", optional(Settings, meta[ACP_SETTINGS_META_KEY])),
+		...maybe("routes", optional(RoutesCapability, meta[ACP_ROUTES_META_KEY])),
 		...maybe("connections", optional(Connections, meta[ACP_CONNECTIONS_META_KEY])),
 		...maybe("steering", optional(SteeringCapability, meta[ACP_STEERING_META_KEY])),
 		...maybe("queue", optional(QueueCapability, meta[ACP_QUEUE_META_KEY])),

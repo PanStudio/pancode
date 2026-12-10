@@ -17,8 +17,10 @@ import { RUN_JSON_SCHEMA_VERSION } from "../cli/modes/run-json-schema.js";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import type { PancodeSettings } from "../core/config.js";
 import { startIdleHeapTrim } from "../core/idle-heap-trim.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { mainRoute } from "../core/route-layers.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
+import { detectTerminalKeyHost } from "../core/terminal-keys.js";
+import { PANCODE_APP_KEYBINDINGS, type PancodeKeybinding } from "../domains/config/keybindings.js";
 import { prepareBackgroundMemoryModel } from "../domains/memory/background-route.js";
 import {
 	type CompactionFlowAdmission,
@@ -59,9 +61,11 @@ import { cwdHash, openSession, readSessionTailTurns, sessionCurrentPath, session
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import {
 	actionKeyLabel,
+	createKeybindingManagerForTesting,
 	detectPlatformKeybindingWarnings,
 	detectTerminalKeySupport,
 	formatInvalidKeybindingNotice,
+	formatKeyLabel,
 	formatPlatformKeybindingNotice,
 	validateKeybindings,
 } from "../interactive/keybinding-manager.js";
@@ -87,6 +91,7 @@ import {
 } from "../session-control/slash-commands.js";
 import { createTurnOutcomeCollector } from "../session-control/turn-outcome-collector.js";
 import { runWatchdogReview } from "../session-control/watchdog-run.js";
+import type { KeymapView } from "../tools/context/harness-review.js";
 import { runAcpSurface } from "./boot/acp-surface.js";
 import { runHeadlessSurface } from "./boot/headless-surface.js";
 import { runInteractiveSurface } from "./boot/interactive-surface.js";
@@ -116,18 +121,15 @@ export interface BootResult {
 function bannerConfigurationLine(): string {
 	let settings: PancodeSettings;
 	try {
-		settings = presetLeaves(readStrictLayeredSettings(process.cwd()).settings);
+		settings = readStrictLayeredSettings(process.cwd()).settings;
 	} catch {
 		return chalk.yellow("settings.yaml is not valid. Run `pancode doctor` for the exact keys.");
 	}
-	// A dangling chat connection normalizes to null in the schema, so a deleted
-	// connection arrives here as no connection at all rather than as a name to report.
-	const connectionId = settings.chat?.connection;
-	if (!connectionId) {
+	const main = mainRoute(settings);
+	if (!main) {
 		return chalk.yellow("no model connection configured. Run `pancode configure` to add one.");
 	}
-	const model = settings.chat?.model;
-	return chalk.dim(`connection ${connectionId}${model ? ` · model ${model}` : " · no default model"}`);
+	return chalk.dim(`connection ${main.connection}${main.model ? ` · model ${main.model}` : " · no default model"}`);
 }
 
 function buildBanner(): string {
@@ -139,12 +141,13 @@ function buildBanner(): string {
 `;
 }
 
-/** The session frame names the route the run is on, which a resume's --connection or --model may have moved (B-52). */
+/** The session frame names the route the run is on, which a resume's --route or --model may have moved (B-52). */
 function printJsonSessionHeader(
 	meta: SessionMeta | null,
-	active: PancodeSettings["chat"],
+	settings: Readonly<PancodeSettings>,
 ): RunJsonMainSessionFrame | null {
 	if (!meta) return null;
+	const main = mainRoute(settings);
 	return {
 		type: "session",
 		schemaVersion: RUN_JSON_SCHEMA_VERSION,
@@ -153,8 +156,8 @@ function printJsonSessionHeader(
 		id: meta.id,
 		timestamp: meta.createdAt,
 		cwd: meta.cwd,
-		connection: active.connection ?? meta.connection,
-		model: active.model ?? meta.model,
+		connection: main?.connection ?? meta.connection,
+		model: main?.model ?? meta.model,
 		pancodeVersion: meta.pancodeVersion,
 	};
 }
@@ -205,6 +208,7 @@ function createSystemOneOneShot(providers: ProvidersContract, admitRequest: LlmR
 					...(request.engine !== undefined ? { engine: request.engine } : {}),
 					connectionId: request.connectionId,
 					model: wireModelId,
+					...(request.route !== undefined ? { route: request.route } : {}),
 					signal: request.signal,
 				});
 				return recordUsage.withContext ? { withContext: recordUsage.withContext } : undefined;
@@ -324,6 +328,37 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		runHostDispatch,
 		subscribeLoopGuardStop,
 	};
+	const projectKeymap = (settings: Readonly<PancodeSettings>): KeymapView => {
+		const m = createKeybindingManagerForTesting(
+			settings.interface.keybindings ?? {},
+			process.env,
+			detectTerminalKeyHost(process.env),
+		);
+		const leader = m.getKeys("pancode.leader")[0];
+		return {
+			leader: leader ? formatKeyLabel(leader) : "(unbound)",
+			hostHint: m.hostHint(),
+			overrideCount: m.overrideCount(),
+			keys: m.hotkeyEntries().map(({ id, description, source }) => {
+				const app = Object.hasOwn(PANCODE_APP_KEYBINDINGS, id)
+					? PANCODE_APP_KEYBINDINGS[id as PancodeKeybinding]
+					: undefined;
+				const disabled = m.isDisabled(id);
+				return {
+					id,
+					label: m.getLabel(id),
+					keys: disabled ? "(unbound)" : m.fullActionLabel(id),
+					description,
+					...(app && "command" in app && app.command !== undefined ? { command: app.command } : {}),
+					source,
+					disabled,
+				};
+			}),
+			conflicts: m.getConflicts().map((c) => ({ key: String(c.key), keybindings: c.keybindings })),
+			invalidBindings: m.invalidBindings(),
+			platformWarnings: m.platformWarnings(),
+		};
+	};
 	const pipelineSeams: BootPipelineSeams = {
 		actionKeyLabel,
 		bindAcpHandoff,
@@ -354,6 +389,7 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		INTERACTIVE_SAME_CALL_BLOCK_LIMIT,
 		loadInteractiveIndex: seams.loadInteractiveIndex,
 		printJsonSessionHeader,
+		projectKeymap,
 		readFlowSessionEntries,
 		readOrchTurnToolCallBudget,
 		readRecentSessionEntriesForContract,

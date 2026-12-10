@@ -8,6 +8,7 @@
 
 import { classifyCallFailure } from "../../../core/call-failure.js";
 import { telemetryCallInContext } from "../../../core/telemetry/producer.js";
+import type { CallRouteOrigin } from "../../../core/telemetry/schemas.js";
 import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
 import type { DecideResult, DecisionAnswer, DecisionQuestion } from "../../providers/types/inference.js";
 import type { ProbeContext, RuntimeDescriptor } from "../../providers/types/runtime-descriptor.js";
@@ -24,6 +25,7 @@ interface SystemOneEngineInput {
 	readonly model: string | null;
 	readonly host: EngineHost;
 	readonly profile?: ProfileId | undefined;
+	readonly routeOrigin?: CallRouteOrigin;
 }
 
 /**
@@ -77,6 +79,7 @@ export function createSystemOneEngine(input: SystemOneEngineInput): DecisionEngi
 				engine: name,
 				connectionId: connection.id,
 				model: asked ?? "default",
+				...(input.routeOrigin !== undefined ? { route: input.routeOrigin } : {}),
 				signal: request.signal,
 			});
 			let sent = false;

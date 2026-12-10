@@ -3,9 +3,8 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import { ACTIVE_ROUTING_POSTURES, ACTIVE_ROUTING_ROLES, WORKER_PERMISSION_MODES } from "../../core/defaults.js";
-import { presetNames } from "../../core/presets.js";
 import { getAtPath } from "../../core/session-routing.js";
-/** buildSettingItems: every row the settings center lists, with the preset and System 1 rows. */
+/** buildSettingItems: every row the settings center lists, with the routes and System 1 rows. */
 import {
 	formatControlValue,
 	hasRedactedControlCredentials,
@@ -14,8 +13,6 @@ import {
 	settingControl,
 	settingInactiveNote,
 } from "../../core/settings-controls.js";
-import { WORKER_HOST_PREFERENCE } from "../../core/settings-copy.js";
-import { isFleetDefaultEligibleRuntime, isOrchestratorEligibleRuntime } from "../../domains/providers/index.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";
 import {
@@ -23,7 +20,6 @@ import {
 	type SettingsCenterItem,
 	SHIPPED_ESCALATION,
 	SHIPPED_RESILIENCE_COOLDOWN_MS,
-	SITE_OFF_CHOICE,
 } from "./settings-center-model.js";
 import { formatThreshold } from "./settings-change-plan.js";
 import { connectionRows, fleetEndpointRows, fleetHostRows } from "./settings-connection-rows.js";
@@ -32,9 +28,7 @@ import {
 	editEnumListSubmenu,
 	editTextSubmenu,
 	scopedModelsSubmenu,
-	selectConnectionSubmenu,
 	selectListSubmenu,
-	selectModelSubmenu,
 	textInputSubmenu,
 } from "./settings-editors.js";
 import {
@@ -43,7 +37,6 @@ import {
 	connectionUrlCta,
 	maintenanceRows,
 	settingItem,
-	thinkingChoices,
 } from "./settings-item-rows.js";
 
 export function buildSettingItems(
@@ -54,32 +47,6 @@ export function buildSettingItems(
 	const scopeList = settings.chat.modelPicker.cycleSet ?? [];
 	const scopeText = scopeList.length > 0 ? scopeList.join(", ") : "(empty)";
 	const compaction = settings.context.compaction;
-	const orchestratorThinking = thinkingChoices(
-		options?.providers,
-		settings.chat.connection,
-		settings.chat.model,
-		settings.chat.thinkingLevel,
-	);
-	const workerThinking = thinkingChoices(
-		options?.providers,
-		settings.fleet.default.connection,
-		settings.fleet.default.model,
-		settings.fleet.default.thinkingLevel,
-	);
-	const connectionSubmenu = options?.providers
-		? selectConnectionSubmenu(options.providers, isOrchestratorEligibleRuntime)
-		: editTextSubmenu("Connection id");
-	const fleetConnectionSubmenu = options?.providers
-		? selectConnectionSubmenu(options.providers, isFleetDefaultEligibleRuntime)
-		: editTextSubmenu("Connection id");
-	const orchestratorModelSubmenu = options?.providers
-		? selectModelSubmenu(options.providers, () => live().chat.connection ?? undefined)
-		: editTextSubmenu("Type model name");
-	const workerModelSubmenu = options?.providers
-		? selectModelSubmenu(options.providers, () => live().fleet.default.connection ?? undefined)
-		: editTextSubmenu("Type model name");
-	// Both are optional in the settings type, so the row falls back to the
-	// shipped value rather than rendering a blank for a key that is in force.
 	const escalation = settings.fleet.permissions.escalation ?? SHIPPED_ESCALATION;
 	const resilienceCooldownMs = settings.fleet.retry.routeCooldownMs ?? SHIPPED_RESILIENCE_COOLDOWN_MS;
 	const safetyLimits = settings.safety.limits;
@@ -118,22 +85,6 @@ export function buildSettingItems(
 			affordance: "tuned in .pancode/safety.yaml",
 			readOnly: true,
 		}),
-		settingItem("presets.use", settings.presets.use ?? "(none)", {
-			...(presetNames(settings).length > 0 ? { values: presetNames(settings) } : { readOnly: true }),
-			affordance: "this session; save to keep it",
-		}),
-		settingItem("chat.thinkingLevel", orchestratorThinking.display, {
-			values: orchestratorThinking.values,
-		}),
-		settingItem("chat.connection", settings.chat.connection ?? "(unset)", {
-			submenu: connectionSubmenu,
-			affordance: options?.providers ? "opens picker" : "free text",
-		}),
-		settingItem("chat.model", settings.chat.model ?? "(connection default)", {
-			submenu: orchestratorModelSubmenu,
-			editValue: settings.chat.model ?? "",
-			affordance: options?.providers ? "opens picker" : "free text",
-		}),
 		settingItem("context.memory.enabled", String(settings.context.memory.enabled), {
 			values: ["true", "false"],
 		}),
@@ -152,18 +103,6 @@ export function buildSettingItems(
 		settingItem("chat.prewarm", String(settings.chat.prewarm), {
 			values: ["true", "false"],
 		}),
-		settingItem("fleet.default.connection", settings.fleet.default.connection ?? "(unset)", {
-			submenu: fleetConnectionSubmenu,
-			affordance: options?.providers ? "opens picker" : "free text",
-		}),
-		settingItem("fleet.default.model", settings.fleet.default.model ?? "(connection default)", {
-			submenu: workerModelSubmenu,
-			editValue: settings.fleet.default.model ?? "",
-			affordance: options?.providers ? "opens picker" : "free text",
-		}),
-		settingItem("fleet.default.thinkingLevel", workerThinking.display, {
-			values: workerThinking.values,
-		}),
 		settingItem("fleet.retry.maxRetries", String(settings.fleet.retry.maxRetries), {
 			values: ["0", "1", "2", "3", "5", "8"],
 		}),
@@ -171,7 +110,6 @@ export function buildSettingItems(
 		settingItem("fleet.retry.routeCooldownMs", String(resilienceCooldownMs), {
 			affordance: "free text",
 		}),
-		...systemOneRows(settings, live),
 		settingItem("fleet.adaptiveRouting.roles", routing.roles.length > 0 ? routing.roles.join(", ") : "(none)", {
 			submenu: editEnumListSubmenu("Edit active routing roles", ACTIVE_ROUTING_ROLES),
 			affordance: `free text from ${ACTIVE_ROUTING_ROLES.join(", ")}`,
@@ -326,7 +264,7 @@ export function buildSettingItems(
 }
 
 function fleetHostActionRows(
-	settings: Readonly<PancodeSettings>,
+	_settings: Readonly<PancodeSettings>,
 	options: BuildSettingItemsOptions | undefined,
 ): SettingsCenterItem[] {
 	return [
@@ -358,16 +296,6 @@ function fleetHostActionRows(
 					}),
 				]
 			: []),
-		settingItem("setting.fleet.defaultHost", settings.fleet.defaultHost ?? "(unset)", {
-			...WORKER_HOST_PREFERENCE,
-			editValue: settings.fleet.defaultHost ?? "",
-			submenu: selectListSubmenu(WORKER_HOST_PREFERENCE.label, [
-				{ value: "", label: "No standing preference (local until chosen)" },
-				{ value: "local", label: "Always prefer local" },
-				...settings.fleet.hosts.map((host) => ({ value: host.id, label: `${host.id} (${host.host})` })),
-			]),
-			affordance: "opens placement picker",
-		}),
 	];
 }
 
@@ -544,26 +472,4 @@ function yoloAcceptanceNote(settings: Readonly<PancodeSettings>): string {
 	const yolo = settings.safety.yoloAccepted ? "accepted" : "not yet accepted";
 	const unconfined = settings.safety.yoloUnconfinedAccepted ? "accepted" : "not accepted";
 	return `YOLO is ${yolo}; unconfined YOLO is ${unconfined}.`;
-}
-
-/** The one System One row. Choosing a hosted connection is the operator's consent to that evidence leaving the machine. */
-function systemOneRows(
-	settings: Readonly<PancodeSettings>,
-	live: () => Readonly<PancodeSettings>,
-): SettingsCenterItem[] {
-	const engineNames = Object.keys(live().systemOne.engines);
-	const connectionNames = settings.connections.map((connection) => connection.id);
-	const useChoices = [...new Set(["jev", "memory", "main", ...engineNames, ...connectionNames])];
-	const { use } = settings.systemOne;
-	return [
-		settingItem("systemOne.use", Array.isArray(use) ? use.join(", ") : (use ?? SITE_OFF_CHOICE), {
-			label: "Decision engine",
-			description:
-				"Experimental opt-in. Off until chosen. It registers the consult tool on the next start, which sends the evidence the agent supplies, including the heads of files it names. A route also drives the judge screen, which sends web and MCP result text at judge time, and steering triage when that is on. main and memory add separate completions to that route; jev sends redacted state to TypeSafe.",
-			submenu: selectListSubmenu("Decision engine", [
-				{ value: SITE_OFF_CHOICE, label: "Off" },
-				...useChoices.map((name) => ({ value: name, label: name })),
-			]),
-		}),
-	];
 }

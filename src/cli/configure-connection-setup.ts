@@ -8,8 +8,8 @@ import {
 	updateSettings,
 } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
-import type { PresetBody } from "../core/presets.js";
-import { PRESET_SLOTS, parseSlotRoute, presetNames, presetRoute } from "../core/presets.js";
+import { agentsRoute, formatRouteEntry, mainRoute, routeOf } from "../core/route-layers.js";
+import { parseRouteTable } from "../core/routes.js";
 import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";
 import {
 	applyConnectionCredentialPlan,
@@ -22,8 +22,6 @@ import {
 	buildProviderSupportEntry,
 	configuredConnectionsForRuntime,
 	describeRuntimeModels,
-	isFleetDefaultEligibleRuntime,
-	isOrchestratorEligibleRuntime,
 	listProviderSupportEntries,
 	type ProviderSupportEntry,
 	recordConnectionCheck,
@@ -65,9 +63,6 @@ import {
 	resolveSupportedWireModels,
 	runtimeProbe,
 	runtimesForCategory,
-	setBackgroundPointer,
-	setOrchestratorPointer,
-	setWorkerDefaultPointer,
 	validateContextWindowOverride,
 	validateResolvedModel,
 	type WireModelInventory,
@@ -118,10 +113,10 @@ function printSummary(settings: PancodeSettings, descriptor: ConnectionDescripto
 		for (const line of probeLines(descriptor, probe)) process.stdout.write(`  ${line}\n`);
 	}
 	warnUndiscoveredContextWindow(descriptor, probe);
-	if (settings.chat.connection === descriptor.id) process.stdout.write("  orchestrator connection\n");
-	if (presetRoute(settings, "memory")?.connection === descriptor.id)
+	if (mainRoute(settings)?.connection === descriptor.id) process.stdout.write("  orchestrator connection\n");
+	if (routeOf(settings, "memory").targets[0]?.connection === descriptor.id)
 		process.stdout.write("  background memory connection\n");
-	if (settings.fleet.default.connection === descriptor.id) process.stdout.write("  fleet default\n");
+	if (agentsRoute(settings).target?.connection === descriptor.id) process.stdout.write("  fleet default\n");
 	process.stdout.write(`\nsettings written to ${settingsPath()}\n`);
 }
 
@@ -285,14 +280,6 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	if (!validateResolvedModel(runtime, seed, model, args.force, inventory)) return 2;
 	if (!validateContextWindowOverride(runtime, model, args.contextWindow, args.force)) return 2;
 	const descriptor = buildConnection(model || undefined);
-	const setOrchestrator = args.setOrchestrator || args.orchestratorModel !== undefined;
-	const setBackground = args.setBackground || args.backgroundModel !== undefined;
-	if ((setOrchestrator || setBackground) && !isOrchestratorEligibleRuntime(runtime)) {
-		printError(
-			`cannot use connection '${descriptor.id}' as a chat or background connection because runtime '${runtime.id}' is not an HTTP/native runtime`,
-		);
-		return 1;
-	}
 	try {
 		assertOrchestratorReplacementEligible(settings, descriptor);
 	} catch (error) {
@@ -338,15 +325,8 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			return 1;
 		printPlaintextCredentialWarning();
 	}
-	const setWorkerDefault = args.setWorkerDefault || args.workerModel !== undefined;
 	const applyConfiguration = (connection: PancodeSettings): void => {
 		applyConnection(connection, descriptor);
-		if (setOrchestrator)
-			setOrchestratorPointer(connection, descriptor, args.orchestratorModel ?? descriptor.defaultModel ?? null);
-		if (setBackground)
-			setBackgroundPointer(connection, descriptor, args.backgroundModel ?? descriptor.defaultModel ?? null);
-		if (setWorkerDefault)
-			setWorkerDefaultPointer(connection, descriptor, args.workerModel ?? descriptor.defaultModel ?? null);
 	};
 	// Apply to the local snapshot for the summary below, then persist the same
 	// mutation against the freshest on-disk state under the settings lock so a
@@ -818,54 +798,6 @@ export async function runConnectionSetupInteractive(
 		}
 	}
 
-	const setOrchestrator = !isOrchestratorEligibleRuntime(runtime)
-		? false
-		: defaults.setOrchestrator
-			? true
-			: await askYesNo(rl, "use as orchestrator (chat) connection?", !settings.chat.connection);
-	const setWorkerDefault = !isFleetDefaultEligibleRuntime(runtime)
-		? false
-		: defaults.setWorkerDefault
-			? true
-			: await askYesNo(rl, "use as fleet default?", !settings.fleet.default.connection);
-	const setBackground = !isOrchestratorEligibleRuntime(runtime)
-		? false
-		: defaults.setBackground
-			? true
-			: await askYesNo(rl, "use as background memory connection?", false);
-	const orchestratorModel = setOrchestrator
-		? (defaults.orchestratorModel ??
-			(await askModelChoice(
-				rl,
-				"Orchestrator model",
-				wireModels,
-				settings.chat.connection === connectionId ? (settings.chat.model ?? model) : model,
-			)))
-		: undefined;
-	if (orchestratorModel === null) return 0;
-	const workerModel = setWorkerDefault
-		? (defaults.workerModel ??
-			(await askModelChoice(
-				rl,
-				"Fleet model",
-				wireModels,
-				settings.fleet.default.connection === connectionId ? (settings.fleet.default.model ?? model) : model,
-			)))
-		: undefined;
-	if (workerModel === null) return 0;
-	const backgroundModel = setBackground
-		? (defaults.backgroundModel ??
-			(await askModelChoice(
-				rl,
-				"Background memory model",
-				wireModels,
-				presetRoute(settings, "memory")?.connection === connectionId
-					? (presetRoute(settings, "memory")?.model ?? model)
-					: model,
-			)))
-		: undefined;
-	if (backgroundModel === null) return 0;
-
 	if (apiKeyLiteral && apiKeyRef) {
 		auth.setApiKey(apiKeyRef, apiKeyLiteral);
 		// As in the non-interactive path: the settings write is still ahead of us,
@@ -879,15 +811,14 @@ export async function runConnectionSetupInteractive(
 
 	const applyWizardChoice = (connection: PancodeSettings): void => {
 		applyConnection(connection, descriptor);
-		if (setOrchestrator) setOrchestratorPointer(connection, descriptor, orchestratorModel);
-		if (setBackground) setBackgroundPointer(connection, descriptor, backgroundModel);
-		if (setWorkerDefault) setWorkerDefaultPointer(connection, descriptor, workerModel);
 	};
 	applyWizardChoice(settings);
 	updateSettings(applyWizardChoice);
 
 	printSummary(settings, descriptor, probe);
-	printOk(`connection ${connectionId} saved`);
+	printOk(
+		`connection ${connectionId} saved; assign roles with \`pancode routes set <role> <target>\` or \`pancode routes plan --apply\``,
+	);
 	await runInteropReview({ rl });
 	return 0;
 }
@@ -934,18 +865,40 @@ export function runConnectionRename(oldId: string, newId: string): number {
 		const connection = settings.connections.find((e) => e.id === oldId);
 		if (!connection) return;
 		connection.id = newId;
-		if (settings.chat.connection === oldId) settings.chat.connection = newId;
-		if (settings.fleet.default.connection === oldId) settings.fleet.default.connection = newId;
-		for (const name of presetNames(settings)) {
-			const preset = settings.presets[name] as PresetBody;
-			for (const slot of PRESET_SLOTS) {
-				const text = preset[slot];
-				if (text !== undefined && parseSlotRoute(text)?.connection === oldId)
-					preset[slot] = `${newId}${text.slice(oldId.length)}`;
+		const renameTable = (table: Record<string, unknown>) => {
+			const parsed = parseRouteTable(table);
+			for (const [key, entry] of Object.entries(parsed.table.routes)) {
+				if (entry.off) continue;
+				let changed = false;
+				const nextTo = entry.to.map((target) => {
+					if (target !== "main" && target.connection === oldId) {
+						changed = true;
+						return { ...target, connection: newId };
+					}
+					return target;
+				});
+				if (changed) table[key] = formatRouteEntry({ ...entry, to: nextTo });
 			}
-		}
+		};
+		renameTable(settings.routes);
+		for (const body of Object.values(settings.routeSets)) renameTable(body);
 		for (const roster of Object.values(settings.fleet.rosters)) {
-			for (const member of roster.members) if (member.connection === oldId) member.connection = newId;
+			for (const member of roster.members) {
+				const entry = parseRouteTable({ seat: member.route }).table.routes.seat;
+				if (!entry) continue;
+				let changed = false;
+				const nextTo = entry.to.map((target) => {
+					if (target !== "main" && target.connection === oldId) {
+						changed = true;
+						return { ...target, connection: newId };
+					}
+					return target;
+				});
+				if (changed) {
+					const formatted = formatRouteEntry({ ...entry, to: nextTo });
+					if (typeof formatted === "string" || Array.isArray(formatted)) member.route = formatted;
+				}
+			}
 		}
 		const renameRef = (entry: string): string => {
 			const [head, ...rest] = entry.split("/");

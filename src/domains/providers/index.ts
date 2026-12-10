@@ -22,7 +22,18 @@ export {
 } from "./cache-deployment.js";
 export { AGENT_ROLE_TOOLS_REQUIRED_REASON, mergeCapabilities, supportsAgentRoleTools } from "./capabilities.js";
 export { resolveEffectivePricing } from "./catalog.js";
-export { coldRouteDecision, modelLoadAllowanceMs, refuseStoppedSlot } from "./cold-route.js";
+export {
+	assertSideTargetAvailable,
+	coldRouteDecision,
+	connectionImplementsDecide,
+	modelLoadAllowanceMs,
+	type ResolvedSideTarget,
+	refuseStoppedSlot,
+	resolveSideRoute,
+	type SideRoleId,
+	type SideRouteResolution,
+	walkSideRouteChain,
+} from "./cold-route.js";
 export { connectionCatalogRow, pinConnectionCatalogRow } from "./connection-catalog-rows.js";
 export { recordConnectionCheck } from "./connection-check-record.js";
 export {
@@ -86,7 +97,6 @@ export {
 	thinkingLevelDisplayWord,
 	thinkingLevelFromChoiceLabel,
 } from "./model-runtime-capabilities.js";
-export { formatPresetRoleRow, type PresetRoleRow, presetRoleRows } from "./preset-roles.js";
 export {
 	type PairedReasoningProbeOptions,
 	type PairedReasoningProbeResult,
@@ -107,6 +117,29 @@ export {
 	type ResolvedModelRef,
 	resolveModelReference,
 } from "./resolver.js";
+export {
+	type DefaultRoutesResult,
+	defaultRoutes,
+	findSingleModelSwapWarnings,
+	type MeteredProposalOutcome,
+	type MeteredProposalPromptOptions,
+	type PlanRoutesOptions,
+	planRoutes,
+	ROLE_WANT_TO_MODEL_TIER,
+	type RouteInventory,
+	type RouteInventoryAgent,
+	type RouteInventoryConnection,
+	type RouteInventoryModel,
+	type RouteModelResidency,
+	type RoutePlan,
+	type RoutePricingKind,
+	type RouteProposal,
+	type RouteStatusSnapshot,
+	resolveMeteredProposals,
+	routeUnusableForInventory,
+	type SingleModelSwapWarning,
+	type UnroutedRole,
+} from "./route-defaults.js";
 export {
 	buildRouteReasoningCapabilityRecord,
 	type CanonicalReasoningIntent,

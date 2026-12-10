@@ -23,7 +23,6 @@ import {
 	normalizeOutputStyle,
 	SEMANTIC_MODALITIES,
 	THEME_NAMED_COLORS,
-	THINKING_LEVELS,
 	WORKER_PERMISSION_MODES,
 	WORKING_SET_PROFILE_IDS,
 	WORKSPACE_SNAPSHOT_MODES,
@@ -31,6 +30,7 @@ import {
 import { MAX_FRAME_RATE, MIN_FRAME_RATE } from "./frame-clock.js";
 import { FUNDING_ID_PATTERN } from "./funding-config.js";
 import { parseReplyLanguage } from "./reply-language.js";
+import { parseRouteTable } from "./routes.js";
 import { LIVE_CHECK_LOGIN_RUNTIMES } from "./sandbox/env-scrub.js";
 import { confineEntryProblem } from "./sandbox/host-launch.js";
 import {
@@ -60,7 +60,6 @@ import {
 } from "./settings-validate-connection.js";
 import type { ExternalAgent, FleetHostConfig } from "./settings-validate-sections.js";
 import {
-	dropConflictingDelegationRoles,
 	normalizeCycleSet,
 	normalizeModelRefs,
 	validateEgress,
@@ -69,10 +68,10 @@ import {
 	validateHomeReads,
 	validateKeybindings,
 	validateModels,
-	validatePresets,
 	validatePrompts,
 	validateReport,
-	validateRoute,
+	validateRouteSets,
+	validateRoutes,
 	validateStore,
 	validateSystemOne,
 	validateTelemetry,
@@ -86,7 +85,8 @@ const TOP_LEVEL_KEYS = [
 	"version",
 	"connections",
 	"funding",
-	"presets",
+	"routes",
+	"routeSets",
 	"chat",
 	"fleet",
 	"context",
@@ -193,7 +193,11 @@ export interface SettingsValidationResult {
  * proceed on bad input use `readSettings`, which throws when issues exist;
  * doctor reports the same issues read-only.
  */
-export function validateSettings(raw: unknown): SettingsValidationResult {
+export interface ValidateSettingsOptions {
+	knownAgents?: ReadonlySet<string>;
+}
+
+export function validateSettings(raw: unknown, options: ValidateSettingsOptions = {}): SettingsValidationResult {
 	const issues = new Issues();
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	if (!isRecord(raw)) {
@@ -245,13 +249,14 @@ export function validateSettings(raw: unknown): SettingsValidationResult {
 	}
 
 	if ("chat" in raw) validateChat(issues, raw.chat, settings);
-	if ("presets" in raw) validatePresets(issues, raw.presets, settings);
+	if ("integrations" in raw) validateIntegrations(issues, raw.integrations, settings);
 	if ("fleet" in raw) validateFleet(issues, raw.fleet, settings);
 	if ("context" in raw) validateContext(issues, raw.context, settings);
 	if ("systemOne" in raw) validateSystemOne(issues, raw.systemOne, settings);
 	if ("safety" in raw) validateSafety(issues, raw.safety, settings);
 	if ("interface" in raw) validateInterface(issues, raw.interface, settings);
-	if ("integrations" in raw) validateIntegrations(issues, raw.integrations, settings);
+	if ("routeSets" in raw) validateRouteSets(issues, raw.routeSets, settings, options.knownAgents);
+	if ("routes" in raw) validateRoutes(issues, raw.routes, settings, options.knownAgents);
 	if ("telemetry" in raw) validateTelemetry(issues, raw.telemetry, settings);
 	if ("report" in raw) validateReport(issues, raw.report, settings);
 	if ("prompts" in raw) validatePrompts(issues, raw.prompts, settings);
@@ -267,9 +272,6 @@ function validateChat(issues: Issues, value: unknown, settings: PancodeSettings)
 	else {
 		const chat = value;
 		issues.unknownKeys("chat", chat, [
-			"connection",
-			"model",
-			"thinkingLevel",
 			"modelPicker",
 			"maxOutputTokens",
 			"prewarm",
@@ -279,20 +281,6 @@ function validateChat(issues: Issues, value: unknown, settings: PancodeSettings)
 			"retry",
 			"steering",
 		]);
-		const routeInput: Record<string, unknown> = {};
-		for (const key of ["connection", "model", "thinkingLevel"] as const) {
-			if (key in chat) routeInput[key] = chat[key];
-		}
-		const route = validateRoute(
-			issues,
-			"chat",
-			routeInput,
-			{ connection: settings.chat.connection, model: settings.chat.model, thinkingLevel: settings.chat.thinkingLevel },
-			settings.connections,
-		);
-		settings.chat.connection = route.connection;
-		settings.chat.model = route.model;
-		settings.chat.thinkingLevel = route.thinkingLevel;
 		if ("modelPicker" in chat) {
 			if (!isRecord(chat.modelPicker)) issues.add("chat.modelPicker", `expected a map, got ${describe(chat.modelPicker)}`);
 			else {
@@ -397,9 +385,7 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 	else {
 		rawFleet = value;
 		issues.unknownKeys("fleet", rawFleet, [
-			"default",
 			"rosters",
-			"defaultHost",
 			"adaptiveRouting",
 			"hosts",
 			"permissions",
@@ -421,23 +407,7 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 				.filter((entry): entry is FleetHostConfig => entry !== null);
 		}
 	}
-	const fleetHostIds = new Set(settings.fleet.hosts.map((host) => host.id));
 	if (rawFleet) {
-		if ("defaultHost" in rawFleet) {
-			const value = rawFleet.defaultHost;
-			if (value === null || (typeof value === "string" && (value === "local" || fleetHostIds.has(value))))
-				settings.fleet.defaultHost = value;
-			else issues.add("fleet.defaultHost", "expected null, local, or a fleet.hosts id");
-		}
-		if ("default" in rawFleet) {
-			settings.fleet.default = validateRoute(
-				issues,
-				"fleet.default",
-				rawFleet.default,
-				settings.fleet.default,
-				settings.connections,
-			);
-		}
 		if ("rosters" in rawFleet) {
 			if (!isRecord(rawFleet.rosters)) issues.add("fleet.rosters", `expected a map, got ${describe(rawFleet.rosters)}`);
 			else {
@@ -468,21 +438,39 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 							issues.add(memberPath, `expected a map, got ${describe(rawMember)}`);
 							continue;
 						}
-						issues.unknownKeys(memberPath, rawMember, ["label", "connection", "model", "thinkingLevel", "color", "agent"]);
+						issues.unknownKeys(memberPath, rawMember, ["label", "route", "color", "agent"]);
 						const label = expectString(issues, `${memberPath}.label`, rawMember.label);
-						const connection = expectString(issues, `${memberPath}.connection`, rawMember.connection);
 						if (label !== undefined && !COUNCIL_MEMBER_LABEL_PATTERN.test(label))
 							issues.add(`${memberPath}.label`, "expected [a-z][a-z0-9_-]{0,31}");
 						if (label !== undefined && labels.has(label)) issues.add(`${memberPath}.label`, "duplicate label");
 						if (label !== undefined) labels.add(label);
-						if (connection !== undefined && !settings.connections.some((entry) => entry.id === connection))
-							issues.add(`${memberPath}.connection`, `unknown connection '${connection}'`);
-						const model =
-							rawMember.model === undefined ? undefined : expectString(issues, `${memberPath}.model`, rawMember.model);
-						const thinkingLevel =
-							rawMember.thinkingLevel === undefined
-								? undefined
-								: expectEnum(issues, `${memberPath}.thinkingLevel`, rawMember.thinkingLevel, THINKING_LEVELS);
+						const rawRoute = rawMember.route;
+						let route: string | string[] | undefined;
+						const validRouteShape =
+							typeof rawRoute === "string" || (Array.isArray(rawRoute) && rawRoute.every((item) => typeof item === "string"));
+						if (!validRouteShape) {
+							issues.add(`${memberPath}.route`, `expected a route target or list of targets, got ${describe(rawRoute)}`);
+						} else {
+							const parsedRoute = parseRouteTable({ seat: rawRoute });
+							const parsedTargets = parsedRoute.table.routes.seat?.to ?? [];
+							if (parsedRoute.issues.length > 0 || parsedTargets.length === 0) {
+								issues.add(`${memberPath}.route`, parsedRoute.issues[0]?.message ?? "expected a route target");
+							} else {
+								route = typeof rawRoute === "string" ? rawRoute.trim() : rawRoute.map((item) => item.trim());
+								const externalIds = new Set(settings.integrations.externalAgents.entries.map((entry) => entry.id));
+								for (const target of parsedTargets) {
+									if (target === "main") continue;
+									if (target.connection.startsWith("acp:")) {
+										const peerId = target.connection.slice("acp:".length);
+										if (!peerId || !externalIds.has(peerId)) {
+											issues.add(`${memberPath}.route`, `unknown external agent '${peerId}'`);
+										}
+									} else if (!settings.connections.some((entry) => entry.id === target.connection)) {
+										issues.add(`${memberPath}.route`, `unknown connection '${target.connection}'`);
+									}
+								}
+							}
+						}
 						const color =
 							rawMember.color === undefined ? undefined : expectString(issues, `${memberPath}.color`, rawMember.color);
 						if (color !== undefined && !THEME_NAMED_COLORS.includes(color as never) && !/^#[0-9a-fA-F]{6}$/u.test(color)) {
@@ -491,12 +479,10 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 						const agent =
 							rawMember.agent === undefined ? undefined : expectString(issues, `${memberPath}.agent`, rawMember.agent);
 						if (agent === "auto") issues.add(`${memberPath}.agent`, "'auto' is not a council member agent");
-						if (label === undefined || connection === undefined) continue;
+						if (label === undefined || route === undefined) continue;
 						members.push({
 							label,
-							connection: connection,
-							...(model ? { model } : {}),
-							...(thinkingLevel ? { thinkingLevel } : {}),
+							route,
 							...(color ? { color } : {}),
 							...(agent && agent !== "auto" ? { agent } : {}),
 						});
@@ -858,8 +844,6 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 				const semantic = context.semantic;
 				issues.unknownKeys("context.semantic", semantic, [
 					"enabled",
-					"connection",
-					"model",
 					"assetIdentity",
 					"projectorIdentity",
 					"canaryFingerprint",
@@ -872,7 +856,7 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 					const parsed = expectBoolean(issues, `context.semantic.${key}`, semantic[key]);
 					if (parsed !== undefined) settings.context.semantic[key] = parsed;
 				}
-				for (const key of ["connection", "model", "assetIdentity", "projectorIdentity", "canaryFingerprint"] as const) {
+				for (const key of ["assetIdentity", "projectorIdentity", "canaryFingerprint"] as const) {
 					if (!(key in semantic)) continue;
 					if (semantic[key] === null) settings.context.semantic[key] = null;
 					else {
@@ -1290,7 +1274,6 @@ function validateIntegrations(issues: Issues, value: unknown, settings: PancodeS
 								),
 							)
 							.filter((entry): entry is ExternalAgent => entry !== null);
-						dropConflictingDelegationRoles(issues, settings.integrations.externalAgents.entries);
 					}
 				}
 			}

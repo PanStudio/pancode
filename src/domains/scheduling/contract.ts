@@ -37,6 +37,8 @@ export interface SchedulingContract {
 		getCeilingUsd?: () => number;
 		/** Route funding metadata; subscription-funded and local routes carry no spend ceiling. */
 		route?: RouteCostFunding;
+		/** Connection id the call actually uses, so funding resolves against that connection even on fallback. */
+		connectionId?: string;
 		/** Estimated input tokens the parked request sends, so a ceiling stop shows what each call costs (#423). */
 		contextTokens?: number;
 		/** Record the first block before either waiting or rejecting (#424). */

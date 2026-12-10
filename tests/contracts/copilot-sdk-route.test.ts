@@ -1142,7 +1142,8 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	const connection = { id: "copilot-memory", runtime: "copilot-sdk", defaultModel: "three-levels" };
 	settings.connections = [connection];
-	settings.presets = { use: "side", side: { memory: `${connection.id}/three-levels` } };
+	settings.routes = { use: "side" };
+	settings.routeSets = { side: { memory: `${connection.id}/three-levels` } };
 	const bundle = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	// A side call leaves an empty spare that opens on its own time (PV-2), so the newest session may be that spare.
 	const asked = () => [...fake().sessions].reverse().find((session) => session.prompts.length > 0);
@@ -1177,7 +1178,7 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 				maxTokens: 256,
 				signal: new AbortController().signal,
 			});
-		ok(await eventually(() => (fake().sessions.at(-1)?.prompts.length ?? -1) === 0));
+		ok(await eventually(() => fake().sessions.some((s) => s.prompts.length === 0)));
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		deepStrictEqual(
 			(fake().rpcSends ?? []).slice(rpcBefore).map((e) => [e.prompt, e.billable]),
@@ -1213,8 +1214,7 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	const connection = { id: "copilot-acp", runtime: "copilot-sdk", defaultModel: "fake-model" };
 	settings.connections = [connection];
-	settings.chat.connection = connection.id;
-	settings.chat.model = "fake-model";
+	settings.routes.main = `${connection.id}/fake-model`;
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
 	const probeConnection = providers.contract.probeConnection;
@@ -1391,7 +1391,7 @@ test("a cold Copilot worker lists before its route is chosen, so an id the listi
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	const connection = { id: "copilot-row357", runtime: "copilot-sdk", defaultModel: "row357-a" };
 	settings.connections = [connection];
-	settings.fleet.default.connection = connection.id;
+	settings.routes.agents = connection.id;
 	const context = dispatchStubContext({ settings });
 	const providers = createProvidersBundle(context, { getSettings: () => settings });
 	await providers.extension.start();
@@ -3560,10 +3560,9 @@ test("steering triage at thinking off on a Copilot model that cannot turn thinki
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	settings.connections = [connection];
-	settings.chat.connection = connection.id;
-	settings.chat.model = "three-levels";
+	settings.routes = { main: `${connection.id}/three-levels`, use: "side" };
 	settings.chat.steering.triage = { ...settings.chat.steering.triage, enabled: true };
-	settings.presets = { use: "side", side: { triage: `${connection.id}/three-levels:off` } };
+	settings.routeSets = { side: { triage: `${connection.id}/three-levels:off` } };
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
 	ok((await copilotSdkRuntime.probe(connection as ConnectionDescriptor, {} as ProbeContext)).ok);

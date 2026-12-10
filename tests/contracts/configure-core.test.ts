@@ -2,27 +2,22 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert, { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
-import { parse, stringify } from "yaml";
 import { runBrowserConfigure } from "../../src/cli/configure-browser.js";
-import { preferredModelFor } from "../../src/cli/configure-connection.js";
 import type { ConfigureWizardHost } from "../../src/cli/configure-host.js";
 import { parseSetupFile, planImport, runConfigureImport } from "../../src/cli/configure-import.js";
 import { runClaudeSdkStep, runCopilotStep } from "../../src/cli/configure-onboarding-connection.js";
 import { offerFirstRunInteropImport } from "../../src/cli/configure-onboarding-interop.js";
 import { offerRoleMapAssignment } from "../../src/cli/configure-onboarding-roles.js";
 import type { Answers, Wizard } from "../../src/cli/configure-onboarding-state.js";
-import { assignConnection } from "../../src/cli/configure-routing.js";
 import { createInstallPresenter } from "../../src/cli/install-presenter.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { initializePancodeHome } from "../../src/core/init.js";
-import type { PresetBody } from "../../src/core/presets.js";
+import { agentsRoute, mainRoute, registerRouteWriters } from "../../src/core/route-layers.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../../src/core/xdg.js";
 import { clearPluginSnapshots, listInstalledPlugins } from "../../src/domains/plugins/index.js";
@@ -139,9 +134,9 @@ test("importing adds the target and both defaults, re-importing is a no-op, and 
 	assert.match(first.text(), /LAB_API_KEY/);
 	const saved = readSettings();
 	assert.equal(saved.connections.find((connection) => connection.id === "lab")?.runtime, "litellm");
-	assert.equal(saved.chat.connection, "lab");
-	assert.equal(saved.chat.model, "qwen3-coder");
-	assert.equal(saved.fleet.default.connection, "lab");
+	assert.equal(mainRoute(saved)?.connection, "lab");
+	assert.equal(mainRoute(saved)?.model, "qwen3-coder");
+	assert.equal(agentsRoute(saved).target?.connection, "lab");
 
 	const again = capture();
 	assert.equal(await runConfigureImport(file, { yes: true, replace: false, out: again.out }), 0);
@@ -168,6 +163,7 @@ test("importing adds the target and both defaults, re-importing is a no-op, and 
 	// No terminal to answer and no --yes: the file is read and previewed, then refused with nothing written.
 	updateSettings((settings) => {
 		settings.connections = settings.connections.filter((connection) => connection.id !== "lab");
+		settings.routes = {};
 	});
 	const unattended = capture();
 	assert.equal(await runConfigureImport(file, { yes: false, replace: false, out: unattended.out }), 2);
@@ -225,7 +221,7 @@ function fakeWizard(picks: ReadonlyArray<number>) {
 		sendTest: null,
 		refusalShown: false,
 	};
-	return { wizard, prompts };
+	return { wizard, prompts, output: out.text };
 }
 
 async function withForeignClaudeHome(t: { after(fn: () => void): void }, prefix: string): Promise<string> {
@@ -447,129 +443,83 @@ test("SDK components use one-confirm install and connect in CLI and GUI wizard, 
 	assert.equal(noConfirmClaude.prompts.length, 0);
 });
 
-test("role map onboarding applies same-family fallback in one batch via configure_pancode and keeps cross-subscription suggestions as proposals", async (t) => {
-	await isolatePancodeEnvForTest(t, "pancode-onboard-role-map-");
+test("onboarding prints planRoutes without writing computed defaults, asks once per metered proposal, and records declines", async (t) => {
+	await isolatePancodeEnvForTest(t, "pancode-onboard-route-plan-");
 	initializePancodeHome();
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
-	const copilot = registry.get("copilot-sdk");
-	const claudeSdk = registry.get("claude-sdk");
-	assert.ok(copilot && claudeSdk);
+	const claudeMax = registry.get("anthropic-max");
+	assert.ok(claudeMax);
 
-	// 1. Copilot seat with Sonnet and Haiku only (no Opus or Fable): skipping changes nothing; approval applies in one batch and rolls back as one batch.
-	const copilotConn = { id: "copilot-pro", runtime: "copilot-sdk", defaultModel: "gpt-6-luna" };
-	updateSettings((draft) => {
-		draft.connections = [copilotConn];
-		draft.chat.connection = "copilot-pro";
-		draft.chat.model = "gpt-6-luna";
-		draft.fleet.default.connection = "copilot-pro";
-		draft.fleet.default.model = "gpt-6-luna";
+	openAuthStorage().set("openai", {
+		type: "api_key",
+		key: "sk-test-metered",
+		updatedAt: new Date().toISOString(),
 	});
-	const copilotAnswers: Answers = {
+	const claudeConn = { id: "claude-max", runtime: "anthropic-max", defaultModel: "claude-opus-5-5" };
+	const openaiConn = {
+		id: "openai-api",
+		runtime: "openai",
+		defaultModel: "gpt-5.6-terra",
+		wireModels: ["gpt-5.6-terra", "gpt-5.6-luna"],
+	};
+	updateSettings((draft) => {
+		draft.connections = [claudeConn, openaiConn];
+	});
+	const beforeSettings = readFileSync(join(resolvePancodeDirs().config, "settings.yaml"), "utf8");
+	const stateDir = pancodeStateDir();
+	const written: Array<{ key: string; value: unknown }> = [];
+	const writers = {
+		user: (key: string, value: unknown) => {
+			written.push({ key, value });
+		},
+	};
+	const answers: Answers = {
 		mode: "first",
 		offered: [],
-		runtime: copilot,
-		connectionId: "copilot-pro",
-		model: "gpt-6-luna",
+		runtime: claudeMax,
+		connectionId: "claude-max",
+		model: "claude-opus-5-5",
 		inventory: {
-			models: ["claude-sonnet-5.5", "claude-haiku-5.5", "gpt-6.1-terra", "gpt-6-luna"],
+			models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
 			source: "probe",
 		},
 	};
-	await offerRoleMapAssignment(fakeWizard([1]).wizard, copilotAnswers, copilotConn, copilot);
-	assert.equal(readSettings().presets.use, null, "skipping role map must not write settings");
 
-	const sameFamilyWizard = fakeWizard([0]);
-	await offerRoleMapAssignment(sameFamilyWizard.wizard, copilotAnswers, copilotConn, copilot);
-	assert.equal(sameFamilyWizard.prompts.length, 1);
-	const headingText = sameFamilyWizard.prompts[0]?.heading.join("\n") ?? "";
-	assert.match(headingText, /Apply model role assignments/u);
-	assert.match(headingText, /same-family fallback/u);
-	const afterCopilot = readSettings();
-	assert.equal(afterCopilot.presets.use, "copilot-pro");
-	assert.deepEqual(afterCopilot.presets["copilot-pro"], {
-		chat: "copilot-pro/claude-sonnet-5.5",
-		architect: "copilot-pro/claude-sonnet-5.5",
-		critical: "copilot-pro/claude-sonnet-5.5",
-		workers: "copilot-pro/claude-sonnet-5.5",
-		harness: "copilot-pro/claude-haiku-5.5",
-		memory: "copilot-pro/claude-haiku-5.5",
-		compaction: "copilot-pro/claude-haiku-5.5",
+	// Accept the first metered verification proposal, decline the remaining two.
+	const firstRun = fakeWizard([0, 1, 1]);
+	await offerRoleMapAssignment(firstRun.wizard, answers, claudeConn, claudeMax, {
+		setRouteOptions: { writers },
+		stateDir,
 	});
-	assert.equal(afterCopilot.chat.model, "gpt-6-luna", "the preset carries the routes; the leaves stay as saved");
-	const logLines = readFileSync(join(resolvePancodeDirs().state, "settings-changes.jsonl"), "utf8")
-		.trim()
-		.split("\n")
-		.map((line) => JSON.parse(line) as { source?: string; paths?: string[] });
-	assert.equal(logLines.length, 1);
-	assert.equal(logLines[0]?.source, "configure_pancode");
-	assert.ok((logLines[0]?.paths?.length ?? 0) >= 1);
+	const printed = firstRun.output();
+	assert.match(printed, /Computed default routes \(not written/u);
+	assert.match(printed, /side -> claude-max\/claude-haiku-5-5/u);
+	assert.match(printed, /agents\.balanced -> claude-max\/claude-sonnet-5-5/u);
+	assert.equal(readFileSync(join(resolvePancodeDirs().config, "settings.yaml"), "utf8"), beforeSettings);
+	assert.equal(firstRun.prompts.length, 3);
+	assert.equal(written.length, 1);
+	assert.equal(written[0]?.key, "debugger");
+	assert.equal(written[0]?.value, "openai-api/gpt-5.6-terra");
 
-	const rollback = await createConfigurePancodeTool({ interactive: true, getAutonomy: () => "default" }).run({
-		action: "rollback",
-	});
-	assert.equal(rollback.kind, "ok");
-	const rolledBack = readSettings();
-	assert.deepEqual(rolledBack.presets, { use: null });
+	const declinesPath = join(stateDir, "route-proposal-declines.json");
+	assert.equal(existsSync(declinesPath), true);
+	const declines = JSON.parse(readFileSync(declinesPath, "utf8")) as { declined: Record<string, string> };
+	assert.equal(Object.keys(declines.declined).length, 2);
 
-	// 2. Worker-only claude-sdk with connected openai-codex: primary worker roles apply without silently adopting chat proposals.
-	openAuthStorage().set("openai-codex", {
-		type: "oauth",
-		access: "fake-access",
-		refresh: "fake-refresh",
-		expires: Date.now() + 60_000,
-		updatedAt: new Date().toISOString(),
+	// Re-running asks only for the non-declined pair; declining it leaves zero pending proposals.
+	const secondRun = fakeWizard([1]);
+	await offerRoleMapAssignment(secondRun.wizard, answers, claudeConn, claudeMax, {
+		setRouteOptions: { writers },
+		stateDir,
 	});
-	const claudeConn = { id: "claude-sdk", runtime: "claude-sdk", defaultModel: "claude-sonnet-5-5" };
-	const codexConn = { id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-luna" };
-	updateSettings((draft) => {
-		draft.connections = [claudeConn, codexConn];
-		draft.chat.connection = null;
-		draft.chat.model = null;
-		draft.fleet.default.connection = null;
-		draft.fleet.default.model = null;
-		draft.presets = { use: null };
+	assert.equal(secondRun.prompts.length, 1);
+	const thirdRun = fakeWizard([]);
+	await offerRoleMapAssignment(thirdRun.wizard, answers, claudeConn, claudeMax, {
+		setRouteOptions: { writers },
+		stateDir,
 	});
-	const installed = (id: "copilot-sdk" | "claude-sdk") => ({
-		id,
-		state: "installed" as const,
-		path: "/fake",
-		command: `pancode programs install ${id}`,
-	});
-	const workerOnlyWizard = fakeWizard([0]);
-	await offerRoleMapAssignment(
-		workerOnlyWizard.wizard,
-		{ mode: "add", offered: [], runtime: claudeSdk, connectionId: "claude-sdk", detectedTier: "max-5x" },
-		claudeConn,
-		claudeSdk,
-		{ inspectComponent: installed },
-	);
-	assert.equal(workerOnlyWizard.prompts.length, 1);
-	assert.equal(
-		workerOnlyWizard.prompts[0]?.choices.some((c) => c.label.includes("cross-subscription")),
-		true,
-	);
-	const afterWorkerOnly = readSettings();
-	const workerPreset = afterWorkerOnly.presets["claude-sdk"] as PresetBody;
-	assert.equal(workerPreset.chat, undefined, "cross-subscription chat proposal must not apply silently");
-	assert.equal(workerPreset.architect, "claude-sdk/claude-fable-5-2");
-	assert.equal(workerPreset.workers, "claude-sdk/claude-sonnet-5-5");
-
-	// 3. Explicitly selecting cross-subscription suggestions previews their settings diff and applies them in one batch.
-	const acceptProposalsWizard = fakeWizard([0]);
-	await offerRoleMapAssignment(
-		acceptProposalsWizard.wizard,
-		{ mode: "add", offered: [], runtime: claudeSdk, connectionId: "claude-sdk", detectedTier: "max-5x" },
-		claudeConn,
-		claudeSdk,
-		{ inspectComponent: installed },
-	);
-	const proposalHeading = acceptProposalsWizard.prompts[0]?.heading.join("\n") ?? "";
-	assert.match(proposalHeading, /Settings diff:/u);
-	assert.match(proposalHeading, /\[proposed\] preset claude-sdk \(active\): chat openai-codex\//u);
-	const proposalPreset = readSettings().presets["claude-sdk"] as PresetBody;
-	assert.equal(proposalPreset.chat, "openai-codex/gpt-6.2-sol");
-	assert.equal(proposalPreset.memory, "openai-codex/gpt-6-luna");
+	assert.equal(thirdRun.prompts.length, 0);
 });
 
 async function scratchProject(t: TestContext, prefix: string) {
@@ -620,27 +570,27 @@ test("configure_pancode previews an exact change, applies it once and logs the s
 	await isolatePancodeEnvForTest(t, "pancode-configure-preview-");
 	const tool = createConfigurePancodeTool(attended);
 	strictEqual(tool.name, ToolNames.ConfigurePancode);
-	const preview = await tool.run({ action: "preview", path: "chat.thinkingLevel", value: "high" }, { sessionId: "s-1" });
-	match(preview.kind === "ok" ? preview.output : "", /chat\.thinkingLevel: low → high/);
+	const preview = await tool.run({ action: "preview", path: "fleet.concurrency", value: "4" }, { sessionId: "s-1" });
+	match(preview.kind === "ok" ? preview.output : "", /fleet\.concurrency: auto → 4/);
 	match(
 		preview.kind === "ok" ? preview.output : "",
-		/\n\nGuidance:\n[\s\S]*its path is the whole `presets` map[\s\S]*effect\ntiming/,
+		/\n\nGuidance:\n[\s\S]*routes\.<key>[\s\S]*apply live in the running session/,
 	);
-	strictEqual(readSettings().chat.thinkingLevel, "low");
+	strictEqual(readSettings().fleet.concurrency, "auto");
 	const proposalId = proposalOf(preview);
 	strictEqual(tool.confirmationFor?.({ action: "apply", proposalId })?.ruleId, "pancode-settings");
 	const applied = await tool.run({ action: "apply", proposalId }, { sessionId: "s-1" });
 	strictEqual(applied.kind, "ok");
 	match(applied.kind === "ok" ? applied.output : "", /Exit and start a new PanCode session/);
-	strictEqual(readSettings().chat.thinkingLevel, "high");
+	strictEqual(readSettings().fleet.concurrency, 4);
 	strictEqual((await tool.run({ action: "apply", proposalId })).kind, "error");
 	const log = readFileSync(join(pancodeStateDir(), "settings-changes.jsonl"), "utf8").trim().split("\n");
 	strictEqual(log.length, 1);
 	const line = JSON.parse(log[0] ?? "{}");
 	strictEqual(line.source, "configure_pancode");
 	strictEqual(line.sessionId, "s-1");
-	strictEqual(line.path, "chat.thinkingLevel");
-	deepStrictEqual(line.changes, ["chat.thinkingLevel: low → high"]);
+	strictEqual(line.path, "fleet.concurrency");
+	deepStrictEqual(line.changes, ["fleet.concurrency: auto → 4"]);
 });
 
 test("configure_pancode rejects stale proposals and sensitive paths, and a canceled card saves nothing", async (t) => {
@@ -655,20 +605,20 @@ test("configure_pancode rejects stale proposals and sensitive paths, and a cance
 	]) {
 		strictEqual((await tool.run({ action: "preview", path, value: "[]" })).kind, "error", path);
 	}
-	const preview = await tool.run({ action: "preview", path: "chat.thinkingLevel", value: "high" });
+	const preview = await tool.run({ action: "preview", path: "fleet.concurrency", value: "4" });
 	const proposalId = proposalOf(preview);
 	updateSettings((settings) => {
-		settings.chat.thinkingLevel = "high";
+		settings.fleet.concurrency = 4;
 		return settings;
 	});
 	strictEqual((await tool.run({ action: "apply", proposalId })).kind, "error");
 	const h = createApprovalHarness(env.dir);
 	h.cancelOnce();
-	const next = await h.invoke({ action: "preview", path: "chat.thinkingLevel", value: "medium" });
+	const next = await h.invoke({ action: "preview", path: "fleet.concurrency", value: "2" });
 	const canceled = await h.invoke({ action: "apply", proposalId: proposalOf(next) });
 	strictEqual(h.asks(), 1);
 	ok(canceled.kind !== "ok", JSON.stringify(canceled));
-	strictEqual(readSettings().chat.thinkingLevel, "high");
+	strictEqual(readSettings().fleet.concurrency, 4);
 });
 
 test("configure_pancode refuses autonomy at both levels, including padded values and apply", async (t) => {
@@ -707,31 +657,39 @@ test("configure_pancode Apply cards show sanitized changed leaves without unchan
 	await isolatePancodeEnvForTest(t, "pancode-configure-card-");
 	updateSettings((settings) => {
 		settings.connections = [{ id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-sol" }];
-		settings.presets = {
-			use: "p",
-			p: { workers: "openai-codex/gpt-6-sol:low", agents: { coder: "critical", verifier: "workers" } },
+		settings.routes = { use: "p" };
+		settings.routeSets = {
+			p: {
+				agents: "openai-codex/gpt-6-sol:low",
+				coder: "openai-codex/gpt-6-sol:high",
+				verifier: "openai-codex/gpt-6-sol:low",
+			},
 		};
 		return settings;
 	});
 	const tool = createConfigurePancodeTool(attended);
-	const previewBindings = (agents: Record<string, string>) =>
+	const previewBindings = (overrides: Record<string, string>) =>
 		tool.run({
 			action: "preview",
-			path: "presets",
-			value: JSON.stringify({ use: "p", p: { workers: "openai-codex/gpt-6-sol:low", agents } }),
+			path: "routeSets",
+			value: JSON.stringify({ p: { agents: "openai-codex/gpt-6-sol:low", ...overrides } }),
 		});
-	const proposalId = proposalOf(await previewBindings({ coder: "harness", verifier: "workers" }));
+	const proposalId = proposalOf(
+		await previewBindings({ coder: "openai-codex/gpt-6-sol:medium", verifier: "openai-codex/gpt-6-sol:low" }),
+	);
 	// Fleet routing is approved on the registry's confirmation rail, so the card is its detail.
 	const card = tool.confirmationFor?.({ action: "apply", proposalId })?.detail ?? "";
 	strictEqual((await tool.run({ action: "apply", proposalId })).kind, "ok");
-	match(card, /presets.p.agents.coder: critical → harness/);
+	match(card, /routeSets\.p\.coder: openai-codex\/gpt-6-sol:high → openai-codex\/gpt-6-sol:medium/);
 	ok(!card.includes("verifier"));
 	ok(!card.includes("{"));
-	const escaped = await previewBindings({ "coder\u001b[31m\nspoof": "harness" });
+	const escaped = await previewBindings({ "coder\u001b[31m\nspoof": "openai-codex/gpt-6-sol:low" });
 	ok(escaped.kind === "ok", JSON.stringify(escaped));
 	ok(!escaped.output.includes("\u001b"));
 	ok(!escaped.output.includes("\nspoof"));
-	const large = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`agent${i}${"x".repeat(160)}`, "harness"]));
+	const large = Object.fromEntries(
+		Array.from({ length: 30 }, (_, i) => [`agent${i}${"x".repeat(160)}`, "openai-codex/gpt-6-sol:low"]),
+	);
 	const bounded = await previewBindings(large);
 	ok(bounded.kind === "ok", JSON.stringify(bounded));
 	match(bounded.output, /more changed values/);
@@ -742,14 +700,17 @@ test("configure_pancode fleet routing apply parks for the operator while its pre
 	const env = await isolatePancodeEnvForTest(t, "pancode-configure-routing-yolo-");
 	updateSettings((settings) => {
 		settings.connections = [{ id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-sol" }];
-		settings.presets = { use: "p", p: { workers: "openai-codex/gpt-6-sol:low" } };
+		settings.routes = { use: "p" };
+		settings.routeSets = { p: { agents: "openai-codex/gpt-6-sol:low" } };
 		return settings;
 	});
 	const h = createApprovalHarness(env.dir);
 	const preview = await h.invoke({
 		action: "preview",
-		path: "presets",
-		value: JSON.stringify({ use: "p", p: { workers: "openai-codex/gpt-6-sol:low", agents: { coder: "critical" } } }),
+		path: "routeSets",
+		value: JSON.stringify({
+			p: { agents: "openai-codex/gpt-6-sol:low", coder: "openai-codex/gpt-6-sol:high" },
+		}),
 	});
 	strictEqual(h.asks(), 0, "previews stay free");
 	const proposalId = proposalOf(preview);
@@ -757,14 +718,14 @@ test("configure_pancode fleet routing apply parks for the operator while its pre
 	const { verdict: settled } = await h.approve(h.invoke({ action: "apply", proposalId }), ({ detail, card, terms }) => {
 		strictEqual(h.asks(), 1);
 		match(detail, /settings\.yaml/);
-		match(detail, /presets\.p\.agents\.coder: critical/);
+		match(detail, /routeSets\.p\.coder: openai-codex\/gpt-6-sol:high/);
 		match(card, /Settings change/);
-		match(card, /presets\.p\.agents\.coder: critical/);
+		match(card, /routeSets\.p\.coder: openai-codex\/gpt-6-sol:high/);
 		match(terms(), /saves this change to your settings/);
-		strictEqual((readSettings().presets.p as { agents?: unknown }).agents, undefined);
+		strictEqual(readSettings().routeSets.p?.coder, undefined);
 	});
 	strictEqual(settled.kind, "ok", JSON.stringify(settled));
-	strictEqual((readSettings().presets.p as { agents?: Record<string, string> }).agents?.coder, "critical");
+	strictEqual(readSettings().routeSets.p?.coder, "openai-codex/gpt-6-sol:high");
 });
 
 test("a headless edit of project routing settings is refused with the dispatch pin hint", async (t) => {
@@ -804,7 +765,7 @@ test("headless and read-only configure_pancode only propose, while attended defa
 	const proposeOnly = async (verdict: Promise<RegistryVerdict>) => {
 		const text = outputOf(await verdict);
 		match(text, /not applied/);
-		match(text, /chat\.thinkingLevel: low → high/);
+		match(text, /fleet\.concurrency: auto → 4/);
 		match(text, /Operator steps: .*\/settings/);
 		ok(!/proposalId=/.test(text), text);
 	};
@@ -828,7 +789,7 @@ test("headless and read-only configure_pancode only propose, while attended defa
 	}
 	const preview = {
 		tool: ToolNames.ConfigurePancode,
-		args: { action: "preview", path: "chat.thinkingLevel", value: "high" },
+		args: { action: "preview", path: "fleet.concurrency", value: "4" },
 	};
 	const apply = { tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: "any" } };
 	const readOnly = { turnConstraints: { readOnly: true as const } };
@@ -842,7 +803,7 @@ test("headless and read-only configure_pancode only propose, while attended defa
 		ok(verdict.kind !== "ok" || verdict.result.kind !== "ok", JSON.stringify(verdict));
 	}
 	strictEqual(asked, 0);
-	strictEqual(readSettings().chat.thinkingLevel, "low");
+	strictEqual(readSettings().fleet.concurrency, "auto");
 	ok(!existsSync(join(pancodeStateDir(), "settings-changes.jsonl")));
 });
 
@@ -863,7 +824,7 @@ test("configure_pancode apply parks on the operator card in both contained and u
 			judgeCalls += 1;
 			return { text: JSON.stringify({ verdict: "allow", rule: "operator-named", reason: "asked" }) };
 		},
-		operatorMessages: () => ["set thinking level to high"],
+		operatorMessages: () => ["set fleet concurrency to 4"],
 		session: () => "session-yolo",
 		consequences: () => [],
 	});
@@ -885,31 +846,31 @@ test("configure_pancode apply parks on the operator card in both contained and u
 		return {
 			registry,
 			asked,
-			preview: (value: string) => invoke({ action: "preview", path: "chat.thinkingLevel", value }),
+			preview: (value: string) => invoke({ action: "preview", path: "fleet.concurrency", value }),
 			apply: (preview: RegistryVerdict) => invoke({ action: "apply", proposalId: proposalOf(preview) }),
 		};
 	};
 	for (const confinement of ["contained", "unconfined"] as const) {
 		updateSettings((settings) => {
-			settings.chat.thinkingLevel = "low";
+			settings.fleet.concurrency = "auto";
 			return settings;
 		});
 		const { registry, asked, preview, apply } = makeYoloRegistry(confinement, true);
-		const pending = apply(await preview("high"));
+		const pending = apply(await preview("4"));
 		strictEqual(await settledWithin(pending, 50), "pending", `${confinement} yolo must park for approval`);
-		deepStrictEqual([asked.length, judgeCalls, readSettings().chat.thinkingLevel], [1, 0, "low"], confinement);
+		deepStrictEqual([asked.length, judgeCalls, readSettings().fleet.concurrency], [1, 0, "auto"], confinement);
 		await registry.resumeParkedCalls({
 			actionClass: asked[0]?.actionClass as ActionClass,
 			requestId: asked[0]?.requestId as string,
 			requestedBy: "contract-operator",
 		});
 		strictEqual((await pending).kind, "ok", confinement);
-		strictEqual(readSettings().chat.thinkingLevel, "high", confinement);
+		strictEqual(readSettings().fleet.concurrency, 4, confinement);
 	}
 	// Unattended contained yolo auto-denies without showing a card.
 	const unattended = makeYoloRegistry("contained", false);
-	const denied = await unattended.apply(await unattended.preview("medium"));
-	deepStrictEqual([denied.kind, unattended.asked.length, readSettings().chat.thinkingLevel], ["blocked", 0, "high"]);
+	const denied = await unattended.apply(await unattended.preview("2"));
+	deepStrictEqual([denied.kind, unattended.asked.length, readSettings().fleet.concurrency], ["blocked", 0, 4]);
 });
 
 test("unconfined yolo asks for project settings, mcp.yaml and hooks.yaml while workers hard-deny them", async (t) => {
@@ -1092,7 +1053,7 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 	const env = await isolatePancodeEnvForTest(t, "pancode-configure-batch-");
 	const h = createApprovalHarness(env.dir);
 
-	// Batch creates a connection, routes a preset's judge and compaction slots to it, and tunes context.compaction.*.
+	// Batch creates a connection, routes judge and compaction to it, and tunes context.compaction.*.
 	const batchPreview = await h.invoke({
 		action: "preview",
 		changes: [
@@ -1100,18 +1061,18 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 				path: "connections.judge-gw",
 				value: JSON.stringify({ runtime: "openai-compat", url: "http://192.0.2.5:4000/v1", defaultModel: "judge-small" }),
 			},
-			{ path: "presets.side.judge", value: "judge-gw/judge-small" },
+			{ path: "routes.judge", value: "judge-gw/judge-small" },
 			{ path: "context.compaction.auto", value: "false" },
 			{ path: "context.compaction.threshold", value: "0.7" },
 			{ path: "context.compaction.maxTokens", value: "250000" },
 			{ path: "context.compaction.provider", value: "native" },
-			{ path: "presets.side.compaction", value: "judge-gw/mini" },
+			{ path: "routes.compaction", value: "judge-gw/mini" },
 		],
 	});
 	strictEqual(h.asks(), 0, "batch preview requires no approval card");
 	match(
 		outputOf(batchPreview),
-		/--- settings\.yaml[\s\S]*\+\+\+ settings\.yaml[\s\S]*\+ {4}judge: judge-gw\/judge-small[\s\S]*\+ {4}threshold: 0\.7/u,
+		/--- settings\.yaml[\s\S]*\+\+\+ settings\.yaml[\s\S]*\+ {2}judge: judge-gw\/judge-small[\s\S]*\+ {4}threshold: 0\.7/u,
 	);
 
 	const {
@@ -1119,7 +1080,7 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 		detail,
 		card,
 	} = await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(batchPreview) }), () =>
-		strictEqual(readSettings().presets.side, undefined, "nothing saved before approval"),
+		strictEqual(readSettings().routes.judge, undefined, "nothing saved before approval"),
 	);
 	strictEqual(h.asks(), 1, "whole batch uses one approval card");
 	match(detail, /saves 7 changes to your user settings[\s\S]*--- settings\.yaml/u);
@@ -1127,7 +1088,7 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 	strictEqual(settled.kind, "ok", JSON.stringify(settled));
 	const after = readSettings();
 	strictEqual(after.connections.find((c) => c.id === "judge-gw")?.defaultModel, "judge-small");
-	deepStrictEqual(after.presets.side, { judge: "judge-gw/judge-small", compaction: "judge-gw/mini" });
+	deepStrictEqual(after.routes, { judge: "judge-gw/judge-small", compaction: "judge-gw/mini" });
 	strictEqual(after.context.compaction.auto, false);
 	strictEqual(after.context.compaction.threshold, 0.7);
 	strictEqual(after.context.compaction.maxTokens, 250_000);
@@ -1146,13 +1107,13 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 		const rejected = await tool.run({
 			action: "preview",
 			changes: [
-				{ path: "chat.thinkingLevel", value: "high" },
+				{ path: "fleet.concurrency", value: "4" },
 				{ path: disallowed, value: "off" },
 			],
 		});
 		strictEqual(rejected.kind, "error", `batch with ${disallowed} must fail`);
 	}
-	strictEqual(readSettings().chat.thinkingLevel, "low");
+	strictEqual(readSettings().fleet.concurrency, "auto");
 });
 
 test("configure_pancode rollback requires approval, restores before snapshots atomically, and refuses tampered operator-only logs", async (t) => {
@@ -1160,11 +1121,11 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	seedGateway("orig-model");
 
 	const h = createApprovalHarness(env.dir);
-	const p1 = await h.invoke({ action: "preview", path: "chat.thinkingLevel", value: "high" });
+	const p1 = await h.invoke({ action: "preview", path: "fleet.concurrency", value: "4" });
 	await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(p1) }));
-	strictEqual(readSettings().chat.thinkingLevel, "high");
+	strictEqual(readSettings().fleet.concurrency, 4);
 
-	// Batch updates gw, adds extra, sets the judge, memory and compaction slots, the threshold, and a no-op.
+	// Batch updates gw, adds extra, sets the judge, memory and compaction routes, the threshold, and a no-op.
 	const p2 = await h.invoke({
 		action: "preview",
 		changes: [
@@ -1173,16 +1134,16 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 				path: "connections.extra",
 				value: JSON.stringify({ runtime: "openai-compat", url: "http://192.0.2.2:4000/v1", defaultModel: "m2" }),
 			},
-			{ path: "presets.side.judge", value: "extra/m2" },
-			{ path: "presets.side.memory", value: "extra/m2" },
+			{ path: "routes.judge", value: "extra/m2" },
+			{ path: "routes.memory", value: "extra/m2" },
 			{ path: "context.compaction.threshold", value: "0.65" },
-			{ path: "presets.side.compaction", value: "extra/m2" },
+			{ path: "routes.compaction", value: "extra/m2" },
 			{ path: "chat.prewarm", value: "false" },
 		],
 	});
 	await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(p2) }));
 	strictEqual(readSettings().connections.length, 2);
-	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2", memory: "extra/m2", compaction: "extra/m2" });
+	deepStrictEqual(readSettings().routes, { judge: "extra/m2", memory: "extra/m2", compaction: "extra/m2" });
 
 	const logPath = join(pancodeStateDir(), "settings-changes.jsonl");
 	const logText = readFileSync(logPath, "utf8");
@@ -1198,7 +1159,7 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	h.cancelOnce();
 	ok((await h.invoke({ action: "rollback" })).kind !== "ok");
 	strictEqual(readSettings().connections.length, 2);
-	deepStrictEqual(readSettings().presets.side, { judge: "extra/m2", memory: "extra/m2", compaction: "extra/m2" });
+	deepStrictEqual(readSettings().routes, { judge: "extra/m2", memory: "extra/m2", compaction: "extra/m2" });
 
 	// Approved rollback restores Change 2 atomically without clobbering chat.prewarm.
 	const rolledBack2 = await h.approve(h.invoke({ action: "rollback" }));
@@ -1209,9 +1170,9 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(afterRb2.connections[0]?.defaultModel, "orig-model");
 	strictEqual(afterRb2.connections[0]?.auth?.apiKeyEnvVar, "OLD_KEY");
 	strictEqual(afterRb2.connections[0]?.pricing, "free");
-	strictEqual(afterRb2.presets.side, undefined);
+	deepStrictEqual(afterRb2.routes, {});
 	strictEqual(afterRb2.context.compaction.threshold, 0.8);
-	strictEqual(afterRb2.chat.thinkingLevel, "high");
+	strictEqual(afterRb2.fleet.concurrency, 4);
 	strictEqual(afterRb2.chat.prewarm, true);
 	updateSettings((settings) => {
 		settings.chat.prewarm = false;
@@ -1220,7 +1181,7 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	// Second bare rollback walks back to Change 1.
 	const rolledBack1 = await h.approve(h.invoke({ action: "rollback" }));
 	strictEqual(rolledBack1.verdict.kind, "ok", JSON.stringify(rolledBack1.verdict));
-	strictEqual(readSettings().chat.thinkingLevel, "low");
+	strictEqual(readSettings().fleet.concurrency, "auto");
 
 	// Headless and yolo refuse rollback without writing.
 	for (const [mode, interactive] of [
@@ -1260,7 +1221,7 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(readSettings().connections[0]?.auth?.apiKeyEnvVar, "OLD_KEY");
 
 	// Bare rollback pins the entry shown on its approval card even if a newer entry lands before approval.
-	writeFileSync(logPath, `${logLine("pin-first", "chat.thinkingLevel", { "chat.thinkingLevel": "medium" })}\n`, "utf8");
+	writeFileSync(logPath, `${logLine("pin-first", "fleet.concurrency", { "fleet.concurrency": 2 })}\n`, "utf8");
 	const pinned = await h.approve(h.invoke({ action: "rollback" }), () => {
 		writeFileSync(
 			logPath,
@@ -1269,216 +1230,68 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 		);
 	});
 	strictEqual(pinned.verdict.kind, "ok", JSON.stringify(pinned.verdict));
-	strictEqual(readSettings().chat.thinkingLevel, "medium");
+	strictEqual(readSettings().fleet.concurrency, 2);
 	strictEqual(readSettings().chat.prewarm, false);
 	ok(h.asks() >= 5);
 });
 
-async function setupConfig(t: TestContext, prefix: string, doc?: Record<string, unknown>): Promise<string> {
-	const home = await isolatePancodeEnvForTest(t, prefix);
-	registerBuiltinRuntimes(getRuntimeRegistry());
-	const file = join(home.dir, "config/settings.yaml");
-	if (doc !== undefined) {
-		mkdirSync(join(home.dir, "config"), { recursive: true });
-		writeFileSync(file, stringify(doc));
-	}
-	return file;
-}
-
-async function startModelsServer(
-	t: TestContext,
-	modelsByPath: Readonly<Record<string, readonly string[]>>,
-	requests?: string[],
-): Promise<string> {
-	const server = createServer((request, response) => {
-		requests?.push(`${request.method} ${request.url}`);
-		response.setHeader("content-type", "application/json");
-		const ids = request.url ? modelsByPath[request.url] : undefined;
-		if (ids) {
-			response.end(JSON.stringify({ data: ids.map((id) => ({ id })) }));
-			return;
-		}
-		response.statusCode = 404;
-		response.end("{}");
+test("configure_pancode applies session routes live without touching files, and previews/applies/rolls back project routes in .pancode/settings.local.yaml", async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-configure-scoped-routes-");
+	const repo = join(env.dir, "repo");
+	mkdirSync(repo, { recursive: true });
+	updateSettings((settings) => {
+		settings.connections = [{ id: "local", runtime: "litellm", url: "http://127.0.0.1:4000", defaultModel: "main-m" }];
+		settings.routes = { main: "local/main-m" };
+		return settings;
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	t.after(async () => {
-		server.closeAllConnections();
-		await new Promise<void>((resolve) => server.close(() => resolve()));
+	const sessionRoutes: Record<string, unknown> = {};
+	const unregister = registerRouteWriters({
+		session: (key, value) => {
+			if (value === null) delete sessionRoutes[key];
+			else sessionRoutes[key] = value;
+		},
 	});
-	return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-}
+	t.after(unregister);
+	const tool = createConfigurePancodeTool({ ...attended, getCwd: () => repo });
+	const localFile = join(repo, ".pancode", "settings.local.yaml");
 
-function makeIo(
-	choose: Parameters<typeof assignConnection>[0]["rl"]["choose"],
-	overrides?: Partial<Pick<Parameters<typeof assignConnection>[0], "ok" | "warn">>,
-): Parameters<typeof assignConnection>[0] {
-	return {
-		rl: { choose },
-		out: new PassThrough(),
-		ok: overrides?.ok ?? (() => {}),
-		warn:
-			overrides?.warn ??
-			((message) => {
-				assert.fail(message);
-			}),
-	};
-}
-
-for (const role of ["chat", "fleet"] as const) {
-	test(`${role} selects the chosen connection's live models and preserves default inheritance`, async (t) => {
-		const requests: string[] = [];
-		const url = await startModelsServer(t, { "/chosen/v1/models": ["chosen-default", "chosen-other"] }, requests);
-		const file = await setupConfig(t, `pancode-configure-${role}-`, {
-			version: 2,
-			connections: [
-				{ id: "previous", runtime: "openai-compat", url: `${url}/previous`, defaultModel: "previous-model" },
-				{ id: "chosen", runtime: "openai-compat", url: `${url}/chosen`, defaultModel: "chosen-default" },
-			],
-			chat: { connection: "previous", model: "previous-model" },
-		});
-		let inherit = false;
-		const prompts: string[] = [];
-		const io = makeIo(async (label, choices) => {
-			prompts.push(label);
-			if (label.endsWith("connection")) {
-				const choice = choices.find((value) => value.startsWith("chosen ·"));
-				assert.ok(choice);
-				return choice;
-			}
-			assert.equal(label, `${role === "chat" ? "Chat" : "Fleet"} model`);
-			assert.deepEqual(choices, ["Use connection default · chosen-default", "chosen-default", "chosen-other"]);
-			return inherit ? "Use connection default · chosen-default" : "chosen-other";
-		});
-		const route = () => {
-			const saved = parse(readFileSync(file, "utf8"));
-			return role === "chat" ? saved.chat : saved.fleet.default;
-		};
-		await assignConnection(io, role);
-		assert.equal(route().connection, "chosen");
-		assert.equal(route().model, "chosen-other");
-		inherit = true;
-		await assignConnection(io, role);
-		assert.equal(route().model, null, "inheritance must remain null in the saved document");
-		updateSettings((settings) => {
-			const connection = settings.connections.find((connection) => connection.id === "chosen");
-			assert.ok(connection);
-			connection.defaultModel = "chosen-other";
-		});
-		const settings = readSettings();
-		const effective = role === "chat" ? settings.chat : settings.fleet.default;
-		assert.equal(effective.model, "chosen-other", "inherited route follows later connection-default changes");
-		assert.ok(requests.includes("GET /chosen/v1/models"));
-		assert.ok(
-			requests.every((request) => request.startsWith("GET /chosen/")),
-			requests.join("\n"),
-		);
-		assert.equal(prompts.length, 4, "connection and listed model are the only prompts");
+	const live = await tool.run({
+		action: "apply",
+		scope: "session",
+		path: "routes.reviewer",
+		value: "local/sec-m",
 	});
-}
-
-test("memory offers the chat route even when no eligible connections exist", async (t) => {
-	await setupConfig(t, "pancode-configure-rules-");
-	await assignConnection(
-		makeIo(async (label, choices) => {
-			assert.equal(label, "Proactive memory connection");
-			assert.deepEqual(choices, ["Chat route · no memory model set"]);
-			const first = choices[0];
-			assert.ok(first);
-			return first;
-		}),
-		"memory",
+	strictEqual(live.kind, "ok", JSON.stringify(live));
+	strictEqual(sessionRoutes.reviewer, "local/sec-m");
+	strictEqual(existsSync(localFile), false, "session scope must not write project settings");
+	strictEqual(readSettings().routes.reviewer, undefined, "session scope must not write user settings");
+	strictEqual(
+		tool.confirmationFor?.({ action: "apply", scope: "session", path: "routes.reviewer", value: "local/sec-m" }),
+		undefined,
 	);
-	assert.equal(readSettings().presets.use, null);
-});
 
-test("an unavailable inventory without a configured default cannot invent a route model", async (t) => {
-	const file = await setupConfig(t, "pancode-configure-no-models-", {
-		version: 2,
-		connections: [{ id: "empty", runtime: "openai-compat", url: "http://127.0.0.1:1" }],
+	const cleared = await tool.run({ action: "rollback", scope: "session", path: "routes.reviewer" });
+	strictEqual(cleared.kind, "ok", JSON.stringify(cleared));
+	strictEqual(sessionRoutes.reviewer, undefined);
+
+	const preview = await tool.run({
+		action: "preview",
+		scope: "project",
+		path: "routes.reviewer",
+		value: "local/sec-m",
 	});
-	const before = readFileSync(file, "utf8");
-	let prompts = 0;
-	let warning = "";
-	await assignConnection(
-		makeIo(
-			async (label, choices) => {
-				assert.equal(label, "Chat connection");
-				prompts++;
-				const first = choices[0];
-				assert.ok(first);
-				return first;
-			},
-			{
-				ok: () => assert.fail("a missing model must not save"),
-				warn: (message) => {
-					warning = message;
-				},
-			},
-		),
-		"chat",
-	);
-	assert.equal(prompts, 1);
-	assert.match(warning, /No selectable models/u);
-	assert.equal(readFileSync(file, "utf8"), before);
-});
+	strictEqual(preview.kind, "ok", JSON.stringify(preview));
+	const pid = proposalOf(preview);
+	const card = tool.confirmationFor?.({ action: "apply", scope: "project", proposalId: pid });
+	strictEqual(card?.ruleId, "fleet-routing-settings");
+	match(card?.detail ?? "", /\.pancode\/settings\.local\.yaml/);
 
-test("fleet routing to a connection on an unregistered runtime warns and saves nothing", async (t) => {
-	const file = await setupConfig(t, "pancode-configure-unregistered-runtime-", {
-		version: 2,
-		connections: [{ id: "box", runtime: "no-such-runtime", url: "http://127.0.0.1:1" }],
-	});
-	const before = readFileSync(file, "utf8");
-	let warning = "";
-	await assignConnection(
-		makeIo(
-			async (_label, choices) => {
-				const first = choices[0];
-				assert.ok(first);
-				return first;
-			},
-			{
-				ok: () => assert.fail("an unregistered runtime must not save"),
-				warn: (message) => {
-					warning = message;
-				},
-			},
-		),
-		"fleet",
-	);
-	assert.match(warning, /runtime 'no-such-runtime' is not registered/u);
-	assert.equal(readFileSync(file, "utf8"), before);
-});
+	const applied = await tool.run({ action: "apply", scope: "project", proposalId: pid });
+	strictEqual(applied.kind, "ok", JSON.stringify(applied));
+	ok(existsSync(localFile), "project scope writes .pancode/settings.local.yaml");
+	match(readFileSync(localFile, "utf8"), /reviewer:\s*local\/sec-m/);
 
-test("filtered non-chat models do not shift model focus or saved wire id", async (t) => {
-	const url = await startModelsServer(t, { "/v1/models": ["text-embedding-3-small", "chat-a", "chat-b"] });
-	const file = await setupConfig(t, "pancode-configure-filtered-models-", {
-		version: 2,
-		connections: [{ id: "srv", runtime: "openai-compat", url }],
-		chat: { connection: "srv", model: "chat-b" },
-	});
-	let observedInitial: string | undefined;
-	await assignConnection(
-		makeIo(async (label, choices, current) => {
-			if (label === "Chat connection") {
-				const first = choices[0];
-				assert.ok(first);
-				return first;
-			}
-			assert.deepEqual(choices, ["chat-a", "chat-b"]);
-			observedInitial = current;
-			return "chat-a";
-		}),
-		"chat",
-	);
-	assert.equal(observedInitial, "chat-b", "initial focus must match the current chat wire id");
-	assert.equal(
-		parse(readFileSync(file, "utf8")).chat.model,
-		"chat-a",
-		"picked chat model must save its own wire id, not the filtered embedding id",
-	);
-	assert.equal(
-		preferredModelFor({ models: ["text-embedding-3-small", "chat-a"], source: "probe" }, { modelSource: "runtime" }),
-		"chat-a",
-	);
+	const rolledBack = await tool.run({ action: "rollback" });
+	strictEqual(rolledBack.kind, "ok", JSON.stringify(rolledBack));
+	ok(!readFileSync(localFile, "utf8").includes("local/sec-m"), "rollback removes the project route");
 });

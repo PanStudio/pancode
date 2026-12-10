@@ -354,12 +354,9 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 		settings: () => cells.getCurrentSettings(),
 		complete: createSafetyJudgeCompletion({
 			providers,
+			settings: () => cells.getCurrentSettings(),
 			oneShot: () => cells.safetyJudgeOneShot,
 			flowRefusal: (destination) => admitModelFlow(destination),
-			chatRoute: () => {
-				const { connection, model } = cells.getCurrentSettings().chat;
-				return { connectionId: connection ?? null, model: model ?? null };
-			},
 			sessionId: () => session?.current()?.id ?? null,
 		}),
 		admitScriptFlow: createSafetyJudgeScriptFlow({

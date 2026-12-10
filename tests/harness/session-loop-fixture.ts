@@ -140,8 +140,7 @@ export function createSessionLoopFixture(options: SessionLoopFixtureOptions = {}
 	const context = dispatchStubContext({ ...options.stub, settings });
 	const connection = settings.connections[0];
 	if (!connection) throw new Error("session-loop fixture requires at least one connection");
-	settings.chat.connection ??= connection.id;
-	settings.chat.model ??= connection.defaultModel ?? "gpt-4o";
+	settings.routes.main ??= `${connection.id}/${connection.defaultModel ?? "gpt-4o"}`;
 	const providers = options.deps?.providers ?? context.getContract("providers");
 	if (!providers) throw new Error("session-loop fixture requires a providers contract");
 	const memory = createMemorySessionStub(options.session);

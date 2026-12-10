@@ -8,25 +8,25 @@
  * session spend; the policy itself lives here so changing it never means
  * editing the module that boots every interface.
  */
-import { classifyCallFailure, isColdRouteFailure } from "../../core/call-failure.js";
+import { classifyCallFailure, isColdRouteFailure, markColdRouteFailure } from "../../core/call-failure.js";
 import { codexAccountScope } from "../../core/codex-account.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
-import { sideRoute } from "../../core/presets.js";
+import { keepRouteLayers, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import type { MemorySurfaceId } from "../../core/side-surfaces.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { noCallRunUsageFacts, pricingBasisFields, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
-import type { CallUsage } from "../../core/telemetry/schemas.js";
+import type { CallRouteOrigin, CallUsage } from "../../core/telemetry/schemas.js";
 import { completeEngineText, type EngineTextCompletionResult } from "../../engine/ai.js";
 import { declareRuntimeNoticeProducer } from "../../engine/apis/residency.js";
-import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { endpointCapacityUsage } from "../dispatch/capacity-lease.js";
 import { prepareBackgroundModelMetadata } from "../providers/background-model-metadata.js";
 import { resolveEffectivePricing } from "../providers/catalog.js";
+import { assertSideTargetAvailable } from "../providers/cold-route.js";
 import type { ConnectionDescriptor, ProvidersContract, ResolvedRuntimeConnection } from "../providers/index.js";
 import {
 	applyModelCapabilityPatch,
@@ -38,14 +38,16 @@ import {
 	firstRuntimeResolutionError,
 	modelLoadAllowanceMs,
 	modelStreamUsage,
+	type ResolvedSideTarget,
 	recordEndpointThroughput,
 	refineRuntimeConnectionWithModelHints,
 	refuseStoppedSlot,
 	resolveEndpointCapacities,
 	resolveRuntimeConnection,
+	resolveSideRoute,
 	THINKING_LEVELS,
+	walkSideRouteChain,
 } from "../providers/index.js";
-import { hasLiveModelCatalog } from "../providers/model-discovery.js";
 import { memoryInterventionModelMaxTokens } from "../providers/model-runtime-capabilities.js";
 import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../providers/side-call-auth.js";
 import { observedAnthropicQuota, observedCodexQuota } from "../quota/index.js";
@@ -96,11 +98,10 @@ const NON_BILLABLE_COPILOT_PURPOSES: ReadonlySet<MemorySurfaceId> = new Set([
  */
 interface BackgroundMemoryRoute {
 	client: TaskMemoryModelClient;
-	selection: "dedicated" | "chat-default" | "chat-fallback";
-	fallbackReason?: string;
 	connectionId: string;
 	wireModelId: string;
 	endpointKey: string | null;
+	origin: CallRouteOrigin;
 	modelMaxTokens(configuredMaxTokens: number): number;
 }
 
@@ -249,107 +250,161 @@ type AdmitBackgroundModelFlow = (destination: {
 	wireModelId: string;
 }) => string | null;
 
-function stopsMemoryOnCold(
-	providers: Pick<ProvidersContract, "list">,
-	connectionId: string,
-	modelId: string,
-	error: unknown,
-): boolean {
-	return (
-		isColdRouteFailure(error) && coldRouteDecision({ providers, role: "memory", connectionId, modelId, error }) === "stop"
-	);
-}
-
 export function createBackgroundMemoryModelClient(
 	providers: ProvidersContract,
 	settings: Readonly<PancodeSettings>,
 	timeoutMs: number,
 	bus: Pick<TelemetryHub, "emit"> | null,
-	fallbackOnly = false,
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	sessionSpendUsd?: () => number,
 	sideShare?: SideShareGovernor,
+	role: "memory" | "title" = "memory",
+	callJournal?: BackgroundCallJournal,
+	announce = true,
 ): BackgroundMemoryRoute | null {
-	if (!settings.context.memory.enabled) return null;
+	if (role === "memory" && !settings.context.memory.enabled) return null;
 	const budget: BackgroundBudgetInputs = {
 		settings,
 		...(sessionSpendUsd === undefined ? {} : { sessionSpendUsd }),
 		...(sideShare === undefined ? {} : { sideShare }),
 	};
-	const memoryRoute = sideRoute(settings, "memory");
-	const configuredConnection = memoryRoute.connection?.trim();
-	const configuredModel = memoryRoute.model?.trim();
-	if (!configuredConnection || !configuredModel) return null;
-	const thinkingLevel = memoryRoute.thinkingLevel ?? "off";
-	if (memoryRoute.source === "chat") {
-		if (fallbackOnly) return null;
+	const resolution = resolveSideRoute(providers, settings, role, { announce, bus });
+	if (resolution.status !== "routed" || resolution.targets.length === 0) return null;
+	const prepareEntry = (entry: ResolvedSideTarget): BackgroundMemoryRoute => {
+		const connectionId = entry.target.connection.trim();
+		const wireModelId = entry.model?.trim();
+		if (!connectionId || !wireModelId) {
+			throw markColdRouteFailure(new Error(`role '${role}' target '${connectionId}' names no model`));
+		}
+		return prepareBackgroundMemoryRoute(
+			providers,
+			connectionId,
+			wireModelId,
+			timeoutMs,
+			bus,
+			settings.connections,
+			entry.origin,
+			admitModelFlow,
+			budget,
+			entry.target.thinkingLevel ?? "off",
+		);
+	};
+	let primary: BackgroundMemoryRoute | null = null;
+	let primaryIndex = 0;
+	let lastColdError: { entry: ResolvedSideTarget; error: unknown } | null = null;
+	for (let index = 0; index < resolution.targets.length; index += 1) {
+		const entry = resolution.targets[index] as ResolvedSideTarget;
+		if (!entry.target.connection.trim() || !entry.model?.trim()) continue;
 		try {
-			return prepareBackgroundMemoryRoute(
-				providers,
-				configuredConnection,
-				configuredModel,
-				timeoutMs,
-				bus,
-				"chat-default",
-				settings.connections,
-				admitModelFlow,
-				budget,
-				thinkingLevel,
-			);
+			primary = prepareEntry(entry);
+			primaryIndex = index;
+			break;
 		} catch (error) {
-			if (stopsMemoryOnCold(providers, configuredConnection, configuredModel, error)) return null;
-			throw error;
+			if (!isColdRouteFailure(error)) throw error;
+			const next = resolution.targets[index + 1];
+			if (next !== undefined) {
+				coldRouteDecision({
+					providers,
+					role,
+					connectionId: entry.target.connection.trim(),
+					modelId: entry.model.trim(),
+					error,
+					fallbackTo: `${next.target.connection}/${next.model ?? "default"}`,
+					stepText: next.stepText,
+					hasNextTarget: true,
+					bus,
+				});
+			} else {
+				lastColdError = { entry, error };
+			}
 		}
 	}
-	const chatConnection = settings.chat.connection?.trim();
-	const chatModel = settings.chat.model?.trim();
-	const sameRoute = configuredConnection === chatConnection && configuredModel === chatModel;
-	if (fallbackOnly && sameRoute) return null;
-	let fallbackReason: string | undefined;
-	if (!fallbackOnly) {
-		try {
-			return prepareBackgroundMemoryRoute(
+	if (primary === null) {
+		if (lastColdError !== null) {
+			coldRouteDecision({
 				providers,
-				configuredConnection,
-				configuredModel,
-				timeoutMs,
+				role,
+				connectionId: lastColdError.entry.target.connection,
+				modelId: lastColdError.entry.model ?? "default",
+				error: lastColdError.error,
+				hasNextTarget: false,
 				bus,
-				"dedicated",
-				settings.connections,
-				admitModelFlow,
-				budget,
-				thinkingLevel,
-			);
-		} catch (error) {
-			// A slot memory stopped on after a failed load stays stopped; memory never moves to the chat route (cold-route.ts).
-			if (stopsMemoryOnCold(providers, configuredConnection, configuredModel, error)) return null;
-			fallbackReason = `configured route unavailable: ${memoryRouteFailureCause(error)}`;
+			});
 		}
-	} else fallbackReason = "configured route client error";
-	if (!chatConnection || !chatModel || sameRoute) {
-		if (fallbackOnly) return null;
-		throw new Error("configured memory route is unavailable and no distinct chat fallback can run");
+		return null;
 	}
-	try {
-		return {
-			...prepareBackgroundMemoryRoute(
-				providers,
-				chatConnection,
-				chatModel,
-				timeoutMs,
-				bus,
-				"chat-fallback",
-				settings.connections,
-				admitModelFlow,
-				budget,
-				thinkingLevel,
-			),
-			fallbackReason,
-		};
-	} catch {
-		if (fallbackOnly) return null;
-		throw new Error("neither the configured memory route nor the active chat fallback is available");
-	}
+	const remainingResolution =
+		primaryIndex === 0 ? resolution : { ...resolution, targets: resolution.targets.slice(primaryIndex) };
+	const runWithJournal = (prepared: BackgroundMemoryRoute, request: TaskMemoryModelRequest) => {
+		if (callJournal === undefined) return prepared.client.complete(request);
+		return (async () => {
+			const destination = prepared.client.route;
+			const options = destination
+				? callJournal(destination.connectionId, destination.modelId, request.purpose, prepared.origin)
+				: undefined;
+			const scope = await openCallScope(options, {
+				api: options ? (providers.getRuntime(options.runtimeId)?.apiFamily ?? "unknown") : "unknown",
+				id: destination?.modelId ?? "unknown",
+			});
+			let attempt: SideShareAttempt | undefined;
+			const callTelemetry = {
+				...scope,
+				startAttempt(next?: Parameters<typeof scope.startAttempt>[0]) {
+					const identity = scope.startAttempt({ ...requestedThinking(prepared.client.thinkingLevel), ...next });
+					// The first attempt names the call the side-share governor holds; it stays held until that attempt settles.
+					if (identity && options && attempt === undefined)
+						attempt = { sessionId: options.origin?.id ?? null, callId: identity.callId };
+					if (identity && options?.origin) {
+						try {
+							request.onCall?.({ ...identity, sessionId: options.origin.id, repoIdentity: options.origin.cwdHash });
+						} catch {
+							writeDiagnostic("[pancode:telemetry] memory call reference was not recorded\n");
+						}
+					}
+				},
+			};
+			callTelemetry.startAttempt();
+			try {
+				const result = await scope.withContext(() =>
+					prepared.client.complete({
+						...request,
+						callTelemetry,
+						...(attempt === undefined ? {} : { sideShareAttempt: attempt }),
+						onUsage: (usage) => {
+							if (!scope.identity() && usage.failure)
+								scope.settle({ stopReason: request.signal.aborted ? "aborted" : "error", failure: usage.failure });
+							request.onUsage?.({ ...usage, ...scope.identity() });
+						},
+					}),
+				);
+				return { ...result, ...(result.usage ? { usage: { ...result.usage, ...scope.identity() } } : {}) };
+			} catch (error) {
+				// Engine attempts settle first; only failures in preparation reach this fallback (#434).
+				scope.settle({
+					stopReason: request.signal.aborted ? "aborted" : "error",
+					failure: classifyCallFailure(error, { invoked: false, aborted: request.signal.aborted }),
+				});
+				throw error;
+			} finally {
+				await scope.close();
+			}
+		})();
+	};
+	return {
+		...primary,
+		client: {
+			...primary.client,
+			complete: (request) =>
+				walkSideRouteChain({
+					providers,
+					role,
+					resolution: remainingResolution,
+					signal: request.signal,
+					bus,
+					run: (entry) => runWithJournal(entry.index === primary.origin.index ? primary : prepareEntry(entry), request),
+				}),
+		},
+	};
 }
 
 export function prepareBackgroundMemoryModel(
@@ -358,15 +413,8 @@ export function prepareBackgroundMemoryModel(
 	wireModelId: string,
 	thinkingLevel: ThinkingLevel = "off",
 ) {
-	const status = providers.list().find((entry) => entry.connection.id === connectionId);
-	if (status) {
-		if (!status.available) throw new Error(status.reason || "configured connection unavailable");
-		if (status.health.status === "down") throw new Error(status.health.lastError || "endpoint unreachable");
-		if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
-			throw new Error(`unknown model: ${wireModelId}`);
-		}
-		refuseStoppedSlot(providers, connectionId, wireModelId);
-	}
+	assertSideTargetAvailable(providers, connectionId, wireModelId);
+	refuseStoppedSlot(providers, connectionId, wireModelId);
 	const resolved = resolveRuntimeConnection(providers, {
 		connectionId,
 		wireModelId,
@@ -407,10 +455,10 @@ function leastThinkingLevel(refined: ResolvedRuntimeConnection): ThinkingLevel {
 
 /** A bounded preparation capacity when no foreground actor budget exists. Never activates actor context. */
 export function memoryObservationCapacity(providers: ProvidersContract, settings: Readonly<PancodeSettings>): number {
-	const route = sideRoute(settings, "memory");
-	if (!route.connection || !route.model) return 0;
+	const first = resolveSideRoute(providers, settings, "memory", { announce: false }).targets[0];
+	if (!first?.target.connection || !first.model) return 0;
 	try {
-		const { model } = prepareBackgroundMemoryModel(providers, route.connection, route.model);
+		const { model } = prepareBackgroundMemoryModel(providers, first.target.connection, first.model);
 		return Math.max(
 			0,
 			model.contextWindow -
@@ -486,8 +534,8 @@ function prepareBackgroundMemoryRoute(
 	wireModelId: string,
 	timeoutMs: number,
 	bus: Pick<TelemetryHub, "emit"> | null,
-	selection: BackgroundMemoryRoute["selection"],
 	connections: ReadonlyArray<ConnectionDescriptor>,
+	origin: CallRouteOrigin,
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	budget?: BackgroundBudgetInputs,
 	thinkingLevel: ThinkingLevel = "off",
@@ -498,10 +546,10 @@ function prepareBackgroundMemoryRoute(
 	const endpointKey = backgroundMemoryEndpointKey(providers, refined.connection, refined.wireModelId, connections);
 	const routeFacts = backgroundRouteFacts(refined);
 	return {
-		selection,
 		connectionId,
 		wireModelId: refined.wireModelId,
 		endpointKey,
+		origin,
 		modelMaxTokens: (configuredMaxTokens) =>
 			memoryInterventionModelMaxTokens({
 				configuredMaxTokens,
@@ -716,10 +764,7 @@ function prepareBackgroundMemoryRoute(
 							backend: null,
 							failure: classifyCallFailure(error, { invoked: false, aborted: request.signal.aborted }),
 						});
-					// A residency guard's 409 says the gateway could not load the model: memory stops on this slot and says so
-					// once (cold-route.ts).
-					if (isColdRouteFailure(error))
-						coldRouteDecision({ providers, role: "memory", connectionId, modelId: wireModelId, error });
+					// Cold-route stopping or fallback is handled by the shared chain walker (`walkSideRouteChain`).
 					throw error;
 				} finally {
 					releaseHold?.();
@@ -788,7 +833,12 @@ export function createBackgroundCallJournal(
 	currentOrigin: () => CallJournalOptions["origin"] | undefined,
 	sideShareTelemetry?: () => SideShareTelemetry | undefined,
 ): BackgroundCallJournal {
-	const journal = (connectionId: string, modelId: string, purpose: MemorySurfaceId): CallJournalOptions | undefined => {
+	const journal = (
+		connectionId: string,
+		modelId: string,
+		purpose: MemorySurfaceId,
+		route?: CallRouteOrigin,
+	): CallJournalOptions | undefined => {
 		const origin = currentOrigin();
 		const acquire = acquireTelemetrySession();
 		const connection = providers.getConnection(connectionId);
@@ -800,6 +850,7 @@ export function createBackgroundCallJournal(
 			acquire,
 			role: "memory",
 			purpose,
+			...(route !== undefined ? { route } : {}),
 			connectionId,
 			runtimeId: runtime.id,
 			...pricingBasisFields(pricing),
@@ -816,17 +867,8 @@ type BackgroundCallJournal = ((
 	connectionId: string,
 	modelId: string,
 	purpose: MemorySurfaceId,
+	route?: CallRouteOrigin,
 ) => CallJournalOptions | undefined) & { readonly sideShare?: SideShareGovernor };
-
-const emitRouteFallbackNotice = declareRuntimeNoticeProducer("background-memory-route", ["route-fallback"]);
-
-function memoryRouteFailureCause(error: unknown): string {
-	return (
-		redactSecretString(error instanceof Error ? error.message : String(error))
-			.split("\n", 1)[0]
-			?.slice(0, 180) || "unknown route error"
-	);
-}
 
 /** Production callback composition shared with routing/capacity contracts. */
 export function createBackgroundMemoryRouting(
@@ -834,7 +876,7 @@ export function createBackgroundMemoryRouting(
 	getSettings: () => Readonly<PancodeSettings> | undefined,
 	bus: Pick<TelemetryHub, "emit"> | null,
 	admitModelFlow?: AdmitBackgroundModelFlow,
-	/** False for a second routing instance whose fallback the first already announces. */
+	/** False for a second routing instance whose inactive route the first already announces. */
 	announceFallback = true,
 	/** Priced session spend the metered budget adds a step's projected cost to. */
 	sessionSpendUsd?: () => number,
@@ -842,93 +884,11 @@ export function createBackgroundMemoryRouting(
 ) {
 	let route: BackgroundMemoryRoute | null = null;
 	let snapshot: Readonly<PancodeSettings> | undefined;
-	let lastNotice: string | null = null;
-	let clientFailure: string | null = null;
-	/** The last step's slot was cold, which stopped memory there; it never falls back to the chat route. */
-	let clientCold = false;
-	const observeClient = (client: TaskMemoryModelClient | null): TaskMemoryModelClient | null => {
-		if (!client) return null;
-		return {
-			...client,
-			async complete(request) {
-				const destination = client.route;
-				const options = destination
-					? callJournal?.(destination.connectionId, destination.modelId, request.purpose)
-					: undefined;
-				const scope = await openCallScope(options, {
-					api: options ? (providers.getRuntime(options.runtimeId)?.apiFamily ?? "unknown") : "unknown",
-					id: destination?.modelId ?? "unknown",
-				});
-				let attempt: SideShareAttempt | undefined;
-				const callTelemetry = {
-					...scope,
-					startAttempt(next?: Parameters<typeof scope.startAttempt>[0]) {
-						const identity = scope.startAttempt({ ...requestedThinking(client.thinkingLevel), ...next });
-						// The first attempt names the call the side-share governor holds; it stays held until that attempt settles.
-						if (identity && options && attempt === undefined)
-							attempt = { sessionId: options.origin?.id ?? null, callId: identity.callId };
-						if (identity && options?.origin) {
-							try {
-								request.onCall?.({ ...identity, sessionId: options.origin.id, repoIdentity: options.origin.cwdHash });
-							} catch {
-								writeDiagnostic("[pancode:telemetry] memory call reference was not recorded\n");
-							}
-						}
-					},
-				};
-				callTelemetry.startAttempt();
-				try {
-					const result = await scope.withContext(() =>
-						client.complete({
-							...request,
-							callTelemetry,
-							...(attempt === undefined ? {} : { sideShareAttempt: attempt }),
-							onUsage: (usage) => {
-								if (!scope.identity() && usage.failure)
-									scope.settle({ stopReason: request.signal.aborted ? "aborted" : "error", failure: usage.failure });
-								request.onUsage?.({ ...usage, ...scope.identity() });
-							},
-						}),
-					);
-					return { ...result, ...(result.usage ? { usage: { ...result.usage, ...scope.identity() } } : {}) };
-				} catch (error) {
-					// Engine attempts settle first; only failures in preparation reach this fallback (#434).
-					scope.settle({
-						stopReason: request.signal.aborted ? "aborted" : "error",
-						failure: classifyCallFailure(error, { invoked: false, aborted: request.signal.aborted }),
-					});
-					throw error;
-				} finally {
-					await scope.close();
-				}
-			},
-		};
-	};
-	const noteFallback = (): void => {
-		if (route?.selection !== "chat-fallback") {
-			lastNotice = null;
-			return;
-		}
-		const message = `Memory: ${route.fallbackReason}; selected chat fallback ${route.connectionId}/${route.wireModelId} for this step, subject to available endpoint capacity.`;
-		if (message === lastNotice) return;
-		lastNotice = message;
-		if (!bus || !announceFallback) return;
-		emitRouteFallbackNotice(
-			{
-				kind: "route-fallback",
-				level: "info",
-				message,
-				connectionId: route.connectionId,
-				runtimeId: providers.getConnection(route.connectionId)?.runtime ?? "unknown",
-				model: route.wireModelId,
-			},
-			bus,
-		);
-	};
 	return {
 		getModelClient: (): TaskMemoryModelClient | null => {
 			const current = getSettings();
 			snapshot = current === undefined ? undefined : structuredClone(current);
+			if (current !== undefined && snapshot !== undefined) keepRouteLayers(current, snapshot);
 			route =
 				snapshot === undefined
 					? null
@@ -937,91 +897,47 @@ export function createBackgroundMemoryRouting(
 							snapshot,
 							snapshot.context.memory.timeoutMs,
 							bus,
-							false,
 							admitModelFlow,
 							sessionSpendUsd,
 							callJournal?.sideShare,
+							"memory",
+							callJournal,
+							announceFallback,
 						);
-			noteFallback();
-			clientFailure = null;
-			clientCold = false;
-			const client = observeClient(route?.client ?? null);
-			return client
-				? {
-						...client,
-						complete: async (request) => {
-							try {
-								return await client.complete(request);
-							} catch (error) {
-								clientFailure = memoryRouteFailureCause(error);
-								clientCold = isColdRouteFailure(error);
-								throw error;
-							}
-						},
-					}
-				: null;
+			return route?.client ?? null;
 		},
-		getDedicatedModelClient: (): TaskMemoryModelClient | null => {
+		getTitleModelClient: (): TaskMemoryModelClient | null => {
 			const current = getSettings();
-			if (current === undefined || !current.context.memory.enabled) return null;
-			const memoryRoute = sideRoute(current, "memory");
-			if (memoryRoute.source !== "slot") return null;
-			const configuredConnection = memoryRoute.connection?.trim();
-			const configuredModel = memoryRoute.model?.trim();
-			if (!configuredConnection || !configuredModel) return null;
-			const chatConnection = current.chat.connection?.trim() || current.connections[0]?.id || "";
-			const chatModel =
-				current.chat.model?.trim() ||
-				current.connections.find((entry) => entry.id === chatConnection)?.defaultModel?.trim() ||
-				"";
-			if (configuredConnection === chatConnection && configuredModel === chatModel) return null;
-			const budget: BackgroundBudgetInputs = {
-				settings: current,
-				...(sessionSpendUsd === undefined ? {} : { sessionSpendUsd }),
-				...(callJournal?.sideShare === undefined ? {} : { sideShare: callJournal.sideShare }),
-			};
+			if (current === undefined) return null;
+			const titleSnapshot = structuredClone(current);
+			keepRouteLayers(current, titleSnapshot);
 			try {
-				const dedicated = prepareBackgroundMemoryRoute(
+				const titleRoute = createBackgroundMemoryModelClient(
 					providers,
-					configuredConnection,
-					configuredModel,
-					current.context.memory.timeoutMs,
+					titleSnapshot,
+					titleSnapshot.context.memory.timeoutMs,
 					bus,
-					"dedicated",
-					current.connections,
 					admitModelFlow,
-					budget,
-					memoryRoute.thinkingLevel ?? "off",
+					sessionSpendUsd,
+					callJournal?.sideShare,
+					"title",
+					callJournal,
+					announceFallback,
 				);
-				if (dedicated.connectionId === chatConnection && dedicated.wireModelId === chatModel) return null;
+				if (titleRoute === null) return null;
 				if (
-					dedicated.endpointKey !== null &&
-					backgroundMemoryEndpointBusy(providers, dedicated.endpointKey, current.connections)
+					titleRoute.endpointKey !== null &&
+					backgroundMemoryEndpointBusy(providers, titleRoute.endpointKey, titleSnapshot.connections)
 				) {
 					return null;
 				}
-				return observeClient(dedicated.client);
-			} catch (error) {
-				stopsMemoryOnCold(providers, configuredConnection, configuredModel, error);
+				return titleRoute.client;
+			} catch {
 				return null;
 			}
 		},
-		getFallbackModelClient: (): TaskMemoryModelClient | null => {
-			if (route?.selection !== "dedicated" || snapshot === undefined || clientCold) return null;
-			route = createBackgroundMemoryModelClient(
-				providers,
-				snapshot,
-				snapshot.context.memory.timeoutMs,
-				bus,
-				true,
-				admitModelFlow,
-				sessionSpendUsd,
-				callJournal?.sideShare,
-			);
-			if (route && clientFailure) route.fallbackReason = `configured route client error: ${clientFailure}`;
-			noteFallback();
-			return observeClient(route?.client ?? null);
-		},
+		/** Fallback walking runs inside the chain-walking client returned by `getModelClient`. */
+		getFallbackModelClient: (): TaskMemoryModelClient | null => null,
 		getModelMaxTokens: (configured: number): number => route?.modelMaxTokens(configured) ?? configured,
 		backgroundEndpointBusy: (): boolean => {
 			if (route?.endpointKey == null || snapshot === undefined) return false;
@@ -1030,8 +946,9 @@ export function createBackgroundMemoryRouting(
 	};
 }
 
-/** Memory is on and its route names both a connection and a model. */
+/** Memory is on and role `memory` resolves to a connection and model (no chat fallback). */
 export function memoryRouteConfigured(settings: Readonly<PancodeSettings>): boolean {
-	const route = sideRoute(settings, "memory");
-	return settings.context.memory.enabled && Boolean(route.connection?.trim()) && Boolean(route.model?.trim());
+	const first = routeOf(settings, "memory").targets[0];
+	const route = first ? targetWithDefaultModel(settings, first) : null;
+	return settings.context.memory.enabled && Boolean(route?.connection?.trim()) && Boolean(route?.model?.trim());
 }

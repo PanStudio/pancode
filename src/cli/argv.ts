@@ -9,9 +9,11 @@
 
 import { resolve } from "node:path";
 import chalk from "chalk";
+import { type CallRouteFlags, parseRouteFlag } from "../core/route-layers.js";
 import { colorDisabled } from "../core/terminal-preferences.js";
 import type { SessionToolLimits } from "../core/tool-limit-flags.js";
 import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../core/tool-limit-flags.js";
+import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
 import type { StartupResume } from "../entry/boot-options.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 
@@ -88,8 +90,8 @@ interface GlobalCliFlags {
 	maxContextTokens?: number;
 	/** `--resume [id]`/`-r` or `--continue`/`-c` before any subcommand: the session the interactive app opens on. */
 	resume?: StartupResume;
-	/** `--connection <id>`, `--model <ref>` and `--preset <name>` before any subcommand: the interactive session's routes, as `run` reads them. */
-	route?: { connection?: string; model?: string; preset?: string };
+	/** `--route role=target` (repeatable), `--routes <set>`, `--model <ref>` and `--thinking <level>` before any subcommand. */
+	route?: CallRouteFlags;
 	/**
 	 * The boot-option flags (`--api-key`, `--skill`, `--no-context-files`/`-nc`,
 	 * `--no-skills`, `--no-mcp`) as typed, in order, so a
@@ -160,7 +162,7 @@ export function extractGlobalFlags(
 	let sessionFile: string | undefined;
 	let maxContextTokens: number | undefined;
 	let resume: StartupResume | undefined;
-	let route: { connection?: string; model?: string; preset?: string } | undefined;
+	let route: CallRouteFlags | undefined;
 	let fork = false;
 	const skillPaths: string[] = [];
 	const bootFlags: string[] = [];
@@ -255,19 +257,36 @@ export function extractGlobalFlags(
 			continue;
 		}
 		if (
-			arg === "--connection" ||
+			arg === "--route" ||
+			arg === "--routes" ||
 			arg === "--model" ||
-			arg === "--preset" ||
-			arg.startsWith("--connection=") ||
+			arg === "--thinking" ||
+			arg.startsWith("--route=") ||
+			arg.startsWith("--routes=") ||
 			arg.startsWith("--model=") ||
-			arg.startsWith("--preset=")
+			arg.startsWith("--thinking=")
 		) {
-			const name = (["--connection", "--model", "--preset"] as const).find((flag) => arg.startsWith(flag)) ?? "--model";
+			const name =
+				(["--routes", "--route", "--model", "--thinking"] as const).find(
+					(flag) => arg === flag || arg.startsWith(`${flag}=`),
+				) ?? "--model";
 			const inline = arg !== name;
 			const value = inline ? arg.slice(name.length + 1) : argv[i + 1];
 			if (value === undefined || value.trim() === "" || value.startsWith("-") || isSubcommand(value))
 				return failed(`${name} requires a value`);
-			route = { ...route, [name.slice(2)]: value };
+			if (name === "--route") {
+				const parsed = parseRouteFlag(value);
+				if (typeof parsed === "string") return failed(`--route: ${parsed}`);
+				route = { ...route, routes: { ...route?.routes, [parsed.role]: parsed.target } };
+			} else if (name === "--routes") {
+				route = { ...route, routeSet: value };
+			} else if (name === "--model") {
+				route = { ...route, model: value };
+			} else {
+				if (!(THINKING_LEVELS as ReadonlyArray<string>).includes(value))
+					return failed(`--thinking must be one of: ${THINKING_LEVELS.join("|")}`);
+				route = { ...route, thinking: value as ThinkingLevel };
+			}
 			if (!inline) i += 1;
 			continue;
 		}

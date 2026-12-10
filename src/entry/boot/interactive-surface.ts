@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { mcpLiveStatuses } from "../../cli/mcp.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
-import { sideRoute } from "../../core/presets.js";
 import { armRestartHandoff } from "../../core/restart-handoff.js";
+import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import { outerHerdrCoords } from "../../core/terminal-host.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
@@ -208,10 +208,26 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		getTaskMemoryStatus: () => {
 			const settings = getCurrentSettings();
 			const bank = memoryOwner.contract.taskSnapshot();
+			const memRes = routeOf(settings, "memory");
+			const memTarget = memRes.targets[0] ? targetWithDefaultModel(settings, memRes.targets[0]) : null;
+			const main = mainRoute(settings);
 			return {
 				enabled: settings.context.memory.enabled,
 				tier: taskMemoryTier(),
-				route: sideRoute(settings, "memory"),
+				route:
+					memTarget !== null
+						? {
+								connection: memTarget.connection,
+								model: memTarget.model,
+								thinkingLevel: memTarget.thinkingLevel,
+								source: "slot" as const,
+							}
+						: {
+								connection: main?.connection ?? null,
+								model: main?.model ?? null,
+								thinkingLevel: null,
+								source: "chat" as const,
+							},
 				size: taskMemoryBankSize(bank),
 				bank,
 				...projectTaskMemoryActivity(

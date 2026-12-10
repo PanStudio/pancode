@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
-import { PRESET_SLOTS } from "../../core/presets.js";
+import { parseRouteTable } from "../../core/routes.js";
 import { forcedAcpAgentId } from "../../domains/interop/peer-modes.js";
 import { isToolProfileName, TOOL_PROFILE_NAMES } from "../../tools/profiles.js";
 import {
@@ -29,8 +29,6 @@ import {
 	handleOracle,
 	handlePoll,
 	handleRun,
-	isRunThinkingLevel,
-	RUN_THINKING_LEVELS,
 	standingLimits,
 	startDelegate,
 } from "./run.js";
@@ -47,13 +45,11 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		args: {
 			parseFlagsBeforeRest: true,
 			flags: [
-				{ name: "--slot", takesValue: true, values: PRESET_SLOTS, valueName: "slot" },
+				{ name: "--route", takesValue: true, repeatable: true, valueName: "target" },
+				{ name: "--host", takesValue: true, repeatable: true, valueName: "id" },
 				{ name: "--runtime", takesValue: true, valueName: "runtimeId" },
-				{ name: "--connection", takesValue: true, valueName: "id" },
 				{ name: "--worktree" },
 				{ name: "--read-only" },
-				{ name: "--model", takesValue: true, valueName: "id" },
-				{ name: "--thinking", takesValue: true, values: RUN_THINKING_LEVELS, valueName: "level" },
 				{ name: "--tool-profile", takesValue: true, values: TOOL_PROFILE_NAMES },
 				{ name: "--require", takesValue: true, repeatable: true, valueName: "cap" },
 				{ name: "--share" },
@@ -67,25 +63,26 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			if (parsed.error) return usageError("run", parsed.error);
 			const options: RunCommandOptions = {};
 
-			const slot = parsed.flags.get("--slot");
-			if (typeof slot === "string") options.slot = slot;
+			const routeValues = parsed.flagValues.get("--route");
+			if (routeValues && routeValues.length > 0) {
+				const raw = routeValues.length === 1 ? (routeValues[0] as string) : [...routeValues];
+				const check = parseRouteTable({ seat: raw });
+				if (check.issues.length > 0) return usageError("run", `--route: ${check.issues[0]?.message ?? "invalid route"}`);
+				options.route = raw;
+			}
+
+			const hostValues = parsed.flagValues.get("--host");
+			if (hostValues && hostValues.length > 0) {
+				const hosts = hostValues.map((host) => host.trim()).filter((host) => host.length > 0);
+				if (hosts.length !== hostValues.length) return usageError("run", "--host requires a fleet host id");
+				options.hosts = hosts;
+			}
 
 			const workerRuntime = parsed.flags.get("--runtime");
 			if (typeof workerRuntime === "string") options.workerRuntime = workerRuntime;
 
-			const connection = parsed.flags.get("--connection");
-			if (typeof connection === "string") options.connection = connection;
 			if (parsed.flags.has("--worktree")) options.worktree = true;
 			if (parsed.flags.has("--read-only")) options.readOnly = true;
-
-			const model = parsed.flags.get("--model");
-			if (typeof model === "string") options.model = model;
-
-			const thinking = parsed.flags.get("--thinking");
-			if (typeof thinking === "string") {
-				if (!isRunThinkingLevel(thinking)) return usageError("run", `--thinking takes ${RUN_THINKING_LEVELS.join(", ")}`);
-				options.thinkingLevel = thinking;
-			}
 
 			const toolProfile = parsed.flags.get("--tool-profile");
 			if (typeof toolProfile === "string") {

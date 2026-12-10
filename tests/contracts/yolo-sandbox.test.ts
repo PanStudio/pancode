@@ -3632,8 +3632,7 @@ async function harness(script: readonly Step[], options: { autonomy?: "yolo" | "
 	const context = dispatchStubContext({ settings });
 	const connection = settings.connections[0];
 	ok(connection);
-	settings.chat.connection = connection.id;
-	settings.chat.model = connection.defaultModel ?? "gpt-4o";
+	settings.routes.main = `${connection.id}/${connection.defaultModel ?? "gpt-4o"}`;
 	const { session, entries } = createMemorySessionStub({
 		id: "continuation-session",
 		cwd: scratch.dir,

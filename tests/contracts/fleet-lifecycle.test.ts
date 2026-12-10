@@ -63,6 +63,8 @@ import {
 	removeCandidateWorktree,
 } from "../../src/tools/compete-worktrees.js";
 import { cleanupTaskWorktree, createTaskWorktree } from "../../src/tools/task-worktree.js";
+import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { clearScratchPancodeHome, isolatePancodeEnv, newScratchPancodeHome } from "../harness/scratch-env.js";
 
@@ -136,7 +138,7 @@ describe("fleet lifecycle boundary", () => {
 			transportForHost: (host) => transport(host.id, host.host),
 		});
 		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.host.id, "local");
-		settings.fleet.defaultHost = "mini";
+		settings.routes.agents = { host: "mini" };
 		usage.blade = 1;
 		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.host.id, "mini");
 
@@ -162,7 +164,7 @@ describe("fleet lifecycle boundary", () => {
 			preflightVerdict: () => ({ ok: true, reason: null }),
 		});
 		strictEqual(previewBeforeStamp({ agentId: "coder", executionRole: "builder", task: "build" }).host.id, "blade");
-		settings.fleet.defaultHost = null;
+		delete settings.routes.agents;
 		registry.recordChannelFailure("blade", "channel closed");
 		strictEqual(registry.recordChannelFailure("blade", "channel closed"), "offline");
 		const rerouted = place({
@@ -185,7 +187,7 @@ describe("fleet lifecycle boundary", () => {
 		for (const place of [createFleetPlacementResolver(deps), createFleetPlacementPreviewResolver(deps)]) {
 			throws(
 				() => place({ ...request, host: "openai-codex" }),
-				/unknown fleet host 'openai-codex'; 'openai-codex' is a connection id\..*Put 'openai-codex' in connection and omit host\.$/u,
+				/unknown fleet host 'openai-codex'; 'openai-codex' is a connection id\..*Put 'openai-codex' in route and omit host\.$/u,
 			);
 			throws(() => place({ ...request, host: "not-configured" }), /unknown fleet host 'not-configured'$/u);
 		}
@@ -1072,5 +1074,82 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 		});
 		ok(rootedPrompt.startsWith("Verify the change that earlier steps of this chain made to the workspace"), rootedPrompt);
 		ok(rootedPrompt.includes("The change under review was made by `build` (coder)."), rootedPrompt);
+	});
+
+	it("walks a 2-target route chain on connection failure and records routeMove, while a 1-target route does not fail over", async () => {
+		const runChainCase = async (route: string | string[]) => {
+			await isolateDispatchState();
+			const settings = structuredClone(DEFAULT_SETTINGS);
+			settings.safety.autonomy = "yolo";
+			settings.fleet.retry.maxRetries = 1;
+			settings.connections = [
+				{ id: "primary", runtime: "openai", defaultModel: "m1" },
+				{ id: "backup", runtime: "openai", defaultModel: "m2" },
+			];
+			settings.routes = { coder: route };
+			const spawned: Array<{ connectionId: string; modelId: string }> = [];
+			const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+				spawnWorker: (spec) => {
+					const attempt = spawned.length;
+					spawned.push({ connectionId: spec.connection.id, modelId: spec.wireModelId });
+					const failFirst = attempt === 0;
+					const resultPromise = Promise.resolve(
+						failFirst
+							? { exitCode: 1, signal: null, stderrTail: "[worker] provider error: HTTP 503 service unavailable" }
+							: { exitCode: 0, signal: null },
+					);
+					return {
+						pid: null,
+						promise: resultPromise,
+						heartbeatAt: { current: Date.now(), monotonic: 0 },
+						events: (async function* () {
+							if (!failFirst) {
+								yield {
+									type: "message_end" as const,
+									message: { role: "assistant" as const, stopReason: "stop" as const, content: "ok" },
+								};
+							}
+						})(),
+						abort() {},
+					};
+				},
+			});
+			await bundle.extension.start();
+			try {
+				const handle = await bundle.contract.dispatch({
+					agentId: "coder",
+					task: "Complete the task",
+					executionRole: "builder",
+					requestOrigin: "user",
+				});
+				const assignment = bundle.contract.assignments?.get(handle.runId);
+				ok(assignment);
+				const receipt = await assignment.terminal;
+				return { spawned, receipt };
+			} finally {
+				await bundle.extension.stop?.();
+				restoreDispatchState();
+			}
+		};
+
+		const twoTarget = await runChainCase(["primary/m1", "backup/m2"]);
+		deepStrictEqual(twoTarget.spawned, [
+			{ connectionId: "primary", modelId: "m1" },
+			{ connectionId: "backup", modelId: "m2" },
+		]);
+		strictEqual(twoTarget.receipt?.connectionId, "backup");
+		strictEqual(twoTarget.receipt?.wireModelId, "m2");
+		strictEqual(twoTarget.receipt?.routeFrom, "user:coder");
+		strictEqual(twoTarget.receipt?.routeMove?.fromConnectionId, "primary");
+		strictEqual(twoTarget.receipt?.routeMove?.fromModelId, "m1");
+
+		const oneTarget = await runChainCase("primary/m1");
+		deepStrictEqual(oneTarget.spawned, [
+			{ connectionId: "primary", modelId: "m1" },
+			{ connectionId: "primary", modelId: "m1" },
+		]);
+		strictEqual(oneTarget.receipt?.connectionId, "primary");
+		strictEqual(oneTarget.receipt?.wireModelId, "m1");
+		strictEqual(oneTarget.receipt?.routeMove, undefined);
 	});
 });

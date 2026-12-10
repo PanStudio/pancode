@@ -3,6 +3,7 @@
 import { outputStyleLabel } from "../../core/defaults.js";
 import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profile.js";
 import { setPresentationTier, tierPolicy } from "../../core/presentation-tier.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { resolveSteerTarget } from "../editor-steer.js";
 import { harnessEditorChrome, projectThinkingRail } from "../footer/chrome-projection.js";
 import { COMPACT_KEYS_DOOR_LIFETIME } from "../footer/teaching.js";
@@ -66,11 +67,14 @@ export function createPresentationEditor(scope: PresentationScope) {
 	scope.composerEditor = editor;
 	// The setting the operator chose, not the rail's reading of it: a capability probe landing after launch moved the
 	// label and announced `Think Off` as if someone had changed it (F5).
-	const readSettingState = () => ({
-		thinking: deps.getSettings?.()?.chat?.thinkingLevel ?? "off",
-		output: harnessFacts.tier(),
-		autonomy: harnessFacts.autonomyMode(),
-	});
+	const readSettingState = () => {
+		const settings = deps.getSettings?.();
+		return {
+			thinking: (settings ? mainRoute(settings)?.thinkingLevel : null) ?? "off",
+			output: harnessFacts.tier(),
+			autonomy: harnessFacts.autonomyMode(),
+		};
+	};
 	let lastSettingState = readSettingState();
 	// Boot sync of the process-wide tier; every later change reaches it through announceSettingChanges or Alt+O.
 	setPresentationTier(lastSettingState.output);

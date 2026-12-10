@@ -2382,4 +2382,27 @@ describe("prompt tier inputs", () => {
 			ok(noDispatch.includes(orient) && !noDispatch.includes(split), "dispatch row survives");
 		});
 	});
+
+	it("renders the Routes line with main, side, agents and session-scope entries", () => {
+		const compiled = compile(loadFragments(), {
+			identity: "identity.pancode",
+			operatingContract: "operating.contract",
+			safety: "safety.default",
+			sessionInputs: {
+				coordinatorCapabilities: [],
+				provider: "litellm",
+				model: "mini/qwen4-35b-a3b",
+				routeSources: {
+					main: "user",
+					side: "default",
+					agents: "default",
+					reviewer: "session",
+				},
+			},
+		});
+		ok(
+			compiled.systemPrompt.includes("Routes: main user, side default, agents default, reviewer session."),
+			compiled.systemPrompt,
+		);
+	});
 });

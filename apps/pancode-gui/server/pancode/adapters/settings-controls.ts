@@ -200,11 +200,7 @@ export function readSettingsControls(cwd: string | null): SettingsControls {
 			const reason = readOnlyReason(control) ?? overridden ?? oversized;
 			const valueConfirm = CONFIRM_VALUE[control.path];
 			const suggestions =
-				control.path.endsWith(".connection") || control.path === "fleet.rosters"
-					? connections
-					: control.path === "fleet.defaultHost"
-						? ["local", ...layered.settings.fleet.hosts.map((host) => host.id)]
-						: undefined;
+				control.path.endsWith(".connection") || control.path === "fleet.rosters" ? connections : undefined;
 			const placement = settingsPlacementForPath(control.path);
 			return {
 				path: control.path,

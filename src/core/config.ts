@@ -14,9 +14,15 @@ import { validateStoreProjectId } from "@pancode/store/paths";
 import { parse as parseYaml } from "yaml";
 import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
-import type { PresetBody } from "./presets.js";
-import { PRESET_SLOTS, parseSlotRoute, presetNames, presetRoute, setActivePresetSlot } from "./presets.js";
 import { keepConnectionOrigins, markUserConnections } from "./project-connection-urls.js";
+import {
+	detachRouteLayers,
+	formatRouteEntry,
+	keepRouteLayers,
+	routeOf,
+	targetWithDefaultModel,
+} from "./route-layers.js";
+import { formatRouteTarget, parseRouteTable } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
 import {
@@ -37,13 +43,24 @@ import { renderYamlPreservingLayout } from "./yaml-preserve.js";
 
 export type PancodeSettings = typeof DEFAULT_SETTINGS;
 
+export function semanticEmbedTarget(
+	settings: Pick<PancodeSettings, "connections" | "routes" | "routeSets"> | undefined,
+): { connection: string; model: string } | null {
+	if (!settings) return null;
+	const first = routeOf(settings, "embed").targets[0];
+	if (!first) return null;
+	const target = targetWithDefaultModel(settings, first);
+	const connection = target.connection.trim();
+	const model = target.model?.trim() ?? "";
+	return connection && model ? { connection, model } : null;
+}
+
 export function semanticUsable(
-	semantic: PancodeSettings["context"]["semantic"] | undefined,
-): semantic is PancodeSettings["context"]["semantic"] & { connection: string; model: string; assetIdentity: string } {
-	return (
-		semantic?.enabled === true &&
-		Boolean(semantic.connection?.trim() && semantic.model?.trim() && semantic.assetIdentity?.trim())
-	);
+	settings: Pick<PancodeSettings, "connections" | "routes" | "routeSets" | "context"> | undefined,
+): boolean {
+	if (!settings) return false;
+	const semantic = settings.context.semantic;
+	return semantic.enabled === true && Boolean(semantic.assetIdentity?.trim()) && semanticEmbedTarget(settings) !== null;
 }
 
 const reportedSettingsWarnings = new Set<string>();
@@ -51,10 +68,10 @@ const reportedSettingsWarnings = new Set<string>();
 /** Report accepted but inactive configuration once per process (#432). */
 export function reportSettingsWarnings(settings: Readonly<PancodeSettings>): void {
 	const semantic = settings.context.semantic;
-	if (!semantic.enabled || semanticUsable(semantic)) return;
-	const missing = (["connection", "model", "assetIdentity"] as const)
-		.filter((key) => !semantic[key]?.trim())
-		.map((key) => `context.semantic.${key}`);
+	if (!semantic.enabled || semanticUsable(settings)) return;
+	const missing: string[] = [];
+	if (semanticEmbedTarget(settings) === null) missing.push("routes.embed");
+	if (!semantic.assetIdentity?.trim()) missing.push("context.semantic.assetIdentity");
 	const warning = `Settings warning: context.semantic.enabled is inactive; missing ${missing.join(", ")}. Run \`pancode semantic configure\` to pin them.`;
 	if (reportedSettingsWarnings.has(warning)) return;
 	reportedSettingsWarnings.add(warning);
@@ -116,6 +133,7 @@ const validatedUserCache = new Map<string, ValidatedUserEntry>();
 function cloneValidationResult(result: SettingsValidationResult): SettingsValidationResult {
 	const settings = structuredClone(result.settings);
 	keepConnectionOrigins(result.settings.connections, settings.connections);
+	keepRouteLayers(result.settings, settings);
 	return {
 		settings,
 		issues: result.issues.map((issue) => ({ ...issue })),
@@ -420,7 +438,7 @@ export type ConnectionSelectionRole = "chat" | "fleet" | "memory";
  * call is refused instead. `connections use blade --model X --fleet-connection Y
  * --fleet-model Z` changed fleet alone and left chat where it was.
  */
-export function unusedSharedModelReason(connectionId: string, options: UseConnectionOptions): string | null {
+function unusedSharedModelReason(connectionId: string, options: UseConnectionOptions): string | null {
 	if (options.model === undefined) return null;
 	const scoped =
 		options.orchestratorModel !== undefined ||
@@ -475,51 +493,45 @@ export function useConnectionInSettings(
 	const changedRoles: ConnectionSelectionRole[] = [];
 	const sharedModel = options.model ?? connection.defaultModel ?? null;
 	for (const role of roles) {
-		if (role === "memory") {
-			// Memory's route is the active preset's memory slot; it has no leaf of its own.
-			const before = presetRoute(settings, "memory");
-			try {
-				setActivePresetSlot(settings, "memory", connection.id, options.backgroundModel ?? null);
-			} catch (error) {
-				throw new ConnectionUseRefusal(error instanceof Error ? error.message : String(error));
-			}
-			const after = presetRoute(settings, "memory");
-			if (before?.connection !== after?.connection || before?.model !== after?.model) changedRoles.push(role);
-			continue;
-		}
-		const current = role === "chat" ? settings.chat : settings.fleet.default;
+		const routeKey = role === "chat" ? "main" : role === "fleet" ? "agents" : "memory";
+		const before = routeOf(settings, routeKey).targets[0] ?? null;
 		const nextConnection = role === "fleet" ? workerConnection.id : connection.id;
 		const nextModel =
 			role === "chat"
 				? (options.orchestratorModel ?? sharedModel)
-				: (options.workerModel ??
-					(workerConnection === connection ? sharedModel : (workerConnection.defaultModel ?? null)));
-		if (current.connection !== nextConnection || current.model !== nextModel) changedRoles.push(role);
-		current.connection = nextConnection;
-		current.model = nextModel;
+				: role === "fleet"
+					? (options.workerModel ??
+						(workerConnection === connection ? sharedModel : (workerConnection.defaultModel ?? null)))
+					: (options.backgroundModel ?? null);
+		const thinkingLevel = before?.thinkingLevel ?? null;
+		const formatted = formatRouteTarget({ connection: nextConnection, model: nextModel, thinkingLevel });
+		if (before?.connection !== nextConnection || before?.model !== nextModel) changedRoles.push(role);
+		settings.routes[routeKey] = formatted;
+		detachRouteLayers(settings);
 	}
 	return { workerConnectionId: workerConnection.id, roles, changedRoles };
 }
 
-/** Drop a connection and every routing field, preset slot, and scope entry that named it. */
+function stripConnectionFromRouteTable(raw: Record<string, unknown>, id: string): void {
+	const parsed = parseRouteTable(raw);
+	for (const [key, entry] of Object.entries(parsed.table.routes)) {
+		if (entry.off) continue;
+		const remaining = entry.to.filter((target) => target === "main" || target.connection !== id);
+		if (remaining.length === entry.to.length) continue;
+		if (remaining.length === 0 && entry.hosts.length === 0) delete raw[key];
+		else raw[key] = formatRouteEntry({ ...entry, to: remaining });
+	}
+}
+
+/** Drop a connection and every route target and model-picker entry that named it. */
 export function removeConnectionFromSettings(settings: PancodeSettings, id: string): boolean {
 	if (!settings.connections.some((entry) => entry.id === id)) return false;
 	settings.connections = settings.connections.filter((entry) => entry.id !== id);
-	if (settings.chat.connection === id) {
-		settings.chat.connection = null;
-		settings.chat.model = null;
+	stripConnectionFromRouteTable(settings.routes, id);
+	for (const body of Object.values(settings.routeSets)) {
+		stripConnectionFromRouteTable(body, id);
 	}
-	if (settings.fleet.default.connection === id) {
-		settings.fleet.default.connection = null;
-		settings.fleet.default.model = null;
-	}
-	for (const name of presetNames(settings)) {
-		const preset = settings.presets[name] as PresetBody;
-		for (const slot of PRESET_SLOTS) {
-			const text = preset[slot];
-			if (text !== undefined && parseSlotRoute(text)?.connection === id) delete preset[slot];
-		}
-	}
+	detachRouteLayers(settings);
 	settings.chat.modelPicker.cycleSet = settings.chat.modelPicker.cycleSet.filter((entry) => entry.split("/")[0] !== id);
 	settings.chat.modelPicker.favorites = settings.chat.modelPicker.favorites.filter(
 		(entry) => entry.split("/")[0] !== id,

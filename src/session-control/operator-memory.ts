@@ -56,8 +56,8 @@ export interface OperatorMemoryStorePort {
 	cwd(): string;
 	/** The background memory route, or null when none is configured or its endpoint is busy. */
 	modelClient(): TaskMemoryModelClient | null;
-	/** Dedicated non-chat memory route only; returns null if unset, resolved to chat, or unavailable. */
-	dedicatedModelClient?(): TaskMemoryModelClient | null;
+	/** Route for role `title` (`routes.title`), or null when off, unrouted, or busy. */
+	titleModelClient?(): TaskMemoryModelClient | null;
 	/** Current session task-bank entries eligible for typed / `/forget` matching. */
 	bankEntries?(): ReadonlyArray<TaskMemoryEntry>;
 	/** Remove one entry from the current session task bank; returns true when removed. */

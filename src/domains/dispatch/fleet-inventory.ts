@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
+import { agentsRoute } from "../../core/route-layers.js";
 import type { SchedulingContract } from "../scheduling/contract.js";
 import { sessionFleetHost } from "./fleet-placement-preference.js";
 import { fleetHostSandboxSummary, fleetPreflightVerdict, readFleetPreflightRecords } from "./fleet-preflight.js";
@@ -16,9 +17,10 @@ function short(value: string): string {
 export function renderFleetInventory(settings: Readonly<PancodeSettings> | undefined): string {
 	const hosts = settings?.fleet.hosts ?? [];
 	if (hosts.length === 0) return "";
+	const standingHost = settings ? (agentsRoute(settings).hosts[0] ?? null) : null;
 	const rows = [
 		"# Worker fleet",
-		`Placement: standing=${settings?.fleet.defaultHost ?? "unset"}; unpinned default=local.`,
+		`Placement: standing=${standingHost ?? "unset"}; unpinned default=local.`,
 		`local: configured capacity=${settings?.fleet.concurrency ?? "unknown"}.`,
 	];
 	for (const host of hosts.slice(0, 8)) {
@@ -43,7 +45,10 @@ export function renderFleetObservations(
 	const hosts = settings?.fleet.hosts ?? [];
 	if (hosts.length === 0) return "";
 	const records = readFleetPreflightRecords();
-	const rows = ["# Worker fleet observations", `Placement: session=${sessionFleetHost(sessionId) ?? "unset"}.`];
+	const rows = [
+		"# Worker fleet observations",
+		`Placement: session=${sessionFleetHost(sessionId, settings) ?? "unset"}.`,
+	];
 	for (const host of hosts.slice(0, 8)) {
 		const record = records.find((item) => item.hostId === host.id && item.projectRoot === cwd);
 		const verdict = fleetPreflightVerdict(host, cwd, records);

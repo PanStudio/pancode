@@ -296,7 +296,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 
 ### 63. Route Provenance
 - **Definition**: Where each active model route comes from: the `chat`, `memory`, `compaction` and `fleet` routes each report `session`, `project`, `user`, `built-in`, or `chat` when the route is unset and follows the chat route. It is recomputed from live state on every read, so a compaction summary that dropped a session-only route cannot decide what PanCode says about it.
-- **Owning Type**: `RouteProvenance` in [route-provenance.ts](../../src/core/route-provenance.ts).
+- **Owning Type**: `RouteProvenance` in [route-layers.ts](../../src/core/route-layers.ts).
 
 ### 64. Settled
 - **Definition**: The outcome label every route history entry carries, from `routeSettledLabel` over the run's `run.settled`: `success`, else the run's most specific outcome code, else `permission_required`, else `failure` or the run's outcome. Route history is a fold over settled runs, so the label is computed on read and never stored. Adaptive routing reads quality labels and reliability and does not read `settled`.

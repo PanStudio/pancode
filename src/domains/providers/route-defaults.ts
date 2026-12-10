@@ -1,0 +1,764 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Computed default routes for every connection mix (local AI, subscriptions, API keys, diffusion, decision APIs).
+ * `defaultRoutes(inventory, main)` is pure and deterministic: it never touches disk, network or model loading.
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type FundingDefinitions, isLocalFundedRoute, isSubscriptionFundedRoute } from "../../core/funding-config.js";
+import { defaultModelTier, type ModelTier } from "../../core/model-tier.js";
+import {
+	mainRoute,
+	type RouteSettingsView,
+	type RouteUnusable,
+	type SetRouteOptions,
+	setRoute,
+} from "../../core/route-layers.js";
+import {
+	formatRouteTarget,
+	type RoleSpec,
+	type RoleVerb,
+	type RoleWant,
+	type RouteEntry,
+	type RouteTable,
+	type RouteTarget,
+} from "../../core/routes.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
+import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
+import { mergeCapabilities } from "./capabilities.js";
+import {
+	capabilitiesFromCatalogModel,
+	getCatalogModelForRuntime,
+	listCatalogModelsForRuntime,
+	resolveEffectivePricing,
+} from "./catalog.js";
+import { readConnectionModelSnapshot } from "./connection-model-cache.js";
+import type { ConnectionStatus } from "./contract.js";
+import { isFleetDefaultEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
+import { canonicalEndpointKey } from "./endpoint-capacity.js";
+import { acceptsImageInput } from "./image-input.js";
+import { offeredAsChatModel } from "./model-discovery.js";
+import { modelLineage } from "./model-lineage.js";
+import {
+	type ClassifiedModel,
+	classifyModelId,
+	listTierModels,
+	type SubscriptionVendor,
+	servesFleetWorkersOnly,
+	subscriptionVendorForRuntime,
+} from "./model-role-map.js";
+import { getRuntimeRegistry } from "./registry.js";
+import type { CapabilityFlags } from "./types/capability-flags.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
+import type { RuntimeDescriptor, RuntimeTier } from "./types/runtime-descriptor.js";
+
+export type RoutePricingKind = "flat-rate" | "metered";
+export type RouteModelResidency = "loaded" | "unloaded" | "unknown";
+
+export interface RouteInventoryModel {
+	readonly id: string;
+	readonly tier: ModelTier;
+	readonly lineage: ReturnType<typeof modelLineage>;
+	readonly verbs: ReadonlyArray<RoleVerb>;
+	readonly tools: boolean;
+	readonly images: boolean;
+	/** Upstream `api_base` for a LiteLLM alias, else `canonicalEndpointKey`. */
+	readonly endpoint: string | null;
+	readonly singleModelEndpoint: boolean;
+	readonly residency: RouteModelResidency;
+}
+
+export interface RouteInventoryConnection {
+	readonly id: string;
+	readonly runtimeId: string;
+	readonly runtimeTier: RuntimeTier | "unknown";
+	readonly pricing: RoutePricingKind;
+	readonly chatEligible: boolean;
+	readonly agentEligible: boolean;
+	readonly available: boolean;
+	readonly subscriptionVendor?: SubscriptionVendor | null;
+	readonly verbs: ReadonlyArray<RoleVerb>;
+	readonly models: ReadonlyArray<RouteInventoryModel>;
+}
+
+export interface RouteInventoryAgent {
+	readonly id: string;
+	readonly wants: RoleWant;
+	readonly capabilityClass: string;
+}
+
+export interface RouteInventory {
+	readonly connections: ReadonlyArray<RouteInventoryConnection>;
+	readonly agents?: ReadonlyArray<RouteInventoryAgent>;
+}
+
+export interface RouteProposal {
+	readonly role: string;
+	readonly target: RouteTarget;
+	readonly reason: string;
+}
+
+export interface UnroutedRole {
+	readonly role: string;
+	readonly reason: string;
+}
+
+export interface DefaultRoutesResult {
+	readonly table: RouteTable;
+	readonly reasons: Readonly<Record<string, string>>;
+	readonly proposals: ReadonlyArray<RouteProposal>;
+	readonly unrouted: ReadonlyArray<UnroutedRole>;
+}
+
+export interface SingleModelSwapWarning {
+	readonly endpoint: string;
+	readonly routes: ReadonlyArray<{ readonly role: string; readonly target: RouteTarget }>;
+	readonly message: string;
+}
+
+/** Narrow probe/cache snapshot consumed by `planRoutes`; `ConnectionStatus` satisfies it structurally. */
+export interface RouteStatusSnapshot {
+	readonly connection: { readonly id: string };
+	readonly available: boolean;
+	readonly health: { readonly status: string };
+	readonly discoveredModels: ReadonlyArray<string>;
+	readonly probeModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>> | null;
+	readonly discoveredModelEndpoints?: Readonly<Record<string, string>> | null;
+	readonly discoveredModelStates?: ConnectionStatus["discoveredModelStates"];
+}
+
+export interface PlanRoutesOptions {
+	readonly settings: Omit<RouteSettingsView, "connections"> & {
+		readonly connections: ReadonlyArray<ConnectionDescriptor>;
+		readonly funding?: Readonly<FundingDefinitions>;
+		readonly models?: Readonly<Record<string, { readonly tier?: ModelTier }>>;
+	};
+	readonly main?: RouteTarget | null;
+	readonly statuses?: ReadonlyArray<RouteStatusSnapshot>;
+	readonly runtimeFor?: (runtimeId: string) => RuntimeDescriptor | null;
+	readonly agents?: ReadonlyArray<RouteInventoryAgent>;
+	readonly stateDir?: string;
+}
+
+export interface RoutePlan extends DefaultRoutesResult {
+	readonly main: RouteTarget | null;
+	readonly inventory: RouteInventory;
+	readonly pendingProposals: ReadonlyArray<RouteProposal>;
+}
+
+export interface MeteredProposalPromptOptions {
+	readonly attended: boolean;
+	readonly confirm?: (proposal: RouteProposal) => Promise<boolean>;
+	readonly setRouteOptions?: SetRouteOptions;
+	readonly stateDir?: string;
+}
+
+export interface MeteredProposalOutcome {
+	readonly applied: ReadonlyArray<RouteProposal>;
+	readonly declined: ReadonlyArray<RouteProposal>;
+	readonly skipped: ReadonlyArray<RouteProposal>;
+}
+
+/** The one mapping from `RoleWant` to `ModelTier`, owned exclusively by this file. */
+export const ROLE_WANT_TO_MODEL_TIER: Readonly<Record<RoleWant, ModelTier>> = {
+	fast: "small",
+	balanced: "standard",
+	deep: "frontier",
+};
+
+const TIER_INDEX: Readonly<Record<ModelTier, number>> = { small: 0, standard: 1, frontier: 2 };
+const DEFAULT_VERIFIERS: ReadonlyArray<RouteInventoryAgent> = [
+	{ id: "debugger", wants: "balanced", capabilityClass: "verification" },
+	{ id: "reviewer", wants: "balanced", capabilityClass: "verification" },
+	{ id: "verifier", wants: "fast", capabilityClass: "verification" },
+];
+const SINGLE_MODEL_RUNTIMES = new Set([
+	"lmstudio",
+	"llamacpp",
+	"llamacpp-anthropic",
+	"ollama",
+	"lemonade",
+	"lemonade-openai",
+	"lemonade-anthropic",
+]);
+const PARAMETER_HINT = /(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z0-9])/gu;
+const DECLINES_FILE = "route-proposal-declines.json";
+
+interface Candidate {
+	readonly conn: RouteInventoryConnection;
+	readonly model: RouteInventoryModel;
+	readonly paramB: number | null;
+	readonly sub: ClassifiedModel | null;
+}
+
+const entryFor = (target: RouteTarget): RouteEntry => ({ to: [target], off: false, hosts: [], order: "listed" });
+const targetOf = (c: Candidate): RouteTarget => ({ connection: c.conn.id, model: c.model.id, thinkingLevel: null });
+const cmpLex = (a: Candidate, b: Candidate): number =>
+	a.conn.id.localeCompare(b.conn.id) || a.model.id.localeCompare(b.model.id);
+
+function parseParamHintB(modelId: string): number | null {
+	let largest: number | null = null;
+	for (const match of modelId.toLowerCase().matchAll(PARAMETER_HINT)) {
+		const n = Number(match[1]);
+		if (Number.isFinite(n) && n > 0 && (largest === null || n > largest)) largest = n;
+	}
+	return largest;
+}
+
+/** Distance from `ROLE_WANT_TO_MODEL_TIER[want]`, breaking ties by stepping down rather than up. */
+function tierDistance(want: RoleWant, tier: ModelTier): number {
+	const ti = TIER_INDEX[tier];
+	const di = TIER_INDEX[ROLE_WANT_TO_MODEL_TIER[want]];
+	return Math.abs(ti - di) * 2 + (ti > di ? 1 : 0);
+}
+
+/** Pure, deterministic default route table from an inventory and `main` target, applying rules (a) through (g). */
+export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | null): DefaultRoutesResult {
+	const routes: Record<string, RouteEntry> = {};
+	const reasons: Record<string, string> = {};
+	const proposals: RouteProposal[] = [];
+	const unrouted: UnroutedRole[] = [];
+	const set = (role: string, target: RouteTarget, reason: string): void => {
+		routes[role] = entryFor(target);
+		reasons[role] = reason;
+	};
+
+	// Rule a: `main` is never defaulted here; it is the operator's choice.
+	if (main === null) unrouted.push({ role: "main", reason: "operator choice; not defaulted" });
+
+	const mainConn = main !== null ? (inventory.connections.find((c) => c.id === main.connection) ?? null) : null;
+	const mainModel = mainConn?.models.find((m) => main?.model === null || m.id === main?.model) ?? null;
+	const mainEndpoint = mainModel?.endpoint ?? mainConn?.models[0]?.endpoint ?? null;
+	const mainLineage = mainModel?.lineage ?? modelLineage(main?.model);
+	const mainSub = main?.model ? classifyModelId(main.model) : null;
+	const mainIsLocal = mainConn?.runtimeTier === "local-native" || mainConn?.runtimeTier === "protocol";
+
+	const isMainModel = (c: Candidate): boolean =>
+		main !== null && c.conn.id === main.connection && (main.model === null || c.model.id === main.model);
+	const isMainEndpoint = (c: Candidate): boolean =>
+		main !== null &&
+		(mainEndpoint !== null && c.model.endpoint !== null
+			? c.model.endpoint === mainEndpoint
+			: c.conn.id === main.connection);
+	const isAutoConn = (c: RouteInventoryConnection): boolean =>
+		c.available && (c.pricing === "flat-rate" || (main !== null && c.id === main.connection));
+	const isMeteredConn = (c: RouteInventoryConnection): boolean =>
+		c.available && c.pricing === "metered" && (main === null || c.id !== main.connection);
+
+	const auto: Candidate[] = [];
+	const metered: Candidate[] = [];
+	for (const conn of inventory.connections) {
+		const bucket = isAutoConn(conn) ? auto : isMeteredConn(conn) ? metered : null;
+		if (!bucket) continue;
+		for (const model of conn.models) {
+			bucket.push({ conn, model, paramB: parseParamHintB(model.id), sub: classifyModelId(model.id) });
+		}
+	}
+
+	// Rule d: elect one shared model per single-model endpoint so defaulted roles never swap.
+	const singleGroups = new Map<string, Candidate[]>();
+	for (const c of auto) {
+		if (!c.model.singleModelEndpoint || c.model.endpoint === null || !c.model.verbs.includes("chat")) continue;
+		if (!c.conn.chatEligible && !c.conn.agentEligible) continue;
+		const group = singleGroups.get(c.model.endpoint);
+		if (group) group.push(c);
+		else singleGroups.set(c.model.endpoint, [c]);
+	}
+	const singleWinner = new Map<string, Candidate>();
+	for (const [ep, group] of singleGroups) {
+		const mainHere = mainEndpoint === ep ? group.find(isMainModel) : undefined;
+		if (mainHere) {
+			singleWinner.set(ep, mainHere);
+			continue;
+		}
+		const nonMain = group.filter((c) => !isMainModel(c));
+		const pool = nonMain.length > 0 ? nonMain : group;
+		const needTools = pool.some((c) => c.model.tools && c.conn.agentEligible);
+		pool.sort(
+			(a, b) =>
+				(needTools
+					? Number(!(a.model.tools && a.conn.agentEligible)) - Number(!(b.model.tools && b.conn.agentEligible))
+					: 0) ||
+				Number(a.model.residency !== "loaded") - Number(b.model.residency !== "loaded") ||
+				Number(!a.conn.chatEligible) - Number(!b.conn.chatEligible) ||
+				tierDistance("fast", a.model.tier) - tierDistance("fast", b.model.tier) ||
+				(a.paramB !== null && b.paramB !== null ? a.paramB - b.paramB : 0) ||
+				(a.sub && b.sub ? b.sub.rank - a.sub.rank : 0) ||
+				cmpLex(a, b),
+		);
+		if (pool[0]) singleWinner.set(ep, pool[0]);
+	}
+	const collapsed = auto.filter((c) => {
+		const w = c.model.singleModelEndpoint && c.model.endpoint !== null ? singleWinner.get(c.model.endpoint) : undefined;
+		return !w || (w.conn.id === c.conn.id && w.model.id === c.model.id);
+	});
+
+	// Rules b, c, e: non-main model, step down within a subscription family, off main's endpoint and tier match.
+	const isOlderSameLine = (c: Candidate): boolean =>
+		main !== null &&
+		mainSub !== null &&
+		c.sub !== null &&
+		c.conn.id === main.connection &&
+		c.model.lineage === mainLineage &&
+		c.sub.line === mainSub.line &&
+		!isMainModel(c) &&
+		c.sub.rank <= mainSub.rank;
+
+	const pick = (pool: ReadonlyArray<Candidate>, want: RoleWant): Candidate | null =>
+		[...pool].sort((a, b) => {
+			const ep = Number(isMainEndpoint(a)) - Number(isMainEndpoint(b));
+			const loaded = Number(a.model.residency !== "loaded") - Number(b.model.residency !== "loaded");
+			const tier = tierDistance(want, a.model.tier) - tierDistance(want, b.model.tier);
+			return (
+				Number(isMainModel(a)) - Number(isMainModel(b)) ||
+				Number(isOlderSameLine(a)) - Number(isOlderSameLine(b)) ||
+				(mainIsLocal || (a.model.singleModelEndpoint && b.model.singleModelEndpoint)
+					? ep || loaded || tier
+					: tier || ep || loaded) ||
+				(a.sub && b.sub ? b.sub.rank - a.sub.rank : 0) ||
+				(a.paramB !== null && b.paramB !== null ? (want === "fast" ? a.paramB - b.paramB : b.paramB - a.paramB) : 0) ||
+				cmpLex(a, b)
+			);
+		})[0] ?? null;
+
+	const reasonFor = (role: string, want: RoleWant, chosen: Candidate): string => {
+		if (isMainModel(chosen)) {
+			return chosen.model.singleModelEndpoint && chosen.model.endpoint !== null
+				? `shared with main on single-model endpoint ${chosen.model.endpoint} to avoid swaps`
+				: `only capable model available for ${role}`;
+		}
+		if (chosen.model.singleModelEndpoint && chosen.model.endpoint !== null) {
+			return `${chosen.model.residency === "loaded" ? "already loaded" : "selected once"} on single-model endpoint ${chosen.model.endpoint} (shared to avoid swaps)`;
+		}
+		const desired = ROLE_WANT_TO_MODEL_TIER[want];
+		const parts: string[] = [];
+		if (main !== null) {
+			parts.push(
+				!isMainEndpoint(chosen)
+					? "off main's endpoint"
+					: chosen.conn.subscriptionVendor
+						? "stepped down from main"
+						: "off main model",
+			);
+		}
+		parts.push(
+			chosen.model.tier === desired ? `${desired} tier for ${want}` : `${chosen.model.tier} tier (closest to ${desired})`,
+		);
+		if (chosen.model.residency === "loaded") parts.push("loaded");
+		return parts.join("; ");
+	};
+
+	// Side group (`side`, wants `fast`) and `vision` (inherits `side` when `side` already accepts images).
+	const chatPool = collapsed.filter((c) => c.conn.chatEligible && c.model.verbs.includes("chat"));
+	const side = pick(chatPool, "fast");
+	if (side) set("side", targetOf(side), reasonFor("side", "fast", side));
+	else unrouted.push({ role: "side", reason: "no available chat-capable model in auto-eligible connections" });
+
+	if (!side?.model.images) {
+		const vision = pick(
+			chatPool.filter((c) => c.model.images),
+			"fast",
+		);
+		if (vision) {
+			set("vision", targetOf(vision), `vision-capable model (${reasonFor("vision", "fast", vision)})`);
+		} else {
+			const mv = pick(
+				metered.filter((c) => c.conn.chatEligible && c.model.verbs.includes("chat") && c.model.images),
+				"fast",
+			);
+			if (mv) {
+				proposals.push({
+					role: "vision",
+					target: targetOf(mv),
+					reason: `metered provider ${mv.conn.id} supports image input`,
+				});
+				unrouted.push({
+					role: "vision",
+					reason: `only metered provider ${mv.conn.id} supports image input; proposed for confirmation`,
+				});
+			} else {
+				unrouted.push({ role: "vision", reason: "no available model supports image input" });
+			}
+		}
+	}
+
+	// Agent tiers: `agents.fast`, `agents.balanced`, `agents.deep`.
+	const agentPool = collapsed.filter((c) => c.conn.agentEligible && c.model.verbs.includes("chat") && c.model.tools);
+	const agentChoices: Partial<Record<RoleWant, Candidate>> = {};
+	for (const want of ["fast", "balanced", "deep"] as const) {
+		const choice = pick(agentPool, want);
+		if (choice) {
+			agentChoices[want] = choice;
+			set(`agents.${want}`, targetOf(choice), reasonFor(`agents.${want}`, want, choice));
+		} else {
+			unrouted.push({ role: `agents.${want}`, reason: "no available tool-capable model in auto-eligible connections" });
+		}
+	}
+
+	// Rule f: second flat-rate provider gives verification agents an independent lineage; metered yields a proposal.
+	const builderConnId = agentChoices.balanced?.conn.id ?? mainConn?.id ?? null;
+	const builderLineage = agentChoices.balanced?.model.lineage ?? mainLineage;
+	if (builderLineage !== "unknown") {
+		const diverse = (c: Candidate): boolean =>
+			c.conn.id !== builderConnId && c.model.lineage !== "unknown" && c.model.lineage !== builderLineage;
+		const flatDiverse = agentPool.filter((c) => c.conn.pricing === "flat-rate" && diverse(c));
+		const meteredDiverse = metered.filter(
+			(c) => c.conn.agentEligible && c.model.verbs.includes("chat") && c.model.tools && diverse(c),
+		);
+		for (const agent of [...(inventory.agents ?? DEFAULT_VERIFIERS)]
+			.filter((a) => a.capabilityClass === "verification")
+			.sort((a, b) => a.id.localeCompare(b.id))) {
+			const inherited = agentChoices[agent.wants];
+			if (inherited && inherited.model.lineage !== "unknown" && inherited.model.lineage !== builderLineage) continue;
+			const fp = pick(flatDiverse, agent.wants);
+			if (fp) {
+				set(
+					agent.id,
+					targetOf(fp),
+					`independent lineage (${fp.model.lineage} vs builder ${builderLineage}) on flat-rate provider ${fp.conn.id}`,
+				);
+				continue;
+			}
+			const mp = pick(meteredDiverse, agent.wants);
+			if (mp) {
+				proposals.push({
+					role: agent.id,
+					target: targetOf(mp),
+					reason: `metered provider ${mp.conn.id} offers independent lineage (${mp.model.lineage} vs builder ${builderLineage}) for verification`,
+				});
+			}
+		}
+	}
+
+	// Rule g: `decide` and `embed` default to a connection whose runtime implements the verb, else stay unrouted.
+	const pickVerb = (verb: "decide" | "embed", allow: (c: RouteInventoryConnection) => boolean) => {
+		const hits = inventory.connections.filter(allow).flatMap((conn) => {
+			const ms = conn.models.filter((m) => m.verbs.includes(verb));
+			if (ms.length > 0)
+				return ms.map((model) => ({
+					conn,
+					model,
+					target: { connection: conn.id, model: model.id, thinkingLevel: null } as RouteTarget,
+				}));
+			return conn.verbs.includes(verb)
+				? [
+						{
+							conn,
+							model: null as RouteInventoryModel | null,
+							target: { connection: conn.id, model: null, thinkingLevel: null } as RouteTarget,
+						},
+					]
+				: [];
+		});
+		const onMain = (h: (typeof hits)[number]) =>
+			main !== null && h.conn.id === main.connection && (h.target.model === main.model || h.target.model === null);
+		return (
+			hits.sort(
+				(a, b) =>
+					Number(onMain(a)) - Number(onMain(b)) ||
+					Number(a.model?.residency !== "loaded") - Number(b.model?.residency !== "loaded") ||
+					(a.model ? tierDistance("fast", a.model.tier) : 0) - (b.model ? tierDistance("fast", b.model.tier) : 0) ||
+					a.conn.id.localeCompare(b.conn.id) ||
+					(a.target.model ?? "").localeCompare(b.target.model ?? ""),
+			)[0] ?? null
+		);
+	};
+	for (const verb of ["decide", "embed"] as const) {
+		const autoHit = pickVerb(verb, isAutoConn);
+		if (autoHit) {
+			set(verb, autoHit.target, `connection ${autoHit.conn.id} (${autoHit.conn.runtimeId}) implements ${verb}`);
+			continue;
+		}
+		const meteredHit = pickVerb(verb, isMeteredConn);
+		if (meteredHit) {
+			proposals.push({
+				role: verb,
+				target: meteredHit.target,
+				reason: `metered connection ${meteredHit.conn.id} (${meteredHit.conn.runtimeId}) implements ${verb}`,
+			});
+			unrouted.push({
+				role: verb,
+				reason: `only metered connection ${meteredHit.conn.id} implements ${verb}; proposed for confirmation`,
+			});
+		} else {
+			unrouted.push({ role: verb, reason: `no configured connection implements ${verb}` });
+		}
+	}
+
+	return { table: { routes, tasks: {} }, reasons, proposals, unrouted };
+}
+
+/** Detect concurrent roles routed to different models on the same single-model endpoint. */
+export function findSingleModelSwapWarnings(
+	resolvedRoles: ReadonlyArray<{ readonly role: string; readonly target: RouteTarget }>,
+	inventory: RouteInventory,
+): SingleModelSwapWarning[] {
+	const modelEp = new Map<string, string | null>();
+	const connEp = new Map<string, string>();
+	for (const conn of inventory.connections) {
+		for (const m of conn.models) {
+			const ep = m.singleModelEndpoint ? m.endpoint : null;
+			modelEp.set(`${conn.id}\0${m.id}`, ep);
+			if (ep !== null && !connEp.has(conn.id)) connEp.set(conn.id, ep);
+		}
+	}
+	const byEp = new Map<string, Array<{ role: string; target: RouteTarget }>>();
+	for (const item of resolvedRoles) {
+		const key = item.target.model !== null ? `${item.target.connection}\0${item.target.model}` : null;
+		const ep =
+			key !== null && modelEp.has(key) ? (modelEp.get(key) ?? null) : (connEp.get(item.target.connection) ?? null);
+		if (ep === null) continue;
+		const list = byEp.get(ep) ?? [];
+		list.push({ role: item.role, target: item.target });
+		byEp.set(ep, list);
+	}
+	const warnings: SingleModelSwapWarning[] = [];
+	for (const [endpoint, entries] of [...byEp.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+		if (new Set(entries.map((e) => e.target.model ?? `${e.target.connection}/default`)).size < 2) continue;
+		const sorted = [...entries].sort((a, b) => a.role.localeCompare(b.role));
+		warnings.push({
+			endpoint,
+			routes: sorted,
+			message: `Single-model endpoint ${endpoint} is shared by concurrent roles with different models (${sorted.map((e) => `${e.role}=${formatRouteTarget(e.target)}`).join(", ")}); each call will swap`,
+		});
+	}
+	return warnings;
+}
+
+/** `RouteUnusable` predicate backed by a `RouteInventory`. */
+export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusable {
+	const byId = new Map(inventory.connections.map((c) => [c.id, c]));
+	return (target: RouteTarget, role: RoleSpec): string | null => {
+		const conn = byId.get(target.connection);
+		if (!conn) return `connection ${target.connection} is not configured`;
+		if (!conn.available) return `connection ${target.connection} is unavailable`;
+		if (role.verbs.length > 0 && !role.verbs.some((v) => conn.verbs.includes(v))) {
+			return `connection ${target.connection} (${conn.runtimeId}) does not implement ${role.verbs.join(" or ")}`;
+		}
+		if (role.group === "side" && role.verbs.every((v) => v === "chat") && !conn.chatEligible) {
+			return `connection ${target.connection} cannot serve side role ${role.id}`;
+		}
+		if (role.group === "agents" && !conn.agentEligible)
+			return `connection ${target.connection} cannot serve agent ${role.id}`;
+		const model = target.model !== null ? conn.models.find((m) => m.id === target.model) : undefined;
+		if (model) {
+			if (role.verbs.length > 0 && !role.verbs.some((v) => model.verbs.includes(v))) {
+				return `model ${model.id} does not support ${role.verbs.join(" or ")}`;
+			}
+			if (role.tools && !model.tools) return `model ${model.id} does not support tools`;
+			if (role.images && !model.images) return `model ${model.id} does not support image input`;
+		}
+		return null;
+	};
+}
+
+const declineKey = (role: string, target: RouteTarget): string =>
+	`${role}\0${formatRouteTarget({ connection: target.connection, model: target.model, thinkingLevel: null })}`;
+
+function readDeclines(stateDir: string): Record<string, string> {
+	const out: Record<string, string> = Object.create(null);
+	const file = join(stateDir, DECLINES_FILE);
+	if (!existsSync(file)) return out;
+	try {
+		const raw = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; declined?: unknown };
+		if (raw?.version !== 1 || typeof raw.declined !== "object" || raw.declined === null) return out;
+		for (const [k, v] of Object.entries(raw.declined)) {
+			if (typeof v === "string" && k !== "__proto__" && k !== "constructor" && k !== "prototype") out[k] = v;
+		}
+	} catch {
+		// Unreadable decline state degrades safely to no recorded declines.
+	}
+	return out;
+}
+
+function recordDecline(role: string, target: RouteTarget, stateDir?: string): void {
+	const dir = stateDir ?? pancodeStateDir();
+	const declined = readDeclines(dir);
+	declined[declineKey(role, target)] = new Date().toISOString();
+	safeResourceWrite(join(dir, DECLINES_FILE), `${JSON.stringify({ version: 1, declined }, null, 2)}\n`, {
+		encoding: "utf8",
+		mode: 0o600,
+	});
+}
+
+function isLocalOrPrivateEndpoint(endpoint: string): boolean {
+	try {
+		const h = new URL(endpoint).hostname.toLowerCase();
+		return (
+			h === "localhost" ||
+			h === "::1" ||
+			h === "[::1]" ||
+			!/[.:]/u.test(h) ||
+			/\.(?:local|internal|lan|ts\.net)$/u.test(h) ||
+			/^(?:10\.|127\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/u.test(h)
+		);
+	} catch {
+		// Non-URL endpoints are treated as non-local.
+		return false;
+	}
+}
+
+function connectionPricing(
+	conn: ConnectionDescriptor,
+	rt: RuntimeDescriptor | null,
+	defs?: Readonly<FundingDefinitions>,
+	model?: string,
+): RoutePricingKind {
+	if (rt?.tier === "local-native" || conn.pricing === "free") return "flat-rate";
+	const f = {
+		runtime: rt ?? conn.runtime,
+		...(defs ? { definitions: defs } : {}),
+		...(conn.funding ? { binding: conn.funding } : {}),
+	};
+	if (isSubscriptionFundedRoute(f) || isLocalFundedRoute(f)) return "flat-rate";
+	if (!rt) return "metered";
+	const { pricedBy } = resolveEffectivePricing(conn, rt, model ?? conn.defaultModel ?? "");
+	return pricedBy === "free" ||
+		(pricedBy !== "connection-rates" && pricedBy !== "catalog" && !rt.reportsCallCost && rt.tier === "protocol")
+		? "flat-rate"
+		: "metered";
+}
+
+function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
+	const registry = options.runtimeFor ? null : getRuntimeRegistry();
+	const runtimeFor = options.runtimeFor ?? ((id: string) => registry?.get(id) ?? null);
+	const statusById = new Map((options.statuses ?? []).map((s) => [s.connection.id, s]));
+	let lazyAuth: ReturnType<typeof openAuthStorage> | null = null;
+	const hasAuth = (conn: ConnectionDescriptor, rt: RuntimeDescriptor): boolean => {
+		if (!connectionRequiresAuth(conn, rt)) return true;
+		lazyAuth ??= openAuthStorage();
+		return lazyAuth.statusForConnection(resolveAuthConnection(conn, rt), { includeFallback: false }).available;
+	};
+
+	const connections: RouteInventoryConnection[] = options.settings.connections.map((conn) => {
+		const rt = runtimeFor(conn.runtime);
+		const status = statusById.get(conn.id);
+		const available = status ? status.available && status.health.status !== "down" : rt !== null && hasAuth(conn, rt);
+		const vendor = rt ? subscriptionVendorForRuntime(rt.id) : null;
+		const workerOnly = vendor !== null && servesFleetWorkersOnly(vendor);
+		const connVerbs: RoleVerb[] = [];
+		if (rt) {
+			if (rt.defaultCapabilities.chat !== false) connVerbs.push("chat");
+			if (rt.decide !== undefined || rt.defaultCapabilities.decisions === true) connVerbs.push("decide");
+			if (rt.embed !== undefined || rt.defaultCapabilities.embeddings === true) connVerbs.push("embed");
+		}
+		const snap = readConnectionModelSnapshot(conn);
+		const idSet = new Set<string>();
+		const add = (ids?: ReadonlyArray<string>) => {
+			for (const id of ids ?? []) if (id.trim()) idSet.add(id.trim());
+		};
+		add(status?.discoveredModels.length ? status.discoveredModels : snap?.models);
+		add(conn.wireModels);
+		if (conn.defaultModel) add([conn.defaultModel]);
+		if (idSet.size === 0 && vendor) add(listTierModels(vendor, vendor === "codex" ? "plus" : "pro").map((m) => m.id));
+		if (idSet.size === 0 && rt) {
+			add(rt.knownModels);
+			if (idSet.size === 0) add(listCatalogModelsForRuntime(rt.id).map((m) => m.id));
+		}
+
+		const modelIds = [...idSet];
+		const baseEp = canonicalEndpointKey(conn);
+		const models: RouteInventoryModel[] = modelIds.map((modelId) => {
+			const catalogModel = rt ? getCatalogModelForRuntime(rt.id, modelId) : undefined;
+			const baseCaps = rt ? capabilitiesFromCatalogModel(rt.defaultCapabilities, catalogModel, rt.id) : null;
+			const probeCaps = status?.probeModelCapabilities?.[modelId] ?? snap?.modelCapabilities?.[modelId] ?? null;
+			const caps = baseCaps ? mergeCapabilities(baseCaps, null, probeCaps, conn.capabilities ?? null) : null;
+			const supportsChat = caps
+				? caps.chat !== false && offeredAsChatModel(modelId, caps)
+				: connVerbs.includes("chat") && offeredAsChatModel(modelId);
+			const verbs: RoleVerb[] = [];
+			if (supportsChat && connVerbs.includes("chat")) verbs.push("chat");
+			if (connVerbs.includes("decide")) verbs.push("decide");
+			if (connVerbs.includes("embed") && (caps?.embeddings === true || !supportsChat)) verbs.push("embed");
+
+			const endpoint = status?.discoveredModelEndpoints?.[modelId] ?? snap?.modelEndpoints?.[modelId] ?? baseEp;
+			const modelState = status?.discoveredModelStates?.[modelId];
+			const ctrl = caps?.thinkingControlRuntime;
+			const singleModelEndpoint =
+				(rt !== null && SINGLE_MODEL_RUNTIMES.has(rt.id)) ||
+				ctrl === "lmstudio" ||
+				ctrl === "llamacpp" ||
+				ctrl === "flm" ||
+				modelState !== undefined ||
+				(rt?.id === "litellm" && endpoint !== null && endpoint !== baseEp && isLocalOrPrivateEndpoint(endpoint));
+			return {
+				id: modelId,
+				tier:
+					options.settings.models?.[modelId]?.tier ??
+					classifyModelId(modelId)?.tier ??
+					defaultModelTier({
+						modelId,
+						contextWindow: caps?.contextWindow ?? 0,
+						...(rt?.tier !== undefined ? { runtimeTier: rt.tier } : {}),
+						inCatalog: catalogModel !== undefined,
+					}),
+				lineage: modelLineage(modelId),
+				verbs,
+				tools: supportsChat && (caps?.tools ?? true),
+				images:
+					supportsChat &&
+					acceptsImageInput({ vision: caps?.vision, modelInput: catalogModel?.input, runtimeId: rt?.id ?? conn.runtime }),
+				endpoint,
+				singleModelEndpoint,
+				residency: modelState?.state === "loaded" ? "loaded" : modelState?.state === "unloaded" ? "unloaded" : "unknown",
+			};
+		});
+
+		return {
+			id: conn.id,
+			runtimeId: conn.runtime,
+			runtimeTier: rt?.tier ?? "unknown",
+			pricing: connectionPricing(conn, rt, options.settings.funding, modelIds[0]),
+			chatEligible: rt !== null && isOrchestratorEligibleRuntime(rt) && !workerOnly,
+			agentEligible: rt !== null && isFleetDefaultEligibleRuntime(rt) && !workerOnly,
+			available,
+			subscriptionVendor: vendor,
+			verbs: connVerbs,
+			models,
+		};
+	});
+
+	return { connections, ...(options.agents !== undefined ? { agents: options.agents } : {}) };
+}
+
+/** Compute the route plan from settings, connection model cache and last probes. */
+export function planRoutes(options: PlanRoutesOptions): RoutePlan {
+	const inventory = buildRouteInventory(options);
+	const resolvedMain = options.main !== undefined ? options.main : mainRoute(options.settings);
+	const result = defaultRoutes(inventory, resolvedMain);
+	const declined = readDeclines(options.stateDir ?? pancodeStatePath());
+	const pendingProposals = result.proposals.filter((p) => !Object.hasOwn(declined, declineKey(p.role, p.target)));
+	return { ...result, main: resolvedMain, inventory, pendingProposals };
+}
+
+/**
+ * Attended surfaces ask once per metered `(role, target)` proposal: yes writes user `routes` through `setRoute`,
+ * no persists to `<state>/route-proposal-declines.json`. Headless never asks and never applies.
+ */
+export async function resolveMeteredProposals(
+	proposals: ReadonlyArray<RouteProposal>,
+	options: MeteredProposalPromptOptions,
+): Promise<MeteredProposalOutcome> {
+	if (!options.attended || !options.confirm) return { applied: [], declined: [], skipped: [...proposals] };
+	const declinedMap = readDeclines(options.stateDir ?? pancodeStatePath());
+	const applied: RouteProposal[] = [];
+	const declined: RouteProposal[] = [];
+	const skipped: RouteProposal[] = [];
+	for (const proposal of proposals) {
+		if (Object.hasOwn(declinedMap, declineKey(proposal.role, proposal.target))) {
+			skipped.push(proposal);
+			continue;
+		}
+		if (await options.confirm(proposal)) {
+			setRoute("user", proposal.role, entryFor(proposal.target), options.setRouteOptions);
+			applied.push(proposal);
+		} else {
+			recordDecline(proposal.role, proposal.target, options.stateDir);
+			declined.push(proposal);
+		}
+	}
+	return { applied, declined, skipped };
+}

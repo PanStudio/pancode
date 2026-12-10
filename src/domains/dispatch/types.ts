@@ -1064,6 +1064,12 @@ export interface RunResult {
 	wireModelId: string;
 	runtimeId: string;
 	runtimeKind: RunKind;
+	/** `<scope>:<key>` origin of the winning route (for example `user:agents`, `call:scout`). */
+	routeFrom?: string;
+	/** Targets skipped during route resolution before the winning target was taken. */
+	routeSkipped?: ReadonlyArray<{ target: string; reason: string }>;
+	/** Route this run moved off during retry or cooling reroute, and why. */
+	routeMove?: { fromConnectionId: string; fromModelId: string; reason: string };
 	startedAt: string;
 	endedAt: string;
 	/** Terminal outcome. Sealed on every receipt. */

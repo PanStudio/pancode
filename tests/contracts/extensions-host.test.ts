@@ -1062,8 +1062,7 @@ test("chat-loop turn hooks carry origin and shared turnId; prompt_submit advisor
 	const context = dispatchStubContext({ settings });
 	const connection = settings.connections[0];
 	ok(connection);
-	settings.chat.connection = connection.id;
-	settings.chat.model = connection.defaultModel ?? "gpt-4o";
+	settings.routes.main = `${connection.id}/${connection.defaultModel ?? "gpt-4o"}`;
 	const entries: SessionEntry[] = [];
 	let leaf: string | null = null;
 	const session = {
@@ -1599,7 +1598,14 @@ describe("extension run service", () => {
 		const end = await h.service.wait(id);
 		deepStrictEqual([end.outcome, end.end?.type], ["succeeded", "run_end"]);
 		const call = h.calls[0] as Call;
-		deepStrictEqual(call.args.slice(0, 6), ["/pancode.js", "run", "--cwd", "/t/a1", "--connection", "openai-codex"]);
+		deepStrictEqual(call.args.slice(0, 6), [
+			"/pancode.js",
+			"run",
+			"--cwd",
+			"/t/a1",
+			"--route",
+			"main=openai-codex/gpt-6-luna",
+		]);
 		equal(call.args[call.args.indexOf("--max-cost-usd") + 1], "2");
 		deepStrictEqual(call.args.slice(-4), ["--output-format", "stream-json", "--", "do it"]);
 		deepStrictEqual(
@@ -2263,7 +2269,7 @@ describe("extension run service: routes and presets", () => {
 		};
 
 		const def = await startRouted({ ...go, delegate: false });
-		deepStrictEqual([def.args.includes("--connection"), def.args.includes("--model")], [false, false]);
+		deepStrictEqual([def.args.includes("--route"), def.args.includes("--model")], [false, false]);
 		deepStrictEqual(def.args.slice(1, 5), ["run", "--cwd", "/w", "--no-delegate"]);
 		deepStrictEqual([def.options.env?.CHAT_KEY, def.options.env?.OTHER_KEY], ["c", undefined]);
 
@@ -2272,7 +2278,7 @@ describe("extension run service: routes and presets", () => {
 
 		const named = await startRouted({ ...go, connection: "other", model: "m" });
 		equal(named.args.includes("--no-delegate"), false);
-		deepStrictEqual(named.args.slice(4, 8), ["--connection", "other", "--model", "m"]);
+		deepStrictEqual(named.args.slice(4, 6), ["--route", "main=other/m"]);
 		deepStrictEqual([named.options.env?.OTHER_KEY, named.options.env?.CHAT_KEY], ["o", undefined]);
 
 		const bad = harness(t, { ceilings: { maxCostUsd: null }, envPolicy: policy(null), spawn: okSpawn });
@@ -2301,11 +2307,10 @@ describe("extension run service: routes and presets", () => {
 		const fromSettings = presetConnectionsFromSettings({
 			...DEFAULT_SETTINGS,
 			connections: conns,
-			chat: { ...DEFAULT_SETTINGS.chat, connection: "unrelated", model: "fallback-model" },
-			presets: {
-				use: null,
-				hybrid: { chat: "preset-chat/opus", workers: "worker-gw/qwen" },
-				"shared-chat": { chat: "preset-chat/opus", harness: "preset-chat/haiku", workers: "worker-gw/qwen" },
+			routes: { main: "unrelated/fallback-model" },
+			routeSets: {
+				hybrid: { main: "preset-chat/opus", agents: "worker-gw/qwen" },
+				"shared-chat": { main: "preset-chat/opus", "agents.fast": "preset-chat/haiku", agents: "worker-gw/qwen" },
 			},
 		});
 		const makeH = (presetConnections: typeof fromSettings) =>
@@ -2326,10 +2331,10 @@ describe("extension run service: routes and presets", () => {
 			});
 		const ph = makeH(fromSettings);
 		for (const [req, argsSlice, expectedEnv] of [
-			[{ ...go, preset: "hybrid" }, [4, 6, ["--preset", "hybrid"]], ["pc", "wk", undefined, undefined]],
+			[{ ...go, preset: "hybrid" }, [4, 6, ["--routes", "hybrid"]], ["pc", "wk", undefined, undefined]],
 			[
 				{ ...go, connection: "pin-chat", model: "m", preset: "hybrid" },
-				[4, 10, ["--preset", "hybrid", "--connection", "pin-chat", "--model", "m"]],
+				[4, 8, ["--routes", "hybrid", "--route", "main=pin-chat/m"]],
 				[undefined, "wk", "pin", undefined],
 			],
 			[{ ...go, connection: "pin-chat", model: "m", preset: "shared-chat" }, null, ["pc", "wk", "pin", undefined]],

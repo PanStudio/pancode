@@ -16,9 +16,7 @@ test("editing a selected target refreshes the next request and retains portable 
 	const first = await startGatewayThinkingFixture();
 	const second = await startGatewayThinkingFixture();
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.chat.connection = "gateway";
-	settings.chat.model = first.modelId;
-	settings.chat.thinkingLevel = "off";
+	settings.routes.main = `gateway/${first.modelId}:off`;
 	settings.chat.prewarm = false;
 	settings.chat.retry.baseDelayMs = 1;
 	settings.chat.retry.maxDelayMs = 1;
@@ -29,6 +27,7 @@ test("editing a selected target refreshes the next request and retains portable 
 		capabilities: { reasoning: false, tools: true },
 		auth: { apiKeyRef: "first-fixture-key" },
 	};
+	settings.connections = [connection];
 	const authConnections: string[] = [];
 	const providers = {
 		getConnection: () => connection,

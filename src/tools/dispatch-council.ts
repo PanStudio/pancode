@@ -359,9 +359,7 @@ export async function runCouncil(
 									...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
 								}
 							: {}),
-						...(member.connection !== undefined ? { connection: member.connection } : {}),
-						...(member.model ? { model: member.model } : {}),
-						...(member.thinking ? { thinkingLevel: member.thinking as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
+						...(member.route !== undefined ? { route: member.route } : {}),
 						gate: {
 							role: "member",
 							group,
@@ -486,9 +484,9 @@ export async function runCouncil(
 					subjects: finalRuns.map((run) => subjectRef(run.receipt)),
 				},
 				council: { group, label: "synthesis", round: council.rounds },
-				...(council.judge?.connection ? { connection: council.judge.connection } : {}),
-				...(council.judge?.model ? { model: council.judge.model } : {}),
+				...(council.judge?.route !== undefined ? { route: council.judge.route } : {}),
 				...(council.judge?.host ? { host: council.judge.host } : {}),
+				...(council.judge?.hosts ? { hosts: [...council.judge.hosts] } : {}),
 				...(base.plan ? { plan: base.plan } : {}),
 				...(base.parentToolCallId ? { parentToolCallId: base.parentToolCallId } : {}),
 				...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),

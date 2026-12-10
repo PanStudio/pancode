@@ -16,6 +16,7 @@ import type { CallJournalOptions } from "../domains/telemetry/call-scope.js";
 
 import type { PancodeSettings } from "../core/config.js";
 import { sha256Hex } from "../core/hash.js";
+import { mainRoute } from "../core/route-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { endpointCapacityUsage } from "../domains/dispatch/index.js";
 import { registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
@@ -231,7 +232,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		// resolved runtime is checked again below, but asking here means a connection
 		// that was never eligible costs no capability probe, no agent, and no
 		// notice from either.
-		const connectionId = deps.getSettings().chat?.connection?.trim();
+		const connectionId = mainRoute(deps.getSettings())?.connection.trim();
 		const runtimeId = connectionId ? deps.providers.getConnection(connectionId)?.runtime : undefined;
 		if (
 			runtimeId === undefined ||
@@ -246,7 +247,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 	const runOnce = async (trigger: PrewarmTrigger, controller: AbortController): Promise<PrewarmOutcome> => {
 		const refusal = admissionRefusal();
 		if (refusal) return { ran: false, reason: refusal };
-		const connectionId = deps.getSettings().chat.connection;
+		const connectionId = mainRoute(deps.getSettings())?.connection ?? null;
 		const connection = connectionId ? deps.providers.getConnection(connectionId) : null;
 		if (!connection) return { ran: false, reason: "unresolved" };
 		const connectionSettings = JSON.stringify(connection);
@@ -267,11 +268,15 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 			signal: controller.signal,
 			...(auth.apiKey ? { routerApiKey: auth.apiKey } : {}),
 		};
-		const selectedModel = deps.getSettings().chat.model ?? connection.defaultModel ?? "";
-		const stillSelected = () =>
-			JSON.stringify(deps.providers.getConnection(connection.id)) === connectionSettings &&
-			deps.getSettings().chat.connection === connection.id &&
-			(deps.getSettings().chat.model ?? connection.defaultModel ?? "") === selectedModel;
+		const selectedModel = mainRoute(deps.getSettings())?.model ?? connection.defaultModel ?? "";
+		const stillSelected = () => {
+			const liveMain = mainRoute(deps.getSettings());
+			return (
+				JSON.stringify(deps.providers.getConnection(connection.id)) === connectionSettings &&
+				liveMain?.connection === connection.id &&
+				(liveMain.model ?? connection.defaultModel ?? "") === selectedModel
+			);
+		};
 		const canSend = () =>
 			!admissionRefusal() && !detached.has(controller) && !controller.signal.aborted && stillSelected();
 		let deployment: CacheDeploymentObservation = await observe(connection, selectedModel, observeOptions);

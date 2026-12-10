@@ -12,10 +12,11 @@ import { modelBootstrapGenerate } from "../../src/cli/bootstrap-generate.js";
 import { SYSTEM_ONE_HELP } from "../../src/cli/system-one.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { parseJsonObjectPayload } from "../../src/core/json-payload.js";
-import type { PresetSettings } from "../../src/core/presets.js";
 import { hostFramedTexts, neutralizeFraming } from "../../src/core/reminder-framing.js";
 import { formatReplyLanguage, parseReplyLanguage } from "../../src/core/reply-language.js";
 import { UnsupportedResponseSchemaError } from "../../src/core/response-schema.js";
+import type { RouteSetsRaw, RouteTableRaw } from "../../src/core/route-layers.js";
+import { parseRouteTarget } from "../../src/core/routes.js";
 import { settingsPlacementForPath } from "../../src/core/settings-areas.js";
 import { settingsChangeKind } from "../../src/core/settings-change-kind.js";
 import { applyControlValue, settingControl } from "../../src/core/settings-controls.js";
@@ -55,7 +56,7 @@ import type { SessionContract } from "../../src/domains/session/index.js";
 import { type ConsultValue, consultPoint } from "../../src/domains/system-one/points/index.js";
 import { filterQuestions, pick, pointQuestion, yesNo } from "../../src/domains/system-one/questions.js";
 import { BREAKER_THRESHOLD, createRunner, type RunnerRoute } from "../../src/domains/system-one/runner.js";
-import { resolveChoice, routeNames } from "../../src/domains/system-one/selection.js";
+import { resolveDecideRoutes } from "../../src/domains/system-one/selection.js";
 import { describeStatus, formatStatus, SYSTEM_ONE_REACH } from "../../src/domains/system-one/status.js";
 import type {
 	DecisionEngine,
@@ -106,7 +107,7 @@ describe("json-payload-trailing-result", () => {
 });
 
 describe("semantic-session-title", () => {
-	type MemoryClient = ReturnType<NonNullable<OperatorMemoryStorePort["dedicatedModelClient"]>>;
+	type MemoryClient = ReturnType<NonNullable<OperatorMemoryStorePort["titleModelClient"]>>;
 	const flush = () => new Promise<void>((r) => setImmediate(r));
 	const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 	const runGen = (text: string) =>
@@ -128,7 +129,7 @@ describe("semantic-session-title", () => {
 			setName: (name: string) => names.push(name),
 		} as unknown as SessionContract;
 		const store = {
-			dedicatedModelClient: () => {
+			titleModelClient: () => {
 				counts.client += 1;
 				return dedicated;
 			},
@@ -261,7 +262,12 @@ describe("oracle-second-opinion", () => {
 		citedDecisions: [],
 	};
 
-	function oracleHost(options: { refusePinned?: boolean; presets?: PresetSettings; chatModel: string }): {
+	function oracleHost(options: {
+		refusePinned?: boolean;
+		routes?: RouteTableRaw;
+		routeSets?: RouteSetsRaw;
+		chatModel: string;
+	}): {
 		host: AcpCommandHost;
 		requests: DispatchRequest[];
 		notes: string[];
@@ -272,15 +278,16 @@ describe("oracle-second-opinion", () => {
 			ownsProgressBus: () => true,
 			dispatch: async (request: DispatchRequest) => {
 				requests.push(request);
-				if (options.refusePinned && request.connection !== undefined) throw new Error("route not admitted");
-				const model = request.model ?? "qwen3-coder";
+				if (options.refusePinned && request.route !== undefined) throw new Error("route not admitted");
+				const target = typeof request.route === "string" ? parseRouteTarget(request.route) : null;
+				const model = target?.model ?? "qwen3-coder";
 				return {
 					runId: `oracle-${requests.length}`,
 					events: (async function* () {})(),
 					finalPromise: Promise.resolve({
 						runId: `oracle-${requests.length}`,
 						outcome: "succeeded",
-						connectionId: request.connection ?? "gw",
+						connectionId: target?.connection ?? "gw",
 						wireModelId: model,
 						output: { text: JSON.stringify(ANSWER), state: "final", truncated: false },
 					}),
@@ -308,7 +315,12 @@ describe("oracle-second-opinion", () => {
 			oracleBriefing: () => ({ decisions: [], tasks: [], compactionSummary: null }),
 			getChatConnection: () => "gw",
 			getChatModel: () => options.chatModel,
-			getRouting: () => ({ ...DEFAULT_SETTINGS, presets: options.presets ?? { use: null } }),
+			getRouting: () => ({
+				...DEFAULT_SETTINGS,
+				connections: [{ id: "gw", runtime: "litellm" }],
+				routes: options.routes ?? {},
+				routeSets: options.routeSets ?? {},
+			}),
 		};
 		return { host, requests, notes };
 	}
@@ -317,25 +329,27 @@ describe("oracle-second-opinion", () => {
 		const pinned = oracleHost({ chatModel: "qwen3-27b" });
 		const result = await acpCommandControl(pinned.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
 		assert.notEqual(result.level, "error", result.lines.join("\n"));
-		assert.equal(pinned.requests[0]?.connection, "gw2");
-		assert.equal(pinned.requests[0]?.model, "gemma-3-27b");
+		assert.equal(pinned.requests[0]?.route, "gw2/gemma-3-27b");
 		assert.match(pinned.notes[0] ?? "", /gw2\/gemma-3-27b, a different model family/);
 
 		// The live model decides: after a /model switch to gemma the advisor must be a qwen.
 		const switched = oracleHost({ chatModel: "gemma-3-27b" });
 		await acpCommandControl(switched.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
-		assert.equal(switched.requests[0]?.connection, "gw");
-		assert.match(switched.requests[0]?.model ?? "", /^qwen3/);
+		assert.match(typeof switched.requests[0]?.route === "string" ? switched.requests[0].route : "", /^gw\/qwen3/);
 
-		const bound = oracleHost({ chatModel: "qwen3-27b", presets: { use: "p", p: { critical: "gw/qwen3-27b" } } });
+		const bound = oracleHost({
+			chatModel: "qwen3-27b",
+			routes: { use: "p" },
+			routeSets: { p: { oracle: "gw/qwen3-27b" } },
+		});
 		await acpCommandControl(bound.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
-		assert.equal(bound.requests[0]?.connection, undefined, "an operator binding is kept");
+		assert.equal(bound.requests[0]?.route, undefined, "an operator binding is kept");
 		assert.match(bound.notes[0] ?? "", /same model family as the main model; its agreement is weak/);
 
 		const refused = oracleHost({ chatModel: "qwen3-27b", refusePinned: true });
 		const fallback = await acpCommandControl(refused.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
 		assert.equal(refused.requests.length, 2);
-		assert.equal(refused.requests[1]?.connection, undefined);
+		assert.equal(refused.requests[1]?.route, undefined);
 		assert.match(fallback.lines.join("\n"), /could not use gw2\/gemma-3-27b/);
 		assert.equal(refused.notes.length, 1, "a refused pin still yields an answer");
 	});
@@ -1542,17 +1556,26 @@ describe("system-one-foundation", () => {
 		strictEqual(JSON.stringify(event).includes("cache.ts"), false);
 	});
 
-	test("use names routes: a list keeps its order, off ends it, and nothing unnamed appears", () => {
-		deepStrictEqual(routeNames(null), []);
-		deepStrictEqual(routeNames("off"), []);
-		deepStrictEqual(routeNames(["jev", "off", "main"]), []);
-		deepStrictEqual(routeNames(["main", "jev", "main"]), ["main", "jev"]);
+	test("routes.decide resolves ordered engines: decide runtimes run systemone, chat runtimes run llm, off disables", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		const jev = resolveChoice(settings, "jev");
-		ok(jev.kind === "engine");
-		strictEqual(jev.engine.profile, "jev");
-		strictEqual(jev.impliedConnection?.runtime, "typesafe-jev");
-		strictEqual(resolveChoice(settings, "main").kind, "unavailable");
+		settings.connections = [
+			{ id: "jev", runtime: "typesafe-jev" },
+			{ id: "local", runtime: "litellm", defaultModel: "small" },
+		];
+		settings.routes.decide = ["jev", "local/small"];
+		const routed = resolveDecideRoutes(settings);
+		strictEqual(routed.resolution.status, "routed");
+		deepStrictEqual(
+			routed.engines.map((entry) => [entry.engine.kind, entry.engine.connection, entry.engine.profile]),
+			[
+				["systemone", "jev", "jev"],
+				["llm", "local", undefined],
+			],
+		);
+		settings.routes.decide = "off";
+		const off = resolveDecideRoutes(settings);
+		strictEqual(off.resolution.status, "off");
+		deepStrictEqual(off.engines, []);
 	});
 
 	test("every surface says a bound route reaches past consult, and the CLI lists only what exists", () => {
@@ -1568,9 +1591,10 @@ describe("system-one-foundation", () => {
 		);
 		ok(!/calibrate|\bexport\b/.test(SYSTEM_ONE_HELP));
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.systemOne.use = "jev";
+		settings.connections = [{ id: "jev", runtime: "typesafe-jev" }];
+		settings.routes.decide = "jev";
 		ok(formatStatus(describeStatus({ settings })).join("\n").includes(SYSTEM_ONE_REACH));
-		settings.systemOne.use = "off";
+		settings.routes.decide = "off";
 		ok(!formatStatus(describeStatus({ settings })).join("\n").includes(SYSTEM_ONE_REACH));
 	});
 });

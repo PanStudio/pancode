@@ -5,10 +5,30 @@ import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
 import { delegationAgentFor } from "../../../core/delegation-agents.js";
 import { formatCount } from "../../../core/format-time.js";
-import { PRESET_SLOTS, presetRoute, sideRoute } from "../../../core/presets.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
+import {
+	agentsRoute,
+	mainRoute,
+	overlayRouteLayer,
+	type RouteSettingsView,
+	routeLayersOf,
+	routeOf,
+	targetWithDefaultModel,
+} from "../../../core/route-layers.js";
+import {
+	agentRole,
+	explainRoute,
+	formatRouteTarget,
+	MAIN_ROLE,
+	parseRouteTable,
+	RESERVED_ROUTE_NAMES,
+	ROLE_WANTS,
+	type RoleSpec,
+	type RouteTarget,
+	resolveRoute,
+	SIDE_ROLES,
+} from "../../../core/routes.js";
 import { acpFleetDefaultRefusal } from "../../../core/runtime-vocabulary.js";
-import { getAtPath } from "../../../core/session-routing.js";
 import type { SettingsScalarRepair } from "../../../core/settings-issues.js";
 import { formatSettingsLayerIssue } from "../../../core/settings-layer-diagnostics.js";
 import {
@@ -83,27 +103,33 @@ function configuredModelRoles(settings: PancodeSettings, connection: ConnectionD
 			model: connection.defaultModel,
 			path: `connections[${settings.connections.indexOf(connection)}].defaultModel`,
 		});
-	if (settings.chat.connection === connection.id && settings.chat.model) {
-		roles.push({ role: "chat.model", model: settings.chat.model });
-	}
-	if (settings.fleet.default.connection === connection.id && settings.fleet.default.model) {
-		roles.push({ role: "fleet.default.model", model: settings.fleet.default.model });
-	}
-	for (const slot of PRESET_SLOTS) {
-		const route = presetRoute(settings, slot);
-		const path = `presets.${settings.presets.use}.${slot}`;
-		const text = getAtPath(settings, path);
-		if (route?.connection === connection.id && route.model && typeof text === "string")
-			roles.push({ role: path, model: route.model, route: text });
+	for (const layer of routeLayersOf(settings)) {
+		const sources: Array<readonly [string, typeof layer.table]> = [
+			["routes", layer.table],
+			...(layer.set ? [[`routeSets.${layer.set.name}`, layer.set.table] as const] : []),
+		];
+		for (const [prefix, table] of sources) {
+			for (const [key, entry] of Object.entries(table.routes)) {
+				for (const target of entry.to) {
+					if (target !== "main" && target.connection === connection.id && target.model) {
+						roles.push({ role: `${prefix}.${key}`, model: target.model, route: formatRouteTarget(target) });
+					}
+				}
+			}
+		}
 	}
 	for (const [name, roster] of Object.entries(settings.fleet.rosters)) {
 		for (const [index, member] of roster.members.entries()) {
-			if (member.connection === connection.id && member.model)
-				roles.push({
-					role: `fleet.rosters.${name}.${member.label}.model`,
-					model: member.model,
-					path: `fleet.rosters.${name}.members[${index}].model`,
-				});
+			const entry = parseRouteTable({ seat: member.route }).table.routes.seat;
+			for (const target of entry?.to ?? []) {
+				if (target !== "main" && target.connection === connection.id && target.model)
+					roles.push({
+						role: `fleet.rosters.${name}.${member.label}.route`,
+						model: target.model,
+						path: `fleet.rosters.${name}.members[${index}].route`,
+						route: formatRouteTarget(target),
+					});
+			}
 		}
 	}
 	return roles;
@@ -192,7 +218,7 @@ async function acpAgentConnectionFinding(
 	} catch (error) {
 		return failed(error instanceof Error ? error.message : String(error));
 	}
-	if (settings.fleet.default.connection === connection.id) return failed(acpFleetDefaultRefusal(connection.id));
+	if (agentsRoute(settings).target?.connection === connection.id) return failed(acpFleetDefaultRefusal(connection.id));
 	const models =
 		snapshot !== null && snapshot.models.length > 0
 			? `${snapshot.models.length} models cached from agy's session/new at ${snapshot.observedAt}`
@@ -273,28 +299,39 @@ function nearestModelId(model: string, catalog: readonly string[]): string | nul
 	);
 }
 
-/** Whether chat, memory or the fleet routes to the connection, which makes its failures errors instead of warnings. */
+/** Whether any route or roster targets the connection, which makes its failures errors instead of warnings. */
 export function connectionIsActive(settings: PancodeSettings, id: string): boolean {
-	return (
-		settings.chat.connection === id ||
-		settings.fleet.default.connection === id ||
-		PRESET_SLOTS.some((slot) => presetRoute(settings, slot)?.connection === id) ||
-		Object.values(settings.fleet.rosters).some((roster) => roster.members.some((member) => member.connection === id))
+	for (const layer of routeLayersOf(settings)) {
+		const tables = layer.set ? [layer.table, layer.set.table] : [layer.table];
+		for (const table of tables) {
+			for (const entry of Object.values(table.routes)) {
+				if (entry.to.some((target) => target !== "main" && target.connection === id)) return true;
+			}
+		}
+	}
+	return Object.values(settings.fleet.rosters).some((roster) =>
+		roster.members.some((member) => {
+			const entry = parseRouteTable({ seat: member.route }).table.routes.seat;
+			return entry?.to.some((target) => target !== "main" && target.connection === id) ?? false;
+		}),
 	);
 }
 
-/** Warn when the compaction slot's model has a window below the configured compaction threshold of the chat model. */
+/** Warn when compaction's model has a window below the configured compaction threshold of the main model. */
 function compactionWindowFinding(
 	settings: Readonly<PancodeSettings>,
 	snapshots: ReadonlyMap<string, ConnectionModelSnapshot | null>,
 	observations: ReadonlyMap<string, DoctorProbeObservation | null>,
 ): DoctorFinding | null {
-	const slot = sideRoute(settings, "compaction");
-	const chatConn = settings.connections.find((e) => e.id === settings.chat.connection);
-	const chatModel = settings.chat.model ?? chatConn?.defaultModel;
-	const matchedConn = settings.connections.find((e) => e.id === slot.connection);
-	const compModel = slot.model;
-	if (slot.source !== "slot" || !chatConn || !chatModel || !matchedConn || !compModel) return null;
+	const compFirst = routeOf(settings, "compaction").targets[0];
+	const slot = compFirst ? targetWithDefaultModel(settings, compFirst) : null;
+	const main = mainRoute(settings);
+	const chatConn = settings.connections.find((e) => e.id === main?.connection);
+	const chatModel = main?.model ?? chatConn?.defaultModel;
+	const matchedConn = settings.connections.find((e) => e.id === slot?.connection);
+	const compModel = slot?.model;
+	if (!slot || !chatConn || !chatModel || !matchedConn || !compModel) return null;
+	if (slot.connection === chatConn.id && compModel === chatModel) return null;
 	const override = `${slot.connection}/${compModel}`;
 	const pos = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
 	// Per-model sources win over connection-wide windows so a shared connection never hides a smaller compaction model.
@@ -356,10 +393,11 @@ export async function runDoctorModelChecks(
 		{ registerBuiltinRuntimes },
 		{ loadPluginRuntimes },
 		{
-			formatPresetRoleRow,
+			findSingleModelSwapWarnings,
 			listKnownModelsForRuntime,
-			presetRoleRows,
+			planRoutes,
 			readConnectionModelSnapshot,
+			routeUnusableForInventory,
 			runtimeEnforcement,
 			runtimeListsModelsLive,
 		},
@@ -634,26 +672,84 @@ export async function runDoctorModelChecks(
 		}
 	}
 	const compWin = compactionWindowFinding(settings, snapshots, observations);
-	// The table `/preset` prints, from what this sweep's probes saw.
-	const roleRows =
-		settings.presets.use === null
-			? []
-			: presetRoleRows(settings, (id) => ({ discoveredModelStates: observations.get(id)?.probe.modelStates ?? null }));
-	const roles: DoctorFinding[] =
-		roleRows.length === 0
-			? []
-			: [
-					{
-						ok: true,
-						...(roleRows.some((row) => row.fallback !== null) ? { level: "warn" as const } : {}),
-						name: `preset ${settings.presets.use}`,
-						detail: roleRows.map(formatPresetRoleRow).join("; "),
-					},
-				];
+	const doctorStatuses = settings.connections.map((connection) => {
+		const runtime = registry.get(connection.runtime);
+		const obs = observations.get(connection.id);
+		const snap = snapshots.get(connection.id);
+		const authOk =
+			runtime !== null &&
+			(!connectionRequiresAuth(connection, runtime) ||
+				auth.statusForConnection(resolveAuthConnection(connection, runtime), { includeFallback: false }).available);
+		const probeOk = obs?.probe.ok ?? null;
+		const endpoints = obs?.probe.modelEndpoints ?? snap?.modelEndpoints ?? null;
+		return {
+			connection,
+			available: authOk && probeOk !== false,
+			health: { status: probeOk === true ? "healthy" : probeOk === false ? "down" : "unknown" },
+			probeModelCapabilities: obs?.probe.modelCapabilities ?? snap?.modelCapabilities ?? null,
+			...(endpoints !== null ? { discoveredModelEndpoints: endpoints } : {}),
+			discoveredModels:
+				obs?.probe.ok && obs.advertised.length > 0 ? obs.advertised : (snap?.models ?? connection.wireModels ?? []),
+			discoveredModelStates: obs?.probe.modelStates ?? null,
+		};
+	});
+	const plan = planRoutes({
+		settings: settings as RouteSettingsView & PancodeSettings,
+		statuses: doctorStatuses,
+		runtimeFor: (id) => registry.get(id),
+	});
+	const effectiveLayers = overlayRouteLayer(routeLayersOf(settings, { includeDefault: false }), {
+		scope: "default",
+		table: plan.table,
+	});
+	const unusable = routeUnusableForInventory(plan.inventory);
+	const explicitAgents = new Set<string>();
+	for (const layer of effectiveLayers) {
+		for (const table of [layer.table, ...(layer.set ? [layer.set.table] : [])]) {
+			for (const key of Object.keys(table.routes)) {
+				if (!RESERVED_ROUTE_NAMES.has(key)) explicitAgents.add(key);
+			}
+		}
+	}
+	const roleSpecs: RoleSpec[] = [
+		MAIN_ROLE,
+		...SIDE_ROLES,
+		...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)),
+		...[...explicitAgents].sort().map((id) => agentRole(id, "balanced")),
+	];
+	const optionalUnrouted = new Set(["decide", "embed", "vision"]);
+	const activeResolved: Array<{ role: string; target: RouteTarget }> = [];
+	const routeRows: DoctorFinding[] = [];
+	for (const spec of roleSpecs) {
+		const resolution = resolveRoute(spec, { layers: effectiveLayers, unusable });
+		const hasExplicitSkip = resolution.steps.some((step) => step.skipped !== null && step.scope !== "default");
+		const warn = (resolution.status === "unrouted" && !optionalUnrouted.has(spec.id)) || hasExplicitSkip;
+		routeRows.push({
+			ok: true,
+			level: warn ? "warn" : "info",
+			name: `route ${spec.id}`,
+			detail: explainRoute(resolution)
+				.map((line) => line.trim())
+				.join("; "),
+		});
+		if (resolution.status === "routed" && resolution.targets[0] !== undefined) {
+			activeResolved.push({
+				role: spec.id,
+				target: targetWithDefaultModel(settings, resolution.targets[0]),
+			});
+		}
+	}
+	const swapWarnings: DoctorFinding[] = findSingleModelSwapWarnings(activeResolved, plan.inventory).map((warning) => ({
+		ok: true,
+		level: "warn",
+		name: "route swap",
+		detail: warning.message,
+	}));
 	return [
 		...findings,
 		...(compWin ? [compWin] : []),
-		...roles,
+		...routeRows,
+		...swapWarnings,
 		...(await systemOneFindings(registry, findings, observations)),
 	];
 }

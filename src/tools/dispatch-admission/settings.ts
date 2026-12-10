@@ -4,7 +4,7 @@ import { isRecord } from "../../core/type-guards.js";
 import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
 import { COUNCIL_MAX_MEMBERS, COUNCIL_MIN_MEMBERS } from "../../domains/dispatch/gate-role-prompts.js";
 import { overlappingWriteRootsWarning } from "../../domains/dispatch/writer-set.js";
-import { parseJsonStringArg, stringArg } from "../dispatch-arguments.js";
+import { parseDispatchHostArg, parseDispatchRouteArg, parseJsonStringArg, stringArg } from "../dispatch-arguments.js";
 import type { DependencyPlanAdmission } from "../dispatch-dependency-plan.js";
 import type {
 	DispatchCompeteSettings,
@@ -42,14 +42,12 @@ export function councilSettingsFromArgs(
 	if (rosterName !== undefined) {
 		const roster = deps.getWorkerRosters?.()[rosterName];
 		if (roster === undefined) return { ok: false, message: `council_roster_unknown: ${rosterName}` };
-		// A roster member names its thinking level by its settings key; the council member carries it as `thinking`.
-		members = roster.members.map((member) => {
-			const { thinkingLevel, ...rest } = member as typeof member & { thinkingLevel?: string };
-			return {
-				...rest,
-				...(rest.thinking === undefined && thinkingLevel ? { thinking: thinkingLevel } : {}),
-			};
-		});
+		members = roster.members.map((member) => ({
+			label: member.label,
+			...(member.route !== undefined ? { route: Array.isArray(member.route) ? [...member.route] : member.route } : {}),
+			...(member.color !== undefined ? { color: member.color } : {}),
+			...(member.agent !== undefined ? { agent: member.agent } : {}),
+		}));
 	} else {
 		if (!Array.isArray(args.members)) {
 			return {
@@ -63,7 +61,11 @@ export function councilSettingsFromArgs(
 				return { ok: false, message: `council_member_invalid: members[${index}] must be an object` };
 			}
 			const agent = stringArg(raw, "agent");
-			const connection = stringArg(raw, "connection");
+			const parsedRoute = parseDispatchRouteArg(raw.route);
+			if (!parsedRoute.ok) {
+				return { ok: false, message: `council_member_invalid: members[${index}]: ${parsedRoute.message}` };
+			}
+			const route = parsedRoute.value;
 			const rawLabel = stringArg(raw, "label");
 			const label = rawLabel ?? (agent !== undefined && COUNCIL_LABEL.test(agent) ? agent : undefined);
 			if (label === undefined || !COUNCIL_LABEL.test(label)) {
@@ -72,19 +74,15 @@ export function councilSettingsFromArgs(
 					message: `council_member_invalid: members[${index}] needs a label matching ${COUNCIL_LABEL.source}`,
 				};
 			}
-			if (connection === undefined && agent === undefined) {
+			if (route === undefined && agent === undefined) {
 				return {
 					ok: false,
-					message: `council_member_invalid: members[${index}] needs connection or agent`,
+					message: `council_member_invalid: members[${index}] needs route or agent`,
 				};
 			}
-			const model = stringArg(raw, "model");
-			const thinking = stringArg(raw, "thinking");
 			members.push({
 				label,
-				...(connection ? { connection } : {}),
-				...(model ? { model } : {}),
-				...(thinking ? { thinking } : {}),
+				...(route !== undefined ? { route } : {}),
 				...(agent ? { agent } : {}),
 			});
 		}
@@ -122,14 +120,20 @@ export function councilSettingsFromArgs(
 	if (deadline !== undefined && (typeof deadline !== "number" || !Number.isInteger(deadline) || deadline < 1)) {
 		return { ok: false, message: "dispatch: member_deadline_ms must be a positive integer" };
 	}
-	const judge = isRecord(args.judge)
-		? Object.fromEntries(
-				["agent", "model", "connection", "host"].flatMap((key) => {
-					const value = stringArg(args.judge as Record<string, unknown>, key);
-					return value === undefined ? [] : [[key, value]];
-				}),
-			)
-		: undefined;
+	let judge: DispatchCouncilSettings["judge"];
+	if (isRecord(args.judge)) {
+		const parsedRoute = parseDispatchRouteArg(args.judge.route);
+		if (!parsedRoute.ok) return { ok: false, message: `dispatch: judge.${parsedRoute.message}` };
+		const parsedHost = parseDispatchHostArg(args.judge.host);
+		if (!parsedHost.ok) return { ok: false, message: `dispatch: judge.${parsedHost.message}` };
+		const agent = stringArg(args.judge, "agent");
+		judge = {
+			...(agent !== undefined ? { agent } : {}),
+			...(parsedRoute.value !== undefined ? { route: parsedRoute.value } : {}),
+			...(parsedHost.host !== undefined ? { host: parsedHost.host } : {}),
+			...(parsedHost.hosts !== undefined ? { hosts: parsedHost.hosts } : {}),
+		};
+	}
 	return {
 		ok: true,
 		council: {
@@ -159,12 +163,13 @@ export function reviewSettingsFromArgs(
 		}
 		review.maxCycles = cycles;
 	}
-	const host = stringArg(record, "host");
-	if (host) review.host = host;
-	const model = stringArg(record, "model");
-	if (model) review.model = model;
-	const connection = stringArg(record, "connection");
-	if (connection) review.connection = connection;
+	const parsedRoute = parseDispatchRouteArg(record.route);
+	if (!parsedRoute.ok) return { ok: false, message: `dispatch: review.${parsedRoute.message}` };
+	if (parsedRoute.value !== undefined) review.route = parsedRoute.value;
+	const parsedHost = parseDispatchHostArg(record.host);
+	if (!parsedHost.ok) return { ok: false, message: `dispatch: review.${parsedHost.message}` };
+	if (parsedHost.host !== undefined) review.host = parsedHost.host;
+	if (parsedHost.hosts !== undefined) review.hosts = parsedHost.hosts;
 	return { ok: true, review };
 }
 
@@ -213,28 +218,38 @@ export function competeSettingsFromArgs(
 			message: string;
 	  } {
 	let candidates = COMPETE_MIN_CANDIDATES;
-	let candidateRoutes: Array<{ connection?: string; model?: string }> | undefined;
-	const candidatesMessage = `dispatch: candidates must be an integer ${COMPETE_MIN_CANDIDATES}..${COMPETE_MAX_CANDIDATES} or a list of ${COMPETE_MIN_CANDIDATES}..${COMPETE_MAX_CANDIDATES} {connection, model} entries`;
+	let candidateRoutes: DispatchCompeteSettings["candidateRoutes"];
+	const candidatesMessage = `dispatch: candidates must be an integer ${COMPETE_MIN_CANDIDATES}..${COMPETE_MAX_CANDIDATES} or a list of ${COMPETE_MIN_CANDIDATES}..${COMPETE_MAX_CANDIDATES} route strings or {route, host} entries`;
 	if (Array.isArray(args.candidates)) {
 		if (args.candidates.length < COMPETE_MIN_CANDIDATES || args.candidates.length > COMPETE_MAX_CANDIDATES) {
 			return { ok: false, message: candidatesMessage };
 		}
-		candidateRoutes = [];
+		const parsedCandidates: Array<{
+			route?: string | ReadonlyArray<string>;
+			host?: string;
+			hosts?: ReadonlyArray<string>;
+		}> = [];
 		for (const entry of args.candidates) {
-			if (
-				!isRecord(entry) ||
-				Object.keys(entry).some((key) => key !== "connection" && key !== "model") ||
-				Object.values(entry).some((value) => typeof value !== "string")
-			) {
+			if (typeof entry === "string") {
+				const parsedRoute = parseDispatchRouteArg(entry);
+				if (!parsedRoute.ok || parsedRoute.value === undefined) return { ok: false, message: candidatesMessage };
+				parsedCandidates.push({ route: parsedRoute.value });
+				continue;
+			}
+			if (!isRecord(entry) || Object.keys(entry).some((key) => key !== "route" && key !== "host")) {
 				return { ok: false, message: candidatesMessage };
 			}
-			const connection = stringArg(entry, "connection");
-			const model = stringArg(entry, "model");
-			candidateRoutes.push({
-				...(connection !== undefined ? { connection } : {}),
-				...(model !== undefined ? { model } : {}),
+			const parsedRoute = parseDispatchRouteArg(entry.route);
+			if (!parsedRoute.ok) return { ok: false, message: candidatesMessage };
+			const parsedHost = parseDispatchHostArg(entry.host);
+			if (!parsedHost.ok) return { ok: false, message: candidatesMessage };
+			parsedCandidates.push({
+				...(parsedRoute.value !== undefined ? { route: parsedRoute.value } : {}),
+				...(parsedHost.host !== undefined ? { host: parsedHost.host } : {}),
+				...(parsedHost.hosts !== undefined ? { hosts: parsedHost.hosts } : {}),
 			});
 		}
+		candidateRoutes = parsedCandidates;
 		candidates = candidateRoutes.length;
 	} else if (args.candidates !== undefined) {
 		if (
@@ -283,11 +298,17 @@ export function competeSettingsFromArgs(
 	const teamField = team > 1 ? { team } : {};
 	const select = selectResult.select !== undefined ? { select: selectResult.select } : {};
 	if (!isRecord(args.judge)) return { ok: true, compete: { candidates, ...teamField, ...routes, ...select } };
-	const judge: NonNullable<DispatchCompeteSettings["judge"]> = {};
-	for (const key of ["agent", "model", "connection", "host"] as const) {
-		const value = stringArg(args.judge, key);
-		if (value !== undefined) judge[key] = value;
-	}
+	const parsedRoute = parseDispatchRouteArg(args.judge.route);
+	if (!parsedRoute.ok) return { ok: false, message: `dispatch: judge.${parsedRoute.message}` };
+	const parsedHost = parseDispatchHostArg(args.judge.host);
+	if (!parsedHost.ok) return { ok: false, message: `dispatch: judge.${parsedHost.message}` };
+	const agent = stringArg(args.judge, "agent");
+	const judge: NonNullable<DispatchCompeteSettings["judge"]> = {
+		...(agent !== undefined ? { agent } : {}),
+		...(parsedRoute.value !== undefined ? { route: parsedRoute.value } : {}),
+		...(parsedHost.host !== undefined ? { host: parsedHost.host } : {}),
+		...(parsedHost.hosts !== undefined ? { hosts: parsedHost.hosts } : {}),
+	};
 	return { ok: true, compete: { candidates, ...teamField, ...routes, ...select, judge } };
 }
 

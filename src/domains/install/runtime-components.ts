@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../../core/config.js";
-import { presetLeaves } from "../../core/session-routing.js";
+import { mainRoute, type RouteSettingsView } from "../../core/route-layers.js";
 import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import { installClaudeAgentSdk, resolveClaudeAgentSdkEntry } from "./claude-sdk-install.js";
 import {
@@ -12,10 +12,11 @@ import {
 } from "./components.js";
 import { installCopilotSdk, resolveCopilotSdkEntry } from "./copilot-sdk-install.js";
 
-type RuntimeComponentSettings = Readonly<{
-	connections: ReadonlyArray<Pick<ConnectionDescriptor, "id" | "runtime">>;
-	chat: { connection?: string | null };
-}>;
+type RuntimeComponentSettings = Readonly<
+	Omit<RouteSettingsView, "connections"> & {
+		connections: ReadonlyArray<Pick<ConnectionDescriptor, "id" | "runtime">>;
+	}
+>;
 
 export type RuntimeComponentInspection =
 	| { id: RuntimeComponentId; state: "installed"; path: string; command: string }
@@ -72,7 +73,7 @@ export function inspectRuntimeComponent(id: RuntimeComponentId): RuntimeComponen
 /** Every separate runtime component configured connections need, chat route first. */
 function requiredRuntimeComponents(settings: RuntimeComponentSettings): RuntimeComponentRequirement[] {
 	const grouped = new Map<RuntimeComponentId, string[]>();
-	const chatConnectionId = settings.chat.connection?.trim();
+	const chatConnectionId = mainRoute(settings)?.connection.trim();
 	const ordered = [
 		...settings.connections.filter((connection) => connection.id === chatConnectionId),
 		...settings.connections.filter((connection) => connection.id !== chatConnectionId),
@@ -137,7 +138,7 @@ export async function restoreConfiguredRuntimeComponents(
 	let settings = options.settings;
 	if (settings === undefined) {
 		try {
-			settings = presetLeaves(readSettings());
+			settings = readSettings();
 		} catch {
 			// Unreadable or absent settings are handled by the settings integrity check.
 			return { restored: [], missing: [] };

@@ -41,6 +41,8 @@ export interface SessionFacts {
 	/** Raw route fields for boundary-aware fitting in the compact footer. */
 	connectionId?: string | null;
 	modelId?: string | null;
+	/** True when any route currently in effect is session-only, so ephemeral pairings stay visible. */
+	hasSessionRoute?: boolean;
 	/**
 	 * Ctrl+G armed the portable leader and is waiting for the next key. Shown
 	 * because the frame between the two keystrokes was otherwise identical to

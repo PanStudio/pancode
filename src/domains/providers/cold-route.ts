@@ -1,33 +1,61 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What a side role does when its slot's model cannot be served (maintainer, 2026-12-10). PanCode sends to a model a
- * probe saw absent or loading, since the gateway loads it on request; a residency guard that answers 409
- * `model_not_resident:` or 503 `residency_unknown` (`isColdRouteFailure`) is saying that load failed.
+ * Side-role route resolution and fallback chain walking (maintainer, 2026-12-10).
  *
- * Memory and triage run beside the main turn, so a failed load stops them. Each raises one error naming itself, the
- * slot, the gateway's answer and how it resumes, then sends nothing to that slot and never falls back to the chat route.
- * The stop is held per connection and model until a residency probe of that connection reports the model resident, and
- * the resume is announced once. The safety judge and compaction hold the main turn, so each asks the chat route once
- * instead, announced once per session. No role changes route in silence.
+ * Every side call resolves through `resolveSideRoute` (`routeOf(settings, SIDE_ROLES[...], sideRouteUnusable)`):
+ * `status: "off"` or `"unrouted"` turns the role off with one notice printing `explainRoute`.
+ *
+ * PanCode sends to a model a probe saw absent or loading, since the gateway loads it on request; a residency guard
+ * that answers 409 `model_not_resident:` or 503 `residency_unknown`, or a gateway rejecting an unknown model
+ * (`isColdRouteFailure`), is walked through one chain walker (`walkSideRouteChain`). When `targets` has another
+ * usable entry (explicit fallback chain, or implicit `main` for waited-on roles `judge` and `compaction`), the walker
+ * announces one `route-fallback` notice with the step text and tries it. When no target remains, the role stops loudly
+ * on that slot until a residency probe reports the model resident, and resumes with one notice. No role changes route
+ * in silence.
  */
-import { markColdRouteFailure } from "../../core/call-failure.js";
+import { isColdRouteFailure, markColdRouteFailure } from "../../core/call-failure.js";
+import {
+	type RouteSettingsView,
+	type RouteUnusable,
+	routeOf,
+	targetWithDefaultModel,
+} from "../../core/route-layers.js";
+import {
+	explainRoute,
+	formatRouteTarget,
+	MAIN_ROLE,
+	type RoleSpec,
+	type RoleVerb,
+	type RouteResolution,
+	type RouteTarget,
+	SIDE_ROLES,
+} from "../../core/routes.js";
+import { findBuiltinRuntimeBootMetadata, type RuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
+import type { SideSurfaceRole } from "../../core/side-surfaces.js";
+import type { TelemetryHub } from "../../core/telemetry/hub.js";
+import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import { declareRuntimeNoticeProducer } from "../../engine/apis/residency.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
+import { getCatalogModelForRuntime } from "./catalog.js";
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
-import { modelResidencyForStatus } from "./model-discovery.js";
+import { acceptsImageInput } from "./image-input.js";
+import { hasLiveModelCatalog, modelResidencyForStatus } from "./model-discovery.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
+import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
-type ColdRouteRole = "memory" | "triage" | "judge" | "compaction";
+export type SideRoleId = SideSurfaceRole;
 
-const ROLE_NAMES: Readonly<Record<ColdRouteRole, string>> = {
+const ROLE_NAMES: Readonly<Record<SideRoleId, string>> = {
 	memory: "Memory",
-	triage: "Triage",
-	judge: "Safety judge",
 	compaction: "Compaction",
+	judge: "Safety judge",
+	triage: "Triage",
+	title: "Session title",
+	vision: "Vision",
+	decide: "System One",
+	embed: "Semantic embeddings",
 };
-
-/** The roles the main turn waits on. Every other role runs beside it and stops. */
-const FALLBACK_ROLES: ReadonlySet<ColdRouteRole> = new Set(["judge", "compaction"]);
 
 interface StoppedSlot {
 	connectionId: string;
@@ -35,12 +63,14 @@ interface StoppedSlot {
 	modelId: string;
 	cause: string;
 	/** The roles stopped on this slot, each announced once. */
-	roles: Set<ColdRouteRole>;
+	roles: Set<SideRoleId>;
 }
 
 const stoppedSlots = new Map<string, StoppedSlot>();
-/** `connection\0model\0session\0role` for each fallback already announced. */
+/** `connection\0model\0session\0role\0target` for each fallback already announced. */
 const announcedFallbacks = new Set<string>();
+/** Last inactive (`off` / `unrouted`) explanation announced per role, so each change prints once. */
+const announcedInactive = new Map<SideRoleId, string>();
 const reprobing = new Set<string>();
 
 const emitColdRouteNotice = declareRuntimeNoticeProducer("cold-route", [
@@ -50,8 +80,252 @@ const emitColdRouteNotice = declareRuntimeNoticeProducer("cold-route", [
 ]);
 
 type ColdRouteProviders = Pick<ProvidersContract, "list" | "probeConnection">;
+type SideRouteProviders = Partial<Pick<ProvidersContract, "list" | "getConnection" | "getRuntime">>;
 
 const slotKey = (connectionId: string, modelId: string): string => `${connectionId}\u0000${modelId}`;
+const runtimeIdFor = (providers: Pick<ProvidersContract, "list">, connectionId: string): string =>
+	providers.list().find((entry) => entry.connection.id === connectionId)?.connection.runtime ?? "unknown";
+
+/** One resolved target in a side role's chain, with its effective model and journal route origin. */
+export interface ResolvedSideTarget {
+	readonly target: RouteTarget;
+	/** Effective wire model id (`target.model ?? connection.defaultModel ?? null`). */
+	readonly model: string | null;
+	/** 0-based position in `resolution.targets`. */
+	readonly index: number;
+	/** Provenance written on `call.started.route`. */
+	readonly origin: CallRouteOrigin;
+	/** True when `resolveRoute` appended `main` implicitly because `spec.fallsBackToMain` is true. */
+	readonly implicit: boolean;
+	/** Human-readable step text from the winning step. */
+	readonly stepText: string;
+}
+
+export interface SideRouteResolution {
+	readonly role: SideRoleId;
+	readonly spec: RoleSpec;
+	readonly status: RouteResolution["status"];
+	readonly targets: ReadonlyArray<ResolvedSideTarget>;
+	readonly resolution: RouteResolution;
+	readonly explanation: ReadonlyArray<string>;
+}
+
+function sideRoleSpec(roleId: SideRoleId): RoleSpec {
+	const spec = SIDE_ROLES.find((entry) => entry.id === roleId);
+	if (spec === undefined) throw new Error(`unknown side role '${roleId}'`);
+	return spec;
+}
+
+function runtimeImplementsVerb(
+	runtime: RuntimeDescriptor | null,
+	bootMeta: RuntimeBootMetadata | null,
+	connection: Pick<ConnectionDescriptor, "runtime" | "capabilities">,
+	verb: RoleVerb,
+): boolean {
+	if (verb === "chat") {
+		if (runtime !== null) return runtime.defaultCapabilities?.chat !== false || connection.capabilities?.chat === true;
+		if (bootMeta === null) return false;
+		return (
+			connection.capabilities?.chat === true ||
+			!["typesafe-jev", "systemone", "llamacpp-embed", "llamacpp-rerank"].includes(bootMeta.id)
+		);
+	}
+	if (verb === "decide") {
+		return runtime !== null
+			? runtime.decide !== undefined || runtime.defaultCapabilities?.decisions === true
+			: bootMeta?.decides === true;
+	}
+	if (runtime !== null) {
+		return (
+			runtime.embed !== undefined ||
+			runtime.defaultCapabilities?.embeddings === true ||
+			runtime.id === "llamacpp-embed" ||
+			runtime.id === "litellm"
+		);
+	}
+	return connection.runtime === "llamacpp-embed" || connection.runtime === "litellm";
+}
+
+/** Settings view needed by side-route resolution: connections carry their runtime and optional capabilities. */
+export type SideRouteSettingsView = Omit<RouteSettingsView, "connections"> & {
+	readonly connections: ReadonlyArray<ConnectionDescriptor>;
+};
+
+/**
+ * Shared `unusable` predicate for side-call route resolution: verifies the connection is configured and available,
+ * its runtime implements one of the role's verbs, and for `vision` that image input is not ruled out.
+ */
+function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: SideRouteSettingsView): RouteUnusable {
+	const statusById = new Map((providers?.list?.() ?? []).map((entry) => [entry.connection.id, entry]));
+	return (target: RouteTarget, role: RoleSpec): string | null => {
+		const connection =
+			providers?.getConnection?.(target.connection) ??
+			settings.connections.find((entry) => entry.id === target.connection) ??
+			null;
+		if (connection === null) return `connection ${target.connection} is not configured`;
+		const status = statusById.get(target.connection);
+		if (status !== undefined) {
+			if (!status.available) {
+				return status.reason
+					? `connection ${target.connection} is unavailable: ${status.reason}`
+					: `connection ${target.connection} is unavailable`;
+			}
+			if (status.health?.status === "down") {
+				return status.health.lastError
+					? `connection ${target.connection} is down: ${status.health.lastError}`
+					: `connection ${target.connection} is down`;
+			}
+		}
+		const runtime = providers?.getRuntime?.(connection.runtime) ?? null;
+		const bootMeta = findBuiltinRuntimeBootMetadata(connection.runtime);
+		if (runtime === null && bootMeta === null) return `runtime ${connection.runtime} is not registered`;
+		if (role.verbs.length > 0 && !role.verbs.some((verb) => runtimeImplementsVerb(runtime, bootMeta, connection, verb))) {
+			return `connection ${target.connection} (${connection.runtime}) does not implement ${role.verbs.join(" or ")}`;
+		}
+		if (role.images) {
+			const wireModel = target.model ?? connection.defaultModel ?? null;
+			if (connection.capabilities?.vision === false) {
+				return `connection ${target.connection} does not support image input`;
+			}
+			const probeCaps = wireModel !== null ? status?.probeModelCapabilities?.[wireModel] : undefined;
+			if (probeCaps?.vision === false) return `model ${wireModel} does not support image input`;
+			const probed =
+				status !== undefined && status.health?.lastCheckAt !== null && status.health?.lastCheckAt !== undefined;
+			const explicitVision =
+				connection.capabilities?.vision === true ||
+				probeCaps?.vision === true ||
+				(probed && status.capabilities?.vision === true);
+			if (!explicitVision) {
+				const catalogModel =
+					runtime !== null && wireModel !== null ? getCatalogModelForRuntime(runtime.id, wireModel) : undefined;
+				const vision = probed && status.capabilities?.vision === false ? false : undefined;
+				if (
+					!acceptsImageInput({
+						vision,
+						modelInput: catalogModel?.input ?? (probed ? [] : ["image"]),
+						runtimeId: runtime?.id ?? connection.runtime,
+					})
+				) {
+					return `connection ${target.connection}${wireModel ? `/${wireModel}` : ""} does not support image input`;
+				}
+			}
+		}
+		return null;
+	};
+}
+
+/**
+ * Resolve one side role through `routeOf(settings, SIDE_ROLES[...], sideRouteUnusable)`.
+ * When `announce` is true (default) and the role resolves `off` or `unrouted`, emits one notice printing `explainRoute`.
+ */
+export function resolveSideRoute(
+	providers: SideRouteProviders | undefined,
+	settings: SideRouteSettingsView,
+	role: SideRoleId,
+	options: { announce?: boolean; bus?: Pick<TelemetryHub, "emit"> | null } = {},
+): SideRouteResolution {
+	const spec = sideRoleSpec(role);
+	const unusable = sideRouteUnusable(providers, settings);
+	let resolution = routeOf(settings, spec, unusable);
+	// A waited-on role (`fallsBackToMain`: judge, compaction) falls back to `main` when no secondary target is routed
+	// (single-model setups or layers with no defaults), unless explicitly turned `off`.
+	if (spec.fallsBackToMain && resolution.status === "unrouted") {
+		const mainRes = routeOf(settings, MAIN_ROLE, unusable);
+		const main = mainRes.targets[0] ?? null;
+		if (main !== null && unusable(main, spec) === null) {
+			const mainStep = mainRes.steps.find((step) => step.skipped === null);
+			const origin = {
+				scope: mainStep?.scope ?? "default",
+				key: mainStep?.key ?? "main",
+				...(mainStep?.set !== undefined ? { set: mainStep.set } : {}),
+			};
+			resolution = {
+				...resolution,
+				status: "routed",
+				targets: [main],
+				steps: [...resolution.steps, { ...origin, target: "main", skipped: null, implicit: true }],
+			};
+		}
+	}
+	const explanation = explainRoute(resolution);
+	const acceptedSteps = resolution.steps.filter((step) => step.skipped === null);
+	const targets: ResolvedSideTarget[] = resolution.targets.map((rawTarget, index) => {
+		const resolvedTarget = targetWithDefaultModel(settings, rawTarget);
+		const step = acceptedSteps[index];
+		const origin: CallRouteOrigin = {
+			scope: step?.scope ?? "default",
+			key: step?.key ?? role,
+			...(step?.set !== undefined ? { set: step.set } : {}),
+			index,
+		};
+		const sourceLabel = `${origin.scope}: ${origin.key}${origin.set !== undefined ? ` in set ${origin.set}` : ""}`;
+		const stepText = `${sourceLabel} -> ${formatRouteTarget(resolvedTarget)}${step?.implicit ? " (main fallback)" : ""}`;
+		return {
+			target: resolvedTarget,
+			model: resolvedTarget.model,
+			index,
+			origin,
+			implicit: step?.implicit === true,
+			stepText,
+		};
+	});
+	if (options.announce !== false) {
+		if (resolution.status === "off" || resolution.status === "unrouted") {
+			const message = explanation.join("\n");
+			const key = `${resolution.status}\u0000${message}`;
+			if (announcedInactive.get(role) !== key) {
+				announcedInactive.set(role, key);
+				emitColdRouteNotice(
+					{
+						kind: "route-stopped",
+						level: resolution.status === "off" ? "info" : "warning",
+						message,
+						connectionId: "none",
+						runtimeId: "none",
+						model: "none",
+					},
+					options.bus ?? undefined,
+				);
+			}
+		} else {
+			announcedInactive.delete(role);
+		}
+	}
+	return { role, spec, status: resolution.status, targets, resolution, explanation };
+}
+
+/** True when a connection's runtime implements the `decide` verb. */
+export function connectionImplementsDecide(
+	providers: Partial<Pick<ProvidersContract, "getRuntime">> | undefined,
+	connection: Pick<ConnectionDescriptor, "runtime">,
+): boolean {
+	return runtimeImplementsVerb(
+		providers?.getRuntime?.(connection.runtime) ?? null,
+		findBuiltinRuntimeBootMetadata(connection.runtime),
+		connection,
+		"decide",
+	);
+}
+
+/**
+ * Throw a cold-route failure when the connection's live status shows it unavailable, down, or missing `wireModelId`
+ * from its live catalog, so the chain walker can advance or stop loudly before sending a request.
+ */
+export function assertSideTargetAvailable(
+	providers: Pick<ProvidersContract, "list">,
+	connectionId: string,
+	wireModelId: string,
+): void {
+	const status = providers.list().find((entry) => entry.connection.id === connectionId);
+	if (!status) return;
+	if (!status.available)
+		throw markColdRouteFailure(new Error(status.reason || `connection '${connectionId}' is unavailable`));
+	if (status.health?.status === "down")
+		throw markColdRouteFailure(new Error(status.health.lastError || `connection '${connectionId}' is down`));
+	if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
+		throw markColdRouteFailure(new Error(`unknown model: ${wireModelId}`));
+	}
+}
 
 /** The longest a gateway that loads a model on request may hold that request before forwarding it (maintainer, 2026-12-10). */
 const MODEL_LOAD_ALLOWANCE_MS = 60_000;
@@ -105,41 +379,51 @@ export function refuseStoppedSlot(providers: ColdRouteProviders, connectionId: s
 }
 
 /**
- * Decide and announce what `role` does about its cold slot. Memory and triage stop: the slot stays refused until a probe
- * reports the model resident, and each role's first stop raises the error. The judge and compaction answer `fallback`
- * and ask the chat route once (`fallbackTo`), announced once per session and slot.
+ * Decide and announce what `role` does about a failed cold slot. When another target exists in the chain
+ * (`hasNextTarget`, or `RoleSpec.fallsBackToMain` by default), emits one `route-fallback` notice naming the step and
+ * answers `fallback`. Otherwise stops the slot until a residency probe reports the model resident and emits one
+ * `route-stopped` error notice.
  */
 export function coldRouteDecision(input: {
 	providers: Pick<ProvidersContract, "list">;
-	role: ColdRouteRole;
+	role: SideRoleId;
 	connectionId: string;
 	modelId: string;
 	error: unknown;
 	/** The session a fallback is announced to once; null announces once for the process. */
 	sessionId?: string | null;
-	/** The chat route a fallback role asks instead, as `connection/model`. */
+	/** The next target a fallback role tries instead, as `connection/model`. */
 	fallbackTo?: string;
+	/** The winning step text from `resolveSideRoute`, included in the `route-fallback` notice. */
+	stepText?: string;
+	/** Whether the resolved chain has another target to walk to; defaults to `RoleSpec.fallsBackToMain`. */
+	hasNextTarget?: boolean;
+	bus?: Pick<TelemetryHub, "emit"> | null;
 }): "stop" | "fallback" {
 	const { role, connectionId, modelId } = input;
 	const name = ROLE_NAMES[role];
-	const runtimeId =
-		input.providers.list().find((entry) => entry.connection.id === connectionId)?.connection.runtime ?? "unknown";
+	const runtimeId = runtimeIdFor(input.providers, connectionId);
 	const key = slotKey(connectionId, modelId);
 	const cause = coldCause(input.error);
 	const slot = `${connectionId}/${modelId}`;
-	if (FALLBACK_ROLES.has(role)) {
-		const announced = `${key}\u0000${input.sessionId ?? ""}\u0000${role}`;
+	const canFallback = input.hasNextTarget ?? sideRoleSpec(role).fallsBackToMain;
+	if (canFallback) {
+		const target = input.fallbackTo ?? "next target";
+		const announced = `${key}\u0000${input.sessionId ?? ""}\u0000${role}\u0000${target}`;
 		if (!announcedFallbacks.has(announced)) {
 			announcedFallbacks.add(announced);
-			const each = role === "judge" ? "review" : "summary";
-			emitColdRouteNotice({
-				kind: "route-fallback",
-				level: "warning",
-				message: `${name} falls back from ${slot}: ${cause}. Each ${each} asks the chat route ${input.fallbackTo ?? "instead"} once until a residency probe of ${connectionId} reports the model loaded.`,
-				connectionId,
-				runtimeId,
-				model: modelId,
-			});
+			const stepSuffix = input.stepText ? ` [${input.stepText}]` : "";
+			emitColdRouteNotice(
+				{
+					kind: "route-fallback",
+					level: "warning",
+					message: `${name} falls back from ${slot} to ${target}${stepSuffix}: ${cause}.`,
+					connectionId,
+					runtimeId,
+					model: modelId,
+				},
+				input.bus ?? undefined,
+			);
 		}
 		return "fallback";
 	}
@@ -150,21 +434,138 @@ export function coldRouteDecision(input: {
 	}
 	if (!stopped.roles.has(role)) {
 		stopped.roles.add(role);
-		emitColdRouteNotice({
-			kind: "route-stopped",
-			level: "error",
-			message: `${name} stopped on ${slot}: ${stopped.cause}. ${name} sends nothing to that slot and does not fall back to the chat route; it resumes once a residency probe of ${connectionId} reports the model loaded, and each skipped ${role} step asks for one.`,
-			connectionId,
-			runtimeId,
-			model: modelId,
-		});
+		emitColdRouteNotice(
+			{
+				kind: "route-stopped",
+				level: "error",
+				message: `${name} stopped on ${slot}: ${stopped.cause}. ${name} sends nothing to that slot and does not fall back to the chat route; it resumes once a residency probe of ${connectionId} reports the model loaded, and each skipped ${role} step asks for one.`,
+				connectionId,
+				runtimeId,
+				model: modelId,
+			},
+			input.bus ?? undefined,
+		);
 	}
 	return "stop";
 }
 
+export interface WalkSideRouteOptions<T> {
+	readonly providers: ColdRouteProviders;
+	readonly role: SideRoleId;
+	readonly resolution: SideRouteResolution;
+	readonly sessionId?: string | null;
+	readonly signal?: AbortSignal;
+	readonly bus?: Pick<TelemetryHub, "emit"> | null;
+	/** Execute one target in the chain; throw a cold failure (or an error matched by `extraAdvanceReason`) to advance. */
+	readonly run: (entry: ResolvedSideTarget, meta: { isFallback: boolean; previous?: ResolvedSideTarget }) => Promise<T>;
+	/**
+	 * Optional extra advance predicate beyond `isColdRouteFailure` (for example compaction window overflow).
+	 * Returning a non-null reason string advances to the next accepted target and announces `route-fallback`.
+	 */
+	readonly extraAdvanceReason?: (error: unknown, entry: ResolvedSideTarget) => string | null;
+	/** Optional filter for candidate fallback targets (for example compaction requiring a larger context window). */
+	readonly acceptNext?: (
+		next: ResolvedSideTarget,
+		previous: ResolvedSideTarget,
+		error: unknown,
+		cold: boolean,
+	) => boolean | Promise<boolean>;
+	/** Invoked immediately before trying a fallback target. */
+	readonly onFallback?: (next: ResolvedSideTarget, previous: ResolvedSideTarget, reason: string) => void;
+}
+
+/**
+ * Walk `resolution.targets` in order. On a failure `isColdRouteFailure` classifies (or `extraAdvanceReason` matches),
+ * advance to the next accepted entry of `targets` and emit one `route-fallback` notice with its step text. When no
+ * entry remains on a cold failure, stop the role loudly on that slot via `coldRouteDecision` and rethrow.
+ */
+export async function walkSideRouteChain<T>(options: WalkSideRouteOptions<T>): Promise<T> {
+	const { providers, role, resolution, sessionId, signal, bus } = options;
+	const { targets } = resolution;
+	if (resolution.status !== "routed" || targets.length === 0) {
+		throw new Error(resolution.explanation[0] ?? `${ROLE_NAMES[role]} has no usable route`);
+	}
+	let index = 0;
+	let previous: ResolvedSideTarget | undefined;
+	while (index < targets.length) {
+		const entry = targets[index] as ResolvedSideTarget;
+		const wireModel = entry.model ?? "default";
+		try {
+			// A role's own non-implicit slot honors prior stops before a byte leaves; an implicit main fallback never does.
+			if (!entry.implicit) refuseStoppedSlot(providers, entry.target.connection, wireModel);
+			return await options.run(entry, { isFallback: index > 0, ...(previous !== undefined ? { previous } : {}) });
+		} catch (error) {
+			if (signal?.aborted) throw error;
+			const cold = isColdRouteFailure(error);
+			const extraReason = cold ? null : (options.extraAdvanceReason?.(error, entry) ?? null);
+			if (!cold && extraReason === null) throw error;
+
+			let nextIndex = -1;
+			for (let candidateIndex = index + 1; candidateIndex < targets.length; candidateIndex += 1) {
+				const candidate = targets[candidateIndex] as ResolvedSideTarget;
+				const accepted = options.acceptNext === undefined ? true : await options.acceptNext(candidate, entry, error, cold);
+				if (accepted) {
+					nextIndex = candidateIndex;
+					break;
+				}
+			}
+
+			if (nextIndex !== -1) {
+				const next = targets[nextIndex] as ResolvedSideTarget;
+				const nextLabel = `${next.target.connection}/${next.model ?? "default"}`;
+				if (cold) {
+					coldRouteDecision({
+						providers,
+						role,
+						connectionId: entry.target.connection,
+						modelId: wireModel,
+						error,
+						...(sessionId !== undefined ? { sessionId } : {}),
+						fallbackTo: nextLabel,
+						stepText: next.stepText,
+						hasNextTarget: true,
+						...(bus !== undefined ? { bus } : {}),
+					});
+				} else {
+					emitColdRouteNotice(
+						{
+							kind: "route-fallback",
+							level: "warning",
+							message: `${ROLE_NAMES[role]} falls back from ${entry.target.connection}/${wireModel} to ${nextLabel} [${next.stepText}]: ${extraReason}.`,
+							connectionId: entry.target.connection,
+							runtimeId: runtimeIdFor(providers, entry.target.connection),
+							model: wireModel,
+						},
+						bus ?? undefined,
+					);
+				}
+				options.onFallback?.(next, entry, cold ? coldCause(error) : (extraReason ?? "fallback"));
+				previous = entry;
+				index = nextIndex;
+				continue;
+			}
+
+			if (cold && !entry.implicit) {
+				coldRouteDecision({
+					providers,
+					role,
+					connectionId: entry.target.connection,
+					modelId: wireModel,
+					error,
+					...(sessionId !== undefined ? { sessionId } : {}),
+					hasNextTarget: false,
+					...(bus !== undefined ? { bus } : {}),
+				});
+			}
+			throw error;
+		}
+	}
+	throw new Error(resolution.explanation[0] ?? `${ROLE_NAMES[role]} exhausted its route chain`);
+}
+
 /**
  * Release what a live probe of a connection reports resident: the roles stopped on each such slot resume with one notice,
- * and a fallback onto the chat route is announced again if the slot goes cold again.
+ * and a fallback onto another target is announced again if the slot goes cold again.
  */
 export function releaseResidentColdRoutes(
 	status: Pick<ConnectionStatus, "connection" | "discoveredModelStates">,

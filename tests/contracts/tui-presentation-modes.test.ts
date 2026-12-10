@@ -465,8 +465,8 @@ describe("welcome and terminal preference modes", () => {
 		process.env.TERM = "xterm-256color";
 		delete process.env.PANCODE_SCREEN_READER;
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.chat.connection = "local";
-		settings.chat.model = "test-model";
+		settings.connections = [{ id: "local", runtime: "ollama", defaultModel: "test-model" }];
+		settings.routes.main = "local/test-model";
 		settings.interface.outputDetail = "detailed";
 		let state: WelcomeShellSandbox | null = { outcome: "missing", main: "rails", yolo: "contained-rails" };
 		const live = createWelcomeDashboard({
@@ -513,8 +513,8 @@ describe("welcome and terminal preference modes", () => {
 		process.env.TERM = "xterm-256color";
 		delete process.env.PANCODE_SCREEN_READER;
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.chat.connection = "local";
-		settings.chat.model = "test-model";
+		settings.connections = [{ id: "local", runtime: "ollama", defaultModel: "test-model" }];
+		settings.routes.main = "local/test-model";
 		const live = createWelcomeDashboard({
 			providers: { list: () => [] },
 			getSettings: () => settings,

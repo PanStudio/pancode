@@ -6,7 +6,8 @@
  * and context operations come from createSlashOperations, spread back as the literal's last members.
  */
 
-import type { PancodeSettings } from "../../core/config.js";
+import { mainRoute, setRoute } from "../../core/route-layers.js";
+import { formatRouteTarget } from "../../core/routes.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
 import {
 	resolveModelRuntimeCapabilitiesForProviders,
@@ -181,18 +182,21 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 			// Session scope, like Alt+O: onSetThinkingLevel writes the level
 			// through to settings.yaml as the new default, which a slash command
 			// has no mandate to do.
-			if (deps.commitSetting) {
-				const next = structuredClone(settings) as PancodeSettings;
-				next.chat.thinkingLevel = match;
-				deps.commitSetting("chat.thinkingLevel", next, "session", "slash-command");
+			const currentMain = mainRoute(settings);
+			if (currentMain !== null) {
+				setRoute(
+					"session",
+					"main",
+					formatRouteTarget({ connection: currentMain.connection, model: currentMain.model, thinkingLevel: match }),
+				);
 			} else {
 				deps.onSetThinkingLevel(match, "session", "slash-command");
 			}
 			deps.refreshFooter();
 			const resolved = resolveModelRuntimeCapabilitiesForProviders(
 				deps.providers,
-				settings.chat.connection,
-				settings.chat.model,
+				currentMain?.connection ?? null,
+				currentMain?.model ?? null,
 				match,
 			);
 			const applied = resolved?.thinking;
@@ -226,7 +230,9 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 				const settings = deps.getSettings?.();
 				// The level that runs, so a setting the model cannot carry (`low` on an off-only model) still marks a row.
 				const current = settings
-					? (resolveThinkingCapability(deps.providers, settings)?.effectiveLevel ?? settings.chat.thinkingLevel)
+					? (resolveThinkingCapability(deps.providers, settings)?.effectiveLevel ??
+						mainRoute(settings)?.thinkingLevel ??
+						"off")
 					: undefined;
 				deps.openThinkingLevel(choices, current, pick);
 				return;
@@ -247,17 +253,21 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 				});
 		},
 		openModel: deps.openModel,
+		...(deps.openRoutes ? { openRoutes: deps.openRoutes } : {}),
 		providers: deps.providers,
-		getChatConnection: () => deps.getSettings?.().chat.connection,
-		getChatModel: () => deps.getSettings?.().chat.model,
+		getChatConnection: () => {
+			const settings = deps.getSettings?.();
+			return settings ? (mainRoute(settings)?.connection ?? null) : null;
+		},
+		getChatModel: () => {
+			const settings = deps.getSettings?.();
+			return settings ? (mainRoute(settings)?.model ?? null) : null;
+		},
 		getRouting: () => deps.getSettings?.(),
 		applyPreset: (name) => {
 			const settings = deps.getSettings?.();
-			if (!settings || !deps.commitSetting) return false;
-			const next = structuredClone(settings) as PancodeSettings;
-			next.presets.use = name;
-			// Session scope like /model: saving the choice stays the Settings overlay's act.
-			deps.commitSetting("presets.use", next, "session", "slash-command");
+			if (!settings) return false;
+			setRoute("session", "use", name);
 			deps.requestRender();
 			return true;
 		},

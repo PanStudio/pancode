@@ -605,10 +605,8 @@ describe("runtime-component-boot", () => {
 				{ id: "claude-sub", runtime: "claude-sdk", defaultModel: "claude-sonnet-5" },
 				{ id: "copilot", runtime: "copilot-sdk", defaultModel: "claude-haiku-5.5" },
 			];
-			settings.chat.connection = "copilot";
-			settings.chat.model = "claude-haiku-5.5";
-			settings.fleet.default.connection = "claude-sub";
-			settings.fleet.default.model = "claude-sonnet-5";
+			settings.routes.main = "copilot/claude-haiku-5.5";
+			settings.routes.agents = "claude-sub/claude-sonnet-5";
 		});
 	}
 
@@ -618,7 +616,7 @@ describe("runtime-component-boot", () => {
 				{ id: "claude-sub", runtime: "claude-sdk", defaultModel: "claude-sonnet-5" },
 				{ id: "copilot", runtime: "copilot-sdk", defaultModel: "claude-haiku-5.5" },
 			],
-			chat: { connection: "copilot", model: "claude-haiku-5.5" },
+			routes: { main: "copilot/claude-haiku-5.5" },
 		};
 		const events: string[] = [];
 		const out = {
@@ -689,7 +687,7 @@ describe("runtime-component-boot", () => {
 
 		events.length = 0;
 		const prepared = await restoreConfiguredRuntimeComponents(out, {
-			settings: { connections: [{ id: "claude-sub", runtime: "claude-sdk" }], chat: {} },
+			settings: { connections: [{ id: "claude-sub", runtime: "claude-sdk" }], routes: {} },
 			inspect: (id) => ({ id, state: "missing", command: `pancode programs install ${id}`, preparedPrefix: "/opt/sdk" }),
 			install: async () => {
 				throw new Error("must not install into prepared prefix");
@@ -750,7 +748,7 @@ describe("runtime-component-boot", () => {
 
 		// An explicit route override to another usable connection still boots.
 		const overrideCode = await runPancodeCommand(
-			{ route: { connection: "local-ok", model: "llama3" } },
+			{ route: { routes: { main: "local-ok/llama3" } } },
 			{
 				inspectRuntimeComponent: missingComponent,
 				bootOrchestrator: async () => {

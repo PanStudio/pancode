@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { mainRoute } from "../../core/route-layers.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
@@ -33,7 +34,8 @@ export function createChatLoopContinuity(
 				throw new Error("Self-compaction requires a native runtime and a persisted operator turn.");
 			}
 			const revision = context.navigationRevision();
-			const route = `${deps.getSettings().chat.connection}/${deps.getSettings().chat.model}`;
+			const main = mainRoute(deps.getSettings());
+			const route = `${main?.connection ?? null}/${main?.model ?? null}`;
 			return {
 				sessionId: meta.id,
 				leafTurnId: leaf,
@@ -54,7 +56,10 @@ export function createChatLoopContinuity(
 										state.activeUserTurnId,
 										operator,
 									))) &&
-							`${deps.getSettings().chat.connection}/${deps.getSettings().chat.model}` === route,
+							(() => {
+								const liveMain = mainRoute(deps.getSettings());
+								return `${liveMain?.connection ?? null}/${liveMain?.model ?? null}` === route;
+							})(),
 					},
 				}),
 			};

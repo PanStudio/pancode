@@ -902,12 +902,13 @@ export class SettingsCenter implements Component {
 			if (!plan.rowId.startsWith("connections.") || plan.selectedValue !== "remove") return "";
 			const paths = (prefix: string): string[] =>
 				plan.leaves.filter((leaf) => leaf.path.startsWith(prefix)).map((leaf) => settingsPathLabel(leaf.path));
-			const presets = plan.leaves
-				.filter((leaf) => leaf.path.startsWith("presets."))
-				.map((leaf) => leaf.path.slice("presets.".length).split(".")[0] ?? "preset");
+			const routes = paths("routes");
+			const routeSets = plan.leaves
+				.filter((leaf) => leaf.path.startsWith("routeSets."))
+				.map((leaf) => leaf.path.slice("routeSets.".length).split(".")[0] ?? "routeSet");
 			const describe = (label: string, affected: readonly string[]): string =>
 				`Affected ${label}: ${affected.length > 0 ? affected.join(", ") : "none"}`;
-			return `${describe("chat route", paths("chat."))} ${GLYPH.sep} ${describe("fleet route", paths("fleet.default."))} ${GLYPH.sep} ${describe("memory route", paths("context.memory."))} ${GLYPH.sep} ${describe("presets", presets)} ${GLYPH.sep} `;
+			return `${describe("routes", routes)} ${GLYPH.sep} ${describe("route sets", routeSets)} ${GLYPH.sep} `;
 		})();
 		const affected = [...new Set(plan.leaves.map((leaf) => settingsPathLabel(leaf.path)))];
 		const note = `${connectionRemovalPreflight}${affected.length > 1 ? `Affects ${affected.join(", ")} ${GLYPH.sep} ` : ""}${plan.impact}`;

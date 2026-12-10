@@ -16,19 +16,12 @@ export const SETTINGS_LABELS_BY_ID = {
 	"integrations.git.commitAttribution": "Credit in Git commits",
 	"integrations.git.commitAuthor": "Author of autonomous commits",
 	safetyNet: "Safety net",
-	"chat.thinkingLevel": "Thinking level",
-	"chat.connection": "Chat connection",
-	"chat.model": "Chat model",
 	"context.memory.enabled": "Proactive memory",
 	"context.memory.cadenceToolCalls": "Tools between memory updates",
 	"context.memory.trajectorySteps": "Recent steps to remember",
 	"context.memory.maxOutputTokens": "Memory note length",
 	"context.memory.timeoutMs": "Memory response time",
 	"chat.prewarm": "Prompt pre-warm",
-	"fleet.default.connection": "Default fleet connection",
-	"fleet.default.model": "Default fleet model",
-	"fleet.default.thinkingLevel": "Default thinking level",
-	"presets.use": "Active preset",
 	"fleet.retry.maxRetries": "Fleet retries",
 	"fleet.staggerSharedPrefix": "Stagger shared-prefix workers",
 	"fleet.retry.routeCooldownMs": "Wait after a route fails",
@@ -108,19 +101,12 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"integrations.git.commitAuthor":
 		"Who authors commits PanCode makes on its own: dispatched workers and their landing, headless runs, and scheduled jobs.",
 	safetyNet: "Always-on rails; tuned in .pancode/safety.yaml.",
-	"chat.thinkingLevel": "How much reasoning the chat model uses before answering.",
-	"chat.connection": "Connection that answers in chat.",
-	"chat.model": "Choose which model answers your messages, or let your connection choose.",
 	"context.memory.enabled": "Allow PanCode to update task memory as work progresses.",
 	"context.memory.cadenceToolCalls": "Maximum number of tool uses between memory updates.",
 	"context.memory.trajectorySteps": "How many recent steps PanCode considers when updating memory.",
 	"context.memory.maxOutputTokens": "Maximum length of one memory reminder, in tokens.",
 	"context.memory.timeoutMs": "How long PanCode waits for a memory model response.",
 	"chat.prewarm": "Send the next turn's known prefix ahead of time so a local server has already prefilled it.",
-	"fleet.default.connection": "Default connection for delegated fleet work.",
-	"fleet.default.model": "Default fleet model override; unset uses the connection default.",
-	"fleet.default.thinkingLevel": "Reasoning budget for dispatched workers.",
-	"presets.use": "The preset whose routes chat, memory, and every agent use; /preset switches it for this session.",
 	"fleet.retry.maxRetries": "Automatic retries for a retryable worker outcome.",
 	"fleet.staggerSharedPrefix":
 		"On by default; workers that share a prompt prefix start after the leader streams (at most 15 s), so they reuse its cache.",
@@ -405,12 +391,6 @@ export const SETTINGS_VALUE_HELP_BY_ID: Partial<Record<string, Record<string, st
 	},
 };
 
-export const WORKER_HOST_PREFERENCE = {
-	label: "Standing worker host preference",
-	description:
-		"Choose the computer workers use when no host is set for the run or session. With no preference, they run here unless you choose another host when asked.",
-};
-
 /** A setting path's label and description; where a guided row names the path too, this pair wins. */
 export const EXTRA_HELP: Record<string, [string, string]> = {
 	"safety.resources.main.memoryMiB": [
@@ -477,8 +457,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Semantic search",
 		"Make the optional project search index available to PanCode after pinning a qualified embedding route.",
 	],
-	"context.semantic.connection": ["Embedding connection", "Connection id of the qualified embedding route."],
-	"context.semantic.model": ["Embedding model", "Exact model id served by the embedding connection."],
 	"context.semantic.assetIdentity": ["Embedding asset identity", "GGUF SHA-256 or a visible unverified operator label."],
 	"context.semantic.projectorIdentity": [
 		"Embedding projector identity",
@@ -665,9 +643,13 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Custom agent definitions",
 		"Add an external coding agent with its launch command and options as JSON. The command runs when you connect, so choose agents you trust. Use Available agents for guided setup.",
 	],
-	presets: [
-		"Presets",
-		'Named route templates as JSON: each maps slots (chat, architect, critical, workers, harness, memory, compaction, judge, triage, vision) to "connection/model:thinking", plus an optional agents map pinning an agent to a slot.',
+	routes: [
+		"Routes",
+		'Map of roles and groups (main, side, memory, compaction, judge, triage, title, vision, decide, embed, agents, agents.fast, agents.balanced, agents.deep, agent ids, use, task.<job>) to targets "connection/model[:thinking]", target lists, "off", or { to, host, order }.',
+	],
+	routeSets: [
+		"Route sets",
+		"Named route tables activated via routes.use or --routes. Each set uses the same map shape as routes without use.",
 	],
 	models: [
 		"Model tiers",
@@ -721,7 +703,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Fleet rosters",
 		"Named teams of worker routes used by council and fleet runs. Edit the JSON object; each roster names its members.",
 	],
-	"fleet.defaultHost": [WORKER_HOST_PREFERENCE.label, WORKER_HOST_PREFERENCE.description],
 	"fleet.hosts": [
 		"Remote worker hosts",
 		"A host is a machine PanCode can run workers on. Edit the JSON list of host details; adding one does not change the default model.",
@@ -769,10 +750,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	"chat.replyLanguage": [
 		"Reply language",
 		"Choose the language for replies, or let PanCode match the language you write in. Code, commands and file names stay unchanged.",
-	],
-	"systemOne.use": [
-		"Decision engine",
-		"Experimental opt-in. Off until chosen. Names what answers the consult tool, the judge screen and steering triage, one route or an ordered list: jev, memory, main, a declared engine or a connection. Applies on the next start. A hosted route receives web and MCP result text at judge time.",
 	],
 	"fleet.retry.breakerThreshold": [
 		"Failures before cooldown",

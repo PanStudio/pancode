@@ -108,12 +108,11 @@ const NEXT_TURN_FIELDS = new Set<string>([
 	"chat",
 	// Read by ensureSessionPrompt on the next turn; the main prompt recompiles once when changed.
 	"chat.replyLanguage",
-	"fleet.default",
-	"presets",
+	"routes",
+	"routeSets",
 	"fleet.rosters",
 	"fleet.adaptiveRouting",
 	"fleet.hosts",
-	"fleet.defaultHost",
 	"fleet.permissions",
 	"fleet.retry",
 	"fleet.worktrees",
@@ -150,7 +149,6 @@ const RESTART_REQUIRED_FIELDS = new Set<string>([
 	// never change under a running session (WTF-P 0.8.3 C1).
 	"models",
 	"fleet.concurrency",
-	"systemOne.use",
 	"interface.mode",
 	"interface.fullscreenScrollbar",
 	// Read when PanCode launches, before any session boots, so the next window observes a change.

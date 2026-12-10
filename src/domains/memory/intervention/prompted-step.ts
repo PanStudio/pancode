@@ -3,10 +3,8 @@
 
 import type { TaskMemoryTelemetryDecision, TaskMemoryTelemetryTier } from "../memory-events.js";
 import {
-	runPolicyWithFallback,
 	runTaskMemoryPolicy,
 	type TaskMemoryEnvelope,
-	type TaskMemoryModelClient,
 	type TaskMemoryPolicyReason,
 	type TaskMemoryPolicyResult,
 	type TaskMemoryRoute,
@@ -88,9 +86,7 @@ export async function runPromptedStep(
 		return result;
 	}
 	const started = process.hrtime.bigint();
-	let attemptStarted = started;
-	// The route of the attempt the next telemetry row describes. Fallback swaps it
-	// with the client, so a row names the connection that actually served the step.
+	// The route of the attempt the next telemetry row describes.
 	let attemptRoute: TaskMemoryRoute | undefined;
 	const triggers = input.triggerReasons?.length ? input.triggerReasons : ["manual" as const];
 	let tier: TaskMemoryTelemetryTier = "rules";
@@ -117,11 +113,13 @@ export async function runPromptedStep(
 			} else {
 				tier = "llm";
 				scope.promptedStepTier = tier;
-				// One deadline covers the step, a fallback attempt included.
 				const remainingMs = () => Math.floor(live.timeoutMs - Number(process.hrtime.bigint() - started) / 1_000_000);
-				const runClient = (selected: TaskMemoryModelClient) => {
-					attemptRoute = selected.route;
-					return runTaskMemoryPolicy(deps.bank, selected, {
+				const initialTimeoutMs = remainingMs();
+				if (initialTimeoutMs <= 0) {
+					promptedResult = { ...silent("deadline"), decision: "timeout" };
+				} else {
+					attemptRoute = client.route;
+					promptedResult = await runTaskMemoryPolicy(deps.bank, client, {
 						purpose: input.deterministicTrigger ? "memory.correct" : "memory.bank",
 						isCurrent,
 						signal: scope.generationController.signal,
@@ -134,7 +132,7 @@ export async function runPromptedStep(
 						...(input.suppressIntervention === undefined ? {} : { suppressIntervention: input.suppressIntervention }),
 						previousReminder: scope.lastInjectedMessage,
 						contextLostAt: scope.contextLostAt,
-						timeoutMs: Math.max(1, remainingMs()),
+						timeoutMs: initialTimeoutMs,
 						...(deps.onEnvelope === undefined || deps.tracesEnvelopes?.() === false
 							? {}
 							: {
@@ -143,29 +141,7 @@ export async function runPromptedStep(
 									},
 								}),
 					});
-				};
-				({ result: promptedResult } = await runPolicyWithFallback(client, runClient, (first) => {
-					if (!isCurrent() || remainingMs() <= 0) return null;
-					const fallback = deps.getFallbackModelClient?.() ?? null;
-					if (fallback === null || deps.backgroundEndpointBusy?.() === true) return null;
-					// Each attempted call keeps its own telemetry and origin usage; the returned result is the last attempt's.
-					emitTelemetry(
-						scope,
-						triggers,
-						tier,
-						first.decision,
-						first.reason,
-						0,
-						first.inputTokens,
-						first.outputTokens,
-						started,
-						telemetryOperations(first),
-						attemptRoute,
-						launchContext ?? null,
-					);
-					attemptStarted = process.hrtime.bigint();
-					return fallback;
-				}));
+				}
 			}
 		}
 	} catch (error) {
@@ -236,7 +212,7 @@ export async function runPromptedStep(
 		citedEntries(scope, promptedResult.reminder).length,
 		promptedResult.inputTokens,
 		promptedResult.outputTokens,
-		attemptStarted,
+		started,
 		telemetryOperations(promptedResult),
 		attemptRoute,
 		launchContext ?? null,

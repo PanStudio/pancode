@@ -63,6 +63,19 @@ function formatSchemaIssue(issue: SettingsIssue, fallbackFile: string): string {
 	return `${location}${issue.path}: ${issue.message}`;
 }
 
+function hasLegacyRoutingUnknownKey(issues: ReadonlyArray<SettingsIssue>): boolean {
+	return issues.some(
+		(issue) =>
+			(issue.unknownKey === true || issue.message.startsWith("unknown key")) &&
+			(issue.path === "chat.connection" ||
+				issue.path === "presets" ||
+				issue.path.startsWith("presets.") ||
+				issue.path === "chat.model" ||
+				issue.path === "chat.thinkingLevel" ||
+				issue.path === "fleet.default"),
+	);
+}
+
 export class SettingsValidationError extends Error {
 	readonly issues: ReadonlyArray<SettingsIssue>;
 
@@ -81,11 +94,13 @@ export class SettingsValidationError extends Error {
 				? issues.map((issue) => `  ${formatSchemaIssue(issue, path)}`)
 				: issues.map((issue) => `  ${issue.message}`);
 		const headline = kind === "schema" ? "settings.yaml failed validation:" : "settings.yaml cannot be loaded:";
+		const planLine = hasLegacyRoutingUnknownKey(issues) ? "\nrun: pancode routes plan --apply" : "";
 		super(
 			`${headline}\n${lines.join("\n")}\n\n` +
 				`${settingsRemedy(kind, path)}\n` +
 				// Unknown keys go only on confirmation, and without a terminal plain --fix cannot ask, so it changed nothing.
-				"Run `pancode doctor --fix --yes` to remove unknown keys and repair YAML 1.1 on/off booleans, directories, and credential permissions without discarding your configuration.",
+				"Run `pancode doctor --fix --yes` to remove unknown keys and repair YAML 1.1 on/off booleans, directories, and credential permissions without discarding your configuration." +
+				planLine,
 		);
 		this.name = "SettingsValidationError";
 		this.issues = issues;
@@ -145,9 +160,10 @@ export function formatSettingsIssues(issues: ReadonlyArray<SettingsIssue>): stri
 			? issues.map((issue) => formatSchemaIssue(issue, path)).join("; ")
 			: issues.map((issue) => issue.message.replace(/^(?:invalid YAML|unreadable): /u, "")).join("; ");
 	const remedy = settingsRemedyInline(kind, path);
-	return foldToOneLine(
+	const summary = foldToOneLine(
 		`${settingsFailureHeadline(kind)}: ${detail.replace(/\.$/u, "")}. ${remedy.charAt(0).toUpperCase()}${remedy.slice(1)}. Run \`pancode doctor --fix\` for safe repairs.`,
 	);
+	return hasLegacyRoutingUnknownKey(issues) ? `${summary}\nrun: pancode routes plan --apply` : summary;
 }
 
 /**

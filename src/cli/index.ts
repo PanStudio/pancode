@@ -96,6 +96,7 @@ Sessions and fleet runs:
 Setup:
   pancode configure            guided setup for connections, models and settings
   pancode connections          list configured connections, health, auth, and capabilities
+  pancode routes               inspect, edit, explain, and plan model-role routes
   pancode models [<search>]    list models for configured connections
   pancode auth <verb>          list, check, sign in to or sign out of connections and runtimes
   pancode config inspect [--json]  inspect effective customization and provenance
@@ -113,10 +114,9 @@ Project and hub:
   pancode <verb> [--json]      a verb an installed extension declares; built-in names always win
 
 Interactive options:
-  --resume, -r [id]  --continue, -c  --fork  --session-file <path>
+  --resume, -r [id]  --continue, -c  --fork  --session-file <path>  --no-context-files, -nc
   --autonomy default|yolo  --allow-tools|--deny-tools|--delegate-tools <names>  --max-context-tokens <N>
-  --connection <id>  --model <ref>  --preset <name>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
-  --no-context-files, -nc
+  --route <role=target>  --routes <set>  --model <ref>  --thinking <level>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
 
 Run 'pancode <command> --help' for one command, 'pancode --help --all' for every command path.
 `;
@@ -348,32 +348,31 @@ async function main(argv: string[]): Promise<number> {
 	}
 	if (route !== undefined && subcommand) {
 		const flags = [
-			...(route.connection === undefined ? [] : [`--connection ${route.connection}`]),
+			...Object.entries(route.routes ?? {}).map(([role, target]) => `--route ${role}=${target}`),
+			...(route.routeSet === undefined ? [] : [`--routes ${route.routeSet}`]),
 			...(route.model === undefined ? [] : [`--model ${route.model}`]),
-			...(route.preset === undefined ? [] : [`--preset ${route.preset}`]),
+			...(route.thinking === undefined ? [] : [`--thinking ${route.thinking}`]),
 		].join(" ");
 		printError(
 			subcommand === "run"
 				? `${flags} before a subcommand applies to the interactive session only; pass it after it: pancode run ${flags} "<task>"`
-				: `--connection, --model and --preset before a subcommand apply to the interactive session only; pancode ${subcommand} does not honor them.`,
+				: `--route, --routes, --model and --thinking before a subcommand apply to the interactive session only; pancode ${subcommand} does not honor them.`,
 		);
 		return 2;
 	}
-	if (route?.preset !== undefined) {
-		const { unknownPresetError } = await import("./route-validators.js");
-		const presetError = unknownPresetError(route.preset);
-		if (presetError !== null) {
-			printError(presetError);
+	if (route?.routeSet !== undefined) {
+		const { unknownRouteSetError } = await import("./route-validators.js");
+		const setError = unknownRouteSetError(route.routeSet);
+		if (setError !== null) {
+			printError(setError);
 			return 2;
 		}
 	}
-	if (route?.connection !== undefined) {
-		const { explicitConnectionMissing } = await import("./route-validators.js");
-		if (explicitConnectionMissing(route.connection)) {
-			printError(
-				`connection '${route.connection}' not found in settings.connections`,
-				"pancode connections lists the configured ones.",
-			);
+	if (route?.routes !== undefined) {
+		const { missingRouteConnectionError } = await import("./route-validators.js");
+		const routeError = missingRouteConnectionError(route.routes);
+		if (routeError !== null) {
+			printError(routeError, "pancode connections lists the configured ones.");
 			return 2;
 		}
 	}
@@ -434,6 +433,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	["config", async (subArgs) => (await import("./config.js")).runConfigCommand(subArgs)],
 	["configure", async (subArgs) => (await import("./configure.js")).runConfigureCommand(subArgs)],
 	["connections", async (subArgs) => (await import("./connections.js")).runConnectionsCommand(subArgs)],
+	["routes", async (subArgs) => (await import("./routes.js")).runRoutesCommand(subArgs)],
 	["models", async (subArgs) => (await import("./models.js")).runModelsCommand(subArgs)],
 	["agents", async (subArgs) => (await import("./agents.js")).runAgentsCommand(subArgs)],
 	["evidence", async (subArgs) => (await import("./evidence.js")).runEvidenceCommand(subArgs)],

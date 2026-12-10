@@ -20,9 +20,10 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import type { SteeringTriageSettings, ThinkingLevel } from "../core/defaults.js";
-import { sideRoute } from "../core/presets.js";
+import { routeOf } from "../core/route-layers.js";
 import type { SteerRelation, SteerUrgency } from "../core/steering-vocabulary.js";
 import { STEER_RELATIONS, STEER_URGENCIES } from "../core/steering-vocabulary.js";
+import { connectionImplementsDecide, type ProvidersContract, resolveSideRoute } from "../domains/providers/index.js";
 import type { SystemOne } from "../domains/system-one/index.js";
 import type { TriagePick } from "../domains/system-one/points/index.js";
 import { triagePoint } from "../domains/system-one/points/index.js";
@@ -225,48 +226,63 @@ function typedTriageVerdicts(picks: ReadonlyArray<TriagePick>, probabilities: bo
 	}));
 }
 
-/** The triage settings, with whether the active preset routes triage on its own slot. */
-export type TriageSettingsView = SteeringTriageSettings & { slotted: boolean };
+/** The triage settings and the wire selected by the first target of role `triage`. */
+export type TriageSettingsView = SteeringTriageSettings & {
+	/** `"decide"` when the first target's runtime implements `decide`, `"chat"` for a chat runtime, `"none"` when off or unrouted. */
+	wire: "decide" | "chat" | "none";
+};
 
-export function triageSettingsView(settings: Readonly<PancodeSettings>): TriageSettingsView {
-	return { ...settings.chat.steering.triage, slotted: sideRoute(settings, "triage").source === "slot" };
+export function triageSettingsView(
+	settings: Readonly<PancodeSettings>,
+	providers?: Partial<Pick<ProvidersContract, "list" | "getConnection" | "getRuntime">>,
+): TriageSettingsView {
+	const resolution = providers
+		? resolveSideRoute(providers, settings, "triage", { announce: false })
+		: routeOf(settings, "triage");
+	const firstTarget = resolution.targets[0];
+	if (resolution.status !== "routed" || firstTarget === undefined) {
+		return { ...settings.chat.steering.triage, wire: "none" };
+	}
+	const connectionId = "target" in firstTarget ? firstTarget.target.connection : firstTarget.connection;
+	const connection =
+		providers?.getConnection?.(connectionId) ?? settings.connections.find((entry) => entry.id === connectionId);
+	const wire = connection !== undefined && connectionImplementsDecide(providers, connection) ? "decide" : "chat";
+	return { ...settings.chat.steering.triage, wire };
 }
 
-/** A bound route takes the round unless the active preset sets a triage slot, which keeps the side model. */
+/** Triage uses the typed System One path whenever its first target's runtime implements `decide`. */
 function typedTriageRoute(
-	triage: Pick<TriageSettingsView, "slotted">,
+	triage: Pick<TriageSettingsView, "wire">,
 	systemOne: TriageSystemOne | undefined,
 ): TriageSystemOne | null {
-	return !triage.slotted && systemOne?.bound() === true ? systemOne : null;
+	return triage.wire === "decide" && systemOne?.bound("triage") === true ? systemOne : null;
 }
 
-/** True when triage is enabled and runs on a bound typed (`kind === "systemone"`) engine rather than a chat LLM. */
+/** True when triage is enabled and its first target routes to a typed (`decide`) engine rather than a chat LLM. */
 export function hasBoundSystemOneEngine(
-	triage: Pick<TriageSettingsView, "enabled" | "slotted">,
+	triage: Pick<TriageSettingsView, "enabled" | "wire">,
 	systemOne: TriageSystemOne | undefined,
 ): boolean {
 	if (!triage.enabled || typedTriageRoute(triage, systemOne) === null) return false;
 	if (typeof systemOne?.routes !== "function") return true;
-	return systemOne.routes().some((route) => route.problem === undefined && route.kind === "systemone");
+	return systemOne.routes("triage").some((route) => route.problem === undefined && route.kind === "systemone");
 }
 
-/** Queue length that starts a round: one when a route answers, so a lone "stop" is read; the side model keeps its setting. */
+/** Queue length that starts a round: one when a typed decide target answers, so a lone "stop" is read; chat keeps its setting. */
 export function triageFloor(
-	triage: Pick<TriageSettingsView, "slotted" | "minQueued">,
+	triage: Pick<TriageSettingsView, "wire" | "minQueued">,
 	systemOne: TriageSystemOne | undefined,
 ): number {
 	return typedTriageRoute(triage, systemOne) === null ? triage.minQueued : 1;
 }
 
 /**
- * One round over a settled queue: the typed picks when a route is bound, the side-model
- * round when none is or when the ask comes back null. A queue that moved while the ask
- * ran is left alone, because the verdict no longer describes it and a fallback would
- * only reach the same end. The side round's own floor still holds, so a lone entry the
- * route failed on stays where the operator left it.
+ * One round over a settled queue: the first target of role `triage` decides the wire. A `decide` runtime runs the
+ * typed path; a chat runtime runs the side-model path; `off` or `unrouted` runs nothing. A queue that moved while the
+ * ask ran is left alone, because the verdict no longer describes it.
  */
 export async function runTriageRound(input: {
-	readonly triage: Pick<TriageSettingsView, "slotted" | "minQueued" | "timeoutMs">;
+	readonly triage: Pick<TriageSettingsView, "wire" | "minQueued" | "timeoutMs">;
 	readonly systemOne: TriageSystemOne | undefined;
 	readonly asked: ReadonlyArray<TriageEntry>;
 	readonly task: () => string;
@@ -279,13 +295,18 @@ export async function runTriageRound(input: {
 	readonly side: () => Promise<void>;
 }): Promise<void> {
 	const { triage, asked } = input;
+	if (triage.wire === "none") return;
 	const route = typedTriageRoute(triage, input.systemOne);
 	if (route !== null) {
-		const verdict = await route.ask(triagePoint(triage.timeoutMs), {
-			task: input.task(),
-			previous: input.previous(),
-			entries: asked,
-		});
+		const verdict = await route.ask(
+			triagePoint(triage.timeoutMs),
+			{
+				task: input.task(),
+				previous: input.previous(),
+				entries: asked,
+			},
+			{ role: "triage" },
+		);
 		const verdicts = verdict === null ? null : typedTriageVerdicts(verdict.value.picks, verdict.probabilities);
 		if (!input.current()) {
 			if (verdicts !== null) input.expired?.(verdicts);

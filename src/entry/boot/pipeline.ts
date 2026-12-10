@@ -13,6 +13,8 @@ import type { PancodeSettings } from "../../core/config.js";
 import { setAutonomousCommitProcess } from "../../core/git-commit-attribution.js";
 import { consumeLauncherNotice } from "../../core/launcher-notice.js";
 import { ensureProjectIgnore } from "../../core/project-root.js";
+import { applyCallRoutes, mainRoute } from "../../core/route-layers.js";
+import { formatRouteTarget } from "../../core/routes.js";
 import { prewarmSandboxAvailability } from "../../core/sandbox/availability.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { StartupTimer } from "../../core/startup-timer.js";
@@ -75,11 +77,11 @@ import type { createTurnOutcomeCollector } from "../../session-control/turn-outc
 import type { runWatchdogReview } from "../../session-control/watchdog-run.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
+import type { KeymapView } from "../../tools/context/harness-review.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
 import { startToolOffloadSweep } from "../../tools/result-shaping.js";
 import type { BootOptions } from "../boot-options.js";
 import type { BootResult, createProductionAutoCompact } from "../orchestrator.js";
-import { applyRouteOverlay } from "../route-overlay.js";
 import type { createSessionSettingsView } from "../session-settings-view.js";
 import { buildBootAutonomy } from "./autonomy.js";
 import { startBootChat } from "./chat.js";
@@ -129,7 +131,11 @@ export interface BootPipelineSeams {
 	INTERACTIVE_LOOP_BLOCK_BUDGET: typeof INTERACTIVE_LOOP_BLOCK_BUDGET;
 	INTERACTIVE_SAME_CALL_BLOCK_LIMIT: typeof INTERACTIVE_SAME_CALL_BLOCK_LIMIT;
 	loadInteractiveIndex: () => Promise<typeof InteractiveIndexModule>;
-	printJsonSessionHeader: (meta: SessionMeta | null, active: PancodeSettings["chat"]) => RunJsonMainSessionFrame | null;
+	printJsonSessionHeader: (
+		meta: SessionMeta | null,
+		settings: Readonly<PancodeSettings>,
+	) => RunJsonMainSessionFrame | null;
+	projectKeymap: (settings: Readonly<PancodeSettings>) => KeymapView;
 	readFlowSessionEntries: (sessionId: string) => ReadonlyArray<unknown>;
 	readOrchTurnToolCallBudget: typeof readOrchTurnToolCallBudget;
 	readRecentSessionEntriesForContract: {
@@ -303,7 +309,10 @@ async function resolveInitialBootRoute(params: {
 	// connection catalog but never redirect this session's routing.
 	// `run --connection/--model` and the interactive `pancode --connection/--model` seed the session route the same way.
 	const routeRequest = options.headless ?? options.route;
-	const initialRoutingSettings = applyRouteOverlay(effectiveSettings(config), routeRequest);
+	let initialRoutingSettings = applyCallRoutes(effectiveSettings(config), routeRequest);
+	if (options.headless?.autonomy !== undefined) {
+		initialRoutingSettings.safety.autonomy = options.headless.autonomy;
+	}
 	if (routeRequest?.model !== undefined) {
 		// An explicit typed model resolves once, before the concrete session route is seeded (#416).
 		try {
@@ -313,25 +322,24 @@ async function resolveInitialBootRoute(params: {
 				`PanCode: model refresh failed; resolving cached catalog: ${err instanceof Error ? err.message : String(err)}\n`,
 			);
 		}
-		const selected = resolveModelReference(
-			routeRequest.model,
-			routeRequest.connection === undefined
-				? providers
-				: {
-						...providers,
-						list: () => providers.list().filter((status) => status.connection.id === routeRequest.connection),
-					},
-			{
-				use: "chat",
-				...(initialRoutingSettings.chat.connection ? { preferConnection: initialRoutingSettings.chat.connection } : {}),
-			},
-		);
+		const initialMain = mainRoute(initialRoutingSettings);
+		const selected = resolveModelReference(routeRequest.model, providers, {
+			use: "chat",
+			...(initialMain?.connection ? { preferConnection: initialMain.connection } : {}),
+		});
 		if (selected.ref) {
-			initialRoutingSettings.chat.connection = selected.ref.connection;
-			initialRoutingSettings.chat.model = selected.ref.model;
-			if (options.headless?.thinking === undefined && selected.ref.thinkingLevel) {
-				initialRoutingSettings.chat.thinkingLevel = selected.ref.thinkingLevel;
-			}
+			const thinkingLevel = routeRequest.thinking ?? selected.ref.thinkingLevel ?? initialMain?.thinkingLevel ?? null;
+			initialRoutingSettings = applyCallRoutes(initialRoutingSettings, {
+				...routeRequest,
+				routes: {
+					...(routeRequest.routes ?? {}),
+					main: formatRouteTarget({
+						connection: selected.ref.connection,
+						model: selected.ref.model,
+						thinkingLevel,
+					}),
+				},
+			});
 			if (selected.warning) bootStderr(`PanCode: ${selected.warning}\n`);
 		} else if (selected.error || options.apiKey) {
 			const exitCode = options.apiKey || /^no models match|not chat-eligible/u.test(selected.error ?? "") ? 2 : 1;
@@ -771,6 +779,7 @@ async function runBootRuntime(
 		memoryWorkspaceRoot: memory.memoryWorkspaceRoot,
 		options,
 		persistSavedMutation: settings.persistSavedMutation,
+		projectKeymap: seams.projectKeymap,
 		providers,
 		reportSession: registry.reportSession,
 		resolveAdmissionAutonomy: autonomy.resolveAdmissionAutonomy,
@@ -779,7 +788,6 @@ async function runBootRuntime(
 		restoreResumedRoute: settings.restoreResumedRoute,
 		result: domains.result,
 		resumedSessionAtBoot: resumeState.resumedSessionAtBoot,
-		routeProvenance: settings.routeProvenance,
 		safety,
 		session: sessionStart.session,
 		sessionCodeConsent: extensionsBoot.sessionCodeConsent,
@@ -810,7 +818,7 @@ async function runBootRuntime(
 	cells.toolBootstrap = tools.toolBootstrap;
 
 	if (options.apiKey) {
-		const connection = resolveConnection(providers, settings.getCurrentSettings().chat.connection);
+		const connection = resolveConnection(providers, mainRoute(settings.getCurrentSettings())?.connection ?? null);
 		const runtime = connection ? providers.getRuntime(connection.runtime) : null;
 		if (!connection || !runtime) {
 			bootStderr("PanCode: --api-key supplied but no active orchestrator connection could be resolved; refusing.\n");
@@ -927,7 +935,6 @@ async function runBootRuntime(
 		replayCurrentSession: seams.replayCurrentSession,
 		resolveEffectiveAutonomy: autonomy.resolveEffectiveAutonomy,
 		resumedSessionAtBoot: resumeState.resumedSessionAtBoot,
-		routeProvenance: settings.routeProvenance,
 		runtimeHooks: extensionsBoot.runtimeHooks,
 		safety,
 		seedOutcomeFromSession: turnHooks.seedOutcomeFromSession,

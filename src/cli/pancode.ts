@@ -8,17 +8,15 @@ import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { initializePancodeHome } from "../core/init.js";
 import { consumeLauncherNotice } from "../core/launcher-notice.js";
-import { presetRoute } from "../core/presets.js";
 import type { RestartTarget } from "../core/restart-handoff.js";
 import { hasPendingRestartIntent } from "../core/restart-intent.js";
+import { applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { withRunOverrides } from "../core/run-overrides.js";
-import { presetLeaves } from "../core/session-routing.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
 import { readLayeredSettings, readStrictLayeredSettings, type SettingsOrigin } from "../core/settings-layers.js";
 import { consumeLauncherWindowMarker } from "../core/terminal-host.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import type { BootOptions } from "../entry/boot-options.js";
-import { applyRouteOverlay } from "../entry/route-overlay.js";
 import {
 	classifyDefaultConnection,
 	describeKeptChatRoute,
@@ -44,11 +42,12 @@ function terminalLeaseEligible(
 	return !options.headless && !options.acp && env.PANCODE_INTERACTIVE === "1";
 }
 
-/** Whether the user settings name a chat connection or a preset chat slot, read without creating or migrating the home. */
-function chatRouteChosen(preset: string | undefined): boolean {
+/** Whether the user settings name a main route (directly or via a route set), read without creating or migrating the home. */
+function chatRouteChosen(routeSet: string | undefined): boolean {
 	const { settings, issues } = validateSettingsFile();
-	const presets = { ...settings.presets, use: preset ?? settings.presets.use };
-	return issues.length > 0 || Boolean(settings.chat.connection) || presetRoute({ presets }, "chat") !== null;
+	if (issues.length > 0) return true;
+	const projected = routeSet === undefined ? settings : applyCallRoutes(settings, { routeSet });
+	return mainRoute(projected) !== null;
 }
 
 /** Whether effective settings turn the home screen off, read without creating or migrating the home. */
@@ -127,7 +126,7 @@ async function evaluateInteractiveRouteGate(
 	state: RouteGateState,
 ): Promise<number | null> {
 	const settings = state.startupSettings ?? readStartupSettings();
-	const routed = applyRouteOverlay(settings, options.route);
+	const routed = applyCallRoutes(settings, options.route);
 	let verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
 	// The first boot after an upgrade installs a component the new version needs instead of stopping on it,
 	// once per upgrade, unless updates are opted out or the install came from a bundle file.
@@ -183,7 +182,7 @@ async function evaluateInteractiveRouteGate(
 					rl.close();
 				}
 			},
-			options.route?.preset,
+			options.route?.routeSet,
 		);
 		if (adopted) {
 			state.startupSettings = adopted.settings;
@@ -204,10 +203,7 @@ async function evaluateInteractiveRouteGate(
 		if (configured !== 0) return configured;
 		state.setupRan = true;
 		state.startupSettings = readStartupSettings();
-		const configuredVerdict = classifyDefaultConnection(
-			presetLeaves(state.startupSettings),
-			deps.inspectRuntimeComponent,
-		);
+		const configuredVerdict = classifyDefaultConnection(state.startupSettings, deps.inspectRuntimeComponent);
 		if (configuredVerdict.kind !== "usable" && configuredVerdict.kind !== "missing-credential") {
 			process.stderr.write(`${describeVerdict(configuredVerdict)} Configuration did not complete; startup canceled.\n`);
 			return 2;
@@ -371,8 +367,8 @@ export async function runPancodeCommand(
 			deferWorkspaceCheck =
 				!deferHomeCheck &&
 				interactive &&
-				options.route?.connection === undefined &&
-				!chatRouteChosen(options.route?.preset);
+				options.route?.routes?.main === undefined &&
+				!chatRouteChosen(options.route?.routeSet);
 			if (!deferWorkspaceCheck && !deferHomeCheck) {
 				const { confirmStartupWorkspace } = await import("./workspace-check.js");
 				if (
@@ -468,7 +464,7 @@ export async function runPancodeCommand(
 	} else if (!options.headless && !options.acp) {
 		try {
 			const effective = readLayeredSettings(process.cwd()).settings;
-			const verdict = classifyDefaultConnection(applyRouteOverlay(effective, options.route), deps.inspectRuntimeComponent);
+			const verdict = classifyDefaultConnection(applyCallRoutes(effective, options.route), deps.inspectRuntimeComponent);
 			if (verdict.kind === "missing-component") {
 				process.stderr.write(`${describeVerdict(verdict)}\n`);
 			}
@@ -589,7 +585,7 @@ export async function runPancodeCommand(
 				// The layers the card just trusted can replace the user's connections; that notice was not printed untrusted.
 				const trustedSettings = readStartupSettings();
 				const trustedVerdict = classifyDefaultConnection(
-					applyRouteOverlay(trustedSettings, options.route),
+					applyCallRoutes(trustedSettings, options.route),
 					deps.inspectRuntimeComponent,
 				);
 				if (trustedVerdict.kind === "missing-component") {

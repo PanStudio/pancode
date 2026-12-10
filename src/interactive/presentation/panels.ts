@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { probedSandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained, yoloShellState } from "../../core/sandbox/main-session.js";
 import { sandboxOutcome } from "../../core/sandbox/status.js";
@@ -90,10 +91,11 @@ export function createPresentationPanels(scope: PresentationScope) {
 		...(deps.getContextState ? { getContextState: deps.getContextState } : {}),
 		getProjectPreload: (cwd) => {
 			const current = deps.getSettings?.();
+			const main = current ? mainRoute(current) : null;
 			const capabilities = resolveModelRuntimeCapabilitiesForProviders(
 				deps.providers,
-				current?.chat?.connection,
-				current?.chat?.model,
+				main?.connection,
+				main?.model,
 			)?.capabilities;
 			const preload = selectProjectPreload(renderEffectivePromptContext(cwd), capabilities?.tools ?? null, {
 				cwd,
@@ -219,13 +221,15 @@ export function createPresentationPanels(scope: PresentationScope) {
 	/** Route and asked level pairs a turn already ran under, so a level the route cannot honor is news once. */
 	const thinkingNotesDelivered = new Set<string>();
 	const thinkingNoteKey = (): string => {
-		const chat = deps.getSettings?.()?.chat;
-		return `${routeKey(chat?.connection, chat?.model)}#${chat?.thinkingLevel ?? "off"}`;
+		const settings = deps.getSettings?.();
+		const main = settings ? mainRoute(settings) : null;
+		return `${routeKey(main?.connection, main?.model)}#${main?.thinkingLevel ?? "off"}`;
 	};
 	const recordReasoningRoute = (event: ChatLoopEvent): void => {
 		if (event.type !== "thinking_delta" || event.delta.length === 0) return;
 		const current = deps.getSettings?.();
-		const key = routeKey(current?.chat?.connection, current?.chat?.model);
+		const main = current ? mainRoute(current) : null;
+		const key = routeKey(main?.connection, main?.model);
 		if (reasoningRoutes.has(key)) return;
 		reasoningRoutes.add(key);
 		deps.tui.requestRender();

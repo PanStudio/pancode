@@ -14,7 +14,7 @@ import {
 import type { FundingBinding, FundingPool } from "../core/funding-config.js";
 import { FUNDING_ID_PATTERN, FUNDING_PAYERS, FUNDING_PERIODS, isInstitutionalPool } from "../core/funding-config.js";
 import { resolvePackageRoot } from "../core/package-root.js";
-import { presetNames, sideRoute } from "../core/presets.js";
+import { agentsRoute, mainRoute, routeOf, targetWithDefaultModel } from "../core/route-layers.js";
 import { getAtPath } from "../core/session-routing.js";
 import { SHARED_SETTINGS_AREAS, type SharedSettingsAreaId, settingsPlacementForPath } from "../core/settings-areas.js";
 import { formatControlValue, orderSettingsEntries, type SettingControl } from "../core/settings-controls.js";
@@ -43,7 +43,6 @@ import { editSettings } from "./configure-editor.js";
 import { runInteropReview } from "./configure-interop.js";
 import { canRunOnboarding, runOnboardingWizard } from "./configure-onboarding.js";
 import { ConfigureNavigation, type ConfigurePrompts } from "./configure-prompts.js";
-import { assignConnection } from "./configure-routing.js";
 import { shortenPath } from "./install-presenter.js";
 
 /**
@@ -386,10 +385,11 @@ const CONTENT_PARTS = {
 	chatModel: {
 		fields: () => {
 			const settings = readSettings();
+			const main = mainRoute(settings);
 			return [
-				["Chat connection", settings.chat.connection ?? NONE],
-				["Chat model", settings.chat.model ?? "(connection default)"],
-				["Chat thinking", settings.chat.thinkingLevel],
+				["Main connection", main?.connection ?? NONE],
+				["Main model", main?.model ?? "(connection default)"],
+				["Main thinking", main?.thinkingLevel ?? "off"],
 				["Favorites", listOr(settings.chat.modelPicker.favorites)],
 				["Model cycle set", listOr(settings.chat.modelPicker.cycleSet)],
 				["Max output tokens", String(settings.chat.maxOutputTokens)],
@@ -399,26 +399,30 @@ const CONTENT_PARTS = {
 		actions: [
 			{
 				label: "Choose the chat model",
-				controlPath: "chat.connection",
-				hint: "select a connection, then a model PanCode can list for it",
-				run: async (io) => assignConnection(io, "chat"),
+				controlPath: "routes",
+				hint: "use `pancode routes set main <connection/model>` or `/routes`",
+				run: async (io) => {
+					io.warn("Manage model routes with `pancode routes` or `/routes`.");
+				},
 			},
 		],
 	},
 	workers: {
 		fields: () => {
 			const settings = readSettings();
+			const agents = agentsRoute(settings);
+			const activeSet = typeof settings.routes.use === "string" ? settings.routes.use : null;
 			return [
-				["Fleet connection", settings.fleet.default.connection ?? NONE],
-				["Fleet model", settings.fleet.default.model ?? "(connection default)"],
-				["Fleet thinking", settings.fleet.default.thinkingLevel],
+				["Agents connection", agents.target?.connection ?? NONE],
+				["Agents model", agents.target?.model ?? "(connection default)"],
+				["Agents thinking", agents.target?.thinkingLevel ?? "off"],
 				["Concurrency limit", concurrencyLabel(settings.fleet.concurrency)],
 				["Max retries", String(settings.fleet.retry.maxRetries)],
 				["Tool calls per run", String(settings.fleet.limits.toolCallsPerRun)],
 				["Run timeout", `${settings.fleet.limits.internalRunTimeoutMs / 1000}s`],
 				[
-					"Presets",
-					listOr(presetNames(settings).map((name) => (name === settings.presets.use ? `${name} (active)` : name))),
+					"Route sets",
+					listOr(Object.keys(settings.routeSets).map((name) => (name === activeSet ? `${name} (active)` : name))),
 				],
 				["Remote hosts", listOr(settings.fleet.hosts.map((host) => host.id))],
 			];
@@ -426,16 +430,20 @@ const CONTENT_PARTS = {
 		actions: [
 			{
 				label: "Choose the default fleet model",
-				controlPath: "fleet.default.connection",
-				hint: "select a connection, then a model PanCode can list for it",
-				run: async (io) => assignConnection(io, "fleet"),
+				controlPath: "routes",
+				hint: "use `pancode routes set agents <connection/model>` or `/routes`",
+				run: async (io) => {
+					io.warn("Manage agent routes with `pancode routes` or `/routes`.");
+				},
 			},
 		],
 	},
 	context: {
 		fields: () => {
 			const settings = readSettings();
-			const memoryRoute = sideRoute(settings, "memory");
+			const memFirst = routeOf(settings, "memory").targets[0];
+			const memTarget = memFirst ? targetWithDefaultModel(settings, memFirst) : null;
+			const main = mainRoute(settings);
 			return [
 				["Auto-compaction", onOff(settings.context.compaction.auto)],
 				["Compaction threshold", String(settings.context.compaction.threshold)],
@@ -443,17 +451,19 @@ const CONTENT_PARTS = {
 				["Tool result cap (bytes)", String(settings.context.toolResultMaxBytes)],
 				[
 					"Memory connection",
-					`${memoryRoute.source === "chat" ? "Chat route (preset sets no memory slot): " : ""}${memoryRoute.connection ?? "(unset)"}`,
+					memTarget ? memTarget.connection : `Main route (no memory route set): ${main?.connection ?? "(unset)"}`,
 				],
-				["Memory model", memoryRoute.model ?? "(unset)"],
+				["Memory model", memTarget?.model ?? main?.model ?? "(unset)"],
 				["Proactive memory", onOff(settings.context.memory.enabled)],
 			];
 		},
 		actions: [
 			{
 				label: "Choose the proactive-memory model",
-				hint: "writes the active preset's memory slot; unset, memory uses the chat route",
-				run: async (io) => assignConnection(io, "memory"),
+				hint: "use `pancode routes set memory <connection/model>` or `/routes`",
+				run: async (io) => {
+					io.warn("Manage memory routes with `pancode routes` or `/routes`.");
+				},
 			},
 		],
 	},
@@ -796,10 +806,6 @@ function areaContent(area: SharedSettingsAreaId): Pick<SectionSpec, "fields" | "
 }
 
 const GUIDED_CONTROL_PATHS = new Set([
-	"chat.connection",
-	"chat.model",
-	"fleet.default.connection",
-	"fleet.default.model",
 	"safety.autonomy",
 	"fleet.permissions.mode",
 	"safety.limits.sessionCostUsd",

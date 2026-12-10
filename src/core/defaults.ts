@@ -15,7 +15,7 @@ import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js
 import { DEFAULT_FRAME_RATE } from "./frame-clock.js";
 import type { FundingDefinitions } from "./funding-config.js";
 import type { ModelTier } from "./model-tier.js";
-import type { PresetSettings } from "./presets.js";
+import type { RouteSetsRaw, RouteTableRaw } from "./route-layers.js";
 import type {
 	EgressMode,
 	EgressPresetName,
@@ -30,15 +30,8 @@ import type { TelemetrySettings } from "./telemetry/capture.js";
 import { ROUTING_POSTURES, type RoutingPosture } from "./telemetry/run-vocabulary.js";
 import { DEFAULT_OPTION_AS_ALT, type OptionAsAlt } from "./views/keyboard-actions.js";
 import { RUN_ROLES, type RunRole } from "./views/run-roles.js";
-import type { ThinkingLevel } from "./views/thinking-levels.js";
 
 export { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
-
-interface RouteConnection {
-	connection: string | null;
-	model: string | null;
-	thinkingLevel: ThinkingLevel;
-}
 
 export const COUNCIL_MEMBER_LABEL_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
 export const THEME_NAMED_COLORS = [
@@ -59,9 +52,7 @@ export const THEME_NAMED_COLORS = [
 type ThemeNamedColor = (typeof THEME_NAMED_COLORS)[number];
 interface WorkerRosterMember {
 	label: string;
-	connection: string;
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
+	route: string | string[];
 	color?: ThemeNamedColor | string;
 	/** Agent recipe id this member runs as; a council run checks it against the installed agents. */
 	agent?: string;
@@ -74,8 +65,6 @@ export type WorkerRosters = Record<string, { members: WorkerRosterMember[] }>;
  * every question of an ask in one schema-bound request.
  */
 type SystemOneEngineKind = "systemone" | "llm";
-/** One route name, an ordered list, `off` or null. A later settings layer's list replaces the earlier one. */
-export type SystemOneUse = string | string[] | null;
 
 export interface SystemOneEngineSettings {
 	kind: SystemOneEngineKind;
@@ -92,11 +81,6 @@ export interface SystemOneEngineSettings {
 }
 
 interface SystemOneSettings {
-	/**
-	 * The opt-in: an ordered list of routes, each `jev`, `memory`, `main`, a declared engine or a connection.
-	 * Unset and `off` send nothing, and a route nobody named is never used. Applies on the next start.
-	 */
-	use: SystemOneUse;
 	engines: Record<string, SystemOneEngineSettings>;
 }
 
@@ -156,7 +140,6 @@ interface FleetHistorySettings {
 }
 
 interface FleetRouteSettings {
-	default: RouteConnection;
 	rosters: WorkerRosters;
 }
 
@@ -465,19 +448,6 @@ export interface DelegationAgentConfig {
 	 * unless the operator opts this agent into the bounded projection.
 	 */
 	projectContext?: "none" | "bounded";
-	/**
-	 * Agent roles this peer runs when a dispatch of that role names no native
-	 * route and the active preset pins to no slot, keyed by agent id, each with an
-	 * optional default model and thinking level the request may still override.
-	 * On an Antigravity (`agy acp`) entry a role that the active preset also pins
-	 * is refused before launch rather than silently run natively.
-	 */
-	roles?: Record<string, DelegationRoleRoute>;
-}
-
-export interface DelegationRoleRoute {
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
 }
 
 interface DelegationDefaults {
@@ -589,8 +559,6 @@ interface FleetWorktreesSettings {
 }
 
 export interface FleetSettings extends FleetRouteSettings {
-	/** Standing worker host preference; null leaves unpinned work local and permits a session question. */
-	defaultHost: string | null;
 	/** Experimental worker prewarm. After a turn reading predicts a dispatch, the `workerPrepare` site is asked which recipe it would name first, and only a measured build's answer starts a worker; off by default. */
 	hosts: FleetHostSettings[];
 	adaptiveRouting: RoutingActivationSettings;
@@ -647,7 +615,7 @@ interface SteeringSettings {
 	triage: SteeringTriageSettings;
 }
 
-interface ChatSettings extends RouteConnection {
+interface ChatSettings {
 	modelPicker: ModelSelectorSettings;
 	maxOutputTokens: number;
 	prewarm: boolean;
@@ -738,8 +706,6 @@ export type SemanticModality = (typeof SEMANTIC_MODALITIES)[number];
 /** The optional local semantic index and its explicit ingestion roots. */
 interface SemanticSettings {
 	enabled: boolean;
-	connection: string | null;
-	model: string | null;
 	assetIdentity: string | null;
 	projectorIdentity: string | null;
 	canaryFingerprint: string | null;
@@ -986,11 +952,9 @@ export const DEFAULT_SETTINGS = {
 	version: 2 as const,
 	connections: [] as ConnectionDescriptor[],
 	funding: {} as FundingDefinitions,
-	presets: { use: null } as PresetSettings,
+	routes: {} as RouteTableRaw,
+	routeSets: {} as RouteSetsRaw,
 	chat: {
-		connection: null as string | null,
-		model: null as string | null,
-		thinkingLevel: "low" as ThinkingLevel,
 		modelPicker: {
 			cycleSet: [] as string[],
 			favorites: [] as string[],
@@ -1019,12 +983,6 @@ export const DEFAULT_SETTINGS = {
 		} as SteeringSettings,
 	} as ChatSettings,
 	fleet: {
-		defaultHost: null as string | null,
-		default: {
-			connection: null as string | null,
-			model: null as string | null,
-			thinkingLevel: "off" as ThinkingLevel,
-		} as RouteConnection,
 		rosters: {} as WorkerRosters,
 		/**
 		 * Experimental. With the `workerPrepare` site bound, a measured pick of the
@@ -1081,8 +1039,6 @@ export const DEFAULT_SETTINGS = {
 		} as MemorySettings,
 		semantic: {
 			enabled: false,
-			connection: null,
-			model: null,
 			assetIdentity: null,
 			projectorIdentity: null,
 			canaryFingerprint: null,
@@ -1092,7 +1048,6 @@ export const DEFAULT_SETTINGS = {
 		} as SemanticSettings,
 	} as ContextSettings,
 	systemOne: {
-		use: null,
 		engines: {},
 	} as SystemOneSettings,
 	safety: {

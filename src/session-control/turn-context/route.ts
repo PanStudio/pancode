@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
-import { sideRoute } from "../../core/presets.js";
+import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import { foldTriggerReserve } from "../../domains/context/fold/pressure.js";
 import { livePrefixSummaryRoom } from "../../domains/memory/compaction/compact.js";
 import { compactionBudget } from "../../domains/providers/catalog.js";
@@ -28,13 +28,14 @@ import type { TurnContextScope } from "./scope.js";
 export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "state">) {
 	const resolveConnectionWithoutRuntime = (): ResolvedRuntimeConnection | null => {
 		const settings = shared.deps.getSettings();
-		const connectionId = settings.chat?.connection?.trim();
-		const wireModelId = settings.chat?.model?.trim();
+		const main = mainRoute(settings);
+		const connectionId = main?.connection.trim();
+		const wireModelId = main?.model?.trim();
 		if (!connectionId || !wireModelId) return null;
 		const resolved = resolveRuntimeConnection(shared.deps.providers, {
 			connectionId,
 			wireModelId,
-			requestedThinkingLevel: settings.chat?.thinkingLevel ?? "off",
+			requestedThinkingLevel: main?.thinkingLevel ?? "off",
 			use: "orchestrator",
 			requireTools: false,
 			requireOutputBudget: true,
@@ -69,23 +70,21 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 	 * the route changed. A turn in flight stays on the route it started with.
 	 */
 	const routeSuperseded = (connectionId: string | null | undefined, modelId: string | null | undefined): boolean => {
-		const route = shared.deps.getSettings().chat;
-		const connection = route?.connection?.trim();
-		const model = route?.model?.trim();
+		const main = mainRoute(shared.deps.getSettings());
+		const connection = main?.connection.trim();
+		const model = main?.model?.trim();
 		if (!connection || !model || shared.state.streaming || shared.deps.isTurnActive?.() === true) return false;
 		return connectionId !== connection || modelId !== model;
 	};
 
-	/** Whether the compaction summary is written on the chat route, as it is unless the preset's compaction slot names another. */
+	/** Whether the compaction summary is written on the main route. */
 	const summaryOnChatRoute = (
 		agentRuntime: CompactionRouteView,
-		settings: Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections">>,
+		settings: Readonly<Pick<PancodeSettings, "routes" | "routeSets" | "connections">>,
 	): boolean => {
-		const route = sideRoute(settings, "compaction");
-		return (
-			route.source === "chat" ||
-			(route.connection === agentRuntime.connectionId && route.model === agentRuntime.wireModelId)
-		);
+		const first = routeOf(settings, "compaction").targets[0];
+		const route = first ? targetWithDefaultModel(settings, first) : null;
+		return route === null || (route.connection === agentRuntime.connectionId && route.model === agentRuntime.wireModelId);
 	};
 
 	/**
@@ -94,7 +93,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 	 */
 	const livePrefixRoom = (
 		agentRuntime: AgentRuntime,
-		settings: Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections">>,
+		settings: Readonly<Pick<PancodeSettings, "routes" | "routeSets" | "connections">>,
 	): number | null => {
 		const model = agentRuntime.agent.state.model;
 		const last = shared.state.lastMainRequest;

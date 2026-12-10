@@ -6,6 +6,7 @@
  */
 
 import type { PancodeSettings } from "../core/config.js";
+import { applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { sandboxAvailability } from "../core/sandbox/availability.js";
 import { ALL_TOOL_NAMES } from "../core/tool-names.js";
 import { type TurnConstraints, turnAllowsTool, turnDelegatesTool } from "../core/turn-constraints.js";
@@ -53,11 +54,18 @@ export function buildRunPlan(
 	const requested = requestedRunLimits(parsed);
 	const limits = runLimitsV2(requested);
 	const answers = parsed.answersFile !== undefined;
+	const routed = applyCallRoutes(settings, {
+		...(parsed.routes !== undefined ? { routes: parsed.routes } : {}),
+		...(parsed.routeSet !== undefined ? { routeSet: parsed.routeSet } : {}),
+		...(parsed.model !== undefined ? { model: parsed.model } : {}),
+		...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
+	});
+	const main = mainRoute(routed);
 	return {
 		route: {
-			connection: parsed.connection ?? settings.chat.connection ?? null,
-			model: parsed.model ?? (parsed.connection === undefined ? (settings.chat.model ?? null) : null),
-			thinking: parsed.thinking ?? settings.chat.thinkingLevel,
+			connection: main?.connection ?? null,
+			model: main?.model ?? null,
+			thinking: main?.thinkingLevel ?? "off",
 		},
 		autonomy: parsed.autonomy ?? settings.safety.autonomy,
 		readOnly: parsed.readOnly,

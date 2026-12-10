@@ -3,7 +3,7 @@
 
 import { deepStrictEqual, doesNotMatch, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -16,15 +16,12 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { ExtensionHookEvent } from "@pancode/sdk/extension";
 import { Type } from "typebox";
 import { getGlobalDispatcher, setGlobalDispatcher } from "undici";
-import type { PancodeSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { ModelRunInfo } from "../../src/core/model-tier.js";
 import { defaultModelTier, runtimeModelInfo, snapshotModelInfo } from "../../src/core/model-tier.js";
-import type { PresetBody } from "../../src/core/presets.js";
-import { AGENT_SLOTS } from "../../src/core/presets.js";
 import { installProxyFromEnv, proxyEnvSummary, proxyForUrl } from "../../src/core/proxy-env.js";
-import type { SettingsRuntimeFacts } from "../../src/core/settings-controls.js";
-import { applyControlValue } from "../../src/core/settings-controls.js";
+import { protectedResidencyModels } from "../../src/core/residency-protection.js";
+import { formatRouteTarget } from "../../src/core/routes.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
@@ -51,26 +48,23 @@ import type { MiddlewareHookInput } from "../../src/domains/middleware/index.js"
 import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
-import type {
-	CrossSubscriptionProposal,
-	PanCodeRoleId,
-	RoleAssignment,
-	SettingsLeafChange,
-	SubscriptionConnectionInput,
-	SubscriptionRoleMap,
-	SubscriptionVendor,
-} from "../../src/domains/providers/model-role-map.js";
+import type { SubscriptionVendor } from "../../src/domains/providers/model-role-map.js";
 import {
-	buildRoleMapSettingsDiff,
 	classifyModelId,
 	listTierModels,
-	PANCODE_ROLE_DEFINITIONS,
-	resolveSubscriptionRoleMap,
 	SUBSCRIPTION_MODEL_INDEX,
 	SUBSCRIPTION_MODEL_INDEX_DATE,
 	SUBSCRIPTION_VENDORS,
 	subscriptionVendorForRuntime,
 } from "../../src/domains/providers/model-role-map.js";
+import {
+	defaultRoutes,
+	findSingleModelSwapWarnings,
+	ROLE_WANT_TO_MODEL_TIER,
+	type RouteInventory,
+	type RouteInventoryConnection,
+	type RouteInventoryModel,
+} from "../../src/domains/providers/route-defaults.js";
 import { resolveRuntimeConnection, runtimeConnectionSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
 import { cleanupEngineSessionResources, streamSimple } from "../../src/engine/ai.js";
@@ -103,58 +97,7 @@ import { forkedContext, isolateDispatchState, makeDispatchBundle, restoreDispatc
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
-describe("model role map", () => {
-	const RUNTIME_FACTS: SettingsRuntimeFacts = {
-		localNative: () => false,
-		workerOnly: (runtimeId) => ["claude-code", "claude-sdk", "codex-cli", "opencode-cli", "pi-cli"].includes(runtimeId),
-	};
-
-	function seat(
-		connectionId: string,
-		vendor: SubscriptionVendor,
-		extra: Partial<Omit<SubscriptionConnectionInput, "connectionId" | "vendor">> = {},
-	): SubscriptionConnectionInput {
-		return { connectionId, vendor, ...extra };
-	}
-
-	const CLAUDE_MAX = seat("claude-max", "claude", { runtimeId: "anthropic-max", tier: "max-5x" });
-	const CODEX_PLUS = seat("codex-plus", "codex", { runtimeId: "openai-codex", tier: "plus" });
-	const COPILOT_FREE = seat("copilot-free", "copilot", { runtimeId: "copilot-sdk", tier: "free" });
-
-	function settingsWithConnections(connections: PancodeSettings["connections"]): PancodeSettings {
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.connections = connections;
-		return settings;
-	}
-
-	function applyAndValidate(current: PancodeSettings, changes: ReadonlyArray<SettingsLeafChange>): PancodeSettings {
-		const applied = structuredClone(current);
-		for (const change of changes) applyControlValue(applied, change.path, change.value, RUNTIME_FACTS);
-		deepStrictEqual(validateSettings(JSON.parse(JSON.stringify(applied))).issues, []);
-		return applied;
-	}
-
-	function expectExactModels(plan: SubscriptionRoleMap, expected: Readonly<Record<PanCodeRoleId, string>>): void {
-		for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
-			const assignment = plan.roles[roleDef.id];
-			strictEqual(assignment.resolution, "exact", `${roleDef.id} should resolve exact`);
-			strictEqual(assignment.assigned.modelId, expected[roleDef.id], `${roleDef.id} model`);
-		}
-	}
-
-	function expectProposal(
-		assignment: RoleAssignment,
-		connectionId: string,
-		modelId?: string,
-		matchKind?: CrossSubscriptionProposal["matchKind"],
-	): void {
-		strictEqual(assignment.resolution, "cross-subscription-proposal");
-		strictEqual(assignment.assigned, null);
-		strictEqual(assignment.proposal.connectionId, connectionId);
-		if (modelId !== undefined) strictEqual(assignment.proposal.modelId, modelId);
-		if (matchKind !== undefined) strictEqual(assignment.proposal.matchKind, matchKind);
-	}
-
+describe("model role map and default routes", () => {
 	describe("subscription model index and classification", () => {
 		it("ships dated vendor tables with source URLs, CLI discovery notes, and all 16 built-in agents", () => {
 			ok(/^\d{4}-\d{2}-\d{2}$/u.test(SUBSCRIPTION_MODEL_INDEX_DATE));
@@ -165,12 +108,6 @@ describe("model role map", () => {
 				strictEqual(entry.cliModelDiscovery.nonInteractiveCommand, vendor === "antigravity" ? "agy models" : null);
 			}
 			strictEqual(SUBSCRIPTION_MODEL_INDEX.antigravity.eligibility, "fleet-workers");
-
-			const builtinAgents = readdirSync(path.join(process.cwd(), "src/domains/agents/builtins"))
-				.filter((name) => name.endsWith(".md"))
-				.map((name) => name.slice(0, -".md".length))
-				.sort();
-			deepStrictEqual(Object.keys(AGENT_SLOTS).sort(), builtinAgents);
 		});
 
 		it("maps subscription runtimes and filters usage-credit and admin-opt-in models cleanly", () => {
@@ -188,7 +125,7 @@ describe("model role map", () => {
 			];
 			for (const [runtimeId, expected] of runtimeCases) strictEqual(subscriptionVendorForRuntime(runtimeId), expected);
 
-			ok(!listTierModels("claude", "pro").some((m) => m.classes.includes("fable-class")));
+			ok(!listTierModels("claude", "pro").some((m) => m.line === "fable"));
 			ok(listTierModels("claude", "pro", { includeUsageCreditModels: true }).some((m) => m.id === "claude-fable-5-2"));
 
 			const codexEnt = listTierModels("codex", "enterprise");
@@ -201,13 +138,9 @@ describe("model role map", () => {
 
 			deepStrictEqual(listTierModels("claude", "unknown-tier"), []);
 			deepStrictEqual(listTierModels("claude", "constructor"), []);
-			strictEqual(
-				resolveSubscriptionRoleMap({ primary: seat("x", "claude", { tier: "unknown-tier" }) }).inventorySource,
-				"none",
-			);
 		});
 
-		it("classifies known, dotted, hyphenated, dated, and dual-class model ids without misreading dates", () => {
+		it("classifies known, dotted, hyphenated, dated, and alias model ids into ModelTier without misreading dates", () => {
 			const neon = classifyModelId("gemini-4-neon", "copilot");
 			const fable = classifyModelId("claude-fable-5.2", "copilot");
 			const claudeDated = classifyModelId("claude-opus-5-20261101", "claude");
@@ -220,13 +153,13 @@ describe("model role map", () => {
 			ok(neon && fable && claudeDated && claudeBase && claudeNewer && bracket && alias && legacy && codexMini);
 
 			strictEqual(neon.family, "google");
-			deepStrictEqual(neon.classes, ["opus-class", "sonnet-class"]);
+			strictEqual(neon.tier, "frontier");
 			strictEqual(fable.family, "anthropic");
-			deepStrictEqual(fable.classes, ["fable-class"]);
+			strictEqual(fable.tier, "frontier");
 			ok(claudeNewer.rank > bracket.rank && bracket.rank > claudeBase.rank);
 			ok(claudeBase.rank > claudeDated.rank && claudeDated.rank > alias.rank);
-			deepStrictEqual(legacy.classes, ["sonnet-class"]);
-			deepStrictEqual(codexMini.classes, ["haiku-class"]);
+			strictEqual(legacy.tier, "standard");
+			strictEqual(codexMini.tier, "small");
 
 			for (const bad of ["claude-opus-5-5:free", "gpt-6-luna trailing garbage", "auto", "grok-4.7", "kimi-k3"]) {
 				strictEqual(classifyModelId(bad, "copilot"), null);
@@ -234,393 +167,200 @@ describe("model role map", () => {
 		});
 	});
 
-	describe("subscription role resolver", () => {
-		it("assigns full Anthropic, GPT, and Gemini family mappings with Neon covering both opus-class and sonnet-class", () => {
-			const cases = [
-				{
-					primary: CLAUDE_MAX,
-					family: "anthropic" as const,
-					models: {
-						"panos-chat": "claude-opus-5-5",
-						"critical-verdicts": "claude-opus-5-5",
-						"harness-mechanics": "claude-haiku-5-5",
-						memory: "claude-haiku-5-5",
-						"portable-compaction": "claude-haiku-5-5",
-						workers: "claude-sonnet-5-5",
-						architect: "claude-fable-5-2",
-					},
-				},
-				{
-					primary: CODEX_PLUS,
-					family: "openai" as const,
-					models: {
-						"panos-chat": "gpt-6.2-sol",
-						"critical-verdicts": "gpt-6.2-sol",
-						"harness-mechanics": "gpt-6-luna",
-						memory: "gpt-6-luna",
-						"portable-compaction": "gpt-6-luna",
-						workers: "gpt-6.1-terra",
-						architect: "gpt-6.2-astra",
-					},
-				},
-				{
-					primary: seat("copilot", "copilot", { runtimeId: "copilot-sdk", tier: "pro-plus", preferredFamily: "google" }),
-					family: "google" as const,
-					models: {
-						"panos-chat": "gemini-4-neon",
-						"critical-verdicts": "gemini-4-neon",
-						workers: "gemini-4-neon",
-						"harness-mechanics": "gemini-4-hydrogen",
-						memory: "gemini-4-hydrogen",
-						"portable-compaction": "gemini-4-hydrogen",
-						architect: "gemini-4-carbon",
-					},
-				},
-			];
-			for (const { primary, family, models } of cases) {
-				const plan = resolveSubscriptionRoleMap({ primary });
-				strictEqual(plan.preferredFamily, family);
-				strictEqual(plan.inventorySource, "tier-index");
-				expectExactModels(plan, models);
-			}
+	it("defaultRoutes covers rules a-g, single-model swap warnings, and protectedResidencyModels", () => {
+		deepStrictEqual(ROLE_WANT_TO_MODEL_TIER, { fast: "small", balanced: "standard", deep: "frontier" });
+		const model = (
+			id: string,
+			tier: RouteInventoryModel["tier"],
+			lineage: RouteInventoryModel["lineage"],
+			extra: Partial<RouteInventoryModel> = {},
+		): RouteInventoryModel => ({
+			id,
+			tier,
+			lineage,
+			verbs: ["chat"],
+			tools: true,
+			images: false,
+			endpoint: null,
+			singleModelEndpoint: false,
+			residency: "unknown",
+			...extra,
 		});
-
-		it("falls back within the same family on Copilot Pro when Opus and Fable are unavailable", () => {
-			const plan = resolveSubscriptionRoleMap({
-				primary: seat("copilot-pro", "copilot", { runtimeId: "copilot-sdk", tier: "pro", preferredFamily: "anthropic" }),
-				// Even with Claude Max connected, same-family fallback on the Copilot seat runs first.
-				otherConnections: [CLAUDE_MAX],
-			});
-			for (const role of ["panos-chat", "critical-verdicts", "architect"] as const) {
-				const a = plan.roles[role];
-				strictEqual(a.resolution, "same-family-fallback");
-				strictEqual(a.assigned.connectionId, "copilot-pro");
-				strictEqual(a.assigned.modelId, "claude-sonnet-5.5");
-				strictEqual(a.assigned.assignedClass, "sonnet-class");
-			}
-			strictEqual(plan.roles.workers.resolution, "exact");
-			strictEqual(plan.roles.workers.assigned?.modelId, "claude-sonnet-5.5");
-			strictEqual(plan.roles.memory.resolution, "exact");
-			strictEqual(plan.roles.memory.assigned?.modelId, "claude-haiku-5.5");
+		const conn = (
+			id: string,
+			models: RouteInventoryModel[],
+			extra: Partial<RouteInventoryConnection> = {},
+		): RouteInventoryConnection => ({
+			id,
+			runtimeId: "anthropic-max",
+			runtimeTier: "cloud",
+			pricing: "flat-rate",
+			chatEligible: true,
+			agentEligible: true,
+			available: true,
+			verbs: ["chat"],
+			models,
+			...extra,
 		});
+		const first = (res: ReturnType<typeof defaultRoutes>, role: string): string | null => {
+			const t = res.table.routes[role]?.to[0];
+			return t === undefined ? null : t === "main" ? "main" : formatRouteTarget(t);
+		};
 
-		it("handles usage-credit, admin-opt-in, and CLI-reported overrides across Claude Pro, Codex Enterprise, and Copilot Business", () => {
-			const claudePro = seat("claude-pro", "claude", { runtimeId: "anthropic-max", tier: "pro" });
-			const proDefault = resolveSubscriptionRoleMap({ primary: claudePro });
-			strictEqual(proDefault.roles.architect.resolution, "same-family-fallback");
-			strictEqual(proDefault.roles.architect.assigned?.modelId, "claude-opus-5-5");
+		// Rules a, b, d: local mini + dynamo single-model endpoints; shares already-loaded Dynamo model and never defaults main.
+		const localInv: RouteInventory = {
+			connections: [
+				conn(
+					"litellm",
+					[
+						model("mini/qwen4-35b-a3b", "standard", "alibaba", {
+							endpoint: "http://192.168.86.141:8000",
+							singleModelEndpoint: true,
+							residency: "loaded",
+							images: true,
+						}),
+						model("dynamo/nemotron-30b", "standard", "nvidia", {
+							endpoint: "http://192.168.86.143:1234",
+							singleModelEndpoint: true,
+							residency: "loaded",
+						}),
+						model("dynamo/inkling-2-mini", "small", "unknown", {
+							endpoint: "http://192.168.86.143:1234",
+							singleModelEndpoint: true,
+							residency: "unloaded",
+						}),
+					],
+					{ runtimeId: "litellm", runtimeTier: "protocol" },
+				),
+			],
+		};
+		const localMain = { connection: "litellm", model: "mini/qwen4-35b-a3b", thinkingLevel: null };
+		const localRes = defaultRoutes(localInv, localMain);
+		strictEqual(first(localRes, "main"), null);
+		for (const role of ["side", "agents.fast", "agents.balanced", "agents.deep"]) {
+			strictEqual(first(localRes, role), "litellm/dynamo/nemotron-30b", role);
+			ok(localRes.reasons[role]?.includes("already loaded"));
+		}
+		deepStrictEqual(defaultRoutes(localInv, localMain), localRes);
+		// Rule a when main is unset: main stays unrouted.
+		ok(defaultRoutes(localInv, null).unrouted.some((u) => u.role === "main"));
 
-			const proCredits = resolveSubscriptionRoleMap({ primary: { ...claudePro, includeUsageCreditModels: true } });
-			strictEqual(proCredits.roles.architect.resolution, "exact");
-			strictEqual(proCredits.roles.architect.assigned?.modelId, "claude-fable-5-2");
+		// Rules c, e: single Claude subscription steps down from Opus main -> Sonnet balanced, Haiku fast.
+		const claudeConn = conn(
+			"claude",
+			[
+				model("claude-opus-5-5", "frontier", "anthropic", { images: true }),
+				model("claude-opus-5", "frontier", "anthropic", { images: true }),
+				model("claude-sonnet-5-5", "standard", "anthropic", { images: true }),
+				model("claude-haiku-5-5", "small", "anthropic", { images: true }),
+			],
+			{ subscriptionVendor: "claude" },
+		);
+		const singleSub = defaultRoutes(
+			{ connections: [claudeConn] },
+			{ connection: "claude", model: "claude-opus-5-5", thinkingLevel: null },
+		);
+		strictEqual(first(singleSub, "side"), "claude/claude-haiku-5-5");
+		strictEqual(first(singleSub, "agents.fast"), "claude/claude-haiku-5-5");
+		strictEqual(first(singleSub, "agents.balanced"), "claude/claude-sonnet-5-5");
+		strictEqual(first(singleSub, "agents.deep"), "claude/claude-sonnet-5-5");
 
-			const codexEnt = seat("codex-ent", "codex", { runtimeId: "openai-codex", tier: "enterprise" });
-			const entDefault = resolveSubscriptionRoleMap({ primary: codexEnt });
-			strictEqual(entDefault.roles["panos-chat"].resolution, "exact");
-			strictEqual(entDefault.roles["panos-chat"].assigned?.modelId, "gpt-6-sol");
-			strictEqual(entDefault.roles.architect.resolution, "same-family-fallback");
-			strictEqual(entDefault.roles.architect.assigned?.modelId, "gpt-6-sol");
+		// Rule f (flat-rate): dual flat-rate Claude + Codex gives verification agents an independent lineage.
+		const codexConn = conn(
+			"codex",
+			[
+				model("gpt-6.2-sol", "frontier", "openai"),
+				model("gpt-6.1-terra", "standard", "openai"),
+				model("gpt-6-luna", "small", "openai"),
+			],
+			{ runtimeId: "openai-codex", subscriptionVendor: "codex" },
+		);
+		const dualFlat = defaultRoutes(
+			{ connections: [claudeConn, codexConn] },
+			{ connection: "claude", model: "claude-opus-5-5", thinkingLevel: null },
+		);
+		strictEqual(first(dualFlat, "agents.balanced"), "codex/gpt-6.1-terra");
+		strictEqual(first(dualFlat, "reviewer"), "claude/claude-sonnet-5-5");
+		strictEqual(first(dualFlat, "verifier"), "claude/claude-haiku-5-5");
+		strictEqual(dualFlat.proposals.length, 0);
 
-			const entCli = resolveSubscriptionRoleMap({
-				primary: { ...codexEnt, reportedModels: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"] },
-			});
-			strictEqual(entCli.inventorySource, "cli-reported");
-			strictEqual(entCli.roles["panos-chat"].assigned?.modelId, "gpt-6.2-sol");
-			strictEqual(entCli.roles.architect.resolution, "exact");
-			strictEqual(entCli.roles.architect.assigned?.modelId, "gpt-6.2-astra");
+		// Rule f (metered): metered OpenAI beside flat-rate Claude yields proposals only, never auto-applied entries.
+		const meteredOpenAi = conn(
+			"openai",
+			[model("gpt-5.6-terra", "standard", "openai"), model("gpt-5.6-luna", "small", "openai")],
+			{ runtimeId: "openai", pricing: "metered" },
+		);
+		const meteredRes = defaultRoutes(
+			{ connections: [claudeConn, meteredOpenAi] },
+			{ connection: "claude", model: "claude-opus-5-5", thinkingLevel: null },
+		);
+		strictEqual(first(meteredRes, "reviewer"), null);
+		deepStrictEqual(
+			meteredRes.proposals.map((p) => `${p.role}=${formatRouteTarget(p.target)}`),
+			["debugger=openai/gpt-5.6-terra", "reviewer=openai/gpt-5.6-terra", "verifier=openai/gpt-5.6-luna"],
+		);
 
-			const biz = seat("copilot-biz", "copilot", {
-				runtimeId: "copilot-sdk",
-				tier: "business",
-				preferredFamily: "anthropic",
-			});
-			const bizDefault = resolveSubscriptionRoleMap({ primary: biz });
-			strictEqual(bizDefault.roles["panos-chat"].resolution, "exact");
-			strictEqual(bizDefault.roles["panos-chat"].assigned?.modelId, "claude-opus-5.5");
-			strictEqual(bizDefault.roles.architect.resolution, "same-family-fallback");
-			strictEqual(bizDefault.roles.architect.assigned?.modelId, "claude-opus-5.5");
-
-			const bizAdmin = resolveSubscriptionRoleMap({ primary: { ...biz, includeAdminOptInModels: true } });
-			strictEqual(bizAdmin.roles.architect.resolution, "exact");
-			strictEqual(bizAdmin.roles.architect.assigned?.modelId, "claude-fable-5.2");
-		});
-
-		it("handles missing haiku-class, missing sonnet-class, single-model seats, and inferred multi-family preference", () => {
-			const noHaiku = resolveSubscriptionRoleMap({
-				primary: seat("claude-r", "claude", { reportedModels: ["claude-opus-5-5", "claude-sonnet-5-5"] }),
-			});
-			for (const role of ["memory", "portable-compaction", "harness-mechanics"] as const) {
-				strictEqual(noHaiku.roles[role].resolution, "same-family-fallback");
-				strictEqual(noHaiku.roles[role].assigned?.modelId, "claude-sonnet-5-5");
-			}
-
-			const noTerra = resolveSubscriptionRoleMap({
-				primary: seat("codex-r", "codex", { reportedModels: ["gpt-6.2-sol", "gpt-6-luna"] }),
-			});
-			for (const role of ["workers", "architect"] as const) {
-				strictEqual(noTerra.roles[role].resolution, "same-family-fallback");
-				strictEqual(noTerra.roles[role].assigned?.modelId, "gpt-6.2-sol");
-			}
-
-			const lunaOnly = resolveSubscriptionRoleMap({ primary: seat("codex-free", "codex", { tier: "free" }) });
-			strictEqual(lunaOnly.roles.memory.resolution, "exact");
-			strictEqual(lunaOnly.roles.memory.assigned?.modelId, "gpt-6-luna");
-			for (const role of ["panos-chat", "architect"] as const) {
-				strictEqual(lunaOnly.roles[role].resolution, "same-family-fallback");
-				strictEqual(lunaOnly.roles[role].assigned?.modelId, "gpt-6-luna");
-			}
-
-			const inferredOpenAi = resolveSubscriptionRoleMap({
-				primary: seat("copilot-openai", "copilot", {
-					runtimeId: "copilot-sdk",
-					reportedModels: ["auto", "gpt-6.2-sol-healthcare", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra"],
-				}),
-			});
-			strictEqual(inferredOpenAi.preferredFamily, "openai");
-			strictEqual(inferredOpenAi.roles["panos-chat"].assigned?.modelId, "gpt-6.2-sol");
-			strictEqual(inferredOpenAi.roles.architect.assigned?.modelId, "gpt-6.2-astra");
-		});
-
-		it("proposes connected subscriptions by family and fallback distance without silent cross-account routing", () => {
-			// Primary lacks Anthropic; Claude Max is proposed for every role.
-			const absentFamily = resolveSubscriptionRoleMap({
-				primary: seat("copilot-org", "copilot", {
-					runtimeId: "copilot-sdk",
-					preferredFamily: "anthropic",
-					reportedModels: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
-				}),
-				otherConnections: [CLAUDE_MAX],
-			});
-			for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
-				expectProposal(absentFamily.roles[roleDef.id], "claude-max", undefined, "same-family-exact");
-			}
-			expectProposal(absentFamily.roles["panos-chat"], "claude-max", "claude-opus-5-5");
-			expectProposal(absentFamily.roles.architect, "claude-max", "claude-fable-5-2");
-
-			// Copilot Free offers auto only: proposes Codex when connected, unassigned when standalone.
-			const withCodex = resolveSubscriptionRoleMap({ primary: COPILOT_FREE, otherConnections: [CODEX_PLUS] });
-			expectProposal(withCodex.roles["panos-chat"], "codex-plus", "gpt-6.2-sol", "other-family-exact");
-			const standalone = resolveSubscriptionRoleMap({ primary: COPILOT_FREE });
-			for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
-				strictEqual(standalone.roles[roleDef.id].resolution, "unassigned");
-				strictEqual(standalone.roles[roleDef.id].assigned, null);
-			}
-
-			// Same-family beats other-family regardless of connection order.
-			const multiOther = resolveSubscriptionRoleMap({
-				primary: seat("copilot-org", "copilot", {
-					runtimeId: "copilot-sdk",
-					preferredFamily: "anthropic",
-					reportedModels: ["auto", "grok-4.7", "kimi-k3"],
-				}),
-				otherConnections: [CODEX_PLUS, { ...CLAUDE_MAX, tier: "max-20x" }],
-			});
-			expectProposal(multiOther.roles["panos-chat"], "claude-max", undefined, "same-family-exact");
-
-			// Closer fallback class beats a higher version number in a farther fallback class.
-			const closerFallback = resolveSubscriptionRoleMap({
-				primary: { ...COPILOT_FREE, preferredFamily: "anthropic" },
-				otherConnections: [
-					seat("claude-haiku-only", "claude", { reportedModels: ["claude-haiku-5-5"] }),
-					seat("claude-opus-5", "claude", { reportedModels: ["claude-opus-5"] }),
+		// Rule g: decide and embed default only to connections implementing those verbs, else stay unrouted.
+		ok(singleSub.unrouted.some((u) => u.role === "decide") && singleSub.unrouted.some((u) => u.role === "embed"));
+		const verbRes = defaultRoutes(
+			{
+				connections: [
+					claudeConn,
+					conn("jev", [], { runtimeId: "typesafe-jev", chatEligible: false, agentEligible: false, verbs: ["decide"] }),
+					conn("emb", [model("nomic-embed", "small", "unknown", { verbs: ["embed"], tools: false })], {
+						runtimeId: "llamacpp-embed",
+						runtimeTier: "local-native",
+						chatEligible: false,
+						agentEligible: false,
+						verbs: ["embed"],
+					}),
 				],
-			});
-			expectProposal(closerFallback.roles.architect, "claude-opus-5", "claude-opus-5");
+			},
+			{ connection: "claude", model: "claude-opus-5-5", thinkingLevel: null },
+		);
+		strictEqual(first(verbRes, "decide"), "jev");
+		strictEqual(first(verbRes, "embed"), "emb/nomic-embed");
 
-			// Same-seat alternative picks the closest other-family class without silently switching families.
-			const sameSeat = resolveSubscriptionRoleMap({
-				primary: seat("copilot-org", "copilot", {
-					runtimeId: "copilot-sdk",
-					preferredFamily: "anthropic",
-					reportedModels: ["gpt-6-luna", "gemini-4-carbon", "gemini-4-neon"],
-				}),
-			});
-			const panos = sameSeat.roles["panos-chat"];
-			strictEqual(panos.resolution, "unassigned");
-			strictEqual(panos.assigned, null);
-			strictEqual(panos.sameSeatAlternative?.connectionId, "copilot-org");
-			strictEqual(panos.sameSeatAlternative?.modelId, "gemini-4-neon");
-			strictEqual(panos.sameSeatAlternative?.family, "google");
-			strictEqual(sameSeat.roles.architect.resolution, "unassigned");
-			strictEqual(sameSeat.roles.architect.sameSeatAlternative?.modelId, "gemini-4-carbon");
+		// Single-model swap warnings trigger when concurrent roles target different models on one single-model endpoint.
+		const swaps = findSingleModelSwapWarnings(
+			[
+				{ role: "side", target: { connection: "litellm", model: "dynamo/inkling-2-mini", thinkingLevel: null } },
+				{ role: "agents.balanced", target: { connection: "litellm", model: "dynamo/nemotron-30b", thinkingLevel: null } },
+			],
+			localInv,
+		);
+		strictEqual(swaps.length, 1);
+		strictEqual(swaps[0]?.endpoint, "http://192.168.86.143:1234");
+		strictEqual(
+			findSingleModelSwapWarnings(
+				[
+					{ role: "main", target: localMain },
+					{ role: "side", target: { connection: "litellm", model: "dynamo/nemotron-30b", thinkingLevel: null } },
+				],
+				localInv,
+			).length,
+			0,
+		);
+
+		// protectedResidencyModels covers main, compaction, judge, triage, agents and connection defaults.
+		const protectedModels = protectedResidencyModels({
+			connections: [{ id: "gw", defaultModel: "fallback-m" }],
+			routes: {
+				main: "gw/main-m",
+				compaction: "gw/compact-m",
+				judge: "gw/judge-m",
+				triage: "gw/triage-m",
+				reviewer: "gw/review-m",
+			},
 		});
-
-		it("keeps worker-only runtimes off chat surfaces and gives Antigravity only the workers role", () => {
-			const withChatPeer = resolveSubscriptionRoleMap({
-				primary: seat("claude-sdk-seat", "claude", { runtimeId: "claude-sdk", tier: "max-5x" }),
-				otherConnections: [CODEX_PLUS],
-			});
-			for (const role of ["panos-chat", "memory", "portable-compaction"] as const) {
-				expectProposal(withChatPeer.roles[role], "codex-plus");
-			}
-			for (const role of ["critical-verdicts", "harness-mechanics", "workers", "architect"] as const) {
-				strictEqual(withChatPeer.roles[role].resolution, "exact");
-				strictEqual(withChatPeer.roles[role].assigned?.connectionId, "claude-sdk-seat");
-			}
-
-			const workerOnlyAlone = resolveSubscriptionRoleMap({
-				primary: seat("codex-cli-seat", "codex", { runtimeId: "codex-cli", tier: "pro" }),
-			});
-			for (const role of ["panos-chat", "memory", "portable-compaction"] as const) {
-				strictEqual(workerOnlyAlone.roles[role].resolution, "unassigned");
-			}
-			strictEqual(workerOnlyAlone.roles.workers.resolution, "exact");
-			strictEqual(workerOnlyAlone.roles.workers.assigned?.modelId, "gpt-6.1-terra");
-
-			const primaryAgy = resolveSubscriptionRoleMap({
-				primary: seat("agy", "antigravity", {
-					tier: "ultra",
-					reportedModels: ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"],
-				}),
-			});
-			strictEqual(primaryAgy.roles.workers.resolution, "exact");
-			strictEqual(primaryAgy.roles.workers.assigned?.modelId, "gemini-4-neon");
-			for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
-				if (roleDef.id === "workers") continue;
-				strictEqual(primaryAgy.roles[roleDef.id].resolution, "unassigned");
-				strictEqual(primaryAgy.roles[roleDef.id].assigned, null);
-			}
-
-			const agyAsOther = resolveSubscriptionRoleMap({
-				primary: COPILOT_FREE,
-				otherConnections: [seat("agy", "antigravity", { tier: "ultra" })],
-			});
-			expectProposal(agyAsOther.roles.workers, "agy");
-			for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
-				if (roleDef.id === "workers") continue;
-				strictEqual(agyAsOther.roles[roleDef.id].resolution, "unassigned");
-			}
-		});
-	});
-
-	describe("role map settings diff builder", () => {
-		const preset = (settings: PancodeSettings, name: string) => settings.presets[name] as PresetBody;
-
-		it("emits one presets change for the primary seat, keeps other presets and pins, validates, and stays idempotent", () => {
-			const current = settingsWithConnections([{ id: "codex-plus", runtime: "openai-codex", defaultModel: "gpt-6-luna" }]);
-			current.presets = {
-				use: null,
-				other: { workers: "codex-plus/gpt-6-luna" },
-				"codex-plus": { judge: "codex-plus/gpt-6-luna", agents: { "my-custom-agent": "critical" } },
-			};
-
-			const plan = resolveSubscriptionRoleMap({ primary: CODEX_PLUS });
-			const diff = buildRoleMapSettingsDiff(plan, current);
-			strictEqual(diff.proposals.length, 0);
-			strictEqual(diff.unassigned.length, 0);
-			deepStrictEqual(
-				diff.changes.map((change) => change.path),
-				["presets"],
-			);
-
-			const applied = applyAndValidate(current, diff.changes);
-			strictEqual(applied.presets.use, "codex-plus");
-			deepStrictEqual(preset(applied, "codex-plus"), {
-				judge: "codex-plus/gpt-6-luna",
-				agents: { "my-custom-agent": "critical" },
-				chat: "codex-plus/gpt-6.2-sol",
-				critical: "codex-plus/gpt-6.2-sol",
-				harness: "codex-plus/gpt-6-luna",
-				memory: "codex-plus/gpt-6-luna",
-				compaction: "codex-plus/gpt-6-luna",
-				workers: "codex-plus/gpt-6.1-terra",
-				architect: "codex-plus/gpt-6.2-astra",
-			});
-			deepStrictEqual(preset(applied, "other"), { workers: "codex-plus/gpt-6-luna" });
-
-			const idempotent = buildRoleMapSettingsDiff(plan, applied);
-			deepStrictEqual(idempotent.changes, []);
-			deepStrictEqual(idempotent.patch, {});
-		});
-
-		it("writes a new connection's routes to its own preset and makes it active", () => {
-			const current = settingsWithConnections([
-				{ id: "old-codex", runtime: "openai-codex", defaultModel: "gpt-6.2-sol" },
-				{ id: "new-codex", runtime: "openai-codex", defaultModel: "gpt-6-luna" },
-			]);
-			current.presets = { use: "old-codex", "old-codex": { chat: "old-codex/gpt-6.2-sol" } };
-
-			const plan = resolveSubscriptionRoleMap({ primary: { ...CODEX_PLUS, connectionId: "new-codex" } });
-			const applied = applyAndValidate(current, buildRoleMapSettingsDiff(plan, current).changes);
-			strictEqual(applied.presets.use, "new-codex");
-			strictEqual(preset(applied, "new-codex").chat, "new-codex/gpt-6.2-sol");
-			strictEqual(preset(applied, "new-codex").workers, "new-codex/gpt-6.1-terra");
-			strictEqual(preset(applied, "new-codex").memory, "new-codex/gpt-6-luna");
-			deepStrictEqual(preset(applied, "old-codex"), { chat: "old-codex/gpt-6.2-sol" });
-		});
-
-		it("withholds cross-subscription proposals until accepted and bases remaining proposal previews on post-active state", () => {
-			const current = settingsWithConnections([
-				{ id: "copilot-org", runtime: "copilot-sdk", defaultModel: "gpt-6-luna" },
-				{ id: "claude-max", runtime: "anthropic-max", defaultModel: "claude-opus-5-5" },
-			]);
-			const plan = resolveSubscriptionRoleMap({
-				primary: seat("copilot-org", "copilot", {
-					runtimeId: "copilot-sdk",
-					preferredFamily: "anthropic",
-					reportedModels: ["gpt-6.2-sol", "gpt-6-luna"],
-				}),
-				otherConnections: [CLAUDE_MAX],
-			});
-
-			const unapproved = buildRoleMapSettingsDiff(plan, current);
-			deepStrictEqual(unapproved.changes, []);
-			deepStrictEqual(unapproved.patch, {});
-			strictEqual(unapproved.proposals.length, PANCODE_ROLE_DEFINITIONS.length);
-			ok(unapproved.proposals.every((e) => e.proposal.connectionId === "claude-max" && e.changes.length > 0));
-
-			const acceptedRoles: PanCodeRoleId[] = ["panos-chat", "architect"];
-			const approved = buildRoleMapSettingsDiff(plan, current, { acceptedProposals: acceptedRoles });
-			strictEqual(approved.proposals.length, PANCODE_ROLE_DEFINITIONS.length - acceptedRoles.length);
-			const applied = applyAndValidate(current, approved.changes);
-			strictEqual(preset(applied, "copilot-org").chat, "claude-max/claude-opus-5-5");
-			strictEqual(preset(applied, "copilot-org").architect, "claude-max/claude-fable-5-2");
-			strictEqual(preset(applied, "copilot-org").memory, undefined);
-
-			const workerProposal = approved.proposals.find((entry) => entry.role === "workers");
-			ok(workerProposal);
-			const afterWorker = applyAndValidate(applied, workerProposal.changes);
-			strictEqual(preset(afterWorker, "copilot-org").architect, "claude-max/claude-fable-5-2");
-			strictEqual(preset(afterWorker, "copilot-org").workers, "claude-max/claude-sonnet-5-5");
-		});
-
-		it("leaves Antigravity's workers role unassigned and validates mixed worker-only primary plus accepted chat proposals", () => {
-			const agyCurrent = settingsWithConnections([
-				{ id: "agy", runtime: "antigravity" },
-				{ id: "cop", runtime: "copilot-sdk", defaultModel: "claude-sonnet-5.5" },
-			]);
-			const agyDiff = buildRoleMapSettingsDiff(
-				resolveSubscriptionRoleMap({ primary: seat("agy", "antigravity", { reportedModels: ["gemini-4-neon"] }) }),
-				agyCurrent,
-			);
-			deepStrictEqual(agyDiff.changes, []);
-			const workers = agyDiff.unassigned.find((entry) => entry.role === "workers");
-			ok(workers && /serves only workspace-edit agents/u.test(workers.reason));
-
-			const current = settingsWithConnections([
-				{ id: "claude-sdk-seat", runtime: "claude-sdk", defaultModel: "claude-sonnet-5-5" },
-				{ id: "codex-plus", runtime: "openai-codex", defaultModel: "gpt-6-luna" },
-			]);
-			const plan = resolveSubscriptionRoleMap({
-				primary: seat("claude-sdk-seat", "claude", { runtimeId: "claude-sdk", tier: "max-5x" }),
-				otherConnections: [CODEX_PLUS],
-			});
-			const baseDiff = buildRoleMapSettingsDiff(plan, current);
-			const base = applyAndValidate(current, baseDiff.changes);
-			ok(preset(base, "claude-sdk-seat").chat === undefined && preset(base, "claude-sdk-seat").memory === undefined);
-			strictEqual(baseDiff.proposals.length, 3);
-
-			const mergedDiff = buildRoleMapSettingsDiff(plan, current, {
-				acceptedProposals: ["panos-chat", "memory", "portable-compaction"],
-			});
-			strictEqual(mergedDiff.proposals.length, 0);
-			const applied = applyAndValidate(current, mergedDiff.changes);
-			strictEqual(preset(applied, "claude-sdk-seat").chat, "codex-plus/gpt-6.2-sol");
-			strictEqual(preset(applied, "claude-sdk-seat").memory, "codex-plus/gpt-6-luna");
-			strictEqual(preset(applied, "claude-sdk-seat").compaction, "codex-plus/gpt-6-luna");
-			strictEqual(preset(applied, "claude-sdk-seat").workers, "claude-sdk-seat/claude-sonnet-5-5");
-			strictEqual(preset(applied, "claude-sdk-seat").architect, "claude-sdk-seat/claude-fable-5-2");
-		});
+		deepStrictEqual(protectedModels, [
+			{ modelId: "main-m", role: "chat" },
+			{ modelId: "compact-m", role: "memory" },
+			{ modelId: "judge-m", role: "memory" },
+			{ modelId: "triage-m", role: "memory" },
+			{ modelId: "review-m", role: "worker" },
+			{ modelId: "fallback-m", role: "connection-default" },
+		]);
 	});
 });
 

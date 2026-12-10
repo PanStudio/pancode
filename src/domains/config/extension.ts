@@ -6,6 +6,7 @@ import type { DomainBundle, DomainContext, DomainExtension } from "../../core/do
 import { configureGitCommitAttribution } from "../../core/git-commit-attribution.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../../core/guardrails.js";
 import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
+import { keepRouteLayers } from "../../core/route-layers.js";
 import { pinRunSettings } from "../../core/run-overrides.js";
 import type { ChangeKind } from "../../core/settings-change-kind.js";
 import { formatSettingsLayerWarning } from "../../core/settings-layer-diagnostics.js";
@@ -172,6 +173,7 @@ export function createConfigBundle(
 			if (initialSettings) {
 				const owned = structuredClone(initialSettings) as PancodeSettings;
 				keepConnectionOrigins(initialSettings.connections, owned.connections);
+				keepRouteLayers(initialSettings, owned);
 				let sources = options.initialSources !== undefined ? { ...options.initialSources } : undefined;
 				if (options.initialProjectWarning !== undefined) {
 					projectWarning = options.initialProjectWarning;

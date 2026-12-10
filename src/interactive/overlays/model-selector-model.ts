@@ -9,6 +9,8 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { formatCount } from "../../core/format-time.js";
 import { listRecentModels } from "../../core/recent-models.js";
+import { mainRoute } from "../../core/route-layers.js";
+import type { RouteTarget } from "../../core/routes.js";
 import type {
 	CapabilityFlags,
 	ConnectionStatus,
@@ -342,15 +344,22 @@ function buildSummary(rows: ReadonlyArray<ModelRow>, connections: number, active
 export function buildModelItems(deps: {
 	settings: Readonly<PancodeSettings>;
 	providers: ProvidersContract;
+	activeTarget?: RouteTarget | null;
+	requireTools?: boolean;
+	allowAllRuntimes?: boolean;
 }): ModelItemsResult {
-	const activeConnection = deps.settings.chat?.connection?.trim() ?? "";
-	const activeModel = deps.settings.chat?.model?.trim() ?? "";
+	const activeMain = deps.activeTarget !== undefined ? deps.activeTarget : mainRoute(deps.settings);
+	const activeConnection = activeMain?.connection.trim() ?? "";
+	const activeModel = activeMain?.model?.trim() ?? "";
+	const activeThinking = activeMain?.thinkingLevel ?? undefined;
+	const requireTools = deps.requireTools !== false;
 	const activeRef = activeConnection && activeModel ? modelRefWords(activeConnection, activeModel) : activeConnection;
 	const favoriteSet = new Set(deps.settings.chat.modelPicker?.favorites ?? []);
 	const recentSet = new Set(listRecentModels({ limit: deps.settings.chat.modelPicker?.recentLimit ?? 12 }));
 	const list = [...deps.providers.list()]
 		.filter((status) => {
-			return status.runtime !== null && isOrchestratorEligibleRuntime(status.runtime);
+			if (status.runtime === null) return false;
+			return deps.allowAllRuntimes === true || isOrchestratorEligibleRuntime(status.runtime);
 		})
 		.sort((a, b) => {
 			const aActive = a.connection.id === activeConnection ? 0 : 1;
@@ -381,7 +390,7 @@ export function buildModelItems(deps: {
 							providers: deps.providers,
 							status,
 							wireModelId: fallbackModel,
-							requestedThinkingLevel: deps.settings.chat?.thinkingLevel,
+							...(activeThinking !== undefined ? { requestedThinkingLevel: activeThinking } : {}),
 						})
 					: null;
 			const rowCaps = resolution?.capabilities ?? status.capabilities;
@@ -436,7 +445,7 @@ export function buildModelItems(deps: {
 				providers: deps.providers,
 				status,
 				wireModelId: wireModel,
-				requestedThinkingLevel: deps.settings.chat?.thinkingLevel,
+				...(activeThinking !== undefined ? { requestedThinkingLevel: activeThinking } : {}),
 			});
 			const rowCaps = resolution.capabilities;
 			const decisions = resolution.capabilityDecisions;
@@ -488,8 +497,8 @@ export function buildModelItems(deps: {
 				focusPinned,
 				visibleByDefault: active || favorite || recent || defaultModel || connectionScopedFocus || focusPinned,
 				// A model that cannot call tools stays listed so the operator can see it
-				// exists and why it is refused, but it cannot be chosen for the chat role.
-				selectable: supportsAgentRoleTools(decisions),
+				// exists and why it is refused, but it cannot be chosen for roles requiring tools.
+				selectable: !requireTools || supportsAgentRoleTools(decisions),
 			};
 			rows.push(row);
 		}

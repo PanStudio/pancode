@@ -9,7 +9,6 @@ import {
 	connectionRequiresAuth,
 	isOrchestratorEligibleRuntime,
 	type ProvidersContract,
-	type RuntimeDescriptor,
 	resolveModelRuntimeCapabilitiesForProviders,
 } from "../../domains/providers/index.js";
 import type { Component } from "../../engine/tui.js";
@@ -123,69 +122,6 @@ function textEditor(
 		done(val);
 	};
 	return new SubmenuWrapper(title, input, DRAFT_EDITOR_KEYS("confirm"), joinNotes(replace ? undefined : restored, note));
-}
-
-/** A connection picker over the connections whose runtime `eligible` admits for the setting it writes. */
-export function selectConnectionSubmenu(
-	providers: ProvidersContract,
-	eligible: (runtime: RuntimeDescriptor) => boolean,
-): SettingSubmenuBuilder {
-	return (currentValue: string, done: (val?: string) => void) => {
-		const statuses = providers.list().filter((status) => status.runtime !== null && eligible(status.runtime));
-		if (statuses.length === 0) {
-			const list = new ChoiceList([{ value: "back", label: "Back to settings" }]);
-			list.onSelect = list.onCancel = () => done();
-			return new SubmenuWrapper(
-				"No connections available",
-				list,
-				undefined,
-				"In Models, choose Add a connection. Once a compatible connection is set up, it will appear here.",
-			);
-		}
-		const items = statuses.map((status) => ({
-			value: status.connection.id,
-			label: `${status.connection.id} (${status.connection.url ?? "no url"})`,
-		}));
-		return selectListSubmenu("Select connection", items)(currentValue, done);
-	};
-}
-
-export function selectModelSubmenu(
-	providers: ProvidersContract,
-	getActiveConnection: () => string | undefined,
-): SettingSubmenuBuilder {
-	return (currentValue: string, done: (val?: string) => void) => {
-		const connectionId = getActiveConnection();
-		const status = providers.list().find((s) => s.connection.id === connectionId);
-		const models = status ? modelsForConnection(status) : [];
-		const current = currentValue || "(unset)";
-		const items = [
-			{ value: "(unset)", label: "Use connection default" },
-			...models.map((model) => ({ value: model, label: model })),
-		];
-		if (currentValue && currentValue !== "(unset)" && !models.includes(currentValue))
-			items.push({ value: currentValue, label: `${currentValue} (current)` });
-		return chooseOrCustomize(
-			connectionId ? `Select model for ${connectionId}` : "Choose a model",
-			models.length
-				? "Choose a listed model or enter an exact model id."
-				: "No models are listed. Use the connection default or enter a model id you know.",
-			items.map((item) =>
-				item.value === current ? { ...item, mark: pancodeTheme().fg("selectedOption", GLYPH.ok) } : item,
-			),
-			current,
-			done,
-			(finish, replace) =>
-				textEditor(
-					connectionId ? `Model id for ${connectionId}` : "Model id",
-					current === "(unset)" ? "" : current,
-					finish,
-					"A typed model id is unverified. Leave blank to use the connection default.",
-					replace,
-				),
-			"Type a model id",
-		);
-	};
 }
 
 export function editTextSubmenu(

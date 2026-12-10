@@ -6,8 +6,6 @@ import { sha256Hex } from "../../core/hash.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { normalizePromptHint } from "../../core/prompt-hint.js";
 import { formatReplyLanguage } from "../../core/reply-language.js";
-import type { RouteName, RouteSource } from "../../core/route-provenance.js";
-import { formatRouteSources } from "../../core/route-provenance.js";
 import { sourceIsPacked } from "../../core/source-pack.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { directSurfaceNames } from "../../core/tool-surface.js";
@@ -73,7 +71,7 @@ export interface SessionPromptInputs {
 	runtime?: string | null;
 	model?: string | null;
 	/** Live source of each active route, recomputed per compile so compaction cannot lose it (DF-7). */
-	routeSources?: Readonly<Record<RouteName, RouteSource>>;
+	routeSources?: Readonly<Record<string, string>>;
 	contextWindow?: number | null;
 	providerSupportsTools?: boolean | null;
 	/** The opt-in semantic index is enabled for this run and context is reachable. */
@@ -414,7 +412,13 @@ function renderRuntimeBlock(inputs: SessionPromptInputs): string {
 	const model = inputs.model ?? "";
 	if (provider.length > 0) lines.push(`Provider: ${provider}`);
 	if (model.length > 0) lines.push(`Model: ${model}`);
-	if (inputs.routeSources) lines.push(formatRouteSources(inputs.routeSources));
+	if (inputs.routeSources && Object.keys(inputs.routeSources).length > 0) {
+		lines.push(
+			`Routes: ${Object.entries(inputs.routeSources)
+				.map(([role, source]) => `${role} ${source}`)
+				.join(", ")}.`,
+		);
+	}
 	if (typeof inputs.contextWindow === "number" && inputs.contextWindow > 0) {
 		lines.push(`Context window: ${inputs.contextWindow}`);
 	}
@@ -466,8 +470,8 @@ function settingsChangePolicy(inputs: SessionPromptInputs, autonomyLevel: string
 		turnAllowsTool(inputs.turnConstraints, "configure_pancode")
 	)
 		return inputs.headless === true || inputs.turnConstraints?.readOnly === true
-			? 'To change a PanCode setting or add a connection, call gateway(op="call", capability="configure_pancode") with action="preview". This session cannot apply it: show the operator the returned diff and steps. Never run pancode configure, connections or auth commands yourself.'
-			: 'To change a PanCode setting or add a connection, call gateway(op="call", capability="configure_pancode") with action="preview", then apply the returned proposal id. The operator approves the exact diff on a card, and a stale or refused proposal changes nothing. Never run pancode configure, connections or auth commands yourself.';
+			? 'To change a PanCode setting, route or connection, call gateway(op="call", capability="configure_pancode") with action="preview". This session cannot apply persistent edits: show the operator the returned diff and steps. Never run pancode configure, routes, connections or auth commands yourself.'
+			: 'To change a PanCode setting, route or connection, call gateway(op="call", capability="configure_pancode") (session/thread routes apply live; project/user edits preview then apply on an operator approval card). Never run pancode configure, routes, connections or auth commands yourself.';
 	return "Changing a setting is the operator's step: name the /settings area or the pancode configure command that changes it.";
 }
 

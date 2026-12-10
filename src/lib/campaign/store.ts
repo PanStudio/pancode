@@ -22,7 +22,15 @@ import {
 import { basename, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { isValidPresetName } from "../../core/presets.js";
+
+const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
+const isValidRouteSetName = (name: string): boolean =>
+	ROUTE_SET_NAME_PATTERN.test(name) &&
+	name !== "use" &&
+	name !== "__proto__" &&
+	name !== "constructor" &&
+	name !== "prototype";
+
 import {
 	CAMPAIGN_SCHEMA_VERSION,
 	CAMPAIGN_THINKING_LEVELS,
@@ -229,8 +237,8 @@ export function parseCampaignRosterYaml(source: string): CampaignRosterEntry[] {
 		let preset: string | undefined;
 		if (raw.preset !== undefined) {
 			preset = typeof raw.preset === "string" ? raw.preset.trim() : "";
-			if (!isValidPresetName(preset)) {
-				throw new Error(`${where}.preset: invalid preset '${preset}'`);
+			if (!isValidRouteSetName(preset)) {
+				throw new Error(`${where}.preset: invalid route set '${preset}'`);
 			}
 		}
 		const label =

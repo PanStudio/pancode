@@ -7,7 +7,17 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
-import { presetRoute } from "../core/presets.js";
+import {
+	applyCallRoutes,
+	buildRouteLayer,
+	formatRouteEntry,
+	keepRouteLayers,
+	mainRoute,
+	overlayRouteLayer,
+	type RouteSettingsView,
+	routeLayersOf,
+} from "../core/route-layers.js";
+import { formatRouteTarget, resolveRoute, SIDE_ROLES } from "../core/routes.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
 import { isRecord } from "../core/type-guards.js";
@@ -19,7 +29,7 @@ import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "
 import { detectClaudeLogin, readSmallJsonFile, resolveForeignHome } from "../domains/providers/claude-setup.js";
 import { detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
-import { offeredAsChatModel } from "../domains/providers/index.js";
+import { offeredAsChatModel, planRoutes } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.js";
 import { buildProviderSupportEntry } from "../domains/providers/support.js";
@@ -33,7 +43,6 @@ import {
 	defaultUrlFor,
 	deriveConnectionId,
 	preferredModelFor,
-	setOrchestratorPointer,
 } from "./configure-connection.js";
 
 export interface DetectedChatRoute {
@@ -450,22 +459,51 @@ export async function collectOnboardingRoutes(
 	return [...chatRoutes, ...cliRoutes];
 }
 
+function explicitMemoryConnectionId(settings: RouteSettingsView, routeSet?: string): string | undefined {
+	const memoryRole = SIDE_ROLES.find((spec) => spec.id === "memory");
+	if (memoryRole === undefined) return undefined;
+	let layers = routeLayersOf(settings, { includeDefault: false });
+	if (routeSet !== undefined) {
+		layers = overlayRouteLayer(layers, buildRouteLayer("call", { use: routeSet }, settings.routeSets));
+	}
+	const ids = new Set(settings.connections.map((entry) => entry.id));
+	const resolution = resolveRoute(memoryRole, {
+		layers,
+		unusable: (target) => (ids.has(target.connection) ? null : `connection ${target.connection} is not configured`),
+	});
+	return resolution.status === "routed" ? resolution.targets[0]?.connection : undefined;
+}
+
 function useDetectedChatRoute(
 	settings: Readonly<PancodeSettings>,
 	route: DetectedChatRoute & { model: string },
 ): { settings: PancodeSettings; persisted: boolean } {
 	const apply = (draft: PancodeSettings) => {
 		applyConnection(draft, route.connection);
-		setOrchestratorPointer(draft, route.connection, route.model);
+		const mainTarget = {
+			connection: route.connection.id,
+			model: route.model,
+			thinkingLevel: mainRoute(draft)?.thinkingLevel ?? null,
+		};
+		draft.routes.main = formatRouteTarget(mainTarget);
+		// Fill the rest of the route table from `planRoutes()` when settings had no routes.main.
+		const registry = getRuntimeRegistry();
+		const planned = planRoutes({
+			settings: draft,
+			main: mainTarget,
+			runtimeFor: (id) => registry.get(id),
+		});
+		for (const [role, entry] of Object.entries(planned.table.routes)) {
+			if (draft.routes[role] === undefined) draft.routes[role] = formatRouteEntry(entry);
+		}
 	};
 	let persisted = false;
-	if (!settings.chat.connection) {
+	if (!mainRoute(settings)) {
 		const keepSavedRoute = Symbol("keep saved route");
 		try {
 			updateSettings((draft) => {
-				// Normalization clears dangling connection ids; the raw choice still belongs to the user.
-				const saved = parseYaml(readFileSync(settingsPath(), "utf8")) as { chat?: { connection?: unknown } } | null;
-				if (draft.chat.connection || saved?.chat?.connection) throw keepSavedRoute;
+				const saved = parseYaml(readFileSync(settingsPath(), "utf8")) as { routes?: { main?: unknown } } | null;
+				if (mainRoute(draft) || saved?.routes?.main) throw keepSavedRoute;
 				apply(draft);
 			});
 			persisted = true;
@@ -474,8 +512,12 @@ function useDetectedChatRoute(
 		}
 	}
 	const session = structuredClone(settings);
+	keepRouteLayers(settings, session);
 	apply(session);
-	return { settings: session, persisted };
+	const routedSession = applyCallRoutes(session, {
+		routes: { main: formatRouteTarget({ connection: route.connection.id, model: route.model, thinkingLevel: null }) },
+	});
+	return { settings: routedSession, persisted };
 }
 
 interface AdoptedChatRoute {
@@ -555,13 +597,11 @@ type ConfirmRoute = (question: string, defaultYes: boolean) => Promise<boolean>;
 export async function adoptDetectedChatRoute(
 	settings: Readonly<PancodeSettings>,
 	confirm?: ConfirmRoute,
-	preset?: string,
+	routeSet?: string,
 ): Promise<AdoptedChatRoute | null> {
 	// The connection dedicated to background memory is not a chat choice anyone made;
-	// taking it without asking would put the visible turn on the memory endpoint. The active preset's memory slot is
-	// read from the projected view only for this exclusion; what gets saved stays the saved settings.
-	const projected = preset === undefined ? settings : { ...settings, presets: { ...settings.presets, use: preset } };
-	const memoryId = presetRoute(projected, "memory")?.connection;
+	// taking it without asking would put the visible turn on the memory endpoint.
+	const memoryId = explicitMemoryConnectionId(settings, routeSet);
 	const memoryConnection = settings.connections.find((entry) => entry.id === memoryId);
 	const candidates = (await detectChatRoutes(settings)).filter(
 		(candidate) =>
@@ -614,7 +654,7 @@ export async function headlessChatRoute(
 	connectionId?: string,
 	{ model, projectConnections = false }: { model?: string; projectConnections?: boolean } = {},
 ): Promise<HeadlessChatRoute> {
-	const memoryConnection = presetRoute(settings, "memory")?.connection;
+	const memoryConnection = explicitMemoryConnectionId(settings);
 	const routes: DetectedChatRoute[] = [];
 	let reservedForMemory: string | undefined;
 	for (const candidate of await detectChatRoutes(settings, readLoopbackJson, { headless: true })) {
@@ -638,7 +678,15 @@ export async function headlessChatRoute(
 	const chosenModel = model ?? route.model;
 	if (!chosenModel) return { kind: "needs-model", route };
 	const session = structuredClone(settings) as PancodeSettings;
+	keepRouteLayers(settings, session);
 	applyConnection(session, route.connection);
-	setOrchestratorPointer(session, route.connection, chosenModel);
-	return { kind: "one", route: { ...route, model: chosenModel }, settings: session };
+	session.routes.main = formatRouteTarget({
+		connection: route.connection.id,
+		model: chosenModel,
+		thinkingLevel: mainRoute(session)?.thinkingLevel ?? null,
+	});
+	const routedSession = applyCallRoutes(session, {
+		routes: { main: formatRouteTarget({ connection: route.connection.id, model: chosenModel, thinkingLevel: null }) },
+	});
+	return { kind: "one", route: { ...route, model: chosenModel }, settings: routedSession };
 }

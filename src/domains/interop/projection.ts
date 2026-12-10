@@ -270,7 +270,21 @@ export function projectSkill(input: {
 	};
 }
 
-/** Persona-only agent projection; host tools, model, permissions and skill bindings are omitted. */
+const FAST_MODEL_HINT = /(?:haiku|mini|flash|nano|fast|small|lite|instant|spark|(?<![0-9])[1-9]b\b)/iu;
+const DEEP_MODEL_HINT =
+	/(?:opus|(?<![a-z])pro(?![a-z])|\bo[134]\b|\br1\b|reason|think|(?<![a-z])max(?![a-z])|ultra|deep|large|heavy|(?:70|72|120|405|671)b\b)/iu;
+
+/** Map a foreign agent's `model:` hint onto PanCode's latencyClass (`fast`, `balanced`, `deep`). */
+function latencyClassFromModelHint(value: unknown): "fast" | "balanced" | "deep" {
+	if (typeof value !== "string") return "balanced";
+	const hint = value.trim();
+	if (!hint || hint.toLowerCase() === "inherit") return "balanced";
+	if (FAST_MODEL_HINT.test(hint)) return "fast";
+	if (DEEP_MODEL_HINT.test(hint)) return "deep";
+	return "balanced";
+}
+
+/** Persona-only agent projection; host tools, permissions and skill bindings are omitted, while `model` maps to `latencyClass`. */
 export function projectAgent(input: {
 	file: string;
 	name: string;
@@ -292,8 +306,16 @@ export function projectAgent(input: {
 	const name =
 		typeof parsed.metadata.name === "string" && parsed.metadata.name.trim() ? parsed.metadata.name.trim() : input.name;
 	const id = safeName(name);
+	const hasModelHint = typeof parsed.metadata.model === "string" && parsed.metadata.model.trim().length > 0;
 	const omittedFields = Object.keys(parsed.metadata).filter(
-		(key) => !["name", "description", "developer_instructions", ...(input.bindSkills ? ["skills"] : [])].includes(key),
+		(key) =>
+			![
+				"name",
+				"description",
+				"developer_instructions",
+				...(hasModelHint ? ["model"] : []),
+				...(input.bindSkills ? ["skills"] : []),
+			].includes(key),
 	);
 	const metadata: Record<string, unknown> = {
 		description: typeof parsed.metadata.description === "string" ? parsed.metadata.description : `Adopted agent ${name}`,
@@ -304,7 +326,7 @@ export function projectAgent(input: {
 		audience: "custom",
 		category: "research",
 		capabilityClass: "read-only",
-		latencyClass: "balanced",
+		latencyClass: latencyClassFromModelHint(parsed.metadata.model),
 		projectContextTier: "bounded",
 		budget: { toolCalls: 24, synthesis: true },
 		resultContract: { kind: "text-report" },

@@ -355,7 +355,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			...(shared.frozenRouteSources ? { routeSources: shared.frozenRouteSources } : {}),
 			contextWindow,
 			providerSupportsTools: runtimeSupportsTools(agentRuntime),
-			semanticSearchAvailable: semanticUsable(settings.context.semantic),
+			semanticSearchAvailable: semanticUsable(settings),
 			toolNames,
 			...(promotedTools.length > 0 ? { promotedTools } : {}),
 			// Builtin presence gates prompt guidance. Learning an MCP schema

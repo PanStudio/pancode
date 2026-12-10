@@ -7,9 +7,8 @@ import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import type { CatalogRanker } from "../../core/precomputed-rank.js";
-import type { PresetBody } from "../../core/presets.js";
-import { presetNames } from "../../core/presets.js";
 import { protectedResidencyModels } from "../../core/residency-protection.js";
+import { mainRoute, routeOf } from "../../core/route-layers.js";
 import { sandboxAvailability, sandboxUsable } from "../../core/sandbox/availability.js";
 import { mainSandboxEnvPolicy } from "../../core/sandbox/env-scrub.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
@@ -63,6 +62,7 @@ import type { ChatLoop } from "../../session-control/chat-loop.js";
 import { createTerminalHost } from "../../session-control/index.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
 import { registerAllTools } from "../../tools/bootstrap.js";
+import type { KeymapView } from "../../tools/context/harness-review.js";
 import type { DispatchBackgroundRegistry } from "../../tools/dispatch-background.js";
 import { dispatchSchemaCompositionFor } from "../../tools/dispatch-schema.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
@@ -121,6 +121,7 @@ interface BootToolsInput {
 	memoryWorkspaceRoot: () => string;
 	options: BootOptions;
 	persistSavedMutation: SessionSettingsView["persistSavedMutation"];
+	projectKeymap: (settings: Readonly<PancodeSettings>) => KeymapView;
 	providers: ProvidersContract;
 	reportSession: {
 		stateDir: string;
@@ -134,7 +135,6 @@ interface BootToolsInput {
 	restoreResumedRoute: SessionSettingsView["restoreResumedRoute"];
 	result: LoadResult<DomainContractMap>;
 	resumedSessionAtBoot: boolean;
-	routeProvenance: SessionSettingsView["routeProvenance"];
 	safety: SafetyContract;
 	session: SessionContract | undefined;
 	sessionCodeConsent: SessionCodeConsent;
@@ -184,6 +184,7 @@ export function registerBootTools(input: BootToolsInput) {
 		memoryWorkspaceRoot,
 		options,
 		persistSavedMutation,
+		projectKeymap,
 		providers,
 		reportSession,
 		resolveAdmissionAutonomy,
@@ -192,7 +193,6 @@ export function registerBootTools(input: BootToolsInput) {
 		restoreResumedRoute,
 		result,
 		resumedSessionAtBoot,
-		routeProvenance,
 		safety,
 		session,
 		sessionCodeConsent,
@@ -292,8 +292,9 @@ export function registerBootTools(input: BootToolsInput) {
 		jobTool: jobHost.tool,
 		jobs: jobHost.operations,
 		flow: flowPort,
-		// Any preset with a vision slot registers the tool; it resolves the active preset's slot per call.
-		...(presetNames(resolvedSettings).some((name) => (resolvedSettings.presets[name] as PresetBody).vision)
+		// Register the vision tool when `vision` is routed or declared in any route set.
+		...(routeOf(resolvedSettings, "vision").status === "routed" ||
+		Object.values(resolvedSettings.routeSets).some((set) => set.vision !== undefined)
 			? {
 					visionSidecar,
 					getRecentVisionImages: () => {
@@ -347,7 +348,7 @@ export function registerBootTools(input: BootToolsInput) {
 				// The session header keeps the connection the session was created with;
 				// routing changed in the TUI or over ACP only appends ledger entries.
 				// The prompt path reports the runtime it actually compiled for.
-				const settingsConnection = getCurrentSettings().chat.connection;
+				const settingsConnection = mainRoute(getCurrentSettings())?.connection ?? null;
 				const runtimeId =
 					lastMemoryPromptRuntimeId ??
 					(settingsConnection ? providers.getConnection(settingsConnection)?.runtime : undefined);
@@ -361,6 +362,9 @@ export function registerBootTools(input: BootToolsInput) {
 		},
 		...memoryOwner.noteTool(),
 		getSettings: () => getCurrentSettings(),
+		getRoutePlan: () => providers.planRoutes?.() ?? null,
+		getKeymap: () => projectKeymap(getCurrentSettings()),
+		getRouteBreakers: () => dispatch.routeBreakers?.() ?? [],
 		...(config ? { getSavedSettings: () => config.get() } : {}),
 		...(config?.update
 			? {
@@ -370,7 +374,14 @@ export function registerBootTools(input: BootToolsInput) {
 					},
 				}
 			: {}),
-		getRouteProvenance: routeProvenance,
+		...(config?.updateProject
+			? {
+					updateProjectSettings: (mutate) => {
+						config.updateProject?.(mutate, "settings-ui");
+						return config.get();
+					},
+				}
+			: {}),
 		termination,
 		captureWorkerContext: () => cells.chat.captureWorkerContext?.() ?? null,
 		...(session
@@ -507,7 +518,10 @@ export function registerBootTools(input: BootToolsInput) {
 	// restore it now, letting an explicit --connection/--model/--thinking win.
 	if (resumedSessionAtBoot) {
 		const notice = restoreResumedRoute({
-			route: options.headless?.connection !== undefined || options.headless?.model !== undefined,
+			route:
+				options.headless?.routes?.main !== undefined ||
+				options.headless?.routeSet !== undefined ||
+				options.headless?.model !== undefined,
 			thinking: options.headless?.thinking !== undefined,
 		});
 		if (notice !== null) {

@@ -11,6 +11,7 @@ import type { BackendCompletionTimings } from "../core/cache-telemetry.js";
 import type { PancodeSettings } from "../core/config.js";
 import { messageUsageForAccounting } from "../core/message-accounting.js";
 import type { PackIdentity } from "../core/pack-identity.js";
+import { mainRoute } from "../core/route-layers.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { sumFactSums, sumFacts } from "../core/telemetry/pricing.js";
 import { asRecord } from "../core/type-guards.js";
@@ -388,15 +389,15 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			state.turnReplied = false;
 			state.turnCompletion = null;
 			if (!deps.session) return;
+			const main = mainRoute(deps.getSettings());
 			if (!deps.session.current()) {
-				const settings = deps.getSettings();
 				const input: { cwd: string; connection?: string; model?: string } = { cwd: process.cwd() };
-				if (settings.chat.connection) input.connection = settings.chat.connection;
-				if (settings.chat.model) input.model = settings.chat.model;
+				if (main?.connection) input.connection = main.connection;
+				if (main?.model) input.model = main.model;
 				deps.session.create(input);
 			}
 			this.appendThinkingLevelChangeEntry(
-				deps.getSettings().chat.thinkingLevel ?? "off",
+				main?.thinkingLevel ?? "off",
 				state.runtime?.runtimeResolution.effectiveThinkingLevel,
 			);
 			// `queued` names the queue that carried the message into the running run, so a replay keeps it inside the

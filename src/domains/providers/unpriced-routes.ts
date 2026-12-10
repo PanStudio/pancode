@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
-import { presetRoute, sideRoute, WORKER_SLOTS } from "../../core/presets.js";
+import { agentsRoute, mainRoute, routeLayersOf, routeOf } from "../../core/route-layers.js";
+import { parseRouteTable, SIDE_ROLES } from "../../core/routes.js";
 import { resolveEffectivePricing } from "./catalog.js";
 import type { ProvidersContract } from "./contract.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -34,17 +35,36 @@ export function unpricedRunRoutes(
 	reach: "all" | "delegating" | "main" = "all",
 ): string[] {
 	if (!providers) return [];
-	const routes: Array<{ connection: string | null | undefined; model?: string | null | undefined }> = [settings.chat];
+	const routes: Array<{ connection: string | null | undefined; model?: string | null | undefined }> = [];
+	const main = mainRoute(settings);
+	if (main) routes.push(main);
 	if (reach !== "main") {
-		routes.push(
-			settings.fleet.default,
-			...WORKER_SLOTS.flatMap((slot) => presetRoute(settings, slot) ?? []),
-			...Object.values(settings.fleet.rosters).flatMap((roster) => roster.members),
-		);
+		const agents = agentsRoute(settings).target;
+		if (agents) routes.push(agents);
+		const sideIds = new Set(SIDE_ROLES.map((spec) => spec.id));
+		for (const layer of routeLayersOf(settings)) {
+			const tables = layer.set ? [layer.table, layer.set.table] : [layer.table];
+			for (const table of tables) {
+				for (const [key, entry] of Object.entries(table.routes)) {
+					if (key === "main" || key === "side" || sideIds.has(key)) continue;
+					for (const target of entry.to) {
+						if (target !== "main") routes.push(target);
+					}
+				}
+			}
+		}
+		for (const roster of Object.values(settings.fleet.rosters)) {
+			for (const member of roster.members) {
+				const entry = parseRouteTable({ seat: member.route }).table.routes.seat;
+				for (const target of entry?.to ?? []) {
+					if (target !== "main") routes.push(target);
+				}
+			}
+		}
 	}
 	if (reach === "all") routes.push(...settings.connections.map((connection) => ({ connection: connection.id })));
-	const compaction = sideRoute(settings, "compaction");
-	if (compaction.source === "slot") routes.push(compaction);
+	const compaction = routeOf(settings, "compaction").targets[0];
+	if (compaction) routes.push(compaction);
 	const unpriced = new Set<string>();
 	for (const route of routes) {
 		const connection = resolveConnection(providers, route.connection);

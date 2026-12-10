@@ -65,18 +65,9 @@ export function resolveSettingsArea(name: string): SettingsAreaId | undefined {
 /** Group labels in display order, per area. A row's group is the one its placement names. */
 export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly string[]>> = {
 	recent: ["Pinned", "Recent", "Suggested"],
-	models: [
-		"Connections",
-		"Presets",
-		"Chat model",
-		"Reasoning & length",
-		"Speed",
-		"Quick switch",
-		"Model tiers",
-		"Funding",
-	],
+	models: ["Connections", "Routes", "Reasoning & length", "Speed", "Quick switch", "Model tiers", "Funding"],
 	chat: ["Replies", "Alerts", "Recovery", "Transcript", "Keyboard", "Guidance", "Updates", "Graphical app"],
-	workers: ["Default worker", "Automatic routing", "Hosts", "Limits & retries", "Run history", "Loops"],
+	workers: ["Automatic routing", "Hosts", "Limits & retries", "Run history", "Loops"],
 	context: ["Compaction", "Context cleanup", "Proactive memory", "Semantic search"],
 	safety: ["Autonomy", "Safety judge", "Worker approvals", "Sandbox", "Review", "Spending & tool limits"],
 	workspace: ["New windows", "Git", "Task copies", "Store", "Hub", "External agents", "Plugins"],
@@ -107,7 +98,8 @@ interface SettingsPlacement {
 const RAW_COLLECTIONS: ReadonlySet<string> = new Set([
 	"fleet.rosters",
 	"fleet.hosts",
-	"presets",
+	"routes",
+	"routeSets",
 	"fleet.adaptiveRouting.agentRoles",
 	"integrations.externalAgents.entries",
 	"funding",
@@ -129,12 +121,9 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 	if (id.startsWith("maintenance.")) return place("advanced", "Maintenance");
 	if (RAW_COLLECTIONS.has(path) && !GUIDED_ROW_IDS.has(id)) return place("advanced", "Raw collections");
 	switch (path) {
-		case "presets.use":
-			return place("models", "Presets");
-		case "chat.connection":
-		case "chat.model":
-			return place("models", "Chat model");
-		case "chat.thinkingLevel":
+		case "routes":
+		case "routeSets":
+			return place("models", "Routes");
 		case "chat.maxOutputTokens":
 			return place("models", "Reasoning & length");
 		case "chat.prewarm":
@@ -220,8 +209,6 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 		case "context.memory.surfaces.history":
 			return place("context", "Proactive memory");
 		case "context.semantic.enabled":
-		case "context.semantic.connection":
-		case "context.semantic.model":
 		case "context.semantic.assetIdentity":
 		case "context.semantic.projectorIdentity":
 		case "context.semantic.canaryFingerprint":
@@ -264,9 +251,7 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 	if (under(path, "integrations.git")) return place("workspace", "Git");
 	if (under(path, "store")) return place("workspace", "Store");
 	if (under(path, "integrations.hub")) return place("workspace", "Hub");
-	if (under(path, "fleet.default")) return place("workers", "Default worker");
-	if (path === "fleet.defaultHost" || under(path, "fleet.hosts") || under(path, "fleet.endpoints"))
-		return place("workers", "Hosts");
+	if (under(path, "fleet.hosts") || under(path, "fleet.endpoints")) return place("workers", "Hosts");
 	if (under(path, "fleet.history")) return place("workers", "Run history");
 	if (under(path, "fleet.permissions")) return place("safety", "Worker approvals");
 	if (under(path, "safety.resources")) return place("safety", "Sandbox");

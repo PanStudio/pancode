@@ -381,7 +381,7 @@ async function runCompeteMode(input: {
 		if (judge === undefined) return { kind: "error", message: "dispatch: resolved compete plan has no judge task" };
 		compete = {
 			...compete,
-			judge: { agent: judge.agent, connection: judge.connection, model: judge.model, host: judge.host },
+			judge: { agent: judge.agent, route: `${judge.connection}/${judge.model}`, host: judge.host },
 			resolvedTasks: resolvedPlan.tasks,
 		};
 	}
@@ -573,8 +573,7 @@ export async function runDispatchTool(
 			review = {
 				...review,
 				reviewer: reviewer.agent,
-				connection: reviewer.connection,
-				model: reviewer.model,
+				route: `${reviewer.connection}/${reviewer.model}`,
 				host: reviewer.host,
 				resolvedTasks: resolvedPlan.tasks,
 			};

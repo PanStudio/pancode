@@ -653,8 +653,7 @@ describe("ask_user tool", () => {
 		const context = dispatchStubContext({ settings });
 		const connection = settings.connections[0];
 		ok(connection);
-		settings.chat.connection = connection.id;
-		settings.chat.model = connection.defaultModel ?? "gpt-4o";
+		settings.routes.main = `${connection.id}/${connection.defaultModel ?? "gpt-4o"}`;
 		const registry = createRegistry({ safety: createWorkerSafety(), autonomy: () => "default" });
 		registerAllTools(registry, {
 			mcpCapabilities: false,

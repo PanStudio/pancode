@@ -84,7 +84,8 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			}),
 		emitNotice,
 		currentSessionId: () => deps.session?.current()?.id ?? null,
-		shouldDelayMailWake: () => hasBoundSystemOneEngine(triageSettingsView(deps.getSettings()), deps.systemOne),
+		shouldDelayMailWake: () =>
+			hasBoundSystemOneEngine(triageSettingsView(deps.getSettings(), deps.providers), deps.systemOne),
 		// The loop's own resubmits (stranded steers, continuation requests) run
 		// from submit's finally and bypass the admission gate: an interrupt that
 		// holds the gate while awaiting that same run would otherwise deadlock.

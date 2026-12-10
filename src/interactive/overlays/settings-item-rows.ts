@@ -22,11 +22,6 @@ import {
 	SETTINGS_VALUE_HELP_BY_ID,
 } from "../../core/settings-copy.js";
 import { SettingsValidationError } from "../../core/settings-issues.js";
-import {
-	type ProvidersContract,
-	resolveModelRuntimeCapabilitiesForProviders,
-	thinkingLevelDisplayWord,
-} from "../../domains/providers/index.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { Input } from "../../engine/tui.js";
 import {
@@ -34,7 +29,6 @@ import {
 	defaultValueFor,
 	type EditableSettingId,
 	type EntrySettingId,
-	FALLBACK_THINKING_VALUES,
 	type GroupHeaderId,
 	type SettingSubmenuBuilder,
 	type SettingsCenterItem,
@@ -168,22 +162,6 @@ export function connectionUrlCta(): SettingsCenterItem {
 		presentationKind: "action",
 		valueSegments: [{ text: "Enter an endpoint URL", tone: "neutral" }],
 	};
-}
-
-export function thinkingChoices(
-	providers: ProvidersContract | undefined,
-	connection: string | null,
-	model: string | null,
-	level: PancodeSettings["chat"]["thinkingLevel"],
-): { display: string; values: readonly string[] } {
-	const resolved = providers
-		? resolveModelRuntimeCapabilitiesForProviders(providers, connection, model, level ?? "off")?.thinking
-		: null;
-	const display = resolved?.display ?? level ?? "off";
-	const values = resolved
-		? resolved.supportedLevels.map((entry) => thinkingLevelDisplayWord(resolved.mechanism, entry))
-		: FALLBACK_THINKING_VALUES;
-	return { display, values };
 }
 
 const COMMON_VALUES: Readonly<Record<string, readonly string[]>> = {

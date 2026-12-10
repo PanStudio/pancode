@@ -1,45 +1,37 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The one setting that opts in to System One.
+ * System One route resolution through role `decide` (or `triage` for typed steering triage).
  *
- * `systemOne.use` is an ordered route list, written as one name or a list: `jev`,
- * `memory`, `main`, a declared engine or a connection. Unset and `off` send nothing, and
- * a route the operator did not name is never used. `pancode run --systemone` sets
- * the same list for one run. Nothing here constructs an engine, reads a credential
- * or sends a request.
+ * `targets` of the resolved role are the ordered engines: a target whose runtime implements `decide` runs engine kind
+ * `systemone`, and any other runs `llm`. Nothing here constructs an engine, reads a credential or sends a request.
  */
 
 import type { PancodeSettings } from "../../core/config.js";
-import type { SystemOneUse } from "../../core/defaults.js";
-import { sideRoute } from "../../core/presets.js";
-import { BUILTIN_RUNTIME_BOOT_MANIFEST, findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
-import { getRuntimeRegistry } from "../providers/registry.js";
-
-const SYSTEM_ONE_OFF = "off";
+import { formatRouteTarget } from "../../core/routes.js";
+import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
+import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
+import { connectionImplementsDecide, resolveSideRoute, type SideRouteResolution } from "../providers/cold-route.js";
+import type { ProvidersContract } from "../providers/contract.js";
+import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 
 type EngineSettings = PancodeSettings["systemOne"]["engines"][string];
+export type SystemOneRole = "decide" | "triage";
 
-export type ChoiceResolution =
-	| { readonly kind: "off" }
-	| { readonly kind: "none" }
-	| {
-			readonly kind: "engine";
-			readonly name: string;
-			readonly engine: EngineSettings;
-			/** A connection the choice brings with it: a hosted decision service needs only its key, not a `connections` entry. */
-			readonly impliedConnection?: PancodeSettings["connections"][number];
-	  }
-	| { readonly kind: "unavailable"; readonly name: string; readonly problem: string };
-
-/** The named routes in order. `off` anywhere in the list turns everything off. */
-export function routeNames(use: SystemOneUse | undefined): ReadonlyArray<string> {
-	if (use === null || use === undefined) return [];
-	const names = typeof use === "string" ? [use] : use;
-	return names.includes(SYSTEM_ONE_OFF) ? [] : [...new Set(names)];
+export interface ResolvedDecideEngine {
+	/** Stable display/route key for this target (`connection[/model]`). */
+	readonly name: string;
+	readonly engine: EngineSettings;
+	readonly connection: ConnectionDescriptor;
+	readonly origin: CallRouteOrigin;
 }
 
-/** A list as a flag or a CLI argument writes it: `jev,main`. One name stays one name. */
+export interface DecideRouteResolution {
+	readonly resolution: SideRouteResolution;
+	readonly engines: ReadonlyArray<ResolvedDecideEngine>;
+}
+
+/** A list as a flag or CLI argument writes it: `conn1,conn2`. One entry stays a string. */
 export function parseRouteList(text: string): string | string[] {
 	const names = text
 		.split(",")
@@ -48,84 +40,59 @@ export function parseRouteList(text: string): string | string[] {
 	return names.length === 1 ? (names[0] as string) : names;
 }
 
-/**
- * The runtime that claims `name` as its route. Read from the registered descriptors and the boot manifest
- * (a process with no hydrated providers still has to resolve it), which a test keeps equal to the descriptors.
- */
-function aliasedRuntime(name: string) {
-	const claims = (runtime: { readonly decisionAlias?: { readonly name: string } }): boolean =>
-		runtime.decisionAlias?.name === name;
-	return getRuntimeRegistry().list().find(claims) ?? BUILTIN_RUNTIME_BOOT_MANIFEST.find(claims) ?? null;
-}
-
-/** Whether a runtime answers typed decisions. A boot entry says what its descriptor implements. */
-function runtimeDecides(id: string): boolean {
-	const registered = getRuntimeRegistry().get(id);
-	return registered !== null ? registered.decide !== undefined : findBuiltinRuntimeBootMetadata(id)?.decides === true;
-}
-
-/** What `name` means under these settings. A choice that cannot run says why, and nothing borrows another route. */
-export function resolveChoice(settings: Readonly<PancodeSettings>, name: string | null | undefined): ChoiceResolution {
-	if (name === null || name === undefined) return { kind: "none" };
-	if (name === SYSTEM_ONE_OFF) return { kind: "off" };
-	const declared = Object.hasOwn(settings.systemOne.engines, name) ? settings.systemOne.engines[name] : undefined;
-	if (declared !== undefined) return { kind: "engine", name, engine: declared };
-	const aliased = aliasedRuntime(name);
-	if (aliased?.decisionAlias !== undefined) {
-		const { defaultModel, profile } = aliased.decisionAlias;
-		const connection = settings.connections.find((entry) => entry.runtime === aliased.id);
-		const engine: EngineSettings = {
-			kind: "systemone",
-			connection: connection?.id ?? name,
-			model: connection?.defaultModel ?? defaultModel,
-			profile,
-		};
-		return connection !== undefined
-			? { kind: "engine", name, engine }
-			: { kind: "engine", name, engine, impliedConnection: { id: name, runtime: aliased.id } };
-	}
-	if (name === "main") {
-		const { connection, model } = settings.chat;
-		if (!connection) return { kind: "unavailable", name, problem: "no chat route is configured" };
-		return { kind: "engine", name, engine: { kind: "llm", connection, ...(model ? { model } : {}) } };
-	}
-	if (name === "memory") {
-		const { connection, model, source } = sideRoute(settings, "memory");
-		if (source !== "slot" || !connection || !model) {
-			return {
-				kind: "unavailable",
-				name,
-				problem:
-					"the active preset's memory slot names no connection and model, and memory never falls back to the chat route",
-			};
-		}
-		return { kind: "engine", name, engine: { kind: "llm", connection, model } };
-	}
-	const connection = settings.connections.find((entry) => entry.id === name);
-	if (connection === undefined) {
-		return { kind: "unavailable", name, problem: `'${name}' is not a known route, engine or connection` };
-	}
-	return {
-		kind: "engine",
-		name,
-		engine: runtimeDecides(connection.runtime)
-			? { kind: "systemone", connection: name }
-			: { kind: "llm", connection: name },
-	};
-}
-
-/** The settings System One resolves from: each named route expanded into an engine and any connection it brings. */
-export function effectiveSystemOne(
+function matchingDeclaredEngine(
 	settings: Readonly<PancodeSettings>,
-	use: SystemOneUse | undefined = settings.systemOne.use,
-): Readonly<PancodeSettings> {
-	const engines = { ...settings.systemOne.engines };
-	const connections = [...settings.connections];
-	for (const name of routeNames(use)) {
-		const resolved = resolveChoice(settings, name);
-		if (resolved.kind !== "engine") continue;
-		engines[resolved.name] = resolved.engine;
-		if (resolved.impliedConnection !== undefined) connections.push(resolved.impliedConnection);
+	connectionId: string,
+	model: string | null,
+): EngineSettings | undefined {
+	const declared = Object.values(settings.systemOne.engines);
+	return (
+		declared.find((entry) => entry.connection === connectionId && (model === null || entry.model === model)) ??
+		declared.find((entry) => entry.connection === connectionId && entry.model === undefined)
+	);
+}
+
+/**
+ * Resolve role `decide` (or `triage`) through `resolveSideRoute`. Each target in `targets` becomes one ordered
+ * engine: a target whose runtime implements `decide` runs engine kind `systemone`, any other runs `llm`.
+ */
+export function resolveDecideRoutes(
+	settings: Readonly<PancodeSettings>,
+	providers?: Partial<Pick<ProvidersContract, "list" | "getConnection" | "getRuntime">>,
+	role: SystemOneRole = "decide",
+	options: { announce?: boolean } = { announce: false },
+): DecideRouteResolution {
+	const resolution = resolveSideRoute(providers, settings, role, options);
+	if (resolution.status !== "routed" || resolution.targets.length === 0) {
+		return { resolution, engines: [] };
 	}
-	return { ...settings, connections: connections, systemOne: { ...settings.systemOne, engines } };
+	const engines: ResolvedDecideEngine[] = [];
+	for (const entry of resolution.targets) {
+		const connection =
+			providers?.getConnection?.(entry.target.connection) ??
+			settings.connections.find((candidate) => candidate.id === entry.target.connection);
+		if (connection === undefined) continue;
+		const decides = connectionImplementsDecide(providers, connection);
+		const declared = matchingDeclaredEngine(settings, connection.id, entry.model);
+		const bootMeta = findBuiltinRuntimeBootMetadata(connection.runtime);
+		const kind: EngineSettings["kind"] = decides ? "systemone" : "llm";
+		const model = entry.model ?? declared?.model ?? (decides ? bootMeta?.decisionAlias?.defaultModel : undefined);
+		const profile =
+			kind === "systemone"
+				? ((declared?.kind === "systemone" ? declared.profile : undefined) ?? bootMeta?.decisionAlias?.profile)
+				: undefined;
+		const engine: EngineSettings = {
+			kind,
+			connection: connection.id,
+			...(model !== undefined && model !== null ? { model } : {}),
+			...(profile !== undefined ? { profile } : {}),
+		};
+		engines.push({
+			name: formatRouteTarget({ connection: connection.id, model: entry.model, thinkingLevel: null }),
+			engine,
+			connection,
+			origin: entry.origin,
+		});
+	}
+	return { resolution, engines };
 }

@@ -6,6 +6,7 @@
  * facts source and its status bump, the transient Fleet band and the context progress rail.
  */
 
+import { mainRoute } from "../../core/route-layers.js";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
 import { waitingOperatorTasks } from "../../domains/user-tasks/watch.js";
 import { createBackgroundCallTracker } from "../background-calls.js";
@@ -43,7 +44,8 @@ export function createPresentationFacts(scope: PresentationScope) {
 	/** A notice about the session's route stops the moment the route moves on, or the fault it reported clears. */
 	const routeNoticeStands = (notice: Notification): boolean => {
 		if (!notice.key?.startsWith("route-applied:")) return true;
-		const route = deps.getSettings?.().chat;
+		const settings = deps.getSettings?.();
+		const route = settings ? mainRoute(settings) : null;
 		if (notice.key !== routeAppliedNoticeKey(route?.connection, route?.model)) return false;
 		if (notice.level !== "warning") return true;
 		return deps.providers.list().find((status) => status.connection.id === route?.connection)?.health.status === "down";

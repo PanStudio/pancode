@@ -376,8 +376,12 @@ export interface DispatchPlanTaskResolution {
 	 * workspace.
 	 */
 	writes?: string;
-	/** Which setting chose this route (`fleet default`, a preset slot, a connection named in the call). */
+	/** First `explainRoute` line naming the route and where it came from. */
 	route?: string;
+	/** `<scope>:<key>` origin of the winning route (for example `user:agents`). */
+	routeFrom?: string;
+	/** Targets skipped during route resolution before the winning target was taken. */
+	routeSkipped?: ReadonlyArray<{ target: string; reason: string }>;
 	/** One line per capability the run's envelope withheld, with why and what would keep it (M7). */
 	withheld?: ReadonlyArray<string>;
 	/**

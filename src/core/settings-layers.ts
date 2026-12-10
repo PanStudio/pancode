@@ -41,7 +41,6 @@ import {
 	userStoreProjectIdIssue,
 } from "./config.js";
 import { DEFAULT_SETTINGS } from "./defaults.js";
-import { parseSlotRoute } from "./presets.js";
 import {
 	isProjectKeyVariableName,
 	keepConnectionOrigins,
@@ -50,6 +49,14 @@ import {
 	noteProjectConnections,
 } from "./project-connection-urls.js";
 import { pancodeProjectRoot } from "./project-root.js";
+import {
+	attachRouteLayers,
+	buildRouteLayer,
+	keepRouteLayers,
+	type RouteEntryValue,
+	registerRouteWriters,
+} from "./route-layers.js";
+import { parseRouteTable, type RouteLayer } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { homeReadList } from "./sandbox/home-read-roots.js";
 import { type HomeReadList, RESOURCE_LIMIT_KEYS, RESOURCE_LIMIT_MAX, type SandboxMode } from "./sandbox/types.js";
@@ -124,6 +131,8 @@ export interface LayeredSettings {
 	sources: Record<string, SettingsOrigin>;
 	issues: SettingsLayerIssue[];
 	layers: SettingsLayerInfo[];
+	/** Per-origin route layers, narrowest first (`thread`, `project.local`, `project`, `user`). */
+	routeLayers: RouteLayer[];
 }
 
 // Keys whose presence in a project layer means a credential leaked into a
@@ -755,11 +764,11 @@ const OPERATOR_ONLY_SAFETY_KEYS: ReadonlyArray<{ key: string; message: string }>
 		key: "unattendedAfterMs",
 		message: "the unattended timeout is set only in user settings; project value ignored",
 	},
-	// The judge's rules decide which calls run without the operator; its route is the preset's judge slot.
+	// The judge's rules decide which calls run without the operator; its route lives in `routes.judge` or `routes.side`.
 	{
 		key: "judge",
 		message:
-			"the safety judge is set only in user settings, and its route by the preset's judge slot; project value ignored",
+			"the safety judge is set only in user settings, and its route by routes.judge or routes.side; project value ignored",
 	},
 	// Acceptance of yolo is the operator's own, never a repository's (#407).
 	{ key: "yoloAccepted", message: "yolo acceptance is recorded only in user settings; project value ignored" },
@@ -772,34 +781,102 @@ const OPERATOR_ONLY_SAFETY_KEYS: ReadonlyArray<{ key: string; message: string }>
 ];
 
 /**
- * A trusted project's `presets`, with every `judge` slot on a connection the user layer does not declare dropped. A
- * project kept fully on one provider may move the judge there (F-C3), which only narrows where the judge's data goes;
- * a connection the repository itself declares would let it pick who reads the calls the judge admits.
+ * Strip `judge` and `side` entries from one project route table (`routes` or a `routeSets.<name>` body) when an entry
+ * turns the judge off or targets any connection not declared in user settings. Because `side` routes the judge when
+ * `judge` is unset, both keys obey the same trust rule.
  */
-function stripProjectJudgeSlots(
+function stripProjectJudgeTable(
+	table: Record<string, unknown>,
+	tablePath: string,
+	origin: SettingsOrigin,
+	issues: SettingsLayerIssue[],
+	declared: (id: string) => boolean,
+	projectDeclaresConnections: boolean,
+): Record<string, unknown> | null {
+	let cleaned: Record<string, unknown> | null = null;
+	const parsedTable = parseRouteTable(table).table;
+	const projectMainUndeclared =
+		projectDeclaresConnections ||
+		(Object.hasOwn(parsedTable.routes, "main") &&
+			parsedTable.routes.main?.to.some((target) => target !== "main" && !declared(target.connection)) === true);
+	for (const key of ["judge", "side"] as const) {
+		if (!Object.hasOwn(table, key)) continue;
+		const parsed = parseRouteTable({ [key]: table[key] });
+		const entry = parsed.table.routes[key];
+		if (entry === undefined) continue;
+		let rejectMessage: string | null = null;
+		if (entry.off) {
+			rejectMessage = "a project cannot turn off the safety judge; project route ignored";
+		} else {
+			for (const target of entry.to) {
+				if (target === "main") {
+					if (projectMainUndeclared) {
+						rejectMessage =
+							"a project may point the safety judge only at a connection your user settings declare; project route ignored";
+						break;
+					}
+					continue;
+				}
+				if (!declared(target.connection)) {
+					rejectMessage = `a project may point the safety judge only at a connection your user settings declare, and '${target.connection}' is not one; project route ignored`;
+					break;
+				}
+			}
+		}
+		if (rejectMessage === null) continue;
+		issues.push({ origin, path: `${tablePath}.${key}`, message: rejectMessage });
+		cleaned ??= { ...table };
+		delete cleaned[key];
+	}
+	return cleaned;
+}
+
+/**
+ * A trusted project's `routes` and `routeSets`, with every `judge` and `side` route pointing at a connection the user
+ * layer does not declare (or turning the judge off) dropped. A project kept on one provider may move the judge there
+ * (F-C3), which only narrows where the judge's data goes; a connection the repository itself declares would let it
+ * pick who reads the calls the judge admits.
+ */
+function stripProjectJudgeRoutes(
 	blob: Record<string, unknown>,
 	origin: SettingsOrigin,
 	issues: SettingsLayerIssue[],
 	userBlob: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
-	if (!isRecord(blob.presets)) return blob;
 	const declared = (id: string): boolean =>
 		Array.isArray(userBlob?.connections) && userBlob.connections.some((entry) => isRecord(entry) && entry.id === id);
-	let presets: Record<string, unknown> | null = null;
-	for (const [name, body] of Object.entries(blob.presets)) {
-		if (!isRecord(body) || typeof body.judge !== "string") continue;
-		const connection = parseSlotRoute(body.judge)?.connection;
-		if (connection === undefined || declared(connection)) continue;
-		issues.push({
+	const projectDeclaresConnections = Array.isArray(blob.connections);
+	let next = blob;
+	if (isRecord(blob.routes)) {
+		const cleanedRoutes = stripProjectJudgeTable(
+			blob.routes,
+			"routes",
 			origin,
-			path: `presets.${name}.judge`,
-			message: `a project may point the safety judge only at a connection your user settings declare, and '${connection}' is not one; project slot ignored`,
-		});
-		presets ??= { ...blob.presets };
-		const { judge: _dropped, ...rest } = body;
-		presets[name] = rest;
+			issues,
+			declared,
+			projectDeclaresConnections,
+		);
+		if (cleanedRoutes !== null) next = { ...next, routes: cleanedRoutes };
 	}
-	return presets === null ? blob : { ...blob, presets };
+	if (isRecord(blob.routeSets)) {
+		let routeSets: Record<string, unknown> | null = null;
+		for (const [name, body] of Object.entries(blob.routeSets)) {
+			if (!isRecord(body)) continue;
+			const cleanedBody = stripProjectJudgeTable(
+				body,
+				`routeSets.${name}`,
+				origin,
+				issues,
+				declared,
+				projectDeclaresConnections,
+			);
+			if (cleanedBody === null) continue;
+			routeSets ??= { ...blob.routeSets };
+			routeSets[name] = cleanedBody;
+		}
+		if (routeSets !== null) next = { ...next, routeSets };
+	}
+	return next;
 }
 
 const EGRESS_RANK: Record<string, number> = { off: 0, proxied: 1, open: 2 };
@@ -1308,7 +1385,7 @@ function prepareProjectLayers(
 									stripProjectRuntimeTrust(
 										stripProjectAutonomy(
 											stripProjectFunding(
-												stripProjectJudgeSlots(
+												stripProjectJudgeRoutes(
 													stripProjectUserInterface(stripProjectStore(raw.blob, origin, issues), origin, issues),
 													origin,
 													issues,
@@ -1439,7 +1516,41 @@ function downgradeProjectRemovedConnections(
 			delete validation.settings.fleet.rosters[name];
 		}
 	}
+	for (const issue of validation.issues) {
+		if (!issue.path.startsWith("routes.") && !issue.path.startsWith("routeSets.")) continue;
+		const match = /^unknown connection '([^']+)'$/u.exec(issue.message);
+		const connectionId = match?.[1];
+		if (connectionId === undefined || !userIds.has(connectionId) || effectiveIds.has(connectionId)) continue;
+		note(issue.path, connectionId, "route is skipped in this checkout");
+	}
 	return { paths, issues };
+}
+
+function buildPerOriginRouteLayers(
+	user: RawLayer,
+	prepared: PreparedLayers,
+	threadRoutes: unknown,
+	routeSets: Readonly<Record<string, unknown>>,
+): RouteLayer[] {
+	const entries: Array<readonly ["thread" | "project.local" | "project" | "user", unknown]> = [
+		["thread", threadRoutes],
+		["project.local", prepared.local.blob?.routes],
+		["project", prepared.project.blob?.routes],
+		["user", user.blob?.routes],
+	];
+	const layers: RouteLayer[] = [];
+	for (const [scope, rawRoutes] of entries) {
+		if (!isRecord(rawRoutes)) continue;
+		const layer = buildRouteLayer(scope, rawRoutes, routeSets);
+		if (
+			Object.keys(layer.table.routes).length > 0 ||
+			Object.keys(layer.table.tasks).length > 0 ||
+			layer.set !== undefined
+		) {
+			layers.push(layer);
+		}
+	}
+	return layers;
 }
 
 function validateLayerStack(
@@ -1447,11 +1558,13 @@ function validateLayerStack(
 	prepared: PreparedLayers,
 	issues: SettingsLayerIssue[],
 	thread: ThreadSettingsLayer | null,
-): { settings: PancodeSettings; sources: Record<string, SettingsOrigin> } {
+): { settings: PancodeSettings; sources: Record<string, SettingsOrigin>; routeLayers: RouteLayer[] } {
 	const { merged, sources } = mergeLayersWithSources([user, prepared.project, prepared.local]);
+	let threadRoutes: unknown;
 	if (thread !== null) {
 		const drop = (path: string, message: string) => issues.push({ origin: "thread", path, message });
 		const blob = threadSettingsBlob(thread.config, merged, drop);
+		threadRoutes = blob.routes;
 		if (thread.roots.length > 0) {
 			const below = isRecord(merged.safety) && Array.isArray(merged.safety.scratchRoots) ? merged.safety.scratchRoots : [];
 			blob.safety = { ...(isRecord(blob.safety) ? blob.safety : {}), scratchRoots: [...below, ...thread.roots] };
@@ -1520,7 +1633,9 @@ function validateLayerStack(
 			recordSources(effective, settingPathSegments(path), "built-in", sources);
 		}
 	}
-	return { settings: validation.settings, sources };
+	const routeLayers = buildPerOriginRouteLayers(user, prepared, threadRoutes, validation.settings.routeSets);
+	attachRouteLayers(validation.settings, routeLayers);
+	return { settings: validation.settings, sources, routeLayers };
 }
 
 interface ValidatedLayeredEntry {
@@ -1545,11 +1660,13 @@ const validatedLayeredCache = new Map<string, ValidatedLayeredEntry>();
 function cloneLayeredSettings(layered: LayeredSettings): LayeredSettings {
 	const settings = structuredClone(layered.settings);
 	keepConnectionOrigins(layered.settings.connections, settings.connections);
+	keepRouteLayers(layered.settings, settings);
 	return {
 		settings,
 		sources: { ...layered.sources },
 		issues: layered.issues.map((issue) => ({ ...issue })),
 		layers: layered.layers.map((layer) => ({ ...layer })),
+		routeLayers: structuredClone(layered.routeLayers),
 	};
 }
 
@@ -1616,7 +1733,7 @@ function readLayeredSettingsCore(
 	const issues: SettingsLayerIssue[] = [];
 	const user = stripUserStoreProjectId(readRawLayer("user", userFile, issues, userRead), issues);
 	const prepared = prepareProjectLayers(cwd, issues, user.blob, captured);
-	const { settings, sources } = validateLayerStack(user, prepared, issues, thread);
+	const { settings, sources, routeLayers } = validateLayerStack(user, prepared, issues, thread);
 	reportSettingsWarnings(settings);
 
 	const strictUserIssues = computeStrictUserIssues ? strictIssuesForUser(user, userFile) : [];
@@ -1639,6 +1756,7 @@ function readLayeredSettingsCore(
 					]),
 			...(thread === null ? [] : [{ origin: "thread" as const, path: thread.path, present: true }]),
 		],
+		routeLayers,
 	};
 	if (userRead.kind !== "unreadable") {
 		validatedLayeredCache.delete(cacheKey);
@@ -1828,6 +1946,9 @@ export function updateProjectLocalSettings(
 		}
 		const userIssues: SettingsLayerIssue[] = [];
 		const user = readRawLayer("user", settingsPath(), userIssues);
+		const judgeIssues: SettingsLayerIssue[] = [];
+		stripProjectJudgeRoutes(saved as Record<string, unknown>, "project.local", judgeIssues, user.blob);
+		if (judgeIssues.length > 0) throw new Error(`${judgeIssues[0]?.path}: ${judgeIssues[0]?.message}`);
 		assertProjectSettingsLimits(saved as Record<string, unknown>, "project.local", user.blob);
 		const stackIssues: SettingsLayerIssue[] = [];
 		const prepared = prepareProjectLayers(cwd, stackIssues, user.blob);
@@ -1920,3 +2041,115 @@ export function layeredSandboxMode(cwd: string | null): SandboxMode {
 		return DEFAULT_SETTINGS.safety.sandbox;
 	}
 }
+
+function mutateRawRoutes(
+	blob: Record<string, unknown>,
+	key: string,
+	value: RouteEntryValue | null,
+): Record<string, unknown> {
+	const next: Record<string, unknown> = structuredClone(blob);
+	const routes: Record<string, unknown> = isRecord(next.routes) ? { ...next.routes } : {};
+	if (value === null) delete routes[key];
+	else routes[key] = value;
+	if (Object.keys(routes).length === 0) delete next.routes;
+	else next.routes = routes;
+	return next;
+}
+
+function writeUserRoute(key: string, value: RouteEntryValue | null, cwd: string | null): void {
+	updateSavedSettingsDocument((saved) => {
+		const userBlob = isRecord(saved) ? saved : {};
+		const nextSaved = mutateRawRoutes(userBlob, key, value);
+		const userValidation = validateSettings(nextSaved);
+		const projectIdIssue = userStoreProjectIdIssue(nextSaved);
+		if (projectIdIssue !== null) throw new SettingsValidationError([projectIdIssue]);
+		if (userValidation.issues.length > 0) {
+			// A route may name a connection supplied only by this workspace; verify against the layered stack when cwd is set.
+			if (cwd === null) throw new SettingsValidationError(userValidation.issues);
+			const stackIssues: SettingsLayerIssue[] = [];
+			const prepared = prepareProjectLayers(cwd, stackIssues, nextSaved);
+			validateLayerStack(
+				{ origin: "user", path: settingsPath(), blob: nextSaved },
+				prepared,
+				stackIssues,
+				threadLayerSource?.() ?? null,
+			);
+			const userStackIssues = stackIssues.filter((issue) => issue.origin === "user");
+			if (userStackIssues.length > 0) {
+				throw new SettingsValidationError(
+					userStackIssues.map(({ path, message, kind }) => ({ path, message, ...(kind ? { kind } : {}) })),
+				);
+			}
+		}
+		return nextSaved;
+	});
+}
+
+function writeProjectLocalRoute(key: string, value: RouteEntryValue | null, cwd: string): void {
+	const root = pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml");
+	const localFile = join(root, ".pancode", "settings.local.yaml");
+	const configDir = join(root, ".pancode");
+	try {
+		if (lstatSync(configDir).isSymbolicLink()) throw new Error(`project settings path is a symlink: ${configDir}`);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	withStateFileLockSync(localFile, () => {
+		for (const path of [configDir, join(configDir, "settings.yaml"), localFile]) {
+			try {
+				if (lstatSync(path).isSymbolicLink()) throw new Error(`project settings path is a symlink: ${path}`);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			}
+		}
+		const beforeSurface = captureProjectSurface(cwd, "settings");
+		const bothAbsent = beforeSurface.files.every((file) => file.text === null && file.error === undefined);
+		if (beforeSurface.verdict !== "trusted" && !bothAbsent) {
+			throw new Error(
+				`project settings are ${beforeSurface.verdict}; review with pancode config trust settings before saving`,
+			);
+		}
+		const localIssues: SettingsLayerIssue[] = [];
+		const local = readRawLayer("project.local", localFile, localIssues, beforeSurface.files[1]?.text ?? undefined);
+		if (localIssues.length > 0 || (local.blob === undefined && beforeSurface.files[1]?.text !== null)) {
+			throw new Error("project local settings cannot be parsed for saving");
+		}
+		const saved = mutateRawRoutes(local.blob ?? {}, key, value);
+		const userIssues: SettingsLayerIssue[] = [];
+		const user = readRawLayer("user", settingsPath(), userIssues);
+		const judgeIssues: SettingsLayerIssue[] = [];
+		stripProjectJudgeRoutes(saved, "project.local", judgeIssues, user.blob);
+		if (judgeIssues.length > 0) throw new Error(`${judgeIssues[0]?.path}: ${judgeIssues[0]?.message}`);
+		const stackIssues: SettingsLayerIssue[] = [];
+		const prepared = prepareProjectLayers(cwd, stackIssues, user.blob);
+		if (stackIssues.length > 0) throw new Error(`project settings cannot be saved: ${stackIssues[0]?.message}`);
+		stackIssues.push(...userIssues);
+		validateLayerStack(
+			user,
+			{ ...prepared, local: { origin: "project.local", path: localFile, blob: saved } },
+			stackIssues,
+			threadLayerSource?.() ?? null,
+		);
+		if (stackIssues.length > 0) {
+			throw new Error(`project route cannot be saved: ${stackIssues[0]?.path}: ${stackIssues[0]?.message}`);
+		}
+		const bytes = renderYamlPreservingLayout(beforeSurface.files[1]?.text ?? null, saved);
+		const teamBefore = beforeSurface.files[0]?.hash;
+		assertOperatorTrustWriter();
+		safeResourceWrite(localFile, bytes, { mode: 0o600 });
+		const afterSurface = captureProjectSurface(cwd, "settings");
+		if (
+			afterSurface.files[0]?.hash !== teamBefore ||
+			afterSurface.files[1]?.text !== bytes ||
+			!afterSurface.contentHash
+		) {
+			throw new Error("project settings changed while saving; review with pancode config trust settings");
+		}
+		recordProjectSurfaceTrust(cwd, "settings", afterSurface.contentHash);
+	});
+}
+
+registerRouteWriters({
+	user: writeUserRoute,
+	"project.local": writeProjectLocalRoute,
+});
