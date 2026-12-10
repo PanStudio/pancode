@@ -49,7 +49,7 @@ import {
 const CAMPAIGN_DATA_REL = join(".pancode", "data", "campaign");
 const ROSTER_MAX_BYTES = 64 * 1024;
 const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@/:+-]{0,79}$/u;
-const ENTRY_KEYS = new Set(["connection", "model", "thinking", "preset", "label"]);
+const ENTRY_KEYS = new Set(["connection", "model", "thinking", "routeSet", "label"]);
 const SKIP_SCAN_DIRS = new Set([".git", "node_modules", "dist", "build", ".pancode", ".next", "target"]);
 const STREAM_TEXT_MAX_CHARS = 32_000;
 const STDERR_MAX_CHARS = 16_000;
@@ -234,11 +234,11 @@ export function parseCampaignRosterYaml(source: string): CampaignRosterEntry[] {
 				throw new Error(`${where}.thinking: expected one of ${CAMPAIGN_THINKING_LEVELS.join(", ")}`);
 			}
 		}
-		let preset: string | undefined;
-		if (raw.preset !== undefined) {
-			preset = typeof raw.preset === "string" ? raw.preset.trim() : "";
-			if (!isValidRouteSetName(preset)) {
-				throw new Error(`${where}.preset: invalid route set '${preset}'`);
+		let routeSet: string | undefined;
+		if (raw.routeSet !== undefined) {
+			routeSet = typeof raw.routeSet === "string" ? raw.routeSet.trim() : "";
+			if (!isValidRouteSetName(routeSet)) {
+				throw new Error(`${where}.routeSet: invalid route set '${routeSet}'`);
 			}
 		}
 		const label =
@@ -254,7 +254,7 @@ export function parseCampaignRosterYaml(source: string): CampaignRosterEntry[] {
 			throw new Error(`${where}.label: duplicate label '${label}'`);
 		}
 		seen.add(label);
-		return { connection, model, thinking, ...(preset !== undefined ? { preset } : {}), label };
+		return { connection, model, thinking, ...(routeSet !== undefined ? { routeSet } : {}), label };
 	});
 }
 
@@ -334,7 +334,7 @@ function normalizeEntry(raw: unknown, fallbackDir: string): CampaignEntryResult 
 		connection: raw.connection,
 		model: raw.model,
 		thinking: typeof raw.thinking === "string" ? raw.thinking : null,
-		...(typeof raw.preset === "string" && raw.preset.length > 0 ? { preset: raw.preset } : {}),
+		...(typeof raw.routeSet === "string" && raw.routeSet.length > 0 ? { routeSet: raw.routeSet } : {}),
 		status,
 		exitCode: finite(raw.exitCode),
 		startedAt: typeof raw.startedAt === "string" ? raw.startedAt : null,
@@ -520,7 +520,7 @@ export function readCampaignDir(dirPath: string): CampaignSummary | null {
 		autonomy: manifest?.autonomy === "yolo" ? "yolo" : "default",
 		grader: typeof manifest?.grader === "string" ? manifest.grader : null,
 		arm,
-		...(typeof manifest?.preset === "string" && manifest.preset.length > 0 ? { preset: manifest.preset } : {}),
+		...(typeof manifest?.routeSet === "string" && manifest.routeSet.length > 0 ? { routeSet: manifest.routeSet } : {}),
 		startedAt,
 		completedAt: typeof manifest?.completedAt === "string" ? manifest.completedAt : null,
 		canceled: manifest?.canceled === true,

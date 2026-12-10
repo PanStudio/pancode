@@ -25,10 +25,10 @@ import { findBuiltinRuntimeBootMetadata } from "../../../core/runtimes/boot-mani
 import { referencedOpenCodeCredentials } from "../../../core/runtimes/external-cli-policy.js";
 import { findEngineEnvKeys } from "../../../engine/env-api-keys.js";
 
-export interface PresetEnvConnections {
-	/** Connection the preset's `chat` slot routes to, or the chat default when unset; used only when the run does not pin `connection`. */
+export interface RouteSetEnvConnections {
+	/** Connection the set's `main` route names, or the main route's own connection when the set leaves it unset; used only when the run does not pin `connection`. */
 	chat: string | null;
-	/** Connections named by all non-`chat` preset slots (workers, harness, critical, architect, memory, compaction, judge, triage, vision). */
+	/** Connections named by every other route of the set. */
 	other: ReadonlyArray<string>;
 }
 
@@ -42,20 +42,20 @@ export interface RunEnvPolicy {
 	passEnv: ReadonlyArray<string>;
 	/** The connection a run that names none resolves to (`chat.connection`), whose credentials it then needs. */
 	defaultConnection?: string | null;
-	/** Connections named by each preset's slots, split into `chat` vs non-`chat` so pinned chat does not leak preset chat keys. */
-	presetConnections?: Readonly<Record<string, PresetEnvConnections>>;
+	/** Connections named by each route set, split into `main` and the rest so a pinned main route does not leak the set's main key. */
+	routeSetConnections?: Readonly<Record<string, RouteSetEnvConnections>>;
 }
 
 /**
- * The connection ids each defined preset routes to across its slots (with `chat` separated from non-`chat` slots, and
- * falling back to the chat default when a preset leaves `chat` unset), in a null-prototype map so `Object.prototype`
- * names never match as presets.
+ * The connection ids each defined route set names across its routes (with `main` separated from the rest, and
+ * falling back to the main route's connection when a set leaves `main` unset), in a null-prototype map so `Object.prototype`
+ * names never match as route sets.
  */
-export function presetConnectionsFromSettings(
+export function routeSetConnectionsFromSettings(
 	settings: Readonly<PancodeSettings>,
-): Record<string, PresetEnvConnections> {
+): Record<string, RouteSetEnvConnections> {
 	const fallbackChat = mainRoute(settings)?.connection ?? null;
-	const out: Record<string, PresetEnvConnections> = Object.create(null);
+	const out: Record<string, RouteSetEnvConnections> = Object.create(null);
 	for (const [name, body] of Object.entries(settings.routeSets)) {
 		const parsed = parseRouteTable(body).table;
 		let chat: string | null = null;

@@ -18,7 +18,12 @@ import { containedYoloRefusal } from "../../safety/contained-yolo.js";
 import type { ResolvedPathGrant } from "../path-grants.js";
 import { createExtensionClaimsService } from "./claims.js";
 import { createExtensionWorkHost, type ExtensionWorkHost } from "./host.js";
-import { type PancodeLaunch, presetConnectionsFromSettings, type RunEnvPolicy, selfPancodeLaunch } from "./run-env.js";
+import {
+	type PancodeLaunch,
+	type RunEnvPolicy,
+	routeSetConnectionsFromSettings,
+	selfPancodeLaunch,
+} from "./run-env.js";
 import { createExtensionRunService, type ExtensionRunService } from "./runs.js";
 import { createExtensionCheckReceipts, createExtensionVerifyService } from "./verify.js";
 import { createExtensionWorktreeService, type ExtensionWorktreeService } from "./worktrees.js";
@@ -92,7 +97,7 @@ export function createExtensionWork(
 			connections: current.connections,
 			passEnv: current.safety.sandboxPassEnv,
 			defaultConnection: mainRoute(current)?.connection ?? null,
-			presetConnections: presetConnectionsFromSettings(current),
+			routeSetConnections: routeSetConnectionsFromSettings(current),
 		};
 	};
 	let launch: PancodeLaunch | undefined = options.launch;
@@ -141,7 +146,7 @@ export function createExtensionWork(
 							connections: own.connections,
 							passEnv: own.safety.sandboxPassEnv,
 							defaultConnection: mainRoute(own)?.connection ?? null,
-							presetConnections: presetConnectionsFromSettings(own),
+							routeSetConnections: routeSetConnectionsFromSettings(own),
 						},
 					};
 				},

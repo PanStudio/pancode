@@ -215,7 +215,7 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						{ name: "--timeout", takesValue: true, valueName: "seconds" },
 						{ name: "--probe", takesValue: true, valueName: "ext:cmd" },
 						{ name: "--arm", takesValue: true, valueName: "label" },
-						{ name: "--preset", takesValue: true, valueName: "name" },
+						{ name: "--routes", takesValue: true, valueName: "set" },
 						{ name: "--autonomy", takesValue: true, valueName: "default|yolo", values: ["default", "yolo"] },
 					],
 					positionals: [{ name: "prompt", required: true, rest: true }],
@@ -575,9 +575,9 @@ function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
 	if (arm !== undefined && !isValidCampaignLabel(arm)) {
 		return usageError("campaign", `--arm '${arm}' is not a valid campaign label`, "run");
 	}
-	const preset = parsed.flagValues.get("--preset")?.[0]?.trim();
-	if (preset !== undefined && !isValidRouteSetName(preset)) {
-		return usageError("campaign", `--preset '${preset}' is not a valid route set name`, "run");
+	const routeSet = parsed.flagValues.get("--routes")?.[0]?.trim();
+	if (routeSet !== undefined && !isValidRouteSetName(routeSet)) {
+		return usageError("campaign", `--routes '${routeSet}' is not a valid route set name`, "run");
 	}
 	const probeRaw = parsed.flagValues.get("--probe")?.[0];
 	let probe: CampaignProbe | undefined;
@@ -606,7 +606,7 @@ function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
 		...(autonomyRaw !== undefined ? { autonomy: autonomyRaw as CampaignAutonomy } : {}),
 		...(probe !== undefined ? { probe } : {}),
 		...(arm !== undefined ? { arm } : {}),
-		...(preset !== undefined ? { preset } : {}),
+		...(routeSet !== undefined ? { routeSet } : {}),
 	};
 	return { kind: "campaign", request };
 }

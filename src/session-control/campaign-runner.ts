@@ -49,8 +49,8 @@ import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraint
 import { pancodeConfigDir } from "../core/xdg.js";
 import {
 	type PancodeLaunch,
-	presetConnectionsFromSettings,
 	type RunEnvPolicy,
+	routeSetConnectionsFromSettings,
 	selfPancodeLaunch,
 } from "../domains/extensions/services/run-env.js";
 import { createExtensionRunService, type ExtensionRunService } from "../domains/extensions/services/runs.js";
@@ -349,7 +349,7 @@ function buildRunEnvPolicy(workspace: string): RunEnvPolicy {
 		connections: current.connections,
 		passEnv: current.safety.sandboxPassEnv,
 		defaultConnection: mainRoute(current)?.connection ?? null,
-		presetConnections: presetConnectionsFromSettings(current),
+		routeSetConnections: routeSetConnectionsFromSettings(current),
 	};
 }
 
@@ -455,8 +455,8 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 		if (request.arm !== null && !isValidCampaignLabel(request.arm)) {
 			throw new Error(`invalid arm label '${request.arm}'`);
 		}
-		if (request.preset !== undefined && !isValidRouteSetName(request.preset)) {
-			throw new Error(`invalid route set name '${request.preset}'`);
+		if (request.routeSet !== undefined && !isValidRouteSetName(request.routeSet)) {
+			throw new Error(`invalid route set name '${request.routeSet}'`);
 		}
 		const fixture = resolve(workspace, request.fixture);
 		if (statSync(fixture, { throwIfNoEntry: false })?.isDirectory() !== true) {
@@ -572,12 +572,12 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 						copyFixture(fixture, project, out);
 						mkdirSync(home, { mode: 0o700 });
 						const started = performance.now();
-						const preset = rosterEntry.preset ?? request.preset;
+						const routeSet = rosterEntry.routeSet ?? request.routeSet;
 						const { id: runId } = await runs.start({
 							prompt: request.prompt,
 							connection: rosterEntry.connection,
 							model: rosterEntry.model,
-							...(preset !== undefined ? { preset } : {}),
+							...(routeSet !== undefined ? { routeSet } : {}),
 							...(rosterEntry.thinking !== null ? { thinking: rosterEntry.thinking } : {}),
 							cwd: { path: project },
 							home,
@@ -755,7 +755,7 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 			for (let repetition = 0; repetition < request.repeat; repetition++) {
 				for (const [index, entry] of request.roster.entries()) {
 					const dir = join(out, campaignEntryDirName(index, entry.label, repetition, request.repeat));
-					const preset = entry.preset ?? request.preset;
+					const routeSet = entry.routeSet ?? request.routeSet;
 					entries.push({
 						schemaVersion: CAMPAIGN_SCHEMA_VERSION,
 						arm: request.arm,
@@ -765,7 +765,7 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 						connection: entry.connection,
 						model: entry.model,
 						thinking: entry.thinking,
-						...(preset !== undefined ? { preset } : {}),
+						...(routeSet !== undefined ? { routeSet } : {}),
 						status: "queued",
 						exitCode: null,
 						startedAt: null,
@@ -794,7 +794,7 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 				autonomy: request.autonomy,
 				grader: request.grader !== null ? resolve(workspace, request.grader) : null,
 				arm: request.arm,
-				...(request.preset !== undefined ? { preset: request.preset } : {}),
+				...(request.routeSet !== undefined ? { routeSet: request.routeSet } : {}),
 				startedAt: new Date().toISOString(),
 				completedAt: null,
 				canceled: false,

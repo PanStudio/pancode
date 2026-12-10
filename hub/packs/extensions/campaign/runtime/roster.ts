@@ -17,13 +17,13 @@ export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhig
 
 /** The host parses YAML text up to this size. */
 const ROSTER_MAX_BYTES = 64 * 1024;
-const ENTRY_KEYS = new Set(["connection", "model", "thinking", "preset", "label"]);
+const ENTRY_KEYS = new Set(["connection", "model", "thinking", "routeSet", "label"]);
 export const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@/:+-]{0,79}$/u;
-const PRESET_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
-const RESERVED_PRESET_NAMES = new Set(["use", "__proto__", "constructor", "prototype"]);
+const ROUTE_SET_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
+const RESERVED_ROUTE_SET_NAMES = new Set(["use", "__proto__", "constructor", "prototype"]);
 
-export function isValidPresetName(value: string): boolean {
-	return PRESET_PATTERN.test(value) && !RESERVED_PRESET_NAMES.has(value);
+export function isValidRouteSetName(value: string): boolean {
+	return ROUTE_SET_PATTERN.test(value) && !RESERVED_ROUTE_SET_NAMES.has(value);
 }
 
 export class RosterError extends Error {}
@@ -43,7 +43,7 @@ function parseEntry(raw: unknown, index: number): RosterEntry {
 	const entry = raw as Record<string, unknown>;
 	for (const key of Object.keys(entry))
 		if (!ENTRY_KEYS.has(key))
-			fail(`${where}.${key}`, "unknown key; an entry takes connection, model, thinking, preset and label");
+			fail(`${where}.${key}`, "unknown key; an entry takes connection, model, thinking, routeSet and label");
 	const connection = text(entry.connection, `${where}.connection`);
 	const model = text(entry.model, `${where}.model`);
 	let thinking: string | null = null;
@@ -52,11 +52,11 @@ function parseEntry(raw: unknown, index: number): RosterEntry {
 		if (!(THINKING_LEVELS as ReadonlyArray<string>).includes(thinking))
 			fail(`${where}.thinking`, `expected one of ${THINKING_LEVELS.join(", ")}`);
 	}
-	let preset: string | undefined;
-	if (entry.preset !== undefined) {
-		preset = text(entry.preset, `${where}.preset`);
-		if (!isValidPresetName(preset))
-			fail(`${where}.preset`, "expected a valid preset name (not a reserved name such as use)");
+	let routeSet: string | undefined;
+	if (entry.routeSet !== undefined) {
+		routeSet = text(entry.routeSet, `${where}.routeSet`);
+		if (!isValidRouteSetName(routeSet))
+			fail(`${where}.routeSet`, "expected a valid route set name (not a reserved name such as use)");
 	}
 	const label =
 		entry.label === undefined
@@ -64,7 +64,7 @@ function parseEntry(raw: unknown, index: number): RosterEntry {
 			: text(entry.label, `${where}.label`);
 	if (!LABEL_PATTERN.test(label))
 		fail(`${where}.label`, "use at most 80 letters, digits and . _ @ / : + -, starting with a letter or digit");
-	return { connection, model, thinking, ...(preset !== undefined ? { preset } : {}), label };
+	return { connection, model, thinking, ...(routeSet !== undefined ? { routeSet } : {}), label };
 }
 
 /** Check a parsed roster document; a bad one throws a RosterError naming the offending entry. */
