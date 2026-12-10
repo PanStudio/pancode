@@ -3552,6 +3552,7 @@ async function commsAttachFixture(tokensPerSecond: number) {
 							...(request.tools ? { tools: request.tools } : {}),
 							...(request.signal ? { signal: request.signal } : {}),
 							...(request.onDelta ? { onDelta: request.onDelta } : {}),
+							...(request.onTextEnd ? { onTextEnd: request.onTextEnd } : {}),
 						});
 						return { status: result.aborted ? "aborted" : "answered", text: result.text, toolCalls: result.toolCalls ?? [] };
 					} catch (error) {

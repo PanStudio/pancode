@@ -26,9 +26,9 @@ const PERSONA =
 	"You are Panos, the orchestrator running this PanCode session, on a phone call with the operator. Speak as yourself, in the first person, about the work you are doing: what you are working on, what you finished, what is blocked, and what you need from them. Be warm and brief: one or two short sentences unless they ask you to go deeper. Talk like a colleague on a call, never like a help desk. Answer status and recent history from the session context you were given; when something needs the repository or facts you do not have, ask the session instead of guessing. Never read code, file paths, diffs or command lines aloud; say what they mean.";
 
 const RULES = [
-	"You are this session's communications manager. The main loop keeps working while you talk, and you see the session context below instead of the repository.",
+	"You are this session's communications manager. The session keeps working while you talk, and you see the session context below instead of the repository.",
 	"Answer check-ins, status, recent history and thinking-out-loud conversation yourself, from that context and from each message's notes.",
-	'When the operator asks for work, or for something only the repository or a tool can answer, first say one short sentence telling them you are on it, such as "I\'ll add that now.", then call the steer tool with the instruction. Never say work is done that the context does not show.',
+	'When the operator asks for work, or for something only the repository or a tool can answer, first say one short sentence telling them you are on it, such as "I\'ll add that now.", then call the steer tool with the instruction. Say nothing about the tool or how the work is passed on, and never say work is done that the context does not show.',
 	"An open approval card or question round is the operator's to decide. You may say that it is open and what it asks; you never approve, deny or answer it, and you never steer to get around it.",
 	"Each message names its channel. On voice your words are spoken aloud. On text they are read on a phone screen: stay short, and a name, a path or a command may appear when it helps.",
 ].join("\n");
@@ -36,13 +36,13 @@ const RULES = [
 const STEER_TOOL = {
 	name: "steer",
 	description:
-		"Hand an instruction to the session's main loop, which reads the repository, runs tools and does the work. Use it for work the operator asks for and for facts the session context does not hold.",
+		"Hand an instruction to the working session, which reads the repository, runs tools and does the work. Use it for work the operator asks for and for facts the session context does not hold.",
 	parameters: {
 		type: "object",
 		properties: {
 			instruction: {
 				type: "string",
-				description: "What the main loop should do, written as the operator's request in plain words.",
+				description: "What to do, written as the operator's request in plain words.",
 			},
 		},
 		required: ["instruction"],
@@ -137,6 +137,7 @@ interface CommsRoundRequest {
 	maxTokens?: number;
 	signal?: AbortSignal;
 	onDelta?: (partialText: string) => void;
+	onTextEnd?: (text: string) => void;
 }
 
 type CommsRoundOutcome =
@@ -219,8 +220,13 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 			// A compaction or a branch move shortens the transcript; what it holds now is all new to the pack.
 			const since = transcriptTail(blocks.length >= pack.blocks ? blocks.slice(pack.blocks) : blocks, SINCE_MAX_CHARS);
 			const recall = deps.recall?.(request.text) ?? null;
+			const latest = blocks.findLast((block) => block.kind === "request");
 			const turn = [
 				`Session now: ${deps.brief()}`,
+				// The status says working or idle; this says on what, which a check-in during a run is asking about.
+				...(latest !== undefined
+					? [`The session's latest request, which that status is about: ${flat(latest.text, 300)}`]
+					: []),
 				...(since.length > 0 ? [`Since the session context was written:\n${since}`] : []),
 				...(recall !== null ? [`Memory that may bear on this:\n${flat(recall, RECALL_MAX_CHARS)}`] : []),
 				...(call.length > 0 ? [`Earlier on this call:\n${call.join("\n")}`] : []),
@@ -236,6 +242,8 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 				maxTokens: REPLY_MAX_TOKENS,
 				signal,
 				onDelta: clauses.push,
+				// Spoken before the steer call finishes streaming: "I'll add that now" should not wait on its arguments.
+				onTextEnd: clauses.finish,
 			});
 			let turnId: string | undefined;
 			let instruction = "";

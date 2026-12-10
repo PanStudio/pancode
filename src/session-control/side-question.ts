@@ -172,6 +172,8 @@ interface OutOfTurnRoundInput extends Omit<SideQuestionInput, "question"> {
 	temperature?: number;
 	/** Tools declared to the round, never run here: a call comes back in `toolCalls`. Ignored with `livePrefix`. */
 	tools?: ReadonlyArray<{ name: string; description: string; parameters: object }>;
+	/** The answer's text is complete, though a tool call may still be streaming after it. */
+	onTextEnd?: (text: string) => void;
 	/**
 	 * Optional host admission and accounting apply to each attempt, including a schema retry. Its time is the
 	 * attempt's admission stage; it sets `hold.waitedOn` when a ceiling or capacity held the request (#434).
@@ -523,6 +525,10 @@ async function runRound(
 				// final answer replaces or rejects it (#415).
 				const shown = stripDeadToolCallMarkup(text);
 				if (shown.length > 0) input.onDelta?.(shown);
+				continue;
+			}
+			if (event.type === "text_end") {
+				input.onTextEnd?.(textFromMessage(event.partial));
 				continue;
 			}
 			if (event.type === "done") {
