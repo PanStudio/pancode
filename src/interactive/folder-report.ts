@@ -3,8 +3,8 @@
 /**
  * OSC 7 working directory: the TUI tells its terminal the folder it works in, as `file://<host><path>`, so PanTerm
  * lists that folder for PanCode's pane on every platform, including Windows PanTerm hosting a WSL PanCode, where
- * PanTerm cannot read the directory of the process behind the pane. The rail matches a session to its PanTerm tab by
- * it where PanTerm reports no pid (`sidebar-agent-tabs.ts`).
+ * PanTerm cannot read the directory of the process behind the pane. Where PanTerm lists no pid, the rail confirms a
+ * session's tab by this folder (`sidebar-agent-tabs.ts`).
  *
  * Reported at start and again at the next status change after the folder changed. The host lets a terminal ignore a
  * report that crossed SSH from another machine. Headless runs, ACP and workers start no TUI, so they never report.
@@ -27,17 +27,14 @@ function folderReportSequence(folder: string, host: string = hostname()): string
 export interface FolderReportDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
 	terminal: Pick<Terminal, "write">;
-	folder?: () => string;
-	/** A forced interactive surface writing to a pipe or file reports nothing. */
-	interactiveTty?: boolean;
 }
 
 export function createFolderReport(deps: FolderReportDeps): { dispose(): void } {
-	if (!(deps.interactiveTty ?? process.stdout.isTTY === true)) return { dispose: () => undefined };
-	const folder = deps.folder ?? (() => process.cwd());
+	// A forced interactive surface writing to a pipe or file reports nothing.
+	if (process.stdout.isTTY !== true) return { dispose: () => undefined };
 	let reported: string | null = null;
 	const report = (): void => {
-		const current = folder();
+		const current = process.cwd();
 		if (current === reported) return;
 		reported = current;
 		deps.terminal.write(folderReportSequence(current));
