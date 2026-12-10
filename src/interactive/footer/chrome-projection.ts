@@ -157,6 +157,7 @@ export function projectFooterRenderState(
 			...(autonomy.window ? { autonomyWindow: autonomy.window } : {}),
 			connectionId: route.connectionId,
 			modelId: route.modelId,
+			hasSessionRoute: route.hasSessionRoute,
 			leaderArmed: notices.leaderArmed,
 			shutdownArmed: notices.shutdownArmed,
 			activeSkills: workspace.activeSkills,

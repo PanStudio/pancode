@@ -19,13 +19,15 @@ import { FocusBox, fitHintEntries, showPancodeOverlayFrame } from "../overlay-fr
 import { GLYPH, pancodeTheme } from "../theme/index.js";
 import { type ChoiceItem, ChoiceList } from "./settings-submenus.js";
 
-export type ModelScopeChoice = "session" | "project" | "global";
+export type ModelScopeChoice = "session" | "thread" | "project" | "global";
 
 /** The swap awaiting a destination. `thinkingLevel` is set only when the operator named one. */
 export interface PendingModelScope {
 	connection: string;
 	model: string;
 	thinkingLevel?: ThinkingLevel;
+	/** Target role (`main` when omitted). */
+	role?: string;
 }
 
 export interface OpenModelScopeOverlayDeps {
@@ -57,28 +59,33 @@ export function formatPendingModelScope(ref: PendingModelScope): string {
 	return `${ref.connection} ${GLYPH.sep} ${ref.model}${thinking}`;
 }
 
-/** Three outcomes, least durable first, matching the settings center's order. */
+/** Four outcomes, least durable first, matching the settings center's order. */
 function buildModelScopeItems(saveOnly: boolean): ChoiceItem[] {
 	const items: ChoiceItem[] = [
 		{
 			value: "session",
-			label: "Apply this session",
-			description: "Live now and not saved; the next session starts from the saved model",
+			label: "This session",
+			description: "Live now and not saved; the next session starts from the saved route",
+		},
+		{
+			value: "thread",
+			label: "This thread",
+			description: "Saved on the current goal thread's route table, live now",
 		},
 		{
 			value: "project",
-			label: "Apply and save for this project",
+			label: "This project",
 			description: "Saved in this project's .pancode/settings.local.yaml, live now",
 		},
 		{
 			value: "global",
-			label: "Apply and save globally",
+			label: "All projects",
 			description: "Saved in your user settings.yaml for every project, live now",
 		},
 		{
 			value: "cancel",
 			label: "Cancel",
-			description: "Nothing changes; PanCode keeps the current model",
+			description: "Nothing changes; PanCode keeps the current route",
 		},
 	];
 	return saveOnly ? items.filter((item) => item.value !== "session") : items;
@@ -91,7 +98,12 @@ export function openModelScopeOverlay(tui: TUI, deps: OpenModelScopeOverlayDeps)
 	// beside a description column.
 	const list = new ChoiceList(items);
 	list.onSelect = (item: ChoiceItem): void => {
-		if (item.value === "session" || item.value === "project" || item.value === "global") {
+		if (
+			item.value === "session" ||
+			item.value === "thread" ||
+			item.value === "project" ||
+			item.value === "global"
+		) {
 			deps.onChoose(item.value);
 			return;
 		}
@@ -122,10 +134,11 @@ export function openModelScopeOverlay(tui: TUI, deps: OpenModelScopeOverlayDeps)
 		// A narrow rail keeps the model being applied and gives up the connection's name first.
 		title: (context?: { room: number }) => {
 			const thinking = deps.ref.thinkingLevel ? ` with thinking ${deps.ref.thinkingLevel}` : "";
+			const rolePrefix = deps.ref.role && deps.ref.role !== "main" ? `${deps.ref.role}: ` : "";
 			const candidates = [
-				`Apply ${formatPendingModelScope(deps.ref)}`,
-				`Apply ${deps.ref.model}${thinking}`,
-				`Apply ${deps.ref.model}`,
+				`Apply ${rolePrefix}${formatPendingModelScope(deps.ref)}`,
+				`Apply ${rolePrefix}${deps.ref.model}${thinking}`,
+				`Apply ${rolePrefix}${deps.ref.model}`,
 				deps.ref.model,
 			];
 			const room = context === undefined ? Number.POSITIVE_INFINITY : context.room - 4;

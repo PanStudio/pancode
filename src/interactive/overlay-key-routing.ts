@@ -34,6 +34,7 @@ export type OverlayState =
 	| "view"
 	| "model"
 	| "model-scope"
+	| "routes"
 	| "settings"
 	| "resume"
 	| "tree"
@@ -434,6 +435,7 @@ export function routeOverlayKey(
 	// The scope dialog owns Esc itself: cancelling it must leave the model where
 	// it was, and a router-level close cannot say that to the caller waiting on it.
 	if (overlayState === "model-scope") return false;
+	if (overlayState === "routes") return false;
 	// Settings owns Esc itself: its stack is sections → rows → detail, and a
 	// router-level close made every Esc leave the overlay from wherever the
 	// operator was, so a cancelled picker and a finished visit looked the same.
