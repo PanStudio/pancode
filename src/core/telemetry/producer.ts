@@ -310,6 +310,8 @@ export interface TelemetryCall {
 	readonly callId: string;
 	readonly attemptId: string;
 	readonly attempt: number;
+	/** The connection this call opened against, for funding admission (#434). */
+	readonly connectionId: string;
 	withContext<T>(fn: () => T): T;
 	stage(stage: Stage, phase: "start" | "end", facts?: StageFacts): void;
 	mark(mark: "firstByte" | "firstToken"): void;
@@ -397,6 +399,11 @@ export function telemetryCallInContext(): TelemetryCall | undefined {
 	return attemptId === undefined ? undefined : liveAttempts.get(attemptId);
 }
 
+/** The connection id a live unsettled attempt actually opened against, or undefined when none is open. */
+export function liveAttemptConnectionId(attemptId: string | undefined): string | undefined {
+	return attemptId === undefined ? undefined : liveAttempts.get(attemptId)?.connectionId;
+}
+
 /**
  * A call made with no session or run context is the process's own call: it carries the process context with its call
  * and attempt ids, so the process journal holds it whole instead of refusing it as an invalid record (#434).
@@ -428,6 +435,7 @@ export function beginCall(
 			callId,
 			attemptId,
 			attempt: number,
+			connectionId: input.connection.connectionId,
 			withContext: (fn) => {
 				entered = true;
 				return scope ? withTelemetryContext(scope, fn) : fn();

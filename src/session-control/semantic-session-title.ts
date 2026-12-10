@@ -204,8 +204,8 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		if (disposed || sGen !== sessionGeneration || tGen !== turnGeneration) return;
 		if (operatorOwnedSessions.has(sessionId)) return;
 		if (deps.session?.current()?.id !== sessionId) return;
-		// Titles run ONLY on a dedicated non-chat memory route; never fall back to chat.
-		const client = deps.store?.dedicatedModelClient?.() ?? null;
+		// Titles route through role `title` (`routes.title`, falling back to `side` / defaults); never fall back to main.
+		const client = deps.store?.titleModelClient?.() ?? deps.store?.dedicatedModelClient?.() ?? null;
 		if (client === null) return;
 
 		lastModelCallAt.set(sessionId, now());

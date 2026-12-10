@@ -203,6 +203,7 @@ function createSystemOneOneShot(providers: ProvidersContract, admitRequest: LlmR
 					...(request.engine !== undefined ? { engine: request.engine } : {}),
 					connectionId: request.connectionId,
 					model: wireModelId,
+					...(request.route !== undefined ? { route: request.route } : {}),
 					signal: request.signal,
 				});
 				return recordUsage.withContext ? { withContext: recordUsage.withContext } : undefined;

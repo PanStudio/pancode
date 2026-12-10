@@ -31,13 +31,16 @@ function dispatchMemoryRuntimeId(
 	settings: Pick<PancodeSettings, "connections" | "routes" | "routeSets">,
 	route: DispatchMemoryRoute,
 ): string | undefined {
-	const slotRoute = routeOf(settings, route.slot ?? route.agentId).targets[0] ?? null;
 	const configuredRuntime = (connectionId: string | null | undefined): string | undefined =>
 		settings.connections.find((connection) => connection.id === connectionId)?.runtime;
 	if (route.connection !== undefined) return configuredRuntime(route.connection);
-	if (slotRoute === null) return route.workerRuntime;
-	const slotRuntimeId = configuredRuntime(slotRoute.connection);
-	return route.workerRuntime === slotRuntimeId ? slotRuntimeId : undefined;
+	const targets = routeOf(settings, route.slot ?? route.agentId).targets;
+	if (targets.length === 0) return route.workerRuntime;
+	const runtimes = new Set(targets.map((target) => configuredRuntime(target.connection)));
+	if (runtimes.size !== 1) return undefined;
+	const onlyRuntime = runtimes.values().next().value;
+	if (onlyRuntime === undefined) return undefined;
+	return route.workerRuntime === undefined || route.workerRuntime === onlyRuntime ? onlyRuntime : undefined;
 }
 
 /**

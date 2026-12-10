@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { setToolEnvAutonomy } from "../../core/bash-exec.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { installInternalGitPolicy } from "../../core/internal-git.js";
-import { mainRoute } from "../../core/route-layers.js";
 import { createGitHooksFingerprinter } from "../../core/sandbox/git-hooks-fingerprint.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
@@ -355,12 +354,9 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 		settings: () => cells.getCurrentSettings(),
 		complete: createSafetyJudgeCompletion({
 			providers,
+			settings: () => cells.getCurrentSettings(),
 			oneShot: () => cells.safetyJudgeOneShot,
 			flowRefusal: (destination) => admitModelFlow(destination),
-			chatRoute: () => {
-				const main = mainRoute(cells.getCurrentSettings());
-				return { connectionId: main?.connection ?? null, model: main?.model ?? null };
-			},
 			sessionId: () => session?.current()?.id ?? null,
 		}),
 		admitScriptFlow: createSafetyJudgeScriptFlow({

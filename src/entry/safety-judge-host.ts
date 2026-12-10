@@ -8,14 +8,21 @@
  * the providers or the ledger directly.
  */
 
-import { isColdRouteFailure } from "../core/call-failure.js";
+import { markColdRouteFailure } from "../core/call-failure.js";
 import type { PancodeSettings } from "../core/config.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
-import { coldRouteDecision, refuseStoppedSlot } from "../domains/providers/cold-route.js";
+import {
+	type ResolvedSideTarget,
+	resolveSideRoute,
+	type SideRouteResolution,
+	sideRoleSpec,
+	walkSideRouteChain,
+} from "../domains/providers/cold-route.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
+import { hasLiveModelCatalog } from "../domains/providers/model-discovery.js";
 import type { OneShotPort } from "../domains/providers/one-shot.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import {
@@ -213,34 +220,43 @@ function operatorAnswersOfToolResult(payload: unknown, asked: AskedQuestions): S
  * context is judged against the judge's destination before a byte leaves.
  */
 export function createSafetyJudgeCompletion(deps: {
-	providers: Pick<ProvidersContract, "getConnection" | "list" | "probeConnection">;
+	providers: Pick<ProvidersContract, "getConnection" | "list" | "probeConnection"> &
+		Partial<Pick<ProvidersContract, "getRuntime">>;
 	oneShot: () => OneShotPort;
 	flowRefusal: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
-	/** The chat route a cold judge slot asks instead. */
-	chatRoute: () => { connectionId: string | null; model: string | null };
+	/** Live settings view; when provided, resolves role `judge` through `resolveSideRoute` and walks its full target chain. */
+	settings?: () => Readonly<PancodeSettings>;
+	/** Legacy fallback route for minimal unit test harnesses that omit `settings`. */
+	chatRoute?: () => { connectionId: string | null; model: string | null };
 	/** The session a cold slot's fallback is announced to, once; absent announces once for the process. */
 	sessionId?: () => string | null;
 }): SafetyJudgeCompletion {
-	const ask = async (
-		request: Parameters<SafetyJudgeCompletion>[0],
-		connectionId: string,
-		model: string | null,
-		refuseStopped: boolean,
-	) => {
+	const ask = async (request: Parameters<SafetyJudgeCompletion>[0], entry: ResolvedSideTarget) => {
+		const connectionId = entry.target.connection;
 		const connection = deps.providers.getConnection(connectionId);
-		if (connection === null) throw new Error(`connection '${connectionId}' is not configured`);
-		const wireModelId = model ?? connection.defaultModel ?? null;
-		if (wireModelId === null) throw new Error(`connection '${connectionId}' names no model to ask`);
-		if (refuseStopped) refuseStoppedSlot(deps.providers, connection.id, wireModelId);
+		if (connection === null) throw markColdRouteFailure(new Error(`connection '${connectionId}' is not configured`));
+		const wireModelId = entry.model ?? connection.defaultModel ?? null;
+		if (wireModelId === null) throw markColdRouteFailure(new Error(`connection '${connectionId}' names no model to ask`));
+		const status = deps.providers.list().find((candidate) => candidate.connection.id === connectionId);
+		if (status) {
+			if (!status.available) throw markColdRouteFailure(new Error(status.reason || `connection '${connectionId}' is unavailable`));
+			if (status.health.status === "down")
+				throw markColdRouteFailure(new Error(status.health.lastError || `connection '${connectionId}' is down`));
+			if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
+				throw markColdRouteFailure(new Error(`unknown model: ${wireModelId}`));
+			}
+		}
 		const refusal = deps.flowRefusal({ connectionId: connection.id, runtimeId: connection.runtime, wireModelId });
 		if (refusal !== null) throw new Error(refusal);
 		const endpointKey = modelEndpointKey(connection, wireModelId);
 		const release = endpointKey === null ? () => {} : registerForegroundStream(endpointKey);
+		const thinkingLevel = entry.target.thinkingLevel ?? request.thinkingLevel;
 		try {
 			const answer = await deps.oneShot()({
 				connectionId,
 				model: wireModelId,
-				...(request.thinkingLevel !== undefined ? { thinkingLevel: request.thinkingLevel } : {}),
+				...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+				route: entry.origin,
 				system: request.system,
 				user: request.user,
 				schema: request.schema,
@@ -252,29 +268,65 @@ export function createSafetyJudgeCompletion(deps: {
 			release();
 		}
 	};
-	return async (request) => {
-		const chat = deps.chatRoute();
-		const onChat = chat.connectionId === request.connectionId && chat.model === (request.model ?? chat.model);
-		if (onChat || chat.connectionId === null) return ask(request, request.connectionId, request.model ?? null, false);
-		try {
-			return await ask(request, request.connectionId, request.model ?? null, true);
-		} catch (error) {
-			// The main turn waits on the judge, so a cold slot asks the chat route once, announced (cold-route.ts); the
-			// flow refusal and foreground slot are taken again there.
-			if (!isColdRouteFailure(error) || request.signal?.aborted) throw error;
-			const slotModel = request.model ?? deps.providers.getConnection(request.connectionId)?.defaultModel ?? "default";
-			const decision = coldRouteDecision({
-				providers: deps.providers,
-				role: "judge",
-				connectionId: request.connectionId,
-				modelId: slotModel,
-				error,
-				sessionId: deps.sessionId?.() ?? null,
-				fallbackTo: `${chat.connectionId}/${chat.model ?? "default"}`,
+	const fallbackResolutionFor = (request: Parameters<SafetyJudgeCompletion>[0]): SideRouteResolution => {
+		const spec = sideRoleSpec("judge");
+		const targets: ResolvedSideTarget[] = [
+			{
+				target: {
+					connection: request.connectionId,
+					model: request.model ?? null,
+					thinkingLevel: request.thinkingLevel ?? null,
+				},
+				model: request.model ?? deps.providers.getConnection(request.connectionId)?.defaultModel ?? null,
+				index: 0,
+				origin: { scope: "user", key: "judge", index: 0 },
+				implicit: false,
+				stepText: `user: judge -> ${request.connectionId}/${request.model ?? "default"}`,
+			},
+		];
+		const chat = deps.chatRoute?.();
+		if (
+			chat?.connectionId &&
+			!(chat.connectionId === request.connectionId && chat.model === (request.model ?? chat.model))
+		) {
+			targets.push({
+				target: { connection: chat.connectionId, model: chat.model, thinkingLevel: null },
+				model: chat.model ?? deps.providers.getConnection(chat.connectionId)?.defaultModel ?? null,
+				index: 1,
+				origin: { scope: "user", key: "judge", index: 1 },
+				implicit: true,
+				stepText: `user: judge -> ${chat.connectionId}/${chat.model ?? "default"} (main fallback)`,
 			});
-			if (decision !== "fallback") throw error;
-			return ask(request, chat.connectionId, chat.model, false);
 		}
+		return {
+			role: "judge",
+			spec,
+			status: "routed",
+			targets,
+			resolution: {
+				role: "judge",
+				status: "routed",
+				targets: targets.map((item) => item.target),
+				order: "listed",
+				hosts: [],
+				placedBy: null,
+				steps: [],
+			},
+			explanation: [],
+		};
+	};
+	return async (request) => {
+		const resolution = deps.settings
+			? resolveSideRoute(deps.providers, deps.settings(), "judge")
+			: fallbackResolutionFor(request);
+		return walkSideRouteChain({
+			providers: deps.providers,
+			role: "judge",
+			resolution,
+			sessionId: deps.sessionId?.() ?? null,
+			...(request.signal ? { signal: request.signal } : {}),
+			run: (entry) => ask(request, entry),
+		});
 	};
 }
 

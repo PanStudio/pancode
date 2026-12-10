@@ -97,6 +97,7 @@ const CALL = {
 	attemptId: "id",
 	toolChoice: "tool",
 	connection: CONNECTION,
+	route: { ...keep("scope", "index"), key: "token", set: "name" },
 } as const satisfies FieldProjection;
 const QUOTA_WINDOW = {
 	...keep("usedPct", "resetsAt", "unit", "durationSeconds", "access", "unlimited", "qualification"),

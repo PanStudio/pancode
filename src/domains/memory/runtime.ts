@@ -120,7 +120,7 @@ interface MemoryRuntimeInfrastructure {
 	observerHistoryTokens?(): number;
 	client: {
 		getModelClient(): TaskMemoryModelClient | null;
-		getDedicatedModelClient?(): TaskMemoryModelClient | null;
+		getTitleModelClient?(): TaskMemoryModelClient | null;
 		getModelMaxTokens(max: number): number;
 		backgroundEndpointBusy(): boolean;
 	};
@@ -349,10 +349,10 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			if (!client || client.backgroundEndpointBusy()) return null;
 			return client.getModelClient();
 		},
-		dedicatedModelClient: (): TaskMemoryModelClient | null => {
+		titleModelClient: (): TaskMemoryModelClient | null => {
 			const client = this.#infrastructure?.client;
 			if (!client) return null;
-			return client.getDedicatedModelClient?.() ?? null;
+			return client.getTitleModelClient?.() ?? null;
 		},
 	};
 

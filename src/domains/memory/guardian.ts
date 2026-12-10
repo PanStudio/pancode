@@ -101,7 +101,7 @@ const HISTORY_BURST_CALLS = 8;
 
 export interface MemoryGuardianClient {
 	getModelClient(): TaskMemoryModelClient | null;
-	getDedicatedModelClient?(): TaskMemoryModelClient | null;
+	getTitleModelClient?(): TaskMemoryModelClient | null;
 	getFallbackModelClient(): TaskMemoryModelClient | null;
 	getModelMaxTokens(configuredMaxTokens: number): number;
 	backgroundEndpointBusy(): boolean;
