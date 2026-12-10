@@ -14,6 +14,7 @@ import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js
 import { DEFAULT_KILL_GRACE_MS, DEFAULT_TEARDOWN_BOUND_MS, type McpElicitationHost } from "../domains/mcp/index.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import { agentsToolSurface } from "./agents-surface.js";
 import type { BrowserTool } from "./browser/index.js";
 import { browserToolSurface } from "./browser/surface.js";
 import { builtin } from "./builtin-tool-catalog.js";
@@ -193,6 +194,18 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 				{ path: "src/tools/monitor-jobs.ts", scope: "core" },
 			),
 		);
+	}
+	// Session mail reaches only what this session owns; behind the gateway so a session that never talks to another
+	// agent pays no schema for it.
+	if (deps.agentLedger === undefined) {
+		const dispatch = deps.dispatch;
+		const agents = builtin(
+			lazyTool(agentsToolSurface, async () =>
+				(await import("./agents.js")).createAgentsTool(dispatch === undefined ? {} : { dispatch }),
+			),
+			{ path: "src/tools/agents.ts", scope: "core" },
+		);
+		registry.register({ ...agents, placement: "gateway" });
 	}
 	if (deps.dispatch) {
 		const dispatch = deps.dispatch;

@@ -201,6 +201,12 @@ export const TOOL_SUBJECTS = {
 		const runs = words(args.run_ids).length;
 		return run !== null ? `run ${run}` : batch !== null ? `batch ${batch}` : runs > 0 ? countNoun(runs, "run") : "runs";
 	},
+	agents: (args) => {
+		const action = argText(args, "action");
+		if (action === "list") return "agents";
+		if (action === "status") return argText(args, "taskId") === null ? "agent tasks" : `task ${argText(args, "taskId")}`;
+		return argText(args, "to") ?? (action === "reply" ? `mail ${argText(args, "inReplyTo") ?? ""}`.trim() : "an agent");
+	},
 	steer: (args) => {
 		const run = argText(args, "run_id");
 		return run === null ? "a run" : `run ${run}`;

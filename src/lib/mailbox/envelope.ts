@@ -59,7 +59,13 @@ export const TASK_TERMINAL_STATES: ReadonlySet<string> = new Set<TaskReceiptStat
 /** A task's longest relative deadline: one day. */
 export const TASK_TIMEOUT_MAX_MS = 24 * 60 * 60 * 1000;
 
-const ReceiptState = Type.Union(TASK_RECEIPT_STATES.map((state) => Type.Literal(state)));
+const ReceiptState = Type.Union([
+	Type.Literal("claimed"),
+	Type.Literal("blocked"),
+	Type.Literal("done"),
+	Type.Literal("failed"),
+	Type.Literal("timeout"),
+]);
 
 const TaskAssignBody = Type.Object(
 	{
@@ -118,7 +124,12 @@ const EnvelopeSchema = Type.Object(
 		from: SessionAddressSchema,
 		/** A mailbox carries only session mail; a worker is reached through its dispatcher's worker channel. */
 		to: SessionAddressSchema,
-		kind: Type.Union(MAIL_KINDS.map((kind) => Type.Literal(kind))),
+		kind: Type.Union([
+			Type.Literal("message"),
+			Type.Literal("reply"),
+			Type.Literal("task.assign"),
+			Type.Literal("task.status"),
+		]),
 		body: Type.Object({}, { additionalProperties: true }),
 		/** The envelope this one answers; required on a `reply`. */
 		inReplyTo: Type.Optional(EnvelopeId),

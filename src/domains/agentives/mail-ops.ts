@@ -82,13 +82,16 @@ export interface AgentCommsOps {
 	assign(input: AssignInput): Promise<MailSendResult>;
 	/** Answer an envelope this session received, by its id. */
 	reply(input: { inReplyTo: string; text: string; urgent?: boolean }): Promise<MailSendResult>;
-	/** As the assignee: report a held task's state; the receipt goes to its `reportTo` when `notifyOn` names it. */
+	/**
+	 * As the assignee: report a held task's state. The receipt goes to its `reportTo` when `notifyOn` names that state
+	 * (`receipt` null when it does not); `reason` says why nothing was recorded.
+	 */
 	report(input: {
 		taskId: string;
 		assigner?: string;
 		state: Exclude<TaskReceiptState, "timeout">;
 		note?: string;
-	}): Promise<MailSendResult>;
+	}): Promise<{ state: MailTaskState | null; receipt: MailSendResult | null; reason: string | null }>;
 	/** Tasks this session assigned, with their latest receipts, and tasks it holds as assignee. */
 	tasks(): { assigned: MailTaskView[]; held: MailTaskView[] };
 }
