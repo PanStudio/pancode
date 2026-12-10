@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import {
+	type AgentListing,
+	type MailHost,
+	type MailSendResult,
+	type MailTaskView,
+	mailHost,
+} from "../domains/agentives/index.js";
+import type { DispatchContract } from "../domains/dispatch/contract.js";
+import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
+import type { RunEnvelope } from "../domains/dispatch/types.js";
+import { addressedWorker, isWorkerAddress, TASK_TIMEOUT_MAX_MS } from "../lib/mailbox/envelope.js";
+import { AGENTS_ACTIONS, AGENTS_RECEIPT_STATES, AGENTS_REPORT_STATES, agentsToolSurface } from "./agents-surface.js";
+import type { ToolResult, ToolSpec } from "./tool-spec.js";
+
+/**
+ * The agents tool: this session's comms with the agents it owns, across sessions and nodes. It lists the sessions
+ * this one created or was created by and the workers it dispatched, plus every other PanCode session on the machine
+ * (visible, never reachable); sends a message, assigns a task (start gate, deadline, receipts), reports a task this
+ * session holds, and replies to mail it received. Sessions are reached through their mailbox; a worker through its
+ * dispatcher's worker channel, as a steer at its next turn boundary. The operator's taskboard is not reachable here.
+ */
+
+const ACTIONS = AGENTS_ACTIONS;
+const REPORT_STATES = AGENTS_REPORT_STATES;
+const RECEIPT_STATES = AGENTS_RECEIPT_STATES;
+const OPEN_RUN = new Set(["queued", "running"]);
+
+interface AgentsToolDeps {
+	dispatch?: DispatchContract;
+}
+
+const NO_HOST =
+	"agents: agent mail is not running for this session yet (it starts with the session); try again after this turn";
+
+function text(args: Record<string, unknown>, key: string): string | undefined {
+	const value = args[key];
+	return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function strings(args: Record<string, unknown>, key: string): string[] | undefined {
+	const value = args[key];
+	const raw = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [];
+	const list = raw.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim());
+	const kept = list.filter((entry) => entry.length > 0);
+	return kept.length === 0 ? undefined : kept;
+}
+
+function sendResult(verb: string, result: MailSendResult): ToolResult {
+	if (result.status === "refused")
+		return {
+			kind: "error",
+			message: `agents: ${verb} to ${result.to} refused: ${result.reason}`,
+			details: { status: "refused", to: result.to, ...(result.id === null ? {} : { id: result.id }) },
+		};
+	const tail =
+		result.status === "accepted"
+			? `accepted by ${result.to} (mail ${result.id})`
+			: `in ${result.to}'s mailbox, not answered yet (mail ${result.id}): ${result.reason}`;
+	return { kind: "ok", output: `${verb}: ${tail}`, details: { status: result.status, to: result.to, id: result.id } };
+}
+
+function listingLine(entry: AgentListing): string {
+	const name = entry.name === undefined ? "" : ` "${entry.name}"`;
+	const facts = [entry.relation, entry.state, entry.surface, entry.cwd].filter((fact) => fact !== undefined);
+	return `- ${entry.address}${name} ${facts.join(" ")}`;
+}
+
+function taskLine(task: MailTaskView, side: "assigned" | "held"): string {
+	const who = side === "assigned" ? `to ${task.assignee}` : `from ${task.assigner}`;
+	const deps = task.dependsOn.length === 0 ? "" : ` after ${task.dependsOn.join(",")}`;
+	const deadline = task.deadlineAt === undefined ? "" : ` deadline ${task.deadlineAt}`;
+	const note = task.note === undefined ? "" : `: ${JSON.stringify(task.note)}`;
+	return `- ${task.taskId} ${task.state} ${who}${deps}${deadline} "${task.title}"${note}`;
+}
+
+/** Workers this session dispatched that are still queued or running, as addresses. */
+function ownedWorkers(dispatch: DispatchContract | undefined, sessionId: string): RunEnvelope[] {
+	if (dispatch === undefined) return [];
+	const ownership = dispatchOwnership(dispatchOwnerOf(dispatch, sessionId));
+	return dispatch.listRuns(undefined, (run) => OPEN_RUN.has(run.status) && ownership.ownsRun(run)).slice(0, 64);
+}
+
+/** A worker address to the run it names: the run itself, or the seat `/<m>` of that run's collective. */
+function workerRun(dispatch: DispatchContract | undefined, sessionId: string, to: string): RunEnvelope | string {
+	if (dispatch === undefined) return "this session cannot reach workers: it has no dispatch";
+	const { runId, seat } = addressedWorker(to as `worker:${string}`);
+	const ownership = dispatchOwnership(dispatchOwnerOf(dispatch, sessionId));
+	const named = dispatch.getRun(runId);
+	if (named === null || !ownership.ownsRun(named))
+		return `run ${runId} is not a running worker this session dispatched; only its dispatcher can message it`;
+	if (seat === undefined) {
+		if (!OPEN_RUN.has(named.status))
+			return `run ${runId} is not a running worker this session dispatched; only its dispatcher can message it`;
+		return named;
+	}
+	const collective = named.ledgerLocator;
+	if (collective === undefined || collective === null)
+		return `run ${runId} is not part of a collective with seat ${seat}`;
+	const member = dispatch
+		.listRuns(undefined, (run) => OPEN_RUN.has(run.status) && ownership.ownsRun(run))
+		.find(
+			(run) =>
+				run.ledgerLocator?.ledger === collective.ledger &&
+				run.ledgerLocator?.collective === collective.collective &&
+				run.ledgerLocator?.member === seat,
+		);
+	return member ?? `seat ${seat} of run ${runId} has no running worker this session dispatched`;
+}
+
+function sendToWorker(deps: AgentsToolDeps, sessionId: string, to: string, message: string): ToolResult {
+	const run = workerRun(deps.dispatch, sessionId, to);
+	if (typeof run === "string") return { kind: "error", message: `agents: send to ${to} refused: ${run}` };
+	try {
+		deps.dispatch?.steer(run.id, message);
+	} catch (error) {
+		return {
+			kind: "error",
+			message: `agents: send to ${to} refused: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+	return {
+		kind: "ok",
+		output: `send: queued for worker:${run.id}; it reads the message at its next turn boundary and answers on its board or in its report.`,
+		details: { status: "accepted", to: `worker:${run.id}` },
+	};
+}
+
+function list(host: MailHost, deps: AgentsToolDeps, sessionId: string): ToolResult {
+	const entries = host.list();
+	const workers: AgentListing[] = ownedWorkers(deps.dispatch, sessionId).map((run) => ({
+		address: `worker:${run.id}`,
+		relation: "worker",
+		reachable: run.status === "running",
+		name: run.agentId,
+		state: run.status === "running" ? "working" : "idle",
+		surface: "worker",
+		...(run.host?.kind === "ssh" && run.host.host !== undefined ? { cwd: `ssh ${run.host.host}` } : {}),
+	}));
+	const reachable = [...entries.filter((entry) => entry.reachable), ...workers];
+	const foreign = entries.filter((entry) => !entry.reachable);
+	const lines = [
+		`Agents reachable from session:${sessionId}:`,
+		...(reachable.length === 0 ? ["- none yet"] : reachable.map(listingLine)),
+	];
+	if (foreign.length > 0)
+		lines.push(
+			"Other PanCode sessions on this machine (visible only; mail to them is refused until the operator adopts one into a team):",
+			...foreign.map(listingLine),
+		);
+	return { kind: "ok", output: lines.join("\n"), details: { reachable: reachable.length, foreign: foreign.length } };
+}
+
+function status(host: MailHost): ToolResult {
+	const { assigned, held } = host.tasks();
+	const lines = [
+		"Tasks this session assigned:",
+		...(assigned.length === 0 ? ["- none"] : assigned.map((task) => taskLine(task, "assigned"))),
+		"Tasks this session holds:",
+		...(held.length === 0 ? ["- none"] : held.map((task) => taskLine(task, "held"))),
+	];
+	return { kind: "ok", output: lines.join("\n"), details: { assigned: assigned.length, held: held.length } };
+}
+
+function timeoutArg(args: Record<string, unknown>): number | undefined | string {
+	const seconds = args.timeoutSeconds;
+	if (seconds === undefined) return undefined;
+	if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 1 || seconds * 1000 > TASK_TIMEOUT_MAX_MS)
+		return `timeoutSeconds must be a number of seconds from 1 to ${TASK_TIMEOUT_MAX_MS / 1000}`;
+	return Math.round(seconds * 1000);
+}
+
+async function assign(host: MailHost, args: Record<string, unknown>): Promise<ToolResult> {
+	const to = text(args, "to");
+	const title = text(args, "title");
+	if (to === undefined || title === undefined)
+		return {
+			kind: "error",
+			message: 'agents: assign needs to (a session) and title, e.g. to="session:<id>", title="..."',
+		};
+	if (isWorkerAddress(to))
+		return {
+			kind: "error",
+			message: `agents: assign goes to a session; message a worker with action="send", or assign the task to a session that dispatches a worker for it (role)`,
+		};
+	const timeoutMs = timeoutArg(args);
+	if (typeof timeoutMs === "string") return { kind: "error", message: `agents: ${timeoutMs}` };
+	const deadlineAt = text(args, "deadlineAt");
+	if (deadlineAt !== undefined && timeoutMs !== undefined)
+		return { kind: "error", message: "agents: pass deadlineAt or timeoutSeconds, not both" };
+	const deadline = deadlineAt === undefined ? undefined : new Date(deadlineAt);
+	if (deadline !== undefined && Number.isNaN(deadline.getTime()))
+		return { kind: "error", message: `agents: deadlineAt ${deadlineAt} is not a date and time` };
+	const notifyOn = strings(args, "notifyOn");
+	const unknownState = notifyOn?.find((state) => !(RECEIPT_STATES as readonly string[]).includes(state));
+	if (unknownState !== undefined)
+		return { kind: "error", message: `agents: notifyOn takes ${RECEIPT_STATES.join(", ")}; got ${unknownState}` };
+	const optional = {
+		taskId: text(args, "taskId"),
+		acceptance: text(args, "acceptance"),
+		role: text(args, "role"),
+		dependsOn: strings(args, "dependsOn"),
+		reportTo: text(args, "reportTo"),
+	};
+	const result = await host.assign({
+		to,
+		title,
+		note: text(args, "note") ?? title,
+		...Object.fromEntries(Object.entries(optional).filter(([, value]) => value !== undefined)),
+		...(deadline === undefined ? {} : { deadlineAt: deadline.toISOString() }),
+		...(timeoutMs === undefined ? {} : { timeoutMs }),
+		...(notifyOn === undefined ? {} : { notifyOn: notifyOn as (typeof RECEIPT_STATES)[number][] }),
+	});
+	return sendResult("assign", result);
+}
+
+async function report(host: MailHost, args: Record<string, unknown>, state: string): Promise<ToolResult> {
+	const taskId = text(args, "taskId");
+	if (taskId === undefined) return { kind: "error", message: "agents: status with a state needs taskId" };
+	if (!(REPORT_STATES as readonly string[]).includes(state))
+		return { kind: "error", message: `agents: state takes ${REPORT_STATES.join(", ")}; got ${state}` };
+	const assigner = text(args, "assigner");
+	const note = text(args, "note");
+	const reported = await host.report({
+		taskId,
+		state: state as (typeof REPORT_STATES)[number],
+		...(assigner === undefined ? {} : { assigner }),
+		...(note === undefined ? {} : { note }),
+	});
+	if (reported.reason !== null) return { kind: "error", message: `agents: ${reported.reason}` };
+	if (reported.receipt === null)
+		return {
+			kind: "ok",
+			output: `task ${taskId} is ${state}; its assigner did not ask for a ${state} receipt`,
+			details: { taskId, state },
+		};
+	return sendResult(`task ${taskId} ${state} receipt`, reported.receipt);
+}
+
+export function createAgentsTool(deps: AgentsToolDeps): ToolSpec {
+	return {
+		...agentsToolSurface,
+		async run(args, options): Promise<ToolResult> {
+			const action = typeof args.action === "string" ? args.action : "";
+			if (!(ACTIONS as readonly string[]).includes(action))
+				return { kind: "error", message: `agents: action must be one of ${ACTIONS.join(", ")}; got '${action}'` };
+			const sessionId = options?.sessionId;
+			const host = sessionId === undefined ? undefined : mailHost(sessionId);
+			if (sessionId === undefined || host === undefined) return { kind: "error", message: NO_HOST };
+			switch (action) {
+				case "list":
+					return list(host, deps, sessionId);
+				case "send": {
+					const to = text(args, "to");
+					const message = text(args, "text");
+					if (to === undefined || message === undefined)
+						return { kind: "error", message: 'agents: send needs to and text, e.g. to="creator", text="..."' };
+					if (isWorkerAddress(to)) return sendToWorker(deps, sessionId, to, message);
+					return sendResult("send", await host.send({ to, text: message, urgent: args.urgent === true }));
+				}
+				case "assign":
+					return assign(host, args);
+				case "status": {
+					const state = text(args, "state");
+					return state === undefined ? status(host) : report(host, args, state);
+				}
+				default: {
+					const inReplyTo = text(args, "inReplyTo");
+					const message = text(args, "text");
+					if (inReplyTo === undefined || message === undefined)
+						return { kind: "error", message: "agents: reply needs inReplyTo (the mail id) and text" };
+					return sendResult("reply", await host.reply({ inReplyTo, text: message, urgent: args.urgent === true }));
+				}
+			}
+		},
+	};
+}

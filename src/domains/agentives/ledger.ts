@@ -26,6 +26,7 @@ import { assignAudience, keepsPreview, visibleTo } from "./audience.js";
 import type { CollectiveView } from "./fold.js";
 import { LedgerFold } from "./fold.js";
 import { checkHostDraft } from "./host-admission.js";
+import { clampMailRecord, type MailLine, type MailRecord } from "./mail-lines.js";
 import type { LedgerSource, LedgerStore, LedgerStoreOptions, LedgerStoreState } from "./store.js";
 import { AgentLedgerError, openLedgerStore } from "./store.js";
 import type { LedgerCursor, LedgerDeltas, LedgerSnapshot, LedgerViewEntry } from "./view.js";
@@ -141,6 +142,16 @@ export class AgentLedger {
 
 	close(): Promise<void> {
 		return this.store.close();
+	}
+
+	/** This session's cross-session mail lines, in order. */
+	get mail(): readonly MailLine[] {
+		return this.store.mail;
+	}
+
+	/** Append one mail line (`mail-lines.ts`). Mail never touches a collective, so no fold or budget applies. */
+	recordMail(rec: MailRecord): MailLine {
+		return this.store.appendMail(clampMailRecord(redactSecretsDeep(rec, createRedactionTally())));
 	}
 
 	/** Append what a host authority decided. Throws `AgentLedgerError` (`refused`) when the fact contradicts the ledger. */

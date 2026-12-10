@@ -13,6 +13,7 @@ import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
 import { resolveSessionTools } from "../../tools/agent-tools.js";
 import type { ChatLoopEvent, RouteMoveFit, RouteMoveWait } from "../chat-loop.js";
 import { createHostInserts } from "../host-inserts.js";
+import { createMailDelivery } from "../mail-delivery.js";
 import { createMessagePath } from "../message-path.js";
 import { createOperatorMemory } from "../operator-memory.js";
 import { resolveFitOutputReserve } from "../output-reserve.js";
@@ -120,7 +121,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		queueHostMessage: (text, source, rule) => queues.queueHostMessage(text, source, rule),
 	});
 	// Messages agents address to main on this session's ledger wait for the running turn's next boundary (bind c).
-	const detachPeerData = followMainPeerData(
+	const detachLedgerPeerData = followMainPeerData(
 		() => {
 			const sessionId = deps.session?.current()?.id;
 			return sessionId === undefined ? null : normalizeLedgerId(sessionId);
@@ -129,6 +130,25 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			queues.queuePeerData(deliveries);
 		},
 	);
+	// Mail other sessions send this one: a fresh turn when idle, the follow-up or steering queue when busy.
+	const detachMail = createMailDelivery({
+		sessionId: () => deps.session?.current()?.id ?? null,
+		sessionCreatedAt: () => deps.session?.current()?.createdAt ?? null,
+		sessionFresh: () => {
+			const meta = deps.session?.current();
+			return meta !== null && meta !== undefined && meta.hasModelTurn !== true && (meta.messageCount ?? 0) === 0;
+		},
+		api: () => loop.api,
+		isStreaming: () => state.streaming,
+		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin }) !== null,
+		steer: (text, origin) => queues.steer(text, undefined, { origin }) !== null,
+		headless: deps.headless === true,
+		emitNotice: (text) => emitNotice(text, "warning"),
+	});
+	const detachPeerData = (): void => {
+		detachLedgerPeerData();
+		detachMail();
+	};
 	// A reminder an after_tool rule emits for this session's call rides the next tool-batch boundary (X6).
 	const detachBoundaryReminders = deps.toolRegistry?.onToolBoundaryReminders?.((reminders, input) => {
 		if (input.sessionId === undefined || input.sessionId === deps.session?.current()?.id)

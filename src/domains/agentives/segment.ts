@@ -15,10 +15,12 @@ import { join } from "node:path";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { isFlowRestrictionSet } from "../../core/flow-restrictions.js";
+import { checkRecordSchema } from "../../core/telemetry/record-check.js";
 import { frameJsonLine, unframeLine } from "../../core/telemetry/segment.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
 import { parseLedgerEntry } from "../../lib/worker-wire/agentives.js";
+import { type MailLine, MailRecordSchema, wellFormedMailRecord } from "./mail-lines.js";
 
 /** A segment past this size is closed and the next append opens the next one, in the same epoch. */
 export const SEGMENT_MAX_BYTES = 4 * 1024 * 1024;
@@ -90,7 +92,7 @@ export function listSegments(dir: string): number[] {
 		.sort((a, b) => a - b);
 }
 
-export function encodeLedgerLine(value: SegmentHeader | FlowLine | LedgerEntry): Buffer {
+export function encodeLedgerLine(value: SegmentHeader | FlowLine | LedgerEntry | MailLine): Buffer {
 	return frameJsonLine(canonicalJsonStrict(value));
 }
 
@@ -115,6 +117,8 @@ export interface LedgerScan {
 	seq: number;
 	entries: LedgerEntry[];
 	flows: Map<string, FlowRestrictionSet>;
+	/** The session's cross-session mail lines (`mail-lines.ts`), in order; no collective fold reads them. */
+	mail: MailLine[];
 	/** The first damage, named; null for a whole chain. A torn tail is not damage. */
 	damage: string | null;
 	/** The newest segment's torn tail: the good bytes to keep, and whether not even its header is whole. */
@@ -139,6 +143,7 @@ export function scanLedger(ledger: string, dir: string): LedgerScan {
 		seq: 0,
 		entries: [],
 		flows: new Map(),
+		mail: [],
 		damage: null,
 		torn: null,
 	};
@@ -220,6 +225,7 @@ function admitBodyLine(cursor: ScanCursor, line: Record<string, unknown>): strin
 		scan.flows.set(digest, set);
 		return null;
 	}
+	if (line.t === "mail") return admitMailLine(cursor, line);
 	const entry = parseLedgerEntry(line);
 	if (entry === null) return "not an agent ledger entry";
 	if (entry.seq !== scan.seq + 1) return `entry seq ${entry.seq} follows ${scan.seq}`;
@@ -229,5 +235,17 @@ function admitBodyLine(cursor: ScanCursor, line: Record<string, unknown>): strin
 		return `entry cites flow set ${entry.flow} it does not hold`;
 	scan.seq = entry.seq;
 	scan.entries.push(entry);
+	return null;
+}
+
+function admitMailLine(cursor: ScanCursor, line: Record<string, unknown>): string | null {
+	const { scan } = cursor;
+	const { n, at, epoch, rec, v } = line;
+	if (v !== 1 || typeof at !== "string" || !checkRecordSchema(MailRecordSchema, rec, 1) || !wellFormedMailRecord(rec))
+		return "not a mail line";
+	if (n !== scan.mail.length + 1) return `mail line ${String(n)} follows ${scan.mail.length}`;
+	if (epoch !== cursor.segmentEpoch)
+		return `mail line epoch ${String(epoch)} in a segment of epoch ${cursor.segmentEpoch}`;
+	scan.mail.push(line as unknown as MailLine);
 	return null;
 }

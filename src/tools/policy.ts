@@ -83,6 +83,9 @@ export const TOOL_PLANES: Readonly<Record<BuiltinToolName, PlaneExpectation>> = 
 	// review the board depends on. Sequential so two posts in one batch do not
 	// interleave against the local post cap.
 	[ToolNames.Ledger]: { plane: "orchestrate", actionClass: "read", executionMode: "sequential" },
+	// agents hands work and messages to sessions and workers this session owns, as steer hands guidance to a worker;
+	// sequential so two sends in one batch reach a receiver in order.
+	[ToolNames.Agents]: { plane: "orchestrate", actionClass: "dispatch", executionMode: "sequential" },
 	// limitation records a typed receipt in the session ledger and nothing
 	// else: no filesystem, no shell. Read class so it never trips a safety
 	// gate; parallel because the call is pure and idempotent.
@@ -173,6 +176,8 @@ const FINISH_BOUND_TOOLS = new Set<ToolName>([ToolNames.Finish]);
 const BROWSER_BOUND_TOOLS = new Set<ToolName>([ToolNames.Browser]);
 /** Registered only on the orchestrator registry: the main agent moves data between fleet hosts, a worker stays on its own. */
 const FLEET_TRANSFER_BOUND_TOOLS = new Set<ToolName>([ToolNames.FleetTransfer]);
+/** Registered only on the orchestrator registry: a worker answers its dispatcher on its board, never by session mail. */
+const AGENTS_BOUND_TOOLS = new Set<ToolName>([ToolNames.Agents]);
 /** Registered only in PanCode's own checkout, so no host can require it; workers still exclude it as interactive. */
 const SELF_REPO_BOUND_TOOLS = new Set<ToolName>([ToolNames.RestartSession]);
 
@@ -199,6 +204,7 @@ export function isWorkerSurfaceExcludedTool(name: ToolName): boolean {
 		FINISH_BOUND_TOOLS.has(name) ||
 		BROWSER_BOUND_TOOLS.has(name) ||
 		FLEET_TRANSFER_BOUND_TOOLS.has(name) ||
+		AGENTS_BOUND_TOOLS.has(name) ||
 		DETAIL_BOUND_TOOLS.has(name)
 	);
 }
@@ -297,6 +303,7 @@ export function validateBuiltinToolPolicy(
 		if (FINISH_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (BROWSER_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (FLEET_TRANSFER_BOUND_TOOLS.has(tool)) required.delete(tool);
+		if (AGENTS_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (SELF_REPO_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (DETAIL_BOUND_TOOLS.has(tool)) required.delete(tool);
 	}

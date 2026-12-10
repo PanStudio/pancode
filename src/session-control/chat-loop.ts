@@ -301,7 +301,7 @@ export interface ChatSubmitOptions {
 	origin?: string;
 	/** An `origin` turn whose text the operator wrote (an operator loop's own task); the safety judge reads it. */
 	operatorAuthored?: boolean;
-	/** Rechecked after admission awaits; a retired peer inbox cannot start a turn. */
+	/** Rechecked after admission awaits; a retired task inbox cannot start a turn. */
 	isAdmissionCurrent?: () => boolean;
 	/** Internal: the operator-stop serial when the public submit took its FIFO ticket; a stop since refuses admission. */
 	operatorStopSerialAtTicket?: number;
