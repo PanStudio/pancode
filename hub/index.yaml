@@ -775,43 +775,6 @@ entries:
       - kind: skill
         name: pancode-test
   - kind: plugin
-    publisher: pancode
-    name: panos-operates
-    description: "Panos operates its own harness: four on-demand skills (routing,
-      team, tabs, keys) that explain live harness state, review setup findings,
-      teach TUI keys and apply scoped route changes strictly from live tool
-      reads."
-    version: 0.1.0
-    sourceUrl: packs/plugins/panos-operates
-    sha256: db51925963e4ebe6879a6c1c108d085ce213c86b58fd74ac52e9f74109078812
-    license: LicenseRef-PanCode-1.0
-    tier: core
-    provides:
-      - kind: skill
-        name: keys
-        description: Teaches PanCode TUI keyboard shortcuts from the live effective
-          keymap, including the operator's overrides and terminal-specific host
-          hints. Use when asked how to do something from the keyboard or which
-          key triggers an action.
-      - kind: skill
-        name: routing
-        description: Explains live PanCode model routing, checks setup health from
-          harness findings, and applies scoped route edits through
-          configure_pancode without guessing models or scopes. Use when asked
-          which model handles a role and why, whether a setup is optimal, or…
-      - kind: skill
-        name: tabs
-        description: Operates PanTerm tabs and panes from the live terminal list,
-          distinguishing tabs owned by this session's team from tabs only the
-          operator controls from the rail. Use when asked to list, open, focus,
-          title, resize, or close terminal tabs or panes.
-      - kind: skill
-        name: team
-        description: Explains the live agent session tree, applies the one-hop mail rule
-          between boss and direct team members, relays refusal owners without
-          paraphrasing, and surfaces orphaned sessions to the operator. Use when
-          asked who is on the team, how to reach a…
-  - kind: plugin
     publisher: panstudio
     name: panwrite
     description: Portable, evidence-grounded academic research and writing workflows.

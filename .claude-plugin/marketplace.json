@@ -215,16 +215,6 @@
 			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
-			"name": "panos-operates",
-			"source": "./hub/packs/plugins/panos-operates",
-			"description": "Panos operates its own harness: four on-demand skills (routing, team, tabs, keys) that explain live harness state, review setup findings, teach TUI keys and apply scoped route changes strictly from live tool reads.",
-			"version": "0.1.0",
-			"license": "LicenseRef-PanCode-1.0",
-			"author": {
-				"name": "PanCode"
-			}
-		},
-		{
 			"name": "plan-interview",
 			"source": "./hub/packs/skills/workflow/plan-interview",
 			"description": "Stress-tests a plan, design, or idea through a phased one-question-at-a-time interview before code is written, ending in a compact decision log. Not for a multi-perspective debate; use design-council.",

@@ -1158,7 +1158,15 @@ async function runPlanScope(
 		tool: ToolNames.Context,
 		unit: "entries",
 		format: "json",
-		output: JSON.stringify(view, null, 2),
+		output: JSON.stringify(
+			{
+				...view,
+				guidance:
+					'Read-only computed defaults from planRoutes(). To apply a route, call configure_pancode with path="routes.<key>" and the scope matching the operator\'s words (session for now, thread for this goal, project for this repo, user for always; ask if unclear). Never edit routes for a one-off dispatch: pass route on dispatch instead.',
+			},
+			null,
+			2,
+		),
 		shownCount: Object.keys(view.defaults).length,
 		totalCount: Object.keys(view.defaults).length,
 		truncated: false,
@@ -1204,7 +1212,8 @@ async function runReviewScope(
 		output: JSON.stringify(
 			{
 				...review,
-				note: "Harness-computed findings only; report these findings and their fixes without inventing additional issues.",
+				guidance:
+					"Report only these harness-computed findings with their fixes; never invent issues. Apply route fixes through configure_pancode at the scope matching the operator's words (ask if unclear). For team mail (agents list), stay one hop: mail only your own direct team and your boss, instruct the child that owns a grandchild, relay admission refusal reasons verbatim, and point out orphaned sessions to the operator without taking authority. For PanTerm tabs (terminal list), open/focus/title/resize/close only your own team's surfaces; other tabs belong to the operator from the rail.",
 			},
 			null,
 			2,
@@ -1248,6 +1257,8 @@ function runKeysScope(
 		conflicts: keymap.conflicts,
 		invalidBindings: keymap.invalidBindings,
 		platformWarnings: keymap.platformWarnings,
+		guidance:
+			'Report effective bindings strictly from this read (never from memory). Note when source is "user" (operator override) or disabled is true, include leader and hostHint when relevant, and surface any conflict or warning affecting the action. When the operator just ran an action by hand and a shortcut exists here, show that key.',
 	};
 	return finalizeObservation({
 		tool: ToolNames.Context,
