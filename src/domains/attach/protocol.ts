@@ -444,6 +444,38 @@ export function attachApprovalView(view: {
 	};
 }
 
+/** One open `ask_user` round reduced to the fields that may leave the host process. */
+export function attachQuestionView(view: {
+	requestId: string;
+	questions: ReadonlyArray<{
+		question: string;
+		header?: string;
+		options?: ReadonlyArray<{ label: string; description?: string }>;
+		allowFreeText: boolean;
+		multiSelect?: boolean;
+	}>;
+}): AttachQuestionView {
+	return {
+		requestId: view.requestId,
+		questions: view.questions.map((item) => {
+			const options =
+				item.options !== undefined && item.options.length > 0
+					? item.options.map((option) => ({
+							label: option.label,
+							...(option.description !== undefined ? { description: clip(option.description) } : {}),
+						}))
+					: undefined;
+			return {
+				question: clip(item.question),
+				...(item.header !== undefined ? { header: clip(item.header) } : {}),
+				...(options !== undefined ? { options } : {}),
+				allowFreeText: item.allowFreeText,
+				...(item.multiSelect === true ? { multiSelect: true } : {}),
+			};
+		}),
+	};
+}
+
 const SERVER_TYPES: ReadonlySet<string> = new Set([
 	"hello",
 	"role",

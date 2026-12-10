@@ -7,9 +7,9 @@
  * every word of it is something the host can show.
  */
 
-import type { AttachApprovalView } from "./protocol.js";
+import type { AttachApprovalView, AttachQuestionView } from "./protocol.js";
 
-/** What a brief reads: the projected board, the live fleet, the session's jobs and the open card. */
+/** What a brief reads: the projected board, the live fleet, the session's jobs and the open card or question. */
 export interface AttachBriefFacts {
 	phase: string;
 	plan: { title: string; tasks: ReadonlyArray<{ title: string; status: string; reason: string | null }> } | null;
@@ -17,6 +17,7 @@ export interface AttachBriefFacts {
 	workers: ReadonlyArray<{ agentId: string; heartbeat: string }>;
 	jobs: ReadonlyArray<{ state: string }>;
 	approval: AttachApprovalView | null;
+	question?: AttachQuestionView | null;
 }
 
 const PHASE: Readonly<Record<string, string>> = {
@@ -48,6 +49,15 @@ export function composeAttachBrief(facts: AttachBriefFacts): string {
 		lines.push(
 			`I need your approval to run ${facts.approval.tool}, classed ${facts.approval.actionClass.replace(/_/gu, " ")}.`,
 		);
+	const firstQuestion = facts.question?.questions[0];
+	if (firstQuestion !== undefined) {
+		const total = facts.question?.questions.length ?? 1;
+		lines.push(
+			total === 1
+				? `I have a question for you: ${said(firstQuestion.question)}`
+				: `I have ${total} questions for you, starting with: ${said(firstQuestion.question)}`,
+		);
+	}
 	const tasks = facts.plan?.tasks ?? [];
 	const current = tasks.find((task) => task.status === "active");
 	const done = tasks.filter((task) => task.status === "completed").length;

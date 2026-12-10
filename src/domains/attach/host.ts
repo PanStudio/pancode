@@ -30,6 +30,8 @@ import {
 	type AttachLiveEvent,
 	type AttachPresenceEntry,
 	type AttachProtocolVersion,
+	type AttachQuestionAnswer,
+	type AttachQuestionView,
 	type AttachRole,
 	type AttachStatus,
 	attachBlock,
@@ -78,6 +80,10 @@ export interface AttachActor {
 }
 
 export type AttachApprovalOutcome = { status: "resolved" } | { status: "stale" };
+export type AttachQuestionOutcome =
+	| { status: "resolved"; answers: ReadonlyArray<string> }
+	| { status: "stale" }
+	| { status: "refused"; detail: string };
 export type AttachSayOutcome = { status: "accepted"; via: string } | { status: "refused"; detail: string };
 
 /** The running session, as the hub needs it. */
@@ -90,6 +96,14 @@ export interface AttachSessionPort {
 	pendingApprovals(): ReadonlyArray<AttachApprovalView>;
 	/** Answer one card by id. A card already answered, or never shown, is stale. */
 	resolveApproval(requestId: string, decision: "approve" | "deny", by: AttachActor): AttachApprovalOutcome;
+	/** Open `ask_user` question rounds waiting for an answer, the active one first. */
+	pendingQuestions?(): ReadonlyArray<AttachQuestionView>;
+	/** Answer one open `ask_user` round by id (all-or-nothing). A round already answered or gone is stale. */
+	answerQuestion?(
+		requestId: string,
+		answers: ReadonlyArray<AttachQuestionAnswer>,
+		by: AttachActor,
+	): AttachQuestionOutcome;
 	/** Settles once the session took the text or declined it; a fresh turn settles at admission. */
 	say(text: string, by: AttachActor): AttachSayOutcome | Promise<AttachSayOutcome>;
 	/** A side question answered beside the session, never a turn or a transcript entry; `signal` ends it. */
@@ -236,6 +250,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		});
 		send(client, { type: "status", status: deps.session.status() });
 		for (const request of deps.session.pendingApprovals()) send(client, { type: "approval.open", request });
+		for (const request of deps.session.pendingQuestions?.() ?? []) send(client, { type: "question.open", request });
 		const narrowed = role !== command.role ? ` (asked for ${command.role})` : "";
 		deps.notice("info", `${who(client)} joined as ${role}${narrowed}`);
 		broadcastPresence();
@@ -260,6 +275,26 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			command.type === "approve" ? "warn" : "info",
 			`${who(client)} ${verb} ${origin}${card.tool} call (request ${card.requestId})`,
 		);
+	};
+
+	const reply = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "reply" }>) => {
+		const pending = deps.session.pendingQuestions?.().find((request) => request.requestId === command.requestId);
+		const outcome: AttachQuestionOutcome =
+			pending === undefined || deps.session.answerQuestion === undefined
+				? { status: "stale" }
+				: deps.session.answerQuestion(command.requestId, command.answers, actor);
+		if (outcome.status === "stale") {
+			error(client, "stale", `question ${command.requestId} is not waiting for an answer`, "reply");
+			deps.notice("info", `${who(client)} tried to answer question ${command.requestId}, which is not pending`);
+			return;
+		}
+		if (outcome.status === "refused") {
+			error(client, "refused", outcome.detail, "reply");
+			deps.notice("info", `${who(client)} reply to question ${command.requestId} not taken: ${outcome.detail}`);
+			return;
+		}
+		send(client, { type: "ok", command: "reply", requestId: command.requestId, detail: "answered" });
+		deps.notice("info", `${who(client)} answered question ${command.requestId}: ${oneLine(outcome.answers.join(" | "))}`);
 	};
 
 	const settle = (
@@ -341,9 +376,11 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			const what =
 				command.type === "approve" || command.type === "deny"
 					? `${command.type} request ${command.requestId}`
-					: command.type === "say"
-						? "send a message"
-						: command.type;
+					: command.type === "reply"
+						? `answer question ${command.requestId}`
+						: command.type === "say"
+							? "send a message"
+							: command.type;
 			deps.notice("warn", `${who(client)} (${client.role}) tried to ${what}; refused`);
 			return;
 		}
@@ -364,6 +401,9 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				return;
 			case "brief":
 				send(client, { type: "brief", text: deps.session.brief() });
+				return;
+			case "reply":
+				reply(client, actor, command);
 				return;
 			case "approve":
 			case "deny":

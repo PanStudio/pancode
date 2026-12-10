@@ -412,6 +412,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		chat: deps.chat,
 		...(deps.session ? { session: deps.session } : {}),
 		cards: () => scope.overlayLifecycle.permissionCards(),
+		questions: () => scope.overlayLifecycle.askUserQuestions(),
 		notice: (level, text) => appendNotice(level, text, busNoticeSink),
 		showTurn: (text, origin) => scope.showMachineTurn(text, origin),
 		dispatch: deps.dispatch,

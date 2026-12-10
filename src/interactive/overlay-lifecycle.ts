@@ -259,6 +259,11 @@ export interface OverlayLifecycleController {
 		import("./overlay-permission-lifecycle.js").OverlayPermissionLifecycle,
 		"cardOnScreen" | "answerOnScreen" | "onCardShown"
 	>;
+	/** The open `ask_user` interview on screen, for a second answer source such as an attached v2 client. */
+	askUserQuestions(): Pick<
+		OverlayAskUserLifecycle,
+		"questionOnScreen" | "answerOnScreen" | "onQuestionOpened" | "onQuestionClosed"
+	>;
 	retryPendingPermission(): boolean;
 	stopTurnFromPermission(): void;
 	/** A key reached the app while an approval or interview card was up: the operator is present (#421). */
@@ -319,6 +324,37 @@ function loadReportHost(
 				...(deps.takeReportOffer ? { takeOffer: deps.takeReportOffer } : {}),
 			}),
 	);
+}
+
+function permissionCardsPort(
+	overlayPermission: OverlayPermissionLifecycle | null,
+	refreshUi: () => void,
+): ReturnType<OverlayLifecycleController["permissionCards"]> {
+	return {
+		cardOnScreen: () => overlayPermission?.cardOnScreen() ?? null,
+		answerOnScreen: (requestId, decision, decidedBy) => {
+			const answered = overlayPermission?.answerOnScreen(requestId, decision, decidedBy) === true;
+			if (answered) refreshUi();
+			return answered;
+		},
+		onCardShown: (listener) => overlayPermission?.onCardShown(listener) ?? (() => undefined),
+	};
+}
+
+function askUserQuestionsPort(
+	overlayAskUser: OverlayAskUserLifecycle,
+	refreshUi: () => void,
+): ReturnType<OverlayLifecycleController["askUserQuestions"]> {
+	return {
+		questionOnScreen: () => overlayAskUser.questionOnScreen(),
+		answerOnScreen: (requestId, answers, by) => {
+			const outcome = overlayAskUser.answerOnScreen(requestId, answers, by);
+			if (outcome.status === "resolved") refreshUi();
+			return outcome;
+		},
+		onQuestionOpened: (listener) => overlayAskUser.onQuestionOpened(listener),
+		onQuestionClosed: (listener) => overlayAskUser.onQuestionClosed(listener),
+	};
 }
 
 export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): OverlayLifecycleController {
@@ -751,18 +787,16 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			footer.refresh();
 			tui.requestRender();
 		},
-		permissionCards: () => ({
-			cardOnScreen: () => overlayPermission?.cardOnScreen() ?? null,
-			answerOnScreen: (requestId, decision, decidedBy) => {
-				const answered = overlayPermission?.answerOnScreen(requestId, decision, decidedBy) === true;
-				if (answered) {
-					footer.refresh();
-					tui.requestRender();
-				}
-				return answered;
-			},
-			onCardShown: (listener) => overlayPermission?.onCardShown(listener) ?? (() => undefined),
-		}),
+		permissionCards: () =>
+			permissionCardsPort(overlayPermission, () => {
+				footer.refresh();
+				tui.requestRender();
+			}),
+		askUserQuestions: () =>
+			askUserQuestionsPort(overlayAskUser, () => {
+				footer.refresh();
+				tui.requestRender();
+			}),
 		retryPendingPermission: () => {
 			if (overlayTransitions.state !== "closed" || !deps.app.toolRegistry?.hasParkedCalls()) return false;
 			overlayPermission?.retryPending();

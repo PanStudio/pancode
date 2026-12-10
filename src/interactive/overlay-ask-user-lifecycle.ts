@@ -79,10 +79,44 @@ export interface OverlayAskUserLifecycleDeps {
 	onRoundClosed?(roundId: number): void;
 }
 
+export interface AskUserOpenQuestionItem {
+	question: string;
+	header?: string;
+	options?: ReadonlyArray<{ label: string; description?: string }>;
+	allowFreeText: boolean;
+	multiSelect?: boolean;
+}
+
+export interface AskUserOpenQuestion {
+	requestId: string;
+	questions: ReadonlyArray<AskUserOpenQuestionItem>;
+}
+
+export interface AskUserClosedQuestion {
+	requestId: string;
+	status: "answered" | "cancelled" | "expired";
+	answeredBy?: string;
+}
+
+export type AskUserRemoteAnswerOutcome =
+	| { status: "resolved"; answers: ReadonlyArray<string> }
+	| { status: "stale" }
+	| { status: "refused"; detail: string };
+
 export interface OverlayAskUserLifecycle {
 	handler: AskUserHandler;
 	/** Harness-owned confirmations that must not become interview decisions. */
 	transientHandler: AskUserHandler;
+	/** The active model `ask_user` round waiting for an answer, or null. */
+	questionOnScreen(): AskUserOpenQuestion | null;
+	/** Answer the active model `ask_user` round all-or-nothing by id. First answer wins across TUI and attach. */
+	answerOnScreen(
+		requestId: string,
+		answers: ReadonlyArray<{ options?: ReadonlyArray<string>; text?: string }>,
+		by: { answeredBy: string },
+	): AskUserRemoteAnswerOutcome;
+	onQuestionOpened(listener: (view: AskUserOpenQuestion) => void): () => void;
+	onQuestionClosed(listener: (event: AskUserClosedQuestion) => void): () => void;
 	close(): void;
 	cancel(): void;
 	cancelPending(): boolean;
@@ -116,6 +150,35 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 	let noticedFor: HarnessHold | object | null = null;
 	let nextRoundId = 0;
 	let activeModelRoundId: number | null = null;
+	let closingByHost = false;
+	interface ActiveQuestion {
+		roundId: number;
+		requestId: string;
+		session: AskUserOverlaySession;
+		questions: ReadonlyArray<AskUserQuestion>;
+		view: AskUserOpenQuestion;
+	}
+	let activeQuestion: ActiveQuestion | null = null;
+	const questionOpenedListeners = new Set<(view: AskUserOpenQuestion) => void>();
+	const questionClosedListeners = new Set<(event: AskUserClosedQuestion) => void>();
+	const emitQuestionOpened = (view: AskUserOpenQuestion): void => {
+		for (const listener of questionOpenedListeners) {
+			try {
+				listener(view);
+			} catch {
+				// An observer of the open interview never changes what happens to it.
+			}
+		}
+	};
+	const emitQuestionClosed = (event: AskUserClosedQuestion): void => {
+		for (const listener of questionClosedListeners) {
+			try {
+				listener(event);
+			} catch {
+				// An observer of the closed interview never changes what happens to it.
+			}
+		}
+	};
 	const openSession = deps.openAskUserOverlay ?? openAskUserOverlay;
 
 	const refresh = (): void => {
@@ -136,7 +199,12 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		const current = session;
 		session = null;
 		if (current) {
-			current.close();
+			closingByHost = true;
+			try {
+				current.close();
+			} finally {
+				closingByHost = false;
+			}
 			if (deps.getOverlayHandle() === current) deps.setOverlayHandle(null);
 			deps.replaceInterruptedOverlay?.(current, null);
 		} else if (deps.getOverlayState() === "ask-user") {
@@ -352,17 +420,58 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 			activeModelRoundId = roundId;
 			deps.onRoundOpened?.(roundId, questions, "main");
 		}
+		const pending = activeSession.ask(
+			questions,
+			invokeOptions?.decisionPresentation,
+			Object.keys(round).length > 0 ? round : undefined,
+		);
+		// Only model-facing interviews surface to attached clients; transient operator confirmations stay local.
+		if (recordAnswer && roundId !== null && questions.length > 0) {
+			const requestId = `q${roundId}`;
+			const view: AskUserOpenQuestion = {
+				requestId,
+				questions: questions.map((item) => {
+					const options =
+						item.options !== undefined && item.options.length > 0
+							? item.options.map((option) => ({
+									label: option.label,
+									...(option.description !== undefined ? { description: option.description } : {}),
+								}))
+							: undefined;
+					return {
+						question: item.question,
+						...(item.header !== undefined ? { header: item.header } : {}),
+						...(options !== undefined ? { options } : {}),
+						allowFreeText: options === undefined || item.fixedChoices !== true,
+						...(item.multi_select === true ? { multiSelect: true } : {}),
+					};
+				}),
+			};
+			activeQuestion = { roundId, requestId, session: activeSession, questions, view };
+			emitQuestionOpened(view);
+		}
 		let result: AskUserResult;
 		try {
-			result = await activeSession.ask(
-				questions,
-				invokeOptions?.decisionPresentation,
-				Object.keys(round).length > 0 ? round : undefined,
-			);
+			result = await pending;
 		} finally {
 			if (roundId !== null) {
 				if (activeModelRoundId === roundId) activeModelRoundId = null;
 				deps.onRoundClosed?.(roundId);
+			}
+		}
+		if (roundId !== null && activeQuestion?.roundId === roundId) {
+			const closedId = activeQuestion.requestId;
+			activeQuestion = null;
+			if (result.timedOut !== undefined) {
+				emitQuestionClosed({ requestId: closedId, status: "expired" });
+			} else if (result.cancelled === true) {
+				emitQuestionClosed({
+					requestId: closedId,
+					status: "cancelled",
+					...(!closingByHost && result.unavailable !== true ? { answeredBy: "operator" } : {}),
+				});
+			} else {
+				emitQuestionClosed({ requestId: closedId, status: "answered", answeredBy: "operator" });
 			}
 		}
 		if (result.timedOut !== undefined) {
@@ -390,10 +499,81 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 	const handler: AskUserHandler = (questions, invokeOptions) => ask(questions, invokeOptions, true);
 	const transientHandler: AskUserHandler = (questions, invokeOptions) => ask(questions, invokeOptions, false);
 
+	const answerOnScreen: OverlayAskUserLifecycle["answerOnScreen"] = (requestId, answers, by) => {
+		if (activeQuestion === null || activeQuestion.requestId !== requestId) return { status: "stale" };
+		const { questions, view, session: currentSession } = activeQuestion;
+		if (answers.length !== questions.length) {
+			return {
+				status: "refused",
+				detail: `expected ${questions.length} answer${questions.length === 1 ? "" : "s"}, got ${answers.length}`,
+			};
+		}
+		const built: AskUserAnswer[] = [];
+		for (let index = 0; index < questions.length; index += 1) {
+			const question = questions[index];
+			const item = view.questions[index];
+			const entry = answers[index];
+			if (question === undefined || item === undefined || entry === undefined) return { status: "stale" };
+			const offered = (question.options ?? []).map((option) => option.label);
+			let labels: string[] | undefined;
+			if (entry.options !== undefined) {
+				if (entry.options.length === 0)
+					return { status: "refused", detail: `question ${index + 1}: options must be non-empty` };
+				if (offered.length === 0)
+					return { status: "refused", detail: `question ${index + 1} has no offered options; send text` };
+				if (entry.options.length > 1 && question.multi_select !== true)
+					return { status: "refused", detail: `question ${index + 1} accepts only one option` };
+				const missing = entry.options.find((label) => !offered.includes(label));
+				if (missing !== undefined)
+					return {
+						status: "refused",
+						detail: `question ${index + 1}: ${JSON.stringify(missing)} is not among the offered options`,
+					};
+				if (new Set(entry.options).size !== entry.options.length)
+					return { status: "refused", detail: `question ${index + 1} repeats an option` };
+				labels = offered.filter((label) => entry.options?.includes(label));
+			}
+			const trimmedText = entry.text?.trim();
+			if (entry.text !== undefined) {
+				if (trimmedText === undefined || trimmedText.length === 0)
+					return { status: "refused", detail: `question ${index + 1}: text must be non-empty` };
+				if (!item.allowFreeText)
+					return {
+						status: "refused",
+						detail: `question ${index + 1} does not allow free text; choose from its offered options`,
+					};
+			}
+			if ((labels === undefined || labels.length === 0) && trimmedText === undefined)
+				return { status: "refused", detail: `question ${index + 1} needs options or text` };
+			const parts = [...(labels ?? []), ...(trimmedText !== undefined ? [trimmedText] : [])];
+			const answer = offered.length > 0 ? parts.join("; ") : (trimmedText ?? "").replace(/\s*\n\s*/g, " ");
+			built.push({
+				question: question.question,
+				answer,
+				...(labels !== undefined && labels.length > 0 ? { options: labels } : {}),
+				...(entry.text !== undefined ? { value: entry.text } : {}),
+			});
+		}
+		if (currentSession.answerRound?.(built) !== true) return { status: "stale" };
+		activeQuestion = null;
+		emitQuestionClosed({ requestId, status: "answered", answeredBy: by.answeredBy });
+		return { status: "resolved", answers: built.map((entry) => entry.answer) };
+	};
+
 	unregisterHandler = deps.registerHandler?.(handler) ?? null;
 	return {
 		handler,
 		transientHandler,
+		questionOnScreen: () => activeQuestion?.view ?? null,
+		answerOnScreen,
+		onQuestionOpened: (listener) => {
+			questionOpenedListeners.add(listener);
+			return () => questionOpenedListeners.delete(listener);
+		},
+		onQuestionClosed: (listener) => {
+			questionClosedListeners.add(listener);
+			return () => questionClosedListeners.delete(listener);
+		},
 		close,
 		cancel,
 		cancelPending: () => {
@@ -411,6 +591,13 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		},
 		dispose: () => {
 			clearDismissTimer();
+			if (activeQuestion !== null) {
+				const closedId = activeQuestion.requestId;
+				activeQuestion = null;
+				emitQuestionClosed({ requestId: closedId, status: "cancelled" });
+			}
+			questionOpenedListeners.clear();
+			questionClosedListeners.clear();
 			unregisterHandler?.();
 			unregisterHandler = null;
 			pendingCancel?.();

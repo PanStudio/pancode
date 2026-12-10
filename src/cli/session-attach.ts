@@ -6,9 +6,9 @@
  * It connects to the session's attach socket on this host, which exists only
  * after that session's operator ran `/attach`; from another machine the same
  * command runs over `ssh host pancode session attach <id>`. The terminal
- * prints the session's transcript and approval cards as text. A line typed here
+ * prints the session's transcript, approval cards and open questions as text. A line typed here
  * is a message for the session (pair only); `:approve [id]`, `:deny [id]`,
- * `:brief`, `:ask <question>`, `:interrupt` and `:quit` are client commands. `--json` prints the host's NDJSON events as they
+ * `:reply [id] <answer>`, `:brief`, `:ask <question>`, `:interrupt` and `:quit` are client commands. `--json` prints the host's NDJSON events as they
  * arrive and sends each stdin line as one command.
  */
 
@@ -34,10 +34,11 @@ const USAGE = `usage: pancode session attach <id> [--role observer|approver|pair
 Attach to a session running in an interactive terminal on this host, after its operator ran
 /attach observe, /attach approve or /attach pair. You hold the lower of --role (default observer)
 and what the host admits. Over the network: ssh <host> pancode session attach <id>.
-Type to message the session (pair); :approve [id] and :deny [id] answer the card; :brief asks for a
-spoken status; :ask <question> asks beside the session (approver, pair); :interrupt stops the run
-(pair); :quit leaves. --json prints the host's NDJSON events and sends each stdin line as one command,
-at attach protocol v1 unless --protocol 2 (ask, interrupt, brief, run and job events, a hello manifest).
+Type to message the session (pair); :approve [id] and :deny [id] answer the card; :reply [id] <answer>
+answers an open question (approver, pair); :brief asks for a spoken status; :ask <question> asks beside
+the session (approver, pair); :interrupt stops the run (pair); :quit leaves. --json prints the host's
+NDJSON events and sends each stdin line as one command, at attach protocol v1 unless --protocol 2
+(ask, reply, interrupt, brief, question, run and job events, a hello manifest).
 `;
 
 interface AttachArgs {

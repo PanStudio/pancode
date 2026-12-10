@@ -90,6 +90,8 @@ export interface AskUserOverlaySession extends OverlayHandle {
 		presentation?: DecisionPresentation,
 		round?: AskUserRoundOptions,
 	): Promise<AskUserResult>;
+	/** Answer every question in the active round at once (all-or-nothing). Returns false when no round is active. */
+	answerRound?(answers: ReadonlyArray<AskUserAnswer>): boolean;
 	cancel(): void;
 	close(): void;
 	isWaiting(): boolean;
@@ -214,6 +216,13 @@ class AskUserOverlayView implements Component {
 	cancel(): void {
 		// Esc ends the round and keeps what was already recorded, as the ledger row promises.
 		this.finish({ answers: this.answers(), cancelled: true });
+	}
+
+	answerRound(answers: ReadonlyArray<AskUserAnswer>): boolean {
+		if (this.phase !== "asking" || this.resolveCurrent === null) return false;
+		if (answers.length !== this.questions.length) return false;
+		this.finish({ answers: [...answers] });
+		return true;
 	}
 
 	close(): void {
@@ -1024,6 +1033,7 @@ export function openAskUserOverlay(tui: ApplicationInputTui, deps: OpenAskUserOv
 		isFocused: () => (closed ? false : handle.isFocused()),
 		getBounds: () => (closed ? undefined : handle.getBounds()),
 		ask: (questions, presentation, round) => view.begin(questions, presentation, round),
+		answerRound: (answers) => view.answerRound(answers),
 		cancel: () => view.cancel(),
 		close,
 		hide: close,

@@ -44,7 +44,7 @@ import { composeAttachBrief } from "../domains/attach/brief.js";
 import type { AttachHost, AttachOperations, AttachSessionPort, AttachTransport } from "../domains/attach/host.js";
 import { attachActorName, createAttachHost } from "../domains/attach/host.js";
 import type { AttachBlock, AttachRole } from "../domains/attach/protocol.js";
-import { attachApprovalView, attachRegister } from "../domains/attach/protocol.js";
+import { attachApprovalView, attachQuestionView, attachRegister } from "../domains/attach/protocol.js";
 import { createUnixSocketTransport } from "../domains/attach/socket.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { withVoiceRegister } from "../domains/prompts/index.js";
@@ -54,6 +54,7 @@ import { transcriptBlocks } from "../domains/session/transcript-export.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 import type { JobOperations } from "../tools/job-types.js";
+import type { OverlayAskUserLifecycle } from "./overlay-ask-user-lifecycle.js";
 import type { OverlayPermissionLifecycle } from "./overlay-permission-lifecycle.js";
 
 /** Backstop for blocks recorded between status changes; status changes are the fast path. */
@@ -76,6 +77,11 @@ export interface AttachControllerDeps {
 	session?: Pick<SessionContract, "readEntries" | "leafId" | "current">;
 	/** The approval card seam; read at each use, since the overlay controller is built after this. */
 	cards(): Pick<OverlayPermissionLifecycle, "cardOnScreen" | "answerOnScreen" | "onCardShown">;
+	/** The open `ask_user` interview seam; read at each use, like `cards`. */
+	questions?(): Pick<
+		OverlayAskUserLifecycle,
+		"questionOnScreen" | "answerOnScreen" | "onQuestionOpened" | "onQuestionClosed"
+	>;
 	notice(level: "info" | "warn", text: string): void;
 	/** Paint a pair message that started a turn, with who sent it. */
 	showTurn(text: string, origin: string): void;
@@ -98,6 +104,7 @@ interface Open {
 	close(): void;
 	timer: ReturnType<typeof setInterval>;
 	unsubscribeCards: () => void;
+	unsubscribeQuestions: () => void;
 }
 
 const ROLE_WORD: Readonly<Record<AttachRole, string>> = { observer: "observe", approver: "approve", pair: "pair" };
@@ -107,7 +114,8 @@ const VOICE_INSTRUCTION =
 	"You are the voice of Panos, the agent running this PanCode session. Relay, do not answer for it: " +
 	"speak its answers and briefs as given, in the first person, and add nothing about the work yourself. " +
 	"For a status question send brief; for any other question send ask; to tell Panos to do something send say; " +
-	"to stop the run send interrupt. Read an approval card's tool and action class aloud before answering it.";
+	"to stop the run send interrupt. Read an approval card's tool and action class aloud before answering it. " +
+	"When a question opens, read its questions and options aloud and send reply with one answer per question.";
 
 export function createAttachController(deps: AttachControllerDeps): AttachController {
 	let ceiling: AttachRole | null = null;
@@ -120,6 +128,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	let sent = 0;
 	/** Cards published as open and not yet published as closed. */
 	const openCards = new Set<string>();
+	/** Question rounds published as open and not yet published as closed. */
+	const openQuestions = new Set<string>();
 	/** One side question at a time, as ACP's `_pancode/aside/ask` allows. */
 	let asking = false;
 
@@ -158,9 +168,21 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			deps.cards().answerOnScreen(requestId, decision, { decidedBy: `attach:${by.clientId}`, name: attachActorName(by) })
 				? { status: "resolved" }
 				: { status: "stale" },
+		pendingQuestions: () => {
+			const question = deps.questions?.().questionOnScreen() ?? null;
+			return question === null ? [] : [attachQuestionView(question)];
+		},
+		answerQuestion: (requestId, answers, by) =>
+			deps.questions?.().answerOnScreen(requestId, answers, { answeredBy: `attach:${by.clientId}` }) ?? {
+				status: "stale",
+			},
 		say: (text, by) => {
 			const origin = `attach pair ${by.clientId}${by.label !== undefined ? ` (${by.label})` : ""}`;
-			if (deps.cards().cardOnScreen() !== null || lastPhase === "tool_blocked")
+			if (deps.cards().cardOnScreen() !== null)
+				return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
+			if ((deps.questions?.().questionOnScreen() ?? null) !== null)
+				return { status: "refused", detail: "a question is open on the host; answer it with reply first" };
+			if (lastPhase === "tool_blocked")
 				return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
 			const sent = attachRegister("say", by.label) === "voice" ? withVoiceRegister(text) : text;
 			if (running()) {
@@ -224,6 +246,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				memory: null,
 			});
 			const card = deps.cards().cardOnScreen();
+			const question = deps.questions?.().questionOnScreen() ?? null;
 			return composeAttachBrief({
 				phase: lastPhase,
 				plan: board.plan,
@@ -231,6 +254,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				workers: deps.dispatch?.snapshot().running ?? [],
 				jobs: (deps.jobs?.list() ?? []).filter((job) => job.owner.sessionId === id).map((job) => ({ state: job.state })),
 				approval: card === null ? null : attachApprovalView(card),
+				question: question === null ? null : attachQuestionView(question),
 			});
 		},
 		instruction: () => VOICE_INSTRUCTION,
@@ -242,9 +266,11 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		open = null;
 		clearInterval(current.timer);
 		current.unsubscribeCards();
+		current.unsubscribeQuestions();
 		current.host.close(reason);
 		current.close();
 		openCards.clear();
+		openQuestions.clear();
 	};
 
 	const unsubscribers = [
@@ -258,12 +284,18 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			refresh();
 			open.host.publish({ type: "status", status: { phase: lastPhase } });
 			if (lastPhase !== "idle" && lastPhase !== "ended") return;
-			// A run that ended took its parked calls with it; a card it left behind is gone.
+			// A run that ended took its parked calls with it; a card or question it left behind is gone.
 			const onScreen = deps.cards().cardOnScreen()?.requestId;
 			for (const requestId of [...openCards]) {
 				if (requestId === onScreen) continue;
 				openCards.delete(requestId);
 				open.host.publish({ type: "approval.closed", requestId, status: "expired" });
+			}
+			const onScreenQuestion = deps.questions?.().questionOnScreen()?.requestId;
+			for (const requestId of [...openQuestions]) {
+				if (requestId === onScreenQuestion) continue;
+				openQuestions.delete(requestId);
+				open.host.publish({ type: "question.closed", requestId, status: "expired" });
 			}
 		}),
 		deps.bus.subscribe("approval.resolved", (payload) => {
@@ -361,12 +393,42 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				if (open !== null && open.host.presence().length > 0) refresh();
 			}, REFRESH_MS);
 			timer.unref?.();
+			const currentQuestion = deps.questions?.().questionOnScreen() ?? null;
+			if (currentQuestion !== null) openQuestions.add(currentQuestion.requestId);
 			const unsubscribeCards = deps.cards().onCardShown((view) => {
 				if (open === null) return;
 				openCards.add(view.requestId);
 				open.host.publish({ type: "approval.open", request: attachApprovalView(view) });
 			});
-			open = { sessionId: id, host, address: listener.address, close: listener.close, timer, unsubscribeCards };
+			const offQuestionOpened =
+				deps.questions?.().onQuestionOpened((view) => {
+					if (open === null) return;
+					openQuestions.add(view.requestId);
+					open.host.publish({ type: "question.open", request: attachQuestionView(view) });
+				}) ?? (() => undefined);
+			const offQuestionClosed =
+				deps.questions?.().onQuestionClosed((event) => {
+					if (open === null || !openQuestions.delete(event.requestId)) return;
+					open.host.publish({
+						type: "question.closed",
+						requestId: event.requestId,
+						status: event.status,
+						...(event.answeredBy !== undefined ? { answeredBy: event.answeredBy } : {}),
+					});
+				}) ?? (() => undefined);
+			const unsubscribeQuestions = () => {
+				offQuestionOpened();
+				offQuestionClosed();
+			};
+			open = {
+				sessionId: id,
+				host,
+				address: listener.address,
+				close: listener.close,
+				timer,
+				unsubscribeCards,
+				unsubscribeQuestions,
+			};
 			return {
 				level: role === "observer" ? "info" : "warn",
 				text: `attach open, up to ${role}, at ${listener.address}. Join from another terminal on this host or over ssh: ${command(id, role)}. /attach off closes it`,
