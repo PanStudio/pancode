@@ -244,7 +244,6 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 				: {}),
 			currentCwd: activeDir.dir,
 			currentSession,
-			currentUsage: currentSession ? deps.getCurrentUsage(currentSession.id) : "",
 			settingsAvailable: deps.canOpenSettings(),
 			runSelectionAvailable: deps.selectRun !== undefined,
 			rows: deps.getRows(),

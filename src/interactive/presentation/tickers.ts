@@ -94,9 +94,7 @@ export function createPresentationTickers(
 	syncShimmer();
 	// Below truecolor, activityMark is static; wake at 480 ms only when a low-color braille spinner is actually visible.
 	const hasLowColorSpinner = (): boolean =>
-		contextActivityStore.active() ||
-		dispatchBoardStore.rows().some((row) => row.status === "running") ||
-		deps.railAnimating?.() === true;
+		contextActivityStore.active() || dispatchBoardStore.rows().some((row) => row.status === "running");
 	const presentationInterval = (): number =>
 		continuousMotionAllowed() && !shouldShimmer() && hasLowColorSpinner() ? ACTIVITY_STEP_MS : 1_000;
 	let tickerInterval = presentationInterval();

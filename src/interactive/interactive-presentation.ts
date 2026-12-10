@@ -157,8 +157,6 @@ export interface InteractivePresentationDeps {
 	getShutdownArmed?: () => boolean | string;
 	/** Whether a permission prompt owns the keyboard, for the composer's CONFIRM rail. */
 	isAwaitingApproval?: () => boolean;
-	/** Whether the side rail draws a spinning row, so the presentation ticker steps its frames. */
-	railAnimating?: () => boolean;
 	/** True while focus is in the explicit steer composer under an open approval card. */
 	isApprovalSteerFocused?: () => boolean;
 	/** Origin of the open approval card so the steer rail addresses the asking agent. */

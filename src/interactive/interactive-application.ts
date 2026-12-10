@@ -420,12 +420,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					getNav: () => scope.sidebarNav,
 					canInteract: () => !scope.leaderArmed && isSidebarSurfaceFree(),
 					canToggleFromLeader: isSidebarSurfaceFree,
-					getToggleKeyLabel: () =>
-						scope.keybindings.isDisabled("pancode.sidebar.toggle")
-							? null
-							: scope.keybindings.actionLabel("pancode.sidebar.toggle"),
 					getAttentionCount: () => fleetAttention + Number(waitingSessionId !== null),
-					isTurnLive: () => scope.turnState() === "live",
+					turnState: () => scope.turnState(),
 					getTerminalColumns: () => terminal.columns,
 					getViewportRows: () => Math.max(1, terminal.rows ?? process.stdout.rows ?? 24),
 					requestRender: () => tui.requestRender(),
@@ -538,6 +534,13 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				fleetAttention = count;
 			},
 			sessionFileCleanups,
+		);
+		const rail = sidebarRail;
+		sessionFileCleanups.push(
+			tui.addTerminalReportListener((data) => {
+				rail.trackPointer(data);
+				return undefined;
+			}),
 		);
 	}
 	sessionFileCleanups.push(

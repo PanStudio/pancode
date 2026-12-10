@@ -37,7 +37,7 @@ export type SidebarGoalLink = "plan" | "local" | "forge";
 /** Folder filter of the goal list. View-local: never a settings key, never a cwd change. */
 export type SidebarGoalScope = "current" | "all";
 
-/** Collapsible sections below the primary goal list. */
+/** The Settled and Archived groups, listed after the open threads while the rail menu shows them. */
 export type SidebarGoalSectionId = "settled" | "archived";
 
 /** Shared action union dispatched identically by keyboard paths and PanCode menus. */
@@ -78,8 +78,8 @@ export interface SidebarRunItem {
 	needsInput: boolean;
 	live: boolean;
 	mark: RailMark;
-	detail: string;
-	steps?: { done: number; total: number };
+	/** `role · state`, e.g. `coder · running`. */
+	subtitle: string;
 	earlier: boolean;
 	primaryAction: SidebarMenuAction;
 	menu: ReadonlyArray<SidebarMenuItem>;
@@ -104,8 +104,10 @@ export interface SidebarGoalItem {
 	mark: RailMark;
 	/** Sanitized title. */
 	label: string;
-	/** State word and its reason, e.g. "Needs you: approve schema change". */
-	detail: string;
+	/** Basename of the home folder, or `no folder`. */
+	folder: string;
+	/** The linked local branch, which the subtitle shows in place of the state word. */
+	branch: string | null;
 	/** Recorded folders across members; a cross-folder goal appears once with this count. */
 	folderCount: number;
 	/** Goal-wide progress with a known denominator, e.g. "2/4 goal steps"; null when unknown. */
@@ -113,39 +115,19 @@ export interface SidebarGoalItem {
 	expanded: boolean;
 	/** Present only while expanded. */
 	members: readonly SidebarGoalMember[];
-	/** Collapsible section this row belongs to when revealed (`settled` or `archived`); absent for primary goals. */
-	section?: SidebarGoalSectionId;
 	primaryAction: SidebarMenuAction;
 	toggleAction: SidebarMenuAction;
 	menu: readonly SidebarMenuItem[];
-}
-
-/** The collapsed Settled and Archived sections below the open threads. */
-export interface SidebarGoalSection {
-	section: SidebarGoalSectionId;
-	count: number;
-	shown: boolean;
-	action: SidebarMenuAction;
-}
-
-export interface SidebarGoalFilter {
-	scope: SidebarGoalScope;
-	/** Folder label for the current scope, e.g. "api/" or "All folders". */
-	label: string;
-	/** Switches to the other scope. */
-	toggle: SidebarMenuAction;
 }
 
 export interface SidebarNavSnapshot {
 	currentCwd: string;
 	/** Pinned current goal, then Needs you, Active, Parked; then Settled and Archived when their section is shown. */
 	goals: readonly SidebarGoalItem[];
-	goalFilter: SidebarGoalFilter;
-	goalSections: readonly SidebarGoalSection[];
-	currentUsage: string;
 	runs: ReadonlyArray<SidebarRunItem>;
 	needsInputCount: number;
 	runningCount: number;
+	/** The rail menu: the folder filter, the Settled and Archived sections, then Settings. */
 	appActions: ReadonlyArray<SidebarMenuItem>;
 }
 
@@ -159,7 +141,6 @@ export interface SidebarNavSnapshotInput {
 	/** Live and recent fleet runs from the dispatch board store. */
 	rows: ReadonlyArray<DispatchBoardRow>;
 	currentSession?: SessionMeta | null;
-	currentUsage?: string;
 	/** Optional extra run ids awaiting operator input. */
 	needsInputRunIds?: ReadonlySet<string>;
 	/** Projected goals, unfiltered, with each goal's header and links. */
@@ -181,12 +162,29 @@ const GOAL_STATE_MARK: Readonly<Record<ThreadState, RailMark>> = {
 };
 
 /**
- * A goal's lead mark. Another goal is Active only while work runs in it, so it spins; the current goal is Active by
- * being open here, so it spins only on a live run or `turnLive`, this process's own turn, and otherwise holds `●`.
+ * A goal's lead mark. Another goal is Active only while work runs in it; the current goal is Active by being open
+ * here, so it reads as working only on a live run or `turn` in flight, as needs you while `turn` waits on the
+ * operator, and otherwise as idle. Only the current goal's caller passes `turn`.
  */
-export function goalMark(row: ThreadRow, turnLive = false): RailMark {
-	if (row.state === "Active" && row.current && !turnLive && row.activeRuns === 0) return "active";
+export function goalMark(row: ThreadRow, turn: "waiting" | "live" | "idle" = "idle"): RailMark {
+	if (turn === "waiting") return "needs";
+	if (row.state === "Active" && row.current && turn === "idle" && row.activeRuns === 0) return "idle";
 	return GOAL_STATE_MARK[row.state];
+}
+
+const MARK_WORDS: Readonly<Record<RailMark, string>> = {
+	live: "working",
+	needs: "needs you",
+	idle: "idle",
+	parked: "parked",
+	settled: "settled",
+	failed: "failed",
+	archived: "archived",
+};
+
+/** A goal row's second line: `folder · branch`, or `folder · state` when no branch is linked. */
+export function goalSubtitle(goal: SidebarGoalItem, mark: RailMark): string {
+	return `${goal.folder} ${GLYPH.sep} ${goal.branch ?? MARK_WORDS[mark]}`;
 }
 
 const RUN_GROUP_ORDER: Readonly<Record<SidebarRunGroup, number>> = {
@@ -327,7 +325,7 @@ function goalSectionOf(row: ThreadRow): SidebarGoalSectionId | undefined {
 	return undefined;
 }
 
-function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "goals" | "goalFilter" | "goalSections"> {
+function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[]; railMenu: SidebarMenuItem[] } {
 	const scope = input.goalScope ?? "current";
 	const currentId = input.currentSession?.id ?? null;
 	const visible = (input.goals ?? []).filter(
@@ -355,39 +353,37 @@ function buildGoals(input: SidebarNavSnapshotInput): Pick<SidebarNavSnapshot, "g
 				(a.section ? GOAL_SECTION_ORDER[a.section] : 0) - (b.section ? GOAL_SECTION_ORDER[b.section] : 0) ||
 				GOAL_STATE_ORDER[a.row.state] - GOAL_STATE_ORDER[b.row.state],
 		)
-		.map(({ row, links, section }): SidebarGoalItem => {
+		.map(({ row, links }): SidebarGoalItem => {
 			const expanded = input.expandedGoals?.has(row.id) === true;
 			return {
 				row,
 				mark: goalMark(row),
 				label: sanitizeCallTargetText(row.title) || "Untitled goal",
-				// The projection's reason already leads with its state.
-				detail: sanitizeCallTargetText(row.reason) || row.state,
+				folder: sanitizeCallTargetText(row.folders[0] ? path.basename(row.folders[0]) : "") || "no folder",
+				branch: sanitizeCallTargetText(links?.local?.branch ?? "") || null,
 				folderCount: row.folders.length,
 				progress: row.steps && row.steps.total > 0 ? `${row.steps.done}/${row.steps.total} goal steps` : null,
 				expanded,
 				members: expanded ? goalMembers(row, currentId, input.memberUsage) : [],
-				...(section !== undefined && !row.current ? { section } : {}),
 				primaryAction: { kind: "open-goal", threadId: row.id },
 				toggleAction: { kind: "toggle-goal", threadId: row.id },
 				menu: goalMenu(row, links, expanded),
 			};
 		});
-	return {
-		goals,
-		goalFilter: {
-			scope,
-			label:
-				scope === "all" ? "All folders" : `${sanitizeCallTargetText(path.basename(input.currentCwd) || input.currentCwd)}/`,
-			toggle: { kind: "goal-filter", scope: scope === "all" ? "current" : "all" },
-		},
-		goalSections: (["settled", "archived"] as const).map((section) => ({
-			section,
-			count: counts[section],
-			shown: shown.has(section),
-			action: { kind: "goal-section", section },
-		})),
-	};
+	const folder = `${sanitizeCallTargetText(path.basename(input.currentCwd) || input.currentCwd)}/`;
+	const railMenu = [
+		scope === "all"
+			? menuItem("goal-filter", `Show only ${folder}`, { kind: "goal-filter", scope: "current" })
+			: menuItem("goal-filter", "Show all folders", { kind: "goal-filter", scope: "all" }),
+	];
+	for (const section of ["settled", "archived"] as const) {
+		if (counts[section] === 0) continue;
+		const verb = shown.has(section) ? "Hide" : "Show";
+		railMenu.push(
+			menuItem(`goal-section-${section}`, `${verb} ${section} (${counts[section]})`, { kind: "goal-section", section }),
+		);
+	}
+	return { goals, railMenu };
 }
 
 /** Build a pure, layout-independent Projects/Fleet/Settings snapshot for Sidebar C surfaces. */
@@ -412,15 +408,7 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 			needsInput,
 			live: !isTerminalStatus(row.status),
 			mark: runMark(row, needsInput),
-			detail: runDetail(row, needsInput),
-			...(row.plan && row.plan.steps.length > 0
-				? {
-						steps: {
-							done: row.plan.steps.filter((step) => ["passed", "failed", "replayed"].includes(step.state)).length,
-							total: row.plan.steps.length,
-						},
-					}
-				: {}),
+			subtitle: `${sanitizeCallTargetText(row.agentId) || "worker"} ${GLYPH.sep} ${runDetail(row, needsInput)}`,
 			earlier: row.earlier === true,
 			primaryAction: inspectAction,
 			menu: [
@@ -439,24 +427,21 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 	classifiedRuns.sort((a, b) => RUN_GROUP_ORDER[a.item.group] - RUN_GROUP_ORDER[b.item.group] || a.index - b.index);
 	const effectiveLimit = runLimit === 0 ? 0 : Math.max(runLimit, needsInputCount + runningCount);
 	const runs = classifiedRuns.slice(0, effectiveLimit).map(({ item }) => item);
-	const settingsAction: SidebarMenuAction = { kind: "open-settings" };
-	const appActions: SidebarMenuItem[] = [
-		{
-			id: "open-settings",
-			label: `Settings${GLYPH.ellipsis}`,
-			enabled: input.settingsAvailable,
-			...(input.settingsAvailable ? {} : { disabledReason: NO_SETTINGS_REASON }),
-			action: settingsAction,
-		},
-	];
-
+	const { goals, railMenu } = buildGoals(input);
 	return {
 		currentCwd: input.currentCwd,
-		...buildGoals(input),
-		currentUsage: input.currentUsage ?? "",
+		goals,
 		runs,
 		needsInputCount,
 		runningCount,
-		appActions,
+		appActions: [
+			...railMenu,
+			menuItem(
+				"open-settings",
+				`Settings${GLYPH.ellipsis}`,
+				{ kind: "open-settings" },
+				input.settingsAvailable ? undefined : NO_SETTINGS_REASON,
+			),
+		],
 	};
 }

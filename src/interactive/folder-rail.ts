@@ -8,6 +8,7 @@
  */
 import { matchesKey, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { FolderNode, FolderTree } from "./folder-rail-tree.js";
+import { railPopup } from "./sidebar-popup.js";
 import { GLYPH, RAIL_GLYPH as MARK, padAnsi, pancodeTheme } from "./theme/index.js";
 
 /** The PC Menu key as xterm (`CSI 29 ~`) and the kitty keyboard protocol report it. */
@@ -34,6 +35,8 @@ export interface FolderRail {
 	/** Right press: select the row and open its menu. */
 	context(hit: FolderHit): void;
 	doubleClick(hit: FolderHit, x: number): void;
+	/** The pointer over `hit`, or off the view: a row takes the selection, a menu row the highlight. True on a change. */
+	hover(hit: FolderHit | null): boolean;
 	/** Wheel: move the selection `delta` rows. */
 	scroll(delta: number): void;
 	openMenu(): boolean;
@@ -57,6 +60,8 @@ export function createFolderRail(deps: {
 	let menu: { path: string; items: FolderMenuItem[]; index: number } | null = null;
 	/** Body height of the last frame, so keys page and keep the selection in view between frames. */
 	let lastRows = 10;
+	/** The pointer is over the view, so the selection is drawn on the band without the keyboard. */
+	let hovering = false;
 
 	const rows = (): FolderNode[] => tree.visible(showHidden);
 
@@ -216,16 +221,17 @@ export function createFolderRail(deps: {
 			for (let i = from; i < list.length && lines.length < height; i += 1) {
 				const node = list[i] as FolderNode;
 				const isSelected = i === index;
-				const { text, chevronEnd } = rowText(node, width, isSelected && focused);
+				const { text, chevronEnd } = rowText(node, width, isSelected && (focused || hovering));
 				lines.push(fit(text));
 				hits.push({ kind: "row", y: lines.length - 1, path: node.path, chevronEnd });
 				if (isSelected && menu) {
-					for (const [itemIndex, item] of menu.items.entries()) {
-						const label = `${item.key.padEnd(3)} ${item.label}${item.blocked ? ` (${item.blocked})` : ""}`;
-						const active = itemIndex === menu.index;
-						const body = theme.fg(item.blocked ? "annotation" : active ? "selectedOption" : "commandHint", label);
-						lines.push(fit(`  ${active ? theme.fg("selectedOption", GLYPH.cursor) : " "} ${body}`));
-						hits.push({ kind: "menu", y: lines.length - 1, index: itemIndex });
+					const entries = menu.items.map((item) => ({
+						label: `${item.key.padEnd(3)} ${item.label}${item.blocked ? ` (${item.blocked})` : ""}`,
+						enabled: item.blocked === undefined,
+					}));
+					for (const [row, line] of railPopup(entries, menu.index, width).entries()) {
+						if (row > 0 && row <= entries.length) hits.push({ kind: "menu", y: lines.length, index: row - 1 });
+						lines.push(line);
 					}
 				}
 				if (isSelected) shown = lines.length <= height;
@@ -266,6 +272,20 @@ export function createFolderRail(deps: {
 			if (!node) return;
 			select(node);
 			openMenu();
+		},
+		hover(hit) {
+			const before = `${hovering}|${selectedPath}|${menu?.index}`;
+			hovering = hit !== null;
+			if (hit?.kind === "menu" && menu) menu.index = hit.index;
+			else if (hit?.kind === "row" && !menu) {
+				const list = rows();
+				const node = list.find((candidate) => candidate.path === hit.path);
+				if (node) {
+					selectedPath = node.path;
+					selectedIndex = list.indexOf(node);
+				}
+			}
+			return before !== `${hovering}|${selectedPath}|${menu?.index}`;
 		},
 		doubleClick(hit, x) {
 			const node = nodeOf(hit);

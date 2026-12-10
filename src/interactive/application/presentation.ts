@@ -144,7 +144,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 	const presentation = createInteractivePresentation({
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getLastCommand: () => scope.lastSlashCommand,
-		railAnimating: () => scope.sidebarRail?.animating() === true,
 		getProjectConfigReminder: () => projectTrust.reminder(),
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		getQueuedMessageCount: () => {

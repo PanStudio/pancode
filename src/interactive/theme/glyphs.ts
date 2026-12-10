@@ -36,25 +36,23 @@ export function activityCue(nowMs: number, animate = true): string {
 	return spinnerFrame(Math.floor(nowMs / ACTIVITY_STEP_MS), animate);
 }
 
-/** What a goal or run row's lead says: live work spins, the rest is a still state mark. */
-export type RailMark = "live" | "needs" | "active" | "parked" | "settled" | "failed" | "archived";
+/** What a goal or run row's lead says: one still cell, so the rail never asks the ticker for frames. */
+export type RailMark = "live" | "needs" | "idle" | "parked" | "settled" | "failed" | "archived";
 
-const RAIL_MARKS: Readonly<Record<Exclude<RailMark, "live">, { readonly glyph: string; readonly tone: PancodeToken }>> =
-	{
-		needs: { glyph: GLYPH.warn, tone: "warning" },
-		active: { glyph: GLYPH.running, tone: "activity" },
-		parked: { glyph: GLYPH.phaseBlocked, tone: "annotation" },
-		settled: { glyph: GLYPH.ok, tone: "success" },
-		failed: { glyph: GLYPH.error, tone: "error" },
-		archived: { glyph: GLYPH.dot, tone: "annotation" },
-	};
+const HOLLOW = { glyph: GLYPH.hollow, tone: "annotation" } as const;
 
-/** One cell and the role that inks it; `live` takes the spinner frame for `nowMs`. */
-export function railMark(mark: RailMark, nowMs: number): { readonly glyph: string; readonly tone: PancodeToken } {
-	return mark === "live" ? { glyph: activityCue(nowMs), tone: "activity" } : RAIL_MARKS[mark];
-}
+/** One cell and the role that inks it: idle and parked share the hollow mark. */
+export const RAIL_MARKS: Readonly<Record<RailMark, { readonly glyph: string; readonly tone: PancodeToken }>> = {
+	live: { glyph: asciiOnly() ? GLYPH.running : "◐", tone: "activity" },
+	needs: { glyph: GLYPH.warn, tone: "warning" },
+	idle: HOLLOW,
+	parked: HOLLOW,
+	settled: { glyph: GLYPH.ok, tone: "success" },
+	failed: { glyph: GLYPH.error, tone: "error" },
+	archived: { glyph: GLYPH.dot, tone: "annotation" },
+};
 
 /** The side rail's controls and FOLDERS marks, one cell each but the ASCII link forms. */
 export const RAIL_GLYPH = asciiOnly()
 	? { expand: ">", collapse: "<", closed: ">", open: "v", link: "->", branch: "git:", to: "=" }
-	: { expand: "›", collapse: "‹", closed: "▸", open: "▾", link: "↗", branch: "⎇", to: "→" };
+	: { expand: "»", collapse: "«", closed: "▸", open: "▾", link: "↗", branch: "⎇", to: "→" };

@@ -29,7 +29,7 @@ import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.j
 import type { AskUserHandler } from "../tools/ask-user.js";
 import { type GoalEntry, openElsewhereNotice } from "./sidebar-goals.js";
 import { goalMark } from "./sidebar-nav-model.js";
-import { pancodeTheme, railMark } from "./theme/index.js";
+import { pancodeTheme, RAIL_MARKS } from "./theme/index.js";
 import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
 
 const SESSION_CHIPS = 3;
@@ -47,7 +47,7 @@ export interface ThreadHeaderDeps {
 	revealFolder?: (path: string) => boolean;
 	/** True while no modal, prompt or menu owns the screen. */
 	canInteract(): boolean;
-	/** This process's own turn: a wait on the operator reads as Needs you, a turn in flight spins the mark. */
+	/** This process's own turn: a wait on the operator reads as needs you, a turn in flight as working. */
 	turnState(): "waiting" | "live" | "idle";
 	notify(text: string): void;
 	requestRender(): void;
@@ -286,8 +286,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		].join(` ${GLYPH.sep} `);
 		const chip = theme.fg(configured ? "accent" : "metadata", chipText);
 		const chipWidth = visibleWidth(chipText);
-		const turn = deps.turnState();
-		const mark = railMark(turn === "waiting" ? "needs" : goalMark(row, turn === "live"), Date.now());
+		const mark = RAIL_MARKS[goalMark(row, deps.turnState())];
 		const glyph = `${theme.fg(mark.tone, mark.glyph)} `;
 		const goalRoom = Math.max(1, width - visibleWidth(glyph) - chipWidth - 2);
 		const goal = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom);
