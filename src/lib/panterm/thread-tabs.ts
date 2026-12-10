@@ -13,13 +13,14 @@ import {
 	focusPantermTab,
 	isPantermControlAvailable,
 	isWindowsNamedPipeChannel,
-	type OpenPantermTabInput,
 	openPantermTab,
 	PANTERM_CONTROL_ENV,
 	PANTERM_TAB_ENV,
+	type PantermControlOptions,
 	type PantermTabInfo,
 	readPantermTabs,
 } from "./control.js";
+import type { PantermOpenTabRequest } from "./control-types.js";
 
 const MAX_TAB_TITLE_CHARS = 44;
 const VALID_WSL_TOKEN = /^[A-Za-z0-9_][\w.-]{0,63}$/u;
@@ -69,7 +70,7 @@ export function pantermTabLaunch(
 	args: readonly string[],
 	tab: { cwd: string; title: string },
 	host: PantermTabHost = processHost(),
-): OpenPantermTabInput & { cwd: string; title: string; program: string; args: string[] } {
+): PantermOpenTabRequest & { cwd: string; title: string; program: string; args: string[] } {
 	const command = [host.execPath];
 	if (host.entryScript && host.entryScript !== host.execPath) command.push(host.entryScript);
 	command.push(...args);
@@ -106,11 +107,15 @@ export interface ThreadTabRequest {
 
 export type ThreadTabResult = { ok: true; tab: "focused" | "opened" } | { ok: false; error: string };
 
+type TabStep<T extends object = object> = Promise<
+	({ readonly ok: true } & T) | { readonly ok: false; readonly error: string }
+>;
+
 export interface ThreadTabDeps {
 	host?: PantermTabHost;
 	listTabs?: () => Promise<PantermTabInfo[] | null>;
-	openTab?: typeof openPantermTab;
-	focusTab?: typeof focusPantermTab;
+	openTab?: (input: PantermOpenTabRequest, options: PantermControlOptions) => TabStep<{ tabId: string }>;
+	focusTab?: (tabId: string, options: PantermControlOptions) => TabStep;
 }
 
 /** Tabs this process opened, by thread: exact even when two threads share a title. */
