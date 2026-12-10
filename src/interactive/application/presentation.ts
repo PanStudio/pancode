@@ -15,6 +15,7 @@ import { reportLoopChanges } from "../../session-control/loop-command.js";
 import { createAttachController } from "../attach-host.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, TURN_TIMING_ENTRY } from "../command-output.js";
+import { createFolderReport } from "../folder-report.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
 import { focusedComponent, keyboardOwner } from "../keyboard-owner.js";
@@ -327,6 +328,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 		terminal,
 		sessionName: () => deps.session?.current()?.name,
 	});
+	const folderReport = createFolderReport({ bus: deps.bus, terminal });
+	getTerminationCoordinator().onDrain(() => folderReport.dispose());
 	const pantermLaneTabs = createPantermLaneTabs({
 		bus: deps.bus,
 		agentTraits: (agentId) => deps.agents?.getSpec(agentId)?.traits ?? [],
